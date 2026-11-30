@@ -2561,12 +2561,15 @@ it('finishes scheduler admission when an admitted repair waits for COMPLEX desce
       restack: undefined,
     };
     await writeFile(parentConfig, JSON.stringify(parentProtocol));
-    const parentBinary = await f.host.nodeCommand(
-      'parent-t3',
-      `const { spawnSync } = require('node:child_process');
-const result = spawnSync(${JSON.stringify(f.host.binary)}, process.argv.slice(2), { env: { ...process.env, FACTORY_FIXTURE: ${JSON.stringify(parentConfig)} }, stdio: 'inherit' });
-process.exit(result.status ?? 1);
-`
+    const parentBinary = join(f.host.directory, 'parent-t3');
+    const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+    await writeFile(
+      parentBinary,
+      `#!/bin/sh
+export FACTORY_FIXTURE=${quote(parentConfig)}
+exec ${quote(f.host.binary)} "$@"
+`,
+      { mode: 0o700 }
     );
     const execution = t3Execution({
       ...f.host.mcp,

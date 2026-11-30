@@ -26,7 +26,7 @@ const scenarios = [
 for (const { boundary, edit } of scenarios) {
   it(`recovers the actual factory after SIGKILL at ${boundary} ${edit} while preserving external changes`, async () => {
     const f = await joinFixture({
-      inProcess: boundary === 'restack' && edit === '',
+      inProcess: true,
       conflict: ['restack', 'conflict'].includes(boundary),
       automaticReview: boundary === 'recovery-send' ? false : undefined,
       restack: boundary === 'restack' ? { outcome: 'SIMPLE' } : undefined,

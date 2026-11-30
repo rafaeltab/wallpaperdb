@@ -13,7 +13,7 @@ import {
 import { basename, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-function readLooseHead(origin: string, branch: string): string | undefined {
+export function readLooseHead(origin: string, branch: string): string | undefined {
   if (!/^[\w-]+(?:\/[\w-]+)*$/.test(branch)) return undefined;
   try {
     const ref = join(origin, 'refs', 'heads', branch);

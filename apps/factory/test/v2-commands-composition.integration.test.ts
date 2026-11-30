@@ -589,8 +589,23 @@ it('continues an implementation repaired by an ordinary message in its existing 
     );
   }));
 
-it('retains manual repair across restart and rejects incompatible follow-up state', () =>
-  composed(async ({ running, host, save, reopen }) => {
+it('retains manual repair across restart and rejects incompatible follow-up state', ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  // Advance the composed observation loops while real provider I/O settles.
+  const waitForObservation = (check: () => Promise<void>, timeout = 8000) =>
+    vi.waitFor(
+      async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+        await check();
+      },
+      { timeout, interval: 40 }
+    );
+  return composed(async ({ running, host, save, reopen }) => {
     await start(running);
     const resourcePath = `${host.directory}/resource.json`;
     const prior = JSON.parse(await readFile(resourcePath, 'utf8'));
@@ -628,35 +643,29 @@ it('retains manual repair across restart and rejects incompatible follow-up stat
       );
     };
     const recovery = (runId: string) =>
-      vi.waitFor(
-        async () => {
-          const board = (await active.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
-          expect(board.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
-            activity: 'manual-recovery',
-            occupiesCapacity: false,
-            execution: { state: 'known', value: { runId } },
-          });
-          expect(board.meta.factory.admission.consumed).toBe(1);
-        },
-        { timeout: 8000, interval: 40 }
-      );
+      waitForObservation(async () => {
+        const board = (await active.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+        expect(board.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
+          activity: 'manual-recovery',
+          occupiesCapacity: false,
+          execution: { state: 'known', value: { runId } },
+        });
+        expect(board.meta.factory.admission.consumed).toBe(1);
+      });
     await turn('run-1', 1, 'completed', 'Implementation incomplete.');
     await recovery('run-1');
     active = await reopen();
     await turn('repair-2', 2, 'running', 'Working on the manual repair.');
-    await vi.waitFor(
-      async () => {
-        const board = (await active.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
-        expect(board.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
-          occupiesCapacity: true,
-          execution: { state: 'known', value: { runId: 'repair-2', state: 'running' } },
-        });
-        expect(board.entities.actions['action:retry/job:rafaeltab/wallpaperdb/577']).toMatchObject({
-          availability: { state: 'disabled' },
-        });
-      },
-      { timeout: 8000, interval: 40 }
-    );
+    await waitForObservation(async () => {
+      const board = (await active.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+      expect(board.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
+        occupiesCapacity: true,
+        execution: { state: 'known', value: { runId: 'repair-2', state: 'running' } },
+      });
+      expect(board.entities.actions['action:retry/job:rafaeltab/wallpaperdb/577']).toMatchObject({
+        availability: { state: 'disabled' },
+      });
+    });
     expect(await stageMessages(host)).toHaveLength(0);
     await turn('repair-2', 2, 'completed', result('f'.repeat(40)));
     await recovery('repair-2');
@@ -665,16 +674,13 @@ it('retains manual repair across restart and rejects incompatible follow-up stat
     await recovery('repair-3');
     expect(await stageMessages(host)).toHaveLength(0);
     await turn('repair-4', 4, 'completed', result());
-    await vi.waitFor(
-      async () => {
-        const board = (await active.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
-        expect(board.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
-          stage: 'review',
-        });
-        expect(board.meta.factory.admission.consumed).toBe(1);
-      },
-      { timeout: 8000, interval: 40 }
-    );
+    await waitForObservation(async () => {
+      const board = (await active.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+      expect(board.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
+        stage: 'review',
+      });
+      expect(board.meta.factory.admission.consumed).toBe(1);
+    });
     expect(
       (await host.calls()).filter(
         (call) =>
@@ -686,17 +692,15 @@ it('retains manual repair across restart and rejects incompatible follow-up stat
     expect(sends[0]).toContain('Factory instruction ');
     expect(sends[0]).not.toContain('expected run ordinal');
     await save({ complete: true, overrides: { status: 'completed' } });
-    await vi.waitFor(
-      async () => {
-        const state = (await active.app.inject('/api/scheduler')).json();
-        expect(
-          state.jobs.find((job: { intent?: { issue: number } }) => job.intent?.issue === 577)
-        ).toMatchObject({ delivery: { stage: 'ci', ready: true } });
-      },
-      { timeout: 10000, interval: 40 }
-    );
+    await waitForObservation(async () => {
+      const state = (await active.app.inject('/api/scheduler')).json();
+      expect(
+        state.jobs.find((job: { intent?: { issue: number } }) => job.intent?.issue === 577)
+      ).toMatchObject({ delivery: { stage: 'ci', ready: true } });
+    }, 10000);
     expect(await stageMessages(host)).toHaveLength(2);
-  }));
+  });
+});
 
 it('retains a question first observed on a manual repair run across restart', () =>
   composed(async ({ running, host, save, reopen }) => {

@@ -306,7 +306,6 @@ it.each([false, true].flatMap((replace) => [false, true].map((legacy) => ({ repl
       const original = `${f.host.binary}-original`;
       await rename(f.host.binary, original);
       const marker = join(f.host.directory, 'owner-injected');
-      const useRouter = !replace && !legacy;
       const injectRace = await f.host.nodeCommand(
         't3-wrapper',
         `
@@ -336,9 +335,9 @@ it.each([false, true].flatMap((replace) => [false, true].map((legacy) => ({ repl
         const result = spawnSync(${JSON.stringify(original)}, process.argv.slice(2), { env: process.env, stdio: 'inherit' });
         process.exit(result.status ?? 1);
       `,
-        { path: useRouter ? undefined : f.host.binary, module: true }
+        { module: true }
       );
-      if (useRouter) await routeThreadShowRace(f.host.binary, original, injectRace, marker);
+      await routeThreadShowRace(f.host.binary, original, injectRace, marker);
       for (let n = 0; n < 5; n++) await prepare(f);
       expect(await readFile(marker, 'utf8')).toBe('true');
       const sends = (await f.host.calls()).filter((c) => c.args[1] === 'send');

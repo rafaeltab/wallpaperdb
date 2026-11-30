@@ -227,6 +227,7 @@ it('distinguishes complete empty data from unavailable coverage', async () => {
     },
   };
   await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
     window.dispatchEvent(new Event('pageshow'));
   });
   await screen.findByText('Work items unavailable. Check source coverage.');

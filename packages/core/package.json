@@ -4,55 +4,56 @@
   "type": "module",
   "private": true,
   "description": "Shared infrastructure patterns for WallpaperDB services",
-  "main": "./src/index.ts",
+  "main": "./dist/index.js",
   "types": "./src/index.ts",
   "exports": {
     ".": {
-      "import": "./src/index.ts",
-      "types": "./src/index.ts"
+      "types": "./src/index.ts",
+      "import": "./dist/index.js"
     },
     "./connections": {
-      "import": "./src/connections/index.ts",
-      "types": "./src/connections/index.ts"
+      "types": "./src/connections/index.ts",
+      "import": "./dist/connections/index.js"
     },
     "./connections/base": {
-      "import": "./src/connections/base/index.ts",
-      "types": "./src/connections/base/index.ts"
+      "types": "./src/connections/base/index.ts",
+      "import": "./dist/connections/base/index.js"
     },
     "./errors": {
-      "import": "./src/errors/index.ts",
-      "types": "./src/errors/index.ts"
+      "types": "./src/errors/index.ts",
+      "import": "./dist/errors/index.js"
     },
     "./telemetry": {
-      "import": "./src/telemetry/index.ts",
-      "types": "./src/telemetry/index.ts"
+      "types": "./src/telemetry/index.ts",
+      "import": "./dist/telemetry/index.js"
     },
     "./config": {
-      "import": "./src/config/index.ts",
-      "types": "./src/config/index.ts"
+      "types": "./src/config/index.ts",
+      "import": "./dist/config/index.js"
     },
     "./health": {
-      "import": "./src/health/index.ts",
-      "types": "./src/health/index.ts"
+      "types": "./src/health/index.ts",
+      "import": "./dist/health/index.js"
     },
     "./openapi": {
-      "import": "./src/openapi/index.ts",
-      "types": "./src/openapi/index.ts"
+      "types": "./src/openapi/index.ts",
+      "import": "./dist/openapi/index.js"
     },
     "./timer": {
-      "import": "./src/timer/index.ts",
-      "types": "./src/timer/index.ts"
+      "types": "./src/timer/index.ts",
+      "import": "./dist/timer/index.js"
     },
     "./assets": {
-      "import": "./src/assets/index.ts",
-      "types": "./src/assets/index.ts"
+      "types": "./src/assets/index.ts",
+      "import": "./dist/assets/index.js"
     },
     "./quarantine": {
-      "import": "./src/quarantine/index.ts",
-      "types": "./src/quarantine/index.ts"
+      "types": "./src/quarantine/index.ts",
+      "import": "./dist/quarantine/index.js"
     }
   },
   "scripts": {
+    "build": "tsc --build tsconfig.build.json",
     "format": "biome format --write .",
     "format:files": "biome format --write",
     "format:check": "biome format .",

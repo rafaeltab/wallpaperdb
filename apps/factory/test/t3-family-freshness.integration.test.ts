@@ -1,7 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import promiseTimers from 'node:timers/promises';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { t3Observations } from '../src/adapters/t3/index.js';
 import { sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
@@ -11,6 +13,20 @@ import { websocketProtocol } from './fixtures/websocket.js';
 it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
   'confirms managed inactivity in the background when shell updates are suppressed: %s',
   async (scenario) => {
+    if (scenario === 'stale') {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const delay = promiseTimers.setTimeout;
+      const timers = vi
+        .spyOn(promiseTimers, 'setTimeout')
+        .mockImplementation((ms, value, options) => delay(ms === 1000 ? 25 : ms, value, options));
+      // The observer uses the named export for its abortable confirmation loop.
+      syncBuiltinESMExports();
+      onTestFinished(() => {
+        timers.mockRestore();
+        vi.useRealTimers();
+        syncBuiltinESMExports();
+      });
+    }
     const directory = await mkdtemp(join(tmpdir(), 'factory-family-freshness-'));
     initializeState(directory);
     const row = {
@@ -35,6 +51,15 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
     });
     let update: ((value: unknown) => void) | undefined;
     const confirmations: ((value: unknown) => void)[] = [];
+    const waitForConfirmations = (count: number, timeout: number) =>
+      vi.waitFor(
+        async () => {
+          if (scenario === 'stale' && confirmations.length < count)
+            await vi.advanceTimersByTimeAsync(250);
+          expect(confirmations).toHaveLength(count);
+        },
+        { timeout }
+      );
     const host = await websocketProtocol((raw, send) => {
       const request = z
         .object({
@@ -105,7 +130,7 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
         event: { type: 'turn-item.updated', threadId: 'owner', payload: item('completed') },
       });
       // No local inactivity read is needed to start confirmation. No shell update is sent.
-      await vi.waitFor(() => expect(confirmations).toHaveLength(1), { timeout: 3000 });
+      await waitForConfirmations(1, 3000);
       expect(observer.activity('owner').items).toMatchObject([
         { itemId: 'historical', status: 'completed' },
       ]);
@@ -133,7 +158,7 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
         await vi.waitFor(() => expect(observer.inactive('owner', 'run')).toBe('idle'));
         expect(confirmations).toHaveLength(1);
       } else {
-        await vi.waitFor(() => expect(confirmations).toHaveLength(2), { timeout: 4000 });
+        await waitForConfirmations(2, 4000);
         expect(observer.inactive('owner', 'run')).toBe('busy');
         if (scenario === 'stale') {
           confirmations[1]?.({ snapshotSequence: 15, threads: [row] });

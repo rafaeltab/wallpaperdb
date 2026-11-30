@@ -6,7 +6,11 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 import { expect, it, vi } from 'vitest';
 import { protocol } from './fixtures/setup.js';
-import { stopOwnedProcesses, stopProcess as stop } from './fixtures/processes.js';
+import {
+  fasterObservationIntervals,
+  stopOwnedProcesses,
+  stopProcess as stop,
+} from './fixtures/processes.js';
 it('retains a parked job across process loss and never repeats an uncertain resume delivery', async () => {
   const host = await protocol();
   const socket = createServer().listen(0, '127.0.0.1');
@@ -33,8 +37,8 @@ it('retains a parked job across process loss and never repeats an uncertain resu
     FACTORY_T3_MCP_AUTHORIZATION_FILE: authorization,
   };
   const children: ChildProcess[] = [];
-  const launch = () => {
-    const child = spawn(process.execPath, [resolve('dist/main.js')], {
+  const launch = (...nodeOptions: string[]) => {
+    const child = spawn(process.execPath, [...nodeOptions, resolve('dist/main.js')], {
       env,
       stdio: 'ignore',
       detached: true,
@@ -48,7 +52,7 @@ it('retains a parked job across process loss and never repeats an uncertain resu
       interval: 30,
     });
   const status = async () => (await fetch(`${origin}/api/job`)).json();
-  let child = launch();
+  let child = launch('--import', fasterObservationIntervals);
   try {
     await ready();
     const initial = z.object({ intent: z.object({ id: z.string() }).passthrough() }).parse(
@@ -85,7 +89,7 @@ it('retains a parked job across process loss and never repeats an uncertain resu
       { timeout: 10000, interval: 30 }
     );
     await stop(child);
-    child = launch();
+    child = launch('--import', fasterObservationIntervals);
     await ready();
     expect(await status()).toMatchObject({
       intent: initial.intent,

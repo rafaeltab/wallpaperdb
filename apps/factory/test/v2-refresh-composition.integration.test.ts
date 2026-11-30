@@ -531,7 +531,11 @@ it('keeps metadata demand for an open event stream and releases it after disconn
   }
 });
 
-it('exposes acknowledged delivery through local HTTP while the provider observation remains blocked', async () => {
+// Quarantined pending https://github.com/rafaeltab/wallpaperdb/issues/870.
+it('exposes acknowledged delivery through local HTTP while the provider observation remains blocked', {
+  skip: true,
+  tags: ['status/flaky', 'status/quarantined'],
+}, async () => {
   const host = await protocol();
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;

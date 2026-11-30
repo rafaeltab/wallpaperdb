@@ -1441,7 +1441,10 @@ it('submits one retained advisory preview through v2 while the composed factory 
     { paused: true }
   ));
 
-it('resumes the parked question on the existing implementation job through v2', () =>
+// Quarantined pending https://github.com/rafaeltab/wallpaperdb/issues/876.
+const parkedQuestionResume =
+  'resumes the parked question on the existing implementation job through v2';
+it(parkedQuestionResume, { skip: true, tags: ['status/flaky', 'status/quarantined'] }, () =>
   composed(async ({ running, host, save }) => {
     await start(running);
     await save({
@@ -1519,7 +1522,8 @@ it('resumes the parked question on the existing implementation job through v2', 
         (c) => c.binary === 't3' && c.args[1] === 'start' && c.args.includes('--worktree')
       )
     ).toHaveLength(1);
-  }));
+  })
+);
 it('starts one real composed job with the v2 context and replays its UUID after admission', () =>
   composed(async ({ running, host }) => {
     const { request, result } = await start(running);

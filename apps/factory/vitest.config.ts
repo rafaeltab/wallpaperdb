@@ -6,6 +6,8 @@ export const configuration = {
     name: 'factory',
     tags: [
       { name: 'flaky', description: 'Temporarily skipped while the linked flake is investigated' },
+      { name: 'status/flaky', description: 'Observed inconsistent outcomes' },
+      { name: 'status/quarantined', description: 'Temporarily excluded pending repair' },
     ],
     globals: true,
     environment: 'node',

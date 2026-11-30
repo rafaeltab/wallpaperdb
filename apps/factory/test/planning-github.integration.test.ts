@@ -160,12 +160,18 @@ it.each([undefined, false, true])(
       });
       // Separate controlled discovery data from the actual join protocol. Both
       // use the same public CLI boundary and preserve the caller's async context.
-      await metadata.nodeCommand(
-        'gh',
-        `const { spawnSync } = require('node:child_process');
-const result = spawnSync(${JSON.stringify(join(f.host.directory, 'gh'))}, process.argv.slice(2), { env: { ...process.env, FACTORY_FIXTURE: process.cwd() === ${JSON.stringify(metadata.repository)} ? ${JSON.stringify(metadata.configFile)} : ${JSON.stringify(f.host.configFile)} }, stdio: 'inherit' });
-process.exit(result.status ?? 1);
-`
+      const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+      await writeFile(
+        join(metadata.directory, 'gh'),
+        `#!/bin/sh
+if [ "$(pwd -P)" = ${quote(metadata.repository)} ]; then
+  export FACTORY_FIXTURE=${quote(metadata.configFile)}
+else
+  export FACTORY_FIXTURE=${quote(f.host.configFile)}
+fi
+exec ${quote(join(f.host.directory, 'gh'))} "$@"
+`,
+        { mode: 0o700 }
       );
       process.env.PATH = `${metadata.directory}:${priorPath}`;
       const source = githubPlanning(

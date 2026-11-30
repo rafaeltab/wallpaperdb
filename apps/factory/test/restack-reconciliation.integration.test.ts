@@ -5,12 +5,15 @@ import { expect, it } from 'vitest';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 
-const fixture = (options: Parameters<typeof joinFixture>[0] = {}) =>
-  joinFixture({
+const fixture = async (options: Parameters<typeof joinFixture>[0] = {}) => {
+  const f = await joinFixture({
     ...options,
     looseHeadReads:
       options.inProcess === true && !options.staleHead && options.looseHeadReads !== false,
   });
+  if (options.inProcess === true && !options.staleHead) reuseGitAncestry(f.host.repository);
+  return f;
+};
 
 const persistentFixture = (options: Parameters<typeof joinFixture>[0]) =>
   fixture({ persistentT3Reads: true, ...options });
@@ -221,7 +224,6 @@ it.each(['state', 'combined-state', 'dependencies', 'legacy', 'notification'])(
       reconciliationLimit: 1,
     });
     try {
-      if (kind === 'notification') reuseGitAncestry(f.host.repository);
       await configure(f, { recoveryStatus: 'running', reconcileReview: true });
       await prepare(f);
       const { path, state } = await worker(f);
@@ -458,7 +460,6 @@ it.each(
       reconciliationLimit: limit,
     });
     try {
-      reuseGitAncestry(f.host.repository);
       await configure(f, { reconcileReview: true });
       const original = `${f.host.binary}-original`;
       await rename(f.host.binary, original);

@@ -173,6 +173,18 @@ it('gives automatic work a turn when recurring metadata wins cycle readiness', a
       FACTORY_PORT: '0',
     });
     const snapshot = async () => (await running!.app.inject('/api/scheduler')).json();
+    const catalogReads = async () =>
+      (await host.calls()).filter(
+        (call) =>
+          call.binary === 't3' &&
+          call.args[0] === 'acp-mcp-call' &&
+          call.args[1] === 'orchestrator_capabilities' &&
+          call.args[2] === '{}'
+      );
+    const discoveries = async () =>
+      (await host.calls()).filter(
+        (call) => call.binary === 'gh' && call.args[0] === 'issue' && call.args[1] === 'list'
+      );
     const settled = () =>
       waitForIO(async () => {
         const value = await snapshot();
@@ -185,22 +197,21 @@ it('gives automatic work a turn when recurring metadata wins cycle readiness', a
     await vi.advanceTimersByTimeAsync(0);
     await settled();
     expect((await snapshot()).observations.observedAt).toBe(startedAt + 500);
+    await waitForIO(async () => expect(await catalogReads()).toHaveLength(1));
     for (let second = 0; second < 300; second++) {
       await vi.advanceTimersByTimeAsync(500);
-      await pause(5);
       await vi.advanceTimersByTimeAsync(500);
-      await pause(5);
       if (second % 20 === 0) await running.app.inject('/api/v2/board');
     }
+    // The recurring worker reads the catalog even when it yields the GitHub turn.
+    await waitForIO(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await catalogReads()).toHaveLength(2);
+    });
     await settled();
+    expect(await discoveries()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(500);
-    await waitForIO(async () =>
-      expect(
-        (await host.calls()).filter(
-          (call) => call.binary === 'gh' && call.args[0] === 'issue' && call.args[1] === 'list'
-        ).length
-      ).toBeGreaterThan(0)
-    );
+    await waitForIO(async () => expect((await discoveries()).length).toBeGreaterThan(0));
   } finally {
     vi.useRealTimers();
     await running?.close();

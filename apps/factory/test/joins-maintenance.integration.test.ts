@@ -2080,7 +2080,11 @@ it.each(['C', 'B'])(
   async (branch) => {
     const f = await landedFixture();
     try {
-      reuseGitAncestry(f.host.repository);
+      const t3ReadConfigs = new Map([[f.host.binary, f.host.configFile]]);
+      reuseGitAncestry(
+        f.host.repository,
+        branch === 'B' ? inProcessT3Reads(f.host.repository, t3ReadConfigs) : undefined
+      );
       await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {
         id: `${branch}-job`,
@@ -2200,6 +2204,8 @@ it.each(['C', 'B'])(
       };
       const reviewed = await authority('review');
       const retryInterruptedPublication = async (phase: string) => {
+        // The interruption and later publication checks exercise the native CLI.
+        t3ReadConfigs.clear();
         const resourcePath = join(f.host.directory, 'resource.json');
         const savedResource = await readFile(resourcePath, 'utf8');
         const savedConfig = JSON.parse(await readFile(f.host.configFile, 'utf8'));

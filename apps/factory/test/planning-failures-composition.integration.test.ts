@@ -452,11 +452,12 @@ it('keeps a nonexhausted streak through manual previews, pause/resume and empty 
   const planner = {
     status: 'running',
     interruptCompletes: true,
-    settleDelayMs: 3000,
     proposal: { selected: [], deferred: [] },
   };
+  const settlement = 'planner-settle';
+  const release = `${host.directory}/release-${settlement}`;
   try {
-    await host.save({ planning, planner });
+    await host.save({ planning, planner, holds: [settlement] });
     running = await startFactory(configuration);
     await vi.waitFor(
       async () =>
@@ -489,8 +490,13 @@ it('keeps a nonexhausted streak through manual previews, pause/resume and empty 
         ).toBe(1),
       { timeout: 6000, interval: 20 }
     );
-    // The failure notice is recorded before cleanup finishes. Observe the
-    // existing planner port read-only before requesting a separate manual run.
+    // Keep cleanup pending until the failure notice is visible.
+    await vi.waitFor(
+      async () =>
+        expect(await readFile(`${host.directory}/held-${settlement}`, 'utf8')).toBe(settlement),
+      { timeout: 6000, interval: 20 }
+    );
+    await writeFile(release, 'Failure notice observed');
     const owner = t3Planner({
       ...host.mcp,
       binary: host.binary,
@@ -506,7 +512,7 @@ it('keeps a nonexhausted streak through manual previews, pause/resume and empty 
         }),
       { timeout: 6000, interval: 20 }
     );
-    await host.save({ planning, planner: { ...planner, status: 'completed', settleDelayMs: 0 } });
+    await host.save({ planning, planner: { ...planner, status: 'completed' } });
     const snapshot = (await running.app.inject('/api/v2/board')).json<BoardSnapshot>();
     const action = Object.values(snapshot.entities.actions).find((a) => a.kind === 'preview-plan');
     if (action?.availability.state !== 'available') throw new Error('Missing manual preview');
@@ -572,6 +578,7 @@ it('keeps a nonexhausted streak through manual previews, pause/resume and empty 
       (await running.app.inject('/api/v2/board')).json().meta.factory.planning.notice?.id
     ).toBe(snapshot.meta.factory.planning.notice?.id);
   } finally {
+    await writeFile(release, 'cleanup');
     await running?.close();
     vi.useRealTimers();
     process.env.PATH = previous.path;

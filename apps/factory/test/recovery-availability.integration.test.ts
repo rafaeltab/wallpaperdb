@@ -109,6 +109,16 @@ it.each(['absent', 'ambiguous'] as const)(
         },
       };
       await f.host.save(config);
+      const setInterval = globalThis.setInterval;
+      // Use shorter scheduler intervals for the absent case while provider and OTLP I/O stay real.
+      const intervals =
+        kind === 'absent'
+          ? vi
+              .spyOn(globalThis, 'setInterval')
+              .mockImplementation((handler, ms, ...args) =>
+                setInterval(handler, ms === 1000 ? 250 : ms, ...args)
+              )
+          : undefined;
       const running = await startFactory({
         ...f.host.mcpEnvironment,
         FACTORY_PROJECT: f.host.repository,
@@ -120,6 +130,8 @@ it.each(['absent', 'ambiguous'] as const)(
         FACTORY_OTEL_ENDPOINT: collector.endpoint,
         FACTORY_T3_MCP_ENDPOINT: 'http://controlled.invalid/mcp',
         FACTORY_T3_MCP_AUTHORIZATION_FILE: `${f.host.directory}/mcp-auth`,
+      }).finally(() => {
+        intervals?.mockRestore();
       });
       try {
         await vi.waitFor(
@@ -136,9 +148,10 @@ it.each(['absent', 'ambiguous'] as const)(
         });
         const failedAt = observations.at(-1)?.observed ?? 0;
         await writeFile(path, JSON.stringify(retained));
-        await vi.waitFor(
-          async () =>
-            expect((await running.app.inject('/api/scheduler')).json()).toMatchObject({
+        const questionObservedAt = await vi.waitFor(
+          async () => {
+            const snapshot = (await running.app.inject('/api/scheduler')).json();
+            expect(snapshot).toMatchObject({
               recoveries: [
                 {
                   issue: 4,
@@ -148,17 +161,27 @@ it.each(['absent', 'ambiguous'] as const)(
                   bindingAvailable: true,
                 },
               ],
-            }),
+              observations: { jobsObservedAt: expect.any(Number) },
+            });
+            return snapshot.observations.jobsObservedAt / 1000;
+          },
           { timeout: 15000, interval: 50 }
         );
-        await vi.waitFor(
-          () =>
-            expect(
-              observations.some((item) => item.healthy === 1 && item.observed > failedAt)
-            ).toBe(true),
+        const questionAt = await vi.waitFor(
+          () => {
+            // Use the scheduler's publication time to tie the exported sample to the question.
+            const sample = observations.at(-1);
+            if (
+              !sample ||
+              sample.healthy !== 1 ||
+              sample.observed <= failedAt ||
+              sample.observed < questionObservedAt
+            )
+              throw new Error('No fresh healthy scheduler sample for the observed question');
+            return sample.observed;
+          },
           { timeout: 15000, interval: 50 }
         );
-        const questionAt = observations.at(-1)?.observed ?? 0;
         if (kind === 'absent') await rename(path, `${path}.retained`);
         else await f.host.save({ ...config, duplicate: true });
         await vi.waitFor(
@@ -211,15 +234,15 @@ it.each(['absent', 'ambiguous'] as const)(
           ])
         );
         expect((await running.app.inject('/health')).json()).toEqual({ status: 'ok' });
-        await vi.waitFor(
-          () =>
-            expect(
-              observations.some((item) => item.healthy === 0 && item.observed > questionAt),
-              JSON.stringify(observations)
-            ).toBe(true),
+        const unavailableAt = await vi.waitFor(
+          () => {
+            const sample = observations.at(-1);
+            if (!sample || sample.healthy !== 0 || sample.observed <= questionAt)
+              throw new Error(`No unhealthy recovery sample in ${JSON.stringify(observations)}`);
+            return sample.observed;
+          },
           { timeout: 15000, interval: 50 }
         );
-        const unavailableAt = observations.at(-1)?.observed ?? 0;
         await writeFile(
           path,
           JSON.stringify({

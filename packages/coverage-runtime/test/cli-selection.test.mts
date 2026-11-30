@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -54,6 +54,63 @@ test("tier CLI rejects an unconfigured tier before creating an attempt", async (
 		expect(run.status).not.toBe(0);
 		expect(run.stderr).toMatch(/Select a configured Vitest tier/);
 		expect(existsSync(join(directory, "runs"))).toBe(false);
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("the workspace-configured tier runs without the coverage preload", async () => {
+	const root = repositoryRoot();
+	const workspace = join(root, "packages/coverage-runtime");
+	const directory = await mkdtemp(join(tmpdir(), "workspace-tier-"));
+	try {
+		await Promise.all([
+			symlink(join(workspace, "node_modules"), join(directory, "node_modules")),
+			writeFile(join(directory, "package.json"), '{"type":"module"}'),
+			writeFile(
+				join(directory, "vitest.config.mjs"),
+				"export default {test:{globals:true,include:['worker.test.mjs']}};",
+			),
+			writeFile(
+				join(directory, "worker.test.mjs"),
+				`test("worker environment", () => {
+					expect(process.env.NODE_OPTIONS ?? "").toBe("");
+					expect(process.env.WALLPAPERDB_COVERAGE_NATIVE_SOURCES).toBeUndefined();
+				});`,
+			),
+			writeFile(
+				join(directory, "matrix.json"),
+				JSON.stringify({
+					workspaces: [],
+					tiers: [
+						{
+							id: "workspace-test",
+							workspace: "packages/coverage-runtime",
+							runtime: directory,
+							config: "vitest.config.mjs",
+							script: "test:unit",
+							strategy: "source-vite",
+							coverage: false,
+							containers: false,
+							args: [],
+						},
+					],
+				}),
+			),
+		]);
+		const env = {
+			...process.env,
+			NODE_OPTIONS: "",
+			WALLPAPERDB_COVERAGE_NATIVE_SOURCES: undefined,
+			WALLPAPERDB_COVERAGE_REPO_OUTPUT_ROOT: directory,
+		};
+		const run = spawnSync(
+			process.execPath,
+			[join(workspace, "dist/run-tier.mjs"), "workspace-test"],
+			{ encoding: "utf8", env, timeout: 30000 },
+		);
+		expect(run.status, run.stdout + run.stderr).toBe(0);
+		expect(run.stdout).toContain("1 passed");
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}

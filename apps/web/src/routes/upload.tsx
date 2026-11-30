@@ -2,7 +2,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { AlertCircle, Check, Copy, FileImage, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { WallpaperSources } from '@/components/upload/wallpaper-sources';
 import { UploadAuthGate } from '@/components/upload-auth-gate';
 import { UploadActionButtons } from '@/components/upload/upload-action-buttons';
 import { WallpaperUploadSelection } from '@/components/upload/upload-admission';
@@ -95,16 +94,13 @@ export function UploadPage() {
       <div data-testid="upload-page" className="max-w-2xl mx-auto px-4 py-8">
         <Card>
           <CardHeader>
-            <CardTitle className="text-2xl">Upload Wallpapers</CardTitle>
+            <CardTitle className="text-2xl">Upload wallpapers</CardTitle>
             <CardDescription>
-              Add wallpapers to your collection. Supported formats: JPEG, PNG, and WebP images. You
-              can upload up to {MAX_FILES_PER_BATCH} files at a time.
+              Each image creates a separate wallpaper. Upload up to {MAX_FILES_PER_BATCH} JPEG, PNG,
+              or WebP images at a time.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
-            <WallpaperSources />
-            <RecentCreations />
-            <p className="text-sm font-medium">Create a separate Wallpaper for each image</p>
             {/* Drop Zone */}
             <WallpaperUploadSelection
               onFilesSelected={handleFilesSelected}
@@ -136,8 +132,7 @@ export function UploadPage() {
                 <div data-testid="upload-status-summary" className="flex flex-wrap gap-2">
                   {counts.confirming > 0 && (
                     <span className="text-sm">
-                      {counts.confirming} awaiting durable confirmation. Check recent creations
-                      above.
+                      {counts.confirming} awaiting confirmation.
                     </span>
                   )}
                   {counts.success > 0 && (
@@ -233,4 +228,3 @@ export function UploadPage() {
     </UploadAuthGate>
   );
 }
-import { RecentCreations } from '@/components/upload/recent-creations';

@@ -1,5 +1,4 @@
-vi.mock('@/components/upload/wallpaper-sources',()=>({WallpaperSources:()=>null}));
-import {UploadDropZone} from '@/components/upload/upload-drop-zone';
+import { UploadDropZone } from '@/components/upload/upload-drop-zone';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
@@ -18,8 +17,11 @@ vi.mock('sonner', () => ({
   },
 }));
 
-vi.mock('@/components/upload/upload-admission',()=>({WallpaperUploadSelection:(props:React.ComponentProps<typeof UploadDropZone>)=><UploadDropZone {...props}/>}));
-vi.mock('@/components/upload/recent-creations',()=>({RecentCreations:()=>null}));
+vi.mock('@/components/upload/upload-admission', () => ({
+  WallpaperUploadSelection: (props: React.ComponentProps<typeof UploadDropZone>) => (
+    <UploadDropZone {...props} />
+  ),
+}));
 
 vi.mock('@/components/upload-auth-gate', () => ({
   UploadAuthGate: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -80,7 +82,7 @@ describe('UploadPage', () => {
     render(<UploadPage />);
 
     expect(screen.getByTestId('upload-page')).toBeInTheDocument();
-    expect(screen.getByText(/Supported formats: JPEG, PNG, and WebP images/)).toBeInTheDocument();
+    expect(screen.getByText(/Each image creates a separate wallpaper/)).toBeInTheDocument();
     expect(screen.getByTestId('upload-page')).not.toHaveTextContent(/MP4|WebM|videos|200 MB/i);
     expect(screen.getByTestId('drop-zone')).toBeInTheDocument();
     expect(screen.getByTestId('upload-progress-status')).toHaveTextContent('Upload complete');
@@ -91,6 +93,7 @@ describe('UploadPage', () => {
     expect(screen.getByTestId('upload-file-list')).toBeInTheDocument();
     expect(screen.getAllByTestId('upload-file-item')).toHaveLength(1);
     expect(screen.getByTestId('clear-completed-button')).toBeInTheDocument();
+
   });
 
   it('exposes the failed-status selector when upload failures are present', () => {
@@ -131,9 +134,12 @@ describe('UploadPage', () => {
     render(<UploadPage />);
 
     expect(screen.getByTestId('upload-failed-count')).toHaveTextContent('1 failed');
-    expect(screen.getByTestId('upload-file-item')).toHaveTextContent(
+    const failedFile = screen.getByTestId('upload-file-item');
+    expect(failedFile).toHaveTextContent('fixture-b.jpg');
+    expect(failedFile).toHaveTextContent(
       'Image dimensions 10001x10000 exceed the 100MP limit.'
     );
+    expect(screen.queryByText('Recover a previous upload')).not.toBeInTheDocument();
     expect(screen.getByTestId('retry-failed-button')).toBeInTheDocument();
   });
 });

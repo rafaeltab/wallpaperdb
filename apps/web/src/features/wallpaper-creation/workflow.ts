@@ -55,7 +55,7 @@ export async function uploadFirstSource<TFile>(
       ? candidate
       : await api.accept(asset, candidate.candidateId, intent, signal);
   if (accepted.status === 'rejected' || accepted.status === 'cancelled')
-    throw new Error('Asset did not accept this Source. Check recent creations before retrying.');
+    throw new Error('This image could not be accepted. Check its format and size before retrying.');
   if (accepted.status !== 'accepted') return { kind: 'pending', wallpaper };
   if (!(await waitFor((w) => w.state === 'published'))) return { kind: 'pending', wallpaper };
   return { kind: 'published', wallpaper };

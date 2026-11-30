@@ -77,41 +77,29 @@ afterAll(async () => {
   await postgres?.stop();
   await tester.destroy();
 });
-it('accepts exact original bytes through HTTP and publishes sufficient committed logical confirmation over the protected application channel', async () => {
-  const lifecycle = ManagedRuntime.make(
-    lifecyclePostgresLayer({
-      databaseUrl: postgres.getConnectionUri(),
-      revision: authority.identity,
-      ...authority.delivery,
-      leaseMs: 1000,
-    })
-  );
-  const persistence = sourcePostgresLayer({
-    databaseUrl: postgres.getConnectionUri(),
-    ...authority.delivery,
-    leaseMs: 1000,
-  });
+function compositionBytes() {
   const s3 = tester.getS3();
-  const bytes = sourceStorageLayer({
+  return sourceStorageLayer({
     endpoint: s3.endpoints.fromHost,
     region: 'us-east-1',
     accessKeyId: s3.options.accessKey,
     secretAccessKey: s3.options.secretKey,
     bucket: 'composition-private',
   });
-  const sourceServices = sourcesLayer({
+}
+
+function composedSources(
+  persistence: ReturnType<typeof sourcePostgresLayer>,
+  bytes: ReturnType<typeof compositionBytes>
+) {
+  return sourcesLayer({
     revision: authority.identity,
     types: authority.assetTypes,
   }).pipe(Layer.provide(Layer.merge(persistence, bytes)));
-  const publisher = ManagedRuntime.make(
-    sourceConfirmationsLayer({
-      url,
-      credential: authority.broker.service,
-      applications: authority.applications,
-      ...authority.delivery,
-    }).pipe(Layer.provide(persistence))
-  );
-  const app = await createHttpApp(
+}
+
+function sourceHttp(sourceServices: ReturnType<typeof composedSources>) {
+  return createHttpApp(
     { nodeEnv: 'test', port: 3003 },
     Layer.merge(
       Layer.succeed(Availability, {
@@ -135,6 +123,33 @@ it('accepts exact original bytes through HTTP and publishes sufficient committed
       ),
     }
   );
+}
+
+it('accepts exact original bytes through HTTP and publishes sufficient committed logical confirmation over the protected application channel', async () => {
+  const lifecycle = ManagedRuntime.make(
+    lifecyclePostgresLayer({
+      databaseUrl: postgres.getConnectionUri(),
+      revision: authority.identity,
+      ...authority.delivery,
+      leaseMs: 1000,
+    })
+  );
+  const persistence = sourcePostgresLayer({
+    databaseUrl: postgres.getConnectionUri(),
+    ...authority.delivery,
+    leaseMs: 1000,
+  });
+  const bytes = compositionBytes();
+  const sourceServices = composedSources(persistence, bytes);
+  const publisher = ManagedRuntime.make(
+    sourceConfirmationsLayer({
+      url,
+      credential: authority.broker.service,
+      applications: authority.applications,
+      ...authority.delivery,
+    }).pipe(Layer.provide(persistence))
+  );
+  const app = await sourceHttp(sourceServices);
   try {
     const created = await lifecycle.runPromise(
       LifecycleStore.use((s) =>
@@ -653,6 +668,96 @@ it('accepts exact original bytes through HTTP and publishes sufficient committed
     await lifecycle.dispose();
   }
 });
+
+it('allows withdrawal, addition and replacement at the sixteen-Source limit through HTTP', async () => {
+  const options = {
+    databaseUrl: postgres.getConnectionUri(),
+    ...authority.delivery,
+    leaseMs: 1000,
+  };
+  const lifecycle = ManagedRuntime.make(
+    lifecyclePostgresLayer({ ...options, revision: authority.identity })
+  );
+  const app = await sourceHttp(composedSources(sourcePostgresLayer(options), compositionBytes()));
+  try {
+    const created = await lifecycle.runPromise(
+      LifecycleStore.use((store) =>
+        store.accept({
+          revision: authority.identity,
+          applicationId: 'wallpaper',
+          canonical: 'source-capacity',
+          correlation: { commandId: 'source-capacity', applicationReference: 'source-capacity' },
+          decision: {
+            kind: 'create',
+            assetType: 'wallpaper',
+            owner: { namespace: 'clerk-test', subject: 'owner' },
+          },
+          context: { occurrence: { source: 'https://test/wallpaper', id: 'source-capacity' } },
+        })
+      )
+    );
+    if (created.outcome !== 'created') throw new Error('Expected Asset');
+    const asset = `/assets/${created.assetId}`;
+    const png = await sharp({ create: { width: 4, height: 3, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer();
+    const headers = { authorization: 'Bearer owner' };
+    const upload = async (revision: number, targetSourceId?: string) => {
+      const expectedSourceSetRevision = String(revision);
+      const payload = targetSourceId
+        ? { operation: 'replace-one', targetSourceId, expectedSourceSetRevision }
+        : { operation: 'add', expectedSourceSetRevision };
+      const created = await app.inject({
+        method: 'POST',
+        url: `${asset}/source-candidates`,
+        headers: { ...headers, 'idempotency-key': `capacity-${revision}` },
+        payload,
+      });
+      expect(created.statusCode).toBe(201);
+      const candidate = `${asset}/source-candidates/${created.json<{ candidateId: string }>().candidateId}`;
+      const prepared = await app.inject({
+        method: 'PUT',
+        url: `${candidate}/bytes`,
+        headers: { ...headers, 'content-type': 'application/octet-stream' },
+        payload: png,
+      });
+      expect(prepared.json()).toMatchObject({ status: 'ready' });
+      const accepted = await app.inject({
+        method: 'POST',
+        url: `${candidate}/accept`,
+        headers,
+        payload,
+      });
+      expect(accepted.statusCode).toBe(200);
+      return accepted.json<{ sourceId: string }>().sourceId;
+    };
+
+    const first = await upload(0);
+    const second = await upload(1);
+    for (let revision = 2; revision < 16; revision++) await upload(revision);
+    const withdrawn = await app.inject({
+      method: 'DELETE',
+      url: `${asset}/sources/${second}`,
+      headers,
+      payload: { expectedSourceSetRevision: '16' },
+    });
+    expect(withdrawn.statusCode).toBe(200);
+    await upload(17);
+    const replacement = await upload(18, first);
+    const list = await app.inject({ url: `${asset}/sources`, headers });
+    expect(list.statusCode).toBe(200);
+    const result = list.json<{ sourceSetRevision: string; sources: { sourceId: string }[] }>();
+    expect(result.sourceSetRevision).toBe('19');
+    expect(result.sources).toHaveLength(16);
+    const ids = result.sources.map(({ sourceId }) => sourceId);
+    expect(ids).toContain(replacement);
+    expect(ids).not.toContain(first);
+    expect(ids).not.toContain(second);
+  } finally {
+    await app.close();
+    await lifecycle.dispose();
+  }
+}, 60000);
 
 it('fences late upload and immutable preparation completion after terminal deletion', async () => {
   const lifecycle = ManagedRuntime.make(

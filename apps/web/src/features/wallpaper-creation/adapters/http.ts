@@ -83,7 +83,7 @@ async function request(url: string, init: RequestInit = {}, sourceManagement = f
             ? 'Asset rejected this image under its current policy.'
             : response.status === 409
               ? 'This upload conflicts with its current state. Refresh its durable status before retrying.'
-              : 'Service unavailable. Your accepted creation remains available in recent creations. Retry with the same file.'
+              : 'The upload service is temporarily unavailable. Try again with the same file.'
     );
   return response;
 }
@@ -201,62 +201,6 @@ export function browserCreationApi(): CreationApi<File> {
         signal.addEventListener('abort', abort, { once: true });
       }),
   };
-}
-export async function recentCreations(
-  signal?: AbortSignal,
-  cursor?: string
-): Promise<{ readonly wallpapers: readonly WallpaperStatus[]; readonly nextCursor?: string }> {
-  const value = object(
-    await (
-      await request(
-        `${wallpaperUrl}/wallpapers${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
-        { signal }
-      )
-    ).json()
-  );
-  if (
-    !Array.isArray(value.wallpapers) ||
-    value.wallpapers.length > 100 ||
-    (value.nextCursor !== undefined &&
-      (typeof value.nextCursor !== 'string' ||
-        value.nextCursor.length === 0 ||
-        value.nextCursor.length > 160))
-  )
-    throw new Error('Invalid Wallpaper list');
-  const wallpapers = value.wallpapers.map(status);
-  const result: WallpaperStatus[] = [];
-  // Keep progress lookups bounded while Asset retains authority for candidate facts.
-  for (const wallpaper of wallpapers) {
-    if (wallpaper.state !== 'accepting-source' || !wallpaper.assetId || !wallpaper.candidateId) {
-      result.push(wallpaper);
-      continue;
-    }
-    try {
-      const current = candidate(
-        await (
-          await request(
-            `${assetUrl}/assets/${encodeURIComponent(wallpaper.assetId)}/source-candidates/${encodeURIComponent(wallpaper.candidateId)}`,
-            { signal }
-          )
-        ).json()
-      );
-      result.push({ ...wallpaper, candidateStatus: current.status });
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      result.push({ ...wallpaper, candidateStatus: 'unavailable' });
-    }
-  }
-  return {
-    wallpapers: result,
-    ...(typeof value.nextCursor === 'string' ? { nextCursor: value.nextCursor } : {}),
-  };
-}
-export async function downloadOriginal(wallpaper: WallpaperStatus, signal: AbortSignal) {
-  if (!wallpaper.assetId) return;
-  const current = await ownedSources(wallpaper.assetId, signal);
-  const selected = current.sources.find((source) => source.sourceId === current.defaultSourceId);
-  if (!selected) throw new Error('Accepted Source is unavailable. Refresh Sources and retry.');
-  return downloadSourceOriginal(wallpaper.assetId, selected.sourceId, signal);
 }
 export async function selectSourceDefault(
   assetId: string,

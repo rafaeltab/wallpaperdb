@@ -59,7 +59,7 @@ describe('App upload notification navigation', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await screen.findByText('Upload Wallpapers');
+    await screen.findByText('Upload wallpapers');
     await waitFor(()=>expect(screen.getByTestId('file-input')).not.toBeDisabled());
     await user.upload(screen.getByTestId('file-input'), new File(['picture'], 'wallpaper.jpg', { type: 'image/jpeg' }));
     const notifications = screen.getByRole('region', { name: /Notifications/ });
@@ -71,7 +71,7 @@ describe('App upload notification navigation', () => {
 
     await user.click(within(notifications).getByText('Uploading 0/1 files'));
     await waitFor(() => expect(window.location.pathname).toBe(`${basePath}/upload`));
-    expect(await screen.findByText('Upload Wallpapers')).toBeInTheDocument();
+    expect(await screen.findByText('Upload wallpapers')).toBeInTheDocument();
     expect(screen.getByText('wallpaper.jpg')).toBeInTheDocument();
   });
 });

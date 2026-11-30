@@ -20,10 +20,10 @@ export function WallpaperUploadSelection({
   });
   return (
     <div className="space-y-2">
-      {policy.isPending && <p>Loading upload policy…</p>}
+      {policy.isPending && <p role="status">Getting uploads ready…</p>}
       {policy.isError && (
         <p role="alert">
-          Upload policy is temporarily unavailable. Refresh it before selecting images.
+          Uploads are temporarily unavailable.
         </p>
       )}
       <UploadDropZone
@@ -37,14 +37,6 @@ export function WallpaperUploadSelection({
             : undefined
         }
       />
-      <button
-        type="button"
-        className="text-xs underline"
-        disabled={policy.isFetching}
-        onClick={() => void policy.refetch()}
-      >
-        Refresh upload policy
-      </button>
     </div>
   );
 }

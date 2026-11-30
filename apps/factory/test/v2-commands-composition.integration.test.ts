@@ -500,8 +500,15 @@ it.each(['missing receipt', 'dirty checkout', 'mismatched receipt commit'])(
     })
 );
 
-it('continues an implementation repaired by an ordinary message in its existing thread', () =>
-  composed(async ({ running, host, save }) => {
+it('continues an implementation repaired by an ordinary message in its existing thread', () => {
+  const setInterval = globalThis.setInterval;
+  // Let the scheduler and board observe the repair sooner with real provider I/O.
+  const intervals = vi
+    .spyOn(globalThis, 'setInterval')
+    .mockImplementation((handler, ms, ...args) =>
+      setInterval(handler, ms === 1000 ? 100 : ms, ...args)
+    );
+  return composed(async ({ running, host, save }) => {
     await start(running);
     const resourcePath = `${host.directory}/resource.json`;
     const prior = JSON.parse(await readFile(resourcePath, 'utf8'));
@@ -607,7 +614,10 @@ it('continues an implementation repaired by an ordinary message in its existing 
     expect(await readFile(`${prior.worktreePath}/repaired.txt`, 'utf8')).toBe(
       'Manually repaired in the existing session'
     );
-  }));
+  }).finally(() => {
+    intervals.mockRestore();
+  });
+});
 
 it('retains manual repair across restart and rejects incompatible follow-up state', ({
   onTestFinished,

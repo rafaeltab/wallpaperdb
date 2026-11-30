@@ -2,10 +2,24 @@ import { mkdtemp, mkdir, writeFile, chmod, readFile, rm, rename } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runProtocol } from './protocol.js';
 import { stripTypeScriptTypes } from 'node:module';
 import { observedProtocol } from './observed-protocol.js';
 import { persistentT3Reads } from './persistent-protocol.js';
+
+async function readTrace(path: string) {
+  for (let attempt = 1; ; attempt++) {
+    const lines = (await readFile(path, 'utf8')).split('\n');
+    const incomplete = lines.pop();
+    const records = lines.filter(Boolean).map((line) => JSON.parse(line));
+    if (!incomplete) return records;
+    if (attempt === 50) throw new SyntaxError(`Incomplete trace record in ${path}`);
+    // A concurrent appender may still be writing the last record.
+    await delay(10);
+  }
+}
+
 export async function protocol(options: { origin?: boolean; persistentT3Reads?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'factory-protocol-'));
   const repository = join(directory, 'repo');
@@ -104,16 +118,8 @@ export async function protocol(options: { origin?: boolean; persistentT3Reads?: 
       await writeFile(next, JSON.stringify({ ...config, ...patch }));
       await rename(next, configFile);
     },
-    calls: async () =>
-      (await readFile(join(directory, 'calls.jsonl'), 'utf8'))
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line)),
-    githubRequests: async () =>
-      (await readFile(join(directory, 'github-requests.jsonl'), 'utf8'))
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line)),
+    calls: () => readTrace(join(directory, 'calls.jsonl')),
+    githubRequests: () => readTrace(join(directory, 'github-requests.jsonl')),
     observationConnections: observations.connections,
     cleanup: async () => {
       try {

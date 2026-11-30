@@ -7,6 +7,26 @@ import { joinFixture } from './fixtures/join.js';
 const persistentFixture = (options: Parameters<typeof joinFixture>[0]) =>
   joinFixture({ persistentT3Reads: true, ...options });
 
+async function routeThreadShowRace(
+  binary: string,
+  original: string,
+  injectRace: string,
+  marker: string
+) {
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  // The fixture can inject the race only during a thread show before the marker exists.
+  await writeFile(
+    binary,
+    `#!/bin/sh
+if [ "$1" = thread ] && [ "$2" = show ] && [ ! -e ${quote(marker)} ]; then
+  exec ${quote(injectRace)} "$@"
+fi
+exec ${quote(original)} "$@"
+`,
+    { mode: 0o700 }
+  );
+}
+
 it('retries recovery preparation after a capability failure without claiming an external launch', async () => {
   const execution = {
     model: 'gpt-6.2-sol',
@@ -285,7 +305,9 @@ it.each([false, true].flatMap((replace) => [false, true].map((legacy) => ({ repl
     try {
       const original = `${f.host.binary}-original`;
       await rename(f.host.binary, original);
-      await f.host.nodeCommand(
+      const marker = join(f.host.directory, 'owner-injected');
+      const useRouter = !replace && !legacy;
+      const injectRace = await f.host.nodeCommand(
         't3-wrapper',
         `
         import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
@@ -314,10 +336,11 @@ it.each([false, true].flatMap((replace) => [false, true].map((legacy) => ({ repl
         const result = spawnSync(${JSON.stringify(original)}, process.argv.slice(2), { env: process.env, stdio: 'inherit' });
         process.exit(result.status ?? 1);
       `,
-        { path: f.host.binary, module: true }
+        { path: useRouter ? undefined : f.host.binary, module: true }
       );
+      if (useRouter) await routeThreadShowRace(f.host.binary, original, injectRace, marker);
       for (let n = 0; n < 5; n++) await prepare(f);
-      expect(await readFile(join(f.host.directory, 'owner-injected'), 'utf8')).toBe('true');
+      expect(await readFile(marker, 'utf8')).toBe('true');
       const sends = (await f.host.calls()).filter((c) => c.args[1] === 'send');
       expect(sends.map((c) => c.args[2])).toEqual(replace ? [] : ['restacker']);
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(!replace);
@@ -458,18 +481,7 @@ it.each(
     `,
         { module: true }
       );
-      const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-      // The fixture can inject the race only during a thread show before the marker exists.
-      await writeFile(
-        f.host.binary,
-        `#!/bin/sh
-if [ "$1" = thread ] && [ "$2" = show ] && [ ! -e ${quote(raceMarker)} ]; then
-  exec ${quote(injectRace)} "$@"
-fi
-exec ${quote(original)} "$@"
-`,
-        { mode: 0o700 }
-      );
+      await routeThreadShowRace(f.host.binary, original, injectRace, raceMarker);
       await prepare(f);
       const { path, state } = await worker(f);
       state.thread.status = 'completed';

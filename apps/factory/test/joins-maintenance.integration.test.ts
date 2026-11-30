@@ -736,7 +736,7 @@ it.each(['valid', 'conflicting', 'retired-target'] as const)(
       expectedStage: 'implementation' as const,
     });
     try {
-      if (kind === 'retired-target') reuseGitAncestry(f.host.repository);
+      reuseGitAncestry(f.host.repository);
       if (!f.issues.reconcile) throw new Error('Missing reconciliation');
       await Effect.runPromise(f.issues.reconcile());
       const assertions: import('../src/adapters/github/index.js').VerifiedPrerequisite[] =

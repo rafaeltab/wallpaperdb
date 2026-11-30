@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
+import { readRecord, recordNames } from '../../src/platform/index.js';
 import { joinFixture } from './join.js';
 import { stopOwnedProcesses, stopProcess as stop } from './processes.js';
 
@@ -18,9 +19,11 @@ export function testRestackRestart(boundary: string, edit = '') {
     });
     const { host, git } = f;
     const initial = JSON.parse(await readFile(host.configFile, 'utf8'));
-    await host.save({ ...initial, hold: boundary, reconcileReview: boundary === 'recovery-send' });
+    const protocol = { ...initial, hold: boundary, reconcileReview: boundary === 'recovery-send' };
+    await host.save(protocol);
     const marker = join(host.directory, 'held');
     const release = join(host.directory, 'release');
+    const releaseRetarget = join(host.directory, 'release-base');
     if (boundary === 'local' || boundary === 'remote') {
       const hook =
         boundary === 'local'
@@ -106,6 +109,17 @@ exec ${quote(originalGit)} "$@"
       await stop(child);
       await pending;
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(false);
+      let heldOperation: string | undefined;
+      if (boundary === 'recovery-send') {
+        const root = join(host.directory, 'joins');
+        const [key, other] = (await recordNames(root)).filter((name) =>
+          /^[a-f0-9]{64}$/.test(name)
+        );
+        if (!key || other) throw new Error('Expected exactly one retained join operation');
+        heldOperation = join(root, key);
+        expect(await readRecord(heldOperation, 'request.json')).toEqual({ numbers: [3, 4] });
+        expect(await readRecord(heldOperation, 'complete.json')).toBeNull();
+      }
       await writeFile(release, 'release controlled endpoint');
       await vi.waitFor(
         async () => expect(await readFile(join(host.directory, 'released'), 'utf8')).toBeTruthy(),
@@ -136,8 +150,20 @@ exec ${quote(originalGit)} "$@"
         if (edit === 'ci') live.newCI = 'FAILURE';
         await writeFile(path, JSON.stringify(live));
       }
+      if (heldOperation) await host.save({ ...protocol, holds: ['base'] });
       child = launch();
       await ready();
+      if (heldOperation) {
+        await vi.waitFor(
+          async () =>
+            expect(await readFile(join(host.directory, 'held-base'), 'utf8')).toBe('base'),
+          { timeout: 30000, interval: 30 }
+        );
+        expect(await readRecord(heldOperation, 'intent.json')).toMatchObject({ numbers: [3, 4] });
+        expect(await readRecord(heldOperation, 'complete.json')).toBeNull();
+        expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(false);
+        await writeFile(releaseRetarget, 'Observed the published head before completion');
+      }
       if (edit) {
         // Exercise recovery through the public driving port as well as startup.
         const ports = f.reopen();
@@ -178,14 +204,30 @@ exec ${quote(originalGit)} "$@"
         }
         return;
       }
-      await vi.waitFor(
-        async () =>
-          expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(true),
+      const completion = await vi.waitFor(
+        async () => {
+          if (heldOperation) {
+            const certificate = await readRecord(heldOperation, 'complete.json');
+            expect(
+              certificate,
+              'Restarted Factory did not complete the retained join'
+            ).toMatchObject({
+              commit: expect.stringMatching(/^[a-f0-9]{40}$/),
+            });
+            return certificate;
+          }
+          expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(true);
+          return undefined;
+        },
         { timeout: 30000, interval: 30 }
       );
       const observed = await Effect.runPromise(f.reopen().inspect(5));
       const head = observed.prerequisite?.base;
       expect(head).toBeTruthy();
+      if (heldOperation) {
+        expect(observed.blockersReady).toBe(true);
+        expect(completion).toMatchObject({ commit: head });
+      }
       expect(git('log', '--format=%s', `${host.base}..${head}`)).toBe('C\nD\nB\nA');
       expect(git('rev-list', '--merges', `${host.base}..${head}`)).toBe('');
       expect(git('ls-remote', '--heads', 'origin', 'refs/heads/D').split(/\s/)[0]).toBe(f.d);
@@ -225,6 +267,7 @@ exec ${quote(originalGit)} "$@"
       );
     } finally {
       await writeFile(release, 'cleanup');
+      if (boundary === 'recovery-send') await writeFile(releaseRetarget, 'cleanup');
       await stopOwnedProcesses(children);
       await f.close();
     }

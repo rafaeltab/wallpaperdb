@@ -121,10 +121,20 @@ it('maintains issue-only descendants through the shared budget after landing wit
   const f = await landedFixture({ persistentT3Reads: false });
   const { host, git, merged } = f;
   const stop = new AbortController();
+  let quotaTime = Date.now();
+  const pacingDelays: number[] = [];
   const read = githubRequests({
     project: host.repository,
     directory: host.directory,
     signal: stop.signal,
+    clock: {
+      now: () => quotaTime,
+      wait: async (delay, signal) => {
+        signal.throwIfAborted();
+        pacingDelays.push(delay);
+        quotaTime += delay;
+      },
+    },
   });
   const issues = githubIssues({ ...f.config, read });
   try {
@@ -146,6 +156,7 @@ it('maintains issue-only descendants through the shared budget after landing wit
     if (!reopened.reconcile) throw new Error('Missing reconciliation');
     await Effect.runPromise(reopened.reconcile());
     expect(git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0]).toBe(head);
+    expect(pacingDelays).toContain(1000);
     console.log(
       JSON.stringify({
         provenance:

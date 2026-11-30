@@ -2477,7 +2477,6 @@ it.each(['C', 'B'])(
 
 it('finishes scheduler admission when an admitted repair waits for COMPLEX descendant review', async () => {
   const f = await landedFixture({
-    persistentT3Reads: false,
     conflict: true,
     restack: { outcome: 'COMPLEX', review: true },
   });

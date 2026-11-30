@@ -13,7 +13,8 @@ import { websocketProtocol } from './fixtures/websocket.js';
 it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
   'confirms managed inactivity in the background when shell updates are suppressed: %s',
   async (scenario) => {
-    if (scenario === 'stale') {
+    const accelerateConfirmations = scenario === 'stale' || scenario === 'resumed';
+    if (accelerateConfirmations) {
       vi.useFakeTimers({ toFake: ['Date'] });
       const delay = promiseTimers.setTimeout;
       const timers = vi
@@ -54,7 +55,7 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
     const waitForConfirmations = (count: number, timeout: number) =>
       vi.waitFor(
         async () => {
-          if (scenario === 'stale' && confirmations.length < count)
+          if (accelerateConfirmations && confirmations.length < count)
             await vi.advanceTimersByTimeAsync(250);
           expect(confirmations).toHaveLength(count);
         },

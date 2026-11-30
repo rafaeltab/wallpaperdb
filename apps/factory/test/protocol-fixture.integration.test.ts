@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 import { initializeState } from '../src/platform/index.js';
@@ -22,7 +22,7 @@ async function recordedSources(directory: string) {
   return reports.flat();
 }
 
-it('keeps controlled CLI coverage outside the production collector', async () => {
+it('keeps controlled CLI fixtures out of coverage collection', async () => {
   const host = await protocol();
   const collector = join(host.directory, 'production-coverage');
   const inherited = process.env.NODE_V8_COVERAGE;
@@ -35,19 +35,18 @@ it('keeps controlled CLI coverage outside the production collector', async () =>
     expect(t3.stdout).toContain('--worktree');
     expect(await readdir(collector)).toEqual([]);
     expect(process.env.NODE_V8_COVERAGE).toBe(inherited);
-    const fixtureSources = await recordedSources(host.fixtureCoverage);
-    expect(fixtureSources.length).toBeGreaterThan(0);
-    expect(
-      fixtureSources.some((url) => url.startsWith(pathToFileURL(resolve('src') + '/').href))
-    ).toBe(false);
+    const inspectCoverage = await host.nodeCommand(
+      'inspect-coverage',
+      "console.log(process.env.NODE_V8_COVERAGE ?? 'unset')"
+    );
+    expect((await run(inspectCoverage, [], { env })).stdout.trim()).toBe('unset');
     const interrupted = await host.nodeCommand(
       'interrupted',
-      `require('node:fs').writeFileSync(require('node:path').join(process.env.NODE_V8_COVERAGE, 'coverage-interrupted.json'), ''); process.kill(process.pid, 'SIGKILL');`
+      `const coverage = process.env.NODE_V8_COVERAGE;
+if (coverage) require('node:fs').writeFileSync(require('node:path').join(coverage, 'coverage-interrupted.json'), '');
+process.kill(process.pid, 'SIGKILL');`
     );
     await expect(run(interrupted, [], { env })).rejects.toMatchObject({ signal: 'SIGKILL' });
-    expect(await readFile(join(host.fixtureCoverage, 'coverage-interrupted.json'), 'utf8')).toBe(
-      ''
-    );
     expect(await readdir(collector)).toEqual([]);
   } finally {
     await host.cleanup();
@@ -80,7 +79,6 @@ it.each([undefined, ''])(
       );
       const result = await run(command, [], { env: { ...process.env, NODE_V8_COVERAGE: value } });
       expect(result.stdout.trim()).toBe(value ?? 'unset');
-      expect(await readdir(host.fixtureCoverage)).toEqual([]);
     } finally {
       await host.cleanup();
     }

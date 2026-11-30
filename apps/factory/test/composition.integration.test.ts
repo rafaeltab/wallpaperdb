@@ -181,6 +181,11 @@ it('continues admitted work through publication without an operations-page obser
   process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   await host.save({ complete: true, base: host.base });
+  const nativeInterval = globalThis.setInterval;
+  // Let the background observations run sooner while child I/O stays on real time.
+  const intervals = vi.spyOn(globalThis, 'setInterval').mockImplementation(
+    (callback, delay, ...args) => nativeInterval(callback, delay === 1000 ? 100 : delay, ...args)
+  );
   const running = await startFactory({
     FACTORY_PROJECT: host.repository,
     ...host.mcpEnvironment,
@@ -189,6 +194,8 @@ it('continues admitted work through publication without an operations-page obser
     FACTORY_T3_BINARY: host.binary,
     FACTORY_STATE: `${host.directory}/state`,
     FACTORY_PORT: '0',
+  }).finally(() => {
+    intervals.mockRestore();
   });
   try {
     expect(

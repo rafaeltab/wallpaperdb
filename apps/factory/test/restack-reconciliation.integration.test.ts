@@ -5,8 +5,15 @@ import { expect, it } from 'vitest';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 
+const fixture = (options: Parameters<typeof joinFixture>[0] = {}) =>
+  joinFixture({
+    ...options,
+    looseHeadReads:
+      options.inProcess === true && !options.staleHead && options.looseHeadReads !== false,
+  });
+
 const persistentFixture = (options: Parameters<typeof joinFixture>[0]) =>
-  joinFixture({ persistentT3Reads: true, ...options });
+  fixture({ persistentT3Reads: true, ...options });
 
 async function routeT3Race(
   binary: string,
@@ -299,7 +306,7 @@ it('retains the accepted classification while an independent review child is bus
 it.each([false, true].flatMap((replace) => [false, true].map((legacy) => ({ replace, legacy }))))(
   'retains the resolution owner before review, replacement=$replace legacy journal=$legacy',
   async ({ replace, legacy }) => {
-    const f = await joinFixture({
+    const f = await fixture({
       inProcess: true,
       conflict: true,
       restack: { outcome: 'SIMPLE', review: true },
@@ -366,7 +373,7 @@ it.each(
 )(
   'gates the initial review effect after resolution when its worker becomes $status at $boundary',
   async ({ status, boundary }) => {
-    const f = await joinFixture({
+    const f = await fixture({
       inProcess: true,
       conflict: true,
       restack: { outcome: 'SIMPLE', review: true },
@@ -442,10 +449,9 @@ it.each(
 )(
   'bounds an unclaimed intent with limit $limit after observing $status',
   async ({ limit, status }) => {
-    const f = await joinFixture({
+    const f = await fixture({
       inProcess: true,
       persistentT3Reads: true,
-      looseHeadReads: limit === 2 && status === 'completed',
       independentMain: true,
       automaticReview: false,
       reconciliationLimit: limit,
@@ -631,7 +637,7 @@ it('accepts a coherent migrated response, ignoring later unrelated notifications
 });
 
 it('retains an uncertain undelivered send claim without resending or accepting an unbound successful response', async () => {
-  const f = await joinFixture({ inProcess: true, independentMain: true, automaticReview: false });
+  const f = await fixture({ inProcess: true, independentMain: true, automaticReview: false });
   try {
     await configure(f, { dropRecoverySend: true });
     await expect(prepare(f)).rejects.toMatchObject({ _tag: 'Unavailable' });
@@ -654,7 +660,7 @@ it('retains an uncertain undelivered send claim without resending or accepting a
 });
 
 it('reconciles delivered but unacknowledged transport outcomes after reopening without duplicate sends', async () => {
-  const f = await joinFixture({ inProcess: true, independentMain: true, automaticReview: false });
+  const f = await fixture({ inProcess: true, independentMain: true, automaticReview: false });
   try {
     await configure(f, { loseRecoverySend: true, reconcileReview: true });
     await expect(prepare(f)).rejects.toMatchObject({ _tag: 'Unavailable' });
@@ -717,7 +723,7 @@ it.each(['active', 'wait', 'watch'] as const)(
 );
 
 it('retains cancellation across worker observations and restart without launching or sending again', async () => {
-  const f = await joinFixture({ inProcess: true, independentMain: true, automaticReview: false });
+  const f = await fixture({ inProcess: true, independentMain: true, automaticReview: false });
   try {
     await configure(f, { recoveryStatus: 'cancelled' });
     await prepare(f);
@@ -800,7 +806,7 @@ it.each(['base', 'checked', 'checks'] as const)(
 it.each([false, true])(
   'reconciles an uncertain initial review delivery only from its actual instruction, delivered=%s',
   async (delivered) => {
-    const f = await joinFixture({
+    const f = await fixture({
       inProcess: true,
       conflict: true,
       restack: { outcome: 'SIMPLE', review: true },

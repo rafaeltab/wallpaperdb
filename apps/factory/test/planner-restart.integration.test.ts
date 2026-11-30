@@ -34,7 +34,7 @@ it('reattaches a durable planner run after process death without launching anoth
   };
   const children: ChildProcess[] = [];
   const launch = () => {
-    const child = spawn(process.execPath, [resolve('dist/main.js')], {
+    const child = spawn(process.execPath, [resolve('dist/compiled/src/main.js')], {
       env,
       stdio: 'ignore',
       detached: true,

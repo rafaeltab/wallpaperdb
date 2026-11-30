@@ -354,7 +354,7 @@ function startArtifact(directory: string, environment: Record<string, string>) {
   let closed = false;
   let stopping: Promise<void> | undefined;
   let exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null } | undefined;
-  const child = spawn(process.execPath, [resolve('dist/index.mjs')], {
+  const child = spawn(process.execPath, [resolve('dist/compiled/src/index.mjs')], {
     cwd: directory,
     env: {
       NODE_ENV: 'production',

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.20
 
-FROM node:22.22.3-alpine
+FROM node:22.22.3-alpine AS base
 
 WORKDIR /app
 
@@ -34,4 +34,11 @@ RUN cp scripts/entrypoint.sh /entrypoint.sh && chmod +x /entrypoint.sh
 WORKDIR /app/apps/user
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["pnpm", "exec", "tsx", "watch", "src/index.ts"]
+FROM base AS testing
+RUN cd /app && pnpm exec turbo run build --filter=@wallpaperdb/user^... \
+    && pnpm --filter @wallpaperdb/user run build:test
+CMD ["node", "dist/compiled/src/index.mjs"]
+
+FROM base AS development
+ENV NODE_OPTIONS=--conditions=workspace-source
+CMD ["pnpm", "exec", "tsx", "watch", "src/index.mts"]

@@ -31,7 +31,6 @@ test("normal coverage inventory selects the executable Scripts unit suite", asyn
 		expect(scripts[0].script).toBe("test:unit");
 		expect(scripts[0].runtime).toBe(".");
 		expect(scripts[0].config).toBe("vitest.config.ts");
-		expect(scripts[0].strategy).toBe("source-vite");
 		// The supported command must invoke Vitest, rather than only change directories.
 		const manifest = JSON.parse(
 			await readFile(resolve(root, "scripts/package.json"), "utf8"),

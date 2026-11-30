@@ -10,11 +10,5 @@
 		"sourceMap": true,
 		"inlineSources": true
 	},
-	"include": [
-		"coverage-build.mts",
-		"coverage-policy.mts",
-		"coverage-protocol.mts",
-		"coverage-sync-built.mts",
-		"merge-coverage.mts"
-	]
+	"include": ["coverage-policy.mts", "operator-inbox.ts", "merge-coverage.mts"]
 }

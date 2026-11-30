@@ -11,7 +11,6 @@ import { z } from "zod";
 import {
 	readJson,
 	inventorySchema,
-	sourceIdentitiesSchema,
 	reportSchema,
 	selectionSchema,
 } from "./json.mjs";
@@ -247,13 +246,6 @@ async function main() {
 			)
 			.join(" ");
 		make(["build", `TURBO_FLAGS=${filters} --concurrency=1`]);
-		let compiledSourceHashes: SourceIdentities = {};
-		if (rows.some(({ strategy }) => strategy === "compiled-native")) {
-			make(["run", "PACKAGE=scripts", "SCRIPT=coverage:build"]);
-			compiledSourceHashes = sourceIdentitiesSchema.parse(
-				await json(resolve(root, ".coverage-runtime/build/source-hashes.json")),
-			);
-		}
 		const produced: Produced[] = [],
 			nonproducers = [];
 		for (const row of rows) {
@@ -311,9 +303,7 @@ async function main() {
 				assert.equal(file.path, path);
 				manifest.sourceHashes[path] = await verifySourceIdentity(
 					path,
-					row.strategy === "compiled-native"
-						? compiledSourceHashes
-						: sourceHashesAtStart,
+					sourceHashesAtStart,
 				);
 			}
 			for (const pattern of selection.originalCoverage?.include || []) {
@@ -338,16 +328,7 @@ async function main() {
 				.join("=");
 			const reports =
 				override || selection.originalCoverage?.reportsDirectory || "coverage";
-			const cwd = resolve(
-				root,
-				row.strategy === "compiled-native" ? ".coverage-runtime/build" : "",
-				row.runtime,
-			);
-			const destination = resolve(
-				root,
-				row.runtime,
-				relative(cwd, resolve(cwd, reports)),
-			);
+			const destination = resolve(root, row.runtime, reports);
 			inside(row.workspace, destination);
 			assert.ok(
 				relative(

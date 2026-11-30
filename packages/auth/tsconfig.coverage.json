@@ -3,15 +3,13 @@
   "compilerOptions": {
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "rootDir": "src",
+    "rootDir": ".",
     "outDir": "dist",
     "tsBuildInfoFile": "dist/build.tsbuildinfo",
     "noEmit": false,
     "noEmitOnError": true,
-    "rewriteRelativeImportExtensions": true,
-    "inlineSources": true
+    "inlineSources": true,
+    "rewriteRelativeImportExtensions": true
   },
-  "include": [
-    "src/**/*", "src/schemas/color-anchors.json"
-  ]
+  "include": ["src/**/*", "test/**/*", "src/**/*.json", "test/**/*.json"]
 }

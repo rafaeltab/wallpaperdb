@@ -37,7 +37,7 @@ RUN adduser --system --uid 1001 user
 
 WORKDIR /app/apps/tags
 
-COPY --from=builder --chown=user:nodejs /app/apps/tags/dist ./dist
+COPY --from=builder --chown=user:nodejs /app/apps/tags/dist/*.mjs /app/apps/tags/dist/*.mjs.map ./dist/
 COPY --from=builder --chown=user:nodejs /app/apps/tags/node_modules ./node_modules
 COPY --from=builder --chown=user:nodejs /app/node_modules /app/node_modules
 

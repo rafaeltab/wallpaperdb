@@ -4,9 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch tags",
     "gen:swagger": "tsx src/gen_swagger.ts",
-    "build": "node --experimental-strip-types esbuild.config.ts",
+    "build": "node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
     "build:docker": "docker build -t wallpaperdb-tags:latest -f Dockerfile ../..",
     "start": "node dist/index.mjs",
     "format": "biome format --write .",
@@ -17,14 +18,14 @@
     "check-types": "tsc --noEmit",
     "check": "biome check --write .",
     "test": "vitest run",
-    "test:integration": "vitest run --coverage --config vitest.integration.config.ts",
+    "test:integration": "vitest run --coverage --config vitest.integration.config.coverage.ts",
     "test:watch": "vitest",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "format:files": "biome format --write",
-    "test:unit": "vitest run --coverage",
+    "test:unit": "vitest run --config vitest.config.coverage.ts --coverage",
     "test:all": "vitest run --coverage --config vitest.all.config.ts"
   },
   "dependencies": {

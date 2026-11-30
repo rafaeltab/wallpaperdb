@@ -4,75 +4,75 @@
   "type": "module",
   "private": true,
   "description": "Shared infrastructure patterns for WallpaperDB services",
-  "main": "./dist/index.js",
+  "main": "./dist/src/index.js",
   "types": "./src/index.ts",
   "exports": {
     ".": {
       "types": "./src/index.ts",
       "workspace-source": "./src/index.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/src/index.js"
     },
     "./connections": {
       "types": "./src/connections/index.ts",
       "workspace-source": "./src/connections/index.ts",
-      "import": "./dist/connections/index.js"
+      "import": "./dist/src/connections/index.js"
     },
     "./connections/base": {
       "types": "./src/connections/base/index.ts",
       "workspace-source": "./src/connections/base/index.ts",
-      "import": "./dist/connections/base/index.js"
+      "import": "./dist/src/connections/base/index.js"
     },
     "./errors": {
       "types": "./src/errors/index.ts",
       "workspace-source": "./src/errors/index.ts",
-      "import": "./dist/errors/index.js"
+      "import": "./dist/src/errors/index.js"
     },
     "./telemetry": {
       "types": "./src/telemetry/index.ts",
       "workspace-source": "./src/telemetry/index.ts",
-      "import": "./dist/telemetry/index.js"
+      "import": "./dist/src/telemetry/index.js"
     },
     "./config": {
       "types": "./src/config/index.ts",
       "workspace-source": "./src/config/index.ts",
-      "import": "./dist/config/index.js"
+      "import": "./dist/src/config/index.js"
     },
     "./health": {
       "types": "./src/health/index.ts",
       "workspace-source": "./src/health/index.ts",
-      "import": "./dist/health/index.js"
+      "import": "./dist/src/health/index.js"
     },
     "./openapi": {
       "types": "./src/openapi/index.ts",
       "workspace-source": "./src/openapi/index.ts",
-      "import": "./dist/openapi/index.js"
+      "import": "./dist/src/openapi/index.js"
     },
     "./timer": {
       "types": "./src/timer/index.ts",
       "workspace-source": "./src/timer/index.ts",
-      "import": "./dist/timer/index.js"
+      "import": "./dist/src/timer/index.js"
     },
     "./assets": {
       "types": "./src/assets/index.ts",
       "workspace-source": "./src/assets/index.ts",
-      "import": "./dist/assets/index.js"
+      "import": "./dist/src/assets/index.js"
     },
     "./quarantine": {
       "types": "./src/quarantine/index.ts",
       "workspace-source": "./src/quarantine/index.ts",
-      "import": "./dist/quarantine/index.js"
+      "import": "./dist/src/quarantine/index.js"
     }
   },
   "scripts": {
-    "build": "tsc --build tsconfig.build.json",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
     "format": "biome format --write .",
     "format:files": "biome format --write",
     "format:check": "biome format .",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
-    "test:unit": "vitest run --config vitest.config.ts --coverage",
-    "test:integration": "vitest run --config vitest.config.integration.ts --coverage",
+    "test:unit": "vitest run --config vitest.config.coverage.ts --coverage",
+    "test:integration": "vitest run --config vitest.config.integration.coverage.ts --coverage",
     "test:watch": "vitest",
     "check-types": "tsc --noEmit"
   },

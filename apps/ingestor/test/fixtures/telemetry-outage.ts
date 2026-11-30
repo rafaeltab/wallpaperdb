@@ -3,6 +3,8 @@ import { createHook } from 'node:async_hooks';
 import { createSocket } from 'node:dgram';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { metrics, trace } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api-logs';
 import { Effect, Exit, Layer, ManagedRuntime, Scope } from 'effect';
@@ -13,7 +15,7 @@ assert(
   )
 );
 const { initializeOtel } = await import(
-  new URL(`../../../${service}/src/otel-init.ts`, import.meta.url).href
+  pathToFileURL(resolve('..', service, 'dist/compiled/src/otel-init.js')).href
 );
 
 // This entire process runs in an owned container with its own resolver configuration.

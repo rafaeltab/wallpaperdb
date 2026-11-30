@@ -64,7 +64,7 @@ it('serializes independent processes and rolls back an interrupted transaction',
     initializeState(root);
     const run = promisify(execFile);
     const child = (mode: string) =>
-      run(process.execPath, ['--import', 'tsx', 'test/fixtures/sqlite-process.ts', root, mode]);
+      run(process.execPath, ['dist/compiled/test/fixtures/sqlite-process.js', root, mode]);
     const results = await Promise.all([child('claim'), child('claim')]);
     expect(results.map((result) => result.stdout.trim()).sort()).toEqual(['false', 'true']);
     await expect(child('interrupt')).rejects.toMatchObject({ code: 7 });
@@ -102,7 +102,7 @@ it('runs migration-only with no external configuration and refuses an active ser
   const root = await mkdtemp(join(tmpdir(), 'factory-sqlite-'));
   try {
     const run = promisify(execFile);
-    const args = ['--import', 'tsx', 'src/main.ts', '--migrate-only', root];
+    const args = ['dist/compiled/src/main.js', '--migrate-only', root];
     expect(JSON.parse((await run(process.execPath, args)).stdout)).toEqual({
       format: 2,
       records: 0,
@@ -139,7 +139,7 @@ it('performs initialized reads without write locks and closes repeated operation
       writer.exec('BEGIN IMMEDIATE');
       const result = await promisify(execFile)(
         process.execPath,
-        ['--import', 'tsx', 'test/fixtures/sqlite-process.ts', root, 'read'],
+        ['dist/compiled/test/fixtures/sqlite-process.js', root, 'read'],
         { timeout: 3000 }
       );
       expect(result.stdout.trim()).toBe('read complete');

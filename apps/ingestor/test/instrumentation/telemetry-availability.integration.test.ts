@@ -1,25 +1,55 @@
-import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { GenericContainer } from 'testcontainers';
-import { it } from 'vitest';
+import { beforeAll, it } from 'vitest';
 import { runTelemetryContainer } from './telemetry-container.js';
 
+const services = [
+  'ingestor',
+  'gateway',
+  'asset',
+  'user',
+  'tags',
+  'color-extractor',
+  'variant-generator',
+];
 const cases = [
-  ...['ingestor', 'gateway', 'asset', 'user', 'tags', 'color-extractor', 'variant-generator'].map(
-    (service) => ({ service, outage: 'unresolved' })
-  ),
+  ...services.map((service) => ({ service, outage: 'unresolved' })),
   ...['refused', 'stalled', 'error'].map((outage) => ({ service: 'ingestor', outage })),
 ];
+
+beforeAll(() => {
+  const filters = services
+    .filter((service) => service !== 'ingestor')
+    .map((service) => `--filter=@wallpaperdb/${service}`)
+    .join(' ');
+  execFileSync('make', ['build', `TURBO_FLAGS=${filters} --concurrency=2`], {
+    cwd: resolve('../..'),
+    stdio: 'inherit',
+  });
+}, 120_000);
 
 it.concurrent.for(cases)(
   'keeps fresh-connection HTTP uploads available during $service exporter $outage failure and recovers',
   { timeout: 90_000 },
   async ({ service, outage }, { expect }) => {
-    const root = fileURLToPath(new URL('../../../../', import.meta.url));
+    const root = resolve('../..');
+    const collector = process.env.NODE_V8_COVERAGE;
+    if (collector) mkdirSync(collector, { recursive: true });
+    const mounts = [{ source: root, target: root, mode: 'ro' as const }];
+    const coverageMounts = collector
+      ? [{ source: collector, target: collector, mode: 'rw' as const }]
+      : [];
     const diagnostics = await runTelemetryContainer(
       new GenericContainer('node:22-bookworm')
-        .withBindMounts([{ source: root, target: root, mode: 'ro' }])
+        .withBindMounts([...mounts, ...coverageMounts])
         .withWorkingDir(`${root}/apps/ingestor`)
         .withEnvironment({
+          ...(collector && {
+            NODE_V8_COVERAGE: collector,
+            COVERAGE_OWNER: `${process.getuid?.()}:${process.getgid?.()}`,
+          }),
           TELEMETRY_SERVICE: service,
           TELEMETRY_OUTAGE_MODE: outage,
           OTEL_BSP_SCHEDULE_DELAY: '100',
@@ -30,7 +60,7 @@ it.concurrent.for(cases)(
         .withCommand([
           'sh',
           '-c',
-          "printf 'nameserver 127.0.0.1\\noptions timeout:10 attempts:1\\n' > /etc/resolv.conf; node --import tsx test/fixtures/telemetry-outage.ts; result=$?; echo OUTAGE_EXIT=$result; exit $result",
+          'printf \'nameserver 127.0.0.1\\noptions timeout:10 attempts:1\\n\' > /etc/resolv.conf; node dist/compiled/test/fixtures/telemetry-outage.js; result=$?; if [ -n "$NODE_V8_COVERAGE" ]; then chown "$COVERAGE_OWNER" "$NODE_V8_COVERAGE"/coverage-*.json || exit 1; fi; echo OUTAGE_EXIT=$result; exit $result',
         ])
     );
     console.log(diagnostics);

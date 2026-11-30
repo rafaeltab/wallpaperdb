@@ -16,21 +16,3 @@ export const estimates: AuditPolicy = {
 		finalReturn: [299, 4, 299, 18],
 	},
 };
-
-export const sourceViteWorkspaces = [
-	".",
-	"scripts",
-	"infra",
-	"apps/gateway",
-	"apps/web",
-	"apps/web-e2e",
-	"packages/react-muuri",
-	"packages/url-ipv4-resolver",
-	"packages/crap-typescript-core",
-	"packages/biome-test-rules",
-];
-
-// Built Node artifacts exercised by executable and loader contracts.
-export const builtArtifactWorkspaces = [
-	"packages/coverage-runtime",
-];

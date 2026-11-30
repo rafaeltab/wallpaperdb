@@ -51,7 +51,6 @@ export const tierSchema = z.object({
 	script: z.string(),
 	config: z.string(),
 	args: z.array(z.string()),
-	strategy: z.enum(["compiled-native", "source-vite"]),
 	containers: z.boolean(),
 });
 export const inventorySchema = z.object({

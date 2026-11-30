@@ -3,6 +3,12 @@
 	"version": "0.0.1",
 	"private": true,
 	"type": "module",
+	"exports": {
+		"./operator-inbox": {
+			"types": "./operator-inbox.ts",
+			"import": "./dist/operator-inbox.js"
+		}
+	},
 	"bin": {
 		"wallpaperdb-check-architecture": "./check-architecture.ts",
 		"wallpaperdb-crap": "./crap.mts"
@@ -20,7 +26,6 @@
 		"test:coverage-runtime": "cd .. && make test-unit PACKAGE=coverage-runtime",
 		"coverage": "node ../packages/coverage-runtime/dist/command.mjs",
 		"coverage:inventory": "cd .. && node packages/coverage-runtime/dist/inventory.mjs",
-		"coverage:build": "cd .. && node scripts/dist/coverage-build.mjs",
 		"coverage:tier": "node ../packages/coverage-runtime/dist/run-tier.mjs",
 		"build": "tsc --project tsconfig.coverage.json --incremental --tsBuildInfoFile dist/build.tsbuildinfo",
 		"lint:fix": "biome lint --write ."

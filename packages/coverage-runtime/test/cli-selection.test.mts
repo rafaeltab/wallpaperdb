@@ -89,7 +89,6 @@ test("the workspace-configured tier runs without the coverage preload", async ()
 							runtime: directory,
 							config: "vitest.config.mjs",
 							script: "test:unit",
-							strategy: "source-vite",
 							coverage: false,
 							containers: false,
 							args: [],

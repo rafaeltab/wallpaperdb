@@ -24,9 +24,7 @@ async function exportFromChild(mode: 'source' | 'database', databaseUrl?: string
       const child = spawn(
         process.execPath,
         [
-          '--import',
-          'tsx',
-          'test/fixtures/telemetry-privacy.ts',
+          'dist/compiled/test/fixtures/telemetry-privacy.js',
           mode,
           `http://127.0.0.1:${address.port}`,
         ],

@@ -20,7 +20,7 @@ function externalizeExceptWorkspaces() {
 }
 
 await build({
-  entryPoints: ['src/index.ts'],
+  entryPoints: ['src/index.mts'],
   platform: 'node',
   target: ['node22'],
   bundle: true,

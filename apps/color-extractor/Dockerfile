@@ -42,7 +42,7 @@ WORKDIR /app/apps/color-extractor
 
 # Copy built application and dependencies from builder
 # Preserve pnpm workspace structure for proper module resolution
-COPY --from=builder --chown=colorextr:nodejs /app/apps/color-extractor/dist ./dist
+COPY --from=builder --chown=colorextr:nodejs /app/apps/color-extractor/dist/*.mjs /app/apps/color-extractor/dist/*.mjs.map ./dist/
 COPY --from=builder --chown=colorextr:nodejs /app/apps/color-extractor/node_modules ./node_modules
 COPY --from=builder --chown=colorextr:nodejs /app/node_modules /app/node_modules
 

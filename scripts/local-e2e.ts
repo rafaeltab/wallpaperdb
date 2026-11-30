@@ -389,7 +389,7 @@ async function preflightBrowser() {
 		...worktree,
 		COMPOSE_PROJECT_NAME: project,
 		COMPOSE_PROFILES: "",
-		GATEWAY_BUILD_TARGET: "testing",
+		NODE_APP_BUILD_TARGET: "testing",
 	});
 	const portKeys = [
 		"INGRESS_PORT",

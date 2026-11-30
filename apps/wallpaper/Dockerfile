@@ -37,7 +37,7 @@ RUN adduser --system --uid 1001 user
 
 WORKDIR /app/apps/wallpaper
 
-COPY --from=builder --chown=user:nodejs /app/apps/wallpaper/dist ./dist
+COPY --from=builder --chown=user:nodejs /app/apps/wallpaper/dist/*.mjs /app/apps/wallpaper/dist/*.mjs.map ./dist/
 COPY --from=builder --chown=user:nodejs /app/apps/wallpaper/node_modules ./node_modules
 COPY --from=builder --chown=user:nodejs /app/node_modules /app/node_modules
 

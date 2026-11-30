@@ -21,7 +21,7 @@ function externalizeExceptWorkspaces() {
 }
 
 await build({
-  entryPoints: { index: 'src/index.ts', decoder: 'src/adapters/image/decoder.mts' },
+  entryPoints: { index: 'src/index.mts', decoder: 'src/adapters/image/decoder.mts' },
   platform: 'node',
   target: ['node22'],
   bundle: true,

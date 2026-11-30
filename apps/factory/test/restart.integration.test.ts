@@ -35,7 +35,7 @@ it('a fresh process reconciles publication after a lost response without repeati
   let diagnostics = '';
   const children: ChildProcess[] = [];
   const launch = () => {
-    const process = spawn(globalThis.process.execPath, [resolve('dist/main.js')], {
+    const process = spawn(globalThis.process.execPath, [resolve('dist/compiled/src/main.js')], {
       env,
       stdio: 'pipe',
       detached: true,

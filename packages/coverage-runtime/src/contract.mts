@@ -11,7 +11,6 @@ export interface Tier extends TierIdentity {
 	script: string;
 	config: string;
 	args: string[];
-	strategy: "compiled-native" | "source-vite";
 	containers: boolean;
 }
 export interface EstimatePolicy {
@@ -76,7 +75,6 @@ export interface AttemptDetails {
 	sourceConfig: string;
 	id: string;
 	mode: string;
-	strategy: string;
 }
 
 export interface Generation {

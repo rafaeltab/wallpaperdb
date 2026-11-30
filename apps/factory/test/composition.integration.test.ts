@@ -648,7 +648,6 @@ it.each([false, true])(
   async (invalid) => {
     const { execFile } = await import('node:child_process');
     const { promisify } = await import('node:util');
-    const { fileURLToPath } = await import('node:url');
     const { initializeState, publisher } = await import('../src/platform/index.js');
     const host = await protocol();
     try {
@@ -658,11 +657,7 @@ it.each([false, true])(
       await host.save({ planning: { candidates: [], issues: [], openPulls: [] } });
       const result = await promisify(execFile)(
         process.execPath,
-        [
-          '--import',
-          fileURLToPath(new URL('../node_modules/tsx/dist/loader.mjs', import.meta.url)),
-          fileURLToPath(new URL('./fixtures/startup-lifetime.ts', import.meta.url)),
-        ],
+        ['dist/compiled/test/fixtures/startup-lifetime.js'],
         {
           timeout: 10000,
           env: {

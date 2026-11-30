@@ -368,6 +368,7 @@ it.each([false, true])(
 it('recovers a mixed join after CI without losing its landed boundary or pin', async () => {
   const f = await fixture(true);
   try {
+    reuseGitAncestry(f.host.repository);
     await f.mutate({ newCI: 'FAILURE' });
     const initial = f.issues();
     if (!initial.prepare) throw new Error('Missing prepare');

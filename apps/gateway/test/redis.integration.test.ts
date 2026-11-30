@@ -8,7 +8,7 @@ import {
   PeriodicExportingMetricReader,
 } from '@opentelemetry/sdk-metrics';
 import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
-import Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestHttpApp, EmptyCatalogue, httpConfig } from './unit/http-fixture.js';

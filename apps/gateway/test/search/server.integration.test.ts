@@ -3,10 +3,9 @@ import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, request as forwardHttpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { headers } from 'nats';
 import { Cause, ConfigProvider, Effect, Exit, Fiber, Layer, Scope } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
@@ -37,7 +36,7 @@ describe('Gateway bootstrap and deployed artifact', () => {
   beforeAll(async () => {
     await tester.setup();
     await execute('make', ['build', 'PACKAGE=gateway'], {
-      cwd: fileURLToPath(new URL('../../../../', import.meta.url)),
+      cwd: resolve('../..'),
     });
   });
   afterAll(async () => {
@@ -65,7 +64,7 @@ describe('Gateway bootstrap and deployed artifact', () => {
     const directory = await mkdtemp(join(tmpdir(), 'gateway-startup-failure-'));
     const child = spawn(
       process.execPath,
-      [fileURLToPath(new URL('../../dist/index.mjs', import.meta.url))],
+      [resolve('dist/index.mjs')],
       {
         cwd: directory,
         env: { ...environment(), ...overrides, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
@@ -524,7 +523,7 @@ describe('Gateway bootstrap and deployed artifact', () => {
       }
       const child = spawn(
         process.execPath,
-        [fileURLToPath(new URL('../../dist/index.mjs', import.meta.url))],
+        [resolve('dist/index.mjs')],
         {
           cwd: directory,
           env: {

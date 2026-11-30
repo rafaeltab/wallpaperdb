@@ -317,6 +317,7 @@ async function main() {
 						excluded.add(f);
 				for await (const file of glob(pattern, {
 					cwd: resolve(root, row.runtime),
+					exclude: ["dist/**"],
 				}))
 					if (!excluded.has(file))
 						assert.ok(

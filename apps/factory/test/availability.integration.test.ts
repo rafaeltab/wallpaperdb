@@ -1,3 +1,4 @@
+import './fixtures/fast-metrics.js';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';

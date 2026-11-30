@@ -110,7 +110,7 @@ exec ${quote(originalGit)} "$@"
       await pending;
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(false);
       let heldOperation: string | undefined;
-      if (boundary === 'recovery-send') {
+      if (boundary === 'recovery-send' || (boundary === 'base' && !edit)) {
         const root = join(host.directory, 'joins');
         const [key, other] = (await recordNames(root)).filter((name) =>
           /^[a-f0-9]{64}$/.test(name)
@@ -150,10 +150,10 @@ exec ${quote(originalGit)} "$@"
         if (edit === 'ci') live.newCI = 'FAILURE';
         await writeFile(path, JSON.stringify(live));
       }
-      if (heldOperation) await host.save({ ...protocol, holds: ['base'] });
+      if (boundary === 'recovery-send') await host.save({ ...protocol, holds: ['base'] });
       child = launch();
       await ready();
-      if (heldOperation) {
+      if (boundary === 'recovery-send' && heldOperation) {
         await vi.waitFor(
           async () =>
             expect(await readFile(join(host.directory, 'held-base'), 'utf8')).toBe('base'),

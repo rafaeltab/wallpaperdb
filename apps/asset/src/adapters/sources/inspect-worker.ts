@@ -20,7 +20,7 @@ try {
   }
   const bytes = Buffer.concat(chunks);
   checkEncodedPolicy(bytes, options.squareSize !== undefined);
-  // Header discovery cannot allocate decoded frames. Each frame is bounded and decoded separately below.
+  // Header discovery cannot allocate decoded frames. Bound the full decode below.
   const metadata = await sharp(bytes, {
     limitInputPixels: false,
     animated: true,
@@ -51,11 +51,13 @@ try {
     throw new Error('noncanonical-picture');
   if (animated && (metadata.loop === undefined || metadata.delay?.length !== frames))
     throw new Error('invalid-image');
-  // Full strict decoding verifies mandatory facts. Sequential per-frame decoding avoids a whole-animation pixel allocation.
-  for (let page = 0; page < frames; page++)
+  // Decode the animation once when it fits within the existing pixel budget.
+  // Seeking each frame separately can repeatedly decode its predecessors.
+  const pages = frames <= Math.floor(options.maxPixels / (width * height)) ? frames : 1;
+  for (let page = 0; page < frames; page += pages)
     await sharp(bytes, {
       page,
-      pages: 1,
+      pages,
       limitInputPixels: options.maxPixels,
       failOn: 'warning',
     }).stats();

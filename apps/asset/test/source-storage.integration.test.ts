@@ -12,10 +12,46 @@ import { beforeAll, afterAll, expect, it } from 'vitest';
 import { sourceStorageLayer } from '../src/adapters/sources/index.js';
 import { SourceBytes, MandatoryInspection } from '../src/capabilities/sources/index.js';
 import { initialSourcePolicies } from '../src/capabilities/sources/index.js';
+import { pictureAnimation } from './fixtures/animation.js';
 const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3TesterBuilder).build();
 const tester = new Tester().withS3().withS3Bucket('source-private');
 beforeAll(() => tester.setup(), 60000);
 afterAll(() => tester.destroy());
+
+it('rejects an animation with a corrupt final frame even when all frames fit the pixel budget', async () => {
+  const s3 = tester.getS3();
+  const runtime = ManagedRuntime.make(
+    sourceStorageLayer({
+      endpoint: s3.endpoints.fromHost,
+      region: 'us-east-1',
+      accessKeyId: s3.options.accessKey,
+      secretAccessKey: s3.options.secretKey,
+      bucket: 'source-private',
+    })
+  );
+  const bytes = await pictureAnimation(3, 100, 0);
+  // Corrupt the VP8L signature while leaving the frame and RIFF headers intact.
+  bytes.writeUInt8(0xff, bytes.lastIndexOf('VP8L') + 8);
+  const policy = {
+    ...initialSourcePolicies.picture,
+    admission: { ...initialSourcePolicies.picture.admission, squareSize: 1 },
+  };
+  try {
+    await runtime.runPromise(
+      SourceBytes.use((store) =>
+        store.put('corrupt-final-frame', bytes, createHash('sha256').update(bytes).digest('hex'))
+      )
+    );
+    expect(
+      await runtime.runPromise(
+        MandatoryInspection.use((inspector) => inspector.inspect('corrupt-final-frame', policy))
+      )
+    ).toEqual({ kind: 'rejected', reason: 'invalid-image' });
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 function pngChunk(kind: string, data: Buffer): Buffer {
   const chunk = Buffer.alloc(data.length + 12);
   chunk.writeUInt32BE(data.length);

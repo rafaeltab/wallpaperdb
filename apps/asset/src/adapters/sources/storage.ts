@@ -188,6 +188,12 @@ export function sourceStorageLayer(options: Options) {
       const inspection: MandatoryInspectionPort = {
         inspect: (id, policy) =>
           run('inspect-mandatory', async (signal) => {
+            const { admission } = policy;
+            // A WebP frame uses at least 24 encoded bytes (ANMF chunk and frame headers).
+            // Its 24-bit delay uses at most eight JSON digits plus a separator.
+            const timingBytes =
+              admission.squareSize === undefined ? 0 : Math.floor(admission.maxBytes / 24) * 9;
+            const maxFactsBytes = 1024 + timingBytes;
             // This admission-only worker is killed and reaped on cancellation/shutdown.
             const body = await get(candidateKey(id), signal);
             const path = fileURLToPath(
@@ -201,7 +207,7 @@ export function sourceStorageLayer(options: Options) {
               [
                 ...(path.endsWith('.ts') ? ['--import', 'tsx'] : []),
                 path,
-                JSON.stringify(policy.admission),
+                JSON.stringify(admission),
               ],
               { stdio: ['pipe', 'pipe', 'pipe'] }
             );
@@ -224,7 +230,7 @@ export function sourceStorageLayer(options: Options) {
             let size = 0;
             child.stdout.on('data', (chunk) => {
               size += chunk.length;
-              if (size > 16384) worker.kill();
+              if (size > maxFactsBytes) worker.kill();
               else output.push(chunk);
             });
             // Diagnostics never include arbitrary input bytes.
@@ -239,6 +245,7 @@ export function sourceStorageLayer(options: Options) {
             });
             try {
               const [, code] = await Promise.all([pipeline(body, child.stdin), exited]);
+              if (size > maxFactsBytes) throw new Error('Inspection facts exceeded output budget');
               if (code !== 0 || signal.aborted) throw new Error('Inspection interrupted');
               const parsed: unknown = JSON.parse(Buffer.concat(output).toString('utf8'));
               const rejected = z

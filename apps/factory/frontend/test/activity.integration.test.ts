@@ -47,6 +47,9 @@ it('provides keyboard and hover details, live switching and approved D layout at
       recordVideo: { dir: evidence },
     });
     const page = await context.newPage();
+    await page.clock.install();
+    const advancePoll = () => page.clock.fastForward(idle.meta.transport.suggestedPollMs);
+    const browserNow = () => page.evaluate(() => Date.now());
     await page.route('**/api/v2/board', (route) =>
       offline ? route.abort() : route.fulfill({ json: served })
     );
@@ -84,32 +87,36 @@ it('provides keyboard and hover details, live switching and approved D layout at
               lifecycle: 'current',
               issue: null,
               pullRequest: null,
-              startedAt: new Date(Date.now() - 30000).toISOString(),
+              startedAt: new Date((await browserNow()) - 30000).toISOString(),
               reason: 'Advisory model assessing eligible work',
             },
           ],
         },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Planning', { timeout: 5000 });
     await browserExpect(trigger.locator('time')).toContainText('s');
     await page.screenshot({ path: join(evidence, 'planning.png') });
+    const implementationTime = await browserNow();
     const implementing = [1, 2].map((issue) => ({
       id: `implementation:${issue}`,
       category: 'implementing' as const,
       lifecycle: 'current' as const,
       issue,
       pullRequest: null,
-      startedAt: new Date(Date.now() - (issue === 1 ? 120000 : 60000)).toISOString(),
+      startedAt: new Date(implementationTime - (issue === 1 ? 120000 : 60000)).toISOString(),
       reason: 'Implementing admitted issue',
     }));
     served = { ...idle, meta: { ...idle.meta, activity: { ...activity, items: implementing } } };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Implementing 2 issues', { timeout: 5000 });
     await page.screenshot({ path: join(evidence, 'implementing-two.png') });
     served = {
       ...idle,
       meta: { ...idle.meta, activity: { ...activity, items: [implementing[0]] } },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Implementing 1 issue', { timeout: 5000 });
     await browserExpect(trigger.locator('time')).toContainText('2m');
     served = {
@@ -122,6 +129,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
         },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Reviewing 1 issue', { timeout: 5000 });
     await page.screenshot({ path: join(evidence, 'review-handoff.png') });
     const reviews = implementing.map((item) => ({
@@ -133,6 +141,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
       ...idle,
       meta: { ...idle.meta, activity: { ...activity, items: [implementing[0], ...reviews] } },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Reviewing 2 issues', { timeout: 5000 });
     const reviewTile = panel.locator('.fa-row').filter({ hasText: 'Reviewing' });
     await browserExpect(reviewTile.getByRole('img', { name: 'Active', exact: true })).toBeVisible();
@@ -143,6 +152,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
       ...idle,
       meta: { ...idle.meta, activity: { ...activity, items: [implementing[0], reviews[0]] } },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Reviewing 1 issue', { timeout: 5000 });
     await browserExpect(trigger.locator('time')).toContainText('2m');
     await page.screenshot({ path: join(evidence, 'reviewing-newest-departed.png') });
@@ -158,7 +168,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
               id: 'gathering:live',
               category: 'gathering-planning-context',
               lifecycle: 'current',
-              startedAt: new Date(Date.now() - 9000).toISOString(),
+              startedAt: new Date((await browserNow()) - 9000).toISOString(),
               issue: null,
               pullRequest: null,
               reason: 'Collecting initial planning inputs',
@@ -167,6 +177,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
         },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Gathering planning context', { timeout: 5000 });
     await browserExpect(trigger.locator('.fa-dot')).toHaveCSS('animation-name', 'fa-blink');
     served = {
@@ -180,7 +191,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
               id: 't3:live',
               category: 'refreshing-t3',
               lifecycle: 'current',
-              startedAt: new Date(Date.now() - 9000).toISOString(),
+              startedAt: new Date((await browserNow()) - 9000).toISOString(),
               issue: null,
               pullRequest: null,
               reason: 'Reading routine T3 thread metadata',
@@ -189,6 +200,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
         },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Refreshing T3 information', { timeout: 5000 });
     const t3Tile = panel.locator('.fa-row').filter({ hasText: 'Refreshing T3 information' });
     await browserExpect(t3Tile.getByRole('img', { name: 'Active', exact: true })).toBeVisible();
@@ -220,13 +232,14 @@ it('provides keyboard and hover details, live switching and approved D layout at
               lifecycle: 'current',
               issue: 1,
               pullRequest: null,
-              startedAt: new Date(Date.now() - 6000).toISOString(),
+              startedAt: new Date((await browserNow()) - 6000).toISOString(),
               reason: 'Establishing managed launch or resume outcome',
             },
           ],
         },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Reconciling', { timeout: 5000 });
     await browserExpect(
       panel
@@ -245,6 +258,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
         },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Status unknown', { timeout: 5000 });
     await page.screenshot({ path: join(evidence, 'activity-manual-uncertainty.png') });
     served = {
@@ -257,9 +271,11 @@ it('provides keyboard and hover details, live switching and approved D layout at
         },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Implementing 1 issue', { timeout: 5000 });
     await page.screenshot({ path: join(evidence, 'activity-uncertainty-with-known-work.png') });
     served = previousActivity;
+    await advancePoll();
     await browserExpect(trigger).toContainText('Refreshing T3 information', { timeout: 5000 });
     const github = served;
     served = {
@@ -274,7 +290,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
               id: 'verification:live',
               category: 'checking-plan-freshness',
               lifecycle: 'current',
-              startedAt: new Date(Date.now() - 2000).toISOString(),
+              startedAt: new Date((await browserNow()) - 2000).toISOString(),
               issue: null,
               pullRequest: null,
               reason: 'Verifying selected prerequisites using the collected planning snapshot',
@@ -283,6 +299,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
         },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Checking plan freshness', { timeout: 5000 });
     const verification = panel.getByTitle(
       'Verifying selected prerequisites using the collected planning snapshot'
@@ -293,6 +310,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
     ).toBeVisible();
     await page.screenshot({ path: join(evidence, 'activity-verification.png') });
     served = github;
+    await advancePoll();
     await browserExpect(trigger).toContainText('Refreshing T3 information', { timeout: 5000 });
     await trigger.click();
     await page.mouse.move(1200, 700);
@@ -309,6 +327,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
       expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width).toBe(true);
       await page.screenshot({ path: join(evidence, `activity-${width}.png`) });
     }
+    const ciTime = await browserNow();
     served = {
       ...idle,
       meta: {
@@ -322,7 +341,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
               lifecycle: 'current',
               issue: 1,
               pullRequest: 10,
-              startedAt: new Date(Date.now() - 65000).toISOString(),
+              startedAt: new Date(ciTime - 65000).toISOString(),
               reason: 'Managed CI observation',
             },
             {
@@ -331,13 +350,14 @@ it('provides keyboard and hover details, live switching and approved D layout at
               lifecycle: 'current',
               issue: 2,
               pullRequest: 11,
-              startedAt: new Date(Date.now() - 10000).toISOString(),
+              startedAt: new Date(ciTime - 10000).toISOString(),
               reason: 'Managed GitHub wait',
             },
           ],
         },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Waiting for CI 2 issues', { timeout: 5000 });
     await trigger.hover();
     await browserExpect(panel).toContainText('2 issues');
@@ -349,6 +369,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
         activity: { ...activity, items: served.meta.activity?.items.slice(0, 1) ?? [] },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Waiting for CI 1 issue', { timeout: 5000 });
     await browserExpect(trigger.locator('time')).toContainText('1m');
     await page.screenshot({ path: join(evidence, 'activity-ci-remaining.png') });
@@ -356,6 +377,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
       ...served,
       meta: { ...served.meta, factory: { ...served.meta.factory, paused: true } },
     };
+    await advancePoll();
     await browserExpect(trigger.locator('.fa-dot')).toHaveCSS(
       'background-color',
       'rgb(131, 131, 144)',
@@ -374,6 +396,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
         },
       },
     };
+    await advancePoll();
     await browserExpect(trigger).toContainText('Status unknown', { timeout: 5000 });
     await trigger.hover();
     await browserExpect(panel).toContainText(
@@ -398,15 +421,22 @@ it('provides keyboard and hover details, live switching and approved D layout at
         },
       },
     };
+    await advancePoll();
     await browserExpect(panel).toContainText('Activity coverage incomplete.', { timeout: 5000 });
     await page.screenshot({ path: join(evidence, 'activity-coverage-incomplete.png') });
     offline = true;
+    await advancePoll();
+    await browserExpect(panel).toContainText('Refresh failed 1/3');
+    await advancePoll();
+    await browserExpect(panel).toContainText('Refresh failed 2/3');
+    await advancePoll();
     await browserExpect(trigger).toContainText('Disconnected', { timeout: 15000 });
     await trigger.hover();
     await browserExpect(panel).toContainText('last known data');
     await page.screenshot({ path: join(evidence, 'activity-disconnected.png') });
     offline = false;
     served = idle;
+    await advancePoll();
     await browserExpect(trigger).toContainText('Idle', { timeout: 5000 });
     await trigger.hover();
     await browserExpect(panel).not.toContainText('last known data');

@@ -24,6 +24,7 @@ export function testRestackRestart(boundary: string, edit = '') {
     const marker = join(host.directory, 'held');
     const release = join(host.directory, 'release');
     const releaseRetarget = join(host.directory, 'release-base');
+    const checkGroupSetup = boundary === 'group' && !edit;
     const holdRetargetOnRestart =
       boundary === 'recovery-send' || (['local', 'restack'].includes(boundary) && !edit);
     if (boundary === 'local' || boundary === 'remote') {
@@ -96,29 +97,90 @@ exec ${quote(originalGit)} "$@"
         timeout: 10000,
         interval: 30,
       });
+    const retainedJoinDirectory = async () => {
+      const root = join(host.directory, 'joins');
+      const [key, other] = (await recordNames(root)).filter((name) => /^[a-f0-9]{64}$/.test(name));
+      if (!key || other) throw new Error('Expected exactly one retained join operation');
+      return join(root, key);
+    };
     let child = launch();
     try {
       await ready();
-      const pending = fetch(`${origin}/api/job`, {
+      let heldOperation: string | undefined;
+      let postOutcome: string | undefined;
+      const request = fetch(`${origin}/api/job`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ issue: 5 }),
-      }).catch(() => undefined);
-      await vi.waitFor(async () => expect(await readFile(marker, 'utf8')).toBe(boundary), {
-        timeout: 10000,
-        interval: 30,
       });
+      const pending = checkGroupSetup
+        ? request.then(
+            (response) => {
+              postOutcome = `HTTP ${response.status}`;
+            },
+            (error: unknown) => {
+              postOutcome = String(error);
+            }
+          )
+        : request.catch(() => undefined);
+      const held = async () => expect(await readFile(marker, 'utf8')).toBe(boundary);
+      const setupWait = { timeout: 10000, interval: 30 };
+      if (checkGroupSetup) {
+        const members = [101, 102, 103, 104];
+        // A reply can precede the scheduler's continuation of the retained request.
+        const stopped = () => child.exitCode !== null || child.signalCode !== null;
+        const waitForProgress = async <A>(check: () => Promise<A>) => {
+          const observed = await vi.waitFor(
+            async () => (stopped() ? undefined : { value: await check() }),
+            setupWait
+          );
+          if (!observed || stopped()) throw new Error('Factory exited before the held group POST');
+          return observed.value;
+        };
+        let phase = 'retained join intent';
+        try {
+          heldOperation = await waitForProgress(async () => {
+            const directory = await retainedJoinDirectory();
+            expect(await readRecord(directory, 'request.json')).toEqual({ numbers: [3, 4] });
+            expect(await readRecord(directory, 'intent.json')).toMatchObject({
+              numbers: [3, 4],
+              members,
+            });
+            return directory;
+          });
+          phase = 'held group POST';
+          await waitForProgress(held);
+          expect(await readRecord(heldOperation, 'group-claim.json')).toEqual({ members });
+          const live = JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8'));
+          expect(live).toMatchObject({
+            prs: { 104: { base: 'D' } },
+            groups: [{ pull_requests: members.map((number) => ({ number })) }],
+          });
+          expect(stopped()).toBe(false);
+        } catch (cause) {
+          const calls = await host.calls().catch(() => []);
+          const tail = calls
+            .slice(-8)
+            .map(({ binary, args }) =>
+              [
+                binary,
+                ...args.slice(0, 4).map((value: unknown) => String(value).slice(0, 80)),
+              ].join(' ')
+            );
+          throw new Error(
+            `Waiting for ${phase}. Initial POST: ${postOutcome ?? 'pending'}. Factory exit: ${child.exitCode ?? child.signalCode ?? 'running'}. Recent fixture calls: ${tail.join(', ')}`,
+            { cause }
+          );
+        }
+      } else {
+        await vi.waitFor(held, setupWait);
+      }
       await stop(child);
+      if (checkGroupSetup) expect(child.signalCode).toBe('SIGKILL');
       await pending;
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(false);
-      let heldOperation: string | undefined;
       if (holdRetargetOnRestart || (['base', 'group', 'remote'].includes(boundary) && !edit)) {
-        const root = join(host.directory, 'joins');
-        const [key, other] = (await recordNames(root)).filter((name) =>
-          /^[a-f0-9]{64}$/.test(name)
-        );
-        if (!key || other) throw new Error('Expected exactly one retained join operation');
-        heldOperation = join(root, key);
+        heldOperation = await retainedJoinDirectory();
         expect(await readRecord(heldOperation, 'request.json')).toEqual({ numbers: [3, 4] });
         expect(await readRecord(heldOperation, 'complete.json')).toBeNull();
       }

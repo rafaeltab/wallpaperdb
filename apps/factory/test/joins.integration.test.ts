@@ -11,14 +11,27 @@ import { githubIssues } from '../src/adapters/github/index.js';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 
-const fixture = (options: Parameters<typeof joinFixture>[0] = {}) =>
-  joinFixture({
+const fixture = async (
+  { reuseAncestry = true, ...options }: Parameters<typeof joinFixture>[0] & {
+    reuseAncestry?: boolean;
+  } = {}
+) => {
+  const f = await joinFixture({
     inProcess: true,
     persistentT3Reads: true,
     ...options,
     looseHeadReads:
       options.inProcess !== false && !options.staleHead && options.looseHeadReads !== false,
   });
+  if (
+    reuseAncestry &&
+    options.inProcess !== false &&
+    options.persistentT3Reads !== false &&
+    !options.staleHead
+  )
+    reuseGitAncestry(f.host.repository);
+  return f;
+};
 
 it('replays only C onto A-B-D, verifies CI and retargets C before admitting E', async () => {
   // Retain a complete CLI path alongside the protocol-driven behavioral matrix.
@@ -310,7 +323,7 @@ it('rejects a nonlinear prerequisite before rewriting or publishing any branch',
 });
 
 it('continues a disjoint join while another prerequisite path remains conflicted', async () => {
-  const f = await fixture({ conflict: true, looseHeadReads: false });
+  const f = await fixture({ conflict: true, looseHeadReads: false, reuseAncestry: false });
   try {
     if (!f.issues.prepare) throw new Error('Missing preparation');
     await Effect.runPromise(f.issues.prepare(5));
@@ -518,7 +531,11 @@ it.each([
 ] as const)(
   'retains completed review provenance while separately checking an anchor landing: %s',
   async (kind) => {
-    const f = await fixture({ looseHeadReads: kind !== 'head-drift' && kind !== 'changed-pin' });
+    const stableComparison = kind !== 'head-drift' && kind !== 'changed-pin';
+    const f = await fixture({
+      looseHeadReads: stableComparison,
+      reuseAncestry: stableComparison,
+    });
     const valid = kind === 'valid' || kind === 'valid-after-maintenance';
     try {
       if (!f.issues.prepare) throw new Error('Missing prepare');
@@ -694,9 +711,12 @@ it.each([
   'ambiguous-owner',
   'wrong-tree',
 ] as const)('selects current completed provenance after successive joins: %s', async (kind) => {
-  const f = await fixture({ looseHeadReads: kind !== 'rollback' && kind !== 'drift' });
+  const stableHead = kind !== 'rollback' && kind !== 'drift';
+  const f = await fixture({
+    looseHeadReads: stableHead,
+    reuseAncestry: stableHead && kind !== 'changed-pin',
+  });
   try {
-    if (kind === 'valid') reuseGitAncestry(f.host.repository);
     if (!f.issues.prepare) throw new Error('Missing prepare');
     await Effect.runPromise(f.issues.prepare(5));
     const first = (await Effect.runPromise(f.issues.inspect(5))).prerequisite?.base;
@@ -1088,7 +1108,12 @@ it.each(['SIMPLE', 'COMPLEX'] as const)(
 );
 
 it('resumes a later conflict using the earlier durable replay head across committer-date changes', async () => {
-  const f = await fixture({ conflict: true, restack: { outcome: 'SIMPLE' }, looseHeadReads: false });
+  const f = await fixture({
+    conflict: true,
+    restack: { outcome: 'SIMPLE' },
+    looseHeadReads: false,
+    reuseAncestry: false,
+  });
   const previousDate = process.env.GIT_COMMITTER_DATE;
   try {
     f.git('switch', '-c', 'X', 'A');
@@ -1268,6 +1293,7 @@ it.each(['unrelated', 'valid', 'missing-object'] as const)(
       conflict: true,
       restack: { outcome: 'SIMPLE', question: 'Wait' },
       looseHeadReads: kind !== 'missing-object',
+      reuseAncestry: kind !== 'missing-object',
     });
     try {
       await Effect.runPromise(f.issues.prepare?.(5) ?? Effect.void);
@@ -1383,7 +1409,6 @@ it('withholds automatic replay publication and dependent work without fresh revi
 it('retains review repairs and rebuilds descendants when resuming an uncertified replay', async () => {
   const f = await fixture({ independentMain: true, ciFails: true });
   try {
-    reuseGitAncestry(f.host.repository);
     await Effect.runPromise(f.issues.prepare?.(5) ?? Effect.void);
     const root = join(f.host.directory, 'joins');
     const key = (await readdir(root)).find((name) => /^[a-f0-9]{64}$/.test(name));

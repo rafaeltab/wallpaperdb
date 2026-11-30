@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { basename } from 'node:path';
-import { defineBaseConfig } from '@wallpaperdb/vitest-config';
+import { defaults } from '@wallpaperdb/vitest-config/defaults';
+import { defineConfig, mergeConfig } from 'vitest/config';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
 import { configuration } from './vitest.config.ts';
 
@@ -59,7 +60,7 @@ class ColdIntegrationSequencer extends BaseSequencer {
   }
 }
 
-export default defineBaseConfig({
+const integrationConfig = defineConfig({
   ...configuration,
   plugins: [
     {
@@ -80,3 +81,5 @@ export default defineBaseConfig({
     include: ['test/**/*.integration.test.ts'],
   },
 });
+
+export default mergeConfig(defaults, integrationConfig);

@@ -252,8 +252,20 @@ it('retains a reserved admission across worker preflight failure and launches on
     {},
     { paused: true }
   ));
-it('retains fresh retry availability when capability preflight fails before sending', () =>
-  composed(
+it('retains fresh retry availability when capability preflight fails before sending', ({
+  onTestFinished,
+}) => {
+  const setInterval = globalThis.setInterval;
+  // Let the composed scheduler and board observe the retry state sooner.
+  const intervals = vi
+    .spyOn(globalThis, 'setInterval')
+    .mockImplementation((handler, ms, ...args) =>
+      setInterval(handler, ms === 1000 ? 100 : ms, ...args)
+    );
+  onTestFinished(() => {
+    intervals.mockRestore();
+  });
+  return composed(
     async ({ running, host, save }) => {
       await start(running);
       const launch = (await host.calls()).find(
@@ -327,7 +339,8 @@ it('retains fresh retry availability when capability preflight fails before send
       paused: false,
       execution: { model: 'gpt-6.2-sol', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
     }
-  ));
+  );
+});
 it('saves execution controls through HTTP, reloads them after restart and launches the selected worker', () =>
   composed(
     async ({ running, host, reopen }) => {

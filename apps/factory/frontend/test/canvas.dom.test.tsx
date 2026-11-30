@@ -165,6 +165,9 @@ it('preserves a dirty control draft and blocks saving when the observed control 
     },
   };
   await act(async () => {
+    // Keep the already-active pageshow, then restore the page to refresh immediately.
+    window.dispatchEvent(new Event('pageshow'));
+    window.dispatchEvent(new Event('pagehide'));
     window.dispatchEvent(new Event('pageshow'));
   });
   await screen.findByText(/Factory controls changed while editing/);

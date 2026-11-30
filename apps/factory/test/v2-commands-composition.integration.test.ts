@@ -229,8 +229,18 @@ it('retains a reserved admission across worker preflight failure and launches on
       expect(
         (await Effect.runPromise(fileScheduleStore(`${host.directory}/state`).read())).admissions
       ).toHaveLength(1);
+      await running.close();
       await save({});
-      const restarted = await reopen();
+      const setInterval = globalThis.setInterval;
+      // Let the reopened scheduler and board observe the recovered catalog sooner.
+      const intervals = vi
+        .spyOn(globalThis, 'setInterval')
+        .mockImplementation((handler, ms, ...args) =>
+          setInterval(handler, ms === 1000 ? 100 : ms, ...args)
+        );
+      const restarted = await reopen().finally(() => {
+        intervals.mockRestore();
+      });
       await vi.waitFor(
         async () => {
           const board = (await restarted.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();

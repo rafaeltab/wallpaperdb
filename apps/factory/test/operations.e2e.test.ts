@@ -274,13 +274,25 @@ it('parks a question visibly, resumes its existing worker once, and cancels expl
         overrides: { pendingRequestCount: 0, status: 'completed' },
       });
       await page.reload();
+      const delivered = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/job/resume') && response.request().method() === 'POST'
+      );
       await page.getByRole('button', { name: 'Resume existing job' }).click();
+      expect((await delivered).status()).toBe(202);
       await browserExpect(page.getByRole('button', { name: 'Resume existing job' })).toHaveCount(0);
-      const resumed = await (
-        await page.request.get(`http://127.0.0.1:${address.port}/api/job`)
-      ).json();
-      expect(resumed.intent).toEqual(before.intent);
-      expect(resumed.delivery).toMatchObject({ stage: 'implementation', ready: false });
+      await browserExpect
+        .poll(async () => {
+          const resumed = await (
+            await page.request.get(`http://127.0.0.1:${address.port}/api/job`)
+          ).json();
+          return {
+            intent: resumed.intent,
+            stage: resumed.delivery?.stage,
+            ready: resumed.delivery?.ready,
+          };
+        })
+        .toEqual({ intent: before.intent, stage: 'implementation', ready: false });
       await page.getByRole('button', { name: 'Cancel job' }).click();
       await browserExpect(page.getByText('cancelled', { exact: true })).toBeVisible();
       expect(

@@ -60,15 +60,6 @@ jobs:
       - name: Report unavailable Turbo cache
         if: env.USE_VERCEL_CACHE != 'true'
         run: echo '::warning::Vercel Remote Cache is unavailable for this run; Turbo tasks have no shared cache.'
-      - name: Use the public Ubuntu archive
-        run: |
-          # Hosted runners select Azure through this mirror list as well as direct URLs.
-          for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-            if [ -f "$source" ]; then
-              sudo sed -i -E 's#(mirror\+file:/etc/apt/apt-mirrors\.txt|https?://azure\.archive\.ubuntu\.com/ubuntu)/?([[:space:]]|$)#https://archive.ubuntu.com/ubuntu/\2#g' "$source"
-              cat "$source"
-            fi
-          done
 
       - name: Install Chromium and Firefox for browser adapter contracts
         run: make run PACKAGE=factory SCRIPT=test:browser:install

@@ -483,19 +483,29 @@ it('keeps metadata demand for an open event stream and releases it after disconn
       FACTORY_PORT: '0',
     });
     const read = async () => (await running!.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
-    await vi.waitFor(
+    const first = await vi.waitFor(
       async () => {
-        const source = (await read()).entities.sources['source:github'];
+        const snapshot = await read();
+        const source = snapshot.entities.sources['source:github'];
         expect(source.refresh).toBe('idle');
         expect(source.observedAt).not.toBeNull();
+        return snapshot;
       },
       { timeout: 10000, interval: 20 }
     );
-    const first = await read(),
-      source = first.entities.sources['source:github'];
-    const address = running.app.server.address();
+    const source = first.entities.sources['source:github'];
+    const projectRequests = async () =>
+      (await host.githubRequests()).filter((call) =>
+        call.args.join(' ').includes('projectV2(number:7)')
+      );
+    const initialRequestCount = (await projectRequests()).length;
+    const server = running.app.server;
+    const address = server.address();
     if (!address || typeof address === 'string' || !source.lastAttemptAt)
       throw new Error('Missing live stream address or observation');
+    const disconnected = new Promise<void>((resolve) => {
+      server.once('request', (_request, response) => response.once('close', resolve));
+    });
     const response = await fetch(
       `http://127.0.0.1:${address.port}/api/v2/board/events?after=${encodeURIComponent(first.cursor)}`,
       { signal: connection.signal }
@@ -503,34 +513,60 @@ it('keeps metadata demand for an open event stream and releases it after disconn
     expect(response.status).toBe(200);
     const reader = response.body?.getReader();
     if (!reader) throw new Error('Missing event stream');
+    let secondAttemptAt: string | undefined;
+    let streamError: unknown;
     draining = (async () => {
-      while (!(await reader.read()).done) {
-        /* Drain the live consumer. */
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        buffer += decoder.decode(chunk.value, { stream: true });
+        for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
+          const frame = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          if (!frame.startsWith('event: change\n')) continue;
+          const data = frame.split('\n').find((line) => line.startsWith('data: '));
+          if (!data) throw new Error('Missing change data');
+          const delta = JSON.parse(data.slice(6)) as import('../src/http/index.js').FactoryV2Delta;
+          for (const change of delta.changes) {
+            if (change.operation !== 'upsert' || change.table !== 'sources') continue;
+            const current = change.entity;
+            if (
+              current.id === 'source:github' &&
+              current.refresh === 'idle' &&
+              current.lastAttemptAt &&
+              current.lastAttemptAt !== source.lastAttemptAt
+            )
+              secondAttemptAt ??= current.lastAttemptAt;
+          }
+        }
       }
-    })().catch(() => undefined);
-    await vi.advanceTimersByTimeAsync(
-      Math.max(0, Date.parse(source.lastAttemptAt) + 300_000 - Date.now())
-    );
-    await vi.waitFor(
+    })().catch((error: unknown) => {
+      streamError = error;
+    });
+    // Let the scheduler take its turn before metadata is due again.
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.advanceTimersByTime(Math.max(0, Date.parse(source.lastAttemptAt) + 300_000 - Date.now()));
+    // Observe the refresh on the stream. A board request would renew demand on its own.
+    const second = await vi.waitFor(
       async () => {
-        const current = (await read()).entities.sources['source:github'];
-        expect(current.refresh).toBe('idle');
-        expect(current.lastAttemptAt).not.toBe(source.lastAttemptAt);
+        await vi.advanceTimersByTimeAsync(1000);
+        if (streamError) throw streamError;
+        if (!secondAttemptAt) throw new Error('Missing successful stream refresh');
+        return secondAttemptAt;
       },
       { timeout: 10000, interval: 20 }
     );
-    const second = (await read()).entities.sources['source:github'];
-    if (!second.lastAttemptAt) throw new Error('Missing second observation');
+    const openRequests = await projectRequests();
+    expect(openRequests).toHaveLength(initialRequestCount + 1);
     await reader.cancel();
-    await draining;
     connection.abort();
-    await vi.advanceTimersByTimeAsync(
-      Math.max(0, Date.parse(second.lastAttemptAt) + 301_001 - Date.now())
-    );
+    await Promise.all([draining, disconnected]);
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.advanceTimersByTime(Math.max(0, Date.parse(second) + 300_000 - Date.now()));
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(await projectRequests()).toEqual(openRequests);
     // This cached read precedes its newly signalled demand. Idle publication did not refresh.
-    expect((await read()).entities.sources['source:github'].lastAttemptAt).toBe(
-      second.lastAttemptAt
-    );
+    expect((await read()).entities.sources['source:github'].lastAttemptAt).toBe(second);
   } finally {
     connection.abort();
     await draining;

@@ -1,3 +1,7 @@
+## GitHub publication
+
+For authorized WallpaperDB work, push the working branch to the WallpaperDB repository, open draft or ready-for-review pull requests, and mark drafts ready without asking for separate approval. This includes opening a pull request to run CI. Follow any publication restrictions the user sets for the task.
+
 ## Coding standards
 
 Use the [coding guidelines index](CODING_STANDARDS.md) to select the authoritative guidelines relevant to the work. Skills govern their respective workflows; implementation examples do not add coding standards.

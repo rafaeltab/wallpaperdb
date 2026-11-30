@@ -1873,6 +1873,7 @@ it.each([
   async ({ retired, pending }) => {
     const f = await fixture({ groups: true });
     try {
+      if (retired && pending) reuseGitAncestry(f.host.repository);
       await Effect.runPromise(required(f.issues.prepare)(5));
       const intent = {
         id: 'C-job',

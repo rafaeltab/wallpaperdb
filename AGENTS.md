@@ -13,7 +13,7 @@ If coverage or CRAP score fails due to a bug in measurement, you're allowed to s
 
 ## Environment
 
-Run repository tasks through [Make](Makefile). Verify the [pinned toolchain](mise.toml) with `make toolchain`.
+Run repository tasks through [Make](Makefile). You can verify the [pinned toolchain](mise.toml) with `make toolchain`.
 
 ## Agent skills
 

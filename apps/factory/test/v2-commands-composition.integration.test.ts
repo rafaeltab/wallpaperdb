@@ -755,6 +755,22 @@ it('retains manual repair across restart and rejects incompatible follow-up stat
     expect(sends[0]).toContain('Factory instruction ');
     expect(sends[0]).not.toContain('expected run ordinal');
     await save({ complete: true, overrides: { status: 'completed' } });
+    // Wait for the repaired thread to publish its PR before checking CI observation.
+    await waitForObservation(async () => {
+      const pr = JSON.parse(await readFile(`${host.directory}/pr.json`, 'utf8'));
+      expect(pr).toMatchObject({
+        url: expect.any(String),
+        headRefName: prior.branch,
+        headRefOid: host.base,
+      });
+      expect(JSON.parse(await readFile(resourcePath, 'utf8'))).toMatchObject({
+        threadId: prior.threadId,
+        branch: prior.branch,
+        stage: 'publication',
+        status: 'completed',
+        pullRequests: [{ url: pr.url }],
+      });
+    }, 10000);
     await waitForObservation(async () => {
       const state = (await active.app.inject('/api/scheduler')).json();
       expect(

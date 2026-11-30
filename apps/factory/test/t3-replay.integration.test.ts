@@ -211,20 +211,18 @@ it.each([
       expect(observer.inactive('owner', 'run')).toBe('busy');
       push([{ kind: 'synchronized' }]);
       await vi.waitFor(() => expect(observer.inactive('owner', 'run')).toBe('idle'));
-      if (scenario === 'failed recovery') {
-        const delay = promiseTimers.setTimeout;
-        // Shorten reconnect waits after the live stream has synchronized.
-        const timers = vi
-          .spyOn(promiseTimers, 'setTimeout')
-          .mockImplementation((ms, value, options) =>
-            delay(ms === 1000 && positions.at(-1) !== 25 ? 25 : ms, value, options)
-          );
+      const delay = promiseTimers.setTimeout;
+      // Shorten reconnect waits after the live stream has synchronized.
+      const timers = vi
+        .spyOn(promiseTimers, 'setTimeout')
+        .mockImplementation((ms, value, options) =>
+          delay(ms === 1000 && positions.at(-1) !== 25 ? 25 : ms, value, options)
+        );
+      syncBuiltinESMExports();
+      onTestFinished(() => {
+        timers.mockRestore();
         syncBuiltinESMExports();
-        onTestFinished(() => {
-          timers.mockRestore();
-          syncBuiltinESMExports();
-        });
-      }
+      });
       fallback = true;
       push([
         {

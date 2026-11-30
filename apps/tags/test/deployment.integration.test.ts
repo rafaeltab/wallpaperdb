@@ -13,7 +13,6 @@ describe('deployed tag service skeleton', () => {
   let directory: string;
 
   beforeAll(async () => {
-    await import('../esbuild.config.js');
     directory = await mkdtemp(join(tmpdir(), 'tags-deployment-'));
     postgres = await new GenericContainer('postgres:16-alpine')
       .withEnvironment({ POSTGRES_PASSWORD: 'test', POSTGRES_DB: 'tags' })

@@ -28,7 +28,6 @@ describe('deployed Wallpaper service', () => {
   const brokerUrl = () => `nats://${nats.getHost()}:${nats.getMappedPort(4222)}`;
 
   beforeAll(async () => {
-    await import('../esbuild.config.js');
     directory = await mkdtemp(join(tmpdir(), 'wallpaper-deployment-'));
     postgres = await new GenericContainer('postgres:16-alpine')
       .withLabels({ 'wallpaperdb.deployment-fixture': directory })

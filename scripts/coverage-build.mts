@@ -251,17 +251,6 @@ async function compile(dir: string, only?: Set<string>): Promise<void> {
 										);
 									if (
 										ts.isStringLiteral(node) &&
-										src.endsWith("esbuild.config.ts") &&
-										node.text.startsWith("src/") &&
-										/\.m?ts$/.test(node.text)
-									)
-										return ts.factory.createStringLiteral(
-											node.text.replace(/\.m?ts$/, (extension) =>
-												extension === ".mts" ? ".mjs" : ".js",
-											),
-										);
-									if (
-										ts.isStringLiteral(node) &&
 										node.text.startsWith("../../../scripts/") &&
 										node.text.endsWith(".ts")
 									)

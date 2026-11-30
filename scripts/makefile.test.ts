@@ -174,6 +174,14 @@ test("workspace actions support optional package scoping", () => {
 	}
 });
 
+test.each(["asset", "color-extractor", "tags", "user", "variant-generator", "wallpaper"])(
+	"%s integration tests depend on the deployed build they exercise",
+	(workspace) => {
+		const task = plannedTask("test-integration", workspace, "test:integration");
+		expect(task.dependencies).toContain(`@wallpaperdb/${workspace}#build`);
+	},
+);
+
 test("repository scripts participate in the unit task graph", () => {
 	const task = plannedTask("test-unit", "scripts", "test:unit");
 	expect(task.resolvedTaskDefinition.cache).toBe(false);
@@ -429,7 +437,7 @@ test("CRAP commands pass the optional workspace selector to the shared analyzer"
 	}
 });
 
-test("focused tests select one workspace and serialize dependency builds and tests", () => {
+test("focused tests select one workspace and serialize builds and tests", () => {
 	expect(make("test-focused").status).not.toBe(0);
 	for (const [workspace, file] of [
 		["web", "test/components/profile/public-profile-page.dom.test.tsx"],
@@ -442,7 +450,7 @@ test("focused tests select one workspace and serialize dependency builds and tes
 		);
 		expect(
 			focused.includes(
-				`run build --filter="@wallpaperdb/${workspace}^..." --concurrency=1`,
+				`run build --filter="@wallpaperdb/${workspace}..." --concurrency=1`,
 			),
 		).toBeTruthy();
 		expect(

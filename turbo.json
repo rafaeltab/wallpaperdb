@@ -130,6 +130,7 @@
                 "package-lock.json"
             ],
             "dependsOn": [
+                "build",
                 "^build"
             ]
         },
@@ -163,6 +164,7 @@
                 "coverage/integration/**"
             ],
             "dependsOn": [
+                "build",
                 "^build"
             ]
         },
@@ -289,6 +291,7 @@
                 "coverage/integration/**"
             ],
             "dependsOn": [
+                "build",
                 "^build"
             ],
             "passThroughEnv": [

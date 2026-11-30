@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json && mkdir -p dist/compiled/dist && cp -R dist/frontend dist/compiled/dist/",
+    "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json && cp -R drizzle dist/compiled/ && mkdir -p dist/compiled/dist && cp -R dist/frontend dist/compiled/dist/",
     "bench:item-dependency-links": "tsx frontend/scripts/benchmark-item-dependency-links.ts",
     "bench:project-canvas": "tsx frontend/scripts/benchmark-project-canvas.ts",
     "bench:project-canvas-expansion": "tsx frontend/scripts/benchmark-project-canvas-expansion.ts",

@@ -139,6 +139,7 @@ it('maintains issue-only descendants through the shared budget after landing wit
   });
   const issues = githubIssues({ ...f.config, read });
   try {
+    reuseGitAncestry(host.repository);
     if (!issues.reconcile) throw new Error('Missing reconciliation');
     await Effect.runPromise(issues.reconcile());
     const head = git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];

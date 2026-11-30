@@ -115,6 +115,16 @@ it.each(['absent', 'ambiguous'] as const)(
       if (kind === 'ambiguous')
         await writeFile(`${host.directory}/resource.json`, JSON.stringify(resource));
       await host.save({ duplicate: kind === 'ambiguous', planning: { issues: [] } });
+      const setInterval = globalThis.setInterval;
+      // Shorten the absent case's scheduler cadence while provider and OTLP I/O stay real.
+      const intervals =
+        kind === 'absent'
+          ? vi
+              .spyOn(globalThis, 'setInterval')
+              .mockImplementation((handler, ms, ...args) =>
+                setInterval(handler, ms === 1000 ? 250 : ms, ...args)
+              )
+          : undefined;
       const running = await startFactory({
         FACTORY_AGENT_RECONCILIATION_LIMIT: '0',
         FACTORY_PROJECT: host.repository,
@@ -125,8 +135,24 @@ it.each(['absent', 'ambiguous'] as const)(
         FACTORY_STATE: state,
         FACTORY_PORT: '0',
         FACTORY_OTEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
+      }).finally(() => {
+        intervals?.mockRestore();
       });
+      const waitForJob = (expected: object) =>
+        vi.waitFor(
+          async () => {
+            expect((await running.app.inject('/api/job')).json()).toMatchObject(expected);
+            const snapshot = (await running.app.inject('/api/scheduler')).json();
+            expect(snapshot).toMatchObject({
+              jobs: [expected],
+              observations: { jobsObservedAt: expect.any(Number) },
+            });
+            return snapshot.observations.jobsObservedAt / 1000;
+          },
+          { timeout: 15000, interval: 50 }
+        );
       try {
+        let idleAt = 0;
         if (kind === 'absent') {
           await vi.waitFor(() => expect(observations.at(-1)?.healthy).toBe(1), {
             timeout: 15000,
@@ -135,38 +161,47 @@ it.each(['absent', 'ambiguous'] as const)(
           expect((await running.app.inject('/api/scheduler')).json()).toMatchObject({
             state: { admissions: [] },
           });
+          idleAt = observations.at(-1)?.observed ?? 0;
           await retain();
         }
-        await vi.waitFor(
-          async () =>
-            expect((await running.app.inject('/api/job')).json()).toMatchObject({
-              execution: { kind },
-            }),
-          { timeout: 15000, interval: 50 }
-        );
+        const missingAt = await waitForJob({ execution: { kind } });
         expect((await running.app.inject('/health')).json()).toEqual({ status: 'ok' });
-        await vi.waitFor(
-          () => expect(observations.at(-1)?.healthy, JSON.stringify(observations)).toBe(0),
+        const failedAt = await vi.waitFor(
+          () => {
+            const sample = observations.at(-1);
+            if (
+              !sample ||
+              sample.healthy !== 0 ||
+              sample.observed <= idleAt ||
+              sample.observed < missingAt
+            )
+              throw new Error(
+                `No fresh unhealthy scheduler sample in ${JSON.stringify(observations)}`
+              );
+            return sample.observed;
+          },
           { timeout: 15000, interval: 50 }
         );
-        const failedAt = observations.at(-1)?.observed ?? 0;
         expect(failedAt).toBeGreaterThan(0);
         expect(await Effect.runPromise(store.read())).toEqual(intent);
         await writeFile(`${host.directory}/resource.json`, JSON.stringify(resource));
         await host.save({});
+        const recoveredAt = await waitForJob({
+          execution: {
+            kind: 'found',
+            threadId: resource.threadId,
+            status: 'failed',
+            run: { id: resource.latestRunId },
+          },
+          resume: { runId: 'run-1' },
+        });
         await vi.waitFor(
-          async () =>
-            expect((await running.app.inject('/api/job')).json()).toMatchObject({
-              execution: { kind: 'found', status: 'failed' },
-              resume: { runId: 'run-1' },
-            }),
-          { timeout: 15000, interval: 50 }
-        );
-        await vi.waitFor(
-          () =>
-            expect(
-              observations.some((item) => item.healthy === 1 && item.observed > failedAt)
-            ).toBe(true),
+          () => {
+            const sample = observations.at(-1);
+            expect(sample?.healthy).toBe(1);
+            expect(sample?.observed).toBeGreaterThan(failedAt);
+            expect(sample?.observed).toBeGreaterThanOrEqual(recoveredAt);
+          },
           { timeout: 15000, interval: 50 }
         );
         expect(await Effect.runPromise(store.read())).toEqual(intent);

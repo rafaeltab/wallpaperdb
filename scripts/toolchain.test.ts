@@ -14,33 +14,76 @@ import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 import { resolve } from "node:path";
 
-test("the Zsh installer adds one startup block and preserves existing settings", () => {
-	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-zsh-"));
-	try {
-		const startupFile = join(directory, ".zshenv");
-		const existingSettings = "export EXISTING_SETTING=1";
-		writeFileSync(startupFile, existingSettings);
-		const install = () =>
-			spawnSync("/bin/sh", ["scripts/setup-mise-zsh.sh"], {
-				encoding: "utf8",
-				env: { ...process.env, ZDOTDIR: directory },
-			});
+test.each([
+	["an early return", "return", false],
+	["an early return with a legacy block", "return", true],
+	["a later environment override", "unset WALLPAPERDB_TEST_MISE", false],
+] as const)(
+	"shell startup loads mise with %s",
+	(_scenario, existingCommand, hasLegacyBlock) => {
+		const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-zsh-"));
+		try {
+			const worktree = join(
+				directory,
+				".t3/worktrees/wallpaperdb/new-worktree",
+			);
+			const bin = join(directory, "bin");
+			mkdirSync(worktree, { recursive: true });
+			mkdirSync(bin);
+			writeFileSync(
+				join(bin, "mise"),
+				"#!/bin/sh\n[ \"$*\" = 'env -s zsh' ] || exit 1\nprintf '%s\\n' 'export WALLPAPERDB_TEST_MISE=loaded'\n",
+				{ mode: 0o755 },
+			);
+			const startupFile = join(directory, ".zshenv");
+			const existingSettings = `export EXISTING_SETTING=1\n${existingCommand}\n`;
+			const legacyBlock =
+				"# WallpaperDB mise environment for T3 worktrees\nexport WALLPAPERDB_TEST_MISE=stale\n# End WallpaperDB mise environment\n";
+			writeFileSync(
+				startupFile,
+				existingSettings + (hasLegacyBlock ? legacyBlock : ""),
+			);
+			const env = {
+				HOME: directory,
+				ZDOTDIR: directory,
+				PATH: `${bin}:/usr/bin:/bin`,
+			};
+			const install = () =>
+				spawnSync("/bin/sh", ["scripts/setup-mise-zsh.sh"], {
+					encoding: "utf8",
+					env,
+				});
+			const startup = (cwd: string) =>
+				spawnSync(
+					"/bin/sh",
+					[
+						"-c",
+						'. "$ZDOTDIR/.zshenv"; printf "%s:%s" "$EXISTING_SETTING" "$WALLPAPERDB_TEST_MISE"',
+					],
+					{
+						cwd,
+						encoding: "utf8",
+						env,
+					},
+				);
 
-		const first = install();
-		expect(first.stderr).toBe("");
-		expect(first.status).toBe(0);
-		const installed = readFileSync(startupFile, "utf8");
-		expect(installed).toContain(`${existingSettings}\n`);
-		expect(installed).toContain('$HOME"/.t3/worktrees/wallpaperdb/*');
-		expect(installed).toContain("env -s zsh");
+			const first = install();
+			expect(first.stderr).toBe("");
+			expect(first.status).toBe(0);
+			const installed = readFileSync(startupFile, "utf8");
+			expect(installed).toContain(existingSettings);
+			expect(installed).not.toContain(legacyBlock);
+			expect(startup(worktree).stdout).toBe("1:loaded");
+			expect(startup(directory).stdout).toBe("1:");
 
-		const second = install();
-		expect(second.status).toBe(0);
-		expect(readFileSync(startupFile, "utf8")).toBe(installed);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
+			const second = install();
+			expect(second.status).toBe(0);
+			expect(readFileSync(startupFile, "utf8")).toBe(installed);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
 
 for (const target of ["build", "install"]) {
 	test(`Make ${target} explains how to install a missing tool manager`, () => {

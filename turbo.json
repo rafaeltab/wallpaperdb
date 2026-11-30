@@ -384,6 +384,9 @@
                 "coverage/unit/**"
             ]
         },
+        "@wallpaperdb/gateway#test:unit": {
+            "dependsOn": ["build", "^build"]
+        },
         "@wallpaperdb/factory#test:integration": {
             "dependsOn": [
                 "^build",

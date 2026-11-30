@@ -164,6 +164,7 @@ async function main() {
 	writeFileSync(handle, JSON.stringify({ pid: process.pid }));
 	closeSync(handle);
 	const initialIdentity = checkoutIdentity(root);
+	const sourceHashesAtStart = checkoutSourceHashes(root);
 	const attempt = await mkdtemp(`${base}/attempt-`);
 	let outputs: string[] = [];
 	await writeFile(pointer, JSON.stringify({ status: "running", attempt }));
@@ -246,15 +247,12 @@ async function main() {
 			)
 			.join(" ");
 		make(["build", `TURBO_FLAGS=${filters} --concurrency=1`]);
-		let sourceHashesAtBuild = checkoutSourceHashes(root);
+		let compiledSourceHashes: SourceIdentities = {};
 		if (rows.some(({ strategy }) => strategy === "compiled-native")) {
 			make(["run", "PACKAGE=scripts", "SCRIPT=coverage:build"]);
-			sourceHashesAtBuild = {
-				...sourceHashesAtBuild,
-				...sourceIdentitiesSchema.parse(
-					await json(resolve(root, ".coverage-runtime/build/source-hashes.json")),
-				),
-			};
+			compiledSourceHashes = sourceIdentitiesSchema.parse(
+				await json(resolve(root, ".coverage-runtime/build/source-hashes.json")),
+			);
 		}
 		const produced: Produced[] = [],
 			nonproducers = [];
@@ -313,7 +311,9 @@ async function main() {
 				assert.equal(file.path, path);
 				manifest.sourceHashes[path] = await verifySourceIdentity(
 					path,
-					sourceHashesAtBuild,
+					row.strategy === "compiled-native"
+						? compiledSourceHashes
+						: sourceHashesAtStart,
 				);
 			}
 			for (const pattern of selection.originalCoverage?.include || []) {

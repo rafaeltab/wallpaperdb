@@ -120,7 +120,10 @@ export function checkoutSourceHashes(root: string) {
 	return Object.fromEntries(
 		[...new Set(files)]
 			.sort()
-			.map((path) => [resolve(root, path), sha(readFileSync(resolve(root, path)))]),
+			.map((path) => [
+				resolve(root, path),
+				sha(readFileSync(resolve(root, path))),
+			]),
 	);
 }
 

@@ -136,16 +136,29 @@ async function receipt(running: Running, id: string) {
   return terminal;
 }
 async function start(running: Running) {
-  const request = {
-    ...(await action(running, 'start', 'issue:rafaeltab/wallpaperdb/577')),
+  const selectStart = () => action(running, 'start', 'issue:rafaeltab/wallpaperdb/577');
+  let request = {
+    ...(await selectStart()),
     commandId: '00000000-0000-4000-8000-000000000031',
     kind: 'start',
     payload: { context: 'Only issue 577. Keep the approved boundary.' },
   };
-  expect(
-    (await running.app.inject({ method: 'POST', url: '/api/v2/commands', payload: request }))
-      .statusCode
-  ).toBe(202);
+  const submit = () =>
+    running.app.inject({ method: 'POST', url: '/api/v2/commands', payload: request });
+  let response = await submit();
+  // An automatic planning cycle can advance the schedule revision between reading and submitting the action.
+  for (let refreshes = 0; refreshes < 3 && response.statusCode === 412; refreshes++) {
+    expect(response.json(), response.body).toMatchObject({
+      code: 'stale-action',
+      retry: 'refresh',
+      commandId: request.commandId,
+    });
+    const retained = await running.app.inject(`/api/v2/commands/${request.commandId}`);
+    expect(retained.statusCode, retained.body).toBe(404);
+    request = { ...request, ...(await selectStart()) };
+    response = await submit();
+  }
+  expect(response.statusCode, response.body).toBe(202);
   const result = await receipt(running, request.commandId);
   expect(result.result).toEqual({ jobId: 'job:rafaeltab/wallpaperdb/577' });
   return { request, result };

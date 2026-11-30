@@ -1404,8 +1404,16 @@ it('retains an uncertain fresh retry and its admission across startup without la
     { parallel: true }
   ));
 
-it('rejects fresh retry when the original issue is no longer eligible', () =>
-  composed(async ({ running, host, save }) => {
+it('rejects fresh retry when the original issue is no longer eligible', () => {
+  const setInterval = globalThis.setInterval;
+  // Let the scheduler and board publish retry availability sooner.
+  const intervals = vi
+    .spyOn(globalThis, 'setInterval')
+    .mockImplementation((handler, ms, ...args) =>
+      setInterval(handler, ms === 1000 ? 100 : ms, ...args)
+    );
+  return composed(async ({ running, host, save }) => {
+    intervals.mockRestore();
     await start(running);
     await save({
       overrides: { status: 'completed' },
@@ -1447,7 +1455,10 @@ it('rejects fresh retry when the original issue is no longer eligible', () =>
       (await running.app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.factory.admission
         .consumed
     ).toBe(1);
-  }));
+  }).finally(() => {
+    intervals.mockRestore();
+  });
+});
 
 it('submits one retained advisory preview through v2 while the composed factory is paused', () =>
   composed(

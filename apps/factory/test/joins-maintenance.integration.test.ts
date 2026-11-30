@@ -880,6 +880,7 @@ done
 it('bounds landing facts to the affected family despite retained unrelated landings', async () => {
   const f = await landedFixture();
   try {
+    reuseGitAncestry(f.host.repository);
     const history = f.git('rev-parse', 'main^');
     f.git('branch', 'history', history);
     f.git('push', 'origin', 'history');

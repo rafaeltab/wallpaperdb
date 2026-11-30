@@ -7,6 +7,7 @@ import { fileStore } from '../src/adapters/store/index.js';
 import { t3Execution } from '../src/adapters/t3/index.js';
 import { expect, it } from 'vitest';
 import { githubIssues } from '../src/adapters/github/index.js';
+import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { protocol } from './fixtures/setup.js';
 
 async function fixture(
@@ -750,6 +751,7 @@ it.each(['B', 'C'])(
   async (branch) => {
     const f = await fixture(true, true);
     try {
+      if (branch === 'B') reuseGitAncestry(f.host.repository);
       const issues = f.issues();
       if (!issues.prepare || !issues.repairReplay || !issues.reconcile)
         throw new Error('Missing repair ports');

@@ -79,12 +79,15 @@ it('serves the real React app over Vite HMR, proxies same-origin browser POSTs a
     if (!origin) throw new Error('Missing dev URL');
     expect((await fetch(`${origin}@vite/client`)).status).toBe(200);
     const page = await context.newPage();
+    await page.clock.install();
+    const advancePoll = () => page.clock.fastForward(1000);
     await page.goto(`${origin}/?view=operations`);
     await browserExpect(page.getByRole('heading', { name: 'Factory operations' })).toBeVisible();
     await browserExpect(page.getByText('GitHub: loading (stale).')).toBeVisible();
     await page.getByLabel('Concurrency').fill('3');
     // A newer observation must not silently rebase a dirty draft.
     snapshot = { ...snapshot, state: { ...snapshot.state, revision: 2 } };
+    await advancePoll();
     await browserExpect(
       page.getByText('Editing revision 1. Latest observed revision 2.')
     ).toBeVisible();
@@ -103,10 +106,13 @@ it('serves the real React app over Vite HMR, proxies same-origin browser POSTs a
     await browserExpect(page.getByText('Gathering issues (3s)')).toBeVisible();
     await browserExpect(page.getByRole('progressbar')).toHaveAttribute('value', '1');
     phase = 'handoff';
+    await advancePoll();
     await browserExpect(page.getByText('Handing off to planner (3s)')).toBeVisible();
     phase = 'freshness';
+    await advancePoll();
     await browserExpect(page.getByText('Validating freshness (3s)')).toBeVisible();
     phase = 'succeeded';
+    await advancePoll();
     await browserExpect(page.getByText('Stale proposal. Generate a fresh preview.')).toBeVisible();
     await browserExpect(page.getByText('No work was dispatched.')).toBeVisible();
     phase = 'failed';

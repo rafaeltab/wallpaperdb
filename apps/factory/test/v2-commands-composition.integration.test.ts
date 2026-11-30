@@ -702,8 +702,20 @@ it('retains manual repair across restart and rejects incompatible follow-up stat
   });
 });
 
-it('retains a question first observed on a manual repair run across restart', () =>
-  composed(async ({ running, host, save, reopen }) => {
+it('retains a question first observed on a manual repair run across restart', ({
+  onTestFinished,
+}) => {
+  const setInterval = globalThis.setInterval;
+  // Establish the waiting question sooner, then let the reopened factory observe at its usual cadence.
+  const intervals = vi
+    .spyOn(globalThis, 'setInterval')
+    .mockImplementation((handler, ms, ...args) =>
+      setInterval(handler, ms === 1000 ? 100 : ms, ...args)
+    );
+  onTestFinished(() => {
+    intervals.mockRestore();
+  });
+  return composed(async ({ running, host, save, reopen }) => {
     await start(running);
     const resourcePath = `${host.directory}/resource.json`;
     const prior = JSON.parse(await readFile(resourcePath, 'utf8'));
@@ -742,6 +754,7 @@ it('retains a question first observed on a manual repair run across restart', ()
       },
       { timeout: 8000, interval: 40 }
     );
+    intervals.mockRestore();
     const current = await reopen();
     await save({
       activity: [{ ...question, status: 'completed' }],
@@ -779,7 +792,8 @@ it('retains a question first observed on a manual repair run across restart', ()
     expect(sends).toHaveLength(1);
     expect(sends[0]).toContain('Factory instruction ');
     expect(sends[0]).not.toContain('expected run ordinal');
-  }));
+  });
+});
 
 it.each(['unobserved failure', 'cancelled job'])(
   'validates a follow-up after %s by logical delivery',

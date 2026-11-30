@@ -1,6 +1,7 @@
 ## GitHub publication
 
-For authorized WallpaperDB work, push the working branch to the WallpaperDB repository, open draft or ready-for-review pull requests, and mark drafts ready without asking for separate approval. This includes opening a pull request to run CI. Follow any publication restrictions the user sets for the task.
+
+Refer to [change publication](docs/agents/change-publication.md) for github publication guidance.
 
 ## Coding standards
 

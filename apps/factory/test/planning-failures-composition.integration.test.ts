@@ -37,10 +37,36 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     FACTORY_STATE: `${host.directory}/state`,
     FACTORY_PORT: '0',
   };
-  const starts = async () =>
-    (await host.calls()).filter(
-      (call) => call.args[1] === 'start' && !call.args.includes('--help')
+  const start = async () => {
+    const nativeInterval = globalThis.setInterval;
+    // Run the real planner and scheduler callbacks sooner while keeping the
+    // wall-clock evidence controlled exclusively by setSystemTime.
+    const intervals = vi.spyOn(globalThis, 'setInterval').mockImplementation(
+      (callback, delay, ...args) => nativeInterval(callback, delay === 1000 ? 100 : delay, ...args)
     );
+    try {
+      return await startFactory(configuration);
+    } finally {
+      intervals.mockRestore();
+    }
+  };
+  const isLaunch = (call: { args: string[] }) =>
+    call.args[1] === 'start' && !call.args.includes('--help');
+  const starts = async () => (await host.calls()).filter(isLaunch);
+  const expireObservedModel = async (elapsed: number) => {
+    await vi.waitFor(
+      async () => {
+        const calls = await host.calls();
+        const launch = calls.map(isLaunch).lastIndexOf(true);
+        expect(calls.slice(launch + 1)).toContainEqual({
+          binary: 't3',
+          args: ['thread', 'show', 'planner-thread', '--messages', '20', '--json'],
+        });
+      },
+      { timeout: 5000, interval: 20 }
+    );
+    await expireModel(host, elapsed);
+  };
   try {
     await host.save({
       holds: ['planning-read'],
@@ -73,7 +99,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
         admissions: [],
       })
     );
-    running = await startFactory(configuration);
+    running = await start();
     await vi.waitFor(
       async () =>
         expect(await readFile(`${host.directory}/held-planning-read`, 'utf8')).toBe(
@@ -91,7 +117,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
       });
       // Each provider run gets a different actual elapsed interval. A fixed ten-minute
       // duration, or discovery time charged to model execution, fails these assertions.
-      await expireModel(host, elapsed[index]);
+      await expireObservedModel(elapsed[index]);
       if (index === 0) {
         await vi.waitFor(
           async () =>
@@ -172,7 +198,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     await running.close();
     running = undefined;
     vi.setSystemTime(Date.now() + 5 * 60_000);
-    running = await startFactory(configuration);
+    running = await start();
     const reopened = (await running.app.inject('/api/v2/board')).json<BoardSnapshot>();
     expect(reopened.meta.factory.paused).toBe(true);
     expect(reopened.meta.factory.planning.notice).toEqual(notice);
@@ -307,7 +333,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
       timeout: 6000,
       interval: 20,
     });
-    await expireModel(host, 11 * 60_000);
+    await expireObservedModel(11 * 60_000);
     await vi.waitFor(
       async () => {
         const next = (await running!.app.inject('/api/v2/board')).json();
@@ -326,7 +352,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     running = undefined;
     const saved = JSON.parse(await readFile(host.configFile, 'utf8'));
     await host.save({ ...saved, planner: { ...saved.planner, status: 'completed' } });
-    running = await startFactory(configuration);
+    running = await start();
     await vi.waitFor(
       async () => {
         const planned = (await running!.app.inject('/api/v2/board')).json();
@@ -339,12 +365,12 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     running = undefined;
     await host.save({ ...saved, githubQuotaReset: Math.ceil(Date.now() / 1000) + 3600 });
     const beforeNew = (await starts()).length;
-    running = await startFactory(configuration);
+    running = await start();
     await vi.waitFor(async () => expect(await starts()).toHaveLength(beforeNew + 1), {
       timeout: 6000,
       interval: 20,
     });
-    await expireModel(host, 11 * 60_000);
+    await expireObservedModel(11 * 60_000);
     await vi.waitFor(
       async () => {
         const next = (await running!.app.inject('/api/v2/board')).json();

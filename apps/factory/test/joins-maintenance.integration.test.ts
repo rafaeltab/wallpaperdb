@@ -1018,6 +1018,7 @@ it.each(['closed', 'head', 'base', 'base-default', 'base-default-parents'] as co
     const cIntent = intent(4, 'C', f.a, 'A');
     const commands = [bIntent, dIntent, cIntent];
     try {
+      if (kind === 'base-default-parents') reuseGitAncestry(f.host.repository);
       if (!f.issues.reconcile) throw new Error('Missing reconciliation');
       await Effect.runPromise(f.issues.reconcile());
       const assertions: import('../src/adapters/github/index.js').VerifiedPrerequisite[] =

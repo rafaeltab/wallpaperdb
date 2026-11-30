@@ -1179,7 +1179,8 @@ it.each([false, true])(
       };
       if (knownExternal) state.prs[102].base = 'main';
       await saveLanding(f, { join: state });
-      const observing = githubIssues(config);
+      const read = knownExternal ? undefined : f.readGitHub;
+      const observing = githubIssues(config, read);
       if (!observing.reconcile) throw new Error('Missing reconciliation');
       await Effect.runPromise(observing.reconcile());
       f.git('switch', 'main');
@@ -1194,7 +1195,7 @@ it.each([false, true])(
       state.prs[102].base = 'main';
       await writeFile(join(f.host.directory, 'join-live.json'), JSON.stringify(state));
       await saveLanding(f, { join: state, landing: { merge: merged, head: a } });
-      const reopened = githubIssues(config);
+      const reopened = githubIssues(config, read);
       if (!reopened.reconcile || !reopened.recoveries) throw new Error('Missing reconciliation');
       await Effect.runPromise(reopened.reconcile());
       const bHead = f.git('ls-remote', '--heads', 'origin', 'refs/heads/B').split(/\s/)[0];

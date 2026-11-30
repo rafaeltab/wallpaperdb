@@ -2027,7 +2027,7 @@ it.each([
 it.each(['C', 'B'])(
   'retains a locally reviewed correction and reconciles its published replay head on %s',
   async (branch) => {
-    const f = await landedFixture();
+    const f = await landedFixture({ persistentT3Reads: branch === 'B' });
     try {
       await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {

@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { runProtocol } from './protocol.js';
 import { stripTypeScriptTypes } from 'node:module';
 import { observedProtocol } from './observed-protocol.js';
-export async function protocol(options: { origin?: boolean } = {}) {
+import { persistentT3Reads } from './persistent-protocol.js';
+export async function protocol(options: { origin?: boolean; persistentT3Reads?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'factory-protocol-'));
   const repository = join(directory, 'repo');
   execFileSync('git', ['init', '--initial-branch=main', repository]);
@@ -62,6 +63,13 @@ export async function protocol(options: { origin?: boolean } = {}) {
     await nodeCommand(name, source, { module: true });
   }
   const observations = await observedProtocol(directory, configFile);
+  const persistent = options.persistentT3Reads
+    ? await persistentT3Reads(directory, join(commands, 't3.mjs')).catch(async (error) => {
+        await observations.close();
+        await rm(directory, { recursive: true, force: true });
+        throw error;
+      })
+    : undefined;
   return {
     directory,
     repository,
@@ -69,7 +77,7 @@ export async function protocol(options: { origin?: boolean } = {}) {
     configFile,
     config,
     nodeCommand,
-    binary: join(directory, 't3'),
+    binary: persistent?.binary ?? join(directory, 't3'),
     readGitHub: async (args: string[], signal?: AbortSignal) => {
       signal?.throwIfAborted();
       const output: string[] = [];
@@ -108,8 +116,11 @@ export async function protocol(options: { origin?: boolean } = {}) {
         .map((line) => JSON.parse(line)),
     observationConnections: observations.connections,
     cleanup: async () => {
-      await observations.close();
-      await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      try {
+        await Promise.all([persistent?.close(), observations.close()]);
+      } finally {
+        await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      }
     },
   };
 }

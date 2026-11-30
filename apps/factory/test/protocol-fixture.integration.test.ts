@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { initializeState } from '../src/platform/index.js';
 import { protocol } from './fixtures/setup.js';
 
@@ -63,6 +63,46 @@ it('preserves literal command paths and arguments through the fixture launcher',
     const args = ['two words', '$not-expanded', "it's literal"];
     const result = await run(command, args);
     expect(JSON.parse(result.stdout)).toEqual(args);
+  } finally {
+    await host.cleanup();
+  }
+});
+
+it('preserves CLI output, exit status and cancellation for persistent T3 reads', async () => {
+  const host = await protocol({ persistentT3Reads: true });
+  const env = { ...process.env, FACTORY_FIXTURE: host.configFile };
+  const original = join(host.directory, 't3');
+  try {
+    const args = ['thread', 'show', "literal '$text\n二", '--messages', '1000', '--json'];
+    expect(await run(host.binary, args, { env })).toEqual(await run(original, args, { env }));
+    expect((await host.calls()).map((call) => call.args)).toEqual([args, args]);
+
+    const invalid = ['acp-mcp-call', 't3_thread_read', '{'];
+    for (const binary of [original, host.binary]) {
+      await expect(run(binary, invalid, { env })).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining('SyntaxError'),
+        stdout: '',
+      });
+    }
+
+    await host.save({ delayObserve: true });
+    const controller = new AbortController();
+    const observing = run(host.binary, ['thread', 'list', '--json'], {
+      env,
+      signal: controller.signal,
+    });
+    const outcome = observing.catch((error: unknown) => error);
+    try {
+      await vi.waitFor(async () =>
+        expect(await readFile(join(host.directory, 'observing.pid'), 'utf8')).toBe(
+          String(observing.child.pid)
+        )
+      );
+    } finally {
+      controller.abort();
+      expect(await outcome).toMatchObject({ name: 'AbortError' });
+    }
   } finally {
     await host.cleanup();
   }

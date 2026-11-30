@@ -1433,7 +1433,7 @@ it.each(['SIMPLE', 'COMPLEX'] as const)(
   async (outcome) => {
     const f = await landedFixture({ conflict: true, restack: { outcome, review: true } });
     try {
-      if (outcome === 'COMPLEX') reuseGitAncestry(f.host.repository);
+      reuseGitAncestry(f.host.repository);
       for (let i = 0; i < 3; i++) await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {
         id: 'B-job',

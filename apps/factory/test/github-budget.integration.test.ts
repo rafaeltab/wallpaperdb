@@ -747,10 +747,15 @@ it('cancels a queued GitHub read during provider backoff without dispatching it'
   }));
 
 it.each([
-  { name: 'half of the reported quota', remaining: 7199, gap: 2000 },
-  { name: 'additional shared-account pressure', remaining: 3600, gap: 4000 },
-])('paces the next cycle for $name', async ({ remaining, gap }) =>
+  { name: 'half of the reported quota', remaining: 7199, gap: 2000, virtualTime: false },
+  { name: 'additional shared-account pressure', remaining: 3600, gap: 4000, virtualTime: true },
+])('paces the next cycle for $name', async ({ remaining, gap, virtualTime }) =>
   withGithub(async (host, stop) => {
+    const startedAt = Date.UTC(2026, 10, 7);
+    if (virtualTime) {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(startedAt);
+    }
     await host.save({
       githubRate: {
         limit: 7200,
@@ -767,14 +772,34 @@ it.each([
       { project: host.repository, base: host.base, prerequisites: [] },
       requests
     );
+    const issueViews = async () =>
+      (await host.githubRequests()).filter(
+        (call) => call.args[0] === 'issue' && call.args[1] === 'view'
+      );
     await Effect.runPromise(issues.inspect(577));
-    await requests.waitForCycle(stop.signal);
+    if (virtualTime) {
+      // Drive only the quota wait. Both gh requests keep their real timeout.
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      let releasedAt: number | undefined;
+      const nextCycle = requests.waitForCycle(stop.signal).then(() => {
+        releasedAt = Date.now();
+      });
+      void nextCycle.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(gap - 1);
+      expect(requests.cycleReady()).toBe(false);
+      expect(releasedAt).toBeUndefined();
+      expect((await issueViews()).map((call) => call.args[2])).toEqual(['577']);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(releasedAt).toBe(startedAt + gap);
+      await nextCycle;
+      vi.useFakeTimers({ toFake: ['Date'] });
+    } else {
+      await requests.waitForCycle(stop.signal);
+    }
     await Effect.runPromise(issues.inspect(578));
-    const views = (await host.githubRequests()).filter(
-      (call) => call.args[0] === 'issue' && call.args[1] === 'view'
-    );
-    expect(views).toHaveLength(2);
-    expect(views[1].at - views[0].at).toBeGreaterThanOrEqual(gap);
+    const views = await issueViews();
+    expect(views.map((call) => call.args[2])).toEqual(['577', '578']);
+    if (!virtualTime) expect(views[1].at - views[0].at).toBeGreaterThanOrEqual(gap);
   })
 );
 

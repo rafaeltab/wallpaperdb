@@ -891,7 +891,7 @@ it('bounds landing facts to the affected family despite retained unrelated landi
       const issue = 200 + index;
       const pr = 100 + issue;
       prerequisites.push({ issue, pr, commit: history, parent: f.host.base });
-      prs[pr] = { branch: 'history', base: 'main', state: 'MERGED' };
+      prs[pr] = { branch: 'history', base: 'main', state: 'MERGED', head: history };
       merges[pr] = { merge: history, head: history };
     }
     await saveLanding(f, {
@@ -923,6 +923,9 @@ it('bounds landing facts to the affected family despite retained unrelated landi
     const boundary = JSON.parse(await readFile(join(root, key, 'boundary.json'), 'utf8'));
     expect(boundary.pin).toBe(f.host.base);
     expect(boundary.landed.map((fact: { issue: number }) => fact.issue)).toEqual([1]);
+    expect(f.git('ls-remote', '--heads', 'origin', 'refs/heads/history').split(/\s/)[0]).toBe(
+      history
+    );
   } finally {
     await f.close();
   }

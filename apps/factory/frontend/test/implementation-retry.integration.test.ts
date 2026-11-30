@@ -94,10 +94,19 @@ it.each([1280, 480])(
       recordVideo: directory ? { dir: directory, size: { width, height: 900 } } : undefined,
     });
     const page = await context.newPage();
+    await page.clock.install();
     const posts: FactoryV2Command[] = [];
     const errors: string[] = [];
     let accepted: FactoryV2Command | undefined,
       observations = 0;
+    const advanceReceipt = async (expected: number) => {
+      await browserExpect
+        .poll(async () => {
+          if (observations < expected) await page.clock.fastForward(1000);
+          return observations;
+        })
+        .toBe(expected);
+    };
     page.on('pageerror', (error) => errors.push(error.message));
     await page.route('**/api/**', async (route) => {
       const request = route.request(),
@@ -252,6 +261,13 @@ it.each([1280, 480])(
       if (directory) await page.screenshot({ path: `${directory}/implementation-stopped.png` });
       await retry.click();
       await browserExpect(retry).toBeDisabled();
+      const pending = page.getByText('Command pending…', { exact: true });
+      await browserExpect(pending).toBeVisible();
+      await advanceReceipt(1);
+      await browserExpect(pending).toBeVisible();
+      await browserExpect(retry).toBeDisabled();
+      await advanceReceipt(2);
+      await browserExpect(page.getByText('Command succeeded', { exact: true })).toBeVisible();
       await browserExpect(
         page
           .getByRole('group', { name: 'Select Implement the command centre' })

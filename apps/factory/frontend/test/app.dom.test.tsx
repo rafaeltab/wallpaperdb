@@ -284,6 +284,10 @@ it('reports rejected commands and unavailable observations, retains facts, and r
 it('keeps stage progress visible through freshness validation, renders advisory results and reports terminal and transport failures', async () => {
   let phase = 'discovery';
   let offline = false;
+  let releaseDiscovery!: () => void;
+  const discovery = new Promise<void>((resolve) => {
+    releaseDiscovery = resolve;
+  });
   const proposal = {
     kind: 'preview',
     input: {
@@ -294,30 +298,40 @@ it('keeps stage progress visible through freshness validation, renders advisory 
   };
   vi.stubGlobal('fetch', async (_path: string, options?: RequestInit) => {
     if (offline) throw new TypeError('offline');
-    return options?.method
-      ? json({ id: 'attempt' }, 202)
-      : json({
-          id: 'attempt',
-          phase,
-          elapsedMs: 3000,
-          result: proposal,
-          detail: phase === 'failed' ? 'Freshness failed' : undefined,
-        });
+    if (options?.method) return json({ id: 'attempt' }, 202);
+    await discovery;
+    return json({
+      id: 'attempt',
+      phase,
+      elapsedMs: 3000,
+      result: proposal,
+      detail: phase === 'failed' ? 'Freshness failed' : undefined,
+    });
   });
   const user = userEvent.setup();
   render(<Preview />);
   await user.click(screen.getByRole('button', { name: 'Generate plan preview' }));
-  await screen.findByText('Gathering issues (3s)');
+  // Keep user interactions on real timers and control only the preview polling.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await act(async () => {
+    releaseDiscovery();
+  });
+  const poll = () => act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText('Gathering issues (3s)')).toBeTruthy();
   expect(screen.getByRole<HTMLProgressElement>('progressbar').value).toBe(1);
   phase = 'handoff';
-  await screen.findByText('Handing off to planner (3s)', {}, { timeout: 2000 });
+  await poll();
+  expect(screen.getByText('Handing off to planner (3s)')).toBeTruthy();
   phase = 'freshness';
-  await screen.findByText('Validating freshness (3s)', {}, { timeout: 2000 });
+  await poll();
+  expect(screen.getByText('Validating freshness (3s)')).toBeTruthy();
   phase = 'succeeded';
-  await screen.findByText('Validated advisory proposal', {}, { timeout: 2000 });
+  await poll();
+  expect(screen.getByText('Validated advisory proposal')).toBeTruthy();
   expect(screen.getByText('No work was dispatched.')).toBeTruthy();
   expect(screen.getByText('<script>untrusted</script>')).toBeTruthy();
   expect(document.querySelector('#plan script')).toBeNull();
+  vi.useRealTimers();
   phase = 'failed';
   await user.click(screen.getByRole('button', { name: 'Generate plan preview' }));
   await screen.findByText('Freshness failed');

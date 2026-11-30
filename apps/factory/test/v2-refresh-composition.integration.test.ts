@@ -229,8 +229,9 @@ it.each([
 ])(
   'plans after retained CI observation with metadata demand $refreshMetadata and remaining quota $remaining',
   async ({ refreshMetadata, remaining }) => {
+    const startedAt = Date.UTC(2026, 10, 7, 12);
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-    vi.setSystemTime(Date.UTC(2026, 10, 7, 12));
+    vi.setSystemTime(startedAt);
     const host = await protocol({ origin: true });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
     process.env.PATH = host.directory + ':' + previous.path;
@@ -348,6 +349,13 @@ it.each([
       if (refreshMetadata) {
         await running.app.inject('/api/v2/board');
         await vi.advanceTimersByTimeAsync(120_000);
+        if (remaining === 1000) {
+          const waiting = (await running.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+          expect(waiting.entities.sources['source:github'].observedAt).toBeNull();
+          // Move past the retained CI requests' quota charge within the same window.
+          // The pending quota timer still has to wake and authorize collection.
+          vi.setSystemTime(startedAt + 12 * 60_000);
+        }
         await vi.waitFor(
           async () => {
             // Drive quota deadlines and board publication while real child I/O settles.

@@ -400,7 +400,7 @@ it('refreshes GitHub on API demand while T3 inventory runs independently every f
   await host.save({
     planning: { candidates: [577], issues: [issue(577, 'Blocked by: #400'), issue(400, '')] },
   });
-  const { fileScheduleStore } = await import('../src/adapters/store/index.js');
+  const { fileScheduleStore, sqliteThreads } = await import('../src/adapters/store/index.js');
   const { Effect } = await import('effect');
   await Effect.runPromise(
     fileScheduleStore(host.directory + '/state').save({
@@ -412,6 +412,20 @@ it('refreshes GitHub on API demand while T3 inventory runs independently every f
     })
   );
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  const startedAt = Date.now();
+  const inventoryPeriod = 900_000;
+  const inventoryDueAt = startedAt + inventoryPeriod;
+  const inventoryTicks: number[] = [];
+  const registerInterval = globalThis.setInterval;
+  const intervals = vi
+    .spyOn(globalThis, 'setInterval')
+    .mockImplementation((handler, delay, ...args) => {
+      if (delay !== inventoryPeriod) return registerInterval(handler, delay, ...args);
+      return registerInterval(() => {
+        inventoryTicks.push(Date.now());
+        handler(...args);
+      }, delay);
+    });
   const running = await startFactory({
     FACTORY_PROJECT: host.repository,
     ...host.mcpEnvironment,
@@ -420,9 +434,23 @@ it('refreshes GitHub on API demand while T3 inventory runs independently every f
     FACTORY_T3_BINARY: host.binary,
     FACTORY_STATE: `${host.directory}/state`,
     FACTORY_PORT: '0',
+  }).finally(() => {
+    intervals.mockRestore();
   });
+  const inventoryRequests = async () =>
+    (await host.calls()).filter((call) => call.args[1] === 't3_thread_list');
+  const threadStore = sqliteThreads(`${host.directory}/state`);
   try {
-    await vi.advanceTimersByTimeAsync(300_000);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(
+      async () => {
+        expect(await inventoryRequests()).toHaveLength(1);
+        expect((await Effect.runPromise(threadStore.read())).observedAt).toBeDefined();
+      },
+      { timeout: 10000, interval: 30 }
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.advanceTimersByTime(startedAt + 300_000 - Date.now());
     expect((await running.app.inject('/health')).statusCode).toBe(200);
     expect((await running.app.inject('/')).statusCode).toBe(200);
     expect((await host.calls()).filter((c) => c.binary === 'gh')).toHaveLength(0);
@@ -431,7 +459,7 @@ it('refreshes GitHub on API demand while T3 inventory runs independently every f
         (c) => c.binary === 't3' && c.args[0] === 'thread' && !c.args.includes('--help')
       )
     ).toHaveLength(0);
-    expect((await host.calls()).filter((c) => c.args[1] === 't3_thread_list')).toHaveLength(1);
+    expect(await inventoryRequests()).toHaveLength(1);
     expect((await running.app.inject('/api/v2/board')).json().meta.dataMode).toBe('live');
     await vi.waitFor(
       async () =>
@@ -444,6 +472,7 @@ it('refreshes GitHub on API demand while T3 inventory runs independently every f
     );
     const count = (await host.calls()).filter((c) => c.binary === 'gh').length;
     expect(count).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(
       (await running.app.inject('/api/v2/board')).json().entities.sources['source:github']
         .nextAttemptAt
@@ -451,13 +480,21 @@ it('refreshes GitHub on API demand while T3 inventory runs independently every f
     for (const url of ['/', '/api/job', '/api/scheduler', '/api/observations'])
       expect((await running.app.inject(url)).statusCode).toBe(200);
     expect((await host.calls()).filter((c) => c.binary === 'gh').length).toBe(count);
-    expect((await host.calls()).filter((c) => c.args[1] === 't3_thread_list')).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(600_000);
-    await vi.waitFor(
-      async () =>
-        expect((await host.calls()).filter((c) => c.args[1] === 't3_thread_list')).toHaveLength(2),
-      { timeout: 10000 }
-    );
+    expect(await inventoryRequests()).toHaveLength(1);
+    vi.advanceTimersByTime(inventoryDueAt - 1 - Date.now());
+    expect(inventoryTicks).toEqual([]);
+    expect(await inventoryRequests()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(inventoryTicks).toEqual([inventoryDueAt]);
+    // Let the real CLI call arrive while the fake clock stays at the deadline.
+    const pollUntil = performance.now() + 10_000;
+    let inventories = await inventoryRequests();
+    while (inventories.length < 2 && performance.now() < pollUntil) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
+      inventories = await inventoryRequests();
+    }
+    expect(inventories).toHaveLength(2);
+    expect((await host.calls()).filter((c) => c.binary === 'gh').length).toBe(count);
   } finally {
     await running.close();
     vi.useRealTimers();

@@ -376,7 +376,6 @@ it.each(
       const marker = join(f.host.directory, 'cancel-injected');
       const command: readonly [string, string] =
         boundary === 'show' ? ['thread', 'show'] : ['acp-mcp-call', 't3_thread_read'];
-      const useRouter = status === 'completed' && boundary === 'activity';
       const injectRace = await f.host.nodeCommand(
         't3-wrapper',
         `
@@ -404,9 +403,9 @@ it.each(
         const result = spawnSync(${JSON.stringify(original)}, process.argv.slice(2), { env: process.env, stdio: 'inherit' });
         process.exit(result.status ?? 1);
       `,
-        { path: useRouter ? undefined : f.host.binary, module: true }
+        { module: true }
       );
-      if (useRouter) await routeT3Race(f.host.binary, original, injectRace, marker, command);
+      await routeT3Race(f.host.binary, original, injectRace, marker, command);
       for (let n = 0; n < 4; n++) await prepare(f);
       expect(await readFile(marker, 'utf8')).toBe('true');
       expect((await f.host.calls()).filter((c) => c.args[1] === 'send')).toHaveLength(

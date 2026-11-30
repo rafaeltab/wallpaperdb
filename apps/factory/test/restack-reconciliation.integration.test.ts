@@ -427,7 +427,6 @@ it.each(
       const original = `${f.host.binary}-original`;
       await rename(f.host.binary, original);
       const raceMarker = join(f.host.directory, 'race-injected');
-      const routeInjection = limit === 2 && status === 'completed';
       const injectRace = await f.host.nodeCommand(
         't3-wrapper',
         `
@@ -457,22 +456,20 @@ it.each(
       const result = spawnSync(${JSON.stringify(original)}, process.argv.slice(2), { env: process.env, stdio: 'inherit' });
       process.exit(result.status ?? 1);
     `,
-        { path: routeInjection ? undefined : f.host.binary, module: true }
+        { module: true }
       );
-      if (routeInjection) {
-        const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-        // The fixture can inject the race only during a thread show before the marker exists.
-        await writeFile(
-          f.host.binary,
-          `#!/bin/sh
+      const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+      // The fixture can inject the race only during a thread show before the marker exists.
+      await writeFile(
+        f.host.binary,
+        `#!/bin/sh
 if [ "$1" = thread ] && [ "$2" = show ] && [ ! -e ${quote(raceMarker)} ]; then
   exec ${quote(injectRace)} "$@"
 fi
 exec ${quote(original)} "$@"
 `,
-          { mode: 0o700 }
-        );
-      }
+        { mode: 0o700 }
+      );
       await prepare(f);
       const { path, state } = await worker(f);
       state.thread.status = 'completed';

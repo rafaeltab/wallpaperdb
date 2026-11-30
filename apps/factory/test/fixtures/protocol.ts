@@ -1589,7 +1589,7 @@ export async function runProtocol(
       }
       const parallelResources = config.parallel
         ? readdirSync(config.directory)
-            .filter((name: string) => name.startsWith('resource-'))
+            .filter((name: string) => name.startsWith('resource-') && name.endsWith('.json'))
             .map((name: string) => JSON.parse(readFileSync(join(config.directory, name), 'utf8')))
         : [];
       const resource = config.parallel

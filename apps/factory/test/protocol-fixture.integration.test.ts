@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -63,6 +63,35 @@ it('preserves literal command paths and arguments through the fixture launcher',
     const args = ['two words', '$not-expanded', "it's literal"];
     const result = await run(command, args);
     expect(JSON.parse(result.stdout)).toEqual(args);
+  } finally {
+    await host.cleanup();
+  }
+});
+
+it('lists and shows only published parallel T3 thread records', async () => {
+  const host = await protocol();
+  const env = { ...process.env, FACTORY_FIXTURE: host.configFile };
+  const list = ['thread', 'list', '--json'];
+  try {
+    await host.save({ parallel: true });
+    const resource = { threadId: 'owner', latestRunId: 'run-1', status: 'running' };
+    const path = join(host.directory, 'resource-owner.json');
+    await writeFile(path, JSON.stringify(resource));
+    await writeFile(`${path}.123.next`, '{"threadId":');
+    await writeFile(
+      `${path}.pending-observation`,
+      JSON.stringify({ ...resource, latestRunId: 'run-2' })
+    );
+
+    expect(JSON.parse((await run(host.binary, list, { env })).stdout)).toEqual([resource]);
+    const show = await run(host.binary, ['thread', 'show', resource.threadId, '--json'], { env });
+    expect(JSON.parse(show.stdout)).toMatchObject({ thread: resource });
+
+    await writeFile(join(host.directory, 'resource-invalid.json'), '{"threadId":');
+    await expect(run(host.binary, list, { env })).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining('SyntaxError'),
+    });
   } finally {
     await host.cleanup();
   }

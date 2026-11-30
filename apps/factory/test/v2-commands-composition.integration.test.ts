@@ -1318,6 +1318,23 @@ it('manually retries incomplete implementation in a fresh original-base worktree
       const finalLaunch = (await launches())[2];
       const finalBranch = finalLaunch.args[finalLaunch.args.indexOf('--branch') + 1];
       await save({ complete: true, overrides: { status: 'completed' } });
+      const finalResourcePath = `${host.directory}/resource-${finalBranch.replaceAll('/', '-')}.json`;
+      // Start the scheduler observation window once the final attempt has published its PR.
+      await vi.waitFor(
+        async () => {
+          const pr = JSON.parse(await readFile(`${host.directory}/pr.json`, 'utf8'));
+          expect(pr).toMatchObject({
+            url: expect.any(String),
+            headRefName: finalBranch,
+            headRefOid: host.base,
+          });
+          expect(JSON.parse(await readFile(finalResourcePath, 'utf8'))).toMatchObject({
+            branch: finalBranch,
+            pullRequests: [{ url: pr.url }],
+          });
+        },
+        { timeout: 10000, interval: 40 }
+      );
       await vi.waitFor(
         async () => {
           const status = (await running.app.inject('/api/scheduler')).json();

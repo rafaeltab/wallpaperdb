@@ -935,19 +935,30 @@ it('parks an oversized affected family without blocking reconciliation of retain
     const prs: Record<string, { branch: string; base: string; state?: string }> = {
       ...f.joinState.prs,
     };
-    const branches: string[] = [];
+    const branches = Array.from({ length: 97 }, (_, index) => `extra-${index}`);
+    const author = f.git('var', 'GIT_AUTHOR_IDENT');
+    const committer = f.git('var', 'GIT_COMMITTER_IDENT');
+    const data = (value: string) => `data ${Buffer.byteLength(value)}\n${value}\n`;
+    // Build the linear branch chain from C in one Git call.
+    const history = branches
+      .map(
+        (branch, index) =>
+          `commit refs/heads/${branch}\nmark :${index + 1}\nauthor ${author}\ncommitter ${committer}\n` +
+          data(`${branch}\n`) +
+          `from ${index === 0 ? f.c : `:${index}`}\nM 100644 inline extra.txt\n` +
+          data(String(index))
+      )
+      .join('');
+    execFileSync('git', ['-C', f.host.repository, 'fast-import', '--quiet', '--done'], {
+      input: `${history}done\n`,
+    });
+    const heads = f.git('rev-parse', ...branches.map((branch) => `refs/heads/${branch}`)).split('\n');
     let parent = f.c;
     let previousBranch = 'C';
-    for (let index = 0; index < 97; index++) {
-      const branch = `extra-${index}`;
-      f.git('switch', '-c', branch, parent);
-      await writeFile(join(f.host.repository, 'extra.txt'), String(index));
-      f.git('add', '.');
-      f.git('commit', '-m', branch);
-      const head = f.git('rev-parse', 'HEAD');
+    for (const [index, branch] of branches.entries()) {
+      const head = required(heads[index]);
       prerequisites.push({ issue: 200 + index, pr: 300 + index, commit: head, parent });
       prs[String(300 + index)] = { branch, base: previousBranch };
-      branches.push(branch);
       previousBranch = branch;
       parent = head;
     }

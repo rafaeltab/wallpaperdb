@@ -119,7 +119,7 @@ async function landedFixture(options: Parameters<typeof fixture>[0] = {}) {
   };
 }
 it('maintains issue-only descendants through the shared budget after landing without replaying A', async () => {
-  const f = await landedFixture({ persistentT3Reads: false });
+  const f = await landedFixture();
   const { host, git, merged } = f;
   const stop = new AbortController();
   let quotaTime = Date.now();

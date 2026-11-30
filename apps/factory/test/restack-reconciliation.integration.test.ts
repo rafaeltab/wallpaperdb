@@ -449,7 +449,7 @@ it.each(
       reconciliationLimit: limit,
     });
     try {
-      if (limit === 2 && status === 'completed') reuseGitAncestry(f.host.repository);
+      reuseGitAncestry(f.host.repository);
       await configure(f, { reconcileReview: true });
       const original = `${f.host.binary}-original`;
       await rename(f.host.binary, original);

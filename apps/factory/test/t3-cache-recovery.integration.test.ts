@@ -112,35 +112,59 @@ it.each(['thread:owner', 'archive'])(
       first.retain('owner');
       await vi.waitFor(() => expect(first.inactive('owner', 'run')).toBe('idle'));
       await first.close();
-      recovering = await t3Observations({ ...config, checkpoints });
-      const observer = recovering;
-      observer.retain('owner');
-      await vi.waitFor(() => expect(attempts).toBeGreaterThanOrEqual(2), { timeout: 3500 });
-      expect(observer.inactive('owner', 'run')).toBe('busy');
-      if (stream === 'archive') expect(observer.inventoryReady()).toBe(false);
-      released = true;
-      await vi.waitFor(() => expect(observer.inactive('owner', 'run')).toBe('idle'), {
-        timeout: 3500,
+      let releaseSecondRetry!: () => void;
+      const secondRetry = new Promise<void>((resolve) => {
+        releaseSecondRetry = resolve;
       });
-      expect(positions.at(-1)).toBe(10);
-      await observer.close();
-
-      released = false;
-      attempts = 0;
+      const delay = promiseTimers.setTimeout;
       const timers = vi.spyOn(promiseTimers, 'setTimeout');
       syncBuiltinESMExports();
       try {
         let retryCall = -1;
-        cancelled = await t3Observations({
+        const reportRetry = (error: unknown, gateRecovery = false) => {
+          if (!(error instanceof Unavailable) || error.operation !== 'controlled-checkpoint-read')
+            return;
+          // Checkpoint restoration schedules a retry immediately after reporting its read failure.
+          retryCall = timers.mock.calls.length;
+          if (gateRecovery) {
+            const ready = attempts === 1 ? Promise.resolve() : secondRetry;
+            timers.mockImplementationOnce((_ms, value, options) =>
+              ready.then(() => delay(0, value, options))
+            );
+          }
+        };
+        const gateRecovery = stream === 'thread:owner';
+        recovering = await t3Observations({
           ...config,
           checkpoints,
-          report: (error) => {
-            if (!(error instanceof Unavailable) || error.operation !== 'controlled-checkpoint-read')
-              return;
-            // Checkpoint restoration schedules a retry immediately after reporting its read failure.
-            retryCall = timers.mock.calls.length;
-          },
+          report: (error) => reportRetry(error, gateRecovery),
         });
+        const observer = recovering;
+        observer.retain('owner');
+        await vi.waitFor(
+          () => {
+            expect(attempts).toBeGreaterThanOrEqual(2);
+            if (gateRecovery) {
+              expect(timers.mock.calls[retryCall]?.[0]).toBe(1000);
+              expect(timers.mock.settledResults[retryCall]?.type).toBe('incomplete');
+            }
+          },
+          { timeout: 3500 }
+        );
+        expect(observer.inactive('owner', 'run')).toBe('busy');
+        if (stream === 'archive') expect(observer.inventoryReady()).toBe(false);
+        released = true;
+        releaseSecondRetry();
+        await vi.waitFor(() => expect(observer.inactive('owner', 'run')).toBe('idle'), {
+          timeout: 3500,
+        });
+        expect(positions.at(-1)).toBe(10);
+        await observer.close();
+
+        released = false;
+        attempts = 0;
+        retryCall = -1;
+        cancelled = await t3Observations({ ...config, checkpoints, report: reportRetry });
         cancelled.retain('owner');
         await vi.waitFor(() => {
           expect(attempts).toBeGreaterThanOrEqual(1);
@@ -154,6 +178,7 @@ it.each(['thread:owner', 'archive'])(
       } finally {
         timers.mockRestore();
         syncBuiltinESMExports();
+        releaseSecondRetry();
       }
     } finally {
       await first.close();

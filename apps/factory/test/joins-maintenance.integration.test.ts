@@ -1392,6 +1392,7 @@ it('preserves operator edits in the interrupted automatic conflict worktree duri
 it('restacks descendants of an accepted middle replay repair without losing the repair or replaying landed A', async () => {
   const f = await landedFixture();
   try {
+    reuseGitAncestry(f.host.repository);
     await Effect.runPromise(required(f.issues.reconcile)());
     const intent = {
       id: 'B-job',

@@ -44,4 +44,4 @@ RUN cp scripts/entrypoint.sh /entrypoint.sh && chmod +x /entrypoint.sh
 WORKDIR /app/apps/gateway
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["pnpm", "exec", "tsx", "watch", "src/index.ts"]
+CMD ["pnpm", "exec", "tsx", "watch", "src/index.mts"]

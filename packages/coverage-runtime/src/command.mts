@@ -17,7 +17,7 @@ import {
 } from "./json.mjs";
 import { repositoryConfiguration, repositoryRoot } from "./repository-root.mjs";
 import { reportInput } from "./report-input.mjs";
-import { checkoutIdentity } from "./artifacts.mjs";
+import { checkoutIdentity, checkoutSourceHashes } from "./artifacts.mjs";
 // Maintained producer for the existing unit/integration report and CRAP contracts.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -246,10 +246,16 @@ async function main() {
 			)
 			.join(" ");
 		make(["build", `TURBO_FLAGS=${filters} --concurrency=1`]);
-		make(["run", "PACKAGE=scripts", "SCRIPT=coverage:build"]);
-		const compiledSourceHashes = sourceIdentitiesSchema.parse(
-			await json(resolve(root, ".coverage-runtime/build/source-hashes.json")),
-		);
+		let sourceHashesAtBuild = checkoutSourceHashes(root);
+		if (rows.some(({ strategy }) => strategy === "compiled-native")) {
+			make(["run", "PACKAGE=scripts", "SCRIPT=coverage:build"]);
+			sourceHashesAtBuild = {
+				...sourceHashesAtBuild,
+				...sourceIdentitiesSchema.parse(
+					await json(resolve(root, ".coverage-runtime/build/source-hashes.json")),
+				),
+			};
+		}
 		const produced: Produced[] = [],
 			nonproducers = [];
 		for (const row of rows) {
@@ -307,7 +313,7 @@ async function main() {
 				assert.equal(file.path, path);
 				manifest.sourceHashes[path] = await verifySourceIdentity(
 					path,
-					compiledSourceHashes,
+					sourceHashesAtBuild,
 				);
 			}
 			for (const pattern of selection.originalCoverage?.include || []) {

@@ -3,8 +3,7 @@ import { defaults } from '@wallpaperdb/vitest-config/defaults';
 import { defineConfig, mergeConfig } from 'vitest/config';
 
 const require = createRequire(import.meta.url);
-export default defineConfig(({ mode }) => {
-  const compiled = mode === 'compiled';
+export function gatewayConfig(compiled: boolean) {
   const output = compiled ? 'dist/compiled/' : '';
   const extension = compiled ? 'js' : 'ts';
   const searchTests = [`${output}test/search/**/*.integration.test.${extension}`];
@@ -82,15 +81,14 @@ export default defineConfig(({ mode }) => {
         ],
         coverage: {
           provider: 'v8',
-          include: [
-            'src/**/*.ts',
-            ...(compiled ? ['dist/compiled/src/**/*.js', 'dist/*.mjs'] : []),
-          ],
-          ...(compiled && { autoAttachSubprocess: true, excludeAfterRemap: true }),
-          exclude: ['src/**/*.test.ts', 'src/**/*.d.ts'],
+          include: compiled ? ['dist/compiled/src/**/*.{js,mjs}'] : ['src/**/*.{ts,mts}'],
+          ...(compiled && { autoAttachSubprocess: true }),
+          exclude: ['**/*.test.*', '**/*.d.ts'],
           reportsDirectory: './coverage/integration',
         },
       },
     })
   );
-});
+}
+
+export default gatewayConfig(false);

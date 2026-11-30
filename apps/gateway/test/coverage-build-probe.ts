@@ -13,7 +13,7 @@ it('collects the same bootstrap from an imported module and a deployed child', a
   );
   expect(exit._tag).toBe('Failure');
 
-  const child = spawnSync(process.execPath, [resolve('dist/index.mjs')], {
+  const child = spawnSync(process.execPath, [resolve('dist/compiled/src/index.mjs')], {
     env: { ...config, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
     encoding: 'utf8',
     timeout: 10_000,

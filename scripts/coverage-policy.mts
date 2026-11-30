@@ -21,6 +21,7 @@ export const sourceViteWorkspaces = [
 	".",
 	"scripts",
 	"infra",
+	"apps/gateway",
 	"apps/web",
 	"apps/web-e2e",
 	"packages/react-muuri",
@@ -31,6 +32,5 @@ export const sourceViteWorkspaces = [
 
 // Built Node artifacts exercised by executable and loader contracts.
 export const builtArtifactWorkspaces = [
-	"apps/gateway",
 	"packages/coverage-runtime",
 ];

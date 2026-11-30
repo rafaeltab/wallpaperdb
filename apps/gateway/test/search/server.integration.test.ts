@@ -1,11 +1,10 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, request as forwardHttpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
-import { promisify } from 'node:util';
 import { headers } from 'nats';
 import { Cause, ConfigProvider, Effect, Exit, Fiber, Layer, Scope } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
@@ -14,8 +13,6 @@ import { loadConfig } from '../../src/config.js';
 import { startGateway } from '../../src/server.js';
 import { gatewayProgram } from '../../src/bootstrap.js';
 import { createGatewayTester } from '../setup.js';
-
-const execute = promisify(execFile);
 
 async function availablePort(): Promise<number> {
   const reservation = createServer();
@@ -31,13 +28,10 @@ async function availablePort(): Promise<number> {
   return address.port;
 }
 
-describe('Gateway bootstrap and deployed artifact', () => {
+describe('Gateway bootstrap and process entrypoint', () => {
   const tester = createGatewayTester({ app: false });
   beforeAll(async () => {
     await tester.setup();
-    await execute('make', ['build', 'PACKAGE=gateway'], {
-      cwd: resolve('../..'),
-    });
   });
   afterAll(async () => {
     await tester.destroy();
@@ -64,7 +58,7 @@ describe('Gateway bootstrap and deployed artifact', () => {
     const directory = await mkdtemp(join(tmpdir(), 'gateway-startup-failure-'));
     const child = spawn(
       process.execPath,
-      [resolve('dist/index.mjs')],
+      [resolve('dist/compiled/src/index.mjs')],
       {
         cwd: directory,
         env: { ...environment(), ...overrides, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
@@ -523,7 +517,7 @@ describe('Gateway bootstrap and deployed artifact', () => {
       }
       const child = spawn(
         process.execPath,
-        [resolve('dist/index.mjs')],
+        [resolve('dist/compiled/src/index.mjs')],
         {
           cwd: directory,
           env: {

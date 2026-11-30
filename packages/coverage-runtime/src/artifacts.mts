@@ -10,7 +10,7 @@ import {
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 
 const sha = (data: string | Uint8Array) =>
 	createHash("sha256").update(data).digest("hex");
@@ -101,7 +101,7 @@ export function beginAttempt(
 
 // Capture the maintained checkout inputs, excluding generated/ignored artifacts.
 // Publication and cross-shard merge must use the same source/configuration/tooling.
-export function checkoutIdentity(root: string) {
+export function checkoutSourceHashes(root: string) {
 	const files = execFileSync(
 		"git",
 		[
@@ -117,11 +117,20 @@ export function checkoutIdentity(root: string) {
 	)
 		.split("\0")
 		.filter(Boolean);
+	return Object.fromEntries(
+		[...new Set(files)]
+			.sort()
+			.map((path) => [resolve(root, path), sha(readFileSync(resolve(root, path)))]),
+	);
+}
+
+export function checkoutIdentity(root: string) {
 	return sha(
 		JSON.stringify(
-			[...new Set(files)]
-				.sort()
-				.map((path) => [path, sha(readFileSync(resolve(root, path)))]),
+			Object.entries(checkoutSourceHashes(root)).map(([path, hash]) => [
+				relative(root, path),
+				hash,
+			]),
 		),
 	);
 }

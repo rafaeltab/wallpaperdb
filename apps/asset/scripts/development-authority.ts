@@ -127,11 +127,15 @@ export async function configureDevelopment(
       throw new Error('Authorized origin must be an HTTP(S) origin');
     return url.origin;
   });
+  const zerotwo = new URL(options.ingress);
+  zerotwo.hostname = 'zerotwo';
+  const provider = authority.identityProviders.clerk;
+  if (!provider && additionalOrigins.length > 0) {
+    throw new Error('Development Clerk identity provider is required');
+  }
   let originsChanged = false;
-  if (additionalOrigins.length) {
-    const provider = authority.identityProviders.clerk;
-    if (!provider) throw new Error('Development Clerk identity provider is required');
-    const origins = [...new Set([...provider.authorizedParties, ...additionalOrigins])];
+  if (provider) {
+    const origins = [...new Set([...provider.authorizedParties, zerotwo.origin, ...additionalOrigins])];
     originsChanged =
       origins.length !== provider.authorizedParties.length ||
       origins.some((origin, index) => origin !== provider.authorizedParties[index]);

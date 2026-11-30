@@ -11,8 +11,12 @@ it('preserves configured identities and credentials across setup and keeps gener
       issuer: 'https://unconfigured.clerk.accounts.dev',
       ingress: 'http://localhost:8970',
     });
-    const initialCredential = readAuthority(join(directory, 'apps/asset/.authority.json')).broker
-      .service.password;
+    const initial = readAuthority(join(directory, 'apps/asset/.authority.json'));
+    expect(initial.identityProviders.clerk?.authorizedParties).toEqual([
+      'http://localhost:8970',
+      'http://127.0.0.1:8970',
+      'http://zerotwo:8970',
+    ]);
     await configureDevelopment(directory, {
       issuer: 'https://selected.clerk.accounts.dev',
       ingress: 'http://localhost:8970',
@@ -21,7 +25,7 @@ it('preserves configured identities and credentials across setup and keeps gener
     const first = await readFile(path, 'utf8');
     const authority = readAuthority(path);
     expect(authority.identityProviders.clerk?.issuer).toBe('https://selected.clerk.accounts.dev');
-    expect(authority.broker.service.password).toBe(initialCredential);
+    expect(authority.broker.service.password).toBe(initial.broker.service.password);
     expect(authority.applications.user?.allowedOperations).toEqual(['create', 'delete']);
     expect(authority.applications.wallpaper?.allowedOperations).toEqual(['create', 'delete']);
     expect((await stat(path)).mode & 0o777).toBe(0o600);
@@ -88,16 +92,15 @@ it.each([false, true])(
       await configureDevelopment(directory, options);
       const path = join(directory, 'apps/asset/.authority.json');
       const initial = readAuthority(path);
-      if (duplicateExistingOrigins) {
-        const existing = JSON.parse(await readFile(path, 'utf8'));
-        existing.identityProviders.clerk.authorizedParties.push(
-          ...existing.identityProviders.clerk.authorizedParties
-        );
-        await writeFile(path, JSON.stringify(existing));
-      }
+      const existing = JSON.parse(await readFile(path, 'utf8'));
+      const legacyOrigins = ['http://localhost:8970', 'http://127.0.0.1:8970'];
+      existing.identityProviders.clerk.authorizedParties = duplicateExistingOrigins
+        ? [...legacyOrigins, ...legacyOrigins]
+        : legacyOrigins;
+      await writeFile(path, JSON.stringify(existing));
       await configureDevelopment(directory, {
         ...options,
-        additionalAuthorizedOrigins: ['http://zerotwo:8970', 'http://wallpaperdb-http.test:8970/'],
+        additionalAuthorizedOrigins: ['http://wallpaperdb-http.test:8970/'],
       });
       await configureDevelopment(directory, {
         ...options,

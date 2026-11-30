@@ -32,7 +32,7 @@ import { githubIssues, githubRequests } from '../src/adapters/github/index.js';
 import { joinFixture } from './fixtures/join.js';
 
 const fixture = (options: Parameters<typeof joinFixture>[0] = {}) =>
-  joinFixture({ inProcess: true, ...options });
+  joinFixture({ inProcess: true, persistentT3Reads: true, ...options });
 
 async function saveLanding(
   f: Pick<Awaited<ReturnType<typeof fixture>>, 'host' | 'git'>,
@@ -118,7 +118,7 @@ async function landedFixture(options: Parameters<typeof fixture>[0] = {}) {
   };
 }
 it('maintains issue-only descendants through the shared budget after landing without replaying A', async () => {
-  const f = await landedFixture();
+  const f = await landedFixture({ persistentT3Reads: false });
   const { host, git, merged } = f;
   const stop = new AbortController();
   const read = githubRequests({
@@ -2027,7 +2027,7 @@ it.each([
 it.each(['C', 'B'])(
   'retains a locally reviewed correction and reconciles its published replay head on %s',
   async (branch) => {
-    const f = await landedFixture({ persistentT3Reads: branch === 'B' });
+    const f = await landedFixture();
     try {
       await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {
@@ -2476,7 +2476,11 @@ it.each(['C', 'B'])(
 );
 
 it('finishes scheduler admission when an admitted repair waits for COMPLEX descendant review', async () => {
-  const f = await landedFixture({ conflict: true, restack: { outcome: 'COMPLEX', review: true } });
+  const f = await landedFixture({
+    persistentT3Reads: false,
+    conflict: true,
+    restack: { outcome: 'COMPLEX', review: true },
+  });
   let jobRuntime:
     | ManagedRuntime.ManagedRuntime<Job, import('../src/capabilities/job/index.js').Unavailable>
     | undefined;

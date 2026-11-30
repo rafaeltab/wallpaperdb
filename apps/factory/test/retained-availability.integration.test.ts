@@ -1,3 +1,4 @@
+import './fixtures/fast-metrics.js';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';

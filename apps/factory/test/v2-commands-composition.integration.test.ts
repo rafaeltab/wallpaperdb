@@ -1063,8 +1063,20 @@ it.each(['adopted-run ordering', 'predecessor-run identity'])(
     })
 );
 
-it('manually retries incomplete implementation in a fresh original-base worktree without another admission', () =>
-  composed(
+it('manually retries incomplete implementation in a fresh original-base worktree without another admission', ({
+  onTestFinished,
+}) => {
+  const setInterval = globalThis.setInterval;
+  // Poll the composed scheduler and board more often while keeping real providers and deadlines.
+  const intervals = vi
+    .spyOn(globalThis, 'setInterval')
+    .mockImplementation((handler, ms, ...args) =>
+      setInterval(handler, ms === 1000 ? 100 : ms, ...args)
+    );
+  onTestFinished(() => {
+    intervals.mockRestore();
+  });
+  return composed(
     async ({ running, host, save }) => {
       await start(running);
       const launches = async () =>
@@ -1253,7 +1265,8 @@ it('manually retries incomplete implementation in a fresh original-base worktree
       ).toBe(1);
     },
     { parallel: true }
-  ));
+  );
+});
 
 it('retains an uncertain fresh retry and its admission across startup without launching again', () =>
   composed(

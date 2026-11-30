@@ -8,6 +8,7 @@ import { fileStore } from '../src/adapters/store/index.js';
 import { t3Execution, t3Restacker } from '../src/adapters/t3/index.js';
 import { expect, it } from 'vitest';
 import { githubIssues } from '../src/adapters/github/index.js';
+import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 
 const fixture = (options: Parameters<typeof joinFixture>[0] = {}) =>
@@ -1371,6 +1372,7 @@ it('withholds automatic replay publication and dependent work without fresh revi
 it('retains review repairs and rebuilds descendants when resuming an uncertified replay', async () => {
   const f = await fixture({ independentMain: true, ciFails: true });
   try {
+    reuseGitAncestry(f.host.repository);
     await Effect.runPromise(f.issues.prepare?.(5) ?? Effect.void);
     const root = join(f.host.directory, 'joins');
     const key = (await readdir(root)).find((name) => /^[a-f0-9]{64}$/.test(name));

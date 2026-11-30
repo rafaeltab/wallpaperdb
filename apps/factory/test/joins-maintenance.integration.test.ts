@@ -2068,7 +2068,6 @@ it.each(['C', 'B'])(
       const origin = join(f.host.directory, 'remote.git');
       // The simulated GitHub server can read live heads from this fixture-owned origin.
       if (
-        branch === 'B' &&
         f.git('remote', 'get-url', 'origin') === origin &&
         f.git(
           `--git-dir=${origin}`,

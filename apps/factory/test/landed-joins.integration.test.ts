@@ -751,7 +751,7 @@ it.each(['B', 'C'])(
   async (branch) => {
     const f = await fixture(true, true);
     try {
-      if (branch === 'B') reuseGitAncestry(f.host.repository);
+      reuseGitAncestry(f.host.repository);
       const issues = f.issues();
       if (!issues.prepare || !issues.repairReplay || !issues.reconcile)
         throw new Error('Missing repair ports');

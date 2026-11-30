@@ -2,7 +2,7 @@ import { defineBaseConfig } from '@wallpaperdb/vitest-config';
 
 export default defineBaseConfig({
   test: {
-    experimental: { viteModuleRunner: false, nodeLoader: true },
+    experimental: { viteModuleRunner: false, nodeLoader: false },
     name: 'wallpaper',
     globals: true,
     environment: 'node',

@@ -4,7 +4,7 @@ import { configuration } from './vitest.config.ts';
 export default defineBaseConfig({
   ...configuration,
   test: {
-    experimental: { viteModuleRunner: false, nodeLoader: true },
+    experimental: { viteModuleRunner: false, nodeLoader: false },
     ...configuration.test,
     name: 'asset-unit',
     include: ['dist/compiled/test/**/*.unit.test.js'],

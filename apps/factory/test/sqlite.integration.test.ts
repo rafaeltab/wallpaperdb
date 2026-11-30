@@ -249,13 +249,7 @@ it('rejects an explicit state root nested beneath existing SQLite authority', as
       })
     ).rejects.toThrow(/state format/);
     await expect(
-      promisify(execFile)(process.execPath, [
-        '--import',
-        'tsx',
-        'src/main.ts',
-        '--migrate-only',
-        child,
-      ])
+      promisify(execFile)(process.execPath, ['dist/compiled/src/main.js', '--migrate-only', child])
     ).rejects.toMatchObject({ code: 1 });
     expect(await readFile(join(child, 'launch-claimed.json'), 'utf8')).toBe('{"version":1}');
   } finally {
@@ -316,13 +310,7 @@ it('rejects explicit migration of an existing child database beneath another aut
     await cp(join(source, 'factory.sqlite'), join(child, 'factory.sqlite'));
     expect(() => initializeState(child)).toThrow(/ancestor/);
     await expect(
-      promisify(execFile)(process.execPath, [
-        '--import',
-        'tsx',
-        'src/main.ts',
-        '--migrate-only',
-        child,
-      ])
+      promisify(execFile)(process.execPath, ['dist/compiled/src/main.js', '--migrate-only', child])
     ).rejects.toMatchObject({ code: 1 });
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -341,13 +329,7 @@ it('rejects a symlink alias hiding ancestor authority and allows a standalone al
     await symlink(child, alias);
     expect(() => initializeState(alias)).toThrow(/ancestor/);
     await expect(
-      promisify(execFile)(process.execPath, [
-        '--import',
-        'tsx',
-        'src/main.ts',
-        '--migrate-only',
-        alias,
-      ])
+      promisify(execFile)(process.execPath, ['dist/compiled/src/main.js', '--migrate-only', alias])
     ).rejects.toMatchObject({ code: 1 });
     const standalone = join(root, 'standalone');
     await mkdir(standalone);
@@ -413,9 +395,7 @@ it('preserves physical symlink parent traversal for import and migration locking
     const selected = `${root}/link/../state`;
     expect(initializeState(selected)).toEqual({ format: 2, records: 1 });
     const result = await promisify(execFile)(process.execPath, [
-      '--import',
-      'tsx',
-      'src/main.ts',
+      'dist/compiled/src/main.js',
       '--migrate-only',
       selected,
     ]);
@@ -438,9 +418,7 @@ it('preserves physical symlink parent traversal for import and migration locking
       await once(lock.stdout, 'data');
       await expect(
         promisify(execFile)(process.execPath, [
-          '--import',
-          'tsx',
-          'src/main.ts',
+          'dist/compiled/src/main.js',
           '--migrate-only',
           selected,
         ])

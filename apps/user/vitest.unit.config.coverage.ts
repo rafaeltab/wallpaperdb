@@ -9,7 +9,6 @@ export default defineBaseConfig({
     name: 'user-unit',
     include: ['dist/compiled/test/**/*.unit.test.js'],
     coverage: {
-      autoAttachSubprocess: true,
       ...configuration.test.coverage,
       include: ['dist/compiled/src/**/*.{js,mjs}'],
       exclude: ['dist/compiled/src/**/*.test.js'],

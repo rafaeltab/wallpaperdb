@@ -7,18 +7,19 @@ import { joinFixture } from './fixtures/join.js';
 const persistentFixture = (options: Parameters<typeof joinFixture>[0]) =>
   joinFixture({ persistentT3Reads: true, ...options });
 
-async function routeThreadShowRace(
+async function routeT3Race(
   binary: string,
   original: string,
   injectRace: string,
-  marker: string
+  marker: string,
+  command: readonly [string, string] = ['thread', 'show']
 ) {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  // The fixture can inject the race only during a thread show before the marker exists.
+  // Route only the observed command through the injector until it writes its marker.
   await writeFile(
     binary,
     `#!/bin/sh
-if [ "$1" = thread ] && [ "$2" = show ] && [ ! -e ${quote(marker)} ]; then
+if [ "$1" = ${quote(command[0])} ] && [ "$2" = ${quote(command[1])} ] && [ ! -e ${quote(marker)} ]; then
   exec ${quote(injectRace)} "$@"
 fi
 exec ${quote(original)} "$@"
@@ -337,7 +338,7 @@ it.each([false, true].flatMap((replace) => [false, true].map((legacy) => ({ repl
       `,
         { module: true }
       );
-      await routeThreadShowRace(f.host.binary, original, injectRace, marker);
+      await routeT3Race(f.host.binary, original, injectRace, marker);
       for (let n = 0; n < 5; n++) await prepare(f);
       expect(await readFile(marker, 'utf8')).toBe('true');
       const sends = (await f.host.calls()).filter((c) => c.args[1] === 'send');
@@ -372,7 +373,11 @@ it.each(
     try {
       const original = `${f.host.binary}-original`;
       await rename(f.host.binary, original);
-      await f.host.nodeCommand(
+      const marker = join(f.host.directory, 'cancel-injected');
+      const command: readonly [string, string] =
+        boundary === 'show' ? ['thread', 'show'] : ['acp-mcp-call', 't3_thread_read'];
+      const useRouter = status === 'completed' && boundary === 'activity';
+      const injectRace = await f.host.nodeCommand(
         't3-wrapper',
         `
         import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
@@ -381,10 +386,8 @@ it.each(
         import { DatabaseSync } from 'node:sqlite';
         const config = JSON.parse(readFileSync(process.env.FACTORY_FIXTURE, 'utf8'));
         const marker = join(config.directory, 'cancel-injected');
-        const boundary = ${JSON.stringify(boundary)};
-        const observed = boundary === 'show'
-          ? process.argv[2] === 'thread' && process.argv[3] === 'show'
-          : process.argv[2] === 'acp-mcp-call' && process.argv[3] === 't3_thread_read';
+        const [name, action] = ${JSON.stringify(command)};
+        const observed = process.argv[2] === name && process.argv[3] === action;
         if (observed && !existsSync(marker)) {
           const db = new DatabaseSync(join(config.directory, 'factory.sqlite'), { readOnly: true });
           const resolved = db.prepare("select 1 from records where name='resolution.json' limit 1").get();
@@ -401,10 +404,11 @@ it.each(
         const result = spawnSync(${JSON.stringify(original)}, process.argv.slice(2), { env: process.env, stdio: 'inherit' });
         process.exit(result.status ?? 1);
       `,
-        { path: f.host.binary, module: true }
+        { path: useRouter ? undefined : f.host.binary, module: true }
       );
+      if (useRouter) await routeT3Race(f.host.binary, original, injectRace, marker, command);
       for (let n = 0; n < 4; n++) await prepare(f);
-      expect(await readFile(join(f.host.directory, 'cancel-injected'), 'utf8')).toBe('true');
+      expect(await readFile(marker, 'utf8')).toBe('true');
       expect((await f.host.calls()).filter((c) => c.args[1] === 'send')).toHaveLength(
         status === 'completed' ? 1 : 0
       );
@@ -480,7 +484,7 @@ it.each(
     `,
         { module: true }
       );
-      await routeThreadShowRace(f.host.binary, original, injectRace, raceMarker);
+      await routeT3Race(f.host.binary, original, injectRace, raceMarker);
       await prepare(f);
       const { path, state } = await worker(f);
       state.thread.status = 'completed';

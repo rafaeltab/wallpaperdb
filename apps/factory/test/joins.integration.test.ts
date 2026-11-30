@@ -12,7 +12,13 @@ import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 
 const fixture = (options: Parameters<typeof joinFixture>[0] = {}) =>
-  joinFixture({ inProcess: true, persistentT3Reads: true, ...options });
+  joinFixture({
+    inProcess: true,
+    persistentT3Reads: true,
+    ...options,
+    looseHeadReads:
+      options.inProcess !== false && !options.staleHead && options.looseHeadReads !== false,
+  });
 
 it('replays only C onto A-B-D, verifies CI and retargets C before admitting E', async () => {
   // Retain a complete CLI path alongside the protocol-driven behavioral matrix.
@@ -304,7 +310,7 @@ it('rejects a nonlinear prerequisite before rewriting or publishing any branch',
 });
 
 it('continues a disjoint join while another prerequisite path remains conflicted', async () => {
-  const f = await fixture({ conflict: true });
+  const f = await fixture({ conflict: true, looseHeadReads: false });
   try {
     if (!f.issues.prepare) throw new Error('Missing preparation');
     await Effect.runPromise(f.issues.prepare(5));
@@ -512,7 +518,7 @@ it.each([
 ] as const)(
   'retains completed review provenance while separately checking an anchor landing: %s',
   async (kind) => {
-    const f = await fixture();
+    const f = await fixture({ looseHeadReads: kind !== 'head-drift' && kind !== 'changed-pin' });
     const valid = kind === 'valid' || kind === 'valid-after-maintenance';
     try {
       if (!f.issues.prepare) throw new Error('Missing prepare');
@@ -688,7 +694,7 @@ it.each([
   'ambiguous-owner',
   'wrong-tree',
 ] as const)('selects current completed provenance after successive joins: %s', async (kind) => {
-  const f = await fixture();
+  const f = await fixture({ looseHeadReads: kind !== 'rollback' && kind !== 'drift' });
   try {
     if (!f.issues.prepare) throw new Error('Missing prepare');
     await Effect.runPromise(f.issues.prepare(5));
@@ -1081,7 +1087,7 @@ it.each(['SIMPLE', 'COMPLEX'] as const)(
 );
 
 it('resumes a later conflict using the earlier durable replay head across committer-date changes', async () => {
-  const f = await fixture({ conflict: true, restack: { outcome: 'SIMPLE' } });
+  const f = await fixture({ conflict: true, restack: { outcome: 'SIMPLE' }, looseHeadReads: false });
   const previousDate = process.env.GIT_COMMITTER_DATE;
   try {
     f.git('switch', '-c', 'X', 'A');
@@ -1257,7 +1263,11 @@ it('reconciles the original join request when explicit blockers include a closed
 it.each(['unrelated', 'valid', 'missing-object'] as const)(
   'observes a completed clean recovery with %s ancestry through Issues',
   async (kind) => {
-    const f = await fixture({ conflict: true, restack: { outcome: 'SIMPLE', question: 'Wait' } });
+    const f = await fixture({
+      conflict: true,
+      restack: { outcome: 'SIMPLE', question: 'Wait' },
+      looseHeadReads: kind !== 'missing-object',
+    });
     try {
       await Effect.runPromise(f.issues.prepare?.(5) ?? Effect.void);
       await Effect.runPromise(f.issues.reconcile?.() ?? Effect.void);
@@ -1370,7 +1380,7 @@ it('withholds automatic replay publication and dependent work without fresh revi
 });
 
 it('retains review repairs and rebuilds descendants when resuming an uncertified replay', async () => {
-  const f = await fixture({ independentMain: true, ciFails: true, looseHeadReads: true });
+  const f = await fixture({ independentMain: true, ciFails: true });
   try {
     reuseGitAncestry(f.host.repository);
     await Effect.runPromise(f.issues.prepare?.(5) ?? Effect.void);

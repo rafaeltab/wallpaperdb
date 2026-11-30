@@ -1370,7 +1370,7 @@ it('withholds automatic replay publication and dependent work without fresh revi
 });
 
 it('retains review repairs and rebuilds descendants when resuming an uncertified replay', async () => {
-  const f = await fixture({ independentMain: true, ciFails: true });
+  const f = await fixture({ independentMain: true, ciFails: true, looseHeadReads: true });
   try {
     reuseGitAncestry(f.host.repository);
     await Effect.runPromise(f.issues.prepare?.(5) ?? Effect.void);

@@ -13,9 +13,10 @@ async function fixture(
   pin = false,
   retarget = false,
   multipleClosed = false,
-  recovery?: { outcome?: 'SIMPLE' | 'COMPLEX'; review?: boolean }
+  recovery?: { outcome?: 'SIMPLE' | 'COMPLEX'; review?: boolean },
+  protocolOptions = { persistentT3Reads: true }
 ) {
-  const host = await protocol();
+  const host = await protocol(protocolOptions);
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
@@ -179,9 +180,10 @@ async function fixture(
 it.each([false, true])(
   'retains rebased landed A and the operator pin while joining open B/C, pinned=%s',
   async (pin) => {
-    const f = await fixture(pin);
+    // Keep the original T3 executable at the join and dependent-job boundaries.
+    const f = await fixture(pin, false, false, undefined, { persistentT3Reads: false });
     try {
-      // Keep the unpinned journey on the CLI; reuse the protocol for the operator-pin case.
+      // The unpinned journey also exercises the GitHub CLI.
       const issues = f.issues(f.base, f.target, pin);
       if (!issues.prepare) throw new Error('Missing preparation');
       await Effect.runPromise(issues.prepare(4));
@@ -816,7 +818,8 @@ it.each(['B', 'C'])(
 it.each([false, true])(
   'maintains a mixed join after manual landing only with its exact pin, containing=%s',
   async (containing) => {
-    const f = await fixture(true, true);
+    // Reconcile external changes through both original CLI fixtures.
+    const f = await fixture(true, true, false, undefined, { persistentT3Reads: false });
     try {
       const issues = f.issues();
       await Effect.runPromise(required(issues.prepare)(4));

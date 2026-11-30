@@ -1096,13 +1096,6 @@ it('retains an interrupted request reservation beyond its quota reset after reop
       wait: async (delay: number, signal: AbortSignal) => {
         signal.throwIfAborted();
         now += delay;
-        await host.save({
-          githubRate: {
-            limit: 7200,
-            remaining: 7199,
-            reset: Math.ceil((now + 3_600_000) / 1000),
-          },
-        });
       },
     };
     await host.nodeCommand(
@@ -1146,12 +1139,19 @@ it('retains an interrupted request reservation beyond its quota reset after reop
       clock,
     });
     await reopenedRequests.waitForCycle(stop.signal);
+    expect(clock.now()).toBeGreaterThanOrEqual(startedAt + 14_400_000);
+    await host.save({
+      githubRate: {
+        limit: 7200,
+        remaining: 7199,
+        reset: Math.ceil((now + 3_600_000) / 1000),
+      },
+    });
     const reopened = githubIssues(
       { project: host.repository, base: host.base, prerequisites: [] },
       reopenedRequests
     );
     expect(await Effect.runPromise(reopened.inspect(578))).toMatchObject({ open: true });
-    expect(clock.now()).toBeGreaterThanOrEqual(startedAt + 14_400_000);
   }));
 
 it('serves admitted work before queued background collections when a slot opens', async () =>

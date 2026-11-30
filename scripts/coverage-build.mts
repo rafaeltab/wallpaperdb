@@ -82,11 +82,6 @@ async function compile(dir: string, only?: Set<string>): Promise<void> {
 				"apps/ingestor/test/instrumentation/telemetry-availability.integration.test.ts";
 			const protocolFixture =
 				src === "apps/factory/test/protocol-fixture.integration.test.ts";
-			const cleanCli = [
-				"apps/asset/test/source-confirmation.integration.test.ts",
-				"apps/asset/test/result-notification.integration.test.ts",
-				"apps/gateway/test/search/server.integration.test.ts",
-			].includes(src);
 			const source = await readFile(src, "utf8");
 			sourceHashes[resolve(src)] = sourceHash(source);
 			const result = ts.transpileModule(source, {
@@ -226,22 +221,6 @@ async function compile(dir: string, only?: Set<string>): Promise<void> {
 									}
 
 									if (
-										cleanCli &&
-										ts.isPropertyAssignment(node) &&
-										ts.isIdentifier(node.name) &&
-										node.name.text === "env"
-									)
-										return ts.factory.updatePropertyAssignment(
-											node,
-											node.name,
-											ts.factory.createCallExpression(
-												ts.factory.createIdentifier("__coverageEnv"),
-												undefined,
-												[node.initializer],
-											),
-										);
-
-									if (
 										ts.isStringLiteral(node) &&
 										src === "apps/user/test/helpers/asset-fixture.ts" &&
 										node.text === "../../../../"
@@ -335,10 +314,7 @@ async function compile(dir: string, only?: Set<string>): Promise<void> {
 			// observed by the ownership tests. Keep that public launch contract.
 			await writeFile(
 				dest.replace(/\.(?:mts|tsx?)$/, src.endsWith(".mts") ? ".mjs" : ".js"),
-				(cleanCli
-					? `import {coverageEnvironment as __coverageEnv} from ${JSON.stringify(pathToFileURL(resolve("packages/coverage-runtime/dist/coverage-env.mjs")).href)};\n`
-					: "") +
-					(containerFixture
+				(containerFixture
 						? `import {containerExecution as __coverageContainer, coverageExit as __coverageExit} from ${JSON.stringify(pathToFileURL(resolve("packages/coverage-runtime/dist/container-execution.mjs")).href)};\n`
 						: "") +
 					(protocolFixture

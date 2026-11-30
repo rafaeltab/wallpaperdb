@@ -66,7 +66,11 @@ describe('Gateway bootstrap and deployed artifact', () => {
     const child = spawn(
       process.execPath,
       [fileURLToPath(new URL('../../dist/index.mjs', import.meta.url))],
-      { cwd: directory, env: { ...environment(), ...overrides }, stdio: ['ignore', 'pipe', 'pipe'] }
+      {
+        cwd: directory,
+        env: { ...environment(), ...overrides, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
     );
     let output = '';
     child.stdout.on('data', (chunk) => {
@@ -523,7 +527,10 @@ describe('Gateway bootstrap and deployed artifact', () => {
         [fileURLToPath(new URL('../../dist/index.mjs', import.meta.url))],
         {
           cwd: directory,
-          env: source === 'dotenv' ? {} : config,
+          env: {
+          ...(source === 'dotenv' ? {} : config),
+          NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
+        },
           stdio: ['ignore', 'pipe', 'pipe'],
         }
       );

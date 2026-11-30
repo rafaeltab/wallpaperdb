@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { copyBuiltArtifacts } from "../src/copy-built.mjs";
-import { coverageEnvironment } from "../src/coverage-env.mjs";
 
 test("relocated deployed bundles retain original TypeScript map identity and bytes", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "built-coverage-"));
@@ -35,20 +34,4 @@ test("relocated deployed bundles retain original TypeScript map identity and byt
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}
-});
-
-test("clean executable environments preserve only V8 transport", () => {
-	expect(
-		coverageEnvironment(
-			{},
-			{
-				NODE_V8_COVERAGE: "/recordings",
-				NODE_OPTIONS: "--import=unwanted",
-				SECRET: "unwanted",
-			},
-		),
-	).toStrictEqual({ NODE_V8_COVERAGE: "/recordings" });
-	expect(coverageEnvironment({ PORT: "1234" }, {})).toStrictEqual({
-		PORT: "1234",
-	});
 });

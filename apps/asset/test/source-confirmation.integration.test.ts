@@ -152,6 +152,7 @@ it('routes each renewed Source quarantine to the durable operator inbox while pr
         {
           cwd: directory,
           env: {
+            NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
             PATH: process.env.PATH,
             HOME: process.env.HOME,
             TMPDIR: process.env.TMPDIR,

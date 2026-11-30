@@ -101,6 +101,7 @@ it('routes distinct retained result-quarantine receipts across two finite exhaus
               {
                 cwd: directory,
                 env: {
+                  NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
                   PATH: process.env.PATH,
                   HOME: process.env.HOME,
                   TMPDIR: process.env.TMPDIR,

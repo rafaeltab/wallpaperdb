@@ -24,6 +24,7 @@ export function testRestackRestart(boundary: string, edit = '') {
     const marker = join(host.directory, 'held');
     const release = join(host.directory, 'release');
     const releaseRetarget = join(host.directory, 'release-base');
+    const holdRetargetOnRestart = boundary === 'recovery-send' || (boundary === 'local' && !edit);
     if (boundary === 'local' || boundary === 'remote') {
       const hook =
         boundary === 'local'
@@ -110,7 +111,7 @@ exec ${quote(originalGit)} "$@"
       await pending;
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(false);
       let heldOperation: string | undefined;
-      if (boundary === 'recovery-send' || (['base', 'group'].includes(boundary) && !edit)) {
+      if (holdRetargetOnRestart || (['base', 'group'].includes(boundary) && !edit)) {
         const root = join(host.directory, 'joins');
         const [key, other] = (await recordNames(root)).filter((name) =>
           /^[a-f0-9]{64}$/.test(name)
@@ -150,10 +151,10 @@ exec ${quote(originalGit)} "$@"
         if (edit === 'ci') live.newCI = 'FAILURE';
         await writeFile(path, JSON.stringify(live));
       }
-      if (boundary === 'recovery-send') await host.save({ ...protocol, holds: ['base'] });
+      if (holdRetargetOnRestart) await host.save({ ...protocol, holds: ['base'] });
       child = launch();
       await ready();
-      if (boundary === 'recovery-send' && heldOperation) {
+      if (holdRetargetOnRestart && heldOperation) {
         await vi.waitFor(
           async () =>
             expect(await readFile(join(host.directory, 'held-base'), 'utf8')).toBe('base'),
@@ -267,7 +268,7 @@ exec ${quote(originalGit)} "$@"
       );
     } finally {
       await writeFile(release, 'cleanup');
-      if (boundary === 'recovery-send') await writeFile(releaseRetarget, 'cleanup');
+      if (holdRetargetOnRestart) await writeFile(releaseRetarget, 'cleanup');
       await stopOwnedProcesses(children);
       await f.close();
     }

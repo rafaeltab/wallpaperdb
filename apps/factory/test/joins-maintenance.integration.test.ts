@@ -1245,6 +1245,7 @@ it.each([
   const { completed, legacy } = options;
   const f = await fixture({ ciFails: !completed });
   try {
+    if ('unchanged' in options) reuseGitAncestry(f.host.repository);
     await Effect.runPromise(required(f.issues.prepare)(5));
     if (legacy) {
       const root = join(f.host.directory, 'joins');

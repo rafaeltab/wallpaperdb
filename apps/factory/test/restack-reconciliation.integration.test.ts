@@ -444,6 +444,7 @@ it.each(
   async ({ limit, status }) => {
     const f = await joinFixture({
       inProcess: true,
+      persistentT3Reads: limit === 2 && status === 'completed',
       independentMain: true,
       automaticReview: false,
       reconciliationLimit: limit,

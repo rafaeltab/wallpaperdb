@@ -2081,10 +2081,7 @@ it.each(['C', 'B'])(
     const f = await landedFixture();
     try {
       const t3ReadConfigs = new Map([[f.host.binary, f.host.configFile]]);
-      reuseGitAncestry(
-        f.host.repository,
-        branch === 'B' ? inProcessT3Reads(f.host.repository, t3ReadConfigs) : undefined
-      );
+      reuseGitAncestry(f.host.repository, inProcessT3Reads(f.host.repository, t3ReadConfigs));
       await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {
         id: `${branch}-job`,

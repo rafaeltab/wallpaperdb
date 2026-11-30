@@ -1,8 +1,9 @@
 import { Effect } from 'effect';
 import { readFile, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
 import { t3Planner } from '../src/adapters/t3/index.js';
-import { fileScheduleStore } from '../src/adapters/store/index.js';
+import { fileScheduleStore, sqliteObservations } from '../src/adapters/store/index.js';
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from './fixtures/setup.js';
 
@@ -182,7 +183,9 @@ it('allows supported terminal cleanup latency when submitting a preview after pr
   process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   const controller = new AbortController();
+  const settlementRelease = `${host.directory}/release-planner-settle`;
   let pending: Promise<unknown> | undefined;
+  let pendingPreview: Promise<unknown> | undefined;
   let running: Awaited<ReturnType<typeof startFactory>> | undefined;
   const configuration = {
     ...host.mcpEnvironment,
@@ -229,20 +232,77 @@ it('allows supported terminal cleanup latency when submitting a preview after pr
     controller.abort();
     await pending;
     const ownership = await Effect.runPromise(planner.ownership(false));
-    await host.save({ planner: { proposal: { selected: [], deferred: [] }, settleDelayMs: 1500 } });
+    if (!ownership?.run || ownership.deadline === undefined)
+      throw new Error('Expected durable planner run and model deadline');
+    const previousOwner = {
+      requestId: ownership.requestId,
+      run: ownership.run,
+      deadline: ownership.deadline,
+    };
+    await host.save({
+      holds: ['planner-settle'],
+      planner: { proposal: { selected: [], deferred: [] } },
+    });
+    // Let the foreground request reach settlement before the next background reconciliation.
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     running = await startFactory(configuration);
-    const response = await running.app.inject({ method: 'POST', url: '/api/plan', payload: {} });
+    const preview = Promise.resolve(
+      running.app.inject({ method: 'POST', url: '/api/plan', payload: {} })
+    );
+    const previewFinished = vi.fn();
+    pendingPreview = preview.then(previewFinished, previewFinished);
+    const waitWhilePending = async (ready: () => Promise<boolean>, failure: string) => {
+      const timeout = performance.now() + 5000;
+      while (!(await ready())) {
+        expect(previewFinished).not.toHaveBeenCalled();
+        if (performance.now() >= timeout) throw new Error(failure);
+        await delay(20);
+      }
+    };
+    const marker = `${host.directory}/held-planner-settle`;
+    await waitWhilePending(async () => {
+      const held = await readFile(marker, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      return held === 'planner-settle';
+    }, 'Planner did not reach settlement');
+    const unsettled = await Effect.runPromise(planner.ownership(false, ownership.requestId));
+    expect(unsettled).toMatchObject({ ...previousOwner, phase: 'succeeded', retired: false });
+    expect(unsettled).not.toMatchObject({ settled: true });
+    // Let the same observation turn run during the slow cleanup, including its provider I/O.
+    const observations = sqliteObservations(configuration.FACTORY_STATE);
+    await vi.advanceTimersByTimeAsync(500);
+    await waitWhilePending(
+      async () => (await Effect.runPromise(observations.read())).observedAt !== undefined,
+      'GitHub observation did not finish during planner cleanup'
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    await waitWhilePending(
+      async () => (await Effect.runPromise(observations.read())).jobsObservedAt !== undefined,
+      'Scheduler observation did not finish during planner cleanup'
+    );
+    expect(previewFinished).not.toHaveBeenCalled();
+    await writeFile(settlementRelease, 'Preview waited for the original planner cleanup');
+    const response = await preview;
     expect(response.statusCode).toBe(202);
-    expect(await Effect.runPromise(planner.ownership(false, ownership?.requestId))).toMatchObject({
+    const accepted = response.json();
+    expect(accepted).toMatchObject({ kind: 'accepted', id: expect.any(String) });
+    expect(accepted.id).not.toBe(ownership.requestId);
+    expect(await Effect.runPromise(planner.ownership(false, ownership.requestId))).toMatchObject({
+      ...previousOwner,
       retired: true,
       settled: true,
-      deadline: ownership?.deadline,
     });
     expect((await running.app.inject('/api/scheduler')).json().state.admissions).toEqual([]);
   } finally {
     controller.abort();
     await pending;
+    if (pendingPreview) {
+      await writeFile(settlementRelease, 'cleanup');
+      await pendingPreview;
+    }
     await running?.close();
+    vi.useRealTimers();
     process.env.PATH = previous.path;
     if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
     else process.env.FACTORY_FIXTURE = previous.fixture;

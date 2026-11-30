@@ -133,6 +133,11 @@ it('publishes current Project items before progressive links and ignores obsolet
       );
     const latestRequest = () =>
       page.evaluate(() => Number(document.documentElement.dataset.lastLinkRequest));
+    const refreshBoard = () =>
+      page.evaluate(() => {
+        window.dispatchEvent(new Event('pagehide'));
+        window.dispatchEvent(new Event('pageshow'));
+      });
     await waitForResult(1);
     const count = await page.locator('.cc-item').count();
     expect(count).toBeGreaterThan(0);
@@ -169,6 +174,7 @@ it('publishes current Project items before progressive links and ignores obsolet
         },
       },
     };
+    await refreshBoard();
     await browserExpect(page.getByText('Updated without layout', { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.dataset.linkRequests)).toBe('1');
     await browserExpect(viewport).toHaveAttribute('aria-busy', 'false');
@@ -286,6 +292,7 @@ it('publishes current Project items before progressive links and ignores obsolet
     const retainedItems = { ...served.entities.items };
     delete retainedItems['item:1002'];
     served = { ...served, entities: { ...served.entities, items: retainedItems } };
+    await refreshBoard();
     await browserExpect(removedItem).toHaveCount(0);
     const removedRequest = await latestRequest();
     await waitForResult(removedRequest);

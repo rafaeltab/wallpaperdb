@@ -905,10 +905,17 @@ export async function runProtocol(
         ];
       else if (args[0] === 'pr' && ['view', 'list'].includes(args[1])) {
         const item = state.prs[String(number)];
+        const requested =
+          config.requestedPrFieldsOnly && args.includes('--json')
+            ? flag('--json')?.split(',')
+            : undefined;
+        const needs = (field: string) => !requested || requested.includes(field);
         const head =
-          item.head ??
-          git('ls-remote', '--heads', 'origin', `refs/heads/${item.branch}`).split(/\s/)[0];
-        result = {
+          needs('headRefOid') || needs('statusCheckRollup')
+            ? (item.head ??
+              git('ls-remote', '--heads', 'origin', `refs/heads/${item.branch}`).split(/\s/)[0])
+            : undefined;
+        const pullRequest = {
           url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
           closingIssuesReferences: config.missingClosingLink
             ? []
@@ -916,7 +923,7 @@ export async function runProtocol(
           headRefOid: head,
           headRefName: item.branch,
           baseRefName: item.base,
-          baseRefOid: git('rev-parse', item.base),
+          baseRefOid: needs('baseRefOid') ? git('rev-parse', item.base) : undefined,
           author: item.author === undefined ? { login: 'rafaeltab' } : item.author,
           body: item.body ?? '',
           comments: item.comments ?? [],
@@ -934,6 +941,9 @@ export async function runProtocol(
             })
           ),
         };
+        result = requested
+          ? Object.fromEntries(Object.entries(pullRequest).filter(([field]) => needs(field)))
+          : pullRequest;
         if (args[1] === 'list') result = [result];
       } else if (args[0] === 'pr' && args[1] === 'edit')
         state.prs[String(number)].base = flag('--base');

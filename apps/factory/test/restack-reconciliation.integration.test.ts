@@ -3,6 +3,10 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { joinFixture } from './fixtures/join.js';
+
+const persistentFixture = (options: Parameters<typeof joinFixture>[0]) =>
+  joinFixture({ persistentT3Reads: true, ...options });
+
 it('retries recovery preparation after a capability failure without claiming an external launch', async () => {
   const execution = {
     model: 'gpt-6.2-sol',
@@ -10,7 +14,7 @@ it('retries recovery preparation after a capability failure without claiming an 
     mode: 'fast' as const,
     permissionLevel: 'auto' as const,
   };
-  const f = await joinFixture({
+  const f = await persistentFixture({
     inProcess: true,
     conflict: true,
     restack: { outcome: 'SIMPLE', review: true },
@@ -48,7 +52,7 @@ it('retains configured recovery execution across restart and uses it for fresh i
     permissionLevel: 'auto' as const,
   };
   const original = execution;
-  const f = await joinFixture({
+  const f = await persistentFixture({
     inProcess: true,
     conflict: true,
     restack: { outcome: 'SIMPLE', review: true },
@@ -75,7 +79,7 @@ it('retains configured recovery execution across restart and uses it for fresh i
 });
 
 it('includes the actual shared fenced TypeScript union in initial and review recovery instructions', async () => {
-  const f = await joinFixture({
+  const f = await persistentFixture({
     inProcess: true,
     conflict: true,
     restack: { outcome: 'SIMPLE', review: true },
@@ -97,7 +101,7 @@ it('includes the actual shared fenced TypeScript union in initial and review rec
 });
 
 it('spends the configured reconciliation limit durably on the same idle worker and then requires manual recovery', async () => {
-  const f = await joinFixture({
+  const f = await persistentFixture({
     inProcess: true,
     independentMain: true,
     automaticReview: false,
@@ -140,7 +144,7 @@ const recoveries = (f: Awaited<ReturnType<typeof joinFixture>>) =>
 it.each([true, false])(
   'validates a combined recovery classification and receipt without accepting incomplete checks: %s',
   async (complete) => {
-    const f = await joinFixture({
+    const f = await persistentFixture({
       inProcess: true,
       conflict: true,
       restack: { outcome: 'COMPLEX', review: true },
@@ -181,7 +185,7 @@ it.each([true, false])(
 it.each(['state', 'combined-state', 'dependencies', 'legacy', 'notification'])(
   'keeps latest $0 recovery evidence coherent across malformed input and restart',
   async (kind) => {
-    const f = await joinFixture({
+    const f = await persistentFixture({
       inProcess: true,
       independentMain: true,
       automaticReview: false,
@@ -232,7 +236,7 @@ it.each(['state', 'combined-state', 'dependencies', 'legacy', 'notification'])(
 );
 
 it('retains the accepted classification while an independent review child is busy without accepting incomplete review', async () => {
-  const f = await joinFixture({
+  const f = await persistentFixture({
     inProcess: true,
     conflict: true,
     restack: { outcome: 'COMPLEX', review: false },
@@ -481,7 +485,11 @@ it.each(
 it.each([false, true])(
   'lets a later legacy response supersede prior success before migration, corrected=%s',
   async (corrected) => {
-    const f = await joinFixture({ inProcess: true, independentMain: true, automaticReview: true });
+    const f = await persistentFixture({
+      inProcess: true,
+      independentMain: true,
+      automaticReview: true,
+    });
     try {
       await configure(f, {
         recoveryStatus: 'running',
@@ -517,7 +525,11 @@ it.each([false, true])(
 );
 
 it('accepts corrected checked and reviewed evidence from the same workers after reconciliation across reopen', async () => {
-  const f = await joinFixture({ inProcess: true, independentMain: true, automaticReview: false });
+  const f = await persistentFixture({
+    inProcess: true,
+    independentMain: true,
+    automaticReview: false,
+  });
   try {
     await configure(f, { reconcileReview: true });
     for (let n = 0; n < 3; n++) await prepare(f);
@@ -539,7 +551,7 @@ it('accepts corrected checked and reviewed evidence from the same workers after 
 });
 
 it('migrates old recovery responses once without consuming the zero state-attempt allowance', async () => {
-  const f = await joinFixture({
+  const f = await persistentFixture({
     inProcess: true,
     independentMain: true,
     automaticReview: false,
@@ -564,7 +576,7 @@ it('migrates old recovery responses once without consuming the zero state-attemp
 });
 
 it('accepts a coherent migrated response, ignoring later unrelated notifications', async () => {
-  const f = await joinFixture({
+  const f = await persistentFixture({
     inProcess: true,
     independentMain: true,
     automaticReview: false,
@@ -628,7 +640,7 @@ it('reconciles delivered but unacknowledged transport outcomes after reopening w
 it.each(['active', 'wait', 'watch'] as const)(
   'does not spend attempts or send while a recursive descendant has an outstanding %s',
   async (kind) => {
-    const f = await joinFixture({
+    const f = await persistentFixture({
       inProcess: true,
       independentMain: true,
       automaticReview: false,
@@ -698,7 +710,7 @@ it('retains cancellation across worker observations and restart without launchin
 });
 
 it('uses the shared budget for missing evidence in the subsequent independent review phase', async () => {
-  const f = await joinFixture({
+  const f = await persistentFixture({
     inProcess: true,
     conflict: true,
     reconciliationLimit: 1,
@@ -720,7 +732,7 @@ it('uses the shared budget for missing evidence in the subsequent independent re
 it.each(['base', 'checked', 'checks'] as const)(
   'does not accept corrected review evidence with an invalid %s',
   async (field) => {
-    const f = await joinFixture({
+    const f = await persistentFixture({
       inProcess: true,
       independentMain: true,
       automaticReview: false,
@@ -779,7 +791,7 @@ it.each([false, true])(
 );
 
 it('retains the consumed state budget from resolution into independent review', async () => {
-  const f = await joinFixture({
+  const f = await persistentFixture({
     inProcess: true,
     conflict: true,
     reconciliationLimit: 1,
@@ -803,7 +815,7 @@ it('retains the consumed state budget from resolution into independent review', 
   }
 });
 it('does not migrate a second time when the later review response is also old-format', async () => {
-  const f = await joinFixture({
+  const f = await persistentFixture({
     inProcess: true,
     conflict: true,
     restack: { outcome: 'SIMPLE', review: true },
@@ -827,7 +839,11 @@ it('does not migrate a second time when the later review response is also old-fo
 });
 
 it('does not transfer a pending reconciliation to a replacement thread with copied valid evidence', async () => {
-  const f = await joinFixture({ inProcess: true, independentMain: true, automaticReview: false });
+  const f = await persistentFixture({
+    inProcess: true,
+    independentMain: true,
+    automaticReview: false,
+  });
   try {
     await prepare(f);
     const { path, state } = await worker(f);
@@ -860,7 +876,7 @@ it('does not transfer a pending reconciliation to a replacement thread with copi
 it.each(['prose', 'malformed', 'invalid-version-one', 'supported-negative'] as const)(
   'requires supported recovery evidence after the migration instruction: %s',
   async (kind) => {
-    const f = await joinFixture({
+    const f = await persistentFixture({
       inProcess: true,
       independentMain: true,
       automaticReview: false,

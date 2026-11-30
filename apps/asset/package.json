@@ -26,7 +26,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "format:files": "biome format --write",
-    "dev:configure": "tsx scripts/development-authority.ts",
+    "dev:configure": "tsx --conditions=workspace-source scripts/development-authority.ts",
     "authority:bootstrap": "tsx scripts/operator.ts bootstrap",
     "authority:operator": "tsx scripts/operator.ts",
     "proof:clerk": "tsx scripts/clerk-proof.ts"

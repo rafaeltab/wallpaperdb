@@ -1,7 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import promiseTimers from 'node:timers/promises';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { t3Observations } from '../src/adapters/t3/index.js';
 import { sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
@@ -209,6 +211,20 @@ it.each([
       expect(observer.inactive('owner', 'run')).toBe('busy');
       push([{ kind: 'synchronized' }]);
       await vi.waitFor(() => expect(observer.inactive('owner', 'run')).toBe('idle'));
+      if (scenario === 'failed recovery') {
+        const delay = promiseTimers.setTimeout;
+        // Shorten reconnect waits after the live stream has synchronized.
+        const timers = vi
+          .spyOn(promiseTimers, 'setTimeout')
+          .mockImplementation((ms, value, options) =>
+            delay(ms === 1000 && positions.at(-1) !== 25 ? 25 : ms, value, options)
+          );
+        syncBuiltinESMExports();
+        onTestFinished(() => {
+          timers.mockRestore();
+          syncBuiltinESMExports();
+        });
+      }
       fallback = true;
       push([
         {

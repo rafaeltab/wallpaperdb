@@ -11,7 +11,7 @@
 # See infra/caddy/Caddyfile for the full routing table.
 
 x-node-source: &node-source
-  NODE_OPTIONS: --conditions=development
+  NODE_OPTIONS: --conditions=workspace-source
 
 services:
   ingestor:

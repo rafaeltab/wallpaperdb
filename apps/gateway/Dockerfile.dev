@@ -51,5 +51,5 @@ RUN cd /app && pnpm exec turbo run build --filter=@wallpaperdb/gateway^... \
 CMD ["node", "dist/compiled/src/index.mjs"]
 
 FROM base AS development
-ENV NODE_OPTIONS=--conditions=development
+ENV NODE_OPTIONS=--conditions=workspace-source
 CMD ["pnpm", "exec", "tsx", "watch", "src/index.mts"]

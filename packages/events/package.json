@@ -9,22 +9,22 @@
   "exports": {
     ".": {
       "types": "./src/index.ts",
-      "development": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
       "import": "./dist/index.js"
     },
     "./color-vocabulary": {
       "types": "./src/color-vocabulary.ts",
-      "development": "./src/color-vocabulary.ts",
+      "workspace-source": "./src/color-vocabulary.ts",
       "import": "./dist/color-vocabulary.js"
     },
     "./schemas": {
       "types": "./src/schemas/index.ts",
-      "development": "./src/schemas/index.ts",
+      "workspace-source": "./src/schemas/index.ts",
       "import": "./dist/schemas/index.js"
     },
     "./envelope": {
       "types": "./src/envelope/index.ts",
-      "development": "./src/envelope/index.ts",
+      "workspace-source": "./src/envelope/index.ts",
       "import": "./dist/envelope/index.js"
     }
   },

@@ -35,6 +35,9 @@ test.each([
 }) => {
   const root = path.join(repository, 'apps', service);
   const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+  const sourceFiles = (await readdir(path.join(root, 'src'), { recursive: true }))
+    .filter((file) => /\.m?ts$/.test(file) && !/\.(?:d|test)\.m?ts$/.test(file))
+    .map((file) => path.join('src', file));
   const owned: string[] = [];
   const coveragePolicies = [];
   for (const selection of ['unit', 'integration']) {
@@ -68,7 +71,12 @@ test.each([
         const artifactInclude = sourceIncludes.pop();
         expect(artifactInclude).toMatch(/^coverage\/inspector-build-[\w-]+\/\*\*\/\*\.mjs$/);
       }
-      expect(sourceIncludes).toEqual(['src/**/*.ts']);
+      expect(
+        sourceFiles.filter(
+          (file) => !sourceIncludes.some((pattern) => path.matchesGlob(file, pattern))
+        ),
+        'coverage includes every production TypeScript source'
+      ).toEqual([]);
       coveragePolicies.push({
         include: sourceIncludes,
         // Vitest appends test/config paths outside the source inclusion to each selection.

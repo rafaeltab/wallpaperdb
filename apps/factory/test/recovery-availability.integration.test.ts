@@ -110,15 +110,12 @@ it.each(['absent', 'ambiguous'] as const)(
       };
       await f.host.save(config);
       const setInterval = globalThis.setInterval;
-      // Use shorter scheduler intervals for the absent case while provider and OTLP I/O stay real.
-      const intervals =
-        kind === 'absent'
-          ? vi
-              .spyOn(globalThis, 'setInterval')
-              .mockImplementation((handler, ms, ...args) =>
-                setInterval(handler, ms === 1000 ? 250 : ms, ...args)
-              )
-          : undefined;
+      // Use shorter scheduler intervals while provider and OTLP I/O stay real.
+      const intervals = vi
+        .spyOn(globalThis, 'setInterval')
+        .mockImplementation((handler, ms, ...args) =>
+          setInterval(handler, ms === 1000 ? 250 : ms, ...args)
+        );
       const running = await startFactory({
         ...f.host.mcpEnvironment,
         FACTORY_PROJECT: f.host.repository,
@@ -131,7 +128,7 @@ it.each(['absent', 'ambiguous'] as const)(
         FACTORY_T3_MCP_ENDPOINT: 'http://controlled.invalid/mcp',
         FACTORY_T3_MCP_AUTHORIZATION_FILE: `${f.host.directory}/mcp-auth`,
       }).finally(() => {
-        intervals?.mockRestore();
+        intervals.mockRestore();
       });
       try {
         await vi.waitFor(

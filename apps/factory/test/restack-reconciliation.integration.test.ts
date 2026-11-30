@@ -426,7 +426,9 @@ it.each(
       await configure(f, { reconcileReview: true });
       const original = `${f.host.binary}-original`;
       await rename(f.host.binary, original);
-      await f.host.nodeCommand(
+      const raceMarker = join(f.host.directory, 'race-injected');
+      const routeInjection = limit === 2 && status === 'completed';
+      const injectRace = await f.host.nodeCommand(
         't3-wrapper',
         `
       import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
@@ -455,14 +457,28 @@ it.each(
       const result = spawnSync(${JSON.stringify(original)}, process.argv.slice(2), { env: process.env, stdio: 'inherit' });
       process.exit(result.status ?? 1);
     `,
-        { path: f.host.binary, module: true }
+        { path: routeInjection ? undefined : f.host.binary, module: true }
       );
+      if (routeInjection) {
+        const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+        // The fixture can inject the race only during a thread show before the marker exists.
+        await writeFile(
+          f.host.binary,
+          `#!/bin/sh
+if [ "$1" = thread ] && [ "$2" = show ] && [ ! -e ${quote(raceMarker)} ]; then
+  exec ${quote(injectRace)} "$@"
+fi
+exec ${quote(original)} "$@"
+`,
+          { mode: 0o700 }
+        );
+      }
       await prepare(f);
       const { path, state } = await worker(f);
       state.thread.status = 'completed';
       await writeFile(path, JSON.stringify(state));
       for (let n = 0; n < 4; n++) await prepare(f);
-      expect(await readFile(join(f.host.directory, 'race-injected'), 'utf8')).toBe('true');
+      expect(await readFile(raceMarker, 'utf8')).toBe('true');
       const ready = status === 'completed' && limit === 2;
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(ready);
       expect((await f.host.calls()).filter((c) => c.args[1] === 'send')).toHaveLength(

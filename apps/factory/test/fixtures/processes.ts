@@ -3,6 +3,13 @@ import { once } from 'node:events';
 import { readFile, readdir } from 'node:fs/promises';
 import { expect, vi } from 'vitest';
 
+// Shorten periodic observation in real Factory child processes.
+export const fasterObservationIntervals = `data:text/javascript,${encodeURIComponent(`
+    const registerInterval = globalThis.setInterval;
+    globalThis.setInterval = (callback, delay, ...args) =>
+      registerInterval(callback, delay === 1000 ? 100 : delay, ...args);
+  `)}`;
+
 export async function stopProcess(child: ChildProcess) {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exit = once(child, 'exit');

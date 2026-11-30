@@ -8,7 +8,11 @@ import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { expect, it, vi } from 'vitest';
 import { protocol } from './fixtures/setup.js';
-import { stopOwnedProcesses, stopProcess as stop } from './fixtures/processes.js';
+import {
+  fasterObservationIntervals,
+  stopOwnedProcesses,
+  stopProcess as stop,
+} from './fixtures/processes.js';
 it('a fresh process reconciles publication after a lost response without repeating threads, stages or PRs', async () => {
   const host = await protocol();
   await host.save({ base: host.base });
@@ -34,12 +38,6 @@ it('a fresh process reconciles publication after a lost response without repeati
   };
   let diagnostics = '';
   const children: ChildProcess[] = [];
-  // Speed up periodic observation independently in each real factory process.
-  const fasterObservationIntervals = `data:text/javascript,${encodeURIComponent(`
-    const registerInterval = globalThis.setInterval;
-    globalThis.setInterval = (callback, delay, ...args) =>
-      registerInterval(callback, delay === 1000 ? 100 : delay, ...args);
-  `)}`;
   const launch = () => {
     const process = spawn(
       globalThis.process.execPath,

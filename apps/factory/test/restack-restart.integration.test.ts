@@ -49,10 +49,24 @@ for (const { boundary, edit } of scenarios) {
     }
     if (boundary === 'conflict') {
       const originalGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
-      await host.nodeCommand(
-        'git',
+      const rebaseHook = await host.nodeCommand(
+        'hold-conflicting-rebase',
         `const fs=require('fs'); const args=process.argv.slice(2); const result=require('child_process').spawnSync(${JSON.stringify(originalGit)},args,{encoding:'utf8'}); if(args.includes('rebase')&&result.status!==0){fs.writeFileSync(${JSON.stringify(marker)},'conflict'); const end=Date.now()+20000; while(!fs.existsSync(${JSON.stringify(release)})){if(Date.now()>end)process.exit(1); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);} fs.writeFileSync(${JSON.stringify(join(host.directory, 'released'))},'done');} process.stdout.write(result.stdout??''); process.stderr.write(result.stderr??''); process.exit(result.status??1);
 `
+      );
+      const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+      await writeFile(
+        join(host.directory, 'git'),
+        `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = rebase ]; then
+    exec ${quote(rebaseHook)} "$@"
+  fi
+done
+unset NODE_V8_COVERAGE
+exec ${quote(originalGit)} "$@"
+`,
+        { mode: 0o700 }
       );
     }
     const socket = createServer().listen(0, '127.0.0.1');

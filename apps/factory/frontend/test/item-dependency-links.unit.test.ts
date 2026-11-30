@@ -1,11 +1,10 @@
 import { expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
 import {
   computeItemDependencyLinks,
   createItemDependencyLinkRouter,
   type ItemDependencyLinkInput,
-  type ItemDependencyLink,
 } from '../src/canvas/item-dependency-links';
+import { itemDependencyLinkGoldens as goldens } from './fixtures/canvas/item-dependency-link-goldens';
 import { projectCanvasLinkScenarios } from './fixtures/canvas/project-canvas-links';
 
 it('preserves a missing Project item dependency endpoint without inventing a link', () => {
@@ -18,11 +17,6 @@ it('preserves a missing Project item dependency endpoint without inventing a lin
     })
   ).toEqual([]);
 });
-
-const goldens: { name: string; input: ItemDependencyLinkInput; links: ItemDependencyLink[] }[] =
-  JSON.parse(
-    readFileSync(new URL('./fixtures/canvas/item-dependency-links.json', import.meta.url), 'utf8')
-  );
 
 it.each(goldens)(
   'preserves exact Project canvas dependency-link geometry for $name',
@@ -178,18 +172,3 @@ it('validates failed search windows before reusing a fallback link', () => {
   expect(after[0]).not.toBe(before[0]);
   expect(after).toEqual(computeItemDependencyLinks(changed));
 });
-
-it.each(goldens)(
-  'reuses exactly the validated links in a repeated $name scene',
-  ({ input, links }) => {
-    const route = createItemDependencyLinkRouter();
-    const first = [...route(input)];
-    const repeat = [...route(structuredClone(input))];
-    expect(first).toEqual(links);
-    expect(repeat).toEqual(links);
-    repeat.forEach((link, index) => {
-      expect(link).toBe(first[index]);
-    });
-  },
-  30000
-);

@@ -882,8 +882,20 @@ it.each(['unobserved failure', 'cancelled job'])(
     })
 );
 
-it('recovers a durable manual adoption before observing a later follow-up', () =>
-  composed(async ({ running, host, save, reopen }) => {
+it('recovers a durable manual adoption before observing a later follow-up', ({
+  onTestFinished,
+}) => {
+  const setInterval = globalThis.setInterval;
+  // Observe recovery eligibility sooner in the first Factory instance.
+  const intervals = vi
+    .spyOn(globalThis, 'setInterval')
+    .mockImplementation((handler, ms, ...args) =>
+      setInterval(handler, ms === 1000 ? 100 : ms, ...args)
+    );
+  onTestFinished(() => {
+    intervals.mockRestore();
+  });
+  return composed(async ({ running, host, save, reopen }) => {
     await start(running);
     const resourcePath = `${host.directory}/resource.json`;
     const prior = JSON.parse(await readFile(resourcePath, 'utf8'));
@@ -893,6 +905,7 @@ it('recovers a durable manual adoption before observing a later follow-up', () =
     await writeFile(resourcePath, JSON.stringify({ ...prior, status: 'completed' }));
     await action(running, 'retry', 'job:rafaeltab/wallpaperdb/577');
     await running.close();
+    intervals.mockRestore();
     const store = fileStore(`${host.directory}/state`);
     const control = await Effect.runPromise(store.readControl());
     if (!control.manualRepair) throw new Error('Missing recovery eligibility');
@@ -955,7 +968,8 @@ it('recovers a durable manual adoption before observing a later follow-up', () =
     expect(sends[0]).toContain('Stage 3 of factory job');
     expect(sends[0]).toContain('Factory instruction ');
     expect(sends[0]).not.toContain('expected run ordinal');
-  }));
+  });
+});
 
 it('retains manual recovery for a continuation at the same ordinal', () =>
   composed(async ({ running, host, save }) => {

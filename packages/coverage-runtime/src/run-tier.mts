@@ -14,57 +14,41 @@ const evidenceRoot =
 const { tiers } = inventorySchema.parse(
 	JSON.parse(await readFile(`${evidenceRoot}/matrix.json`, "utf8")),
 );
-const id = process.argv[2],
-	mode = "candidate",
-	row = tiers.find((r) => r.id === id);
+const id = process.argv[2];
+const row = tiers.find((tier) => tier.id === id);
 if (!row) throw new Error("Select a configured Vitest tier");
-const strategy = row.strategy;
-const focus = undefined;
-const baseOutput = resolve(
-	evidenceRoot,
-	"runs",
-	id,
-	mode + (focus ? "-focus" : ""),
+const { strategy } = row;
+const native = strategy === "compiled-native";
+const source = resolve(root, row.runtime);
+const cwd = native
+	? resolve(root, ".coverage-runtime/build", row.runtime)
+	: source;
+const config = resolve(
+	cwd,
+	native ? row.config.replace(/\.tsx?$/, ".js") : row.config,
 );
-const output = beginAttempt(baseOutput, root, {
+const mode = "candidate";
+const output = beginAttempt(resolve(evidenceRoot, "runs", id, mode), root, {
 	id,
 	mode,
 	strategy,
-	config: resolve(
-		strategy === "compiled-native"
-			? resolve(root, ".coverage-runtime/build", row.runtime)
-			: resolve(root, row.runtime),
-		strategy === "compiled-native"
-			? row.config.replace(/\.tsx?$/, ".js")
-			: row.config,
-	),
-	sourceConfig: resolve(root, row.runtime, row.config),
+	config,
+	sourceConfig: resolve(source, row.config),
 });
-const source = resolve(root, row.runtime),
-	cwd =
-		strategy === "compiled-native"
-			? resolve(root, ".coverage-runtime/build", row.runtime)
-			: source;
 Object.assign(process.env, {
 	WALLPAPERDB_COVERAGE_REPO_ROOT: root,
 	WALLPAPERDB_COVERAGE_WORKSPACE: row.workspace,
-	WALLPAPERDB_COVERAGE_REPO_CONFIG: resolve(
-		cwd,
-		strategy === "compiled-native"
-			? row.config.replace(/\.tsx?$/, ".js")
-			: row.config,
-	),
+	WALLPAPERDB_COVERAGE_REPO_CONFIG: config,
 	WALLPAPERDB_COVERAGE_REPO_OUTPUT: output,
 	WALLPAPERDB_COVERAGE_REPO_STRATEGY: strategy,
 });
-if (mode === "candidate") {
-	const hook =
-		strategy === "compiled-native" ? "native-hook.mjs" : "vite-hook.mjs";
+if (native) {
+	const hook = new URL("./native-hook.mjs", import.meta.url);
 	process.env.WALLPAPERDB_COVERAGE_NATIVE_SOURCES = mkdtempSync(
 		resolve(root, ".coverage-runtime/native-sources-"),
 	);
-	process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS || ""} --import=${JSON.stringify(fileURLToPath(new URL(hook, import.meta.url)))}`;
-	await import(new URL(hook, import.meta.url).href);
+	process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS || ""} --import=${JSON.stringify(fileURLToPath(hook))}`;
+	await import(hook.href);
 }
 const require = createRequire(resolve(source, "package.json"));
 const cli = resolve(
@@ -84,7 +68,6 @@ process.argv = [
 	"run",
 	"--config",
 	fileURLToPath(new URL("./vitest.config.mjs", import.meta.url)),
-	...(focus ? [focus] : []),
 	...row.args.map((arg) =>
 		arg.startsWith("--coverage.reportsDirectory=")
 			? `--coverage.reportsDirectory=${resolve(output, "coverage")}`

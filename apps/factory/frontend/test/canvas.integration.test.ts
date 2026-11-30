@@ -1,8 +1,12 @@
 import { mkdir } from 'node:fs/promises';
-import { chromium, expect as browserExpect } from '@playwright/test';
+import { chromium, expect as browserExpect, type Locator, type Response } from '@playwright/test';
 import { createServer } from 'vite';
 import { expect, it } from 'vitest';
-import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
+import {
+  fakeV2Server,
+  type FactoryV2CommandReceipt,
+  type FactoryV2Snapshot,
+} from '../../src/http/index.js';
 it('keeps dated attention and toolbar controls accessible at narrow widths', async () => {
   const backend = fakeV2Server({ epoch: 'attention-browser' });
   const previous = process.env.FACTORY_BACKEND_URL;
@@ -139,11 +143,54 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
   });
   const page = await context.newPage();
   const errors: string[] = [];
+  const commandsPath = '/api/v2/commands';
+  const observedReceipts = new Map<string, Response>();
+  const observeReceipt = (response: Response) => {
+    const path = new URL(response.url()).pathname;
+    if (
+      response.ok() &&
+      response.request().method() === 'GET' &&
+      path.startsWith(commandsPath + '/')
+    )
+      observedReceipts.set(path, response);
+  };
+  const submitCommand = async (button: Locator) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (candidate) =>
+          candidate.request().method() === 'POST' &&
+          new URL(candidate.url()).pathname === commandsPath,
+        { timeout: 5000 }
+      ),
+      button.click(),
+    ]);
+    expect(response.status()).toBe(202);
+    const receipt: FactoryV2CommandReceipt = await response.json();
+    expect(receipt.state).toBe('accepted');
+    const path = commandsPath + '/' + encodeURIComponent(receipt.commandId);
+    // Advance the poll while the browser and fake server exchange the real receipt.
+    await browserExpect
+      .poll(
+        async () => {
+          const current: FactoryV2CommandReceipt | undefined = await observedReceipts
+            .get(path)
+            ?.json();
+          if (current?.state === 'succeeded' && current.commandId === receipt.commandId)
+            return true;
+          await page.clock.fastForward(1000);
+          return false;
+        },
+        { intervals: [25, 50, 100] }
+      )
+      .toBe(true);
+  };
+  page.on('response', observeReceipt);
   page.on('pageerror', (e) => errors.push(e.message));
   try {
     await vite.listen();
     const origin = vite.resolvedUrls?.local[0];
     if (!origin) throw new Error('Missing Vite origin');
+    await page.clock.install();
     await page.goto(origin);
     await browserExpect(page.getByRole('group', { name: 'Factory activity' })).toBeVisible();
     // These measurements distinguish the selected prototype from the rejected redesign.
@@ -186,7 +233,7 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
     await settings.getByLabel('Reasoning effort', { exact: true }).selectOption('high');
     await settings.getByLabel('Execution mode', { exact: true }).selectOption('fast');
     await settings.getByLabel('Permission level', { exact: true }).selectOption('auto');
-    await settings.getByRole('button', { name: 'Apply controls' }).click();
+    await submitCommand(settings.getByRole('button', { name: 'Apply controls' }));
     await browserExpect(page.getByText('Command succeeded', { exact: true })).toBeVisible();
     await settings.getByRole('button', { name: 'Close Factory controls' }).click();
     await page.getByRole('button', { name: 'Factory settings', exact: true }).click();
@@ -203,7 +250,7 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
     await settings.getByRole('button', { name: 'Close Factory controls' }).click();
     await page.getByRole('button', { name: '◇ Preview plan', exact: true }).click();
     const plan = page.getByRole('dialog', { name: 'Plan preview' });
-    await plan.getByRole('button', { name: 'Generate plan preview' }).click();
+    await submitCommand(plan.getByRole('button', { name: 'Generate plan preview' }));
     await browserExpect(plan.getByRole('heading', { name: 'Proposed work' })).toBeVisible();
     await browserExpect(page.getByText('Command succeeded', { exact: true })).toBeVisible();
     if (directory) await page.screenshot({ path: `${directory}/factory-plan.png` });
@@ -215,7 +262,7 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
       .getByRole('button', { name: '#1001 Add a searchable issue list', exact: true })
       .click();
     await start.getByLabel('Execution context').fill('Implement the selected issue');
-    await start.getByRole('button', { name: 'Start selected issue', exact: true }).click();
+    await submitCommand(start.getByRole('button', { name: 'Start selected issue', exact: true }));
     await browserExpect(page.getByText('Command succeeded', { exact: true })).toBeVisible();
     await start.getByRole('button', { name: 'Close Start an issue' }).click();
     await page.getByRole('button', { name: 'Factory settings', exact: true }).click();
@@ -229,14 +276,15 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
       details.getByRole('heading', { name: 'Reconcile a paused worker' })
     ).toBeVisible();
     await browserExpect(details.getByText('Loading versioned details…')).toHaveCount(0);
-    await details.getByRole('button', { name: 'Resume job', exact: true }).click();
+    await submitCommand(details.getByRole('button', { name: 'Resume job', exact: true }));
     await browserExpect(page.getByText('Command succeeded', { exact: true })).toBeVisible();
     await details.getByRole('button', { name: 'Close Work item details' }).click();
     await page.getByRole('button', { name: 'Cancel job', exact: true }).click();
-    await page
-      .getByRole('dialog', { name: 'Cancel job' })
-      .getByRole('button', { name: 'Confirm cancellation' })
-      .click();
+    await submitCommand(
+      page
+        .getByRole('dialog', { name: 'Cancel job' })
+        .getByRole('button', { name: 'Confirm cancellation' })
+    );
     await browserExpect(page.getByText('Command succeeded', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Factory settings', exact: true }).click();
     await browserExpect(settings.getByText(/5 distinct admissions consumed/)).toBeVisible();
@@ -248,6 +296,7 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
     if (directory) await page.screenshot({ path: `${directory}/failure.png` });
     throw error;
   } finally {
+    page.off('response', observeReceipt);
     await context.close();
     await browser.close();
     await vite.close();

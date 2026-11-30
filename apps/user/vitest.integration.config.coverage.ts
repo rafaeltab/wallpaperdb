@@ -8,5 +8,10 @@ export default defineBaseConfig({
     ...configuration.test,
     name: 'user-integration',
     include: ['dist/compiled/test/**/*.integration.test.js'],
+    coverage: {
+      ...configuration.test.coverage,
+      include: ['dist/compiled/src/**/*.{js,mjs}'],
+      exclude: ['dist/compiled/src/**/*.test.js'],
+    },
   },
 });

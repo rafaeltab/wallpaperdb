@@ -2048,11 +2048,62 @@ it.each([
   }
 );
 
+function reuseGitAncestry(repository: string) {
+  const command = platform.command;
+  const commitId = /^[0-9a-f]{40}$/;
+  const ancestry = new Map<string, { stdout: string } | { error: Error }>();
+  // This fixture has a full commit graph with no replacement refs. Repeating an
+  // ancestry query for the same immutable commits returns the same result.
+  const commandSpy = vi.spyOn(platform, 'command').mockImplementation(async (...call) => {
+    const [binary, args, cwd, signal, environment, input] = call;
+    const [operation, option, parent, child] = args;
+    if (
+      binary !== 'git' ||
+      cwd !== repository ||
+      environment !== undefined ||
+      input !== undefined ||
+      signal?.aborted ||
+      args.length !== 4 ||
+      operation !== 'merge-base' ||
+      option !== '--is-ancestor' ||
+      !commitId.test(parent) ||
+      !commitId.test(child)
+    )
+      return command(...call);
+
+    const key = `${parent}:${child}`;
+    const cached = ancestry.get(key);
+    if (cached) {
+      if ('error' in cached) throw cached.error;
+      return cached.stdout;
+    }
+    try {
+      const stdout = await command(...call);
+      ancestry.set(key, { stdout });
+      return stdout;
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        error.code === 1 &&
+        'stderr' in error &&
+        error.stderr === ''
+      )
+        ancestry.set(key, { error });
+      throw error;
+    }
+  });
+  onTestFinished(() => {
+    commandSpy.mockRestore();
+  });
+}
+
 it.each(['C', 'B'])(
   'retains a locally reviewed correction and reconciles its published replay head on %s',
   async (branch) => {
     const f = await landedFixture();
     try {
+      if (branch === 'B') reuseGitAncestry(f.host.repository);
       await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {
         id: `${branch}-job`,
@@ -2504,53 +2555,7 @@ it('finishes scheduler admission when an admitted repair waits for COMPLEX desce
     conflict: true,
     restack: { outcome: 'COMPLEX', review: true },
   });
-  const command = platform.command;
-  const commitId = /^[0-9a-f]{40}$/;
-  const ancestry = new Map<string, { stdout: string } | { error: Error }>();
-  // This fixture has a full commit graph with no replacement refs. Repeating an
-  // ancestry query for the same immutable commits returns the same result.
-  const commandSpy = vi.spyOn(platform, 'command').mockImplementation(async (...call) => {
-    const [binary, args, cwd, signal, environment, input] = call;
-    const [operation, option, parent, child] = args;
-    if (
-      binary !== 'git' ||
-      cwd !== f.host.repository ||
-      environment !== undefined ||
-      input !== undefined ||
-      signal?.aborted ||
-      args.length !== 4 ||
-      operation !== 'merge-base' ||
-      option !== '--is-ancestor' ||
-      !commitId.test(parent) ||
-      !commitId.test(child)
-    )
-      return command(...call);
-
-    const key = `${parent}:${child}`;
-    const cached = ancestry.get(key);
-    if (cached) {
-      if ('error' in cached) throw cached.error;
-      return cached.stdout;
-    }
-    try {
-      const stdout = await command(...call);
-      ancestry.set(key, { stdout });
-      return stdout;
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        'code' in error &&
-        error.code === 1 &&
-        'stderr' in error &&
-        error.stderr === ''
-      )
-        ancestry.set(key, { error });
-      throw error;
-    }
-  });
-  onTestFinished(() => {
-    commandSpy.mockRestore();
-  });
+  reuseGitAncestry(f.host.repository);
   let jobRuntime:
     | ManagedRuntime.ManagedRuntime<Job, import('../src/capabilities/job/index.js').Unavailable>
     | undefined;

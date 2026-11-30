@@ -27,9 +27,9 @@ import {
 } from '../src/capabilities/job/index.js';
 import { fileStore } from '../src/adapters/store/index.js';
 import { t3Execution } from '../src/adapters/t3/index.js';
-import * as platform from '../src/platform/index.js';
-import { expect, it, onTestFinished, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { githubIssues, githubRequests } from '../src/adapters/github/index.js';
+import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 
 const fixture = (options: Parameters<typeof joinFixture>[0] = {}) =>
@@ -2049,56 +2049,6 @@ it.each([
     }
   }
 );
-
-function reuseGitAncestry(repository: string) {
-  const command = platform.command;
-  const commitId = /^[0-9a-f]{40}$/;
-  const ancestry = new Map<string, { stdout: string } | { error: Error }>();
-  // This fixture has a full commit graph with no replacement refs. Repeating an
-  // ancestry query for the same immutable commits returns the same result.
-  const commandSpy = vi.spyOn(platform, 'command').mockImplementation(async (...call) => {
-    const [binary, args, cwd, signal, environment, input] = call;
-    const [operation, option, parent, child] = args;
-    if (
-      binary !== 'git' ||
-      cwd !== repository ||
-      environment !== undefined ||
-      input !== undefined ||
-      signal?.aborted ||
-      args.length !== 4 ||
-      operation !== 'merge-base' ||
-      option !== '--is-ancestor' ||
-      !commitId.test(parent) ||
-      !commitId.test(child)
-    )
-      return command(...call);
-
-    const key = `${parent}:${child}`;
-    const cached = ancestry.get(key);
-    if (cached) {
-      if ('error' in cached) throw cached.error;
-      return cached.stdout;
-    }
-    try {
-      const stdout = await command(...call);
-      ancestry.set(key, { stdout });
-      return stdout;
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        'code' in error &&
-        error.code === 1 &&
-        'stderr' in error &&
-        error.stderr === ''
-      )
-        ancestry.set(key, { error });
-      throw error;
-    }
-  });
-  onTestFinished(() => {
-    commandSpy.mockRestore();
-  });
-}
 
 it.each(['C', 'B'])(
   'retains a locally reviewed correction and reconciles its published replay head on %s',

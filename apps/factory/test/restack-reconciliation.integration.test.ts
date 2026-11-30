@@ -2,6 +2,7 @@ import { readFile, writeFile, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
+import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 
 const persistentFixture = (options: Parameters<typeof joinFixture>[0]) =>
@@ -448,6 +449,7 @@ it.each(
       reconciliationLimit: limit,
     });
     try {
+      if (limit === 2 && status === 'completed') reuseGitAncestry(f.host.repository);
       await configure(f, { reconcileReview: true });
       const original = `${f.host.binary}-original`;
       await rename(f.host.binary, original);

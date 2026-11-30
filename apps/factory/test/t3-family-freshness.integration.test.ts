@@ -13,21 +13,18 @@ import { websocketProtocol } from './fixtures/websocket.js';
 it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
   'confirms managed inactivity in the background when shell updates are suppressed: %s',
   async (scenario) => {
-    const accelerateConfirmations = scenario === 'stale' || scenario === 'resumed';
-    if (accelerateConfirmations) {
-      vi.useFakeTimers({ toFake: ['Date'] });
-      const delay = promiseTimers.setTimeout;
-      const timers = vi
-        .spyOn(promiseTimers, 'setTimeout')
-        .mockImplementation((ms, value, options) => delay(ms === 1000 ? 25 : ms, value, options));
-      // The observer uses the named export for its abortable confirmation loop.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const delay = promiseTimers.setTimeout;
+    const timers = vi
+      .spyOn(promiseTimers, 'setTimeout')
+      .mockImplementation((ms, value, options) => delay(ms === 1000 ? 25 : ms, value, options));
+    // The observer uses the named export for its abortable confirmation loop.
+    syncBuiltinESMExports();
+    onTestFinished(() => {
+      timers.mockRestore();
+      vi.useRealTimers();
       syncBuiltinESMExports();
-      onTestFinished(() => {
-        timers.mockRestore();
-        vi.useRealTimers();
-        syncBuiltinESMExports();
-      });
-    }
+    });
     const directory = await mkdtemp(join(tmpdir(), 'factory-family-freshness-'));
     initializeState(directory);
     const row = {
@@ -55,8 +52,7 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
     const waitForConfirmations = (count: number, timeout: number) =>
       vi.waitFor(
         async () => {
-          if (accelerateConfirmations && confirmations.length < count)
-            await vi.advanceTimersByTimeAsync(250);
+          if (confirmations.length < count) await vi.advanceTimersByTimeAsync(250);
           expect(confirmations).toHaveLength(count);
         },
         { timeout }

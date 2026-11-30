@@ -1669,6 +1669,7 @@ it.each([false, true])(
   async (pending) => {
     const f = await fixture({ ciFails: pending, groups: true });
     try {
+      if (pending) reuseGitAncestry(f.host.repository);
       await Effect.runPromise(required(f.issues.prepare)(5));
       const root = join(f.host.directory, 'joins');
       const original = (await readdir(root)).find((n) => /^[a-f0-9]{64}$/.test(n));

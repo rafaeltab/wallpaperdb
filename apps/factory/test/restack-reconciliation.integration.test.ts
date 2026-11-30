@@ -221,6 +221,7 @@ it.each(['state', 'combined-state', 'dependencies', 'legacy', 'notification'])(
       reconciliationLimit: 1,
     });
     try {
+      if (kind === 'notification') reuseGitAncestry(f.host.repository);
       await configure(f, { recoveryStatus: 'running', reconcileReview: true });
       await prepare(f);
       const { path, state } = await worker(f);

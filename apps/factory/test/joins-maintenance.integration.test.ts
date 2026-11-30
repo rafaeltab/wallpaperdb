@@ -2600,11 +2600,14 @@ process.exit(result.status ?? 1);
       Effect.succeed(false);
     let depth = 0;
     let maximumDepth = 0;
-    const issues = githubIssues({
-      ...f.config,
-      admitRecovery: (issue) => admissionPolicy(issue),
-      readyPrerequisites: () => observedJob.status().pipe(Effect.as([])),
-    });
+    const issues = githubIssues(
+      {
+        ...f.config,
+        admitRecovery: (issue) => admissionPolicy(issue),
+        readyPrerequisites: () => observedJob.status().pipe(Effect.as([])),
+      },
+      f.readGitHub
+    );
     jobRuntime = ManagedRuntime.make(
       JobLive.pipe(
         Layer.provide(

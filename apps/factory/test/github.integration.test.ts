@@ -147,7 +147,7 @@ it('continues observing an eligible issue with more than 100 retained ready publ
   process.env.FACTORY_FIXTURE = host.configFile;
   try {
     await host.save({ prHead: host.base, base: host.base });
-    const adapter = githubIssues({
+    const configuration = {
       project: host.repository,
       base: host.base,
       prerequisites: [],
@@ -160,7 +160,8 @@ it('continues observing an eligible issue with more than 100 retained ready publ
           }))
         ),
       joins: { directory: `${host.directory}/joins`, binary: host.binary, projectId: 'project-id' },
-    });
+    };
+    const adapter = githubIssues(configuration, host.readGitHub);
     if (!adapter.reconcile) throw new Error('Missing reconciliation');
     await Effect.runPromise(adapter.reconcile());
     expect(await Effect.runPromise(adapter.inspect(585))).toMatchObject({

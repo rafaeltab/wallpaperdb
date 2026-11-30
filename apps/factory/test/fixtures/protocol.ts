@@ -1544,7 +1544,10 @@ export async function runProtocol(
           writeFileSync(join(config.directory, 'pr.json'), JSON.stringify(pr));
         resource.pullRequests = [{ url: pr.url }];
       }
-      publishResource(path, resource);
+      // A send can be acknowledged before the provider publishes the new run.
+      const observationPath =
+        resource.latestRunId === config.deferObservationOfRun ? `${path}.pending-observation` : path;
+      publishResource(observationPath, resource);
       if (config.lostSend || (config.lostPublication && index === 2)) process.exit(1);
       const sent = { threadId: resource.threadId, runId: resource.latestRunId };
       reply(mcpSend ? { structuredContent: sent } : sent);

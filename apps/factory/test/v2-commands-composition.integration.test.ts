@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
@@ -117,16 +117,23 @@ async function action(running: Running, kind: FactoryV2Command['kind'], target?:
   );
 }
 async function receipt(running: Running, id: string) {
-  return vi.waitFor(
+  const terminal = await vi.waitFor(
     async () => {
       const value = (
         await running.app.inject(`/api/v2/commands/${id}`)
       ).json<FactoryV2CommandReceipt>();
-      expect(value).toMatchObject({ state: 'succeeded' });
+      expect(['succeeded', 'rejected', 'uncertain'], `Command ${id} is still pending`).toContain(
+        value.state
+      );
       return value;
     },
     { timeout: 30000, interval: 40 }
   );
+  const codes = terminal.reasons.map((reason) => reason.code).join(', ');
+  expect(terminal.state, `Command ${id} ended with reason codes: ${codes || 'none'}`).toBe(
+    'succeeded'
+  );
+  return terminal;
 }
 async function start(running: Running) {
   const request = {
@@ -1637,7 +1644,7 @@ it('cancels the composed owning job without refunding its admission and replays 
 
 it('resumes the exact failed review run through v2 without starting another owning job', () =>
   composed(
-    async ({ running, host, save }) => {
+    async ({ running, host }) => {
       await start(running);
       await vi.waitFor(
         async () =>
@@ -1648,7 +1655,31 @@ it('resumes the exact failed review run through v2 without starting another owni
         { timeout: 10000, interval: 40 }
       );
       const owner = (await running.app.inject('/api/job')).json().intent;
-      await save({ overrides: { status: 'failed', pendingRequestCount: 0 } });
+      const resourcePath = `${host.directory}/resource.json`;
+      const review = JSON.parse(await readFile(resourcePath, 'utf8'));
+      expect(review).toMatchObject({
+        threadId: 'thread-live',
+        stage: 'review',
+        latestRunId: 'run-2',
+      });
+      const next = `${resourcePath}.next`;
+      await writeFile(next, JSON.stringify({ ...review, status: 'failed', pendingRequestCount: 0 }));
+      await rename(next, resourcePath);
+      await vi.waitFor(
+        async () =>
+          expect((await running.app.inject('/api/job')).json()).toMatchObject({
+            intent: owner,
+            delivery: { stage: 'review' },
+            execution: {
+              kind: 'found',
+              threadId: 'thread-live',
+              status: 'failed',
+              run: { id: 'run-2', ordinal: 2 },
+            },
+            resume: { runId: 'run-2' },
+          }),
+        { timeout: 10000, interval: 40 }
+      );
       const request = {
         ...(await action(running, 'resume', 'job:rafaeltab/wallpaperdb/577')),
         commandId: '00000000-0000-4000-8000-000000000033',
@@ -1660,12 +1691,24 @@ it('resumes the exact failed review run through v2 without starting another owni
           .statusCode
       ).toBe(202);
       const result = await receipt(running, request.commandId);
+      const pendingObservation = `${resourcePath}.pending-observation`;
+      expect(JSON.parse(await readFile(pendingObservation, 'utf8'))).toMatchObject({
+        threadId: 'thread-live',
+        stage: 'review',
+        latestRunId: 'run-3',
+        runCount: 3,
+      });
+      await rename(pendingObservation, resourcePath);
       await vi.waitFor(
         async () =>
           expect((await running.app.inject('/api/job')).json()).toMatchObject({
             intent: owner,
             delivery: { stage: 'review' },
-            execution: { threadId: 'thread-live', run: { id: 'run-3', ordinal: 3 } },
+            execution: {
+              threadId: 'thread-live',
+              status: 'running',
+              run: { id: 'run-3', ordinal: 3 },
+            },
           }),
         { timeout: 30000, interval: 40 }
       );
@@ -1693,5 +1736,5 @@ it('resumes the exact failed review run through v2 without starting another owni
         )
       ).toHaveLength(1);
     },
-    { complete: true, holdReview: true }
+    { complete: true, holdReview: true, deferObservationOfRun: 'run-3' }
   ));

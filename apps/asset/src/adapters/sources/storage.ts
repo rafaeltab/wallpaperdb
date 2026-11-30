@@ -192,14 +192,14 @@ export function sourceStorageLayer(options: Options) {
             const body = await get(candidateKey(id), signal);
             const path = fileURLToPath(
               new URL(
-                import.meta.url.endsWith('.ts') ? './inspect-worker.ts' : './inspect-worker.mjs',
+                import.meta.url.endsWith('.ts') ? './inspect-worker.mts' : './inspect-worker.mjs',
                 import.meta.url
               )
             );
             const child = spawn(
               process.execPath,
               [
-                ...(path.endsWith('.ts') ? ['--import', 'tsx'] : []),
+                ...(path.endsWith('.mts') ? ['--import', 'tsx'] : []),
                 path,
                 JSON.stringify(policy.admission),
               ],

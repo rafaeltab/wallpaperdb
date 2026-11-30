@@ -21,12 +21,6 @@ process.chdir(root);
 const sourceHashes: Record<string, string> = {};
 const sourceHash = (bytes: string | Uint8Array) =>
 	createHash("sha256").update(bytes).digest("hex");
-const processEntries = new Set([
-	"apps/color-extractor/src/adapters/image/decoder.ts",
-	"apps/variant-generator/src/adapters/image/encoder.ts",
-]);
-const outputExtension = (source: string) =>
-	source.endsWith(".mts") || processEntries.has(source) ? ".mjs" : ".js";
 await rm(out, { recursive: true, force: true });
 const workspaces = [
 	".",
@@ -53,30 +47,6 @@ for (const w of workspaces) {
 		owned.set(p.name, w);
 	} catch {}
 }
-// The receipt CLI deliberately supplies a clean environment. Coverage must
-// still reach the official V8 descendant collector, without restoring dotenv
-// or transformation options that its environment intentionally omits.
-const workerEntry = (value: string) =>
-	ts.factory.createConditionalExpression(
-		ts.factory.createCallExpression(
-			ts.factory.createPropertyAccessExpression(
-				ts.factory.createPropertyAccessExpression(
-					ts.factory.createMetaProperty(
-						ts.SyntaxKind.ImportKeyword,
-						ts.factory.createIdentifier("meta"),
-					),
-					"url",
-				),
-				"endsWith",
-			),
-			undefined,
-			[ts.factory.createStringLiteral(".mjs")],
-		),
-		undefined,
-		ts.factory.createStringLiteral(value),
-		undefined,
-		ts.factory.createStringLiteral(value.replace(".mjs", ".js")),
-	);
 const isResolvedTsx = (n: ts.Node) =>
 	ts.isCallExpression(n) &&
 	n.arguments.length === 1 &&
@@ -283,11 +253,12 @@ async function compile(dir: string, only?: Set<string>): Promise<void> {
 										ts.isStringLiteral(node) &&
 										src.endsWith("esbuild.config.ts") &&
 										node.text.startsWith("src/") &&
-										node.text.endsWith(".ts")
+										/\.m?ts$/.test(node.text)
 									)
 										return ts.factory.createStringLiteral(
-											node.text.slice(0, -3) +
-												outputExtension(join(dirname(src), node.text)),
+											node.text.replace(/\.m?ts$/, (extension) =>
+												extension === ".mts" ? ".mjs" : ".js",
+											),
 										);
 									if (
 										ts.isStringLiteral(node) &&
@@ -367,43 +338,10 @@ async function compile(dir: string, only?: Set<string>): Promise<void> {
 										);
 									if (
 										ts.isStringLiteral(node) &&
-										[
-											"./inspect-worker.mjs",
-											"./broker-worker.mjs",
-											"./resize-worker.mjs",
-										].includes(node.text)
-									)
-										return workerEntry(node.text);
-									if (
-										ts.isStringLiteral(node) &&
 										node.text === "scripts/operator.ts"
 									)
 										return ts.factory.createStringLiteral(
 											"scripts/operator.js",
-										);
-									if (
-										ts.isStringLiteral(node) &&
-										node.text === "./picture-encoder.mjs"
-									)
-										return ts.factory.createConditionalExpression(
-											ts.factory.createCallExpression(
-												ts.factory.createPropertyAccessExpression(
-													ts.factory.createPropertyAccessExpression(
-														ts.factory.createMetaProperty(
-															ts.SyntaxKind.ImportKeyword,
-															ts.factory.createIdentifier("meta"),
-														),
-														"url",
-													),
-													"endsWith",
-												),
-												undefined,
-												[ts.factory.createStringLiteral(".mjs")],
-											),
-											undefined,
-											ts.factory.createStringLiteral("./picture-encoder.mjs"),
-											undefined,
-											ts.factory.createStringLiteral("./encoder.js"),
 										);
 									if (
 										ts.isStringLiteral(node) &&
@@ -463,7 +401,7 @@ async function compile(dir: string, only?: Set<string>): Promise<void> {
 			// These entries are launched as .mjs by the real process adapter and
 			// observed by the ownership tests. Keep that public launch contract.
 			await writeFile(
-				dest.replace(/\.(?:mts|tsx?)$/, outputExtension(src)),
+				dest.replace(/\.(?:mts|tsx?)$/, src.endsWith(".mts") ? ".mjs" : ".js"),
 				(cleanCli
 					? `import {coverageEnvironment as __coverageEnv} from ${JSON.stringify(pathToFileURL(resolve("packages/coverage-runtime/dist/coverage-env.mjs")).href)};\n`
 					: "") +

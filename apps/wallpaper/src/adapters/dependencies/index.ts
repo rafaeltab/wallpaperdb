@@ -162,7 +162,7 @@ function brokerProbe(options: ConnectionOptions) {
 function brokerWorker(options: ConnectionOptions) {
   const source = import.meta.url.endsWith('.ts');
   const worker = new Worker(
-    new URL(source ? './broker-worker.ts' : './broker-worker.mjs', import.meta.url),
+    new URL(source ? './broker-worker.mts' : './broker-worker.mjs', import.meta.url),
     {
       workerData: options,
       execArgv: source ? ['--experimental-strip-types'] : [],

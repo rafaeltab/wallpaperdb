@@ -21,7 +21,7 @@ function externalizeExceptWorkspaces() {
 }
 
 await build({
-    entryPoints: { index: "src/index.ts", "picture-encoder": "src/adapters/pictures/encoder.ts" },
+    entryPoints: { index: "src/index.ts", "picture-encoder": "src/adapters/pictures/picture-encoder.mts" },
     platform: "node",
     target: ["node22"],
     bundle: true,

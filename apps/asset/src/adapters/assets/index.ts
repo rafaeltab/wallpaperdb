@@ -55,7 +55,7 @@ export const sharpTransformerLayer = (limits: {
           const result = yield* Effect.sync(() => {
             const start = Date.now();
             const workerPath = new URL(
-              import.meta.url.endsWith('.ts') ? './resize-worker.ts' : './resize-worker.mjs',
+              import.meta.url.endsWith('.ts') ? './resize-worker.mts' : './resize-worker.mjs',
               import.meta.url
             );
             const child = spawn(

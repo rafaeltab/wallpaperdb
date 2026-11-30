@@ -13,8 +13,8 @@ export const configuration = {
     coverage: {
       provider: 'v8',
       autoAttachSubprocess: true,
-      include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts', 'src/**/*.d.ts'],
+      include: ['src/**/*.ts', 'src/**/*.mts'],
+      exclude: ['src/**/*.test.ts', 'src/**/*.d.ts', 'src/**/*.d.mts'],
       reportsDirectory: './coverage/integration',
     },
   },

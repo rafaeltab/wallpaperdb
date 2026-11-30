@@ -22,7 +22,7 @@ function externalizeExceptWorkspaces() {
 await build({
   entryPoints: {
     index: 'src/index.ts',
-    'broker-worker': 'src/adapters/dependencies/broker-worker.ts',
+    'broker-worker': 'src/adapters/dependencies/broker-worker.mts',
   },
   platform: 'node',
   target: ['node22'],

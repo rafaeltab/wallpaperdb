@@ -22,7 +22,7 @@ if (directory) {
 		await build({
 			entryPoints: {
 				storage: join(root, "src/adapters/sources/index.ts"),
-				"inspect-worker": join(root, "src/adapters/sources/inspect-worker.ts"),
+				"inspect-worker": join(root, "src/adapters/sources/inspect-worker.mts"),
 			},
 			bundle: true,
 			splitting: true,

@@ -49,7 +49,7 @@
     }
   },
   "files": {
-    "includes": ["src/**/*.ts", "*.json"]
+    "includes": ["src/**/*.ts", "src/**/*.mts", "*.json"]
   },
   "root": false,
   "extends": "//"

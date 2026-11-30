@@ -7,10 +7,24 @@ import {
   renameSync,
   existsSync,
   appendFileSync,
+  lstatSync,
   readdirSync,
 } from 'node:fs';
 import { basename, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+
+function readLooseHead(origin: string, branch: string): string | undefined {
+  if (!/^[\w-]+(?:\/[\w-]+)*$/.test(branch)) return undefined;
+  try {
+    const ref = join(origin, 'refs', 'heads', branch);
+    if (!lstatSync(ref).isFile()) return undefined;
+    const head = readFileSync(ref, 'utf8');
+    return /^[0-9a-f]{40}\n$/.test(head) ? head.slice(0, -1) : undefined;
+  } catch {
+    // Let Git resolve missing or unreadable loose refs, including packed refs.
+    return undefined;
+  }
+}
 
 class ProtocolExit {
   declare code: number;
@@ -907,11 +921,14 @@ export async function runProtocol(
         const item = state.prs[String(number)];
         const requested = args.includes('--json') ? flag('--json')?.split(',') : undefined;
         const needs = (field: string) => !requested || requested.includes(field);
+        const looseOrigin = config.joinLooseHeadOrigin;
+        const readHead = () =>
+          (looseOrigin && looseOrigin === join(config.directory, 'remote.git')
+            ? readLooseHead(looseOrigin, item.branch)
+            : undefined) ??
+          git('ls-remote', '--heads', 'origin', `refs/heads/${item.branch}`).split(/\s/)[0];
         const head =
-          needs('headRefOid') || needs('statusCheckRollup')
-            ? (item.head ??
-              git('ls-remote', '--heads', 'origin', `refs/heads/${item.branch}`).split(/\s/)[0])
-            : undefined;
+          needs('headRefOid') || needs('statusCheckRollup') ? (item.head ?? readHead()) : undefined;
         const pullRequest = {
           url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
           closingIssuesReferences: config.missingClosingLink

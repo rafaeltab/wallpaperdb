@@ -24,7 +24,8 @@ export function testRestackRestart(boundary: string, edit = '') {
     const marker = join(host.directory, 'held');
     const release = join(host.directory, 'release');
     const releaseRetarget = join(host.directory, 'release-base');
-    const holdRetargetOnRestart = boundary === 'recovery-send' || (boundary === 'local' && !edit);
+    const holdRetargetOnRestart =
+      boundary === 'recovery-send' || (['local', 'restack'].includes(boundary) && !edit);
     if (boundary === 'local' || boundary === 'remote') {
       const hook =
         boundary === 'local'

@@ -1,5 +1,7 @@
 import { Effect } from 'effect';
+import childProcess from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { inspect } from 'node:util';
 import { expect, it, vi } from 'vitest';
 import { githubIssues, githubObservations, githubRequests } from '../src/adapters/github/index.js';
@@ -805,6 +807,9 @@ it.each([
 
 it('retains provider backoff when the GitHub request owner is reopened', async () =>
   withGithub(async (host, stop) => {
+    const startedAt = Date.UTC(2026, 10, 7);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(startedAt);
     const firstStop = new AbortController();
     await host.save({ githubRate: { status: 429, retryAfter: '2' } });
     const first = githubIssues(
@@ -823,17 +828,43 @@ it('retains provider backoff when the GitHub request owner is reopened', async (
       firstStop.abort();
     }
     await host.save({ githubRate: { status: 200 } });
+    const requests = githubRequests({
+      project: host.repository,
+      directory: host.directory + '/state',
+      signal: stop.signal,
+    });
     const reopened = githubIssues(
       { project: host.repository, base: host.base, prerequisites: [] },
-      githubRequests({
-        project: host.repository,
-        directory: host.directory + '/state',
-        signal: stop.signal,
-      })
+      requests
     );
-    expect(await Effect.runPromise(reopened.inspect(577))).toMatchObject({ open: true });
-    const received = await host.githubRequests();
-    expect(received[1].at - received[0].at).toBeGreaterThanOrEqual(2000);
+    const received = async () => (await host.githubRequests()).map(({ args }) => args.slice(0, 3));
+    const spawn = vi.spyOn(childProcess, 'spawn');
+    syncBuiltinESMExports();
+    try {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      const pending = Effect.runPromise(reopened.inspect(577));
+      void pending.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(requests.cycleReady()).toBe(false);
+      expect(spawn.mock.calls.map(([command]) => command)).not.toContain('gh');
+      expect(await received()).toEqual([['api', 'rate_limit']]);
+
+      // Restore the real CLI watchdog before the resumed request can spawn its subprocess.
+      vi.advanceTimersByTime(1);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      expect(Date.now()).toBe(startedAt + 2000);
+      expect(requests.cycleReady()).toBe(true);
+      expect(await pending).toMatchObject({ open: true });
+      expect(spawn).toHaveBeenCalledWith('gh', ['api', 'rate_limit'], expect.anything());
+      expect((await received()).slice(0, 3)).toEqual([
+        ['api', 'rate_limit'],
+        ['api', 'rate_limit'],
+        ['issue', 'view', '577'],
+      ]);
+    } finally {
+      spawn.mockRestore();
+      syncBuiltinESMExports();
+    }
   }));
 
 it('accounts for explicit GraphQL costs on every page across metadata and issue observations', async () =>

@@ -1,14 +1,16 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import promiseTimers from 'node:timers/promises';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { fileStore, sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
 import { t3Observations } from '../src/adapters/t3/index.js';
-import { sqliteObservationCheckpoints, fileStore } from '../src/adapters/store/index.js';
+import { Unavailable } from '../src/capabilities/job/index.js';
 import { initializeState } from '../src/platform/index.js';
 import { websocketProtocol } from './fixtures/websocket.js';
-import { Unavailable } from '../src/capabilities/job/index.js';
 
 it.each(['thread:owner', 'archive'])(
   'retries failed %s checkpoint initialization without restarting the observer',
@@ -125,13 +127,34 @@ it.each(['thread:owner', 'archive'])(
 
       released = false;
       attempts = 0;
-      cancelled = await t3Observations({ ...config, checkpoints });
-      cancelled.retain('owner');
-      await vi.waitFor(() => expect(attempts).toBeGreaterThanOrEqual(1));
-      await cancelled.close();
-      const stoppedAttempts = attempts;
-      await new Promise((resolve) => setTimeout(resolve, 1100));
-      expect(attempts).toBe(stoppedAttempts);
+      const timers = vi.spyOn(promiseTimers, 'setTimeout');
+      syncBuiltinESMExports();
+      try {
+        let retryCall = -1;
+        cancelled = await t3Observations({
+          ...config,
+          checkpoints,
+          report: (error) => {
+            if (!(error instanceof Unavailable) || error.operation !== 'controlled-checkpoint-read')
+              return;
+            // Checkpoint restoration schedules a retry immediately after reporting its read failure.
+            retryCall = timers.mock.calls.length;
+          },
+        });
+        cancelled.retain('owner');
+        await vi.waitFor(() => {
+          expect(attempts).toBeGreaterThanOrEqual(1);
+          expect(timers.mock.calls[retryCall]?.[2]?.signal?.aborted).toBe(false);
+        });
+        const pendingRetry = timers.mock.results[retryCall]?.value;
+        const stoppedAttempts = attempts;
+        await cancelled.close();
+        await expect(pendingRetry).rejects.toMatchObject({ name: 'AbortError' });
+        expect(attempts).toBe(stoppedAttempts);
+      } finally {
+        timers.mockRestore();
+        syncBuiltinESMExports();
+      }
     } finally {
       await first.close();
       await recovering?.close();

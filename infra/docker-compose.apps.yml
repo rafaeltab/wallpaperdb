@@ -10,12 +10,16 @@
 # Caddy provides a single ingress port (INGRESS_PORT) with path-prefix routing.
 # See infra/caddy/Caddyfile for the full routing table.
 
+x-node-source: &node-source
+  NODE_OPTIONS: --conditions=development
+
 services:
   ingestor:
     build:
       context: ..
       dockerfile: apps/ingestor/Dockerfile.dev
     environment:
+      <<: *node-source
       RUN_DB_MIGRATE: "true"
     env_file:
       - path: ../apps/ingestor/.env
@@ -45,6 +49,7 @@ services:
       context: ..
       dockerfile: apps/asset/Dockerfile.dev
     environment:
+      <<: *node-source
       RUN_DB_MIGRATE: "true"
       RUN_ASSET_BOOTSTRAP: "true"
     volumes:
@@ -76,6 +81,7 @@ services:
     build:
       context: ..
       dockerfile: apps/gateway/Dockerfile.dev
+      target: ${GATEWAY_BUILD_TARGET:-development}
     env_file:
       - path: ../apps/gateway/.env
         required: false
@@ -103,6 +109,7 @@ services:
     build:
       context: ..
       dockerfile: apps/variant-generator/Dockerfile.dev
+    environment: *node-source
     env_file:
       - path: ../apps/variant-generator/.env
         required: false
@@ -130,6 +137,7 @@ services:
     build:
       context: ..
       dockerfile: apps/color-extractor/Dockerfile.dev
+    environment: *node-source
     env_file:
       - path: ../apps/color-extractor/.env
         required: false
@@ -159,6 +167,7 @@ services:
       context: ..
       dockerfile: apps/tags/Dockerfile.dev
     environment:
+      <<: *node-source
       RUN_DB_MIGRATE: "true"
     env_file:
       - path: ../apps/tags/.env
@@ -194,6 +203,7 @@ services:
       asset:
         condition: service_healthy
     environment:
+      <<: *node-source
       RUN_DB_MIGRATE: "true"
     volumes:
       - ../apps/wallpaper/.workflow.json:/app/apps/wallpaper/.workflow.json:ro
@@ -224,6 +234,7 @@ services:
       context: ..
       dockerfile: apps/user/Dockerfile.dev
     environment:
+      <<: *node-source
       RUN_DB_MIGRATE: "true"
     env_file:
       - path: ../apps/user/.env

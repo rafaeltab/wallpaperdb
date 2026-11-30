@@ -34,7 +34,7 @@ for (const phase of ['publication', 'validation'] as const) {
       conflict: true,
       restack: { outcome: 'SIMPLE' },
       ciFails: phase === 'validation',
-      inProcess: phase === 'publication' && change === 'unrelated-worktree',
+      inProcess: !(phase === 'publication' && change === 'untouched'),
     });
     try {
       if (!f.issues.prepare) throw new Error('Missing preparation');

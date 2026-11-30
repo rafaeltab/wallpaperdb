@@ -37,12 +37,10 @@ export async function protocol(options: { origin?: boolean } = {}) {
   };
   await writeFile(configFile, JSON.stringify(config));
   const commands = join(directory, 'commands');
-  const fixtureCoverage = join(directory, 'fixture-coverage');
   await mkdir(commands);
-  await mkdir(fixtureCoverage);
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  // Only controlled fixture programs use this launcher. Application children
-  // keep their inherited coverage destination and the stock provider unchanged.
+  // These controlled CLI fixtures simulate external programs. Keep coverage
+  // collection on the application subprocesses.
   const nodeCommand = async (
     name: string,
     source: string,
@@ -54,7 +52,7 @@ export async function protocol(options: { origin?: boolean } = {}) {
     await mkdir(dirname(executable), { recursive: true });
     await writeFile(
       executable,
-      `#!/bin/sh\nif [ -n "\${NODE_V8_COVERAGE:-}" ]; then\n  export NODE_V8_COVERAGE=${quote(fixtureCoverage)}\nfi\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`
+      `#!/bin/sh\nif [ -n "\${NODE_V8_COVERAGE:-}" ]; then\n  unset NODE_V8_COVERAGE\nfi\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`
     );
     await chmod(executable, 0o700);
     return executable;
@@ -70,7 +68,6 @@ export async function protocol(options: { origin?: boolean } = {}) {
     base,
     configFile,
     config,
-    fixtureCoverage,
     nodeCommand,
     binary: join(directory, 't3'),
     readGitHub: async (args: string[], signal?: AbortSignal) => {
@@ -109,7 +106,6 @@ export async function protocol(options: { origin?: boolean } = {}) {
         .split('\n')
         .filter(Boolean)
         .map((line) => JSON.parse(line)),
-    // Covered fixture processes can finish writing while recursive removal is in progress.
     observationConnections: observations.connections,
     cleanup: async () => {
       await observations.close();

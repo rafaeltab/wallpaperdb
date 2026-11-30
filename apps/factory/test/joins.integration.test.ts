@@ -696,6 +696,7 @@ it.each([
 ] as const)('selects current completed provenance after successive joins: %s', async (kind) => {
   const f = await fixture({ looseHeadReads: kind !== 'rollback' && kind !== 'drift' });
   try {
+    if (kind === 'valid') reuseGitAncestry(f.host.repository);
     if (!f.issues.prepare) throw new Error('Missing prepare');
     await Effect.runPromise(f.issues.prepare(5));
     const first = (await Effect.runPromise(f.issues.inspect(5))).prerequisite?.base;

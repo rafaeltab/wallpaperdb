@@ -11,11 +11,11 @@ import { githubIssues } from '../src/adapters/github/index.js';
 import { joinFixture } from './fixtures/join.js';
 
 const fixture = (options: Parameters<typeof joinFixture>[0] = {}) =>
-  joinFixture({ inProcess: true, ...options });
+  joinFixture({ inProcess: true, persistentT3Reads: true, ...options });
 
 it('replays only C onto A-B-D, verifies CI and retargets C before admitting E', async () => {
   // Retain a complete CLI path alongside the protocol-driven behavioral matrix.
-  const f = await fixture({ inProcess: false });
+  const f = await fixture({ inProcess: false, persistentT3Reads: false });
   const { host, git, d, c, issues } = f;
   try {
     expect(await Effect.runPromise(issues.inspect(5))).toMatchObject({
@@ -904,7 +904,11 @@ it.each([
 });
 
 it('reconciles a lost recovery launch response without a second worker', async () => {
-  const f = await fixture({ conflict: true, restack: { outcome: 'SIMPLE', loseLaunch: true } });
+  const f = await fixture({
+    persistentT3Reads: false,
+    conflict: true,
+    restack: { outcome: 'SIMPLE', loseLaunch: true },
+  });
   try {
     await Effect.runPromise(f.issues.prepare?.(5) ?? Effect.void);
     await expect(Effect.runPromise(f.issues.prepare?.(5) ?? Effect.void)).rejects.toMatchObject({
@@ -962,6 +966,7 @@ it('exposes the current structured T3 question without establishing readiness', 
 
 it('retains generic recovery guidance when a pending question has no bound activity text', async () => {
   const f = await fixture({
+    persistentT3Reads: false,
     conflict: true,
     restack: { mcp: true, question: 'May I change this requirement?' },
   });

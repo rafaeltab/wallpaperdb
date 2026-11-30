@@ -86,19 +86,25 @@ it('exports actual scheduler failure while liveness succeeds, then recovers thro
       FACTORY_T3_MCP_AUTHORIZATION_FILE: authorization,
     });
     try {
+      // Inject the fault before the observer can retain a valid snapshot of the owning thread.
+      await host.save({ malformed: true });
+      const malformedAt = Date.now() / 1000;
       expect(
         (await running.app.inject({ method: 'POST', url: '/api/job', payload: { issue: 988588 } }))
           .statusCode
       ).toBe(202);
-      await host.save({ malformed: true });
-      await vi.waitFor(
-        () =>
-          expect(observations.some((item) => item.healthy === 0 && item.observed > 0)).toBe(true),
+      const failure = await vi.waitFor(
+        () => {
+          const sample = observations.find(
+            (item) => item.healthy === 0 && item.observed > malformedAt
+          );
+          if (!sample) throw new Error('No unhealthy scheduler observation after malformed output');
+          return sample;
+        },
         { timeout: 15000, interval: 50 }
       );
       expect((await running.app.inject('/health')).json()).toEqual({ status: 'ok' });
-      expect(observations.at(-1)).toMatchObject({ healthyUnit: '1', observedUnit: 's' });
-      const failed = observations.at(-1)?.observed ?? 0;
+      expect(failure).toMatchObject({ healthyUnit: '1', observedUnit: 's' });
       await host.save({
         activity: [
           {
@@ -123,16 +129,22 @@ it('exports actual scheduler failure while liveness succeeds, then recovers thro
           })
         ).statusCode
       ).toBe(200);
+      const pausedAt = Date.now() / 1000;
+      // The scheduler metric and retained job status are published independently.
       await vi.waitFor(
-        () =>
-          expect(observations.some((item) => item.healthy === 1 && item.observed > failed)).toBe(
-            true
-          ),
+        async () => {
+          expect((await running.app.inject('/api/job')).json()).toMatchObject({
+            execution: { kind: 'found', threadId: 'thread-live' },
+            delivery: { activity: 'awaiting-answer' },
+          });
+          expect(
+            observations.some(
+              (item) => item.healthy === 1 && item.observed > Math.max(failure.observed, pausedAt)
+            )
+          ).toBe(true);
+        },
         { timeout: 15000, interval: 50 }
       );
-      expect((await running.app.inject('/api/job')).json()).toMatchObject({
-        delivery: { activity: 'awaiting-answer' },
-      });
     } finally {
       await running.close();
     }

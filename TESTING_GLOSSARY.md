@@ -5,42 +5,73 @@ This glossary defines the repository's testing vocabulary. Each scope specifies 
 ## Scopes
 
 **Capability test:** Tests of the *functional test type* that exercise *capabilities* with the *unit test boundary*, using the *node test runtime*.
+
+Tag: `scope/capability`
+
 Capabilities use *controlled driven adapters* and have no real browser or infrastructure dependencies. Tests call the capability's driving port directly.
 Backend or Frontend.
 
 **Driving adapter test:** Tests of the *contract test type* that exercise *driving adapters* using the *node test runtime*, at either the *unit test boundary* or the *integration test boundary*. Prefer the unit boundary for input and outcome translation; use the integration boundary when verifying the contract requires real transport or infrastructure behavior.
+
+Tag: `scope/driving-adapter`
+
 Backend only.
 
-**Driven adapter test:** Tests of the *contract test type* that exercise *driven adapters* with the *integration test boundary*, using the *node test runtime* for backend and frontend, with frontend sometimes using the *browser test runtime*.
+**Driven adapter test:** Tests of the *contract test type* that exercise *driven adapters* at either the *unit test boundary* or the *integration test boundary*, using the *node test runtime* for backend and frontend, with frontend sometimes using the *browser test runtime*. Controlled driven adapters satisfy shared contract cases at the unit boundary; production driven adapters satisfy their contracts against real infrastructure at the integration boundary.
+
+Tag: `scope/driven-adapter`
+
 Backend or Frontend.
 
-**Component test:** Tests of the *functional test type* that exercise UI components with the *unit test boundary*, using the *node test runtime* or the *browser test runtime*.
+**Component test:** Tests of the *functional test type* that exercise a UI component through rendering, user interactions, and observable lifecycle behavior with the *unit test boundary*, using the *node test runtime* or the *browser test runtime*. Application dependencies outside the component are controlled.
+
+Tag: `scope/component`
+
 Frontend only.
-Rafael note: uncertain about calling this the unit test boundary. We might have to add another boundary type for this? We often excercise integration with real react and real browser here.
 
 **Service composition test:** Tests of the *functional test type* that verify a service's composition and wiring through a public interface, using real production adapters with the *integration test boundary* and the *node test runtime*. They exercise a representative path rather than repeating the capability's full behavioral matrix.
+
+Tag: `scope/service-composition`
+
 Backend only.
 
 **UI composition test:** Tests of the *functional test type* that verify the assembled frontend's composition and wiring through its UI, using production frontend adapters with mocked backend services, at the *integration test boundary*, using the *node test runtime* or the *browser test runtime*. They exercise representative paths rather than repeating the full behavioral matrix.
+
+Tag: `scope/ui-composition`
+
 Frontend only.
 
 **Journey test:** Tests of the *functional test type* that exercise a complete user journey through the web UI and real application services with the *E2E test boundary*, using the *node test runtime* and the *Playwright test runner* to control a real browser.
+
+Tag: `scope/journey`
+
 Entire system only.
 
-**Detail test:** Focused tests of a small subject's public interface with the *unit test boundary*, using the *node test runtime* or the *browser test runtime*, and any applicable *test type*. They cover complex calculations or decision tables when this improves diagnosis or provides substantial coverage beyond the other scopes, without asserting private implementation details.
+**Detail test:** Focused tests of a small subject's public interface with the *unit test boundary*, using the *node test runtime* or the *browser test runtime*, and any applicable *test type*. They cover complex calculations, decision tables, or focused lifecycle and synchronization guarantees when this improves diagnosis or provides substantial coverage beyond the other scopes, without asserting private implementation details.
+
+Tag: `scope/detail`
+
 Backend or Frontend.
+
+Focused tests of a hook's supported interface through a minimal host are Detail tests when no more specific scope applies. Tests of a driven-port implementation are Driven adapter tests; tests through a consuming component are Component tests.
 
 ## Types
 
 **Functional test type:** A type of test that verifies that a subject produces required behavior.
 
+Tag: `type/functional`
+
 **Contract test type:** A type of test that verifies that a subject adheres to a specified contract, ensuring a correct response and/or action in a scenario.
+
+Tag: `type/contract`
 
 ## Test subjects and dependencies
 
 **Test subject:** The public interface and behavior being verified by a test; its scope determines which implementation participates and which dependencies are controlled.
 
 **Controlled driven adapter:** A test implementation of a capability's driven port whose state and outcomes the test controls. It preserves the port guarantees relied on by capability tests and is verified against shared contract cases where applicable.
+
+**Infrastructure:** External resources whose actual access, persistence, communication, or resource-management behavior participates in the test, such as databases, brokers, filesystems, and listening sockets. The runtime and rendering environment alone do not constitute infrastructure.
 
 **Contract:** The structural and behavioral guarantees at an interface, including inputs, outcomes, failures, and observable effects. A contract may be expressed through schemas, TypeScript interfaces, prose, or a combination; a schema or type alone need not express all of its behavioral guarantees.
 
@@ -50,7 +81,35 @@ Purposes can apply across test types and scopes. A test can have more than one p
 
 **Acceptance test purpose:** Verifies that the subject satisfies an agreed acceptance criterion.
 
+Tag: `purpose/acceptance`
+
 **Regression test purpose:** Detects unwanted changes to established behavior, including the return of a previously fixed defect.
+
+Tag: `purpose/regression`
+
+## Tags and reliability
+
+**Test tag:** A machine-readable classification of a test using this glossary's vocabulary, used for selection and reporting. Tags declare the intended classification; they do not prove that the implementation respects its scope or boundary.
+
+Each test has exactly one effective scope tag and one effective boundary tag permitted by that scope. Type, purpose, technique, and status tags are optional; multiple values may apply within those dimensions. Flakiness alone does not authorize exclusion from the merge gate.
+
+**Effective tags:** The tags applying to a test after suite-level inheritance and test-level declarations are combined. Common classifications belong on a suite; tests with different scopes or boundaries belong in separately classified suites or carry their classification individually without inheriting a conflicting one.
+
+Scope constraints remain binding: for example, `scope/capability` with `boundary/integration` is invalid. Runtimes and runners are selected by execution configuration; tags do not replace that configuration or isolate infrastructure setup.
+
+**Flaky test:** A test with observed inconsistent outcomes under equivalent conditions. The inconsistency is a defect to investigate and may originate in the test, application, or environment.
+
+Tag: `status/flaky`
+
+**Quarantined test:** A flaky test temporarily excluded from default runs while a linked issue tracks its repair. Tests that become flaky due to the current change must be fixed as part of that change.
+
+Tag: `status/quarantined`
+
+**Quarantine suite:** The selection of tests tagged `status/quarantined`.
+
+The quarantine tag is removed after the repair is verified; the flaky tag is removed when the evidence supports that the inconsistency has been resolved. Neither tag changes the test's scope, boundary, type, or purpose.
+
+For runner syntax and filtering behavior, see the [Vitest tag documentation](https://vitest.dev/guide/test-tags).
 
 ## Techniques
 
@@ -58,9 +117,15 @@ Techniques describe how test cases are constructed and can apply across scopes, 
 
 **Example-based testing:** Testing with explicitly selected inputs, actions, and expected outcomes.
 
+Tag: `technique/example-based`
+
 **Property-based testing:** Testing a stated property across generated inputs or action sequences. A property is a rule expected to hold for every case within the declared input domain.
 
+Tag: `technique/property-based`
+
 **Fuzz testing:** Testing with generated or mutated inputs to find failures such as crashes, hangs, resource exhaustion, or violated behavioral guarantees. It overlaps with property-based testing and may use structured inputs or execution feedback rather than only random bytes.
+
+Tag: `technique/fuzz`
 
 **Shrinking:** Reducing a failing generated case to a simpler case that still reproduces the failure.
 
@@ -96,11 +161,17 @@ Techniques describe how test cases are constructed and can apply across scopes, 
 
 ## Boundaries
 
-**Unit test boundary:** A test boundary where public dependencies are controlled. Tests using this boundary never rely on infrastructure.
+**Unit test boundary:** A test boundary that verifies a subject through its public interface with dependencies outside that subject controlled. Real libraries and frameworks may execute within the subject, but the test does not rely on real infrastructure.
 
-**Integration test boundary:** A test boundary that verifies an integration using the real infrastructure and production adapters involved in that integration. Dependencies outside the integration being verified may be controlled to isolate its behavior.
+Tag: `boundary/unit`
+
+**Integration test boundary:** A test boundary that verifies the interaction of production implementations across architectural interfaces, or a production adapter's interaction with real infrastructure. Dependencies outside the integration being verified may be controlled.
+
+Tag: `boundary/integration`
 
 **E2E test boundary:** A test boundary that verifies a complete workflow through the assembled system, using real application services and infrastructure. The boundary does not prescribe a test runner or require a browser.
+
+Tag: `boundary/e2e`
 
 ## Runtime
 

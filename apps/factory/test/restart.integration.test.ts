@@ -34,12 +34,18 @@ it('a fresh process reconciles publication after a lost response without repeati
   };
   let diagnostics = '';
   const children: ChildProcess[] = [];
+  // Speed up periodic observation independently in each real factory process.
+  const fasterObservationIntervals = `data:text/javascript,${encodeURIComponent(`
+    const registerInterval = globalThis.setInterval;
+    globalThis.setInterval = (callback, delay, ...args) =>
+      registerInterval(callback, delay === 1000 ? 100 : delay, ...args);
+  `)}`;
   const launch = () => {
-    const process = spawn(globalThis.process.execPath, [resolve('dist/main.js')], {
-      env,
-      stdio: 'pipe',
-      detached: true,
-    });
+    const process = spawn(
+      globalThis.process.execPath,
+      ['--import', fasterObservationIntervals, resolve('dist/main.js')],
+      { env, stdio: 'pipe', detached: true }
+    );
     process.stderr.on('data', (chunk) => {
       diagnostics += chunk.toString();
     });

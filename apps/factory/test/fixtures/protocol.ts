@@ -905,10 +905,7 @@ export async function runProtocol(
         ];
       else if (args[0] === 'pr' && ['view', 'list'].includes(args[1])) {
         const item = state.prs[String(number)];
-        const requested =
-          config.requestedPrFieldsOnly && args.includes('--json')
-            ? flag('--json')?.split(',')
-            : undefined;
+        const requested = args.includes('--json') ? flag('--json')?.split(',') : undefined;
         const needs = (field: string) => !requested || requested.includes(field);
         const head =
           needs('headRefOid') || needs('statusCheckRollup')

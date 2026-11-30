@@ -2103,7 +2103,7 @@ it.each(['C', 'B'])(
   async (branch) => {
     const f = await landedFixture();
     try {
-      if (branch === 'B') reuseGitAncestry(f.host.repository);
+      reuseGitAncestry(f.host.repository);
       await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {
         id: `${branch}-job`,

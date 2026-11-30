@@ -13,7 +13,9 @@ If coverage or CRAP score fails due to a bug in measurement, you're allowed to s
 
 ## Environment
 
-For setup, execution, and tool-version assumptions, read [mise.toml](mise.toml) and [Makefile](Makefile). Run repository tasks through Make and direct tool commands through `mise exec --`; verify effective selection with `make toolchain`.
+For setup, execution, and tool-version assumptions, read [mise.toml](mise.toml) and [Makefile](Makefile). Run repository tasks through Make and verify recipe tool selection with `make toolchain`. Run tools directly when the shell has loaded the project's mise environment. Use `mise exec --` otherwise.
+
+For T3 worktrees on a Zsh host, run [`scripts/setup-mise-zsh.sh`](scripts/setup-mise-zsh.sh) once per machine and user account to load the environment at shell startup. Verify direct tool selection in a fresh worktree shell with `command -v node pnpm`.
 
 ## Agent skills
 

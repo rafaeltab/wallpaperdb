@@ -14,6 +14,34 @@ import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 import { resolve } from "node:path";
 
+test("the Zsh installer adds one startup block and preserves existing settings", () => {
+	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-zsh-"));
+	try {
+		const startupFile = join(directory, ".zshenv");
+		const existingSettings = "export EXISTING_SETTING=1";
+		writeFileSync(startupFile, existingSettings);
+		const install = () =>
+			spawnSync("/bin/sh", ["scripts/setup-mise-zsh.sh"], {
+				encoding: "utf8",
+				env: { ...process.env, ZDOTDIR: directory },
+			});
+
+		const first = install();
+		expect(first.stderr).toBe("");
+		expect(first.status).toBe(0);
+		const installed = readFileSync(startupFile, "utf8");
+		expect(installed).toContain(`${existingSettings}\n`);
+		expect(installed).toContain('$HOME"/.t3/worktrees/wallpaperdb/*');
+		expect(installed).toContain("env -s zsh");
+
+		const second = install();
+		expect(second.status).toBe(0);
+		expect(readFileSync(startupFile, "utf8")).toBe(installed);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
 for (const target of ["build", "install"]) {
 	test(`Make ${target} explains how to install a missing tool manager`, () => {
 		const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-toolchain-"));

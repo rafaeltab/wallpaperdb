@@ -1,4 +1,5 @@
 #!/bin/sh
+# Run once per user on the T3 host after running mise trust in the main checkout.
 set -eu
 
 startup_dir=${ZDOTDIR:-$HOME}

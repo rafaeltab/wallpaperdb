@@ -13,9 +13,7 @@ If coverage or CRAP score fails due to a bug in measurement, you're allowed to s
 
 ## Environment
 
-For setup, execution, and tool-version assumptions, read [mise.toml](mise.toml) and [Makefile](Makefile). Run repository tasks through Make and verify recipe tool selection with `make toolchain`. Run tools directly when the shell has loaded the project's mise environment. Use `mise exec --` otherwise.
-
-For automatic activation in T3 worktrees, see [T3 Zsh setup](docs/agents/t3-zsh-setup.md).
+Run repository tasks through [Make](Makefile). Verify the [pinned toolchain](mise.toml) with `make toolchain`.
 
 ## Agent skills
 

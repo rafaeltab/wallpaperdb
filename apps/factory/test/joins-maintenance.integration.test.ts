@@ -533,7 +533,7 @@ it.each([false, true])(
       expectedStage: 'implementation' as const,
     });
     try {
-      if (!pendingCI) reuseGitAncestry(f.host.repository);
+      reuseGitAncestry(f.host.repository);
       if (!f.issues.reconcile) throw new Error('Missing reconciliation');
       const owning = join(f.host.directory, 'owning-C-successive');
       if (!pendingCI) f.git('worktree', 'add', owning, 'C');

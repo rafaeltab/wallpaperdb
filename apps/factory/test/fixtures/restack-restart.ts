@@ -110,7 +110,7 @@ exec ${quote(originalGit)} "$@"
       await pending;
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(false);
       let heldOperation: string | undefined;
-      if (boundary === 'recovery-send' || (boundary === 'base' && !edit)) {
+      if (boundary === 'recovery-send' || (['base', 'group'].includes(boundary) && !edit)) {
         const root = join(host.directory, 'joins');
         const [key, other] = (await recordNames(root)).filter((name) =>
           /^[a-f0-9]{64}$/.test(name)

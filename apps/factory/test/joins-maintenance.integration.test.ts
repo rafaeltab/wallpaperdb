@@ -2065,6 +2065,22 @@ it.each(['C', 'B'])(
   async (branch) => {
     const f = await landedFixture();
     try {
+      const origin = join(f.host.directory, 'remote.git');
+      // The simulated GitHub server can read live heads from this fixture-owned origin.
+      if (
+        branch === 'B' &&
+        f.git('remote', 'get-url', 'origin') === origin &&
+        f.git(
+          `--git-dir=${origin}`,
+          'rev-parse',
+          '--is-bare-repository',
+          '--show-object-format',
+          '--show-ref-format'
+        ) === 'true\nsha1\nfiles'
+      ) {
+        const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
+        await f.host.save({ ...config, joinLooseHeadOrigin: origin });
+      }
       reuseGitAncestry(f.host.repository);
       await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {

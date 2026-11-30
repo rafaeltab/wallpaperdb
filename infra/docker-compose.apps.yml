@@ -225,6 +225,9 @@ services:
           path: ../pnpm-lock.yaml
 
   user:
+    depends_on:
+      asset:
+        condition: service_healthy
     volumes:
       - ../apps/user/.workflow.json:/app/apps/user/.workflow.json:ro
     build:

@@ -35,11 +35,8 @@ function state(intent: Intent, head: string) {
 function response(intent: Intent, head: string) {
   return { role: 'assistant', runId: 'run-1', text: JSON.stringify(state(intent, head)) };
 }
-async function stageFixture(
-  check: (fixture: Fixture) => Promise<void>,
-  options: { persistentT3Reads?: boolean } = {}
-) {
-  const host = await protocol(options);
+async function stageFixture(check: (fixture: Fixture) => Promise<void>) {
+  const host = await protocol({ persistentT3Reads: true });
   const previousPath = process.env.PATH;
   process.env.PATH = `${host.directory}:${previousPath}`;
   const previous = process.env.FACTORY_FIXTURE;
@@ -252,72 +249,66 @@ it('does not accept legacy success or a dependency response as completed impleme
     }
   }));
 it('requires clean matching Git state and allows fresh review after a publication commit while preserving unrelated commits', () =>
-  stageFixture(
-    async ({ host, adapter, intent, request }) => {
-      const current = { ...request, stage: 'publication' as const };
-      const binding = await Effect.runPromise(adapter.observe(intent));
-      if (binding.kind !== 'found') throw new Error('Missing owner');
-      const git = (...args: string[]) =>
-        execFileSync('git', ['-C', binding.worktree, ...args], { encoding: 'utf8' }).trim();
-      const save = (head: string) =>
-        host.save({
-          overrides: { status: 'completed' },
-          messages: [instruction(intent, current), response(intent, head)],
-        });
-      await save(host.base);
-      expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
-        accepted: true,
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const current = { ...request, stage: 'publication' as const };
+    const binding = await Effect.runPromise(adapter.observe(intent));
+    if (binding.kind !== 'found') throw new Error('Missing owner');
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', binding.worktree, ...args], { encoding: 'utf8' }).trim();
+    const save = (head: string) =>
+      host.save({
+        overrides: { status: 'completed' },
+        messages: [instruction(intent, current), response(intent, head)],
       });
-      await writeFile(
-        join(binding.worktree, 'publication.txt'),
-        'necessary publication correction'
-      );
-      expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
-        accepted: true,
-      });
-      git('add', '.');
-      git(
-        '-c',
-        'user.name=Test',
-        '-c',
-        'user.email=test@example.invalid',
-        'commit',
-        '-m',
-        'publication correction'
-      );
-      const published = git('rev-parse', 'HEAD');
-      expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
-        accepted: true,
-      });
-      await save(published);
-      expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
-        accepted: true,
-        commit: published,
-      });
-      git(
-        '-c',
-        'user.name=Test',
-        '-c',
-        'user.email=test@example.invalid',
-        'commit',
-        '--allow-empty',
-        '-m',
-        'unrelated tooling'
-      );
-      const extra = git('rev-parse', 'HEAD');
-      git('branch', 'preserved-extra', extra);
-      expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
-        accepted: true,
-      });
-      git('reset', '--hard', published);
-      expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
-        accepted: true,
-        commit: published,
-      });
-      expect(git('rev-parse', 'preserved-extra')).toBe(extra);
-    },
-    { persistentT3Reads: true }
-  ));
+    await save(host.base);
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
+      accepted: true,
+    });
+    await writeFile(join(binding.worktree, 'publication.txt'), 'necessary publication correction');
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
+      accepted: true,
+    });
+    git('add', '.');
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-m',
+      'publication correction'
+    );
+    const published = git('rev-parse', 'HEAD');
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
+      accepted: true,
+    });
+    await save(published);
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
+      accepted: true,
+      commit: published,
+    });
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '--allow-empty',
+      '-m',
+      'unrelated tooling'
+    );
+    const extra = git('rev-parse', 'HEAD');
+    git('branch', 'preserved-extra', extra);
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
+      accepted: true,
+    });
+    git('reset', '--hard', published);
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
+      accepted: true,
+      commit: published,
+    });
+    expect(git('rev-parse', 'preserved-extra')).toBe(extra);
+  }));
 it('resolves omitted publication enrichment through the exact owning thread association', () =>
   publicationFixture(async ({ host, adapter, intent, request, complete }) => {
     const url = 'https://github.com/rafaeltab/wallpaperdb/pull/999';

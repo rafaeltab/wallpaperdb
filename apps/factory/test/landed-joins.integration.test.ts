@@ -823,7 +823,7 @@ it.each([false, true])(
     // Reconcile external changes through both original CLI fixtures.
     const f = await fixture(true, true, false, undefined, { persistentT3Reads: false });
     try {
-      if (containing) reuseGitAncestry(f.host.repository);
+      reuseGitAncestry(f.host.repository);
       const issues = f.issues();
       await Effect.runPromise(required(issues.prepare)(4));
       const command = (issue: number, branch: string) => ({

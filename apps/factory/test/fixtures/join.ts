@@ -7,6 +7,7 @@ import { protocol } from './setup.js';
 export async function joinFixture(
   options: {
     inProcess?: boolean;
+    persistentT3Reads?: boolean;
     readExecution?: () => Promise<
       import('../../src/capabilities/job/index.js').ExecutionSettings | undefined
     >;
@@ -47,7 +48,7 @@ export async function joinFixture(
     corruptGrouping?: boolean;
   } = {}
 ) {
-  const host = await protocol();
+  const host = await protocol({ persistentT3Reads: options.persistentT3Reads });
   initializeState(host.directory);
   const previous = process.env.PATH;
   const fixture = process.env.FACTORY_FIXTURE;

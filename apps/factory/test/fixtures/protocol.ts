@@ -25,18 +25,20 @@ class ProtocolExit {
  * @param {string[]} argv
  * @param {Pick<Console, 'log' | 'error'>} output
  * @param {AbortSignal} [signal]
+ * @param {number} [pid]
  */
 export async function runProtocol(
   environment: NodeJS.ProcessEnv,
   argv: string[],
   output: Pick<Console, 'log' | 'error'>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  pid = nodeProcess.pid
 ): Promise<number> {
   signal?.throwIfAborted();
   const process = {
     env: environment,
     argv,
-    pid: nodeProcess.pid,
+    pid,
     stderr: { write: (text: string) => output.error(text) },
     exit: (code: number): never => {
       throw new ProtocolExit(code);
@@ -214,7 +216,8 @@ export async function runProtocol(
           log: (value) => console.log(JSON.stringify({ structuredContent: JSON.parse(value) })),
           error: (value) => console.error(value),
         },
-        signal
+        signal,
+        pid
       );
       process.exit(code);
     }

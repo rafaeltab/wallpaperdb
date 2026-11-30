@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { expect, it, vi } from 'vitest';
 import { t3Planner } from '../src/adapters/t3/index.js';
 import { fileScheduleStore } from '../src/adapters/store/index.js';
@@ -16,6 +16,7 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
     process.env.PATH = `${host.directory}:${previous.path}`;
     process.env.FACTORY_FIXTURE = host.configFile;
     const controller = new AbortController();
+    const settlementRelease = `${host.directory}/release-planner-settle`;
     let pending: Promise<unknown> | undefined;
     let running: Awaited<ReturnType<typeof startFactory>> | undefined;
     let heldPid: number | undefined;
@@ -69,7 +70,8 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
         vi.setSystemTime(ownership.deadline + 1);
       } else {
         await host.save({
-          planner: { proposal: { selected: [], deferred: [] }, settleDelayMs: 1500 },
+          holds: ['planner-settle'],
+          planner: { proposal: { selected: [], deferred: [] } },
         });
       }
       if (scenario === 'blocked-discovery') {
@@ -121,6 +123,19 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
         await host.save({
           planner: { status: 'interrupted', proposal: { selected: [], deferred: [] } },
         });
+      } else {
+        await vi.waitFor(
+          async () =>
+            expect(await readFile(`${host.directory}/held-planner-settle`, 'utf8')).toBe(
+              'planner-settle'
+            ),
+          { timeout: 5000, interval: 20 }
+        );
+        expect((await running.app.inject('/api/scheduler')).json().state).toMatchObject({
+          paused: true,
+          admissions: [],
+        });
+        await writeFile(settlementRelease, 'Recovery reached settlement while paused');
       }
       await vi.waitFor(
         async () =>
@@ -150,6 +165,7 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
     } finally {
       controller.abort();
       await pending;
+      if (scenario === 'slow-settlement') await writeFile(settlementRelease, 'cleanup');
       await running?.close();
       vi.useRealTimers();
       process.env.PATH = previous.path;

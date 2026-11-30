@@ -8,6 +8,7 @@ export async function joinFixture(
   options: {
     inProcess?: boolean;
     persistentT3Reads?: boolean;
+    looseHeadReads?: boolean;
     readExecution?: () => Promise<
       import('../../src/capabilities/job/index.js').ExecutionSettings | undefined
     >;
@@ -77,8 +78,9 @@ export async function joinFixture(
   const rootBranch = git('branch', '--show-current');
   git('config', 'user.name', 'Test');
   git('config', 'user.email', 'test@example.invalid');
-  execFileSync('git', ['init', '--bare', join(host.directory, 'remote.git')]);
-  git('remote', 'add', 'origin', join(host.directory, 'remote.git'));
+  const origin = join(host.directory, 'remote.git');
+  execFileSync('git', ['init', '--bare', origin]);
+  git('remote', 'add', 'origin', origin);
   git('switch', '-c', 'A');
   const a = await commit('A');
   git('switch', '-c', 'B');
@@ -127,7 +129,21 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
     );
     await chmod(hook, 0o700);
   }
+  // The simulated GitHub server can read live heads from this fixture-owned origin.
+  const joinLooseHeadOrigin =
+    options.looseHeadReads &&
+    git('remote', 'get-url', 'origin') === origin &&
+    git(
+      `--git-dir=${origin}`,
+      'rev-parse',
+      '--is-bare-repository',
+      '--show-object-format',
+      '--show-ref-format'
+    ) === 'true\nsha1\nfiles'
+      ? origin
+      : undefined;
   await host.save({
+    joinLooseHeadOrigin,
     lost: false,
     automaticReviews: true,
     automaticReview: options.automaticReview,

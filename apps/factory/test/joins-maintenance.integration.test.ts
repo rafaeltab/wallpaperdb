@@ -68,23 +68,9 @@ async function saveLanding(
   await f.host.save(next);
 }
 async function landedFixture(options: Parameters<typeof fixture>[0] = {}) {
-  const f = await fixture(options);
+  const f = await fixture({ ...options, looseHeadReads: true });
   const { host, git } = f;
   const initial = JSON.parse(await readFile(host.configFile, 'utf8'));
-  const origin = join(host.directory, 'remote.git');
-  // The simulated GitHub server can read live heads from this fixture-owned origin.
-  if (
-    git('remote', 'get-url', 'origin') === origin &&
-    git(
-      `--git-dir=${origin}`,
-      'rev-parse',
-      '--is-bare-repository',
-      '--show-object-format',
-      '--show-ref-format'
-    ) === 'true\nsha1\nfiles'
-  ) {
-    initial.joinLooseHeadOrigin = origin;
-  }
   const a = git('rev-parse', 'A');
   const b = git('rev-parse', 'B');
   git('switch', 'main');
@@ -100,7 +86,6 @@ async function landedFixture(options: Parameters<typeof fixture>[0] = {}) {
     prs: { ...initial.join.prs, 101: { branch: 'A', base: 'main', state: 'MERGED' } },
   };
   await saveLanding(f, {
-    joinLooseHeadOrigin: initial.joinLooseHeadOrigin,
     join: joinState,
     landing: { merge: merged, head: a },
     restack: options.restack ? { review: true, ...options.restack } : undefined,

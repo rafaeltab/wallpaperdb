@@ -445,8 +445,18 @@ it('saves execution controls through HTTP, reloads them after restart and launch
 
 it.each(['missing receipt', 'dirty checkout', 'mismatched receipt commit'])(
   'requires attention and releases capacity when implementation ends without success: %s',
-  (cause) =>
-    composed(async ({ running, host, save }) => {
+  (cause) => {
+    const setInterval = globalThis.setInterval;
+    // Let the scheduler and board observe the missing receipt sooner.
+    const intervals =
+      cause === 'missing receipt'
+        ? vi
+            .spyOn(globalThis, 'setInterval')
+            .mockImplementation((handler, ms, ...args) =>
+              setInterval(handler, ms === 1000 ? 100 : ms, ...args)
+            )
+        : undefined;
+    return composed(async ({ running, host, save }) => {
       await start(running);
       let text = 'Implementation incomplete. No repair established.';
       if (cause !== 'missing receipt') {
@@ -497,7 +507,10 @@ it.each(['missing receipt', 'dirty checkout', 'mismatched receipt commit'])(
         { timeout: 8000, interval: 40 }
       );
       expect(await stageMessages(host)).toHaveLength(0);
-    })
+    }).finally(() => {
+      intervals?.mockRestore();
+    });
+  }
 );
 
 it('continues an implementation repaired by an ordinary message in its existing thread', () => {

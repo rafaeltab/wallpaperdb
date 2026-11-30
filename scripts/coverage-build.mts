@@ -258,42 +258,6 @@ async function compile(dir: string, only?: Set<string>): Promise<void> {
 											node.text.slice(0, -3) + ".js",
 										);
 									if (
-										ts.isStringLiteral(node) &&
-										node.text.startsWith(".") &&
-										!/\.[a-z]+$/i.test(node.text)
-									) {
-										const parent = node.parent;
-										const moduleRef =
-											parent &&
-											(ts.isImportDeclaration(parent) ||
-												ts.isExportDeclaration(parent) ||
-												(ts.isCallExpression(parent) &&
-													(parent.expression.kind ===
-														ts.SyntaxKind.ImportKeyword ||
-														(ts.isPropertyAccessExpression(parent.expression) &&
-															[
-																"mock",
-																"doMock",
-																"unmock",
-																"doUnmock",
-																"importActual",
-																"importMock",
-															].includes(parent.expression.name.text)))));
-										if (moduleRef) {
-											const base = resolve(dirname(src), node.text);
-											const suffix =
-												existsSync(base + ".ts") || existsSync(base + ".tsx")
-													? ".js"
-													: existsSync(join(base, "index.ts"))
-														? "/index.js"
-														: null;
-											if (suffix)
-												return ts.factory.createStringLiteral(
-													node.text + suffix,
-												);
-										}
-									}
-									if (
 										ts.isCallExpression(node) &&
 										ts.isIdentifier(node.expression) &&
 										node.expression.text === "spawn" &&
@@ -354,26 +318,6 @@ async function compile(dir: string, only?: Set<string>): Promise<void> {
 															!["--import", "tsx"].includes(e.text)),
 												)
 												.map((e) => ts.visitNode(e, visit, ts.isExpression)),
-										);
-									if (
-										ts.isImportDeclaration(node) &&
-										ts.isStringLiteral(node.moduleSpecifier) &&
-										node.moduleSpecifier.text.endsWith(".json") &&
-										!node.attributes
-									)
-										return ts.factory.updateImportDeclaration(
-											node,
-											node.modifiers,
-											node.importClause,
-											node.moduleSpecifier,
-											ts.factory.createImportAttributes(
-												ts.factory.createNodeArray([
-													ts.factory.createImportAttribute(
-														ts.factory.createIdentifier("type"),
-														ts.factory.createStringLiteral("json"),
-													),
-												]),
-											),
 										);
 									return ts.visitEachChild(node, visit, context);
 								},

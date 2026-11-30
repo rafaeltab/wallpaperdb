@@ -1,7 +1,7 @@
 import Docker from 'dockerode';
 import { connect, type JsMsg, type NatsConnection } from 'nats';
 import { describe, expect, it } from 'vitest';
-import { createDefaultTesterBuilder, DockerTesterBuilder, NatsTesterBuilder } from '../src/index';
+import { createDefaultTesterBuilder, DockerTesterBuilder, NatsTesterBuilder } from '../src/index.js';
 
 const docker = new Docker();
 

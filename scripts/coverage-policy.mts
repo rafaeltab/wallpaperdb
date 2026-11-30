@@ -22,6 +22,7 @@ export const sourceViteWorkspaces = [
 	"scripts",
 	"infra",
 	"apps/web",
+	"apps/web-e2e",
 	"packages/react-muuri",
 	"packages/crap-typescript-core",
 	"packages/biome-test-rules",

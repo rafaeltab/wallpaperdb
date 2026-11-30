@@ -5,7 +5,7 @@ import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
   PostgresTesterBuilder,
-} from '../src/index';
+} from '../src/index.js';
 
 const docker = new Docker();
 

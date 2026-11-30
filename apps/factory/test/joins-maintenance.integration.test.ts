@@ -31,6 +31,7 @@ import { expect, it } from 'vitest';
 import { githubIssues, githubRequests } from '../src/adapters/github/index.js';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
+import { inProcessT3Reads } from './fixtures/in-process-t3.js';
 
 const fixture = (options: Parameters<typeof joinFixture>[0] = {}) =>
   joinFixture({ inProcess: true, persistentT3Reads: true, ...options });
@@ -2518,7 +2519,18 @@ it('finishes scheduler admission when an admitted repair waits for COMPLEX desce
     conflict: true,
     restack: { outcome: 'COMPLEX', review: true },
   });
-  reuseGitAncestry(f.host.repository);
+  const parentConfig = join(f.host.directory, 'parent-protocol.json');
+  const parentBinary = join(f.host.directory, 'parent-t3');
+  reuseGitAncestry(
+    f.host.repository,
+    inProcessT3Reads(
+      f.host.repository,
+      new Map([
+        [f.host.binary, f.host.configFile],
+        [parentBinary, parentConfig],
+      ])
+    )
+  );
   let jobRuntime:
     | ManagedRuntime.ManagedRuntime<Job, import('../src/capabilities/job/index.js').Unavailable>
     | undefined;
@@ -2593,13 +2605,11 @@ it('finishes scheduler admission when an admitted repair waits for COMPLEX desce
         pullRequests: [{ url: pr.url }],
       })
     );
-    const parentConfig = join(f.host.directory, 'parent-protocol.json');
     const parentProtocol = {
       ...JSON.parse(await readFile(f.host.configFile, 'utf8')),
       restack: undefined,
     };
     await writeFile(parentConfig, JSON.stringify(parentProtocol));
-    const parentBinary = join(f.host.directory, 'parent-t3');
     const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
     await writeFile(
       parentBinary,

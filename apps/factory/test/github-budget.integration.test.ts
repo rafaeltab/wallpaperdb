@@ -1030,14 +1030,6 @@ it.each([
       wait: async (delay: number, signal: AbortSignal) => {
         signal.throwIfAborted();
         now += delay;
-        if (now >= reset)
-          await host.save({
-            githubRate: {
-              limit: 7200,
-              remaining: 7199,
-              reset: Math.ceil((now + 3_600_000) / 1000),
-            },
-          });
       },
     };
     const open = () => {
@@ -1075,9 +1067,17 @@ it.each([
     const expectedAt = response.retryAfter ? now + 7_200_000 : reset + 1000;
     const reopened = open();
     await reopened.requests.waitForCycle(stop.signal);
-    expect(await Effect.runPromise(reopened.issues.inspect(579))).toMatchObject({ open: true });
     expect(clock.now()).toBeGreaterThanOrEqual(expectedAt);
     expect(clock.now()).toBeLessThanOrEqual(expectedAt + 1000);
+    if (now >= reset)
+      await host.save({
+        githubRate: {
+          limit: 7200,
+          remaining: 7199,
+          reset: Math.ceil((now + 3_600_000) / 1000),
+        },
+      });
+    expect(await Effect.runPromise(reopened.issues.inspect(579))).toMatchObject({ open: true });
     expect(
       (await host.calls()).filter((call) => call.args[0] === 'api' && call.args[1] === 'rate_limit')
     ).toHaveLength(2);

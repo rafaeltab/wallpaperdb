@@ -1,6 +1,5 @@
 export interface WallpaperStatus {
   readonly candidateId?: string;
-  readonly candidateStatus?: string;
   readonly wallpaperId: string;
   readonly state:
     | 'creating-asset'

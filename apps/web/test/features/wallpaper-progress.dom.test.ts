@@ -1,54 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { recentCreations } from '@/features/wallpaper-creation/adapters/http';
 vi.mock('@/lib/auth/token-provider', () => ({ getAuthToken: async () => 'owner-token' }));
 afterEach(() => vi.unstubAllGlobals());
-it('reads the saved candidate rejection after loading durable Wallpaper progress again', async () => {
-  const requests: string[] = [];
-  const signal = new AbortController().signal;
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (url: string, options: RequestInit) => {
-      requests.push(url);
-      expect(options.signal).toBe(signal);
-      expect(new Headers(options.headers).get('Authorization')).toBe('Bearer owner-token');
-      const data =
-        requests.length === 1
-          ? {
-              wallpapers: [
-                {
-                  wallpaperId: 'wallpaper',
-                  state: 'accepting-source',
-                  assetId: 'asset',
-                  sourceId: null,
-                  candidateId: 'candidate',
-                  createdAt: '2026-10-22T00:00:00Z',
-                },
-              ],
-            }
-          : { candidateId: 'candidate', status: 'rejected' };
-      return new Response(JSON.stringify(data), {
-        headers: { 'Content-Type': 'application/json' },
-      });
-    })
-  );
-  expect(await recentCreations(signal)).toEqual({
-    wallpapers: [
-      {
-        wallpaperId: 'wallpaper',
-        state: 'accepting-source',
-        assetId: 'asset',
-        sourceId: null,
-        candidateId: 'candidate',
-        createdAt: '2026-10-22T00:00:00Z',
-        candidateStatus: 'rejected',
-      },
-    ],
-  });
-  expect(requests).toEqual([
-    '/wallpaper/wallpapers',
-    '/asset/assets/asset/source-candidates/candidate',
-  ]);
-});
 it('sends the captured current revision and independent correlation for an additional Source', async () => {
   const { browserSourceBatchApi } = await import('@/features/wallpaper-creation/adapters/http');
   const requests: { url: string; options: RequestInit }[] = [];
@@ -170,54 +122,33 @@ it('translates immutable replacement intent on create, accept and saved candidat
   expect(new Headers(requests[0]?.options.headers).get('Idempotency-Key')).toBe('replace-key');
 });
 
-it.each(['replacement-default', 'first-publication'])(
-  'downloads current Default %s while preserving the immutable Wallpaper receipt',
-  async (sourceId) => {
-    const { downloadOriginal } = await import('@/features/wallpaper-creation/adapters/http');
-    const requests: string[] = [];
-    vi.stubGlobal(
-      'URL',
-      Object.assign(class extends URL {}, {
-        createObjectURL: () => 'blob:current-original',
-        revokeObjectURL: () => {},
-      })
+it('downloads the selected Source original using the server filename', async () => {
+  const { downloadSourceOriginal } = await import('@/features/wallpaper-creation/adapters/http');
+  const fetchOriginal = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), {
+    headers: { 'Content-Disposition': 'attachment; filename="replacement-default.jpg"' },
+  }));
+  vi.stubGlobal('fetch', fetchOriginal);
+  vi.stubGlobal(
+    'URL',
+    Object.assign(class extends URL {}, {
+      createObjectURL: () => 'blob:current-original',
+      revokeObjectURL: () => {},
+    })
+  );
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement
+  ) {
+    expect(this.download).toBe('replacement-default.jpg');
+  });
+  const signal = new AbortController().signal;
+  try {
+    await downloadSourceOriginal('stable', 'replacement-default', signal);
+    expect(fetchOriginal).toHaveBeenCalledWith(
+      '/asset/assets/stable/sources/replacement-default/original',
+      expect.objectContaining({ signal })
     );
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        requests.push(url);
-        return url.endsWith('/sources')
-          ? new Response(
-              JSON.stringify({
-                sourceSetRevision: '2',
-                defaultSourceId: sourceId,
-                sources: [{ sourceId, facts: { width: 100, height: 100 } }],
-                candidates: [],
-                hasPendingCandidates: false,
-              })
-            )
-          : new Response(new Uint8Array([1, 2, 3]));
-      })
-    );
-    try {
-      await downloadOriginal(
-        {
-          wallpaperId: 'unchanged',
-          assetId: 'stable',
-          sourceId: 'first-publication',
-          state: 'published',
-          createdAt: 'now',
-        },
-        new AbortController().signal
-      );
-      expect(requests).toEqual([
-        '/asset/assets/stable/sources',
-        `/asset/assets/stable/sources/${sourceId}/original`,
-      ]);
-      expect(click).toHaveBeenCalledOnce();
-    } finally {
-      click.mockRestore();
-    }
+    expect(click).toHaveBeenCalledOnce();
+  } finally {
+    click.mockRestore();
   }
-);
+});

@@ -11,7 +11,6 @@ import {uploadWallpaperWithDetails,type UploadResult} from '@/lib/api/wallpaper'
 vi.mock('@/lib/api/wallpaper',()=>({uploadWallpaperWithDetails:vi.fn()}));
 
 vi.mock('@/components/upload/upload-admission',()=>({WallpaperUploadSelection:(props:React.ComponentProps<typeof UploadDropZone>)=><UploadDropZone {...props}/>}));
-vi.mock('@/components/upload/recent-creations',()=>({RecentCreations:()=>null}));
 
 vi.mock('@/components/upload-auth-gate', () => ({
   UploadAuthGate: ({ children }: { children: ReactNode }) => children,

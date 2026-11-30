@@ -35,11 +35,8 @@ export async function uploadWallpaperWithDetails(
         message:
           error instanceof Error
             ? error.message
-            : 'Wallpaper creation could not be confirmed. Check recent creations.',
+            : 'The upload could not be confirmed. Try again.',
       },
     };
   }
 }
-
-export const resumeWallpaperWithDetails = (file: File, wallpaperId: string, signal: AbortSignal) =>
-  uploadWallpaperWithDetails(file, { wallpaperId }, signal);

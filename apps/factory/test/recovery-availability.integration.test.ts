@@ -1,3 +1,4 @@
+import './fixtures/fast-metrics.js';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFile, rename, writeFile } from './fixtures/durable-state.js';
@@ -7,20 +8,6 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileScheduleStore } from '../src/adapters/store/index.js';
 import { joinFixture } from './fixtures/join.js';
-
-// The tests observe the real exporter over HTTP. Its production cadence is unrelated
-// to scheduler availability, so sample the gauges more frequently here.
-vi.mock(import('effect/unstable/observability'), async (importOriginal) => {
-  const observability = await importOriginal();
-  return {
-    ...observability,
-    OtlpMetrics: {
-      ...observability.OtlpMetrics,
-      layer: (options: Parameters<typeof observability.OtlpMetrics.layer>[0]) =>
-        observability.OtlpMetrics.layer({ ...options, exportInterval: '250 millis' }),
-    },
-  };
-});
 
 const metricsSchema = z.object({
   resourceMetrics: z.array(

@@ -1691,8 +1691,15 @@ it('cancels the composed owning job without refunding its admission and replays 
     expect(replay.json()).toEqual(result);
   }));
 
-it('resumes the exact failed review run through v2 without starting another owning job', () =>
-  composed(
+it('resumes the exact failed review run through v2 without starting another owning job', () => {
+  const setInterval = globalThis.setInterval;
+  // Let the scheduler and board observe the failed and resumed runs sooner.
+  const intervals = vi
+    .spyOn(globalThis, 'setInterval')
+    .mockImplementation((handler, ms, ...args) =>
+      setInterval(handler, ms === 1000 ? 100 : ms, ...args)
+    );
+  return composed(
     async ({ running, host }) => {
       await start(running);
       await vi.waitFor(
@@ -1786,4 +1793,7 @@ it('resumes the exact failed review run through v2 without starting another owni
       ).toHaveLength(1);
     },
     { complete: true, holdReview: true, deferObservationOfRun: 'run-3' }
-  ));
+  ).finally(() => {
+    intervals.mockRestore();
+  });
+});

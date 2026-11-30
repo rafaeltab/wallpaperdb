@@ -339,6 +339,7 @@ export async function runProtocol(
       if (input.action !== 'settle' || input.threadId !== 'planner-thread')
         throw new Error('Unexpected planner cleanup');
       if (config.planner?.settleFails) throw new Error('Controlled settlement failure');
+      await hold('planner-settle');
       if (config.planner?.settleDelayMs) {
         const { setTimeout } = await import('node:timers/promises');
         await setTimeout(config.planner.settleDelayMs, undefined, { signal });

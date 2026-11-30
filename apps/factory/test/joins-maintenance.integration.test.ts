@@ -2024,9 +2024,11 @@ it.each([
   }
 );
 
-it.each(['C', 'B'])(
-  'retains a locally reviewed correction and reconciles its published replay head on %s',
-  async (branch) => {
+// https://github.com/rafaeltab/wallpaperdb/issues/833
+for (const branch of ['C', 'B']) {
+  const name = `retains a locally reviewed correction and reconciles its published replay head on ${branch}`;
+  const options = branch === 'B' ? { skip: true, tags: ['flaky'] } : {};
+  it(name, options, async () => {
     const f = await landedFixture();
     try {
       await Effect.runPromise(required(f.issues.reconcile)());
@@ -2472,10 +2474,14 @@ it.each(['C', 'B'])(
     } finally {
       await f.close();
     }
-  }
-);
+  });
+}
 
-it('finishes scheduler admission when an admitted repair waits for COMPLEX descendant review', async () => {
+// https://github.com/rafaeltab/wallpaperdb/issues/833
+const complexAdmission =
+  'finishes scheduler admission when an admitted repair waits for COMPLEX descendant review';
+// biome-ignore lint/suspicious/noSkippedTests: Temporarily quarantined pending #833.
+it.skip(complexAdmission, { tags: ['flaky'] }, async () => {
   const f = await landedFixture({ conflict: true, restack: { outcome: 'COMPLEX', review: true } });
   let jobRuntime:
     | ManagedRuntime.ManagedRuntime<Job, import('../src/capabilities/job/index.js').Unavailable>

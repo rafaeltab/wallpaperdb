@@ -32,6 +32,7 @@ import { githubIssues, githubRequests } from '../src/adapters/github/index.js';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 import { inProcessT3Reads } from './fixtures/in-process-t3.js';
+import { reuseLooseRemoteHeads } from './fixtures/loose-remote-heads.js';
 
 const fixture = (options: Parameters<typeof joinFixture>[0] = {}) =>
   joinFixture({ inProcess: true, persistentT3Reads: true, ...options });
@@ -1447,9 +1448,15 @@ it.each(['SIMPLE', 'COMPLEX'] as const)(
   async (outcome) => {
     const f = await landedFixture({ conflict: true, restack: { outcome, review: true } });
     try {
+      const readT3 = inProcessT3Reads(
+        f.host.repository,
+        new Map([[f.host.binary, f.host.configFile]])
+      );
       reuseGitAncestry(
         f.host.repository,
-        inProcessT3Reads(f.host.repository, new Map([[f.host.binary, f.host.configFile]]))
+        outcome === 'COMPLEX'
+          ? reuseLooseRemoteHeads(f.host.repository, f.looseHeadOrigin, readT3)
+          : readT3
       );
       for (let i = 0; i < 3; i++) await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {

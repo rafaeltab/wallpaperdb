@@ -233,6 +233,7 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
     git,
     d,
     c,
+    looseHeadOrigin: joinLooseHeadOrigin,
     issues,
     readGitHub: read,
     reopen: () =>

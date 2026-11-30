@@ -1454,9 +1454,7 @@ it.each(['SIMPLE', 'COMPLEX'] as const)(
       );
       reuseGitAncestry(
         f.host.repository,
-        outcome === 'COMPLEX'
-          ? reuseLooseRemoteHeads(f.host.repository, f.looseHeadOrigin, readT3)
-          : readT3
+        reuseLooseRemoteHeads(f.host.repository, f.looseHeadOrigin, readT3)
       );
       for (let i = 0; i < 3; i++) await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {

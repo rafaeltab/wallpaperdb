@@ -1433,10 +1433,6 @@ it.each(['SIMPLE', 'COMPLEX'] as const)(
   async (outcome) => {
     const f = await landedFixture({ conflict: true, restack: { outcome, review: true } });
     try {
-      if (outcome === 'COMPLEX') {
-        const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
-        await f.host.save({ ...config, requestedPrFieldsOnly: true });
-      }
       for (let i = 0; i < 3; i++) await Effect.runPromise(required(f.issues.reconcile)());
       const intent = {
         id: 'B-job',

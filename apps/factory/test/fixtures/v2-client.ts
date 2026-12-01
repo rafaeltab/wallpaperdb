@@ -53,14 +53,17 @@ export function factoryClient(origin: string) {
     }
     throw new Error(`${kind} precondition changed repeatedly`);
   };
+  const receipt = async (commandId: string): Promise<FactoryV2CommandReceipt> => {
+    const response = await fetch(`${origin}/api/v2/commands/${commandId}`);
+    expect(response.status).toBe(200);
+    return (await response.json()) as FactoryV2CommandReceipt;
+  };
   const finish = (accepted: FactoryV2CommandReceipt) =>
     vi.waitFor(
-      async (): Promise<FactoryV2CommandReceipt> => {
-        const response = await fetch(`${origin}/api/v2/commands/${accepted.commandId}`);
-        expect(response.status).toBe(200);
-        const receipt = (await response.json()) as FactoryV2CommandReceipt;
-        expect(['succeeded', 'rejected', 'uncertain']).toContain(receipt.state);
-        return receipt;
+      async () => {
+        const observed = await receipt(accepted.commandId);
+        expect(['succeeded', 'rejected', 'uncertain']).toContain(observed.state);
+        return observed;
       },
       { timeout: 10000, interval: 30 }
     );
@@ -68,6 +71,7 @@ export function factoryClient(origin: string) {
     board,
     submit,
     finish,
+    receipt,
     start: (issue: number, context = '') =>
       submit('start', { context }, `issue:rafaeltab/wallpaperdb/${issue}`),
   };

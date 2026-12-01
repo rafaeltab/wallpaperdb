@@ -60,12 +60,17 @@ it('retains a parked job across process loss and never repeats an uncertain resu
   try {
     await ready();
     await host.save({ manualIssues: [579] });
-    await client.start(579, 'Only the selected issue. Preserve this scope.');
-    const initial = await vi.waitFor(async () => {
-      const job = await status();
-      if (job?.kind !== 'job') throw new Error('Missing started job');
-      return job;
-    });
+    const started = await client.start(579, 'Only the selected issue. Preserve this scope.');
+    const receipt = await client.finish(started);
+    expect(['succeeded', 'uncertain'], JSON.stringify(receipt.reasons)).toContain(receipt.state);
+    const initial = await vi.waitFor(
+      async () => {
+        const job = await status();
+        if (job?.kind !== 'job') throw new Error('Missing started job');
+        return job;
+      },
+      { timeout: 10000, interval: 30 }
+    );
     await host.save({
       activity: [
         {

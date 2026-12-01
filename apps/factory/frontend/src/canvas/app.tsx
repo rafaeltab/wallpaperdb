@@ -56,11 +56,10 @@ export function FactoryApp({ client: provided }: { client?: FactoryClient }) {
           {factory.error}.{' '}
           {board
             ? 'Showing last-known board. Commands are disabled.'
-            : 'The v2 server may be unavailable.'}{' '}
+            : 'The factory service may be unavailable.'}{' '}
           <button type="button" onClick={factory.refresh}>
             Refresh
-          </button>{' '}
-          <a href="?view=operations">Open operations UI</a>
+          </button>
         </div>
       )}
       {!panel && <CommandFeedback factory={factory} />}

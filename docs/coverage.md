@@ -4,7 +4,7 @@ Use `make coverage` for the configured unit and integration suites, or select on
 
 `make crap` and `make check-crap CRAP_THRESHOLD=…` obtain fresh coverage through the same producer before analysis. They retain the [CRAP scope, exclusions and tier configuration](../crap.config.mts), strict counter validation and caller lock. `make coverage-summary` reads the most recent aggregate.
 
-The [coverage command](../packages/coverage-runtime/src/command.mts) runs the unit and integration commands declared by each workspace. The [runner](../packages/coverage-runtime/src/vitest.config.mts) selects output locations for test results and coverage reports. Workspace Vitest configurations own test discovery, environments, coverage filters and subprocess collection.
+The [coverage command](../packages/coverage-runtime/src/command.mts) runs the unit and integration commands declared by each workspace and checks their exit status. The [runner](../packages/coverage-runtime/src/vitest.config.mts) selects the coverage report directory. Workspace Vitest configurations own test discovery, environments, coverage filters and subprocess collection.
 
 Node services build unbundled JavaScript with TypeScript and run those files in Vitest and child processes. Browser E2E starts the same build for each Node service. The production images may ship bundles with the same entrypoint names. Browser and tooling suites use their existing Vitest environments. Reports are attributed to authored paths, and publication checks that checkout inputs stayed unchanged during collection.
 

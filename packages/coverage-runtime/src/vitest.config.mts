@@ -51,15 +51,6 @@ export default async function (): Promise<ViteUserConfig> {
 	return {
 		...base,
 		root: process.cwd(),
-		test: {
-			...test,
-			reporters: ["default", "json"],
-			outputFile: {
-				json: resolve(
-					process.env.WALLPAPERDB_COVERAGE_REPO_OUTPUT || "",
-					"tests.json",
-				),
-			},
-		},
+		test,
 	};
 }

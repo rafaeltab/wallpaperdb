@@ -59,7 +59,7 @@ test("tier CLI rejects an unconfigured tier before creating an attempt", async (
 	}
 });
 
-test("the workspace-configured tier runs without the coverage preload", async () => {
+test.each([0, 1])("the tier records exit code %i", async (code) => {
 	const root = repositoryRoot();
 	const workspace = join(root, "packages/coverage-runtime");
 	const directory = await mkdtemp(join(tmpdir(), "workspace-tier-"));
@@ -75,6 +75,7 @@ test("the workspace-configured tier runs without the coverage preload", async ()
 				join(directory, "worker.test.mjs"),
 				`test("worker environment", () => {
 					expect(process.env.NODE_OPTIONS ?? "").toBe("");
+					expect(${code}).toBe(0);
 				});`,
 			),
 			writeFile(
@@ -106,18 +107,17 @@ test("the workspace-configured tier runs without the coverage preload", async ()
 			[join(workspace, "dist/run-tier.mjs"), "workspace-test"],
 			{ encoding: "utf8", env, timeout: 30000 },
 		);
-		expect(run.status, run.stdout + run.stderr).toBe(0);
-		expect(run.stdout).toContain("1 passed");
+		expect(run.status, run.stdout + run.stderr).toBe(code);
 		const { directory: attempt } = JSON.parse(
 			await readFile(
 				join(directory, "runs/workspace-test/latest.json"),
 				"utf8",
 			),
 		);
-		const { success } = JSON.parse(
-			await readFile(join(attempt, "tests.json"), "utf8"),
-		);
-		expect(success).toBe(true);
+		expect(
+			JSON.parse(await readFile(join(attempt, "exit.json"), "utf8")),
+		).toMatchObject({ code, implementationChangedDuringRun: false });
+		expect(existsSync(join(attempt, "tests.json"))).toBe(false);
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}

@@ -267,10 +267,6 @@ async function main() {
 				false,
 				"Tooling changed during coverage run",
 			);
-			const tests = z
-				.object({ success: z.boolean() })
-				.parse(await json(`${directory}/tests.json`));
-			assert.equal(tests.success, true, "Test report did not pass");
 			if (!row.coverage) {
 				nonproducers.push(row);
 				continue;

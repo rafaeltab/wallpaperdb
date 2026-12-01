@@ -84,7 +84,6 @@
         },
         "//#architecture:workspaces": {
             "inputs": [
-                "$TURBO_DEFAULT$",
                 "$TURBO_ROOT$/scripts/check-architecture-workspaces.ts",
                 "$TURBO_ROOT$/scripts/check-architecture.ts",
                 "$TURBO_ROOT$/apps/*/package.json",

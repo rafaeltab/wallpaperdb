@@ -115,7 +115,7 @@ test("ingestor capability arrangement accepts a public upload call and private c
 	);
 });
 
-test("Turbo invalidates a cached architecture check when another workspace adds an illegal import", (t) => {
+test("Turbo reuses architecture results for skill metadata and invalidates them for cross-workspace imports", (t) => {
 	const project = fixture(t);
 	validGraph(project);
 	project.write(
@@ -199,6 +199,14 @@ test("Turbo invalidates a cached architecture check when another workspace adds 
 		cached.stdout,
 		`${first.stdout}\nSECOND RUN\n${cached.stdout}`,
 	).toMatch(/cache hit/);
+	project.write(".agents/skills/example/SKILL.md", "# Example\n");
+	project.write(
+		".agents/skills/example/agents/openai.yaml",
+		"policy:\n  allow_implicit_invocation: false\n",
+	);
+	const skillChange = run();
+	expect(skillChange.status, skillChange.stdout + skillChange.stderr).toBe(0);
+	expect(skillChange.stdout.match(/cache hit/g) ?? []).toHaveLength(2);
 	project.write(
 		"packages/other/test/consumer.ts",
 		"import '@wallpaperdb/example/catalogue';\n",

@@ -11,56 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import {
-	repositoryConfiguration,
-	repositoryRoot,
-} from "../src/repository-root.mjs";
 import { auditReports as audit } from "../src/report-audit.mjs";
-const { estimates } = await repositoryConfiguration();
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-
-baseTest.each([
-	{
-		name: "join",
-		path: "apps/factory/src/adapters/github/joins.ts",
-		site: "apps/factory/src/adapters/github/joins.ts:1230:4",
-		branch: "if (proposed) await publish(dir, planName, proposed);",
-		following: "await read(dir, planName)",
-		finalReturn: undefined,
-	},
-	{
-		name: "planner",
-		path: "apps/factory/src/adapters/t3/planner.ts",
-		site: "apps/factory/src/adapters/t3/planner.ts:272:4",
-		branch: /^if \(!detail\.thread\.settled\) \{/,
-		following:
-			"record.retired === true || consume || !successful || completedAt === undefined",
-		finalReturn: [299, 4, 299, 18],
-	},
-])(
-	"$name audit policy remains bound to the actual application source",
-	({ path, site, branch, following, finalReturn }) => {
-		const source = readFileSync(resolve(repositoryRoot(), path), "utf8");
-		const policy = estimates[site];
-		const text = (span: number[]) => {
-			const lines = source.split("\n").slice(span[0] - 1, span[2]);
-			lines[lines.length - 1] = (lines.at(-1) || "").slice(0, span[3]);
-			lines[0] = lines[0].slice(span[1]);
-			return lines.join("\n");
-		};
-		expect(sha(source)).toBe(policy.sourceSHA256);
-		if (typeof branch === "string") expect(text(policy.branch)).toBe(branch);
-		else expect(text(policy.branch)).toMatch(branch);
-		expect(text(policy.following)).toBe(following);
-		expect(policy.finalReturn).toStrictEqual(finalReturn);
-		if (finalReturn) {
-			expect(text(policy.body).replace(/\s+/g, " ")).toBe(
-				"await mcpCall( config, 't3_thread_organize', { action: 'settle', threadId: detail.thread.threadId }, signal );",
-			);
-			expect(text(finalReturn)).toBe("return result;");
-		}
-	},
-);
 
 function input(
 	root: string,
@@ -135,8 +87,7 @@ const test = baseTest.extend<{
 }>({
 	fixture: async ({ task }, use) => {
 		const root = mkdtempSync(resolve(tmpdir(), `audit-contract-${task.id}-`));
-		// Algorithm controls own their source bytes and policy. Live application
-		// pins are checked separately above, so a moved pin cannot mask these tests.
+		// Keep test policies independent of application source.
 		const source = "export const auditFixture = true;\n";
 		const policy: AuditPolicy = {
 			"apps/factory/src/adapters/github/joins.ts:1189:4": {

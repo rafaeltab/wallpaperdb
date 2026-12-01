@@ -1,7 +1,6 @@
 import { repositoryRoot } from "../src/repository-root.mjs";
 import { expect } from "vitest";
-import { repositoryConfiguration } from "../src/repository-root.mjs";
-const { estimates } = await repositoryConfiguration();
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 
 import { spawnSync } from "node:child_process";
@@ -14,9 +13,7 @@ import { resolve } from "node:path";
 
 import { coverageMap, publishReports } from "../src/publish-reports.mjs";
 
-import { auditReports as audit } from "../src/report-audit.mjs";
-const auditReports: typeof audit = (inputs, root) =>
-	audit(inputs, root, estimates);
+import { auditReports } from "../src/report-audit.mjs";
 
 import { test } from "vitest";
 test("publish-reports preserves the coverage contract", async () => {
@@ -101,25 +98,24 @@ test("publish-reports preserves the coverage contract", async () => {
 			/estimated-covered: 1; conservatively uncovered: 1/,
 			"summary must distinguish estimated positives from zero fallbacks",
 		);
-		const factory = resolve(
-				repositoryRoot(),
-				"apps/factory/src/adapters/github/joins.ts",
-			),
-			decision = {
-				start: { line: 1230, column: 4 },
-				end: { line: 1230, column: 57 },
-			};
+		const fixture = resolve(directory, "conditional.ts");
+		const source = "if (flag) work();\nfinish();\n";
+		await writeFile(fixture, source);
+		const decision = {
+			start: { line: 1, column: 0 },
+			end: { line: 1, column: 17 },
+		};
 		const raw = {
-			[factory]: {
-				path: factory,
+			[fixture]: {
+				path: fixture,
 				statementMap: {
 					0: {
-						start: { line: 1230, column: 18 },
-						end: { line: 1230, column: 57 },
+						start: { line: 1, column: 10 },
+						end: { line: 1, column: 17 },
 					},
 					1: {
-						start: { line: 1231, column: 18 },
-						end: { line: 1231, column: 43 },
+						start: { line: 2, column: 0 },
+						end: { line: 2, column: 9 },
 					},
 				},
 				s: { 0: 2, 1: 3 },
@@ -138,20 +134,28 @@ test("publish-reports preserves the coverage contract", async () => {
 		const before = structuredClone(raw),
 			audited = auditReports(
 				[{ id: "publication-control", data: raw }],
-				repositoryRoot(),
+				directory,
+				{
+					"conditional.ts:1:0": {
+						sourceSHA256: createHash("sha256").update(source).digest("hex"),
+						branch: [1, 0, 1, 17],
+						body: [1, 10, 1, 17],
+						following: [2, 0, 2, 9],
+					},
+				},
 			);
 		await publishReports(audited.reports[0].data, `${directory}/estimated`);
 		const estimatedJSON = JSON.parse(
 			await readFile(`${directory}/estimated/coverage-final.json`, "utf8"),
 		);
-		expect(estimatedJSON[factory].b[0]).toStrictEqual([2, 1]);
-		expect(estimatedJSON[factory].branchMap).toStrictEqual(
-			raw[factory].branchMap,
+		expect(estimatedJSON[fixture].b[0]).toStrictEqual([2, 1]);
+		expect(estimatedJSON[fixture].branchMap).toStrictEqual(
+			raw[fixture].branchMap,
 		);
 		expect(raw, "publication mutated raw evidence").toStrictEqual(before);
 		assert.match(
 			await readFile(`${directory}/estimated/lcov.info`, "utf8"),
-			/BRDA:1230,0,1,1/,
+			/BRDA:1,0,1,1/,
 		);
 		const estimatedSummary = JSON.parse(
 			await readFile(`${directory}/estimated/coverage-summary.json`, "utf8"),

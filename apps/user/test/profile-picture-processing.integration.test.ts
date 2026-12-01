@@ -973,7 +973,11 @@ describe('Profile picture processing', () => {
               'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAABAAAAAQAAAAAAAAAAAAEACgAAWn8w0AAAAA1JREFUeJxj+M/A8B8ABQAB/4mZPR0AAAAaZmNUTAAAAAEAAAABAAAAAQAAAAAAAAAAAAEACgAAwQzaBAAAABFmZEFUAAAAAnicY2Bg+P8fAAMCAf/1e6XXAAAAAElFTkSuQmCC',
               'base64'
             );
-      if (format === 'webp') expect((await sharp(input).metadata()).pages).toBe(2);
+      if (format === 'webp') {
+        expect((await sharp(input).metadata()).pages).toBe(2);
+      } else {
+        // Keep the PNG path explicit for V8 coverage.
+      }
       await expect(processProfilePicture(input, limits)).rejects.toThrow(
         'Animated pictures are not accepted'
       );

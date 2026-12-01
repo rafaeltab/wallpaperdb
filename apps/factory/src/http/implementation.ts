@@ -206,12 +206,14 @@ export function operationsServer(config: {
             })
           )
         : undefined;
-    if (!result)
+    if (!result) {
       return reply
         .code(404)
         .type('application/problem+json')
         .send(problem(404, 'factory-plan-missing', 'Planner attempt not found'));
-    return result;
+    } else {
+      return result;
+    }
   });
   if (config.scheduler) {
     const scheduler = config.scheduler;

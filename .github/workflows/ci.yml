@@ -26,6 +26,7 @@ jobs:
       id-token: write
     env:
       CI_WORKSPACE_FILTER: ${{ matrix.filter }}
+      TURBO_RUN_SUMMARY: 'true'
       USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     steps:
       - name: Checkout code
@@ -83,6 +84,15 @@ jobs:
             apps/*/coverage/**/coverage-final.json
             packages/*/coverage/**/coverage-final.json
           if-no-files-found: error
+
+      - name: Preserve Turbo run summaries
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: turbo-runs-ci-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: .turbo/runs/*.json
+          include-hidden-files: true
 
   ci:
     name: Build, Lint, and Test

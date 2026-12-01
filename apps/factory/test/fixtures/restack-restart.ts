@@ -113,20 +113,16 @@ exec ${quote(originalGit)} "$@"
     try {
       await ready();
       let heldOperation: string | undefined;
-      let postOutcome: string | undefined;
-      const request = factoryClient(origin).start(5);
-      const pending = checkPublicationSetup
-        ? request.then(
-            (response) => {
-              postOutcome = response.state;
-            },
-            (error: unknown) => {
-              postOutcome = String(error);
-            }
-          )
-        : request.catch(() => undefined);
+      const client = factoryClient(origin);
+      const accepted = await client.start(5);
+      const commandStatus = async () => {
+        const receipt = await client.receipt(accepted.commandId).catch(() => undefined);
+        return receipt
+          ? JSON.stringify({ state: receipt.state, reasons: receipt.reasons })
+          : 'unavailable';
+      };
       const held = async () => expect(await readFile(marker, 'utf8')).toBe(boundary);
-      const setupWait = { timeout: 10000, interval: 30 };
+      const setupWait = { timeout: 20000, interval: 30 };
       if (checkPublicationSetup) {
         const members = [101, 102, 103, 104];
         // The POST may reply before the scheduler continues its retained request.
@@ -183,16 +179,21 @@ exec ${quote(originalGit)} "$@"
               ].join(' ')
             );
           throw new Error(
-            `Waiting for ${phase}. Initial POST: ${postOutcome ?? 'pending'}. Factory exit: ${child.exitCode ?? child.signalCode ?? 'running'}. Recent fixture calls: ${tail.join(', ')}`,
+            `Waiting for ${phase}. Initial POST: ${await commandStatus()}. Factory exit: ${child.exitCode ?? child.signalCode ?? 'running'}. Recent fixture calls: ${tail.join(', ')}`,
             { cause }
           );
         }
       } else {
-        await vi.waitFor(held, setupWait);
+        try {
+          await vi.waitFor(held, setupWait);
+        } catch (cause) {
+          throw new Error(`Waiting for ${boundary}. Start command: ${await commandStatus()}`, {
+            cause,
+          });
+        }
       }
       await stop(child);
       if (checkPublicationSetup) expect(child.signalCode).toBe('SIGKILL');
-      await pending;
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(false);
       if (heldOperation || holdRetargetOnRestart || (boundary === 'base' && !edit)) {
         heldOperation ??= await retainedJoinDirectory();

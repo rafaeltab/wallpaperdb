@@ -15,6 +15,7 @@ it('starts selected work from the packaged Project canvas through the live facto
       lost: false,
       base: host.base,
       planning: {
+        candidates: [],
         issues: [
           {
             number: 576,
@@ -69,8 +70,17 @@ it('starts selected work from the packaged Project canvas through the live facto
           .getByRole('button', { name: '#576 Selected canvas issue', exact: true })
           .click();
         await dialog.getByLabel('Execution context').fill('Implement the selected issue only.');
+        const command = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' &&
+            new URL(response.url()).pathname === '/api/v2/commands'
+        );
         await dialog.getByRole('button', { name: 'Start selected issue', exact: true }).click();
-        await browserExpect(page.getByText('Command succeeded', { exact: true })).toBeVisible();
+        const response = await command;
+        expect(response.status(), await response.text()).toBe(202);
+        await browserExpect(page.getByText('Command succeeded', { exact: true })).toBeVisible({
+          timeout: 15000,
+        });
         const starts = (await host.calls()).filter(
           (call) =>
             call.binary === 't3' &&

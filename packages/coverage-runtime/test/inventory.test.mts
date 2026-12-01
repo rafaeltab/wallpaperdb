@@ -8,7 +8,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 const root = repositoryRoot();
-test("normal coverage inventory selects the executable Scripts unit suite", async () => {
+test("the inventory selects coverage for Scripts and Web E2E helper unit suites", async () => {
 	const directory = await mkdtemp(resolve(tmpdir(), "coverage-inventory-"));
 	try {
 		execFileSync(
@@ -31,13 +31,10 @@ test("normal coverage inventory selects the executable Scripts unit suite", asyn
 		expect(scripts[0].script).toBe("test:unit");
 		expect(scripts[0].runtime).toBe(".");
 		expect(scripts[0].config).toBe("vitest.config.ts");
-		// The supported command must invoke Vitest, rather than only change directories.
-		const manifest = JSON.parse(
-			await readFile(resolve(root, "scripts/package.json"), "utf8"),
-		);
-		expect(manifest.scripts["test:unit"]).toBe(
-			"cd .. && scripts/node_modules/.bin/vitest run",
-		);
+		expect(scripts[0].coverage).toBe(true);
+		expect(tiers.filter((row) => row.workspace === "apps/web-e2e")).toEqual([
+			expect.objectContaining({ script: "test:unit", coverage: true }),
+		]);
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}

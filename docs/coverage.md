@@ -1,6 +1,6 @@
 # Coverage reporting
 
-Use `make coverage` for the configured unit and integration suites, or select one workspace with `PACKAGE`. The [Makefile](../Makefile) owns command selection. `make ci` runs this same producer after build, lint and type checks. Test-only suites, including Scripts, infra and repository integration checks, remain part of that scope. E2E runs through its existing separate workflow.
+Use `make coverage` for the configured unit and integration suites, or select one workspace with `PACKAGE`. The [Makefile](../Makefile) owns command selection. `make ci` runs this same producer after build, lint and type checks. The [Scripts](../vitest.config.ts) and [Web E2E helper](../apps/web-e2e/vitest.config.ts) unit suites contribute coverage. Infra and repository integration checks run without collecting coverage. Browser E2E runs through its separate workflow.
 
 `make crap` and `make check-crap CRAP_THRESHOLD=…` obtain fresh coverage through the same producer before analysis. They retain the [CRAP scope, exclusions and tier configuration](../crap.config.mts), strict counter validation and caller lock. `make coverage-summary` reads the most recent aggregate.
 

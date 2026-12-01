@@ -18,7 +18,7 @@
 		"lint": "biome lint .",
 		"test:docker-queue": "cd .. && scripts/node_modules/.bin/vitest run scripts/docker-validation.test.ts",
 		"test:toolchain": "cd .. && scripts/node_modules/.bin/vitest run scripts/toolchain.test.ts",
-		"test:unit": "cd .. && scripts/node_modules/.bin/vitest run",
+		"test:unit": "cd .. && scripts/node_modules/.bin/vitest run --coverage",
 		"test:mutation": "node mutation.ts",
 		"check-types": "tsc --project tsconfig.json && tsc --project tsconfig.external.json",
 		"format:files": "biome format --write",
@@ -43,6 +43,7 @@
 		"@biomejs/biome": "2.6.2",
 		"@types/istanbul-lib-coverage": "2.0.6",
 		"@types/node": "^26.0.1",
+		"@vitest/coverage-v8": "5.0.2",
 		"tsx": "^4.22.4",
 		"typescript": "^5.7.2",
 		"vitest": "5.0.2"

@@ -20,6 +20,11 @@ import type { ScheduleSnapshot } from '../capabilities/observe/index.js';
 import { sqliteAttemptStore, sqliteBoard } from '../adapters/store/index.js';
 import { systemTime } from '../adapters/clock/index.js';
 import { liveV2Data } from '../http/index.js';
+import { requestOperation } from '../http/tracing.js';
+import type {
+  ReconciliationReset,
+  ReconciliationResetTarget,
+} from '../http/v2/reconciliation-reset.js';
 
 export async function v2Producer(config: {
   directory: string;
@@ -29,6 +34,7 @@ export async function v2Producer(config: {
   planningSafety: PlanningSafety;
   planner: IPlanner;
   read: () => Effect.Effect<ScheduleSnapshot, Unavailable>;
+  readRecovery: () => Effect.Effect<ScheduleSnapshot, Unavailable>;
   submitPlan: (parent?: Tracer.Span) => Promise<AttemptSubmission>;
   run: <A>(effect: Effect.Effect<A, Unavailable>) => Promise<A>;
   runSync: <A>(effect: Effect.Effect<A>) => A;
@@ -112,21 +118,77 @@ export async function v2Producer(config: {
     pump();
   }, 1000);
   return {
-    data: liveV2Data(
-      board,
-      run,
-      (id, parent) => {
-        queue.push({ id, parent });
-        pump();
-      },
-      config.runSync
-    ),
+    data: {
+      ...liveV2Data(
+        board,
+        run,
+        (id, parent) => {
+          queue.push({ id, parent });
+          pump();
+        },
+        config.runSync
+      ),
+      reconciliationReset: reconciliationReset(config),
+    },
     close: async () => {
       closed = true;
       clearInterval(timer);
       board.close();
       await Promise.all([publishing?.catch(() => undefined), working?.catch(() => undefined)]);
     },
+  };
+}
+function reconciliationReset(config: {
+  readRecovery: () => Effect.Effect<ScheduleSnapshot, Unavailable>;
+  scheduler: Scheduler;
+  run: <A>(effect: Effect.Effect<A, Unavailable>) => Promise<A>;
+}): ReconciliationReset {
+  const readTarget = (issue: number) =>
+    Effect.map(config.readRecovery(), (snapshot): ReconciliationResetTarget | undefined => {
+      const current = snapshot.jobs.find((job) => job.kind === 'job' && job.intent.issue === issue);
+      if (
+        current?.kind !== 'job' ||
+        current.delivery?.activity !== 'manual-recovery' ||
+        current.stageIndex === undefined ||
+        current.execution.kind !== 'found' ||
+        !current.execution.run
+      )
+        return;
+      const work = snapshot.localWork.find((job) => job.intent?.id === current.intent.id);
+      if (!work || work.control.revision !== current.controlRevision) return;
+      return {
+        jobId: current.intent.id,
+        index: current.stageIndex,
+        runId: current.execution.run.id,
+        revision: work.control.revision,
+      };
+    });
+  return {
+    target: (issue, headers) =>
+      config.run(
+        requestOperation(headers, 'factory.http.v2.reconciliation.target', readTarget(issue))
+      ),
+    reset: (issue, target, headers) =>
+      config.run(
+        requestOperation(
+          headers,
+          'factory.http.v2.reconciliation.reset',
+          Effect.gen(function* () {
+            const current = yield* readTarget(issue);
+            if (
+              !current ||
+              current.jobId !== target.jobId ||
+              current.index !== target.index ||
+              current.runId !== target.runId ||
+              current.revision !== target.revision
+            )
+              return 'stale' as const;
+            const result = yield* config.scheduler.resume({ ...target, resetReconciliation: true });
+            if (result.kind === 'occupied') return 'occupied' as const;
+            return result.kind === 'job' ? ('reset' as const) : ('stale' as const);
+          })
+        )
+      ),
   };
 }
 function commandAdapter(config: {

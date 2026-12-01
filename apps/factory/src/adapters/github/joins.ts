@@ -1376,8 +1376,16 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     return isAncestor(fact.commit, replayTip(operation) ?? base, signal);
   };
   const verifyHeads = async (operation: Intent, dir: string, signal?: AbortSignal) => {
+    const refs = operation.layers.map((item) => `refs/heads/${item.branch}`);
+    if (!refs.length) return true;
+    const listed = await git(['ls-remote', '--heads', 'origin', ...refs], signal);
+    const heads = new Map<string, string>();
+    for (const line of listed.split('\n')) {
+      const [head, ref] = line.split('\t');
+      if (ref) heads.set(ref, head);
+    }
     for (const item of operation.layers) {
-      const head = await remote(item.branch, signal);
+      const head = heads.get(`refs/heads/${item.branch}`) ?? '';
       if (!head && (await retiredLayer(operation, item, signal))) continue;
       if (!knownLayerHead(operation, item, head)) {
         await publish(dir, 'blocked.json', {

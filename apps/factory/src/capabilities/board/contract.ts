@@ -74,3 +74,19 @@ export type BoardPlan = Omit<PlanningAttempt, 'deadline'> & {
   deadline: number | null;
   launch?: import('../plan/index.js').PlannerOwnership;
 };
+
+export type ReconciliationResetTarget = Omit<
+  Extract<import('../job/index.js').Resume, { runId: string }>,
+  'resetReconciliation'
+>;
+export interface ReconciliationReset {
+  target(issue: number): Effect.Effect<ReconciliationResetTarget | undefined, Unavailable>;
+  reset(
+    issue: number,
+    target: ReconciliationResetTarget
+  ): Effect.Effect<'reset' | 'stale' | 'occupied', Unavailable>;
+}
+
+export const ReconciliationReset = Context.Service<ReconciliationReset>(
+  'wallpaperdb.factory.ReconciliationReset'
+);

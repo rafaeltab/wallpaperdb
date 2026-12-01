@@ -5,6 +5,8 @@ import {
   Unavailable,
   ExecutionConfiguration,
   supportsExecutionSettings,
+  eligible,
+  eligibleToPrepare,
   type Start,
   type Status,
 } from '../job/index.js';
@@ -617,8 +619,7 @@ export const SchedulerLive = Layer.effect(
         Effect.gen(function* () {
           if (!validStart(command)) return { kind: 'rejected' as const };
           let issue = yield* issues.inspect(command.issue);
-          if (!eligible({ ...issue, blockersReady: issue.blockersReady || !!issue.joinRequired }))
-            return { kind: 'rejected' as const };
+          if (!eligibleToPrepare(issue)) return { kind: 'rejected' as const };
           const before = yield* status();
           if (before.state.cycle || !available(before)) return { kind: 'occupied' as const };
           issue = yield* prepareIssue(command.issue, before.jobs, issue);
@@ -679,20 +680,6 @@ function validStart(command: Start) {
     command.issue > 0 &&
     command.context.length <= 16000 &&
     /^[a-f0-9]{40}$/.test(command.base)
-  );
-}
-function eligible(issue: {
-  open: boolean;
-  author: string;
-  labels: readonly string[];
-  blockersReady: boolean;
-}) {
-  return (
-    issue.open &&
-    ['rafaeltab', 'zero-two-rafaeltab'].includes(issue.author) &&
-    issue.labels.includes('ready-for-agent') &&
-    !issue.labels.some((label) => ['future-work', 'spec'].includes(label)) &&
-    issue.blockersReady
   );
 }
 function hasFrontier(input: PlanningInput, state: ScheduleState) {

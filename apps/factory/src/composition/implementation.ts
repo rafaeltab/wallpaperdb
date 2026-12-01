@@ -27,7 +27,7 @@ import {
   Issues,
   Job,
   JobLive,
-  eligible,
+  eligibleToPrepare,
   JobStore,
   Time,
   Unavailable,
@@ -82,6 +82,7 @@ import {
   t3Observations,
   t3ObserverCredential,
 } from '../adapters/t3/index.js';
+import { ReconciliationReset, ReconciliationResetLive } from '../capabilities/board/index.js';
 import { factoryServer } from '../http/index.js';
 import { command, stateDirectory } from '../platform/index.js';
 import { telemetry } from './telemetry.js';
@@ -508,10 +509,7 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
                   Effect.gen(function* () {
                     const observed = yield* issues.inspect(number);
                     return {
-                      allowed: eligible({
-                        ...observed,
-                        blockersReady: observed.blockersReady || !!observed.joinRequired,
-                      }),
+                      allowed: eligibleToPrepare(observed),
                       blockersReady: observed.blockersReady,
                       verifiedAt: yield* systemTime.now(),
                       evidence: observed.prerequisite?.evidence,
@@ -546,25 +544,26 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
         )
       )
     );
-    const runtime = ManagedRuntime.make(
-      SchedulerLive.pipe(
-        Layer.provideMerge(
-          AttemptsLive.pipe(
-            Layer.provideMerge(
-              PlanLive.pipe(
-                Layer.provideMerge(PlanningDiscoveryLive.pipe(Layer.provideMerge(planningDeps)))
-              )
-            ),
-            Layer.provide(
-              Layer.succeed(AttemptStore, sqliteAttemptStore(configuration.FACTORY_STATE))
+    const coordination = SchedulerLive.pipe(
+      Layer.provideMerge(
+        AttemptsLive.pipe(
+          Layer.provideMerge(
+            PlanLive.pipe(
+              Layer.provideMerge(PlanningDiscoveryLive.pipe(Layer.provideMerge(planningDeps)))
             )
+          ),
+          Layer.provide(
+            Layer.succeed(AttemptStore, sqliteAttemptStore(configuration.FACTORY_STATE))
           )
-        ),
-        Layer.provideMerge(schedulerDeps),
-        Layer.provideMerge(observationLayer),
-        Layer.provideMerge(threadLayer),
-        Layer.provideMerge(observability)
+        )
       ),
+      Layer.provideMerge(schedulerDeps),
+      Layer.provideMerge(observationLayer),
+      Layer.provideMerge(threadLayer),
+      Layer.provideMerge(observability)
+    );
+    const runtime = ManagedRuntime.make(
+      ReconciliationResetLive.pipe(Layer.provideMerge(coordination)),
       { memoMap: observerRuntime.memoMap }
     );
     startupCleanup.push(() => runtime.dispose());
@@ -640,7 +639,6 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
       base: configuration.FACTORY_BASE,
       scheduler,
       planningSafety,
-      readRecovery: observations.schedule,
       read: () =>
         Effect.all({
           restackActivities: activitySource.restackActivities?.() ?? Effect.succeed([]),
@@ -692,7 +690,11 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
     startupCleanup.push(() => v2.close());
     const run = <A>(effect: Effect.Effect<A, Unavailable>) =>
       runtime.runPromise(effect, { signal: requests.signal });
-    const app = factoryServer(v2.data, refreshes.client);
+    const recovery = await runtime.runPromise(ReconciliationReset);
+    const app = factoryServer(
+      { ...v2.data, reconciliationReset: { ...recovery, run } },
+      refreshes.client
+    );
     startupCleanup.push(() => app.close());
     await runtime.runPromise(
       Effect.tryPromise(() =>

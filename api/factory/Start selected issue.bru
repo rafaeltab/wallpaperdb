@@ -1,0 +1,28 @@
+meta {
+  name: Start selected issue
+  type: http
+}
+
+post {
+  url: {{factoryBaseUrl}}/api/v2/commands
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "commandId": "{{factoryCommandId}}",
+    "actionId": "{{factoryStartActionId}}",
+    "precondition": "{{factoryStartPrecondition}}",
+    "kind": "start",
+    "payload": { "context": "" }
+  }
+}
+
+docs {
+  Run Observe board and choose an available start action for the intended issue.
+  Set factoryStartActionId to its id and factoryStartPrecondition to its availability.precondition.
+  Set factoryCommandId to a new UUID and supply the intended execution context in the JSON body.
+  A 202 response includes a receipt. Follow its Location header to observe the outcome.
+  After a stale-action response, read the board again and verify the intended issue before resubmitting.
+}

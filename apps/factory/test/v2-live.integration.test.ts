@@ -20,6 +20,47 @@ const initial: ScheduleSnapshot = {
   observations: { state: 'initial', stale: false },
 };
 
+it.each([
+  { method: 'GET', issue: '0', status: 400, code: 'invalid-request' },
+  { method: 'GET', issue: '1', status: 404, code: 'not-found' },
+  { method: 'GET', issue: '2', status: 503, code: 'unavailable' },
+  { method: 'POST', issue: '1', status: 415, code: 'unsupported', payload: 'text' },
+  { method: 'POST', issue: '1', status: 400, code: 'invalid-request', payload: { index: -1 } },
+  {
+    method: 'POST',
+    issue: '1',
+    status: 409,
+    code: 'stale-action',
+    payload: { jobId: 'owner', index: 0, runId: 'run-1', revision: 3 },
+  },
+] as const)('reports reconciliation reset HTTP outcome $status ($method $issue)', async (test) => {
+  const data = await liveBoard({ scopeId: 'recovery-http', initial });
+  const app = factoryServer({
+    ...data,
+    reconciliationReset: {
+      run: Effect.runPromise,
+      target: (issue) =>
+        issue === 2
+          ? Effect.fail(new Unavailable({ operation: 'recovery-target', cause: 'private cause' }))
+          : Effect.succeed(undefined),
+      reset: () => Effect.succeed('occupied' as const),
+    },
+  });
+  try {
+    const response = await app.inject({
+      method: test.method,
+      url: `/api/v2/reconciliation-resets/${test.issue}`,
+      payload: 'payload' in test ? test.payload : undefined,
+    });
+    expect(response.statusCode).toBe(test.status);
+    expect(response.headers['content-type']).toContain('application/problem+json');
+    expect(response.json()).toMatchObject({ status: test.status, code: test.code });
+    expect(response.body).not.toContain('private cause');
+  } finally {
+    await app.close();
+  }
+});
+
 it.each(['implementation', 'review', 'publication', 'babysitting', 'ci'] as const)(
   'reports manual worker activity without rewinding $stage or accepting old-head checks: %s',
   async (stage) => {

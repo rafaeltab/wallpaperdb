@@ -31,5 +31,3 @@ export type {
   ObservationCheckpointUpdate,
 } from './contract.js';
 export { ObservationCheckpoints } from './contract.js';
-
-export { reconciliationResetTarget } from './reconciliation-reset.js';

@@ -223,18 +223,6 @@ export interface ScheduleObservations {
 export const ScheduleObservations = Context.Service<ScheduleObservations>(
   'wallpaperdb.factory.ScheduleObservations'
 );
-export type ReconciliationResetTarget = Omit<
-  Extract<import('../job/index.js').Resume, { runId: string }>,
-  'resetReconciliation'
->;
-export interface ReconciliationReset {
-  target(issue: number): Effect.Effect<ReconciliationResetTarget | undefined, Unavailable>;
-  reset(
-    issue: number,
-    target: ReconciliationResetTarget
-  ): Effect.Effect<'reset' | 'stale' | 'occupied', Unavailable>;
-}
-
 export interface Scheduler {
   retry(
     command: import('../job/index.js').Retry,

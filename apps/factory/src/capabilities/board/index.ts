@@ -68,3 +68,6 @@ export type {
 } from './model.js';
 
 export type { BoardPlan } from './contract.js';
+
+export { ReconciliationReset } from './contract.js';
+export { ReconciliationResetLive } from './reconciliation-reset.js';

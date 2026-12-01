@@ -7,6 +7,7 @@ import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { readRecord, recordNames } from '../../src/platform/index.js';
 import { joinFixture } from './join.js';
+import { factoryClient } from './v2-client.js';
 import { stopOwnedProcesses, stopProcess as stop } from './processes.js';
 
 export function testRestackRestart(boundary: string, edit = '') {
@@ -19,7 +20,12 @@ export function testRestackRestart(boundary: string, edit = '') {
     });
     const { host, git } = f;
     const initial = JSON.parse(await readFile(host.configFile, 'utf8'));
-    const protocol = { ...initial, hold: boundary, reconcileReview: boundary === 'recovery-send' };
+    const protocol = {
+      ...initial,
+      manualIssues: [5],
+      hold: boundary,
+      reconcileReview: boundary === 'recovery-send',
+    };
     await host.save(protocol);
     const marker = join(host.directory, 'held');
     const release = join(host.directory, 'release');
@@ -108,15 +114,11 @@ exec ${quote(originalGit)} "$@"
       await ready();
       let heldOperation: string | undefined;
       let postOutcome: string | undefined;
-      const request = fetch(`${origin}/api/job`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ issue: 5 }),
-      });
+      const request = factoryClient(origin).start(5);
       const pending = checkPublicationSetup
         ? request.then(
             (response) => {
-              postOutcome = `HTTP ${response.status}`;
+              postOutcome = response.state;
             },
             (error: unknown) => {
               postOutcome = String(error);

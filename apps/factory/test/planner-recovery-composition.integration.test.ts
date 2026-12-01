@@ -132,7 +132,7 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
             ),
           { timeout: 5000, interval: 20 }
         );
-        expect((await running.app.inject('/api/scheduler')).json().state).toMatchObject({
+        expect((await running.schedule()).state).toMatchObject({
           paused: true,
           admissions: [],
         });
@@ -147,7 +147,7 @@ it.each(['expired-model', 'slow-settlement', 'blocked-discovery'])(
           }),
         { timeout: 6000, interval: 20 }
       );
-      expect((await running.app.inject('/api/scheduler')).json().state).toMatchObject({
+      expect((await running.schedule()).state).toMatchObject({
         paused: scenario !== 'blocked-discovery',
         allowance: 2,
         admissions: [],
@@ -246,9 +246,7 @@ it('allows supported terminal cleanup latency when submitting a preview after pr
     // Let the foreground request reach settlement before the next background reconciliation.
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     running = await startFactory(configuration);
-    const preview = Promise.resolve(
-      running.app.inject({ method: 'POST', url: '/api/plan', payload: {} })
-    );
+    const preview = running.submitPreview();
     const previewFinished = vi.fn();
     pendingPreview = preview.then(previewFinished, previewFinished);
     const waitWhilePending = async (ready: () => Promise<boolean>, failure: string) => {
@@ -271,6 +269,7 @@ it('allows supported terminal cleanup latency when submitting a preview after pr
     expect(unsettled).not.toMatchObject({ settled: true });
     // Let the same observation turn run during the slow cleanup, including its provider I/O.
     const observations = sqliteObservations(configuration.FACTORY_STATE);
+    expect((await running.app.inject('/api/v2/board')).statusCode).toBe(200);
     await vi.advanceTimersByTimeAsync(500);
     await waitWhilePending(
       async () => (await Effect.runPromise(observations.read())).observedAt !== undefined,
@@ -283,17 +282,15 @@ it('allows supported terminal cleanup latency when submitting a preview after pr
     );
     expect(previewFinished).not.toHaveBeenCalled();
     await writeFile(settlementRelease, 'Preview waited for the original planner cleanup');
-    const response = await preview;
-    expect(response.statusCode).toBe(202);
-    const accepted = response.json();
-    expect(accepted).toMatchObject({ kind: 'accepted', id: expect.any(String) });
+    const accepted = await preview;
+    if (accepted.kind !== 'accepted') throw new Error('Preview did not start');
     expect(accepted.id).not.toBe(ownership.requestId);
     expect(await Effect.runPromise(planner.ownership(false, ownership.requestId))).toMatchObject({
       ...previousOwner,
       retired: true,
       settled: true,
     });
-    expect((await running.app.inject('/api/scheduler')).json().state.admissions).toEqual([]);
+    expect((await running.schedule()).state.admissions).toEqual([]);
   } finally {
     controller.abort();
     await pending;

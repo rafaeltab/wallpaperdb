@@ -57,20 +57,20 @@ it('starts a new job and worktree from a fresh journal while retaining the aband
       },
       { timeout: 15000, interval: 30 }
     );
-    const status = (await running.app.inject('/api/scheduler')).json();
-    expect(status.jobs[0].intent).toMatchObject({
+    const [job] = (await running.schedule()).jobs;
+    if (job?.kind !== 'job' || job.execution.kind !== 'found')
+      throw new Error('Missing owning job');
+    expect(job.intent).toMatchObject({
       issue: 577,
       generation: 1,
       context: old.context,
     });
-    expect(status.jobs[0].intent.id).not.toBe(old.id);
-    expect(status.jobs[0].intent.branch).not.toBe(old.branch);
-    expect(status.jobs[0].execution.worktree).not.toBe(host.repository);
+    expect(job.intent.id).not.toBe(old.id);
+    expect(job.intent.branch).not.toBe(old.branch);
+    expect(job.execution.worktree).not.toBe(host.repository);
     await running.close();
     running = await startFactory(config);
-    expect((await running.app.inject('/api/scheduler')).json().jobs[0].intent.id).toBe(
-      status.jobs[0].intent.id
-    );
+    expect((await running.schedule()).jobs[0]).toMatchObject({ intent: { id: job.intent.id } });
     expect(await Effect.runPromise(fileStore(directory).read())).toEqual(old);
     expect(
       (await host.calls()).filter(
@@ -123,7 +123,7 @@ it('does not import an abandoned root job as a legacy admission after restart', 
       FACTORY_STATE: directory,
       FACTORY_PORT: '0',
     });
-    expect((await running.app.inject('/api/scheduler')).json().state.admissions).toEqual([]);
+    expect((await running.schedule()).state.admissions).toEqual([]);
     expect(
       (await host.calls()).filter(
         (call) => call.args[1] === 'start' && call.args.includes('--worktree')

@@ -78,15 +78,25 @@ export async function runProtocol(
         /[ip]\d+:(?:issue|pullRequest)\(number:/.test(args.join(' ')));
     if (observationQuery)
       config.planning = {
-        issues: [...args.join(' ').matchAll(/i\d+:issue\(number:(\d+)\)/g)].map((match) => ({
-          number: Number(match[1]),
-          url: `https://github.com/rafaeltab/wallpaperdb/issues/${match[1]}`,
+        issues: [
+          ...new Set<number>([
+            ...(config.manualIssues ?? []),
+            ...[...args.join(' ').matchAll(/i\d+:issue\(number:(\d+)\)/g)].map((match) =>
+              Number(match[1])
+            ),
+          ]),
+        ].map((number) => ({
+          number,
+          url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
           title: config.issueTitle ?? 'Controlled issue',
           updatedAt: '2026-11-13T00:00:00Z',
           body: config.body ?? '',
-          state: config.issueStates?.[match[1]] ?? 'OPEN',
+          state: config.issueStates?.[number] ?? 'OPEN',
           author: { login: 'rafaeltab' },
-          labels: [],
+          labels: (config.manualIssues ?? []).includes(number)
+            ? [{ id: 'ready', name: 'ready-for-agent', color: 'abcdef' }]
+            : [],
+          assignees: [],
           comments: [],
         })),
       };
@@ -1570,7 +1580,9 @@ export async function runProtocol(
       }
       // A send can be acknowledged before the provider publishes the new run.
       const observationPath =
-        resource.latestRunId === config.deferObservationOfRun ? `${path}.pending-observation` : path;
+        resource.latestRunId === config.deferObservationOfRun
+          ? `${path}.pending-observation`
+          : path;
       publishResource(observationPath, resource);
       if (config.lostSend || (config.lostPublication && index === 2)) process.exit(1);
       const sent = { threadId: resource.threadId, runId: resource.latestRunId };

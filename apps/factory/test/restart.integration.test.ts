@@ -1,13 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { Effect } from 'effect';
-import { z } from 'zod';
-import { fileStore } from '../src/adapters/store/index.js';
+import { fileStore, sqliteObservations } from '../src/adapters/store/index.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { expect, it, vi } from 'vitest';
 import { protocol } from './fixtures/setup.js';
+import { factoryClient } from './fixtures/v2-client.js';
 import {
   fasterObservationIntervals,
   stopOwnedProcesses,
@@ -15,7 +15,8 @@ import {
 } from './fixtures/processes.js';
 it('a fresh process reconciles publication after a lost response without repeating threads, stages or PRs', async () => {
   const host = await protocol();
-  await host.save({ base: host.base });
+  const save = (patch: object) => host.save({ manualIssues: [577], ...patch });
+  await save({ base: host.base });
   const socket = createServer();
   socket.listen(0, '127.0.0.1');
   await once(socket, 'listening');
@@ -51,6 +52,9 @@ it('a fresh process reconciles publication after a lost response without repeati
     return process;
   };
   const origin = `http://127.0.0.1:${port}`;
+  const client = factoryClient(origin);
+  const observedJob = async () =>
+    (await Effect.runPromise(sqliteObservations(env.FACTORY_STATE).read())).jobs?.[0];
   const ready = () =>
     vi.waitFor(
       async () => {
@@ -65,16 +69,10 @@ it('a fresh process reconciles publication after a lost response without repeati
   let child = launch();
   try {
     await ready();
-    const response = await fetch(`${origin}/api/job`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ issue: 577, context: 'Read only' }),
-    });
-    expect(response.status).toBe(202);
-    expect(await response.json()).toMatchObject({ kind: 'job' });
+    await client.start(577, 'Read only');
     await vi.waitFor(
       async () =>
-        expect(await (await fetch(`${origin}/api/job`)).json()).toMatchObject({
+        expect(await observedJob()).toMatchObject({
           execution: { kind: 'found', threadId: 'thread-live' },
         }),
       { timeout: 10000, interval: 30 }
@@ -84,29 +82,18 @@ it('a fresh process reconciles publication after a lost response without repeati
     await ready();
     await vi.waitFor(
       async () =>
-        expect(await (await fetch(`${origin}/api/job`)).json()).toMatchObject({
+        expect(await observedJob()).toMatchObject({
           execution: { threadId: 'thread-live', run: { id: 'run-1' } },
         }),
       { timeout: 10000, interval: 30 }
     );
-    const scheduler = z
-      .object({ state: z.object({ revision: z.number() }) })
-      .parse(await (await fetch(`${origin}/api/scheduler`)).json());
-    expect(
-      (
-        await fetch(`${origin}/api/scheduler`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            revision: scheduler.state.revision,
-            concurrency: 3,
-            allowance: -1,
-            paused: true,
-          }),
-        })
-      ).ok
-    ).toBe(true);
-    await host.save({
+    const configure = await client.submit('configure', {
+      concurrency: { kind: 'limited', maximum: 3 },
+      admissionAllowance: { kind: 'unlimited' },
+      paused: true,
+    });
+    expect((await client.finish(configure)).state).toBe('succeeded');
+    await save({
       complete: true,
       base: host.base,
       holdReview: true,
@@ -114,7 +101,6 @@ it('a fresh process reconciles publication after a lost response without repeati
     });
     await vi.waitFor(
       async () => {
-        await fetch(`${origin}/api/job`);
         expect(
           (await host.calls()).filter(
             (call) =>
@@ -129,12 +115,12 @@ it('a fresh process reconciles publication after a lost response without repeati
     await ready();
     await vi.waitFor(
       async () =>
-        expect(await (await fetch(`${origin}/api/job`)).json()).toMatchObject({
+        expect(await observedJob()).toMatchObject({
           delivery: { stage: 'review', ready: false },
         }),
       { timeout: 10000, interval: 30 }
     );
-    await host.save({
+    await save({
       complete: true,
       base: host.base,
       lostPublication: true,
@@ -143,7 +129,6 @@ it('a fresh process reconciles publication after a lost response without repeati
     });
     await vi.waitFor(
       async () => {
-        await fetch(`${origin}/api/job`);
         expect(
           (await host.calls()).filter(
             (call) =>
@@ -156,15 +141,17 @@ it('a fresh process reconciles publication after a lost response without repeati
       { timeout: 10000, interval: 30 }
     );
     await stop(child);
-    await host.save({ complete: true, base: host.base, overrides: { status: 'completed' } });
+    await save({ complete: true, base: host.base, overrides: { status: 'completed' } });
     child = launch();
     await ready();
-    expect(await (await fetch(`${origin}/api/scheduler`)).json()).toMatchObject({
-      state: { concurrency: 3, allowance: -1, paused: true, admissions: [{ issue: 577 }] },
+    expect((await client.board()).meta.factory).toMatchObject({
+      concurrency: { limit: { kind: 'limited', maximum: 3 } },
+      admission: { limit: { kind: 'unlimited' }, consumed: 1 },
+      paused: true,
     });
     await vi.waitFor(
       async () =>
-        expect(await (await fetch(`${origin}/api/job`)).json()).toMatchObject({
+        expect(await observedJob()).toMatchObject({
           kind: 'job',
           intent: { issue: 577, expectedStage: 'implementation' },
           execution: { threadId: 'thread-live' },
@@ -177,20 +164,23 @@ it('a fresh process reconciles publication after a lost response without repeati
         }),
       { timeout: 10000, interval: 30 }
     );
-    const page = JSON.stringify(await (await fetch(`${origin}/api/job`)).json());
-    expect(page).toContain('thread-live');
-    expect(page).toContain('elapsedMs');
+    const board = await vi.waitFor(async () => {
+      const observed = await client.board();
+      expect(observed.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
+        stage: 'ci',
+        startedAt: expect.any(String),
+        threadId: expect.stringContaining('thread-live'),
+      });
+      return observed;
+    });
     expect(
       (await host.calls()).filter(
         (call) => call.binary === 't3' && call.args[1] === 'start' && !call.args.includes('--help')
       )
     ).toHaveLength(1);
-    const duplicate = await fetch(`${origin}/api/job`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ issue: 577 }),
+    expect(board.entities.actions['action:start/issue:rafaeltab/wallpaperdb/577']).toMatchObject({
+      availability: { state: 'disabled' },
     });
-    expect(duplicate.status).toBe(409);
     const calls = await host.calls();
     expect(
       calls.filter(
@@ -209,10 +199,10 @@ it('a fresh process reconciles publication after a lost response without repeati
       waitingForGithub: true,
       overrides: { status: 'completed' },
     };
-    await host.save(waiting);
+    await save(waiting);
     await vi.waitFor(
       async () => {
-        const observed = await (await fetch(`${origin}/api/job`)).json();
+        const observed = await observedJob();
         expect(observed).toMatchObject({
           delivery: { stage: 'babysitting', activity: 'waiting-for-github' },
         });
@@ -226,10 +216,10 @@ it('a fresh process reconciles publication after a lost response without repeati
       ...waiting,
       overrides: { status: 'completed', runCount: 14, latestRunId: 'watcher-14' },
     };
-    await host.save(watcher);
+    await save(watcher);
     await vi.waitFor(
       async () =>
-        expect(await (await fetch(`${origin}/api/job`)).json()).toMatchObject({
+        expect(await observedJob()).toMatchObject({
           delivery: { activity: 'waiting-for-github', deadline: initialWait?.deadline },
         }),
       { timeout: 10000, interval: 30 }
@@ -245,12 +235,12 @@ it('a fresh process reconciles publication after a lost response without repeati
         store.saveWait({ ...retained, revision: retained.revision + 1, deadline: 0 })
       )
     ).toBe(true);
-    await host.save(watcher);
+    await save(watcher);
     child = launch();
     await ready();
     await vi.waitFor(
       async () => {
-        expect(await (await fetch(`${origin}/api/job`)).json()).toMatchObject({
+        expect(await observedJob()).toMatchObject({
           delivery: {
             stage: 'babysitting',
             activity: 'waiting-for-github',
@@ -269,7 +259,7 @@ it('a fresh process reconciles publication after a lost response without repeati
     expect(
       await Effect.runPromise(fileStore(join(host.directory, 'state')).readWait())
     ).toMatchObject({ deadline: 0, nudged: false });
-    const demonstrated = await (await fetch(`${origin}/api/job`)).json();
+    const demonstrated = await observedJob();
     process.stdout.write(`Factory composition demonstration: ${JSON.stringify(demonstrated)}\n`);
   } finally {
     await stopOwnedProcesses(children);

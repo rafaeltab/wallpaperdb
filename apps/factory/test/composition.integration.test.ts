@@ -64,7 +64,7 @@ it('validates host configuration before serving and composes the real driving an
             [field]: `${scheme}://127.0.0.1:9`,
           });
           try {
-            expect((await valid.app.inject('/api/job')).json()).toEqual({ kind: 'empty' });
+            expect((await valid.schedule()).jobs).toEqual([]);
           } finally {
             await valid.close();
           }
@@ -99,7 +99,7 @@ it('validates host configuration before serving and composes the real driving an
       try {
         const second = await startFactory({ ...configuration, FACTORY_HOST: '127.0.0.1' });
         try {
-          expect((await running.app.inject('/api/job')).json()).toEqual({ kind: 'empty' });
+          expect((await running.schedule()).jobs).toEqual([]);
           expect(running.app.server.address()).not.toEqual(second.app.server.address());
         } finally {
           await second.close();
@@ -141,13 +141,9 @@ it('recovers incomplete implementation checks and then follows implement, review
     intervals.mockRestore();
   });
   try {
-    const started = await running.app.inject({
-      method: 'POST',
-      url: '/api/job',
-      payload: { issue: 577 },
-    });
-    expect(started.statusCode).toBe(202);
-    const { id: jobId, branch } = started.json().intent;
+    const started = await running.start(577);
+    if (started.kind !== 'job') throw new Error('Job did not start');
+    const { id: jobId, branch } = started.intent;
     await host.save({
       base: host.base,
       holdImplementation: true,
@@ -186,7 +182,7 @@ it('recovers incomplete implementation checks and then follows implement, review
     expect(first).not.toContain('Inspect and reuse the intended linked PR');
     await vi.waitFor(
       async () =>
-        expect((await running.app.inject('/api/job')).json()).toMatchObject({
+        expect((await running.schedule()).jobs[0]).toMatchObject({
           delivery: { stage: 'implementation', ready: false },
         }),
       deliveryObservation
@@ -195,7 +191,7 @@ it('recovers incomplete implementation checks and then follows implement, review
     await waitForPublishedPullRequest(host, branch);
     await vi.waitFor(
       async () =>
-        expect((await running.app.inject('/api/job')).json()).toMatchObject({
+        expect((await running.schedule()).jobs[0]).toMatchObject({
           delivery: { stage: 'ci', ready: true },
         }),
       deliveryObservation
@@ -243,20 +239,16 @@ it('continues admitted work through publication without an operations-page obser
     intervals.mockRestore();
   });
   try {
-    const started = await running.app.inject({
-      method: 'POST',
-      url: '/api/job',
-      payload: { issue: 577 },
-    });
-    expect(started.statusCode).toBe(202);
-    const { branch } = started.json().intent;
+    const started = await running.start(577);
+    if (started.kind !== 'job') throw new Error('Job did not start');
+    const { branch } = started.intent;
     await host.save({
       complete: true,
       base: host.base,
       blockers: [{ number: 400, state: 'closed' }],
     });
     // Relationship refresh is independently verified below. HTTP no longer fetches it.
-    expect((await running.app.inject('/api/scheduler')).statusCode).toBe(200);
+    expect((await running.app.inject('/api/v2/board')).statusCode).toBe(200);
     await vi.waitFor(async () => {
       expect(
         (await host.calls()).filter(
@@ -270,7 +262,7 @@ it('continues admitted work through publication without an operations-page obser
     await waitForPublishedPullRequest(host, branch);
     await vi.waitFor(
       async () =>
-        expect((await running.app.inject('/api/job')).json()).toMatchObject({
+        expect((await running.schedule()).jobs[0]).toMatchObject({
           delivery: { stage: 'ci', ready: true, landed: false },
         }),
       deliveryObservation
@@ -283,10 +275,7 @@ it('continues admitted work through publication without an operations-page obser
       blockers: [{ number: 577, state: 'open' }],
       prHead: host.base,
     });
-    expect(
-      (await running.app.inject({ method: 'POST', url: '/api/job', payload: { issue: 578 } }))
-        .statusCode
-    ).toBe(422);
+    expect(await running.start(578)).toMatchObject({ kind: 'rejected' });
     expect(
       (await host.calls()).some(
         (call) =>
@@ -307,7 +296,7 @@ it('continues admitted work through publication without an operations-page obser
     });
     await vi.waitFor(
       async () => {
-        expect((await running.app.inject('/api/job')).json()).toMatchObject({
+        expect((await running.schedule()).jobs[0]).toMatchObject({
           delivery: { activity: 'waiting-for-github' },
         });
       },
@@ -328,7 +317,7 @@ it('continues admitted work through publication without an operations-page obser
       holdReview: true,
     });
     await vi.waitFor(async () => {
-      expect((await running.app.inject('/api/job')).json()).toMatchObject({
+      expect((await running.schedule()).jobs[0]).toMatchObject({
         delivery: { stage: 'review', ready: false },
       });
       // The API can report the review before the provider records its run.
@@ -344,7 +333,7 @@ it('continues admitted work through publication without an operations-page obser
     });
     await waitForPublishedPullRequest(host, branch);
     await vi.waitFor(async () => {
-      expect((await running.app.inject('/api/job')).json()).toMatchObject({
+      expect((await running.schedule()).jobs[0]).toMatchObject({
         delivery: { stage: 'ci', ready: true, landed: false },
       });
     }, deliveryObservation);
@@ -408,7 +397,7 @@ it('continuously admits a validated semantic plan through production adapters wi
       );
       await vi.waitFor(
         async () =>
-          expect((await running.app.inject('/api/scheduler')).json()).toMatchObject({
+          expect(await running.schedule()).toMatchObject({
             state: { concurrency: 1, allowance: 1, paused: false, admissions: [{ issue: 581 }] },
             jobs: [{ kind: 'job', execution: { kind: 'found', threadId: 'thread-live' } }],
           }),
@@ -528,8 +517,18 @@ it('refreshes GitHub on API demand while T3 inventory runs independently every f
       (await running.app.inject('/api/v2/board')).json().entities.sources['source:github']
         .nextAttemptAt
     ).toBeNull();
-    for (const url of ['/', '/api/job', '/api/scheduler', '/api/observations'])
+    for (const url of ['/', '/api/v2/board', '/api/v2/issues/search'])
       expect((await running.app.inject(url)).statusCode).toBe(200);
+    for (const url of ['/api/job', '/api/scheduler', '/api/observations', '/api/threads'])
+      expect((await running.app.inject(url)).statusCode).toBe(404);
+    for (const url of [
+      '/api/job',
+      '/api/job/resume',
+      '/api/job/cancel',
+      '/api/plan',
+      '/api/scheduler',
+    ])
+      expect((await running.app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(404);
     expect((await host.calls()).filter((c) => c.binary === 'gh').length).toBe(count);
     expect(await inventoryRequests()).toHaveLength(1);
     vi.advanceTimersByTime(inventoryDueAt - 1 - Date.now());
@@ -614,7 +613,7 @@ it('serves the live v2 producer and executes durable control commands on the exi
         ).toMatchObject({ state: 'succeeded' }),
       { timeout: 5000, interval: 20 }
     );
-    expect((await running.app.inject('/api/scheduler')).json().state).toMatchObject({
+    expect((await running.schedule()).state).toMatchObject({
       paused: true,
       concurrency: 2,
       allowance: 4,
@@ -647,7 +646,7 @@ it.each(['accept', 'accept-committed', 'claim', 'claim-committed', 'finish'] as 
         FACTORY_STATE: `${host.directory}/state`,
         FACTORY_PORT: '0',
       });
-      const before = (await running.app.inject('/api/scheduler')).json().state.revision;
+      const before = (await running.schedule()).state.revision;
       const board = (await running.app.inject('/api/v2/board')).json();
       const action = Object.values(board.entities.actions).find(
         (value: unknown) =>
@@ -716,7 +715,7 @@ it.each(['accept', 'accept-committed', 'claim', 'claim-committed', 'finish'] as 
           }),
         { timeout: 10000, interval: 30 }
       );
-      expect((await running.app.inject('/api/scheduler')).json().state).toMatchObject({
+      expect((await running.schedule()).state).toMatchObject({
         revision: before + (boundary === 'claim-committed' ? 0 : 1),
         ...(boundary === 'claim-committed' ? {} : { paused: true, concurrency: 2, allowance: 4 }),
       });
@@ -724,7 +723,7 @@ it.each(['accept', 'accept-committed', 'claim', 'claim-committed', 'finish'] as 
         (await running.app.inject({ method: 'POST', url: '/api/v2/commands', payload: request }))
           .statusCode
       ).toBe(200);
-      expect((await running.app.inject('/api/scheduler')).json().state.revision).toBe(
+      expect((await running.schedule()).state.revision).toBe(
         before + (boundary === 'claim-committed' ? 0 : 1)
       );
     } finally {

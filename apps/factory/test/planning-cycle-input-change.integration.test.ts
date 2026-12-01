@@ -48,7 +48,7 @@ it('reconciles a retained automatic planner with changed requirements and replan
       timeout: 10000,
       interval: 20,
     });
-    const before = (await first.app.inject('/api/scheduler')).json();
+    const before = await first.schedule();
     expect(before.state.cycle).toMatchObject({ requestId: expect.any(String) });
     expect(before.state.admissions).toEqual([]);
     await first.close();
@@ -70,11 +70,9 @@ it('reconciles a retained automatic planner with changed requirements and replan
       },
       { timeout: 15000, interval: 20 }
     );
-    expect((await second.app.inject('/api/scheduler')).json().state.admissions).toMatchObject([
-      { issue: 581 },
-    ]);
+    expect((await second.schedule()).state.admissions).toMatchObject([{ issue: 581 }]);
     const latest = JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8'));
-    expect(latest.requestId).not.toBe(before.state.cycle.requestId);
+    expect(latest.requestId).not.toBe(before.state.cycle?.requestId);
   } finally {
     await running?.close();
     process.env.PATH = previous.path;

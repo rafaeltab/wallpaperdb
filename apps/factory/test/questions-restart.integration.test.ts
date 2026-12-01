@@ -3,9 +3,11 @@ import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
-import { z } from 'zod';
+import { Effect } from 'effect';
+import { sqliteObservations } from '../src/adapters/store/index.js';
 import { expect, it, vi } from 'vitest';
 import { protocol } from './fixtures/setup.js';
+import { factoryClient } from './fixtures/v2-client.js';
 import {
   fasterObservationIntervals,
   stopOwnedProcesses,
@@ -51,22 +53,19 @@ it('retains a parked job across process loss and never repeats an uncertain resu
       timeout: 10000,
       interval: 30,
     });
-  const status = async () => (await fetch(`${origin}/api/job`)).json();
+  const client = factoryClient(origin);
+  const status = async () =>
+    (await Effect.runPromise(sqliteObservations(env.FACTORY_STATE).read())).jobs?.[0];
   let child = launch('--import', fasterObservationIntervals);
   try {
     await ready();
-    const initial = z.object({ intent: z.object({ id: z.string() }).passthrough() }).parse(
-      await (
-        await fetch(`${origin}/api/job`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            issue: 579,
-            context: 'Only the selected issue. Preserve this scope.',
-          }),
-        })
-      ).json()
-    );
+    await host.save({ manualIssues: [579] });
+    await client.start(579, 'Only the selected issue. Preserve this scope.');
+    const initial = await vi.waitFor(async () => {
+      const job = await status();
+      if (job?.kind !== 'job') throw new Error('Missing started job');
+      return job;
+    });
     await host.save({
       activity: [
         {
@@ -102,12 +101,8 @@ it('retains a parked job across process loss and never repeats an uncertain resu
         expect(await status()).toMatchObject({ execution: { kind: 'found', status: 'completed' } }),
       { timeout: 10000, interval: 30 }
     );
-    const response = await fetch(`${origin}/api/job/resume`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jobId: initial.intent.id, index: 0, questionId: 'q' }),
-    });
-    expect(response.status).toBe(503);
+    const resume = await client.submit('resume', {}, 'job:rafaeltab/wallpaperdb/579');
+    expect((await client.finish(resume)).state).toBe('uncertain');
     await stop(child);
     await host.save({ overrides: { status: 'completed', pendingRequestCount: 0 } });
     child = launch();

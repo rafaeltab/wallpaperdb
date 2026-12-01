@@ -45,11 +45,12 @@ it('starts selected work from the packaged Project canvas through the live facto
       const address = running.app.server.address();
       if (!address || typeof address === 'string') throw new Error('Missing listener');
       const browser = await chromium.launch({ headless: true });
+      const directory = process.env.FACTORY_DEMO_DIRECTORY;
+      const context = await browser.newContext({
+        recordVideo: directory ? { dir: directory } : undefined,
+      });
       try {
-        const directory = process.env.FACTORY_DEMO_DIRECTORY;
-        const page = await browser.newPage({
-          recordVideo: directory ? { dir: directory } : undefined,
-        });
+        const page = await context.newPage();
         page.setDefaultTimeout(5000);
         await page.goto(`http://127.0.0.1:${address.port}/`);
         await vi.waitFor(
@@ -74,11 +75,12 @@ it('starts selected work from the packaged Project canvas through the live facto
           (call) =>
             call.binary === 't3' &&
             call.args[1] === 'start' &&
-            call.args.some((arg) => arg.includes('[factory:'))
+            call.args.some((arg: string) => arg.includes('[factory:'))
         );
         expect(starts).toHaveLength(1);
         expect(starts[0].args.join(' ')).toContain('Implement the selected issue only.');
       } finally {
+        await context.close();
         await browser.close();
       }
     } finally {

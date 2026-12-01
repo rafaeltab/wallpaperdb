@@ -807,9 +807,9 @@ it('retains manual repair across restart and rejects incompatible follow-up stat
       });
     }, 10000);
     await waitForObservation(async () => {
-      const state = (await active.app.inject('/api/scheduler')).json();
+      const state = await active.schedule();
       expect(
-        state.jobs.find((job: { intent?: { issue: number } }) => job.intent?.issue === 577)
+        state.jobs.find((job) => job.kind === 'job' && job.intent.issue === 577)
       ).toMatchObject({ delivery: { stage: 'ci', ready: true } });
     }, 10000);
     expect(await stageMessages(host)).toHaveLength(2);
@@ -1421,7 +1421,7 @@ it('manually retries incomplete implementation in a fresh original-base worktree
       );
       await vi.waitFor(
         async () => {
-          const status = (await running.app.inject('/api/scheduler')).json();
+          const status = await running.schedule();
           expect(
             status.jobs.find(
               (job: { kind: string; intent?: { issue: number } }) => job.intent?.issue === 577
@@ -1667,10 +1667,12 @@ it('resumes the parked question on the existing implementation job through v2', 
         overrides: { status: 'waiting', pendingRequestCount: 1 },
       });
       const selectors = await action(running, 'resume', 'job:rafaeltab/wallpaperdb/577');
-      const owner = (await running.app.inject('/api/job')).json().intent;
+      const owningJob = (await running.schedule()).jobs[0];
+      if (owningJob?.kind !== 'job') throw new Error('Missing observed owning job');
+      const owner = owningJob.intent;
       await vi.waitFor(
         async () =>
-          expect((await running.app.inject('/api/job')).json()).toMatchObject({
+          expect((await running.schedule()).jobs[0]).toMatchObject({
             resume: { index: 0, questionId: 'question-v2' },
             delivery: { stage: 'implementation', activity: 'awaiting-answer' },
           }),
@@ -1679,9 +1681,10 @@ it('resumes the parked question on the existing implementation job through v2', 
       await save({ activity: [], overrides: { status: 'completed', pendingRequestCount: 0 } });
       await vi.waitFor(
         async () => {
-          const current = (await running.app.inject('/api/job')).json();
-          expect(current.execution).toMatchObject({ kind: 'found', status: 'completed' });
-          expect(current.execution.question).toBeUndefined();
+          const current = (await running.schedule()).jobs[0];
+          expect(current).toMatchObject({ execution: { kind: 'found', status: 'completed' } });
+          if (current?.kind === 'job' && current.execution.kind === 'found')
+            expect(current.execution.question).toBeUndefined();
         },
         { timeout: 10000, interval: 40 }
       );
@@ -1707,7 +1710,7 @@ it('resumes the parked question on the existing implementation job through v2', 
       await rename(pendingObservation, resourcePath);
       await vi.waitFor(
         async () =>
-          expect((await running.app.inject('/api/job')).json()).toMatchObject({
+          expect((await running.schedule()).jobs[0]).toMatchObject({
             intent: owner,
             delivery: { stage: 'implementation' },
             execution: { threadId: 'thread-live', run: { id: 'run-2', ordinal: 2 } },
@@ -1744,7 +1747,7 @@ it('starts one real composed job with the v2 context and replays its UUID after 
     const { request, result } = await start(running);
     await vi.waitFor(
       async () =>
-        expect((await running.app.inject('/api/job')).json()).toMatchObject({
+        expect((await running.schedule()).jobs[0]).toMatchObject({
           intent: {
             issue: 577,
             base: host.base,
@@ -1836,13 +1839,15 @@ it('resumes the exact failed review run through v2 without starting another owni
       await start(running);
       await vi.waitFor(
         async () =>
-          expect((await running.app.inject('/api/job')).json()).toMatchObject({
+          expect((await running.schedule()).jobs[0]).toMatchObject({
             delivery: { stage: 'review' },
             execution: { run: { id: 'run-2', ordinal: 2 } },
           }),
         { timeout: 10000, interval: 40 }
       );
-      const owner = (await running.app.inject('/api/job')).json().intent;
+      const owningJob = (await running.schedule()).jobs[0];
+      if (owningJob?.kind !== 'job') throw new Error('Missing observed owning job');
+      const owner = owningJob.intent;
       const resourcePath = `${host.directory}/resource.json`;
       const review = JSON.parse(await readFile(resourcePath, 'utf8'));
       expect(review).toMatchObject({
@@ -1858,7 +1863,7 @@ it('resumes the exact failed review run through v2 without starting another owni
       await rename(next, resourcePath);
       await vi.waitFor(
         async () =>
-          expect((await running.app.inject('/api/job')).json()).toMatchObject({
+          expect((await running.schedule()).jobs[0]).toMatchObject({
             intent: owner,
             delivery: { stage: 'review' },
             execution: {
@@ -1892,7 +1897,7 @@ it('resumes the exact failed review run through v2 without starting another owni
       await rename(pendingObservation, resourcePath);
       await vi.waitFor(
         async () =>
-          expect((await running.app.inject('/api/job')).json()).toMatchObject({
+          expect((await running.schedule()).jobs[0]).toMatchObject({
             intent: owner,
             delivery: { stage: 'review' },
             execution: {

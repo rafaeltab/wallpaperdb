@@ -23,17 +23,9 @@ it('bounds HTTP draining and cancels held observer subscriptions while preservin
       const address = running.app.server.address();
       if (!address || typeof address === 'string') throw new Error('Missing address');
       const origin = `http://127.0.0.1:${address.port}`;
-      expect(
-        (
-          await fetch(`${origin}/api/job`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ issue: 576 }),
-          })
-        ).status
-      ).toBe(202);
+      expect(await running.start(576)).toMatchObject({ kind: 'job' });
       await host.save({ delayObserve: true });
-      const request = fetch(`${origin}/api/job`)
+      const request = fetch(`${origin}/api/v2/board`)
         .then((response) => response.text())
         .catch(() => null);
       await vi.waitFor(async () => {

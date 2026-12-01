@@ -141,13 +141,13 @@ it.each(['absent', 'ambiguous'] as const)(
       const waitForJob = (expected: object) =>
         vi.waitFor(
           async () => {
-            expect((await running.app.inject('/api/job')).json()).toMatchObject(expected);
-            const snapshot = (await running.app.inject('/api/scheduler')).json();
+            expect((await running.schedule()).jobs[0]).toMatchObject(expected);
+            const snapshot = await running.schedule();
             expect(snapshot).toMatchObject({
               jobs: [expected],
               observations: { jobsObservedAt: expect.any(Number) },
             });
-            return snapshot.observations.jobsObservedAt / 1000;
+            return (snapshot.observations.jobsObservedAt ?? 0) / 1000;
           },
           { timeout: 15000, interval: 50 }
         );
@@ -158,7 +158,7 @@ it.each(['absent', 'ambiguous'] as const)(
             timeout: 15000,
             interval: 50,
           });
-          expect((await running.app.inject('/api/scheduler')).json()).toMatchObject({
+          expect(await running.schedule()).toMatchObject({
             state: { admissions: [] },
           });
           idleAt = observations.at(-1)?.observed ?? 0;

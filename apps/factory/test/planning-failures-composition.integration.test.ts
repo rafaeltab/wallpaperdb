@@ -41,9 +41,11 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     const nativeInterval = globalThis.setInterval;
     // Run the real planner and scheduler callbacks sooner while keeping the
     // wall-clock evidence controlled exclusively by setSystemTime.
-    const intervals = vi.spyOn(globalThis, 'setInterval').mockImplementation(
-      (callback, delay, ...args) => nativeInterval(callback, delay === 1000 ? 100 : delay, ...args)
-    );
+    const intervals = vi
+      .spyOn(globalThis, 'setInterval')
+      .mockImplementation((callback, delay, ...args) =>
+        nativeInterval(callback, delay === 1000 ? 100 : delay, ...args)
+      );
     try {
       return await startFactory(configuration);
     } finally {
@@ -158,11 +160,10 @@ it('pauses after three distinct automatic model deadlines and retains their dura
         );
       }
     }
-    await vi.waitFor(
-      async () =>
-        expect((await running!.app.inject('/api/scheduler')).json().state.paused).toBe(true),
-      { timeout: 6000, interval: 20 }
-    );
+    await vi.waitFor(async () => expect((await running!.schedule()).state.paused).toBe(true), {
+      timeout: 6000,
+      interval: 20,
+    });
     await vi.waitFor(
       async () => {
         const current = (await running!.app.inject('/api/v2/board')).json();
@@ -203,14 +204,15 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     expect(reopened.meta.factory.paused).toBe(true);
     expect(reopened.meta.factory.planning.notice).toEqual(notice);
     expect(await starts()).toHaveLength(3);
-    const state = (await running.app.inject('/api/scheduler')).json().state;
-    const prematureResume = await running.app.inject({
-      method: 'POST',
-      url: '/api/scheduler',
-      payload: { revision: state.revision, paused: false, concurrency: 2, allowance: 3 },
+    const state = (await running.schedule()).state;
+    const prematureResume = await running.configure({
+      revision: state.revision,
+      paused: false,
+      concurrency: 2,
+      allowance: 3,
     });
-    expect(prematureResume.statusCode).toBe(422);
-    expect((await running.app.inject('/api/scheduler')).json().state).toMatchObject({
+    expect(prematureResume).toBe('acknowledgement-required');
+    expect((await running.schedule()).state).toMatchObject({
       paused: true,
       concurrency: 1,
       allowance: 2,
@@ -240,7 +242,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
         ).toMatchObject({ state: 'rejected', reasons: [{ code: 'acknowledgement-required' }] }),
       { timeout: 5000, interval: 20 }
     );
-    expect((await running.app.inject('/api/scheduler')).json().state).toMatchObject({
+    expect((await running.schedule()).state).toMatchObject({
       paused: true,
       concurrency: 1,
       allowance: 2,
@@ -261,7 +263,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
         ).toBe('succeeded'),
       { timeout: 5000, interval: 20 }
     );
-    expect((await running.app.inject('/api/scheduler')).json().state).toMatchObject({
+    expect((await running.schedule()).state).toMatchObject({
       paused: true,
       concurrency: 2,
       allowance: 3,
@@ -317,18 +319,14 @@ it('pauses after three distinct automatic model deadlines and retains their dura
       { timeout: 5000, interval: 20 }
     );
     const receipt = (await running.app.inject(`/api/v2/commands/${request.commandId}`)).json();
-    const resumeState = (await running.app.inject('/api/scheduler')).json().state;
-    const resumed = await running.app.inject({
-      method: 'POST',
-      url: '/api/scheduler',
-      payload: {
-        revision: resumeState.revision,
-        paused: false,
-        concurrency: resumeState.concurrency,
-        allowance: resumeState.allowance,
-      },
+    const resumeState = (await running.schedule()).state;
+    const resumed = await running.configure({
+      revision: resumeState.revision,
+      paused: false,
+      concurrency: resumeState.concurrency,
+      allowance: resumeState.allowance,
     });
-    expect(resumed.statusCode).toBe(200);
+    expect(resumed).toBe('saved');
     await vi.waitFor(async () => expect(await starts()).toHaveLength(4), {
       timeout: 6000,
       interval: 20,
@@ -466,21 +464,15 @@ it('keeps a nonexhausted streak through manual previews, pause/resume and empty 
         ).toHaveLength(1),
       { timeout: 6000, interval: 20 }
     );
-    const controls = (await running.app.inject('/api/scheduler')).json().state;
+    const controls = (await running.schedule()).state;
     expect(
-      (
-        await running.app.inject({
-          method: 'POST',
-          url: '/api/scheduler',
-          payload: {
-            revision: controls.revision,
-            concurrency: controls.concurrency,
-            allowance: controls.allowance,
-            paused: true,
-          },
-        })
-      ).statusCode
-    ).toBe(200);
+      await running.configure({
+        revision: controls.revision,
+        concurrency: controls.concurrency,
+        allowance: controls.allowance,
+        paused: true,
+      })
+    ).toBe('saved');
     await expireModel(host, 11 * 60000);
     await vi.waitFor(
       async () =>
@@ -550,21 +542,15 @@ it('keeps a nonexhausted streak through manual previews, pause/resume and empty 
         .consecutiveModelDeadlineFailures
     ).toBe(1);
     await host.save({ planning: { issues: [] }, planner });
-    const paused = (await running.app.inject('/api/scheduler')).json().state;
+    const paused = (await running.schedule()).state;
     expect(
-      (
-        await running.app.inject({
-          method: 'POST',
-          url: '/api/scheduler',
-          payload: {
-            revision: paused.revision,
-            concurrency: paused.concurrency,
-            allowance: paused.allowance,
-            paused: false,
-          },
-        })
-      ).statusCode
-    ).toBe(200);
+      await running.configure({
+        revision: paused.revision,
+        concurrency: paused.concurrency,
+        allowance: paused.allowance,
+        paused: false,
+      })
+    ).toBe('saved');
     vi.setSystemTime(Date.now() + 5 * 60000);
     await vi.waitFor(
       async () => {

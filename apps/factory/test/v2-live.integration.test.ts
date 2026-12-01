@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { operationsServer, type FactoryV2Snapshot } from '../src/http/index.js';
+import { factoryServer, type FactoryV2Snapshot } from '../src/http/index.js';
 import {
   makeBoard,
   BoardStore,
@@ -18,13 +18,6 @@ const initial: ScheduleSnapshot = {
   jobs: [],
   localWork: [],
   observations: { state: 'initial', stale: false },
-};
-const job = {
-  retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-  status: () => Effect.succeed({ kind: 'empty' as const }),
-  start: () => Effect.succeed({ kind: 'rejected' as const }),
-  resume: () => Effect.succeed({ kind: 'rejected' as const }),
-  cancel: () => Effect.succeed({ kind: 'rejected' as const }),
 };
 
 it.each(['implementation', 'review', 'publication', 'babysitting', 'ci'] as const)(
@@ -760,7 +753,7 @@ it.each(['controlled', 'sqlite'] as const)(
       });
       return {
         board,
-        app: operationsServer({ base: 'b'.repeat(40), run: Effect.runPromise, job, v2: board }),
+        app: factoryServer(board),
       };
     };
     const first = await create();
@@ -887,12 +880,7 @@ it.each(['controlled', 'sqlite'] as const)(
             }),
         },
       });
-      const app = operationsServer({
-        base: 'b'.repeat(40),
-        run: Effect.runPromise,
-        job,
-        v2: board,
-      });
+      const app = factoryServer(board);
       try {
         const action = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities
           .actions['action:retry/job:rafaeltab/wallpaperdb/1'];
@@ -931,12 +919,7 @@ it.each(['controlled', 'sqlite'] as const)(
           autoExecute: false,
           store,
         });
-        const restoredApp = operationsServer({
-          base: 'b'.repeat(40),
-          run: Effect.runPromise,
-          job,
-          v2: reopened,
-        });
+        const restoredApp = factoryServer(reopened);
         try {
           expect(
             (
@@ -1027,12 +1010,7 @@ it('upgrades legacy Retry receipts without discarding evidence or releasing unce
       for (const [index, scenario] of cases.entries()) {
         const scope = `retry-legacy-${index}`;
         const preview = await liveBoard({ scopeId: scope, initial: input, autoExecute: false });
-        const app = operationsServer({
-          base: 'b'.repeat(40),
-          run: Effect.runPromise,
-          job,
-          v2: preview,
-        });
+        const app = factoryServer(preview);
         try {
           const action = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities
             .actions['action:retry/job:rafaeltab/wallpaperdb/1'];
@@ -1100,12 +1078,7 @@ it('upgrades legacy Retry receipts without discarding evidence or releasing unce
         autoExecute: false,
         store: sqliteBoard(stateDirectory, record.scope),
       });
-      const app = operationsServer({
-        base: 'b'.repeat(40),
-        run: Effect.runPromise,
-        job,
-        v2: board,
-      });
+      const app = factoryServer(board);
       try {
         const action = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities
           .actions[record.request.actionId];
@@ -1160,7 +1133,7 @@ it.each(['controlled', 'sqlite'] as const)(
       });
       return {
         board,
-        app: operationsServer({ base: 'b'.repeat(40), run: Effect.runPromise, job, v2: board }),
+        app: factoryServer(board),
       };
     };
     const first = await create(),
@@ -1279,7 +1252,7 @@ it.each(['failed-publication', 'competing-publication'] as const)(
           }),
       },
     });
-    const app = operationsServer({ base: 'b'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       fault = true;
       if (scenario === 'failed-publication') await expect(board.publish(next)).rejects.toThrow();
@@ -1382,7 +1355,7 @@ it.each(['unknown-environment', 'missing-metadata', 'known-metadata'] as const)(
         },
       },
     });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
       const failure = snapshot.meta.factory.planning.notice!.failures[0];
@@ -1478,7 +1451,7 @@ it.each(['after-acceptance', 'failed-publication', 'competing-publication'] as c
           }),
       },
     });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       if (scenario === 'competing-publication')
         competing = await liveBoard({
@@ -1664,7 +1637,7 @@ it('rebuilds a cached notice without its private target before accepting acknowl
         }),
     },
   });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     const action = Object.values(snapshot.entities.actions).find(
@@ -1708,16 +1681,11 @@ it.each([
   async (scenario) => {
     const board = await liveBoard({ scopeId: 'test', initial });
     let broken = false;
-    const app = operationsServer({
-      base: 'a'.repeat(40),
-      run: Effect.runPromise,
-      job,
-      v2: {
-        ...board,
-        snapshot: (headers) => {
-          if (broken) throw scenario.error();
-          return board.snapshot(headers);
-        },
+    const app = factoryServer({
+      ...board,
+      snapshot: (headers) => {
+        if (broken) throw scenario.error();
+        return board.snapshot(headers);
       },
     });
     try {
@@ -1738,7 +1706,7 @@ it.each([
 );
 it('serves a stable live board with explicit unavailable provider evidence without provider calls on reads', async () => {
   const board = await liveBoard({ scopeId: 'test', initial, now: () => 1000 });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const first = await app.inject('/api/v2/board');
     expect(first.statusCode).toBe(200);
@@ -1762,7 +1730,7 @@ it('serves a stable live board with explicit unavailable provider evidence witho
         await app.inject(`/api/v2/board/changes?after=${encodeURIComponent(snapshot.cursor)}`)
       ).json()
     ).toEqual({ kind: 'unchanged', cursor: snapshot.cursor });
-    expect((await app.inject('/api/job')).json()).toEqual({ kind: 'empty' });
+    expect((await app.inject('/health')).json()).toEqual({ status: 'ok' });
   } finally {
     await app.close();
   }
@@ -1786,7 +1754,7 @@ it.each([false, true])(
         },
       },
     });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
       expect(snapshot.entities.sources['source:github']).toMatchObject({
@@ -1807,7 +1775,7 @@ it.each([false, true])(
 
 it('publishes real issue and PR facts atomically with stable card identities and explicit head-only evidence', async () => {
   const board = await liveBoard({ scopeId: 'test', initial, now: () => 1000 });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const before = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     await board.publish({
@@ -1947,7 +1915,7 @@ it('retains the projection across restart and durably deduplicates commands befo
     });
     return {
       board,
-      app: operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board }),
+      app: factoryServer(board),
     };
   };
   try {
@@ -2146,7 +2114,7 @@ it('searches the local issue index with generation-bound pages and publishes adv
     },
   };
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const page = (await app.inject('/api/v2/issues/search?q=Issue&limit=1')).json();
     expect(page.hits).toHaveLength(1);
@@ -2234,7 +2202,7 @@ it('uses verified PR ancestry for linear stacks, stops at forks and retains card
     },
   };
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const before = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     expect(Object.values(before.entities.stacks).map((s) => s.pullRequestIdsBaseToTip)).toEqual([
@@ -2307,7 +2275,7 @@ it('projects factory-verified prerequisites as satisfied while retaining parent 
     },
   };
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     expect(snapshot.entities.issues['issue:rafaeltab/wallpaperdb/1'].eligibility.state).toBe(
@@ -2406,7 +2374,7 @@ it('counts parked questions and manual recovery once, keeps automatic recovery o
     ],
   };
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: intent.base, run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const response = await app.inject('/api/v2/board');
     const snapshot = response.json<FactoryV2Snapshot>();
@@ -2455,7 +2423,7 @@ it('keeps an interrupted accepted command uncertain and prevents its old worker 
   };
   const store = sqliteBoard(directory);
   const first = await liveBoard({ scopeId: 'test', initial, store, commands, autoExecute: false });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: first });
+  const app = factoryServer(first);
   try {
     const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     const action = Object.values(snapshot.entities.actions).find((a) => a.kind === 'configure');
@@ -2475,12 +2443,7 @@ it('keeps an interrupted accepted command uncertain and prevents its old worker 
       (await app.inject({ method: 'POST', url: '/api/v2/commands', payload: command })).statusCode
     ).toBe(202);
     const reopened = await liveBoard({ scopeId: 'test', initial, store, commands });
-    const second = operationsServer({
-      base: 'a'.repeat(40),
-      run: Effect.runPromise,
-      job,
-      v2: reopened,
-    });
+    const second = factoryServer(reopened);
     try {
       expect(
         (await second.inject({ method: 'POST', url: '/api/v2/commands', payload: command })).json()
@@ -2545,7 +2508,7 @@ it.each([
       },
     };
     const board = await liveBoard({ scopeId: 'test', initial: input });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       const before = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
       const card = Object.values(before.entities.items)[0];
@@ -2690,7 +2653,7 @@ it('keeps a parked owning job visible when its bound PR is closed', async () => 
   const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
   const input = parkedSnapshot(pullObservation(42, { state: 'CLOSED', linkedIssues: [1] }), true);
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     const card = snapshot.entities.items['item:pr:rafaeltab/wallpaperdb/42'];
@@ -2716,7 +2679,7 @@ it('clears a cancelled job question from attention while retaining independent r
   const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
   const input = parkedSnapshot(pullObservation(42, { linkedIssues: [1] }), true);
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   const itemId = 'item:pr:rafaeltab/wallpaperdb/42';
   try {
     expect(
@@ -2763,7 +2726,7 @@ it('shows an unbound parked job alongside another PR associated with its issue',
   const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
   const input = parkedSnapshot(pullObservation(42, { linkedIssues: [1] }), false);
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     expect(snapshot.entities.items['item:issue:rafaeltab/wallpaperdb/1']).toMatchObject({
@@ -2802,7 +2765,7 @@ it('keeps attention unknown for historical recovery without structured progress'
     ],
   };
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     expect(
       (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities.items[
@@ -2842,7 +2805,7 @@ it('distinguishes failed CI without an actor from an owned automatic repair', as
     },
   };
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     expect(
       (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities.items[
@@ -2933,7 +2896,7 @@ it.each([
           }),
       },
     });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       const before = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
       const preview = Object.values(before.entities.actions).find((a) => a.kind === 'preview-plan');
@@ -3040,7 +3003,7 @@ it.each([
           Effect.succeed({ state: 'succeeded', result: { planId: `plan:${old.id}` }, reasons: [] }),
       },
     });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       const before = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
       const preview = Object.values(before.entities.actions).find((a) => a.kind === 'preview-plan');
@@ -3114,7 +3077,7 @@ it.each([
 
 it('bounds outstanding commands while replaying retries and admitting work after completion', async () => {
   const board = await liveBoard({ scopeId: 'test', initial, autoExecute: false });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     const configure = Object.values(snapshot.entities.actions).find((a) => a.kind === 'configure');
@@ -3212,7 +3175,7 @@ it('preserves known historical plan threads through retained planner ownership',
       propose: () => Effect.die('Historical reads must not propose work'),
     },
   });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     await board.publish(input, { ...old, launch });
     const url = `/api/v2/plans/${encodeURIComponent(`plan:${old.id}`)}`;
@@ -3276,7 +3239,7 @@ it.each(['startup', 'publication'])(
       initial: input,
       initialPlan: phase === 'startup' ? plan : undefined,
     });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       if (phase === 'publication') {
         expect(
@@ -3328,8 +3291,8 @@ it('keeps shared replay history coherent when a second producer has a stale loca
   const store = sqliteBoard(directory);
   const first = await liveBoard({ scopeId: 'test', initial, store }),
     second = await liveBoard({ scopeId: 'test', initial, store });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: first });
-  const other = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: second });
+  const app = factoryServer(first);
+  const other = factoryServer(second);
   try {
     const start = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     await first.publish({ ...initial, state: { ...initial.state, revision: 0, concurrency: 2 } });
@@ -3364,7 +3327,7 @@ it('updates source freshness without rewriting unchanged issue and PR versions',
     },
   };
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const before = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     await board.publish({ ...input, observations: { ...input.observations, observedAt: 3000 } });
@@ -3432,7 +3395,7 @@ it('does not turn a retained publication assertion into readiness after current 
     },
   };
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: intent.base, run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     expect(
       (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities.pullRequests[
@@ -3461,7 +3424,7 @@ it('does not turn a retained publication assertion into readiness after current 
   }
 });
 
-it('accepts a bounded Unicode start context within the v2 body limit while preserving v1 limits', async () => {
+it('accepts a bounded Unicode start context within the V2 body limit', async () => {
   const { issueObservation } = await import('./fixtures/v2.js');
   const input = {
     ...initial,
@@ -3474,7 +3437,7 @@ it('accepts a bounded Unicode start context within the v2 body limit while prese
     },
   };
   const board = await liveBoard({ scopeId: 'test', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     const action = snapshot.entities.actions['action:start/issue:rafaeltab/wallpaperdb/1'];
@@ -3496,10 +3459,6 @@ it('accepts a bounded Unicode start context within the v2 body limit while prese
       ).statusCode
     ).toBe(202);
     await board.idle();
-    expect(
-      (await app.inject({ method: 'POST', url: '/api/job', payload: { issue: 1, context } }))
-        .statusCode
-    ).toBe(413);
   } finally {
     await app.close();
   }
@@ -3508,7 +3467,7 @@ it('accepts a bounded Unicode start context within the v2 body limit while prese
 it('distinguishes malformed, different-scope and expired live change cursors', async () => {
   const board = await liveBoard({ scopeId: 'test', initial });
   const other = await liveBoard({ scopeId: 'other', initial });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const cursor = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().cursor;
     expect((await app.inject('/api/v2/board/changes?after=malformed')).statusCode).toBe(400);
@@ -3551,7 +3510,7 @@ it('does not date older rich metadata with a later legacy-only observation after
     },
   });
   const board = await liveBoard({ scopeId: 'test', initial: await load() });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     expect(
       (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities.issues[
@@ -3642,7 +3601,7 @@ it('exposes T3 metadata with evidenced issue associations without turning indepe
       },
     },
   });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const response = await app.inject('/api/v2/board');
     expect(response.statusCode).toBe(200);
@@ -3712,7 +3671,7 @@ it('dates incremental issue facts independently and exposes retained item failur
     },
   };
   const board = await liveBoard({ scopeId: 'incremental-item', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const response = await app.inject('/api/v2/board');
     const snapshot = response.json<FactoryV2Snapshot>();
@@ -3784,7 +3743,7 @@ it.each([
       },
     };
     const board = await liveBoard({ scopeId: 'pr-check-details', initial: input });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
       const card = snapshot.entities.items['item:pr:rafaeltab/wallpaperdb/42'];
@@ -3824,7 +3783,7 @@ it('exposes job freshness and retained failures on jobs without a PR relationshi
     },
   };
   const board = await liveBoard({ scopeId: 'job-freshness', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     expect(snapshot.entities.jobs['job:rafaeltab/wallpaperdb/1']).toMatchObject({
@@ -3870,7 +3829,7 @@ it.each([
       },
     };
     const board = await liveBoard({ scopeId: 'issue-relationship-dates', initial: input });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
       expect(snapshot.entities.relationships['relationship:parent/2/1']).toMatchObject({
@@ -3952,7 +3911,7 @@ it.each(['found', 'unverified'] as const)(
         ],
       },
     });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       const activity = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
       expect(activity?.items).toEqual([]);
@@ -4238,7 +4197,7 @@ it('translates complete activity facts through the sole board endpoint without e
       threads: { state: 'loading', stale: false, startedAt: 3000, refreshActive: true },
     },
   });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const response = await app.inject('/api/v2/board');
     expect(response.statusCode).toBe(200);
@@ -4614,12 +4573,7 @@ it('translates a current implementing item through the existing board endpoint',
     },
   ];
   const board = await liveBoard({ scopeId: 'implementation-http', initial: input });
-  const app = operationsServer({
-    base: source.intent.base,
-    run: Effect.runPromise,
-    job,
-    v2: board,
-  });
+  const app = factoryServer(board);
   try {
     const response = await app.inject('/api/v2/board');
     expect(response.statusCode).toBe(200);
@@ -4667,7 +4621,7 @@ it('reports only current admitted publication, preserving its start and simultan
     observations: { ...input.observations, refreshActive: true, startedAt: 3000 },
   };
   const board = await liveBoard({ scopeId: 'publishing-activity', initial: current });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const activity = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
     expect(activity?.items).toEqual(
@@ -4792,7 +4746,7 @@ it('translates initial gathering, completion and failure independently of routin
     },
   };
   const board = await liveBoard({ scopeId: 'gathering-http', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const activity = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
     expect(activity?.items).toEqual([
@@ -4956,7 +4910,7 @@ it('reports only current retained managed CI waits through the detailed endpoint
   const current = { ...owner, delivery };
   const snapshot = { ...input, jobs: [current] };
   const board = await liveBoard({ scopeId: 'ci-waits', initial: snapshot });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     expect(board.snapshot().meta.activity?.items).toMatchObject([
       {
@@ -5141,7 +5095,7 @@ it('exposes simultaneous job and recovery answer waits with their own timestamps
     ],
   };
   const board = await liveBoard({ scopeId: 'answer-http', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const activity = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
     expect(activity?.items).toMatchObject([
@@ -5520,7 +5474,7 @@ it('translates retained recovery answers while binding is unavailable and exclud
     scopeId: 'retained-recovery-answer',
     initial: { ...initial, recoveries: [recovery] },
   });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const response = await app.inject('/api/v2/board');
     expect(response.statusCode).toBe(200);
@@ -5611,7 +5565,7 @@ it.each(['running', 'waiting'])(
       observations: { ...input.observations, refreshActive: true, startedAt: 3000 },
     };
     const board = await liveBoard({ scopeId: 'current-review', initial: snapshot });
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       const expected = {
         category: 'reviewing',
@@ -5825,7 +5779,7 @@ it('translates simultaneous planning facts and distinct assessment evidence thro
     observations: { state: 'loading', stale: false, refreshActive: true, startedAt: 700 },
   };
   const board = await liveBoard({ scopeId: 'planning-activity', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const activity = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
     expect(activity?.items).toEqual(
@@ -5911,7 +5865,7 @@ it.each(['Rejected unsafe selection', 'Included PR unavailable'])(
       },
     });
     expect(board.snapshot().entities.plans[`plan:${id}`].applicability).toBe('current');
-    const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+    const app = factoryServer(board);
     try {
       const reasons = (await app.inject('/api/v2/board'))
         .json<FactoryV2Snapshot>()
@@ -5988,7 +5942,7 @@ it('reports only current managed restacks through every processing phase and the
   };
   const input: ScheduleSnapshot = { ...initial, recoveries: [recovery] };
   const board = await liveBoard({ scopeId: 'restack-activity', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     for (const phase of ['resolving', 'reviewing', 'verifying', 'publishing'] as const) {
       await board.publish({
@@ -6114,7 +6068,7 @@ it('exposes live reconciliation and retains uncertainty after investigation stop
     state: { ...initial.state, admissions: [{ issue: 1, base: 'a'.repeat(40), context: '' }] },
   };
   const board = await liveBoard({ scopeId: 'recovery-activity', initial: input });
-  const app = operationsServer({ base: 'a'.repeat(40), run: Effect.runPromise, job, v2: board });
+  const app = factoryServer(board);
   try {
     const activity = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
     expect(activity?.items).toContainEqual({

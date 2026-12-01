@@ -70,13 +70,14 @@ it('starts selected work from the packaged Project canvas through the live facto
           .getByRole('button', { name: '#576 Selected canvas issue', exact: true })
           .click();
         await dialog.getByLabel('Execution context').fill('Implement the selected issue only.');
-        const command = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'POST' &&
-            new URL(response.url()).pathname === '/api/v2/commands'
-        );
-        await dialog.getByRole('button', { name: 'Start selected issue', exact: true }).click();
-        const response = await command;
+        const [response] = await Promise.all([
+          page.waitForResponse(
+            (candidate) =>
+              candidate.request().method() === 'POST' &&
+              new URL(candidate.url()).pathname === '/api/v2/commands'
+          ),
+          dialog.getByRole('button', { name: 'Start selected issue', exact: true }).click(),
+        ]);
         expect(response.status(), await response.text()).toBe(202);
         await browserExpect(page.getByText('Command succeeded', { exact: true })).toBeVisible({
           timeout: 15000,

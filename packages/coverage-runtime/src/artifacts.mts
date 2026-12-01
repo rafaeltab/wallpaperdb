@@ -37,18 +37,17 @@ export function beginAttempt(
 			inputs,
 		};
 	};
+	const configDirectory = dirname(details.config);
 	const configPaths = [
 		details.config,
-		details.sourceConfig,
-		...readdirSync(dirname(details.sourceConfig))
+		...readdirSync(configDirectory)
 			.filter((f) => /vitest.*config/.test(f))
-			.map((f) => resolve(dirname(details.sourceConfig), f)),
+			.map((f) => resolve(configDirectory, f)),
 		resolve(root, "packages/vitest-config/src/defaults.ts"),
 	];
 	const started = Date.now(),
 		startVersion = version();
 	const metadata = {
-		log: process.env.WALLPAPERDB_COVERAGE_REPO_LAUNCH_LOG || null,
 		...details,
 		directory,
 		started,
@@ -70,14 +69,6 @@ export function beginAttempt(
 		resolve(base, "latest.json"),
 		JSON.stringify({ directory, started }, null, 2),
 	);
-	if (process.env.WALLPAPERDB_COVERAGE_REPO_LAUNCH_DIRECTORY)
-		writeFileSync(
-			resolve(
-				process.env.WALLPAPERDB_COVERAGE_REPO_LAUNCH_DIRECTORY,
-				"attempt.json",
-			),
-			JSON.stringify({ directory, started }, null, 2),
-		);
 	process.on("exit", (code) => {
 		const endVersion = version();
 		writeFileSync(

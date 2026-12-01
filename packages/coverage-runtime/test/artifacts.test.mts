@@ -24,7 +24,7 @@ test.each([0, 7])(
 					"-e",
 					`
 import {beginAttempt} from ${JSON.stringify(pathToFileURL(join(root, "packages/coverage-runtime/dist/artifacts.mjs")).href)};
-beginAttempt(${JSON.stringify(directory)}, ${JSON.stringify(root)}, {id:'control',mode:'candidate',config:${JSON.stringify(config)},sourceConfig:${JSON.stringify(config)}});
+beginAttempt(${JSON.stringify(directory)}, ${JSON.stringify(root)}, {id:'control',config:${JSON.stringify(config)}});
 process.exitCode=${code};
 `,
 				],
@@ -43,7 +43,6 @@ process.exitCode=${code};
 			expect(provenance).toMatchObject({
 				id: "control",
 				config,
-				sourceConfig: config,
 			});
 			expect(provenance.configs[config]).toBe(
 				createHash("sha256").update(source).digest("hex"),

@@ -62,9 +62,7 @@ export interface Receipt {
 }
 export interface AttemptDetails {
 	config: string;
-	sourceConfig: string;
 	id: string;
-	mode: string;
 }
 
 export interface Generation {

@@ -18,12 +18,9 @@ const row = tiers.find((tier) => tier.id === id);
 if (!row) throw new Error("Select a configured Vitest tier");
 const cwd = resolve(root, row.runtime);
 const config = resolve(cwd, row.config);
-const mode = "candidate";
-const output = beginAttempt(resolve(evidenceRoot, "runs", id, mode), root, {
+const output = beginAttempt(resolve(evidenceRoot, "runs", id), root, {
 	id,
-	mode,
 	config,
-	sourceConfig: config,
 });
 Object.assign(process.env, {
 	WALLPAPERDB_COVERAGE_REPO_ROOT: root,

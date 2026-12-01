@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -75,7 +75,6 @@ test("the workspace-configured tier runs without the coverage preload", async ()
 				join(directory, "worker.test.mjs"),
 				`test("worker environment", () => {
 					expect(process.env.NODE_OPTIONS ?? "").toBe("");
-					expect(process.env.WALLPAPERDB_COVERAGE_NATIVE_SOURCES).toBeUndefined();
 				});`,
 			),
 			writeFile(
@@ -100,7 +99,6 @@ test("the workspace-configured tier runs without the coverage preload", async ()
 		const env = {
 			...process.env,
 			NODE_OPTIONS: "",
-			WALLPAPERDB_COVERAGE_NATIVE_SOURCES: undefined,
 			WALLPAPERDB_COVERAGE_REPO_OUTPUT_ROOT: directory,
 		};
 		const run = spawnSync(
@@ -110,6 +108,16 @@ test("the workspace-configured tier runs without the coverage preload", async ()
 		);
 		expect(run.status, run.stdout + run.stderr).toBe(0);
 		expect(run.stdout).toContain("1 passed");
+		const { directory: attempt } = JSON.parse(
+			await readFile(
+				join(directory, "runs/workspace-test/latest.json"),
+				"utf8",
+			),
+		);
+		const { success } = JSON.parse(
+			await readFile(join(attempt, "tests.json"), "utf8"),
+		);
+		expect(success).toBe(true);
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}

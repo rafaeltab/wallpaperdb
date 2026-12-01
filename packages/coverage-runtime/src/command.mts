@@ -256,7 +256,7 @@ async function main() {
 			);
 			const latest = z
 					.object({ directory: z.string() })
-					.parse(await json(`${attempt}/runs/${row.id}/candidate/latest.json`)),
+					.parse(await json(`${attempt}/runs/${row.id}/latest.json`)),
 				directory = latest.directory;
 			const exit = z
 				.object({

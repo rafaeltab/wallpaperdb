@@ -40,7 +40,9 @@ function rejectNegativeCounts(file: FileCoverage, path: string) {
 			if (index !== -1) {
 				const arm = kind === "branch" ? ` arm ${index + 1}` : "";
 				throw new Error(
-					`Negative coverage count in ${path}, ${kind} ${id}${arm}: ${counts[index]}`,
+					`Negative coverage count in ${path}, ${kind} ${id}${arm}: ${counts[index]}\n` +
+						"Check for an existing WallpaperDB GitHub issue or Biome rule for this syntax. " +
+						"If neither exists, file a WallpaperDB issue and try equivalent syntax. See docs/coverage.md.",
 				);
 			}
 		}

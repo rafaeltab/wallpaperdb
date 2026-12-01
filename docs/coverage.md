@@ -20,4 +20,6 @@ A mixed synchronous and awaited ternary can make V8 report a continuation range 
 
 The same plugin warns when both arms of a variable initializer use `await` or both use `yield*`. Move the shared operator outside the ternary, as in `await (condition ? read() : load())`, so V8 records a single continuation.
 
+When the reporter finds a negative count, identify the syntax that reproduces it. Search [WallpaperDB issues](https://github.com/rafaeltab/wallpaperdb/issues) and check the [coverage rules in Biome](../packages/biome-test-rules/src/coverage-branches.ts) for that pattern. If either already covers it, follow the existing guidance. If neither does, [file a WallpaperDB issue](agents/issue-tracker.md) with the smallest reproduction you can find and the observed count. Then try equivalent syntax and rerun coverage to verify that the count is correct and the tests still pass.
+
 V8 information-loss cases, such as the yield range of an unadvanced generator, remain known limits. Crashed or forcibly terminated descendants may fail to flush recordings. Browser E2E and mutation execution use their own collection paths.

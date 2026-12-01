@@ -46,3 +46,28 @@ export const noMixedAwaitBeforeImplicitElse = defineRule({
 		}
 	},
 });
+
+export const noSplitSuspensionInInitializer = defineRule({
+	query: ast("JS_VARIABLE_DECLARATOR"),
+	run(declarator) {
+		const initializer = unwrapParentheses(declarator.initializer?.expression);
+		if (initializer?.kind !== "JS_CONDITIONAL_EXPRESSION") return;
+
+		const consequent = unwrapParentheses(initializer.consequent);
+		const alternate = unwrapParentheses(initializer.alternate);
+		const bothAwaited =
+			consequent?.kind === "JS_AWAIT_EXPRESSION" &&
+			alternate?.kind === "JS_AWAIT_EXPRESSION";
+		const bothDelegated =
+			consequent?.kind === "JS_YIELD_EXPRESSION" &&
+			consequent.argument?.starToken &&
+			alternate?.kind === "JS_YIELD_EXPRESSION" &&
+			alternate.argument?.starToken;
+		if (bothAwaited || bothDelegated)
+			registerDiagnostic(
+				initializer,
+				"warning",
+				"noSplitSuspensionInInitializer: V8 coverage may undercount code after this ternary. Move the shared await or yield* outside the ternary.",
+			);
+	},
+});

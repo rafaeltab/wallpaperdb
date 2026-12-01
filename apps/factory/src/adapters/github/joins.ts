@@ -2093,9 +2093,9 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     signal?: AbortSignal
   ) => {
     for (const record of matchingReplays(records, item)) {
-      const valid = record.complete
-        ? await completedFactsValid(record.operation, signal)
-        : await operationFactsValid(record.operation, signal);
+      const valid = await (record.complete
+        ? completedFactsValid(record.operation, signal)
+        : operationFactsValid(record.operation, signal));
       if (!valid) return false;
     }
     return true;

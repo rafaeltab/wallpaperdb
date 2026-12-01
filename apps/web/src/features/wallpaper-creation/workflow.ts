@@ -9,10 +9,9 @@ export async function uploadFirstSource<TFile>(
   const policy = await api.policy(signal);
   if (file.size > policy.maxBytes)
     throw new Error('Image exceeds the current Asset upload policy.');
-  let wallpaper =
-    typeof request === 'string'
-      ? await api.begin(request, signal)
-      : await api.status(request.wallpaperId, signal);
+  let wallpaper = await (typeof request === 'string'
+    ? api.begin(request, signal)
+    : api.status(request.wallpaperId, signal));
   const waitFor = async (predicate: (w: WallpaperStatus) => boolean) => {
     for (let i = 0; i < 30 && !predicate(wallpaper); i++) {
       if (wallpaper.state === 'failed') throw new Error('Wallpaper creation was rejected.');

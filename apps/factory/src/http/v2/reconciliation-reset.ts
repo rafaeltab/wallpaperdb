@@ -1,7 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { problem } from './protocol.js';
-import type { RequestHeaders } from '../tracing.js';
+import { requestOperation } from '../tracing.js';
+import type { Effect } from 'effect';
+import type { Unavailable } from '../../capabilities/job/index.js';
+import type { ReconciliationReset } from '../../capabilities/plan/index.js';
 
 const issueParams = z.object({ issue: z.coerce.number().int().positive().safe() });
 const resetTarget = z
@@ -13,17 +16,14 @@ const resetTarget = z
   })
   .strict();
 
-export type ReconciliationResetTarget = z.infer<typeof resetTarget>;
-export interface ReconciliationReset {
-  target(issue: number, headers: RequestHeaders): Promise<ReconciliationResetTarget | undefined>;
-  reset(
-    issue: number,
-    target: ReconciliationResetTarget,
-    headers: RequestHeaders
-  ): Promise<'reset' | 'stale' | 'occupied'>;
+export interface ReconciliationResetHttp extends ReconciliationReset {
+  run<A>(operation: Effect.Effect<A, Unavailable>): Promise<A>;
 }
 
-export function registerReconciliationReset(app: FastifyInstance, recovery: ReconciliationReset) {
+export function registerReconciliationReset(
+  app: FastifyInstance,
+  recovery: ReconciliationResetHttp
+) {
   const path = '/api/v2/reconciliation-resets/:issue';
   app.get(path, async (request, reply) => {
     const params = issueParams.safeParse(request.params);
@@ -32,7 +32,13 @@ export function registerReconciliationReset(app: FastifyInstance, recovery: Reco
         .code(400)
         .type('application/problem+json')
         .send(problem(400, 'invalid-request', 'A positive issue number is required.'));
-    const target = await recovery.target(params.data.issue, request.headers);
+    const target = await recovery.run(
+      requestOperation(
+        request.headers,
+        'factory.http.v2.reconciliation.target',
+        recovery.target(params.data.issue)
+      )
+    );
     if (target) return target;
     return reply
       .code(404)
@@ -54,7 +60,13 @@ export function registerReconciliationReset(app: FastifyInstance, recovery: Reco
         .send(
           problem(400, 'invalid-request', 'A current reconciliation reset target is required.')
         );
-    const result = await recovery.reset(params.data.issue, target.data, request.headers);
+    const result = await recovery.run(
+      requestOperation(
+        request.headers,
+        'factory.http.v2.reconciliation.reset',
+        recovery.reset(params.data.issue, target.data)
+      )
+    );
     if (result === 'reset') return reply.code(204).send();
     return reply
       .code(409)

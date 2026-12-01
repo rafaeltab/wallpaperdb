@@ -48,13 +48,10 @@ it('plans and admits eligible work while owning-thread observation is held, reta
       FACTORY_STATE: `${host.directory}/state`,
       FACTORY_PORT: '0',
     });
-    expect(
-      (await running.app.inject({ method: 'POST', url: '/api/job', payload: { issue: 576 } }))
-        .statusCode
-    ).toBe(202);
-    const app = running.app;
+    expect(await running.start(576)).toMatchObject({ kind: 'job' });
     await vi.waitFor(
-      async () => expect((await app.inject('/api/job')).json().execution.kind).toBe('found'),
+      async () =>
+        expect((await running!.schedule()).jobs[0]).toMatchObject({ execution: { kind: 'found' } }),
       { timeout: 10000 }
     );
     await host.save({

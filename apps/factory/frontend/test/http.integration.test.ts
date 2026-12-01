@@ -1,8 +1,7 @@
 import { chromium, expect as browserExpect } from '@playwright/test';
 import { createServer } from 'vite';
 import { expect, it } from 'vitest';
-import { serveAssets } from '../../src/http/assets.js';
-import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
+import { fakeV2Server, serveAssets, type FactoryV2Snapshot } from '../../src/http/index.js';
 
 it('serves the Project canvas and protects its commands in Vite and in the packaged app', async () => {
   const app = fakeV2Server();

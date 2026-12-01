@@ -88,7 +88,7 @@ it('keeps cached reads and durable controls usable while GitHub requests are bac
       },
       { timeout: 3000, interval: 20 }
     );
-    expect((await running.app.inject('/api/scheduler')).json().state).toMatchObject({
+    expect((await running.schedule()).state).toMatchObject({
       paused: true,
       concurrency: 2,
       admissions: [],
@@ -172,7 +172,7 @@ it('gives automatic work a turn when recurring metadata wins cycle readiness', a
       FACTORY_STATE: host.directory + '/state',
       FACTORY_PORT: '0',
     });
-    const snapshot = async () => (await running!.app.inject('/api/scheduler')).json();
+    const snapshot = async () => await running!.schedule();
     const catalogReads = async () =>
       (await host.calls()).filter(
         (call) =>
@@ -343,7 +343,7 @@ it.each([
           ).toHaveProperty('prompt'),
         { timeout: 8000, interval: 20 }
       );
-      const snapshot = (await running.app.inject('/api/scheduler')).json();
+      const snapshot = await running.schedule();
       expect(snapshot.state.concurrency).toBe(3);
       expect(snapshot.state.admissions).toHaveLength(1);
       if (refreshMetadata) {
@@ -414,15 +414,12 @@ it('paces whole automatic ticks by cycle cost', async () => {
       interval: 20,
     });
     await vi.waitFor(async () =>
-      expect(
-        (await running!.app.inject('/api/scheduler')).json().observations.jobsObservedAt
-      ).toBeDefined()
+      expect((await running!.schedule()).observations.jobsObservedAt).toBeDefined()
     );
-    const observedAt = (await running.app.inject('/api/scheduler')).json().observations
-      .jobsObservedAt;
+    const observedAt = (await running.schedule()).observations.jobsObservedAt;
     for (let tick = 0; tick < 3; tick++) {
       await vi.advanceTimersByTimeAsync(1000);
-      const snapshot = (await running.app.inject('/api/scheduler')).json();
+      const snapshot = await running.schedule();
       expect(snapshot.observations.jobsObservedAt).toBe(observedAt);
       expect(snapshot.state.admissions).toEqual([]);
     }
@@ -605,12 +602,10 @@ it('exposes acknowledged delivery through local HTTP while the provider observat
       FACTORY_PORT: '0',
     });
     running = service;
-    pending = service.app
-      .inject({ method: 'POST', url: '/api/job', payload: { issue: 577 } })
-      .then((response) => response.statusCode);
+    pending = service.start(577).catch(() => undefined);
     await vi.waitFor(
       async () => {
-        expect((await service.app.inject('/api/job')).json()).toMatchObject({
+        expect((await service.schedule()).jobs[0]).toMatchObject({
           acknowledgement: { stage: 'implementation' },
           execution: { kind: 'ambiguous' },
           delivery: { stage: 'implementation', ready: false },

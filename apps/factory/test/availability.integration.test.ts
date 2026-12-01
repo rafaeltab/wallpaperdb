@@ -89,10 +89,7 @@ it('exports actual scheduler failure while liveness succeeds, then recovers thro
       // Inject the fault before the observer can retain a valid snapshot of the owning thread.
       await host.save({ malformed: true });
       const malformedAt = Date.now() / 1000;
-      expect(
-        (await running.app.inject({ method: 'POST', url: '/api/job', payload: { issue: 988588 } }))
-          .statusCode
-      ).toBe(202);
+      expect(await running.start(988588)).toMatchObject({ kind: 'job' });
       const failure = await vi.waitFor(
         () => {
           const sample = observations.find(
@@ -119,21 +116,20 @@ it('exports actual scheduler failure while liveness succeeds, then recovers thro
         ],
         overrides: { status: 'waiting', pendingRequestCount: 1 },
       });
-      const state = (await running.app.inject('/api/scheduler')).json().state;
+      const state = (await running.schedule()).state;
       expect(
-        (
-          await running.app.inject({
-            method: 'POST',
-            url: '/api/scheduler',
-            payload: { revision: state.revision, concurrency: 1, allowance: 1, paused: true },
-          })
-        ).statusCode
-      ).toBe(200);
+        await running.configure({
+          revision: state.revision,
+          concurrency: 1,
+          allowance: 1,
+          paused: true,
+        })
+      ).toBe('saved');
       const pausedAt = Date.now() / 1000;
       // The scheduler metric and retained job status are published independently.
       await vi.waitFor(
         async () => {
-          expect((await running.app.inject('/api/job')).json()).toMatchObject({
+          expect((await running.schedule()).jobs[0]).toMatchObject({
             execution: { kind: 'found', threadId: 'thread-live' },
             delivery: { activity: 'awaiting-answer' },
           });

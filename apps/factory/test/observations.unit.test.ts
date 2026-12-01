@@ -14,8 +14,7 @@ import {
   LocalSnapshot,
   type ObservationState,
 } from '../src/capabilities/observe/index.js';
-import { operationsServer } from '../src/http/index.js';
-it('serves all snapshots locally while GitHub and workflow reconciliation are unavailable', async () => {
+it('observes current local controls while GitHub is unavailable', async () => {
   const store = controlledObservations();
   let revision = 3;
   const runtime = ManagedRuntime.make(
@@ -40,38 +39,6 @@ it('serves all snapshots locally while GitHub and workflow reconciliation are un
     )
   );
   const observer = await runtime.runPromise(Observations);
-  let externalCalls = 0;
-  const unavailable = () =>
-    Effect.sync(() => {
-      externalCalls++;
-      throw new Error('External work on HTTP read');
-    });
-  const app = operationsServer({
-    base: 'a'.repeat(40),
-    snapshot: observer.schedule,
-    run: (e) => runtime.runPromise(e),
-    job: {
-      retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-      status: unavailable,
-      start: unavailable,
-      resume: unavailable,
-      cancel: unavailable,
-    },
-    scheduler: {
-      retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-      status: unavailable,
-      configure: () =>
-        Effect.sync(() => {
-          revision++;
-          return 'saved' as const;
-        }),
-      tick: unavailable,
-      start: unavailable,
-      resume: unavailable,
-      cancel: unavailable,
-      authorizeRecovery: unavailable,
-    },
-  });
   try {
     expect((await runtime.runPromise(observer.snapshot())).state).toBe('initial');
     await runtime.runPromise(observer.refresh());
@@ -80,19 +47,13 @@ it('serves all snapshots locally while GitHub and workflow reconciliation are un
       failedAt: 100,
       error: 'offline',
     });
-    for (const url of ['/', '/api/job', '/api/scheduler', '/api/observations']) {
-      const response = await app.inject({ url });
-      expect(response.statusCode).toBe(200);
-    }
-    const response = await app.inject({
-      method: 'POST',
-      url: '/api/scheduler',
-      payload: { revision: 3, concurrency: 1, allowance: 1, paused: true },
+    revision++;
+    expect(await runtime.runPromise(observer.schedule())).toMatchObject({
+      state: { revision: 4, paused: true },
+      jobs: [],
+      observations: { state: 'error' },
     });
-    expect(response.json().state.revision).toBe(4);
-    expect(externalCalls).toBe(0);
   } finally {
-    await app.close();
     await runtime.dispose();
   }
 });

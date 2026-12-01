@@ -60,7 +60,7 @@ it('exports telemetry with incoming trace context through the composed runtime a
       expect(
         (
           await running.app.inject({
-            url: '/api/job',
+            url: '/api/v2/board',
             headers: { traceparent: `00-${traceId}-1234567890123456-01` },
           })
         ).statusCode
@@ -169,10 +169,7 @@ it.each([false, true])(
         FACTORY_OTEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
       });
       if (blockedWorker) {
-        expect(
-          (await running.app.inject({ method: 'POST', url: '/api/job', payload: { issue: 576 } }))
-            .statusCode
-        ).toBe(202);
+        expect(await running.start(576)).toMatchObject({ kind: 'job' });
         await host.save({ delayObserve: true });
         await vi.waitFor(
           async () =>
@@ -182,7 +179,7 @@ it.each([false, true])(
           { timeout: 5000 }
         );
       }
-      await running.app.inject('/api/job');
+      await running.app.inject('/api/v2/board');
       const started = performance.now();
       await running.close();
       expect(performance.now() - started).toBeLessThan(6000);

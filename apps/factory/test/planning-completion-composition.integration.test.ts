@@ -91,7 +91,7 @@ it('admits an automatic proposal after discovery outlasts the model time allowan
     await writeFile(`${host.directory}/release-prerequisite-verification`, 'continue');
     await vi.waitFor(
       async () => {
-        expect((await running!.app.inject('/api/scheduler')).json()).toMatchObject({
+        expect(await running!.schedule()).toMatchObject({
           state: { allowance: 2, concurrency: 1, admissions: [{ issue: 581 }] },
         });
       },
@@ -190,10 +190,14 @@ it('collects once before model handoff and retains completion across restart', a
       })
     );
     running = await startFactory(configuration);
-    const submitted = await running.app.inject({ method: 'POST', url: '/api/plan', payload: {} });
-    expect(submitted.statusCode).toBe(202);
-    const id = submitted.json().id;
-    const details = async () => (await running!.app.inject(`/api/plan/${id}`)).json();
+    const submitted = await running.submitPreview();
+    if (submitted.kind !== 'accepted') throw new Error('Preview did not start');
+    const id = submitted.id;
+    const details = async () => {
+      const current = await running!.observePreview(id);
+      if (!current) throw new Error('Missing plan attempt');
+      return current;
+    };
     await held('planning-discovery');
     expect(await details()).toMatchObject({ phase: 'discovery', deadline: null });
     await vi.waitFor(
@@ -210,7 +214,7 @@ it('collects once before model handoff and retains completion across restart', a
     const handoffStart = Date.now();
     await release('planning-discovery');
     await held('planner-observation');
-    const modelStartedAt = (await details()).launch.modelHandedOffAt;
+    const modelStartedAt = (await details()).launch?.modelHandedOffAt ?? 0;
     expect(modelStartedAt).toBeGreaterThanOrEqual(handoffStart);
     await vi.waitFor(
       async () => {
@@ -226,6 +230,7 @@ it('collects once before model handoff and retains completion across restart', a
       { timeout: 5000, interval: 20 }
     );
     const deadline = (await details()).deadline;
+    if (deadline === null) throw new Error('Missing model deadline');
     expect(deadline).toBeGreaterThanOrEqual(handoffStart + 600_000);
     expect(deadline).toBeLessThanOrEqual(Date.now() + 600_000);
     vi.setSystemTime(Date.now() + 9 * 60_000);
@@ -286,7 +291,7 @@ it('collects once before model handoff and retains completion across restart', a
       },
       { timeout: 5000, interval: 20 }
     );
-    expect((await running.app.inject('/api/scheduler')).json().state.admissions).toEqual([]);
+    expect((await running.schedule()).state.admissions).toEqual([]);
     expect(
       (await host.calls()).filter(
         (call) => call.binary === 'gh' && call.args[0] === 'issue' && call.args[1] === 'list'

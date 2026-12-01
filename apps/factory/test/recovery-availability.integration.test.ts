@@ -133,7 +133,7 @@ it.each(['absent', 'ambiguous'] as const)(
       try {
         await vi.waitFor(
           async () =>
-            expect((await running.app.inject('/api/scheduler')).json()).toMatchObject({
+            expect(await running.schedule()).toMatchObject({
               state: { admissions: [], paused: true },
               recoveries: [{ issue: 4, threadId: 'restacker' }],
             }),
@@ -147,7 +147,7 @@ it.each(['absent', 'ambiguous'] as const)(
         await writeFile(path, JSON.stringify(retained));
         const questionObservedAt = await vi.waitFor(
           async () => {
-            const snapshot = (await running.app.inject('/api/scheduler')).json();
+            const snapshot = await running.schedule();
             expect(snapshot).toMatchObject({
               recoveries: [
                 {
@@ -160,7 +160,7 @@ it.each(['absent', 'ambiguous'] as const)(
               ],
               observations: { jobsObservedAt: expect.any(Number) },
             });
-            return snapshot.observations.jobsObservedAt / 1000;
+            return (snapshot.observations.jobsObservedAt ?? 0) / 1000;
           },
           { timeout: 15000, interval: 50 }
         );
@@ -183,7 +183,7 @@ it.each(['absent', 'ambiguous'] as const)(
         else await f.host.save({ ...config, duplicate: true });
         await vi.waitFor(
           async () =>
-            expect((await running.app.inject('/api/scheduler')).json()).toMatchObject({
+            expect(await running.schedule()).toMatchObject({
               recoveries: [
                 { progress: 'Recovery launch pending reconciliation', bindingAvailable: false },
               ],
@@ -192,7 +192,7 @@ it.each(['absent', 'ambiguous'] as const)(
         );
         await vi.waitFor(
           async () => {
-            expect((await running.app.inject('/api/scheduler')).json()).toMatchObject({
+            expect(await running.schedule()).toMatchObject({
               recoveries: [
                 {
                   bindingAvailable: false,
@@ -255,7 +255,7 @@ it.each(['absent', 'ambiguous'] as const)(
             ).toBe(true),
           { timeout: 15000, interval: 50 }
         );
-        expect((await running.app.inject('/api/scheduler')).json()).toMatchObject({
+        expect(await running.schedule()).toMatchObject({
           state: { admissions: [], paused: true },
           recoveries: [
             { issue: 4, threadId: 'restacker', progress: expect.stringContaining('failed') },
@@ -329,7 +329,7 @@ it('keeps idle and unlaunched writer-parked recovery available without dispatchi
         timeout: 15000,
         interval: 50,
       });
-      expect((await idle.app.inject('/api/scheduler')).json()).toMatchObject({
+      expect(await idle.schedule()).toMatchObject({
         recoveries: [],
         state: { admissions: [], paused: true },
       });
@@ -352,12 +352,12 @@ it('keeps idle and unlaunched writer-parked recovery available without dispatchi
           ).toBe(true),
         { timeout: 15000, interval: 50 }
       );
-      const snapshot = (await running.app.inject('/api/scheduler')).json();
+      const snapshot = await running.schedule();
       expect(snapshot).toMatchObject({
         recoveries: [{ issue: 4 }],
         state: { admissions: [], paused: true },
       });
-      expect(snapshot.recoveries[0].bindingAvailable).toBeUndefined();
+      expect(snapshot.recoveries?.[0]?.bindingAvailable).toBeUndefined();
       expect(
         (await f.host.calls()).filter(
           (call) =>

@@ -1,6 +1,6 @@
 # Factory public interface v2
 
-Status: live producer with isolated fake transports for client development. [The public HTTP entry](../apps/factory/src/http/index.ts) exports the [v2 contract](../apps/factory/src/http/v2/contract.ts), `operationsServer`, `liveV2Data` and `fakeV2Server`. [Factory composition](../apps/factory/src/composition/implementation.ts) serves v1 and live v2 on the same maintainer-only origin. UI migration and activation of a new deployed release are separate work.
+The [factory service](../apps/factory/src/http/factory-server.ts) serves the [Project canvas](factory-frontend.md) and the [V2 HTTP contract](../apps/factory/src/http/v2/contract.ts) on its private origin. The isolated fake server supports client development.
 
 The target is the selected [canvas prototype at ecd35afb5](https://github.com/rafaeltab/wallpaperdb/blob/ecd35afb51aab61bb9132690d26330c36165ec99/apps/factory/frontend/src/factory-canvas-prototype.tsx), preserved in [PR #677](https://github.com/rafaeltab/wallpaperdb/pull/677). The audited factory baseline is merged `main` at [7e6f0dcab](https://github.com/rafaeltab/wallpaperdb/tree/7e6f0dcab791b28ab6cb6d59d0a087c8861605ac).
 
@@ -48,7 +48,7 @@ make test-focused PACKAGE=factory ARGS='test/v2-http.unit.test.ts test/v2-http.i
 
 ## What the UI needs and what exists
 
-The factory already has a useful read model. [The current observation contract](../apps/factory/src/capabilities/observe/contract.ts) contains candidate/context issues, open and related PRs, independently dated GitHub/T3 snapshots, cached jobs, recovery observations and current local controls. [The HTTP contract](../apps/factory/src/http/contract.ts) exposes those through `/api/scheduler`, `/api/observations`, `/api/threads` and `/api/job`. [Planning attempts](../apps/factory/src/capabilities/plan/contract.ts) expose progress and validated proposals. These should supply v2 rather than be replaced by another execution system.
+The [observation contract](../apps/factory/src/capabilities/observe/contract.ts) supplies issue and PR context, dated GitHub and T3 snapshots, cached jobs, recovery observations and current controls. [Retained planning attempts](../apps/factory/src/capabilities/plan/contract.ts) supply progress and validated proposals. The following table records the pre-V2 baseline and the requirements for the projection.
 
 “Collected” below distinguishes information held privately from information a UI can consume without reconstructing factory policy.
 
@@ -77,7 +77,7 @@ The factory already has a useful read model. [The current observation contract](
 | Live and semi-live updates | Frontend polls the complete scheduler snapshot every second | One projection cursor, conditional snapshots, atomic entity changes and an optional replayable server-sent event feed |
 | Highlight colors/pulse, ordering, columns, collapse, fit, long names | Pure prototype behavior | Remain in the UI. No endpoints for pixels, colors, animation frames or collapsed groups |
 
-The missing fields come from three kinds of work: extending GitHub collection, exposing existing factory/T3 evidence in a stable form, and producing the versioned projection/change protocol. Merely renaming `/api/scheduler` cannot provide them.
+The V2 projection adds GitHub metadata, structured factory and T3 evidence, and a versioned change feed.
 
 ## Read model and ownership
 
@@ -160,6 +160,8 @@ The live paths are relative to the existing maintainer-only factory origin. The 
 | `POST /api/v2/commands` | `FactoryV2Command` | `202 FactoryV2CommandReceipt` after durable acceptance; replay may return the retained terminal receipt with `200` |
 | `GET /api/v2/commands/{commandId}` | Client command UUID | `200 FactoryV2CommandReceipt`, or `404` when no retained receipt exists |
 
+The live service also provides [explicit reconciliation reset](../apps/factory/OPERATIONS.md#upgrade-and-recovery) for operators. It guards the reset with the observed job, stage, run and control revision.
+
 Opaque IDs and query tokens are URL-encoded. JSON is required for commands. Unknown keys or invalid limits are rejected. Start context remains bounded to 16000 characters; preview accepts no planning overrides. A configured finite concurrency/allowance is a positive safe integer; `unlimited` replaces the v1 `-1` transport sentinel. Lowering an allowance below consumption prevents further admission rather than restoring prior admissions. Commands do not accept arbitrary branches, operator pins or prerequisite evidence from the UI.
 
 Read handlers inspect locally published state only. They never query GitHub/T3, run a scheduler tick, reconcile a stage, launch a worker or perform a restack. Search reads a locally refreshed index, so typing does not invoke remote discovery. Its result describes current candidate eligibility and start availability, including disabled non-ready issues. Pagination tokens bind the query and index generation; expired tokens require restarting the search. Search results do not mutate the board cache.
@@ -198,7 +200,7 @@ An uncertain external outcome remains `uncertain` with reconciliation instructio
 
 ## Migration and implementation acceptance
 
-Keep v1 paths and existing clients working. Add v2 as a read projection over current journals, observations and planning attempts, translating private records at the HTTP seam. Do not make the UI import capability internals or replace execution policy with the presentation model. Public v2 response types are independent of Effect, Fastify, React and storage schemas. Unknown native states have explicit public fallbacks; additions to closed public unions or removals require a new major contract version.
+V2 projects current journals, observations and planning attempts and translates private records at the HTTP boundary. Do not make the UI import capability internals or replace execution policy with the presentation model. Public v2 response types are independent of Effect, Fastify, React and storage schemas. Unknown native states have explicit public fallbacks; additions to closed public unions or removals require a new major contract version.
 
 Both producers advertise polling and SSE. Missing evidence produces unknown/partial facts. The following scenarios define the public behavior required by the UI:
 

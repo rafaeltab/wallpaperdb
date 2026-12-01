@@ -57,7 +57,7 @@ it('adopts pre-manifest state without discarding controls or reservations', asyn
       FACTORY_PORT: '0',
     });
     try {
-      expect((await running.app.inject('/api/scheduler')).json()).toMatchObject({
+      expect(await running.schedule()).toMatchObject({
         state: { concurrency: 2, allowance: 1, paused: true, admissions: [] },
       });
       await expect(readFile(join(state, 'format.json'))).rejects.toMatchObject({ code: 'ENOENT' });

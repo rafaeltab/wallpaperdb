@@ -1,19 +1,8 @@
-import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { operationsServer } from '../src/http/index.js';
+import { fakeV2Server, serveAssets } from '../src/http/index.js';
 it('serves the app and compiled same-origin assets without reading any external or job dependency', async () => {
-  const unavailable = () => Effect.die('Must not read external work for assets');
-  const app = operationsServer({
-    base: 'a'.repeat(40),
-    run: Effect.runPromise,
-    job: {
-      retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-      status: unavailable,
-      start: unavailable,
-      resume: unavailable,
-      cancel: unavailable,
-    },
-  });
+  const app = fakeV2Server();
+  serveAssets(app);
   try {
     const shell = await app.inject('/');
     expect(shell.statusCode).toBe(200);

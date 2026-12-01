@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
@@ -6,6 +5,7 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { protocol } from './fixtures/setup.js';
+import { factoryClient } from './fixtures/v2-client.js';
 import { stopOwnedProcesses, stopProcess as stop } from './fixtures/processes.js';
 it('reattaches a durable planner run after process death without launching another planner', async () => {
   const host = await protocol();
@@ -15,6 +15,7 @@ it('reattaches a durable planner run after process death without launching anoth
   if (!address || typeof address === 'string') throw new Error('No listener');
   await new Promise<void>((done) => socket.close(() => done()));
   const origin = `http://127.0.0.1:${address.port}`;
+  const client = factoryClient(origin);
   const authorization = `${host.directory}/authorization`;
   await writeFile(authorization, 'Bearer controlled-protocol');
   const env = {
@@ -67,13 +68,11 @@ it('reattaches a durable planner run after process death without launching anoth
       },
       planner: { status: 'running', proposal: { selected: [], deferred: [] } },
     });
-    const submitted = await fetch(`${origin}/api/plan`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: '{}',
-    });
-    expect(submitted.status).toBe(202);
-    const { id } = z.object({ id: z.string().uuid() }).parse(await submitted.json());
+    const submitted = await client.submit('preview-plan', {});
+    const receipt = await client.finish(submitted);
+    if (receipt.state !== 'succeeded' || !receipt.result || !('planId' in receipt.result))
+      throw new Error('Missing accepted plan preview');
+    const id = receipt.result.planId;
     await vi.waitFor(
       async () =>
         expect(
@@ -87,15 +86,13 @@ it('reattaches a durable planner run after process death without launching anoth
 
     child = launch();
     await ready();
-    expect(
-      (
-        await fetch(`${origin}/api/plan`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: '{}',
-        })
-      ).status
-    ).toBe(409);
+    await vi.waitFor(async () => {
+      const board = await client.board();
+      expect(board.meta.currentPlanId).toBe(id);
+      expect(
+        Object.values(board.entities.actions).find((action) => action.kind === 'preview-plan')
+      ).toMatchObject({ availability: { state: 'disabled' } });
+    });
     await host.save({
       planning: {
         issues: [
@@ -115,12 +112,10 @@ it('reattaches a durable planner run after process death without launching anoth
     });
     await vi.waitFor(
       async () => {
-        const recovered = await fetch(`${origin}/api/plan/${id}`);
+        const recovered = await fetch(`${origin}/api/v2/plans/${encodeURIComponent(id)}`);
         expect(recovered.status).toBe(200);
         expect(await recovered.json()).toMatchObject({
-          id,
-          phase: 'succeeded',
-          result: { kind: 'preview', selected: [] },
+          attempt: { id, phase: 'succeeded', result: { selected: [] } },
         });
       },
       { timeout: 10000, interval: 50 }

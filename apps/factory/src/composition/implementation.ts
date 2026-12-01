@@ -82,7 +82,7 @@ import {
   t3Observations,
   t3ObserverCredential,
 } from '../adapters/t3/index.js';
-import { operationsServer } from '../http/index.js';
+import { factoryServer } from '../http/index.js';
 import { command, stateDirectory } from '../platform/index.js';
 import { telemetry } from './telemetry.js';
 import { v2Producer } from './v2.js';
@@ -508,7 +508,10 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
                   Effect.gen(function* () {
                     const observed = yield* issues.inspect(number);
                     return {
-                      allowed: eligible(observed),
+                      allowed: eligible({
+                        ...observed,
+                        blockersReady: observed.blockersReady || !!observed.joinRequired,
+                      }),
                       blockersReady: observed.blockersReady,
                       verifiedAt: yield* systemTime.now(),
                       evidence: observed.prerequisite?.evidence,
@@ -569,17 +572,6 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
     const discovery = await runtime.runPromise(PlanningDiscovery);
     const planningSafety = await runtime.runPromise(PlanningSafety);
     recoveryAdmission = scheduler.authorizeRecovery;
-    const job: Job = {
-      retry: (command) =>
-        Effect.flatMap(scheduler.status(), (snapshot) =>
-          scheduler.retry(command, snapshot.state.revision)
-        ),
-      status: () =>
-        Effect.map(scheduler.status(), (value) => value.jobs[0] ?? { kind: 'empty' as const }),
-      start: (command) => scheduler.start(command),
-      resume: (command) => scheduler.resume(command),
-      cancel: (id) => scheduler.cancel(id),
-    };
     const observations = await runtime.runPromise(Observations);
     const threadService = await runtime.runPromise(Threads);
     const threads = {
@@ -698,20 +690,9 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
       run: (effect) => runtime.runPromise(effect, { signal: requests.signal }),
     });
     startupCleanup.push(() => v2.close());
-    const app = operationsServer({
-      clientActivity: refreshes.client,
-      v2: v2.data,
-      threads: threads.snapshot,
-      base: configuration.FACTORY_BASE,
-      job,
-      scheduler,
-      snapshot: () =>
-        Effect.all({ schedule: observations.schedule(), threads: threads.snapshot() }).pipe(
-          Effect.map(({ schedule, threads }) => ({ ...schedule, threads }))
-        ),
-      attempts,
-      run: (effect) => runtime.runPromise(effect, { signal: requests.signal }),
-    });
+    const run = <A>(effect: Effect.Effect<A, Unavailable>) =>
+      runtime.runPromise(effect, { signal: requests.signal });
+    const app = factoryServer(v2.data, refreshes.client);
     startupCleanup.push(() => app.close());
     await runtime.runPromise(
       Effect.tryPromise(() =>
@@ -800,7 +781,22 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
         }
       })());
     startupCleanup.length = 0;
-    return { app, close };
+    return {
+      app,
+      close,
+      schedule: () =>
+        run(
+          Effect.all({ schedule: observations.schedule(), threads: threads.snapshot() }).pipe(
+            Effect.map(({ schedule, threads }) => ({ ...schedule, threads }))
+          )
+        ),
+      configure: (command: Parameters<Scheduler['configure']>[0]) =>
+        run(scheduler.configure(command)),
+      start: (issue: number) =>
+        run(scheduler.start({ issue, context: '', base: configuration.FACTORY_BASE })),
+      submitPreview: () => attempts.submit(),
+      observePreview: (id: string) => attempts.observe(id),
+    };
   } catch (cause) {
     requests.abort();
     const failures: unknown[] = [];

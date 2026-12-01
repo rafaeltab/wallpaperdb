@@ -81,8 +81,10 @@ export function gatewayConfig(compiled: boolean) {
         ],
         coverage: {
           provider: 'v8',
-          include: compiled ? ['dist/compiled/src/**/*.{js,mjs}'] : ['src/**/*.{ts,mts}'],
-          ...(compiled && { autoAttachSubprocess: true }),
+          include: compiled
+            ? ['dist/compiled/src/**/*.{js,mjs}', '**/packages/core/dist/src/**/*.js']
+            : ['src/**/*.{ts,mts}'],
+          ...(compiled && { autoAttachSubprocess: true, allowExternal: true }),
           exclude: ['**/*.test.*', '**/*.d.ts'],
           reportsDirectory: './coverage/integration',
         },

@@ -45,6 +45,7 @@ on:
 permissions:
   contents: read
   actions: read
+  id-token: write
 
 concurrency:
   group: mutation-pilot-${{ github.event.pull_request.number || github.ref }}
@@ -58,6 +59,7 @@ jobs:
     # Budget expiry stops the coordinator before upload's separate deadline.
     timeout-minutes: 110
     env:
+      USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
       SCOPE: ${{ github.event_name == 'pull_request' && 'changed' || inputs.scope || 'all' }}
       SELECT_SUITE: ${{ inputs.suite || 'all' }}
       BUDGET: ${{ github.event_name == 'pull_request' && '900' || inputs.budget || '3600' }}
@@ -85,11 +87,22 @@ jobs:
       - name: Verify effective tools
         timeout-minutes: 2
         run: make toolchain
-      - name: Install and build
+      - name: Install dependencies
+        timeout-minutes: 15
+        run: make install
+      - name: Set up Vercel Remote Cache
+        if: env.USE_VERCEL_CACHE == 'true'
+        uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          team: ${{ vars.TURBO_TEAM }}
+      - name: Build
         timeout-minutes: 15
         run: |
-          make install
-          make build
+          make build TURBO_FLAGS='--filter=!@wallpaperdb/web'
+          # Vite reads generated dotenv files whose values vary by workflow.
+          TURBO_TOKEN='' TURBO_TEAM='' make build PACKAGE=web
       - name: Import explicitly selected acceptance checkpoint
         if: github.event_name != 'pull_request' && inputs.import_run != ''
         timeout-minutes: 2
@@ -116,6 +129,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
           EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ github.event_name != 'pull_request' && github.token || '' }}
+          TURBO_TOKEN: ''
+          TURBO_TEAM: ''
         run: |
           [[ "$BUDGET" =~ ^[0-9]+$ ]] && (( BUDGET >= 1 && BUDGET <= 3600 )) || exit 1
           [[ "$QUANTUM" =~ ^[0-9]+$ ]] && (( QUANTUM >= 1 && QUANTUM <= 600 )) || exit 1

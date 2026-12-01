@@ -74,12 +74,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ci-coverage-${{ matrix.shard }}
-          path: |
-            apps/*/coverage/**/lcov.info
-            packages/*/coverage/**/lcov.info
-            apps/*/coverage/**/coverage-final.json
-            packages/*/coverage/**/coverage-final.json
-            coverage/receipts/*.json
+          path: coverage/coverage-final.json
           if-no-files-found: error
 
       - name: Verify normal CRAP reporting
@@ -111,18 +106,20 @@ jobs:
       - name: Verify effective tools
         run: make toolchain
 
-      - name: Install dependencies for verified coverage merge
+      - name: Install dependencies for coverage merge
         run: make install
 
       - name: Restore repository coverage
         uses: actions/download-artifact@v4
         with:
           name: ci-coverage-repository
+          path: coverage/shards/repository
 
       - name: Restore Factory coverage
         uses: actions/download-artifact@v4
         with:
           name: ci-coverage-factory
+          path: coverage/shards/factory
 
       - name: Merge coverage reports
         run: make run PACKAGE=root SCRIPT=coverage:merge

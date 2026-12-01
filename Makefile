@@ -58,7 +58,7 @@ TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
         format lint lint-fix check-types check run docker-status docker-run \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs \
         migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
-        coverage coverage-summary crap check-crap \
+        coverage coverage-tasks coverage-summary crap check-crap \
         worktree-remove ci clean toolchain
 
 help: ## Show commands and selectors
@@ -220,7 +220,11 @@ nats-stream-info: ## Inspect WALLPAPER stream
 
 coverage: ## Run maintained unit/integration coverage (optional PACKAGE)
 	@$(MAKE) build PACKAGE=scripts
-	@node packages/coverage-runtime/dist/command.mjs $(if $(PACKAGE),--package "$(PACKAGE)")
+	@node packages/coverage-runtime/dist/command.mjs $(if $(PACKAGE),--package "$(PACKAGE)") $(if $(filter 1,$(FORCE)),--force)
+
+COVERAGE_TASK ?= test:unit test:integration
+coverage-tasks: ## Run the Turbo tasks used by coverage
+	@$(if $(filter --dry%,$(COVERAGE_FILTERS)),,node scripts/docker-validation.ts --label coverage --) $(TURBO) run $(COVERAGE_TASK) $(COVERAGE_FILTERS) $(if $(filter 1,$(FORCE)),--force) --concurrency=1
 
 coverage-summary: ## Summarize existing test coverage
 	@node scripts/coverage-summary.ts
@@ -242,7 +246,7 @@ ci: ## Run local checks excluding E2E (FORCE=1 bypasses cache; always all packag
 	@set -e; \
 	start_time=$$(date +%s); \
 	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force); \
-	node packages/coverage-runtime/dist/command.mjs; \
+	node packages/coverage-runtime/dist/command.mjs $(if $(filter 1,$(FORCE)),--force); \
 	end_time=$$(date +%s); \
 	duration=$$((end_time - start_time)); \
 	echo ""; \

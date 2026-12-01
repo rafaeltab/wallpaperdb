@@ -1,9 +1,9 @@
 # Coverage runtime
 
-Private tooling for collecting source-bound test coverage and merging verified tier receipts. Repository orchestration supplies the checkout location and application policy.
+Private tooling for merging the coverage reports produced by the regular test tasks.
 
 ## Capabilities
 
-The runtime retains raw measurements, validates coverage counters, and publishes JSON, LCOV and HTML reports. Receipt merging verifies the selected tier inventory, checkout identity and original source hashes before publishing an aggregate.
+The runtime validates coverage counters and source paths, merges the expected Vitest reports, and publishes JSON, LCOV, and HTML.
 
 The runtime's commands execute compiled ESM. See the [coverage guide](../../docs/coverage.md) for collection and qualification limits.

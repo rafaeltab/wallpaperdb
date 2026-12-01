@@ -24,6 +24,54 @@
 		"packages/test-logger/src/**"
 	],
 	"tasks": {
+		"//#coverage": {
+			"cache": false,
+			"dependsOn": [
+				"@wallpaperdb/scripts#build",
+				"//#test:integration",
+				"@wallpaperdb/asset#test:unit",
+				"@wallpaperdb/asset#test:integration",
+				"@wallpaperdb/color-extractor#test:unit",
+				"@wallpaperdb/color-extractor#test:integration",
+				"@wallpaperdb/factory#test:unit",
+				"@wallpaperdb/factory#test:integration",
+				"@wallpaperdb/gateway#test:unit",
+				"@wallpaperdb/gateway#test:integration",
+				"@wallpaperdb/ingestor#test:unit",
+				"@wallpaperdb/ingestor#test:integration",
+				"@wallpaperdb/tags#test:unit",
+				"@wallpaperdb/tags#test:integration",
+				"@wallpaperdb/user#test:unit",
+				"@wallpaperdb/user#test:integration",
+				"@wallpaperdb/variant-generator#test:unit",
+				"@wallpaperdb/variant-generator#test:integration",
+				"@wallpaperdb/wallpaper#test:unit",
+				"@wallpaperdb/wallpaper#test:integration",
+				"@wallpaperdb/web#test:unit",
+				"@wallpaperdb/web#test:integration",
+				"@wallpaperdb/web-e2e#test:unit",
+				"@wallpaperdb/auth#test:unit",
+				"@wallpaperdb/biome-test-rules#test:unit",
+				"@wallpaperdb/core#test:unit",
+				"@wallpaperdb/core#test:integration",
+				"@wallpaperdb/coverage-runtime#test:unit",
+				"@wallpaperdb/crap-typescript-core#test:unit",
+				"@wallpaperdb/events#test:unit",
+				"@wallpaperdb/profile-markdown#test:unit",
+				"@wallpaperdb/react-muuri#test:unit",
+				"@wallpaperdb/react-muuri#test:integration",
+				"@wallpaperdb/url-ipv4-resolver#test:unit",
+				"@wallpaperdb/infra-local#test:unit",
+				"@wallpaperdb/scripts#test:unit"
+			],
+			"outputs": [
+				"coverage/coverage-final.json",
+				"coverage/lcov.info",
+				"coverage/lcov-report/**",
+				"coverage/coverage-summary.json",
+				"coverage/compiled-manifest.json"
+			]
+		},
 		"//#format": {
 			"cache": false
 		},
@@ -163,7 +211,13 @@
 			"cache": false
 		},
 		"//#test:integration": {
-			"dependsOn": ["@wallpaperdb/vitest-config#build"],
+			"dependsOn": [
+				"@wallpaperdb/vitest-config#build",
+				"@wallpaperdb/asset#build",
+				"@wallpaperdb/gateway#build",
+				"@wallpaperdb/ingestor#build",
+				"@wallpaperdb/user#build"
+			],
 			"inputs": [
 				"package.json",
 				"pnpm-lock.yaml",

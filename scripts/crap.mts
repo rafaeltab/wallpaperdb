@@ -93,11 +93,6 @@ async function sourceFiles(workspaces: Workspace[]) {
 async function produceCoverage(workspaces: Workspace[]) {
   const participants = workspaces.filter(({ tasks }) => tasks.length > 0);
   assert(participants.length > 0, 'No unit or integration coverage tasks found');
-  // Removing only declared tier outputs forces this invocation to obtain them
-  // from successful execution or a current Turbo cache restoration.
-  for (const { tasks } of participants) {
-    for (const { output } of tasks) await rm(output, { recursive: true, force: true });
-  }
   const stdio: Array<'ignore' | number | NodeJS.WriteStream> = ['ignore', process.stderr, process.stderr];
   const fd = Number(process.env.WALLPAPERDB_DOCKER_LEASE_FD);
   try {

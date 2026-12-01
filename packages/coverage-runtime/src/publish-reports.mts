@@ -36,12 +36,16 @@ export function coverageMap(data: unknown) {
 	}
 	return istanbul.createCoverageMap(normalized);
 }
-export async function publishReports(data: unknown, directory: string) {
+export async function publishReports(
+	data: unknown,
+	directory: string,
+	json = data,
+) {
 	const map = coverageMap(data);
 	await mkdir(directory, { recursive: true });
 	// Keep the producer's original maps in tier JSON. Counts are the same ones
 	// used by all renderers; format normalization matches the normal CRAP reader.
-	await writeFile(`${directory}/coverage-final.json`, JSON.stringify(data));
+	await writeFile(`${directory}/coverage-final.json`, JSON.stringify(json));
 	const context = report.createContext({ dir: directory, coverageMap: map });
 	for (const name of ["lcovonly", "json-summary", "html"])
 		reporters.create(name).execute(context);

@@ -1,406 +1,203 @@
 #!/usr/bin/env node
-import type { Generation } from "./contract.mjs";
-import type { SpawnSyncOptions } from "node:child_process";
-import type { Tier, Report, SourceIdentities } from "./contract.mjs";
-import { z } from "zod";
-import { readJson, inventorySchema, selectionSchema } from "./json.mjs";
-import { repositoryRoot } from "./repository-root.mjs";
-import { reportInput } from "./report-input.mjs";
-import { checkoutIdentity, checkoutSourceHashes } from "./artifacts.mjs";
-// Maintained producer for the existing unit/integration report and CRAP contracts.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { readlinkSync } from "node:fs";
 import {
-	closeSync,
-	openSync,
-	readFileSync,
-	readlinkSync,
-	unlinkSync,
-	writeFileSync,
-} from "node:fs";
-import {
-	cp,
-	glob,
 	mkdir,
-	mkdtemp,
-	readdir,
+	open,
 	readFile,
+	readdir,
 	rm,
+	unlink,
 	writeFile,
 } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { publishReports } from "./publish-reports.mjs";
-import { mergeReceipts, writeReceipt } from "./receipts.mjs";
+import { coverageWorkspaces } from "./inventory.mjs";
+import { coverageMap, publishReports } from "./publish-reports.mjs";
+import { reportInput } from "./report-input.mjs";
+import { repositoryRoot } from "./repository-root.mjs";
 
-const root = repositoryRoot(),
-	base = resolve(root, ".coverage-runtime/production");
-const pointer = resolve(base, "latest.json"),
-	sha = (bytes: string | Uint8Array) =>
-		createHash("sha256").update(bytes).digest("hex");
-const json = readJson;
-export async function verifySourceIdentity(
-	path: string,
-	sourceHashes: SourceIdentities,
-) {
-	const expected = sourceHashes[path];
-	assert.ok(
-		typeof expected === "string",
-		`Missing compiled source identity: ${path}`,
-	);
-	assert.equal(
-		sha(await readFile(path)),
-		expected,
-		`Coverage source changed since compilation: ${path}`,
-	);
-	return expected;
-}
-export async function clearAggregate(directory = resolve(root, "coverage")) {
-	// The normal CRAP caller owns this lock through coverage and analysis.
-	// Clearing a report must never release that caller's concurrency contract.
+const root = repositoryRoot();
+const output = resolve(root, "coverage");
+const shards = ["repository", "factory"];
+
+export async function clearAggregate(directory = output) {
 	await mkdir(directory, { recursive: true });
 	for (const name of await readdir(directory))
-		if (name !== ".crap-lock")
+		if (![".crap-lock", ".producer.lock", "shards"].includes(name))
 			await rm(resolve(directory, name), { recursive: true, force: true });
 }
-function environment(extra: NodeJS.ProcessEnv = {}) {
-	const env: NodeJS.ProcessEnv = {
-		...process.env,
-		...extra,
-		MAKEFLAGS: (process.env.MAKEFLAGS || "").split(" -- ")[0],
-	};
-	for (const key of [
-		"MAKEOVERRIDES",
-		"ARGS",
-		"SCRIPT",
-		"PACKAGE",
-		"PACKAGES",
-		"TURBO_FLAGS",
-	])
-		delete env[key];
-	return env;
-}
-function make(args: string[], extra: NodeJS.ProcessEnv = {}) {
-	const stdio: Exclude<SpawnSyncOptions["stdio"], string | undefined> = [
-			"inherit",
-			"inherit",
-			"inherit",
-		],
-		fd = Number(process.env.WALLPAPERDB_DOCKER_LEASE_FD);
+
+async function openProducerLock(path: string) {
 	try {
-		if (
-			fd >= 3 &&
-			readlinkSync(`/proc/self/fd/${fd}`) ===
-				process.env.WALLPAPERDB_DOCKER_LEASE_FILE
-		) {
-			while (stdio.length <= fd) stdio.push("ignore");
-			stdio[fd] = fd;
-		}
-	} catch {}
-	const child = spawnSync("make", args, {
-		cwd: root,
-		env: environment(extra),
-		stdio,
-	});
-	assert.equal(
-		child.status,
-		0,
-		`Coverage command failed: make ${args.join(" ")} (${child.signal || child.status})`,
-	);
-}
-function inside(workspace: string, path: string) {
-	const rel = relative(resolve(root, workspace), path);
-	assert.ok(
-		rel && !rel.startsWith("..") && !isAbsolute(rel),
-		`Coverage path is outside its workspace: ${path}`,
-	);
-}
-async function main() {
-	const args = process.argv.slice(2);
-	let selected: string[] | undefined;
-	for (let i = 0; i < args.length; i++) {
-		assert.ok(
-			["--package", "--packages"].includes(args[i]),
-			`Unknown coverage argument: ${args[i]}`,
-		);
-		selected = args[++i]?.split(",");
-		assert.ok(
-			selected?.every((n) => /^[a-z0-9-]+$/.test(n)),
-			"Select workspace short names",
-		);
-	}
-	await mkdir(base, { recursive: true });
-	const lock = `${base}/producer.lock`;
-	try {
-		const old = z
-			.object({ pid: z.number().int().positive() })
-			.parse(JSON.parse(readFileSync(lock, "utf8")));
-		try {
-			process.kill(old.pid, 0);
-		} catch (error) {
-			if (error instanceof Error && "code" in error && error.code === "ESRCH")
-				unlinkSync(lock);
-			else throw error;
+		const pid = Number(await readFile(path, "utf8"));
+		if (Number.isSafeInteger(pid) && pid > 0) {
+			try {
+				process.kill(pid, 0);
+			} catch (error) {
+				if (
+					!(error instanceof Error && "code" in error && error.code === "ESRCH")
+				)
+					throw error;
+				await unlink(path);
+			}
 		}
 	} catch (error) {
 		if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
 			throw error;
 	}
-	const handle = openSync(lock, "wx");
-	writeFileSync(handle, JSON.stringify({ pid: process.pid }));
-	closeSync(handle);
-	const initialIdentity = checkoutIdentity(root);
-	const sourceHashesAtStart = checkoutSourceHashes(root);
-	const attempt = await mkdtemp(`${base}/attempt-`);
-	let outputs: string[] = [];
-	await writeFile(pointer, JSON.stringify({ status: "running", attempt }));
+	const handle = await open(path, "wx");
 	try {
-		make(["run", "PACKAGE=scripts", "SCRIPT=coverage:inventory"], {
-			WALLPAPERDB_COVERAGE_REPO_OUTPUT_ROOT: attempt,
-		});
-		const inventory = inventorySchema.parse(
-			await json(`${attempt}/matrix.json`),
-		);
-		const rows = inventory.tiers.filter(
-			(r) =>
-				["test:unit", "test:integration"].includes(r.script) &&
-				(!selected ||
-					selected.includes(
-						r.workspace === "."
-							? "root"
-							: r.workspace === "infra"
-								? "infra-local"
-								: r.workspace.split("/").at(-1) || "",
-					)),
-		);
-		const shard = process.env.CI_WORKSPACE_FILTER;
-		if (shard) {
-			assert.ok(
-				["@wallpaperdb/factory", "!@wallpaperdb/factory"].includes(shard),
-				"Unsupported CI shard",
-			);
-			for (let i = rows.length - 1; i >= 0; i--)
-				if (
-					(rows[i].workspace === "apps/factory") !==
-					(shard === "@wallpaperdb/factory")
-				)
-					rows.splice(i, 1);
-		}
-		assert.ok(rows.length, "No unit/integration coverage producers selected");
-		for (const name of selected || [])
-			assert.ok(
-				rows.some(
-					(row) =>
-						(row.workspace === "."
-							? "root"
-							: row.workspace === "infra"
-								? "infra-local"
-								: row.workspace.split("/").at(-1)) === name,
-				),
-				`No unit/integration coverage producer for ${name}`,
-			);
+		await handle.writeFile(String(process.pid));
+	} finally {
+		await handle.close();
+	}
+}
 
-		const workspaces = [...new Set(rows.map((r) => r.workspace))];
-		outputs = workspaces.flatMap((workspace) =>
-			["unit", "integration"].map((tier) =>
-				resolve(root, workspace, "coverage", tier),
-			),
-		);
-		const manifest: Generation = {
-			attempt,
-			status: "running",
-			workspaces,
-			outputs: [],
-			sourceHashes: {},
-			scope:
-				"all selected configured unit/integration tests, including noncoverage tiers",
-		};
-		// Clear declared outputs before work starts. A failed generation cannot
-		// expose a previous success to CRAP, merge or coverage-summary.
-		for (const workspace of workspaces)
-			for (const tier of ["unit", "integration"])
-				await rm(resolve(root, workspace, "coverage", tier), {
-					recursive: true,
-					force: true,
-				});
-		await clearAggregate();
-		const filters = workspaces
-			.map((w) =>
-				w === "."
-					? "--filter=//"
-					: `--filter=@wallpaperdb/${w === "infra" ? "infra-local" : w.split("/").at(-1)}...`,
-			)
-			.join(" ");
-		make(["build", `TURBO_FLAGS=${filters} --concurrency=1`]);
-		const produced: Produced[] = [],
-			nonproducers = [];
-		for (const row of rows) {
-			const command = [
-				"run",
-				"PACKAGE=scripts",
-				"SCRIPT=coverage:tier",
-				`ARGS=${row.id}`,
-			];
-			make(
-				row.containers
-					? [
-							"docker-run",
-							`ARGS=make run PACKAGE=scripts SCRIPT=coverage:tier ARGS="${row.id}"`,
-						]
-					: command,
-				{ WALLPAPERDB_COVERAGE_REPO_OUTPUT_ROOT: attempt },
-			);
-			const latest = z
-					.object({ directory: z.string() })
-					.parse(await json(`${attempt}/runs/${row.id}/latest.json`)),
-				directory = latest.directory;
-			const exit = z
-				.object({
-					code: z.number(),
-					implementationChangedDuringRun: z.boolean(),
-				})
-				.parse(await json(`${directory}/exit.json`));
-			assert.equal(exit.code, 0);
-			assert.equal(
-				exit.implementationChangedDuringRun,
-				false,
-				"Tooling changed during coverage run",
-			);
-			if (!row.coverage) {
-				nonproducers.push(row);
-				continue;
-			}
-			const selection = selectionSchema.parse(
-					await json(`${directory}/selection.json`),
-				),
-				rawPath = `${directory}/coverage/coverage-final.json`;
-			const data = reportInput(await json(rawPath), root, row.workspace);
-			for (const path of Object.keys(data)) {
-				manifest.sourceHashes[path] = await verifySourceIdentity(
-					path,
-					sourceHashesAtStart,
-				);
-			}
-			for (const pattern of selection.originalCoverage?.include || []) {
-				const excluded = new Set();
-				for (const p of selection.originalCoverage?.exclude || [])
-					for await (const f of glob(p, { cwd: resolve(root, row.runtime) }))
-						excluded.add(f);
-				for await (const file of glob(pattern, {
-					cwd: resolve(root, row.runtime),
-					exclude: ["dist/**"],
-				}))
-					if (!excluded.has(file))
-						assert.ok(
-							data[resolve(root, row.runtime, file)],
-							`Missing original coverage source: ${file}`,
-						);
-			}
-			const override = row.args
-				.find((a) => a.startsWith("--coverage.reportsDirectory="))
-				?.split("=")
-				.slice(1)
-				.join("=");
-			const reports =
-				override || selection.originalCoverage?.reportsDirectory || "coverage";
-			const destination = resolve(root, row.runtime, reports);
-			inside(row.workspace, destination);
-			assert.ok(
-				relative(
-					resolve(root, row.workspace, "coverage"),
-					destination,
-				).startsWith("..") === false,
-				"Unexpected report destination",
-			);
-			produced.push({
-				id: row.id,
-				data,
-				row,
-				rawPath,
-				destination,
-			});
-		}
-		assert.equal(
-			checkoutIdentity(root),
-			initialIdentity,
-			"Checkout changed during coverage generation",
-		);
-		for (const item of produced) {
-			item.stage = resolve(attempt, "published", item.id);
-			await publishReports(item.data, item.stage);
-		}
-		// Publish only after every test, inventory check and renderer succeeded.
-		for (const item of produced) {
-			assert.ok(item.stage);
-			await cp(item.stage, item.destination, { recursive: true });
-			const path = `${item.destination}/coverage-final.json`;
-			manifest.outputs.push({
-				id: item.id,
-				workspace: item.row.workspace,
-				path,
-				sha256: sha(await readFile(path)),
-				rawReport: item.rawPath,
-			});
-		}
-		manifest.status = "success";
-		const path = `${attempt}/manifest.json`;
-		await writeFile(path, JSON.stringify(manifest, null, 2));
-		await writeFile(
-			pointer,
-			JSON.stringify({ status: "success", attempt, manifest: path }),
-		);
-		for (const row of nonproducers)
-			await writeReceipt(
-				resolve(root, "coverage/receipts"),
-				root,
-				row,
-				null,
-				{},
-			);
-		for (const item of produced) {
-			const identities = Object.fromEntries(
-				Object.keys(item.data).map((path) => [
-					path,
-					manifest.sourceHashes[path],
+function runTasks(filters: string[], force: boolean, all: boolean) {
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		MAKEFLAGS: (process.env.MAKEFLAGS || "").split(" -- ")[0],
+	};
+	for (const key of ["MAKEOVERRIDES", "PACKAGE", "ARGS", "SCRIPT"])
+		delete env[key];
+	const args = [
+		"coverage-tasks",
+		...(all
+			? ["COVERAGE_TASK=coverage", "COVERAGE_FILTERS=--filter=//"]
+			: [
+					`COVERAGE_FILTERS=${filters.map((name) => `--filter=${name}`).join(" ")}`,
 				]),
-			);
-			await writeReceipt(
-				resolve(root, "coverage/receipts"),
-				root,
-				item.row,
-				item.data,
-				identities,
-			);
+		`FORCE=${force ? 1 : 0}`,
+	];
+	const stdio: Array<"inherit" | "ignore" | number> = [
+		"inherit",
+		"inherit",
+		"inherit",
+	];
+	const fd = Number(env.WALLPAPERDB_DOCKER_LEASE_FD);
+	if (
+		Number.isSafeInteger(fd) &&
+		fd >= 3 &&
+		readlinkSync(`/proc/self/fd/${fd}`) === env.WALLPAPERDB_DOCKER_LEASE_FILE
+	) {
+		while (stdio.length <= fd) stdio.push("ignore");
+		stdio[fd] = fd;
+	}
+	const result = spawnSync("make", args, { cwd: root, env, stdio });
+	if (result.error) throw result.error;
+	assert.equal(result.status, 0, "Coverage test tasks failed");
+}
+
+async function main() {
+	const args = process.argv.slice(2);
+	let selected: string[] | undefined;
+	let force = false;
+	let mode = "run";
+	for (const [index, arg] of args.entries()) {
+		if (index && ["--package", "--packages"].includes(args[index - 1]))
+			continue;
+		switch (arg) {
+			case "--force":
+				force = true;
+				break;
+			case "--merge-only":
+				mode = "merge";
+				break;
+			case "--merge-shards":
+				mode = "shards";
+				break;
+			case "--package":
+			case "--packages":
+				selected = args[index + 1]?.split(",");
+				assert.ok(
+					selected?.every((name) => /^[a-z0-9-]+$/.test(name)),
+					"Select workspace short names",
+				);
+				break;
+			default:
+				throw new Error(`Unknown coverage argument: ${arg}`);
 		}
-		await mergeReceipts(root, rows);
-		console.error(
-			`Compiled coverage: ${workspaces.join(", ")}; ${rows.length} tiers. Manifest: ${path}`,
+	}
+	const shard = mode === "shards" ? undefined : process.env.CI_WORKSPACE_FILTER;
+	assert.ok(
+		!shard || ["@wallpaperdb/factory", "!@wallpaperdb/factory"].includes(shard),
+		"Unsupported CI shard",
+	);
+	const all = !shard && !selected;
+	const workspaces = (await coverageWorkspaces(root)).filter(({ name }) => {
+		const short = name === "//" ? "root" : name.split("/").at(-1);
+		if (
+			selected &&
+			!selected.some(
+				(value) =>
+					value === short || (value === "infra" && short === "infra-local"),
+			)
+		)
+			return false;
+		if (!shard) return true;
+		return (
+			(name === "@wallpaperdb/factory") === (shard === "@wallpaperdb/factory")
 		);
-	} catch (error) {
-		for (const output of outputs)
-			await rm(output, { recursive: true, force: true });
+	});
+	assert.ok(
+		workspaces.length,
+		"No unit/integration coverage producers selected",
+	);
+	const reports =
+		mode === "shards"
+			? shards.map((name) => ({
+					path: `coverage/shards/${name}/coverage-final.json`,
+					workspace: ".",
+				}))
+			: workspaces.flatMap(({ directory, reports }) =>
+					reports.map((path) => ({
+						path: `${path}/coverage-final.json`,
+						workspace: directory,
+					})),
+				);
+
+	// The root Turbo merge runs as the final task under the caller's lock.
+	const lock = resolve(output, ".producer.lock");
+	await mkdir(output, { recursive: true });
+	if (mode === "run") await openProducerLock(lock);
+	try {
 		await clearAggregate();
-		await writeFile(
-			pointer,
-			JSON.stringify({
-				status: "failed",
-				attempt,
-				error: error instanceof Error ? error.message : String(error),
+		if (mode === "run") {
+			for (const { path } of reports)
+				await rm(resolve(root, path), { force: true });
+			runTasks(
+				workspaces.map(({ name }) => name),
+				force,
+				all,
+			);
+			if (all) return;
+		}
+		const merged = coverageMap({});
+		for (const { path, workspace } of reports) {
+			const data = JSON.parse(await readFile(resolve(root, path), "utf8"));
+			merged.merge(coverageMap(reportInput(data, root, workspace)));
+		}
+		const portable = Object.fromEntries(
+			merged.files().map((absolute) => {
+				const path = relative(root, absolute).split(sep).join("/");
+				return [path, { ...merged.fileCoverageFor(absolute).toJSON(), path }];
 			}),
 		);
+		await publishReports(merged.toJSON(), output, portable);
+		await writeFile(
+			resolve(output, "compiled-manifest.json"),
+			JSON.stringify({
+				workspaces: workspaces.map(({ directory }) => directory),
+				reports: reports.map(({ path }) => path),
+			}),
+		);
+	} catch (error) {
+		await clearAggregate();
 		throw error;
 	} finally {
-		unlinkSync(lock);
+		if (mode === "run") await unlink(lock);
 	}
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
-
-interface Produced {
-	id: string;
-	data: Report;
-	row: Tier;
-	rawPath: string;
-	destination: string;
-	stage?: string;
-}

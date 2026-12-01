@@ -10,5 +10,5 @@
 		"sourceMap": true,
 		"inlineSources": true
 	},
-	"include": ["operator-inbox.ts", "merge-coverage.mts"]
+	"include": ["operator-inbox.ts"]
 }

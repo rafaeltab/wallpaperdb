@@ -7,9 +7,7 @@ export default defineBaseConfig({
 		testTimeout: 120_000,
 		coverage: {
 			autoAttachSubprocess: true,
-			include: ["src/**/*.mts", "src/**/*.ts", "dist/run-tier.mjs"],
-			// The launcher only runs as a compiled child. Its map names the source.
-			exclude: ["src/run-tier.mts"],
+			include: ["src/**/*.mts", "src/**/*.ts"],
 			reportsDirectory: "coverage/unit",
 		},
 	},

@@ -13,7 +13,7 @@ if (fs.existsSync(manifestPath)) {
 }
 
 if (!fs.existsSync(coveragePath)) {
-	console.log("No coverage found. Run: make test-unit test-integration");
+	console.log("No coverage found. Run: make coverage");
 	process.exit(1);
 }
 

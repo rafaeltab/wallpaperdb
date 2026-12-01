@@ -24,7 +24,7 @@ export function testRestackRestart(boundary: string, edit = '') {
     const marker = join(host.directory, 'held');
     const release = join(host.directory, 'release');
     const releaseRetarget = join(host.directory, 'release-base');
-    const checkGroupSetup = boundary === 'group' && !edit;
+    const checkPublicationSetup = boundary === 'group' || boundary === 'remote';
     const holdRetargetOnRestart =
       boundary === 'recovery-send' || (['local', 'restack'].includes(boundary) && !edit);
     if (boundary === 'local' || boundary === 'remote') {
@@ -113,7 +113,7 @@ exec ${quote(originalGit)} "$@"
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ issue: 5 }),
       });
-      const pending = checkGroupSetup
+      const pending = checkPublicationSetup
         ? request.then(
             (response) => {
               postOutcome = `HTTP ${response.status}`;
@@ -125,37 +125,50 @@ exec ${quote(originalGit)} "$@"
         : request.catch(() => undefined);
       const held = async () => expect(await readFile(marker, 'utf8')).toBe(boundary);
       const setupWait = { timeout: 10000, interval: 30 };
-      if (checkGroupSetup) {
+      if (checkPublicationSetup) {
         const members = [101, 102, 103, 104];
-        // A reply can precede the scheduler's continuation of the retained request.
+        // The POST may reply before the scheduler continues its retained request.
         const stopped = () => child.exitCode !== null || child.signalCode !== null;
-        const waitForProgress = async <A>(check: () => Promise<A>) => {
+        let phase = 'retained join request';
+        const waitForProgress = async <A>(name: string, check: () => Promise<A>) => {
+          phase = name;
           const observed = await vi.waitFor(
             async () => (stopped() ? undefined : { value: await check() }),
             setupWait
           );
-          if (!observed || stopped()) throw new Error('Factory exited before the held group POST');
+          if (!observed || stopped())
+            throw new Error('Factory exited before the publication boundary');
           return observed.value;
         };
-        let phase = 'retained join intent';
         try {
-          heldOperation = await waitForProgress(async () => {
+          const operation = await waitForProgress('retained join request', async () => {
             const directory = await retainedJoinDirectory();
             expect(await readRecord(directory, 'request.json')).toEqual({ numbers: [3, 4] });
-            expect(await readRecord(directory, 'intent.json')).toMatchObject({
-              numbers: [3, 4],
-              members,
-            });
             return directory;
           });
-          phase = 'held group POST';
-          await waitForProgress(held);
-          expect(await readRecord(heldOperation, 'group-claim.json')).toEqual({ members });
-          const live = JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8'));
-          expect(live).toMatchObject({
-            prs: { 104: { base: 'D' } },
-            groups: [{ pull_requests: members.map((number) => ({ number })) }],
+          heldOperation = operation;
+          const intent = await waitForProgress('retained replay intent', async () => {
+            const record = await readRecord(operation, 'intent.json');
+            expect(record).toMatchObject({ numbers: [3, 4], members });
+            return record;
           });
+          if (boundary === 'group') {
+            await waitForProgress('retained group claim', async () => {
+              expect(await readRecord(operation, 'group-claim.json')).toEqual({ members });
+            });
+            await waitForProgress('held group POST', held);
+            const live = JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8'));
+            expect(live).toMatchObject({
+              prs: { 104: { base: 'D' } },
+              groups: [{ pull_requests: members.map((number) => ({ number })) }],
+            });
+          } else {
+            await waitForProgress('held Git post-receive hook', held);
+            const remoteHead = git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
+            expect(remoteHead).not.toBe(f.c);
+            expect(intent).toMatchObject({ replay: [{ branch: 'C', next: remoteHead }] });
+          }
+          expect(await readRecord(operation, 'complete.json')).toBeNull();
           expect(stopped()).toBe(false);
         } catch (cause) {
           const calls = await host.calls().catch(() => []);
@@ -176,11 +189,11 @@ exec ${quote(originalGit)} "$@"
         await vi.waitFor(held, setupWait);
       }
       await stop(child);
-      if (checkGroupSetup) expect(child.signalCode).toBe('SIGKILL');
+      if (checkPublicationSetup) expect(child.signalCode).toBe('SIGKILL');
       await pending;
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(false);
-      if (holdRetargetOnRestart || (['base', 'group', 'remote'].includes(boundary) && !edit)) {
-        heldOperation = await retainedJoinDirectory();
+      if (heldOperation || holdRetargetOnRestart || (boundary === 'base' && !edit)) {
+        heldOperation ??= await retainedJoinDirectory();
         expect(await readRecord(heldOperation, 'request.json')).toEqual({ numbers: [3, 4] });
         expect(await readRecord(heldOperation, 'complete.json')).toBeNull();
       }

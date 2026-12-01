@@ -1,18 +1,16 @@
 {
-	"name": "@wallpaperdb/coverage-runtime",
+	"name": "@wallpaperdb/coverage-tools",
 	"version": "0.0.1",
 	"private": true,
 	"type": "module",
-	"exports": {
-		".": {
-			"types": "./dist/index.d.mts",
-			"import": "./dist/index.mjs"
-		}
+	"bin": {
+		"wallpaperdb-coverage": "./bin/coverage.mjs",
+		"wallpaperdb-crap": "./bin/crap.mjs"
 	},
 	"scripts": {
-		"coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json",
-		"crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts report",
-		"check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts check",
+		"coverage": "node dist/coverage.mjs coverage/workspace coverage/unit/coverage-final.json",
+		"crap": "node dist/crap.mjs report",
+		"check-crap": "node dist/crap.mjs check",
 		"build": "rm -rf dist && tsc --project tsconfig.json",
 		"check-types": "tsc --project tsconfig.json --noEmit && tsc --project tsconfig.test.json",
 		"lint": "biome lint .",
@@ -22,6 +20,7 @@
 		"lint:fix": "biome lint --write ."
 	},
 	"dependencies": {
+		"@wallpaperdb/crap-typescript-core": "workspace:*",
 		"istanbul-lib-coverage": "3.2.2",
 		"@vitest/coverage-v8": "5.0.2",
 		"acorn": "8.15.0",

@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
-import {
-	coverageMap,
-	coverageWorkspaces,
-	publishReports,
-	reportInput,
-} from "@wallpaperdb/coverage-runtime";
+import { coverageMap, publishReports } from "./publish-reports.mjs";
+import { coverageWorkspaces } from "./inventory.mjs";
+import { reportInput } from "./report-input.mjs";
+import { workspaceArguments } from "./workspace.mjs";
 
-const [rootDirectory, output, ...args] = process.argv.slice(2);
+const {
+	root,
+	args: [output, ...args],
+} = workspaceArguments(process.argv.slice(2));
 assert(
-	rootDirectory && output && args.length,
-	"Usage: merge-workspace-coverage <repository directory> <output directory> <reports...>",
+	output && args.length,
+	"Usage: wallpaperdb-coverage <output directory> <reports...>",
 );
 
-const root = resolve(rootDirectory);
 const mode = args[0];
 let inputs = args;
 if (mode === "--repository" || mode === "--factory") {

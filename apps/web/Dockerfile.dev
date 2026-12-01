@@ -27,7 +27,7 @@ RUN corepack enable && corepack prepare "$(node -p 'require("./package.json").pa
 COPY --parents package.json pnpm-lock.yaml pnpm-workspace.yaml \
     apps/*/package.json packages/*/package.json experiments/*/package.json \
     infra/package.json scripts/package.json ./
-COPY --parents scripts/check-architecture.ts scripts/crap.mts \
+COPY --parents scripts/check-architecture.ts packages/coverage-tools/bin/*.mjs \
     scripts/setup-worktree.ts scripts/lib/worktree-project.ts \
     scripts/lib/env-pipeline.ts ./
 

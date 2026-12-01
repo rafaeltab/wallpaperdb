@@ -8,13 +8,15 @@
   "exports": {
     ".": {
       "types": "./src/index.ts",
-      "import": "./src/index.ts"
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/index.js"
     }
   },
   "scripts": {
-    "coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json",
-    "crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts report",
-    "check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts check",
+    "build": "rm -rf dist && tsc --project tsconfig.build.json",
+    "coverage": "pnpm --workspace-root exec wallpaperdb-coverage --workspace packages/crap-typescript-core coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "pnpm --workspace-root exec wallpaperdb-crap --workspace packages/crap-typescript-core report",
+    "check-crap": "pnpm --workspace-root exec wallpaperdb-crap --workspace packages/crap-typescript-core check",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",

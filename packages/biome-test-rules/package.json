@@ -7,15 +7,16 @@
 		"./config": "./test-correctness.json"
 	},
 	"scripts": {
-		"coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json",
-		"crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts report",
-		"check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts check",
+		"coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+		"crap": "wallpaperdb-crap report",
+		"check-crap": "wallpaperdb-crap check",
 		"format": "biome format --write .",
 		"lint": "biome lint .",
 		"test:unit": "vitest run --coverage",
 		"check-types": "tsc --noEmit"
 	},
 	"devDependencies": {
+		"@wallpaperdb/coverage-tools": "workspace:*",
 		"@biomejs/biome": "2.6.2",
 		"@biomejs/runtime": "2.6.2",
 		"@types/node": "^26.0.1",

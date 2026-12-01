@@ -243,7 +243,7 @@ test("Ingestor caches distinguish scheduling modes only for instrumentation task
 test("shared tooling is invoked through the scripts workspace", () => {
 	const scripts = JSON.parse(readFileSync("scripts/package.json", "utf8"));
 	expect(scripts.bin["wallpaperdb-check-architecture"]).toBeTruthy();
-	expect(scripts.bin["wallpaperdb-crap"]).toBeTruthy();
+
 	for (const app of [
 		"ingestor",
 		"asset",
@@ -392,10 +392,10 @@ for (const [target, taskName] of [
 	["test-unit", "test:unit"],
 ]) {
 	test(`${target} prepares compiled coverage controls and repository policy`, () => {
-		const task = plannedTask(target, "coverage-runtime", taskName);
+		const task = plannedTask(target, "coverage-tools", taskName);
 		expect(task.dependencies).toEqual(
 			expect.arrayContaining([
-				"@wallpaperdb/coverage-runtime#build",
+				"@wallpaperdb/coverage-tools#build",
 				"@wallpaperdb/scripts#build",
 			]),
 		);
@@ -412,12 +412,15 @@ test("typecheck cache inputs include test files compiled by the workspace", () =
 	).toBeTruthy();
 });
 
-test("script typecheck cache tracks imported root configuration", () => {
-	const task = plannedTask("check-types", "scripts", "check-types");
-	expect(
-		Object.keys(task.inputs).some((file) => file.endsWith("crap.config.mts")),
-		"changes to imported root configuration must invalidate the script typecheck",
-	).toBeTruthy();
+test("workspace quality tasks use declared coverage-tool binaries", () => {
+	const gateway = JSON.parse(readFileSync("apps/gateway/package.json", "utf8"));
+	expect(gateway.devDependencies["@wallpaperdb/coverage-tools"]).toBe(
+		"workspace:*",
+	);
+	expect(gateway.scripts.coverage).toMatch(/^wallpaperdb-coverage /);
+	expect(gateway.scripts.crap).toBe("wallpaperdb-crap report");
+	const task = plannedTask("coverage", "gateway", "coverage");
+	expect(task.dependencies).toContain("@wallpaperdb/coverage-tools#build");
 });
 
 test("root workspace checks use the shared Turbo commands", () => {
@@ -573,7 +576,7 @@ test("all public targets are documented, phony, and advertised", () => {
 	}
 });
 
-test("normal check-crap reaches threshold validation through the Scripts-owned runner", () => {
+test("normal check-crap reaches threshold validation through the coverage-tools runner", () => {
 	const result = spawnSync(
 		"make",
 		[
@@ -586,5 +589,4 @@ test("normal check-crap reaches threshold validation through the Scripts-owned r
 	);
 	expect(result.status).not.toBe(0);
 	expect(result.stderr).toContain("Usage: make check-crap");
-	expect(result.stderr).not.toContain("tsx: not found");
 });

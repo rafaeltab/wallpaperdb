@@ -18,21 +18,7 @@ function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
 	const workspace = path.join(root, "apps/ingestor");
 	const report = path.join(workspace, "coverage/unit/coverage-final.json");
 	fs.mkdirSync(path.dirname(report), { recursive: true });
-	fs.mkdirSync(path.join(root, "scripts/node_modules/@wallpaperdb"), {
-		recursive: true,
-	});
-	fs.copyFileSync(
-		path.join(repository, "scripts/crap.mts"),
-		path.join(root, "scripts/crap.mts"),
-	);
-	fs.copyFileSync(
-		path.join(repository, "crap.config.mts"),
-		path.join(root, "crap.config.mts"),
-	);
-	fs.symlinkSync(
-		path.join(repository, "packages/crap-typescript-core"),
-		path.join(root, "scripts/node_modules/@wallpaperdb/crap-typescript-core"),
-	);
+	fs.writeFileSync(path.join(root, "pnpm-workspace.yaml"), "packages: []\n");
 	fs.mkdirSync(path.join(root, "packages/dependency/src"), { recursive: true });
 	fs.writeFileSync(
 		path.join(root, "packages/dependency/src/index.ts"),
@@ -79,8 +65,7 @@ function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
 		spawnSync(
 			process.execPath,
 			[
-				path.join(repository, "scripts/merge-workspace-coverage.mts"),
-				root,
+				path.join(repository, "bin/coverage.mjs"),
 				"coverage/workspace",
 				...inputs,
 			],
@@ -90,8 +75,8 @@ function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
 		const result = merge(report);
 		if (result.status !== 0) return result;
 		return spawnSync(
-			path.join(repository, "scripts/node_modules/.bin/tsx"),
-			[path.join(root, "scripts/crap.mts"), mode],
+			process.execPath,
+			[path.join(repository, "bin/crap.mjs"), mode],
 			{
 				...options,
 				env: { ...process.env, CRAP_THRESHOLD: String(threshold) },

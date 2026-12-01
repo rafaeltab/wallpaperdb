@@ -1,0 +1,34 @@
+import type { AnalyzeProjectOptions } from "@wallpaperdb/crap-typescript-core";
+
+interface CrapConfig {
+	sourceDirectory: string;
+	sourceExclusions: Pick<
+		AnalyzeProjectOptions,
+		"useDefaultExclusions" | "excludePathRegexes" | "excludeGeneratedMarkers"
+	>;
+}
+
+// Repository policy. Keep generated-code and source exclusions here, independent
+// of the analyzer's defaults. No permanent threshold is chosen during calibration.
+export default {
+	sourceDirectory: "src",
+	sourceExclusions: {
+		useDefaultExclusions: false,
+		excludePathRegexes: [
+			"(^|/)(__tests__|tests?|specs?|setup|__setup__|__fixtures__|fixtures?|__mocks__|mocks?|stories|__stories__|node_modules|dist|build|out|coverage|\\.next|\\.turbo)(/|$)",
+			"(^|/)([^/]*generated[^/]*|gen)(/|$)",
+			"\\.(test|spec|fixture|mock|stories|story|setup|generated|gen|d)\\.[cm]?[jt]sx?$",
+			"(^|/)(setup|setupTests|vitest\\.setup|jest\\.setup)\\.[cm]?[jt]sx?$",
+			"(Generated|_grpc_pb|_pb|\\.pb|\\.ngfactory|\\.ngsummary|\\.ngtypecheck)\\.tsx?$",
+		],
+		excludeGeneratedMarkers: [
+			"@generated",
+			"@auto-generated",
+			"AUTO-GENERATED",
+			"This file was generated",
+			"This file is generated",
+			"Do not edit",
+			"DO NOT EDIT",
+		],
+	},
+} satisfies CrapConfig;

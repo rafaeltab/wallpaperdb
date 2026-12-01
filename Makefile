@@ -239,7 +239,7 @@ crap: ## Rank functions using workspace coverage (optional PACKAGE)
 	@$(call run-coverage-task,crap,$(strip $(CRAP_FILTERS)))
 
 check-crap: ## Check CRAP scores (requires CRAP_THRESHOLD; optional PACKAGE)
-	@$(if $(filter --dry%,$(TURBO_FLAGS)),true,scripts/node_modules/.bin/tsx scripts/crap.mts validate)
+	@$(if $(filter --dry%,$(TURBO_FLAGS)),true,$(TURBO) run crap:validate --filter=// --output-logs=errors-only >&2)
 	@$(call run-coverage-task,check-crap,$(strip $(CRAP_FILTERS)))
 
 worktree-remove: ## Tear down this worktree and release its slot

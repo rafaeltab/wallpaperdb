@@ -38,7 +38,6 @@ function isolatedRepository() {
 		"pnpm-lock.yaml",
 		"turbo.json",
 		"biome.json",
-		"crap.config.mts",
 		".gitignore",
 	])
 		copyFileSync(join(repository, name), join(directory, name));
@@ -50,7 +49,8 @@ function isolatedRepository() {
 		".npmrc",
 		"scripts/mise-shell.sh",
 		"scripts/toolchain.ts",
-		"scripts/crap.mts",
+		"packages/coverage-tools/src/crap.config.mts",
+		"packages/coverage-tools/src/crap.mts",
 		"mutation.inventory.json",
 		"scripts/mutation.ts",
 		"scripts/lib/mutation-catalog.ts",
@@ -197,18 +197,26 @@ test("unit coverage combines with the CRAP TypeScript rule inventory", () => {
 		// Exercise the normal built coverage producer entirely within this fixture.
 		for (const file of [
 			".dockerignore",
-			"scripts/merge-workspace-coverage.mts",
+			"packages/coverage-tools/bin/coverage.mjs",
+			"packages/coverage-tools/bin/crap.mjs",
+			"packages/crap-typescript-core/tsconfig.json",
+			"packages/crap-typescript-core/tsconfig.build.json",
 			"scripts/tsconfig.coverage.json",
 			"scripts/operator-inbox.ts",
 			"infra/docker-compose.yml",
-			"packages/coverage-runtime/tsconfig.json",
+			"packages/coverage-tools/tsconfig.json",
 		]) {
 			mkdirSync(dirname(join(directory, file)), { recursive: true });
 			copyFileSync(join(repository, file), join(directory, file));
 		}
 		cpSync(
-			join(repository, "packages/coverage-runtime/src"),
-			join(directory, "packages/coverage-runtime/src"),
+			join(repository, "packages/coverage-tools/src"),
+			join(directory, "packages/coverage-tools/src"),
+			{ recursive: true },
+		);
+		cpSync(
+			join(repository, "packages/crap-typescript-core/src"),
+			join(directory, "packages/crap-typescript-core/src"),
 			{ recursive: true },
 		);
 		const workspace = join(directory, "packages/biome-test-rules");
@@ -492,8 +500,8 @@ describe("rule-test cache tracks copied configuration and ignore policy", () => 
 		"scripts/biome.json",
 		"infra/biome.json",
 		".gitignore",
-		"crap.config.mts",
-		"scripts/crap.mts",
+		"packages/coverage-tools/src/crap.config.mts",
+		"packages/coverage-tools/src/crap.mts",
 		"mutation.inventory.json",
 		"scripts/mutation.ts",
 		"scripts/lib/mutation-catalog.ts",
@@ -520,7 +528,7 @@ describe("rule-test cache tracks copied configuration and ignore policy", () => 
 					config,
 					path.endsWith(".mjs") || path.endsWith(".mts") || path.endsWith(".ts")
 						? readFileSync(config, "utf8") +
-								(path === "scripts/crap.mts"
+								(path === "packages/coverage-tools/src/crap.mts"
 									? "\nthrow new Error('Collector changed after caching');\n"
 									: "\n// Collector policy changed.\n")
 						: path === "mutation.inventory.json" ||

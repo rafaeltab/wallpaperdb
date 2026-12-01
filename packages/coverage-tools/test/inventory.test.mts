@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { matchesGlob, relative, resolve } from "node:path";
+import { matchesGlob, relative } from "node:path";
 import { expect, test } from "vitest";
 import { coverageWorkspaces } from "../dist/inventory.mjs";
 import { fileURLToPath } from "node:url";

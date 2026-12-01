@@ -13,9 +13,9 @@
     }
   },
   "scripts": {
-    "coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json",
-    "crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts report",
-    "check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts check",
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",
@@ -33,6 +33,7 @@
     "rehype-sanitize": "^6.0.0"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@types/mdast": "^4.0.4",
     "@types/hast": "^3.0.4",
     "@types/node": "^22.10.2",

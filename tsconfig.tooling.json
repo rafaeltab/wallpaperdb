@@ -10,7 +10,6 @@
 		"types": ["node"]
 	},
 	"include": [
-		"crap.config.mts",
 		"test/integration/**/*.ts",
 		"vitest.integration.config.ts",
 		"vitest.config.ts",

@@ -1,8 +1,6 @@
-#!/usr/bin/env -S tsx
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
 	calculateCrapScore,
 	coverageForMethods,
@@ -12,15 +10,13 @@ import {
 	parseFileMethods,
 } from "@wallpaperdb/crap-typescript-core";
 import type { MethodDescriptor } from "@wallpaperdb/crap-typescript-core";
-import config from "../crap.config.mts";
+import config from "./crap.config.mjs";
+import { workspaceArguments } from "./workspace.mjs";
 
 type Coverage = Awaited<ReturnType<typeof parseCoverageReport>>;
 type MethodCoverage = ReturnType<typeof coverageForMethods>[number];
 
-const root = fileURLToPath(new URL("../", import.meta.url));
-
-function readThreshold() {
-	const [mode, ...extra] = process.argv.slice(2);
+function readThreshold([mode, ...extra]: string[]) {
 	assert(
 		extra.length === 0 && ["report", "check", "validate"].includes(mode),
 		"Usage: make crap | make check-crap CRAP_THRESHOLD=<finite non-negative number>",
@@ -51,7 +47,7 @@ function effectiveCoverage(
 		: Math.min(...applicable.map(({ percent }) => percent ?? 0));
 }
 
-async function analyze(files: string[], coverage: Coverage) {
+async function analyze(root: string, files: string[], coverage: Coverage) {
 	const rows = [];
 	for (const file of files) {
 		const methods = await parseFileMethods(file);
@@ -86,8 +82,9 @@ async function analyze(files: string[], coverage: Coverage) {
 }
 
 async function main() {
-	const threshold = readThreshold();
-	if (process.argv[2] === "validate") return;
+	const { root, args } = workspaceArguments(process.argv.slice(2));
+	const threshold = readThreshold(args);
+	if (args[0] === "validate") return;
 
 	const candidates = await expandExplicitPaths(root, [
 		path.join(process.cwd(), config.sourceDirectory),
@@ -102,7 +99,7 @@ async function main() {
 		"coverage/workspace/coverage-final.json",
 		root,
 	);
-	const rows = await analyze(files, coverage);
+	const rows = await analyze(root, files, coverage);
 	const selected =
 		threshold === null ? rows : rows.filter(({ score }) => score > threshold);
 	if (selected.length > 0) {

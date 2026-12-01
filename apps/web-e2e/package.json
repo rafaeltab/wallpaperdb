@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json",
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
     "test:browser:install": "playwright install --with-deps chromium",
     "test:unit": "vitest run test --coverage",
     "test:e2e": "node --experimental-strip-types ./src/verify-environment.ts && playwright test --config playwright.config.ts",
@@ -16,6 +16,7 @@
     "check-types": "tsc --noEmit"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@biomejs/biome": "2.6.2",
     "@playwright/test": "^1.51.1",
     "@types/node": "^24.10.1",

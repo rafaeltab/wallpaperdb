@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
-    "crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts report",
-    "check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts check",
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch gateway",
     "build": "node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
     "build:test": "rm -rf dist/compiled && tsc --build tsconfig.build.json",
@@ -61,6 +61,7 @@
     "graphql": "^16.12.0"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@wallpaperdb/scripts": "workspace:*",
     "@effect/vitest": "4.0.0-rc.115",
     "@vitest/coverage-v8": "5.0.2",

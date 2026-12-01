@@ -6,6 +6,33 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from './fixtures/setup.js';
 import { sqliteObservations } from '../src/adapters/store/index.js';
+
+const deliveryObservation = { timeout: 10000, interval: 30 };
+
+async function fixtureThread(directory: string) {
+  return JSON.parse(await readFile(join(directory, 'resource.json'), 'utf8'));
+}
+
+async function waitForPublishedPullRequest(
+  host: Awaited<ReturnType<typeof protocol>>,
+  branch: string
+) {
+  await vi.waitFor(async () => {
+    const pr = JSON.parse(await readFile(join(host.directory, 'pr.json'), 'utf8'));
+    expect(pr).toMatchObject({
+      url: expect.any(String),
+      headRefName: branch,
+      headRefOid: host.base,
+    });
+    expect(await fixtureThread(host.directory)).toMatchObject({
+      branch,
+      stage: 'publication',
+      status: 'completed',
+      pullRequests: [{ url: pr.url }],
+    });
+  }, deliveryObservation);
+}
+
 it('validates host configuration before serving and composes the real driving and storage adapters', async () => {
   const host = await protocol({ origin: true });
   const configuration = {
@@ -97,9 +124,11 @@ it('recovers incomplete implementation checks and then follows implement, review
   await host.save({ base: host.base });
   const nativeInterval = globalThis.setInterval;
   // Let the background observations run sooner while child I/O stays on real time.
-  const intervals = vi.spyOn(globalThis, 'setInterval').mockImplementation(
-    (callback, delay, ...args) => nativeInterval(callback, delay === 1000 ? 100 : delay, ...args)
-  );
+  const intervals = vi
+    .spyOn(globalThis, 'setInterval')
+    .mockImplementation((callback, delay, ...args) =>
+      nativeInterval(callback, delay === 1000 ? 100 : delay, ...args)
+    );
   const running = await startFactory({
     FACTORY_PROJECT: host.repository,
     ...host.mcpEnvironment,
@@ -118,7 +147,7 @@ it('recovers incomplete implementation checks and then follows implement, review
       payload: { issue: 577 },
     });
     expect(started.statusCode).toBe(202);
-    const jobId = started.json().intent.id;
+    const { id: jobId, branch } = started.json().intent;
     await host.save({
       base: host.base,
       holdImplementation: true,
@@ -143,26 +172,33 @@ it('recovers incomplete implementation checks and then follows implement, review
       (await host.calls())
         .filter((c) => c.args[1] === 't3_thread_send')
         .map((c) => JSON.parse(c.args[2]).message);
-    await vi.waitFor(async () => expect(await sent()).toHaveLength(1), {
-      timeout: 10000,
-      interval: 30,
-    });
+    await vi.waitFor(async () => {
+      expect(await sent()).toHaveLength(1);
+      expect(await fixtureThread(host.directory)).toMatchObject({
+        branch,
+        stage: 'implementation',
+        status: 'running',
+      });
+    }, deliveryObservation);
     const first = (await sent())[0];
     expect(first).toContain('$implement');
     expect(first).toContain('tests, coverage');
     expect(first).not.toContain('Inspect and reuse the intended linked PR');
-    await vi.waitFor(async () =>
-      expect((await running.app.inject('/api/job')).json()).toMatchObject({
-        delivery: { stage: 'implementation', ready: false },
-      })
+    await vi.waitFor(
+      async () =>
+        expect((await running.app.inject('/api/job')).json()).toMatchObject({
+          delivery: { stage: 'implementation', ready: false },
+        }),
+      deliveryObservation
     );
     await host.save({ complete: true, base: host.base, overrides: { status: 'completed' } });
+    await waitForPublishedPullRequest(host, branch);
     await vi.waitFor(
       async () =>
         expect((await running.app.inject('/api/job')).json()).toMatchObject({
           delivery: { stage: 'ci', ready: true },
         }),
-      { timeout: 10000, interval: 30 }
+      deliveryObservation
     );
     const messages = await sent();
     expect(messages).toHaveLength(3);
@@ -190,9 +226,11 @@ it('continues admitted work through publication without an operations-page obser
   await host.save({ complete: true, base: host.base });
   const nativeInterval = globalThis.setInterval;
   // Let the background observations run sooner while child I/O stays on real time.
-  const intervals = vi.spyOn(globalThis, 'setInterval').mockImplementation(
-    (callback, delay, ...args) => nativeInterval(callback, delay === 1000 ? 100 : delay, ...args)
-  );
+  const intervals = vi
+    .spyOn(globalThis, 'setInterval')
+    .mockImplementation((callback, delay, ...args) =>
+      nativeInterval(callback, delay === 1000 ? 100 : delay, ...args)
+    );
   const running = await startFactory({
     FACTORY_PROJECT: host.repository,
     ...host.mcpEnvironment,
@@ -205,10 +243,13 @@ it('continues admitted work through publication without an operations-page obser
     intervals.mockRestore();
   });
   try {
-    expect(
-      (await running.app.inject({ method: 'POST', url: '/api/job', payload: { issue: 577 } }))
-        .statusCode
-    ).toBe(202);
+    const started = await running.app.inject({
+      method: 'POST',
+      url: '/api/job',
+      payload: { issue: 577 },
+    });
+    expect(started.statusCode).toBe(202);
+    const { branch } = started.json().intent;
     await host.save({
       complete: true,
       base: host.base,
@@ -216,25 +257,23 @@ it('continues admitted work through publication without an operations-page obser
     });
     // Relationship refresh is independently verified below. HTTP no longer fetches it.
     expect((await running.app.inject('/api/scheduler')).statusCode).toBe(200);
-    await vi.waitFor(
-      async () => {
-        expect(
-          (await host.calls()).filter(
-            (call) =>
-              call.binary === 't3' &&
-              ['send', 't3_thread_send'].includes(call.args[1]) &&
-              !call.args.includes('--help')
-          )
-        ).toHaveLength(2);
-      },
-      { timeout: 10000, interval: 30 }
-    );
+    await vi.waitFor(async () => {
+      expect(
+        (await host.calls()).filter(
+          (call) =>
+            call.binary === 't3' &&
+            ['send', 't3_thread_send'].includes(call.args[1]) &&
+            !call.args.includes('--help')
+        )
+      ).toHaveLength(2);
+    }, deliveryObservation);
+    await waitForPublishedPullRequest(host, branch);
     await vi.waitFor(
       async () =>
         expect((await running.app.inject('/api/job')).json()).toMatchObject({
           delivery: { stage: 'ci', ready: true, landed: false },
         }),
-      { timeout: 10000, interval: 30 }
+      deliveryObservation
     );
     // Discovery must derive the prerequisite assertion from this completed job.
     // Missing issue evidence still prevents a child launch.
@@ -276,34 +315,39 @@ it('continues admitted work through publication without an operations-page obser
     );
     // A normal watcher wake is a new run for the same persisted delivery.
     pr.statusCheckRollup[0].conclusion = 'SUCCESS';
+    const watcherRunCount = 14;
     await host.save({
       complete: true,
       base: host.base,
       prs: [pr],
-      overrides: { status: 'completed', runCount: 14, latestRunId: 'watcher-14' },
+      overrides: {
+        status: 'completed',
+        runCount: watcherRunCount,
+        latestRunId: `watcher-${watcherRunCount}`,
+      },
       holdReview: true,
     });
-    await vi.waitFor(
-      async () =>
-        expect((await running.app.inject('/api/job')).json()).toMatchObject({
-          delivery: { stage: 'review', ready: false },
-        }),
-      { timeout: 10000, interval: 30 }
-    );
+    await vi.waitFor(async () => {
+      expect((await running.app.inject('/api/job')).json()).toMatchObject({
+        delivery: { stage: 'review', ready: false },
+      });
+      // The API can report the review before the provider records its run.
+      const review = await fixtureThread(host.directory);
+      expect(review).toMatchObject({ branch, stage: 'review' });
+      expect(review.runCount).toBeGreaterThan(watcherRunCount);
+    }, deliveryObservation);
     await host.save({
       complete: true,
       base: host.base,
       prs: [pr],
       overrides: { status: 'completed' },
     });
-    await vi.waitFor(
-      async () => {
-        expect((await running.app.inject('/api/job')).json()).toMatchObject({
-          delivery: { stage: 'ci', ready: true, landed: false },
-        });
-      },
-      { timeout: 10000, interval: 30 }
-    );
+    await waitForPublishedPullRequest(host, branch);
+    await vi.waitFor(async () => {
+      expect((await running.app.inject('/api/job')).json()).toMatchObject({
+        delivery: { stage: 'ci', ready: true, landed: false },
+      });
+    }, deliveryObservation);
     expect(
       (await host.calls()).filter(
         (call) => ['send', 't3_thread_send'].includes(call.args[1]) && !call.args.includes('--help')

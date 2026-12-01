@@ -1348,8 +1348,7 @@ it('manually retries incomplete implementation in a fresh original-base worktree
       const finalBranch = finalLaunch.args[finalLaunch.args.indexOf('--branch') + 1];
       await save({ complete: true, overrides: { status: 'completed' } });
       const finalResourcePath = `${host.directory}/resource-${finalBranch.replaceAll('/', '-')}.json`;
-      // Start the scheduler observation window once the final attempt has published its PR.
-      await vi.waitFor(
+      const publication = await vi.waitFor(
         async () => {
           const pr = JSON.parse(await readFile(`${host.directory}/pr.json`, 'utf8'));
           expect(pr).toMatchObject({
@@ -1357,12 +1356,33 @@ it('manually retries incomplete implementation in a fresh original-base worktree
             headRefName: finalBranch,
             headRefOid: host.base,
           });
-          expect(JSON.parse(await readFile(finalResourcePath, 'utf8'))).toMatchObject({
+          const thread = JSON.parse(await readFile(finalResourcePath, 'utf8'));
+          expect(thread).toMatchObject({
             branch: finalBranch,
+            stage: 'publication',
+            status: 'completed',
+            stageIndex: expect.any(Number),
+            latestRunId: expect.any(String),
+            threadId: expect.any(String),
             pullRequests: [{ url: pr.url }],
           });
+          return thread;
         },
         { timeout: 10000, interval: 40 }
+      );
+      // The provider link is available before Factory verifies and accepts the receipt.
+      const store = fileStore(`${host.directory}/state`);
+      await vi.waitFor(
+        async () =>
+          expect(
+            await Effect.runPromise(store.readStage(publication.stageIndex + 1))
+          ).toMatchObject({
+            stage: 'ci',
+            threadId: publication.threadId,
+            commit: host.base,
+            previousRunId: publication.latestRunId,
+          }),
+        { timeout: 12000, interval: 40 }
       );
       await vi.waitFor(
         async () => {

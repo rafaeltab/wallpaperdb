@@ -167,6 +167,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     head: string,
     signal?: AbortSignal
   ) => {
+    // A worktree at the exact layer head is affected and must pass the status check.
+    if (layers.some((item) => item.commit === head)) return true;
     for (const item of layers) if (await isAncestor(item.commit, head, signal)) return true;
     return false;
   };
@@ -1647,7 +1649,9 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
   const containsLayers = async (operation: Intent, tip: string, signal?: AbortSignal) => {
     for (const item of operation.layers) {
       const changed = operation.replay.find((value) => value.issue === item.issue);
-      if (!(await isAncestor(changed?.next ?? item.commit, tip, signal))) return false;
+      const head = changed?.next ?? item.commit;
+      // finalContainsFacts already checked that the tip contains the pin.
+      if (head !== tip && !(await isAncestor(head, tip, signal))) return false;
     }
     return true;
   };

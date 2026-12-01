@@ -46,20 +46,22 @@ it('starts a new job and worktree from a fresh journal while retaining the aband
       FACTORY_STATE: directory,
       FACTORY_PORT: '0',
     };
-    running = await startFactory(config);
-    await vi.waitFor(
+    const service = await startFactory(config);
+    running = service;
+    const job = await vi.waitFor(
       async () => {
         expect(
           (await host.calls()).filter(
             (call) => call.args[1] === 'start' && call.args.includes('--worktree')
           )
         ).toHaveLength(1);
+        const [observed] = (await service.schedule()).jobs;
+        if (observed?.kind !== 'job' || observed.execution.kind !== 'found')
+          throw new Error('Missing owning job');
+        return { intent: observed.intent, execution: observed.execution };
       },
       { timeout: 15000, interval: 30 }
     );
-    const [job] = (await running.schedule()).jobs;
-    if (job?.kind !== 'job' || job.execution.kind !== 'found')
-      throw new Error('Missing owning job');
     expect(job.intent).toMatchObject({
       issue: 577,
       generation: 1,

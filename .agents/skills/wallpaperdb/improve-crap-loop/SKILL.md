@@ -6,6 +6,8 @@ disable-model-invocation: true
 
 # Strategy
 
+Build a PR with small commits that improve both CRAP scores and code quality. Show how much the scores improved with a visualization in the final report.
+
 We improve crap score workspace by workspace (selected workspace referred to as current workspace).
 
 Prepare a set of commands you can run to verify the following things for the current workspace:
@@ -15,19 +17,17 @@ Prepare a set of commands you can run to verify the following things for the cur
 
 NOTE: these commands may already exist, you might just have to note them down for yourself. For example, there might be a make command to run these for individual workspaces.
 
-Gather the crap scores for the current workspace
+Record baseline CRAP scores. Reuse the same measurement setup.
 Verify the tests for the current workspace are all passing, if they're not skip the current workspace, and inform the user of the failing test.
 
 From here we work iteratively:
-1. Identify a target for improvement, if no target can be found we continue to the next workspace.
-2. Determine what the main cause is of the score being too low.
-3. Apply the strategy for the cause
-4. Verify all tests and checks still pass locally.
-5. Use $code-review for only the change in this target iteration and fix any of the issues it highlights
-6. Commit and push the changes
-7. Recalculate CRAP for this target (if it has not been replaced) and make sure this was an improvement.
-8a. Iterate on this target if the desired score has not been reached and a good improvement was possible during the current iteration.
-8b. If the score target has been reached, or no good improvement was possible start back at 1 of this section.
+1. Pick a function above the max. Skip targets with no worthwhile change. Move to the next workspace when no eligible targets remain.
+2. Identify why its score is high.
+3. Apply the strategy for the cause and run local checks.
+4. Commit locally and run $code-review against the parent commit. Fix in-scope findings.
+5. After review, rerun the checks and recalculate CRAP. Require a lower score for the target or its highest-scoring replacement. For a deletion, confirm the target is gone.
+6. If validation passes, amend the commit with the before and after scores or the confirmed deletion, then push. If validation fails, fix the iteration or set it aside and resume from the last accepted commit.
+7. Refresh the list from the latest accepted report, including any new functions above the maximum.
 
 Causes:
 - Code is not reachable through the public interface

@@ -605,20 +605,22 @@ it('exposes acknowledged delivery through local HTTP while the provider observat
     pending = service.start(577).catch(() => undefined);
     await vi.waitFor(
       async () => {
-        expect((await service.schedule()).jobs[0]).toMatchObject({
-          acknowledgement: { stage: 'implementation' },
-          execution: { kind: 'ambiguous' },
-          delivery: { stage: 'implementation', ready: false },
-        });
-      },
-      { timeout: 5000, interval: 20 }
-    );
-    const { readFile } = await import('node:fs/promises');
-    await vi.waitFor(
-      async () => {
         expect(await readFile(`${host.directory}/observing-websocket`, 'utf8')).toBe('held');
       },
       { timeout: 3000, interval: 20 }
+    );
+    await vi.waitFor(
+      async () => {
+        const response = await service.app.inject('/api/v2/board');
+        expect(response.statusCode).toBe(200);
+        const board = response.json<FactoryV2Snapshot>();
+        expect(board.entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject({
+          lastAcceptedDelivery: { stage: 'implementation' },
+          execution: { state: 'unknown' },
+          stage: 'unknown',
+        });
+      },
+      { timeout: 5000, interval: 20 }
     );
     expect((await service.app.inject('/health')).statusCode).toBe(200);
     expect(

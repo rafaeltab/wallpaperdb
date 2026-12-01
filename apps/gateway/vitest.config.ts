@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { defaults } from '@wallpaperdb/vitest-config/defaults';
+import { compiledDependencySources, defaults } from '@wallpaperdb/vitest-config/defaults';
 import { defineConfig, mergeConfig } from 'vitest/config';
 
 const require = createRequire(import.meta.url);
@@ -82,7 +82,7 @@ export function gatewayConfig(compiled: boolean) {
         coverage: {
           provider: 'v8',
           include: compiled
-            ? ['dist/compiled/src/**/*.{js,mjs}', '**/packages/core/dist/src/**/*.js']
+            ? ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources]
             : ['src/**/*.{ts,mts}'],
           ...(compiled && { autoAttachSubprocess: true, allowExternal: true }),
           exclude: ['**/*.test.*', '**/*.d.ts'],

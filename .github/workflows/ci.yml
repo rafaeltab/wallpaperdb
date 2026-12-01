@@ -74,7 +74,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ci-coverage-${{ matrix.shard }}
-          path: coverage/coverage-final.json
+          path: coverage/shards/${{ matrix.shard }}/coverage-final.json
           if-no-files-found: error
 
       - name: Verify normal CRAP reporting
@@ -122,7 +122,7 @@ jobs:
           path: coverage/shards/factory
 
       - name: Merge coverage reports
-        run: make run PACKAGE=root SCRIPT=coverage:merge
+        run: make coverage-merge
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4

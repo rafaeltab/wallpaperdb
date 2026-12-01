@@ -1,9 +1,3 @@
-export { repositoryRoot } from "./repository-root.mjs";
-export {
-	isRecord,
-	isEmptyCoverage,
-	normalizeVitestCoverage,
-	validateFileCoverage,
-} from "./coverage-validation.js";
+export { coverageWorkspaces } from "./inventory.mjs";
 export { coverageMap, publishReports } from "./publish-reports.mjs";
 export { reportInput } from "./report-input.mjs";

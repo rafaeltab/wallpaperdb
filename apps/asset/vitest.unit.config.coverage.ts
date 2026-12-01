@@ -1,4 +1,4 @@
-import { defineBaseConfig } from '@wallpaperdb/vitest-config';
+import { compiledDependencySources, defineBaseConfig } from '@wallpaperdb/vitest-config';
 import { configuration } from './vitest.config.ts';
 
 export default defineBaseConfig({
@@ -11,7 +11,8 @@ export default defineBaseConfig({
     coverage: {
       autoAttachSubprocess: true,
       ...configuration.test.coverage,
-      include: ['dist/compiled/src/**/*.{js,mjs}'],
+      allowExternal: true,
+      include: ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources],
       exclude: ['dist/compiled/src/**/*.test.js'],
       reportsDirectory: './coverage/unit',
     },

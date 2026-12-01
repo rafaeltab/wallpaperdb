@@ -13,6 +13,9 @@
     }
   },
   "scripts": {
+    "coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts report",
+    "check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts check",
     "build": "tsc --build tsconfig.build.json",
     "clean": "rm -rf dist",
     "format": "biome format --write .",

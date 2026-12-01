@@ -1,14 +1,14 @@
 # Coverage reporting
 
-Use `make coverage` for the configured unit and integration suites, or select one workspace with `PACKAGE`. The [Makefile](../Makefile) owns command selection. `make ci` runs this same producer after build, lint and type checks. The [Scripts](../vitest.config.ts) and [Web E2E helper](../apps/web-e2e/vitest.config.ts) unit suites contribute coverage. Infra and repository integration checks run without collecting coverage. Browser E2E runs through its separate workflow.
+Run `make coverage PACKAGE=gateway` to run a workspace's regular unit and integration test tasks and merge its coverage in `apps/gateway/coverage/workspace/`. Run `make coverage` to merge the workspace reports into the repository report in `coverage/`. Root integration and Infra checks participate in repository validation and produce no coverage. Browser E2E runs through its separate workflow.
 
-`make crap` and `make check-crap CRAP_THRESHOLD=…` obtain fresh coverage through the same producer before analysis. They retain the [CRAP scope, exclusions and tier configuration](../crap.config.mts), strict counter validation and caller lock. `make coverage-summary` reads the most recent aggregate.
+`make crap PACKAGE=gateway` scores the workspace's maintained `src/` files using its own workspace coverage report and writes `coverage/crap.tsv` inside the workspace. `make check-crap CRAP_THRESHOLD=…` runs the score check for the selected workspace. Omit `PACKAGE` to run the task independently in every workspace that defines it. The [CRAP configuration](../crap.config.mts) controls source exclusions.
 
-The [root Turbo coverage task](../turbo.json) depends on the regular unit and integration test tasks. `make coverage PACKAGE=…` runs the same tasks for the selected workspace. Turbo can restore their reports from cache. The [coverage command](../packages/coverage-runtime/src/command.mts) merges the expected Vitest JSON files and publishes the aggregate in `coverage/`.
+Coverage retains dependency hits that Vitest recorded. For example, Gateway's tests contribute Core telemetry coverage to the repository report. Core's CRAP task reads Core's workspace report, which records Core's own tests. The [Turbo graph](../turbo.json) caches each workspace coverage and CRAP task using its declared inputs and upstream task hashes. Scripts and Coverage Runtime run their test and coverage tasks uncached. The [shared merger](../scripts/merge-workspace-coverage.mts) receives expected input reports and fails if a file is missing. `make coverage-summary` reads the most recent repository report.
 
 Node services build unbundled JavaScript with TypeScript and run those files in Vitest and child processes. Browser E2E starts the same build for each Node service. The production images may ship bundles with the same entrypoint names. Browser and tooling suites use their existing Vitest environments.
 
-The [shared JSON reporter](../packages/vitest-config/src/repo-relative-json.ts) writes repository-relative paths. The collector resolves those paths against its current checkout. The [CI shards](../.github/workflows/ci.yml) each upload one portable JSON report. After both shards succeed, the final job downloads their reports and merges them for Codecov.
+The [shared JSON reporter](../packages/vitest-config/src/repo-relative-json.ts) writes repository-relative paths. The merger resolves those paths against its current checkout. The [CI shards](../.github/workflows/ci.yml) each upload one portable JSON report. After both shards succeed, the final job downloads their reports and merges them for Codecov.
 
 ## Converter maintenance
 

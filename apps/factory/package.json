@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json coverage/unit/frontend/coverage-final.json coverage/integration/frontend/coverage-final.json",
+    "crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts report",
+    "check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts check",
     "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json && cp -R drizzle dist/compiled/ && mkdir -p dist/compiled/dist && cp -R dist/frontend dist/compiled/dist/",
     "bench:item-dependency-links": "tsx frontend/scripts/benchmark-item-dependency-links.ts",
     "bench:project-canvas": "tsx frontend/scripts/benchmark-project-canvas.ts",

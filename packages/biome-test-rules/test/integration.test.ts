@@ -197,7 +197,7 @@ test("unit coverage combines with the CRAP TypeScript rule inventory", () => {
 		// Exercise the normal built coverage producer entirely within this fixture.
 		for (const file of [
 			".dockerignore",
-			"scripts/lib/coverage-validation.ts",
+			"scripts/merge-workspace-coverage.mts",
 			"scripts/tsconfig.coverage.json",
 			"scripts/operator-inbox.ts",
 			"infra/docker-compose.yml",

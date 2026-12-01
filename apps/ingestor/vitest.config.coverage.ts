@@ -1,4 +1,4 @@
-import { defaults } from '@wallpaperdb/vitest-config/defaults';
+import { compiledDependencySources, defaults } from '@wallpaperdb/vitest-config/defaults';
 import { defineConfig, mergeConfig } from 'vitest/config';
 
 const instrumentationTests = ['dist/compiled/test/instrumentation/**/*.integration.test.js'];
@@ -43,7 +43,8 @@ export default mergeConfig(
       coverage: {
         autoAttachSubprocess: true,
         provider: 'v8',
-        include: ['dist/compiled/src/**/*.{js,mjs}'],
+        allowExternal: true,
+        include: ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources],
         exclude: ['dist/compiled/src/**/*.test.js'],
         reportsDirectory: './coverage/integration',
       },

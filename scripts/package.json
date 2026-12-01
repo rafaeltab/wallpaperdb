@@ -14,6 +14,7 @@
 		"wallpaperdb-crap": "./crap.mts"
 	},
 	"scripts": {
+		"coverage": "node ../scripts/merge-workspace-coverage.mts .. coverage/workspace coverage/unit/coverage-final.json",
 		"format": "biome format --write .",
 		"lint": "biome lint .",
 		"test:docker-queue": "cd .. && scripts/node_modules/.bin/vitest run scripts/docker-validation.test.ts",
@@ -24,7 +25,6 @@
 		"format:files": "biome format --write",
 		"test:operator-inbox": "cd .. && scripts/node_modules/.bin/vitest run scripts/operator-inbox.test.ts",
 		"test:coverage-runtime": "cd .. && make test-unit PACKAGE=coverage-runtime",
-		"coverage": "node ../packages/coverage-runtime/dist/command.mjs",
 		"build": "tsc --project tsconfig.coverage.json --incremental --tsBuildInfoFile dist/build.tsbuildinfo",
 		"lint:fix": "biome lint --write ."
 	},

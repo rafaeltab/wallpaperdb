@@ -1,17 +1,40 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-import { coverageMap, publishReports, reportInput } from "@wallpaperdb/coverage-runtime";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join, relative, resolve, sep } from "node:path";
+import {
+	coverageMap,
+	coverageWorkspaces,
+	publishReports,
+	reportInput,
+} from "@wallpaperdb/coverage-runtime";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
-const [output, ...inputs] = process.argv.slice(2);
-assert(output && inputs.length, "Usage: merge-workspace-coverage <output directory> <reports...>");
+const [rootDirectory, output, ...args] = process.argv.slice(2);
+assert(
+	rootDirectory && output && args.length,
+	"Usage: merge-workspace-coverage <repository directory> <output directory> <reports...>",
+);
+
+const root = resolve(rootDirectory);
+const mode = args[0];
+let inputs = args;
+if (mode === "--repository" || mode === "--factory") {
+	const workspaces = await coverageWorkspaces(root);
+	inputs = workspaces
+		.filter(
+			({ directory, reports }) =>
+				reports.length &&
+				(directory === "apps/factory") === (mode === "--factory"),
+		)
+		.map(({ directory }) =>
+			resolve(root, directory, "coverage/workspace/coverage-final.json"),
+		);
+}
+assert(inputs.length, "No coverage reports selected");
 
 const merged = coverageMap({});
 for (const input of inputs) {
 	const data: unknown = JSON.parse(await readFile(input, "utf8"));
-	merged.merge(coverageMap(reportInput(data, root, ".")));
+	merged.merge(coverageMap(reportInput(data, root)));
 }
 
 const portable = Object.fromEntries(
@@ -20,4 +43,12 @@ const portable = Object.fromEntries(
 		return [path, { ...merged.fileCoverageFor(absolute).toJSON(), path }];
 	}),
 );
-await publishReports(merged.toJSON(), resolve(output), portable);
+if (mode === "--repository" || mode === "--factory") {
+	await mkdir(output, { recursive: true });
+	await writeFile(
+		join(output, "coverage-final.json"),
+		JSON.stringify(portable),
+	);
+} else {
+	await publishReports(merged.toJSON(), resolve(output), portable);
+}

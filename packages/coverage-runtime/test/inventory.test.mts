@@ -1,26 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { matchesGlob, relative, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { coverageWorkspaces } from "../dist/inventory.mjs";
-import { repositoryRoot } from "../dist/repository-root.mjs";
+import { fileURLToPath } from "node:url";
 
-test("the root coverage task depends on every maintained unit and integration task", async () => {
-	const root = repositoryRoot();
-	const workspaces = await coverageWorkspaces(root);
-	const turbo = JSON.parse(await readFile(resolve(root, "turbo.json"), "utf8"));
-	const tests = turbo.tasks["//#coverage"].dependsOn.filter((task: string) =>
-		task.includes("#test:"),
-	);
-	expect(tests.sort()).toEqual(
-		workspaces
-			.flatMap(({ name, tasks }) => tasks.map((task) => `${name}#test:${task}`))
-			.sort(),
-	);
-});
-
-test("cached test tasks declare every report the merge expects", async () => {
-	const root = repositoryRoot();
+test("the root coverage graph runs every declared producer and caches each report at its owning task", async () => {
+	const root = fileURLToPath(new URL("../../../", import.meta.url));
 	const plan = JSON.parse(
 		execFileSync(
 			"make",
@@ -30,7 +15,7 @@ test("cached test tasks declare every report the merge expects", async () => {
 				"COVERAGE_TASK=coverage",
 				"COVERAGE_FILTERS=--filter=// --dry=json",
 			],
-			{ cwd: root, encoding: "utf8" },
+			{ cwd: root, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
 		),
 	);
 	const tasks = new Map<string, { cache: boolean; outputs: string[] }>(
@@ -41,7 +26,25 @@ test("cached test tasks declare every report the merge expects", async () => {
 			],
 		),
 	);
-	for (const { name, directory, reports } of await coverageWorkspaces(root)) {
+	for (const {
+		name,
+		directory,
+		reports,
+		tasks: tiers,
+	} of await coverageWorkspaces(root)) {
+		for (const tier of tiers)
+			expect(tasks.has(`${name}#test:${tier}`), name).toBe(true);
+		if (reports.length) {
+			const merge = tasks.get(`${name}#coverage`);
+			expect(merge, name).toBeDefined();
+			if (merge?.cache)
+				expect(
+					merge.outputs.some((glob) =>
+						matchesGlob("coverage/workspace/coverage-final.json", glob),
+					),
+					name,
+				).toBe(true);
+		}
 		for (const report of reports) {
 			const path = relative(directory, report);
 			const tier = path.split("/")[1];

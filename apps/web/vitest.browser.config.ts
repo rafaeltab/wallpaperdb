@@ -31,7 +31,8 @@ export default mergeConfig(
       coverage: {
         enabled: true,
         provider: 'v8',
-        include: ['src/features/picture-editor/**/*.ts', 'src/components/profile/**/*.tsx'],
+        allowExternal: true,
+        include: ['src/features/picture-editor/**/*.ts', 'src/components/profile/**/*.tsx', '**/packages/react-muuri/src/**/*.{ts,tsx}', '**/packages/profile-markdown/{src,dist/src}/**/*.{ts,js}'],
         exclude: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
         reportsDirectory: './coverage/integration',
       },

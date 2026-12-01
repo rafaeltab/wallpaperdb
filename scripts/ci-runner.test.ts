@@ -25,24 +25,12 @@ function runCi(force: string, failingStage: string) {
 			join(directory, "turbo"),
 			`#!/bin/sh
 stage=workspace
-case "$*" in *test:e2e*) stage=e2e ;; esac
+case "$*" in *test:e2e*) stage=e2e ;; *"run coverage"*) stage=coverage ;; esac
 echo "$stage" >> "$CI_TEST_LOG"
 test "$stage" != "$CI_TEST_FAILURE"
 `,
 			{ mode: 0o700 },
 		);
-		mkdirSync(join(directory, "packages/coverage-runtime/dist"), {
-			recursive: true,
-		});
-		writeFileSync(
-			join(directory, "packages/coverage-runtime/dist/command.mjs"),
-			`
-import {appendFileSync} from 'node:fs';
-appendFileSync(process.env.CI_TEST_LOG, 'coverage\\n');
-process.exit(process.env.CI_TEST_FAILURE === 'coverage' ? 1 : 0);
-`,
-		);
-
 		const log = join(directory, "calls.log");
 		writeFileSync(log, "");
 		const result = spawnSync(

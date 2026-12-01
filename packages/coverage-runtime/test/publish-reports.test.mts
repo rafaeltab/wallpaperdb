@@ -1,4 +1,4 @@
-import { repositoryRoot } from "../dist/repository-root.mjs";
+import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import assert from "node:assert/strict";
 
@@ -77,23 +77,18 @@ test("publish-reports preserves the coverage contract", async () => {
 			`${directory}/coverage/coverage-summary.json`,
 			await readFile(`${directory}/merged/coverage-summary.json`),
 		);
-		await writeFile(
-			`${directory}/coverage/compiled-manifest.json`,
-			JSON.stringify({
-				workspaces: ["apps/factory"],
-			}),
-		);
 		const summary = spawnSync(
 			process.execPath,
-			[resolve(repositoryRoot(), "scripts/coverage-summary.ts")],
+			[
+				resolve(
+					fileURLToPath(new URL("../../../", import.meta.url)),
+					"scripts/coverage-summary.ts",
+				),
+			],
 			{ cwd: directory, encoding: "utf8" },
 		);
 		expect(summary.status, summary.stderr).toBe(0);
-		assert.match(
-			summary.stdout,
-			/Compiled coverage scope: apps\/factory/,
-			"summary displays the aggregate scope",
-		);
+		expect(summary.stdout).toContain("=== COVERAGE SUMMARY ===");
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}

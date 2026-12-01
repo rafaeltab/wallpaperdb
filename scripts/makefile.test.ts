@@ -174,7 +174,14 @@ test("workspace actions support optional package scoping", () => {
 	}
 });
 
-test.each(["asset", "color-extractor", "tags", "user", "variant-generator", "wallpaper"])(
+test.each([
+	"asset",
+	"color-extractor",
+	"tags",
+	"user",
+	"variant-generator",
+	"wallpaper",
+])(
 	"%s integration tests depend on the deployed build they exercise",
 	(workspace) => {
 		const task = plannedTask("test-integration", workspace, "test:integration");
@@ -262,9 +269,7 @@ test("shared tooling is invoked through the scripts workspace", () => {
 			"@wallpaperdb/gateway#lint:architecture",
 		),
 	).toBeTruthy();
-	expect(output("crap")).toMatch(
-		/pnpm --filter @wallpaperdb\/scripts exec tsx crap.mts report/,
-	);
+	expect(output("crap")).toMatch(/run crap .*--concurrency=1/);
 });
 
 test("local infrastructure owns its stream setup test", () => {
@@ -426,13 +431,13 @@ test("root workspace checks use the shared Turbo commands", () => {
 	expect(ci).not.toMatch(/test-crap|crap-check-types|crap:check-types/);
 });
 
-test("CRAP commands pass the optional workspace selector to the shared analyzer", () => {
+test("CRAP commands select workspace Turbo tasks", () => {
 	for (const target of ["crap", "check-crap"]) {
 		expect(output(target, "PACKAGE=ingestor")).toMatch(
-			/PACKAGE="ingestor".*pnpm --filter @wallpaperdb\/scripts exec tsx crap.mts/,
+			new RegExp(`run ${target} --filter=@wallpaperdb/ingestor`),
 		);
 		expect(output(target)).toMatch(
-			/PACKAGE="".*pnpm --filter @wallpaperdb\/scripts exec tsx crap.mts/,
+			new RegExp(`run ${target} .*--concurrency=1`),
 		);
 	}
 });
@@ -521,8 +526,8 @@ test("one-off scripts require a package and script", () => {
 
 test("force applies to ordinary CI checks and type checks", () => {
 	const ci = output("ci", "FORCE=1");
-	expect(ci).toMatch(/node packages\/coverage-runtime\/dist\/command.mjs/);
-	expect(ci).not.toMatch(/command.mjs --package/);
+	expect(ci).toMatch(/run coverage --filter=\/\/ --force/);
+	expect(ci).not.toMatch(/run coverage --filter=@wallpaperdb/);
 	expect(ci).toMatch(/run build lint check-types .*--force/);
 	expect(ci).not.toMatch(/run test:e2e/);
 	expect(ci).toMatch(/run build lint check-types .*--concurrency=4/);

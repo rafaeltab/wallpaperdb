@@ -20,3 +20,8 @@ export const defaults = {
 		},
 	},
 } satisfies ViteUserConfig;
+
+// Native backend test builds execute these first-party packages from their published build paths.
+export const compiledDependencySources = [
+	"**/packages/{auth,core,events,profile-markdown,url-ipv4-resolver}/dist/src/**/*.{js,mjs}",
+];

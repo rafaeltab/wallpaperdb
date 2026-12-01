@@ -16,8 +16,7 @@
 	},
 	"globalPassThroughEnv": [
 		"GITHUB_ACTIONS",
-		"COMPOSE_PROJECT_NAME",
-		"WALLPAPERDB_COVERAGE_REPO_ROOT"
+		"COMPOSE_PROJECT_NAME"
 	],
 	"globalDependencies": [
 		"packages/vitest-config/src/**",
@@ -25,66 +24,186 @@
 	],
 	"tasks": {
 		"coverage": {
-			"dependsOn": ["test:unit", "test:integration", "@wallpaperdb/coverage-runtime#build"],
-			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/merge-workspace-coverage.mts"],
-			"outputs": ["coverage/workspace/coverage-final.json", "coverage/workspace/coverage-summary.json", "coverage/workspace/lcov.info", "coverage/workspace/lcov-report/**"]
-		},
-		"crap": {
-			"dependsOn": ["coverage"],
-			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/crap.config.mts", "$TURBO_ROOT$/scripts/workspace-crap.mts", "$TURBO_ROOT$/scripts/package.json", "$TURBO_ROOT$/packages/crap-typescript-core/src/**", "$TURBO_ROOT$/packages/crap-typescript-core/package.json"],
-			"outputs": ["coverage/workspace/crap.tsv"]
-		},
-		"check-crap": {
-			"dependsOn": ["crap"],
-			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/crap.config.mts", "$TURBO_ROOT$/scripts/workspace-crap.mts", "$TURBO_ROOT$/scripts/package.json", "$TURBO_ROOT$/packages/crap-typescript-core/src/**", "$TURBO_ROOT$/packages/crap-typescript-core/package.json"],
-			"env": ["CRAP_THRESHOLD"]
-		},
-		"//#coverage": {
-			"cache": false,
 			"dependsOn": [
-				"@wallpaperdb/scripts#build",
-				"//#test:integration",
-				"@wallpaperdb/asset#test:unit",
-				"@wallpaperdb/asset#test:integration",
-				"@wallpaperdb/color-extractor#test:unit",
-				"@wallpaperdb/color-extractor#test:integration",
-				"@wallpaperdb/factory#test:unit",
-				"@wallpaperdb/factory#test:integration",
-				"@wallpaperdb/gateway#test:unit",
-				"@wallpaperdb/gateway#test:integration",
-				"@wallpaperdb/ingestor#test:unit",
-				"@wallpaperdb/ingestor#test:integration",
-				"@wallpaperdb/tags#test:unit",
-				"@wallpaperdb/tags#test:integration",
-				"@wallpaperdb/user#test:unit",
-				"@wallpaperdb/user#test:integration",
-				"@wallpaperdb/variant-generator#test:unit",
-				"@wallpaperdb/variant-generator#test:integration",
-				"@wallpaperdb/wallpaper#test:unit",
-				"@wallpaperdb/wallpaper#test:integration",
-				"@wallpaperdb/web#test:unit",
-				"@wallpaperdb/web#test:integration",
-				"@wallpaperdb/web-e2e#test:unit",
-				"@wallpaperdb/auth#test:unit",
-				"@wallpaperdb/biome-test-rules#test:unit",
-				"@wallpaperdb/core#test:unit",
-				"@wallpaperdb/core#test:integration",
-				"@wallpaperdb/coverage-runtime#test:unit",
-				"@wallpaperdb/crap-typescript-core#test:unit",
-				"@wallpaperdb/events#test:unit",
-				"@wallpaperdb/profile-markdown#test:unit",
-				"@wallpaperdb/react-muuri#test:unit",
-				"@wallpaperdb/react-muuri#test:integration",
-				"@wallpaperdb/url-ipv4-resolver#test:unit",
-				"@wallpaperdb/infra-local#test:unit",
-				"@wallpaperdb/scripts#test:unit"
+				"test:unit",
+				"test:integration",
+				"@wallpaperdb/coverage-runtime#build"
+			],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/scripts/merge-workspace-coverage.mts",
+				"$TURBO_ROOT$/scripts/package.json"
 			],
 			"outputs": [
-				"coverage/coverage-final.json",
-				"coverage/lcov.info",
-				"coverage/lcov-report/**",
-				"coverage/coverage-summary.json",
-				"coverage/compiled-manifest.json"
+				"coverage/workspace/**"
+			]
+		},
+		"crap": {
+			"dependsOn": [
+				"coverage"
+			],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/crap.config.mts",
+				"$TURBO_ROOT$/scripts/crap.mts",
+				"$TURBO_ROOT$/scripts/package.json",
+				"$TURBO_ROOT$/packages/crap-typescript-core/src/**",
+				"$TURBO_ROOT$/packages/crap-typescript-core/package.json"
+			],
+			"outputs": [
+				"coverage/crap.tsv"
+			]
+		},
+		"check-crap": {
+			"dependsOn": [
+				"coverage"
+			],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/crap.config.mts",
+				"$TURBO_ROOT$/scripts/crap.mts",
+				"$TURBO_ROOT$/scripts/package.json",
+				"$TURBO_ROOT$/packages/crap-typescript-core/src/**",
+				"$TURBO_ROOT$/packages/crap-typescript-core/package.json"
+			],
+			"env": [
+				"CRAP_THRESHOLD"
+			]
+		},
+		"@wallpaperdb/scripts#coverage": {
+			"dependsOn": [
+				"test:unit",
+				"test:integration",
+				"@wallpaperdb/coverage-runtime#build"
+			],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/scripts/merge-workspace-coverage.mts",
+				"$TURBO_ROOT$/scripts/package.json"
+			],
+			"outputs": [
+				"coverage/workspace/**"
+			],
+			"cache": false
+		},
+		"@wallpaperdb/coverage-runtime#coverage": {
+			"dependsOn": [
+				"test:unit",
+				"test:integration",
+				"@wallpaperdb/coverage-runtime#build"
+			],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/scripts/merge-workspace-coverage.mts",
+				"$TURBO_ROOT$/scripts/package.json"
+			],
+			"outputs": [
+				"coverage/workspace/**"
+			],
+			"cache": false
+		},
+		"@wallpaperdb/coverage-runtime#crap": {
+			"dependsOn": [
+				"coverage"
+			],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/crap.config.mts",
+				"$TURBO_ROOT$/scripts/crap.mts",
+				"$TURBO_ROOT$/scripts/package.json",
+				"$TURBO_ROOT$/packages/crap-typescript-core/src/**",
+				"$TURBO_ROOT$/packages/crap-typescript-core/package.json"
+			],
+			"outputs": [
+				"coverage/crap.tsv"
+			],
+			"cache": false
+		},
+		"@wallpaperdb/coverage-runtime#check-crap": {
+			"dependsOn": [
+				"coverage"
+			],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/crap.config.mts",
+				"$TURBO_ROOT$/scripts/crap.mts",
+				"$TURBO_ROOT$/scripts/package.json",
+				"$TURBO_ROOT$/packages/crap-typescript-core/src/**",
+				"$TURBO_ROOT$/packages/crap-typescript-core/package.json"
+			],
+			"env": [
+				"CRAP_THRESHOLD"
+			],
+			"cache": false
+		},
+		"//#coverage": {
+			"dependsOn": [
+				"@wallpaperdb/coverage-runtime#build",
+				"//#coverage:repository",
+				"//#coverage:factory"
+			],
+			"cache": false,
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/scripts/merge-workspace-coverage.mts"
+			]
+		},
+		"//#coverage:repository": {
+			"dependsOn": [
+				"@wallpaperdb/coverage-runtime#build",
+				"//#test:integration",
+				"@wallpaperdb/infra-local#test:unit",
+				"@wallpaperdb/asset#coverage",
+				"@wallpaperdb/color-extractor#coverage",
+				"@wallpaperdb/gateway#coverage",
+				"@wallpaperdb/ingestor#coverage",
+				"@wallpaperdb/tags#coverage",
+				"@wallpaperdb/user#coverage",
+				"@wallpaperdb/variant-generator#coverage",
+				"@wallpaperdb/wallpaper#coverage",
+				"@wallpaperdb/web#coverage",
+				"@wallpaperdb/web-e2e#coverage",
+				"@wallpaperdb/auth#coverage",
+				"@wallpaperdb/biome-test-rules#coverage",
+				"@wallpaperdb/core#coverage",
+				"@wallpaperdb/coverage-runtime#coverage",
+				"@wallpaperdb/crap-typescript-core#coverage",
+				"@wallpaperdb/events#coverage",
+				"@wallpaperdb/profile-markdown#coverage",
+				"@wallpaperdb/react-muuri#coverage",
+				"@wallpaperdb/url-ipv4-resolver#coverage",
+				"@wallpaperdb/scripts#coverage"
+			],
+			"cache": false,
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/scripts/merge-workspace-coverage.mts"
+			],
+			"outputs": [
+				"coverage/shards/repository/**"
+			]
+		},
+		"//#coverage:factory": {
+			"dependsOn": [
+				"@wallpaperdb/coverage-runtime#build",
+				"@wallpaperdb/factory#coverage"
+			],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/scripts/merge-workspace-coverage.mts"
+			],
+			"outputs": [
+				"coverage/shards/factory/**"
+			]
+		},
+		"//#coverage:merge": {
+			"dependsOn": [
+				"@wallpaperdb/coverage-runtime#build"
+			],
+			"cache": false,
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/scripts/merge-workspace-coverage.mts"
 			]
 		},
 		"//#format": {
@@ -335,7 +454,7 @@
 				"$TURBO_DEFAULT$",
 				"$TURBO_ROOT$/crap.config.mts",
 				"$TURBO_ROOT$/scripts/crap.mts",
-				"$TURBO_ROOT$/scripts/lib/coverage-validation.ts",
+				"$TURBO_ROOT$/scripts/merge-workspace-coverage.mts",
 				"$TURBO_ROOT$/packages/coverage-runtime/**",
 				"$TURBO_ROOT$/scripts/operator-inbox.ts",
 				"$TURBO_ROOT$/infra/docker-compose.yml",

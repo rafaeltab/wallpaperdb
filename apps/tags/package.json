@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts report",
+    "check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts check",
     "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch tags",
     "gen:swagger": "tsx src/gen_swagger.ts",

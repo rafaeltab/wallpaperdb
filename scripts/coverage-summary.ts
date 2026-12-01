@@ -3,15 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 const coveragePath = path.join(process.cwd(), "coverage/coverage-summary.json");
-const manifestPath = path.join(
-	process.cwd(),
-	"coverage/compiled-manifest.json",
-);
-if (fs.existsSync(manifestPath)) {
-	const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-	console.log(`Compiled coverage scope: ${manifest.workspaces.join(", ")}`);
-}
-
 if (!fs.existsSync(coveragePath)) {
 	console.log("No coverage found. Run: make coverage");
 	process.exit(1);

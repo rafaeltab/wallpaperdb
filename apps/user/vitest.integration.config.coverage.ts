@@ -1,4 +1,4 @@
-import { defineBaseConfig } from '@wallpaperdb/vitest-config';
+import { compiledDependencySources, defineBaseConfig } from '@wallpaperdb/vitest-config';
 import { configuration } from './vitest.config.ts';
 
 export default defineBaseConfig({
@@ -10,7 +10,8 @@ export default defineBaseConfig({
     include: ['dist/compiled/test/**/*.integration.test.js'],
     coverage: {
       ...configuration.test.coverage,
-      include: ['dist/compiled/src/**/*.{js,mjs}'],
+      allowExternal: true,
+      include: ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources],
       exclude: ['dist/compiled/src/**/*.test.js'],
     },
   },

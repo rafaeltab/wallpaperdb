@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts report",
+    "check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts check",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch gateway",
     "build": "node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
     "build:test": "rm -rf dist/compiled && tsc --build tsconfig.build.json",
@@ -21,10 +24,7 @@
     "test:unit": "vitest run --config vitest.build.config.ts --project=gateway-unit --coverage --coverage.reportsDirectory=coverage/unit",
     "test:integration": "vitest run --config vitest.build.config.ts --project=gateway-integration --project=gateway-search --project=gateway-instrumentation --coverage",
     "test:watch": "vitest",
-    "load:admission": "node scripts/load-admission.ts",
-    "coverage": "node ../../scripts/merge-workspace-coverage.mts coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
-    "crap": "../../scripts/node_modules/.bin/tsx ../../scripts/workspace-crap.mts report",
-    "check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/workspace-crap.mts check"
+    "load:admission": "node scripts/load-admission.ts"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",

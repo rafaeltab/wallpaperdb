@@ -45,7 +45,8 @@ export default mergeConfig(
       ],
       coverage: {
         provider: 'v8',
-        include: ['src/**/*.ts', 'src/**/*.tsx'],
+        allowExternal: true,
+        include: ['src/**/*.ts', 'src/**/*.tsx', '**/packages/react-muuri/src/**/*.{ts,tsx}', '**/packages/profile-markdown/{src,dist/src}/**/*.{ts,js}'],
         exclude: [
           'src/**/*.test.ts',
           'src/**/*.test.tsx',

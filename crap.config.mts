@@ -1,10 +1,7 @@
 import type { AnalyzeProjectOptions } from '@wallpaperdb/crap-typescript-core';
 
 interface CrapConfig {
-  workspaceRoots: string[];
-  excludedWorkspaces: string[];
   sourceDirectory: string;
-  coverageTasks: Record<string, string>;
   sourceExclusions: Pick<
     AnalyzeProjectOptions,
     'useDefaultExclusions' | 'excludePathRegexes' | 'excludeGeneratedMarkers'
@@ -14,13 +11,7 @@ interface CrapConfig {
 // Repository policy. Keep generated-code and source exclusions here, independent
 // of the analyzer's defaults. No permanent threshold is chosen during calibration.
 export default {
-  workspaceRoots: ['apps', 'packages'],
-  excludedWorkspaces: ['apps/web-e2e'],
   sourceDirectory: 'src',
-  coverageTasks: {
-    'test:unit': 'coverage/unit',
-    'test:integration': 'coverage/integration',
-  },
   sourceExclusions: {
     useDefaultExclusions: false,
     excludePathRegexes: [

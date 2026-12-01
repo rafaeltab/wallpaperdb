@@ -10,7 +10,10 @@
 		}
 	},
 	"scripts": {
-		"build": "tsc --project tsconfig.json --incremental --tsBuildInfoFile dist/build.tsbuildinfo",
+		"coverage": "node ../../scripts/merge-workspace-coverage.mts ../.. coverage/workspace coverage/unit/coverage-final.json",
+		"crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts report",
+		"check-crap": "../../scripts/node_modules/.bin/tsx ../../scripts/crap.mts check",
+		"build": "rm -rf dist && tsc --project tsconfig.json",
 		"check-types": "tsc --project tsconfig.json --noEmit && tsc --project tsconfig.test.json",
 		"lint": "biome lint .",
 		"format": "biome format --write .",
@@ -34,8 +37,5 @@
 		"@biomejs/biome": "2.6.2",
 		"typescript": "^5.7.2",
 		"@wallpaperdb/vitest-config": "workspace:*"
-	},
-	"bin": {
-		"wallpaperdb-coverage": "./dist/command.mjs"
 	}
 }

@@ -15,145 +15,131 @@ function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
 		JSON.stringify({ name: "@wallpaperdb/fixture", type: "module" }),
 	);
 	t.onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
-	for (const directory of [
-		"scripts",
-		"packages",
-		"node_modules/.bin",
-	] as const) {
-		fs.mkdirSync(path.join(root, directory), { recursive: true });
-	}
-	fs.mkdirSync(path.join(root, "scripts/lib"), { recursive: true });
-	for (const file of [
-		"scripts/crap.mts",
-		"crap.config.mts",
-		"scripts/lib/coverage-validation.ts",
-	] as const) {
-		fs.copyFileSync(path.join(repository, file), path.join(root, file));
-	}
-	fs.mkdirSync(path.join(root, "node_modules/@wallpaperdb"), {
+	const workspace = path.join(root, "apps/ingestor");
+	const report = path.join(workspace, "coverage/unit/coverage-final.json");
+	fs.mkdirSync(path.dirname(report), { recursive: true });
+	fs.mkdirSync(path.join(root, "scripts/node_modules/@wallpaperdb"), {
 		recursive: true,
 	});
+	fs.copyFileSync(
+		path.join(repository, "scripts/crap.mts"),
+		path.join(root, "scripts/crap.mts"),
+	);
+	fs.copyFileSync(
+		path.join(repository, "crap.config.mts"),
+		path.join(root, "crap.config.mts"),
+	);
 	fs.symlinkSync(
 		path.join(repository, "packages/crap-typescript-core"),
-		path.join(root, "node_modules/@wallpaperdb/crap-typescript-core"),
+		path.join(root, "scripts/node_modules/@wallpaperdb/crap-typescript-core"),
 	);
-	fs.symlinkSync(
-		path.join(repository, "packages/coverage-runtime"),
-		path.join(root, "node_modules/@wallpaperdb/coverage-runtime"),
-	);
-	fs.symlinkSync(
-		path.join(repository, "scripts/node_modules/istanbul-lib-coverage"),
-		path.join(root, "node_modules/istanbul-lib-coverage"),
-	);
-	fs.mkdirSync(path.join(root, "packages/coverage-runtime/dist"), {
-		recursive: true,
-	});
+	fs.mkdirSync(path.join(root, "packages/dependency/src"), { recursive: true });
 	fs.writeFileSync(
-		path.join(root, "packages/coverage-runtime/package.json"),
-		JSON.stringify({ name: "@wallpaperdb/coverage-runtime", scripts: {} }),
+		path.join(root, "packages/dependency/src/index.ts"),
+		"export const value = 1;\n",
 	);
-	fs.writeFileSync(
-		path.join(root, "packages/coverage-runtime/dist/command.mjs"),
-		`#!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-const filters = process.argv[3].split(',').map(name => '--filter=@wallpaperdb/' + name);
-fs.writeFileSync('selected.json', JSON.stringify(filters));
-for (const filter of filters) {
-  const name = filter.split('/').at(-1);
-  const source = path.resolve('apps', name, 'src/index.${extension}');
-  const output = path.join('apps', name, 'coverage/unit');
-  fs.mkdirSync(output, {recursive: true});
-  const span = {start: {line: 1, column: 0}, end: {line: 1, column: 40}};
-  const coverage = fs.existsSync('fixture-coverage.json')
-    ? JSON.parse(fs.readFileSync('fixture-coverage.json', 'utf8'))
-    : {
-    path: source, statementMap: {0: span}, s: {0: 1}, branchMap: {}, b: {},
-    fnMap: {0: {name: 'identity', decl: span, loc: span, line: 1}}, f: {0: 1}
-  };
-  fs.writeFileSync(path.join(output, 'coverage-final.json'), JSON.stringify({[source]: {...coverage, path: source}}));
-}
-`,
-		{ mode: 0o755 },
-	);
-	for (const name of ["ingestor", "other"] as const) {
-		const directory = path.join(root, "apps", name);
-		fs.mkdirSync(path.join(directory, "src"), { recursive: true });
+	const sourcePath = `apps/ingestor/src/index.${extension}`;
+	fs.mkdirSync(path.dirname(path.join(root, sourcePath)), { recursive: true });
+	const span = { start: { line: 1, column: 0 }, end: { line: 1, column: 40 } };
+	const coverage = (
+		source: string | NodeJS.ArrayBufferView<ArrayBufferLike>,
+		data: Record<string, unknown>,
+	) => {
+		fs.writeFileSync(path.join(root, sourcePath), source);
 		fs.writeFileSync(
-			path.join(directory, "package.json"),
+			report,
 			JSON.stringify({
-				name: `@wallpaperdb/${name}`,
-				scripts: { "test:unit": "vitest run --coverage" },
+				[sourcePath]: { ...data, path: sourcePath },
+				"packages/dependency/src/index.ts": {
+					path: "packages/dependency/src/index.ts",
+					s: { 0: 1 },
+					statementMap: { 0: span },
+					f: {},
+					fnMap: {},
+					b: {},
+					branchMap: {},
+				},
 			}),
 		);
-		fs.writeFileSync(
-			path.join(directory, `src/index.${extension}`),
-			"export function identity() { return 1; }\n",
-		);
-	}
-	return {
-		root,
-		coverage(
-			source: string | NodeJS.ArrayBufferView<ArrayBufferLike>,
-			report: Record<string, any>,
-		) {
-			fs.writeFileSync(
-				path.join(root, `apps/ingestor/src/index.${extension}`),
-				source,
-			);
-			fs.writeFileSync(
-				path.join(root, "fixture-coverage.json"),
-				JSON.stringify(report),
-			);
-		},
-		run(workspace = "", mode = "report", threshold: string | number = "") {
-			return spawnSync(
-				path.join(repository, "scripts/node_modules/.bin/tsx"),
-				["scripts/crap.mts", mode],
-				{
-					cwd: root,
-					encoding: "utf8",
-					env: {
-						...process.env,
-						PACKAGE: workspace,
-						CRAP_THRESHOLD: String(threshold),
-					},
-					timeout: 30_000,
-				},
-			);
-		},
-		selected: () =>
-			JSON.parse(fs.readFileSync(path.join(root, "selected.json"), "utf8")),
 	};
+	coverage("export function identity() { return 1; }\n", {
+		statementMap: { 0: span },
+		s: { 0: 1 },
+		branchMap: {},
+		b: {},
+		fnMap: { 0: { name: "identity", decl: span, loc: span, line: 1 } },
+		f: { 0: 1 },
+	});
+	const options = {
+		cwd: workspace,
+		encoding: "utf8" as const,
+		timeout: 30_000,
+	};
+	const merge = (...inputs: string[]) =>
+		spawnSync(
+			process.execPath,
+			[
+				path.join(repository, "scripts/merge-workspace-coverage.mts"),
+				root,
+				"coverage/workspace",
+				...inputs,
+			],
+			options,
+		);
+	const run = (mode = "report", threshold: string | number = "") => {
+		const result = merge(report);
+		if (result.status !== 0) return result;
+		return spawnSync(
+			path.join(repository, "scripts/node_modules/.bin/tsx"),
+			[path.join(root, "scripts/crap.mts"), mode],
+			{
+				...options,
+				env: { ...process.env, CRAP_THRESHOLD: String(threshold) },
+			},
+		);
+	};
+	return { coverage, merge, report, run, workspace };
 }
 
-test("scoped CRAP refreshes and analyzes only the selected workspace", (t) => {
-	const project = fixture(t);
-	const result = project.run("ingestor");
+test("the merger reads only the given reports and requires every input", (t) => {
+	const { merge, report, workspace } = fixture(t);
+	const integration = path.join(
+		workspace,
+		"coverage/integration/coverage-final.json",
+	);
+	const e2e = path.join(workspace, "coverage/e2e/coverage-final.json");
+	for (const pathToReport of [integration, e2e]) {
+		fs.mkdirSync(path.dirname(pathToReport), { recursive: true });
+		fs.copyFileSync(report, pathToReport);
+	}
+	const result = merge(report, integration);
 	expect(result.status, result.stderr).toBe(0);
-	expect(project.selected()).toStrictEqual(["--filter=@wallpaperdb/ingestor"]);
-	expect(result.stdout).toMatch(/apps\/ingestor\/src\/index.ts/);
-	expect(result.stdout).not.toMatch(/apps\/other/);
+	const combined = JSON.parse(
+		fs.readFileSync(
+			path.join(workspace, "coverage/workspace/coverage-final.json"),
+			"utf8",
+		),
+	);
+	expect(combined["apps/ingestor/src/index.ts"].s).toEqual({ 0: 2 });
+	fs.rmSync(integration);
+	const missing = merge(report, integration);
+	expect(missing.status).toBe(1);
+	expect(missing.stderr).toContain(integration);
 });
 
-test("unscoped CRAP retains repository-wide coverage and source analysis", (t) => {
+test("workspace CRAP scores owned code while coverage preserves dependency hits", (t) => {
 	const project = fixture(t);
 	const result = project.run();
 	expect(result.status, result.stderr).toBe(0);
-	expect(project.selected()).toStrictEqual([
-		"--filter=@wallpaperdb/ingestor",
-		"--filter=@wallpaperdb/other",
-	]);
 	expect(result.stdout).toMatch(/apps\/ingestor\/src\/index.ts/);
-	expect(result.stdout).toMatch(/apps\/other\/src\/index.ts/);
-});
-
-test("unknown workspace fails before executing coverage tasks", (t) => {
-	const project = fixture(t);
-	const result = project.run("missing");
-	expect(result.status).toBe(1);
-	expect(result.stderr).toMatch(/No CRAP workspace matches PACKAGE=missing/);
-	expect(fs.existsSync(path.join(project.root, "selected.json"))).toBe(false);
+	expect(result.stdout).not.toMatch(/packages\/dependency/);
+	const merged = JSON.parse(
+		fs.readFileSync(
+			path.join(project.workspace, "coverage/workspace/coverage-final.json"),
+			"utf8",
+		),
+	);
+	expect(merged["packages/dependency/src/index.ts"].s).toEqual({ 0: 1 });
 });
 
 test("Vitest 5 line-end columns and implicit else locations preserve uncovered decisions", (t) => {
@@ -201,7 +187,7 @@ test("Vitest 5 line-end columns and implicit else locations preserve uncovered d
 			f: { 0: 0 },
 		},
 	);
-	const result = project.run("ingestor");
+	const result = project.run();
 	expect(result.status, result.stderr).toBe(0);
 	expect(result.stdout).toMatch(/56\.000\t7\t0\.00%\t.*\tchoose/);
 });
@@ -234,7 +220,7 @@ test("an uncovered implicit else still reduces otherwise complete function cover
 			b: { 0: [1, 0] },
 		},
 	);
-	const result = project.run("ingestor");
+	const result = project.run();
 	expect(result.status, result.stderr).toBe(0);
 	expect(result.stdout).toMatch(/2\.500\t2\t50\.00%\t.*\tidentity/);
 });
@@ -284,14 +270,14 @@ test("an uncalled wrapped callback fails threshold 30 and passes equality at 56"
 			f: { 0: 0 },
 		},
 	);
-	const failure = project.run("ingestor", "check", 30);
+	const failure = project.run("check", 30);
 	expect(failure.status, failure.stderr).toBe(1);
 	expect(failure.stdout).toMatch(
 		/56\.000\t7\t0\.00%\tapps\/ingestor\/src\/index.ts:1\t/,
 	);
 	expect(failure.stderr).toMatch(/1 of 1 functions exceed 30/);
 
-	const equality = project.run("ingestor", "check", 56);
+	const equality = project.run("check", 56);
 	expect(equality.status, equality.stderr).toBe(0);
 	expect(equality.stdout).toBe("");
 	expect(equality.stderr).toMatch(/0 of 1 functions exceed 56/);
@@ -353,9 +339,9 @@ for (const [name, corrupt] of [
 		};
 		corrupt(data);
 		project.coverage("export function identity() { return 1; }", data);
-		const result = project.run("ingestor");
+		const result = project.run();
 		expect(result.status).toBe(1);
-		expect(result.stderr).toMatch(/Cannot combine coverage/);
+		expect(result.stderr).toMatch(/Invalid raw coverage file/);
 	});
 }
 
@@ -378,7 +364,7 @@ test("scoped CRAP includes maintained .mts source functions", (t) => {
 		},
 		f: { 0: 1 },
 	});
-	const result = project.run("ingestor");
+	const result = project.run();
 	expect(result.status, result.stderr).toBe(0);
 	expect(result.stdout).toMatch(/apps\/ingestor\/src\/index\.mts:1/);
 	expect(result.stdout).toMatch(/100\.00%/);

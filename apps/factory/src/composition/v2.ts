@@ -15,9 +15,8 @@ import {
   type PlanningSafety,
   type Scheduler,
   type AttemptSubmission,
-  reconciliationReset,
 } from '../capabilities/plan/index.js';
-import { reconciliationResetTarget, type ScheduleSnapshot } from '../capabilities/observe/index.js';
+import type { ScheduleSnapshot } from '../capabilities/observe/index.js';
 import { sqliteAttemptStore, sqliteBoard } from '../adapters/store/index.js';
 import { systemTime } from '../adapters/clock/index.js';
 import { liveV2Data } from '../http/index.js';
@@ -30,7 +29,6 @@ export async function v2Producer(config: {
   planningSafety: PlanningSafety;
   planner: IPlanner;
   read: () => Effect.Effect<ScheduleSnapshot, Unavailable>;
-  readRecovery: () => Effect.Effect<ScheduleSnapshot, Unavailable>;
   submitPlan: (parent?: Tracer.Span) => Promise<AttemptSubmission>;
   run: <A>(effect: Effect.Effect<A, Unavailable>) => Promise<A>;
   runSync: <A>(effect: Effect.Effect<A>) => A;
@@ -114,27 +112,15 @@ export async function v2Producer(config: {
     pump();
   }, 1000);
   return {
-    data: {
-      ...liveV2Data(
-        board,
-        run,
-        (id, parent) => {
-          queue.push({ id, parent });
-          pump();
-        },
-        config.runSync
-      ),
-      reconciliationReset: {
-        ...reconciliationReset({
-          target: (issue) =>
-            Effect.map(config.readRecovery(), (snapshot) =>
-              reconciliationResetTarget(snapshot, issue)
-            ),
-          resume: config.scheduler.resume,
-        }),
-        run,
+    data: liveV2Data(
+      board,
+      run,
+      (id, parent) => {
+        queue.push({ id, parent });
+        pump();
       },
-    },
+      config.runSync
+    ),
     close: async () => {
       closed = true;
       clearInterval(timer);

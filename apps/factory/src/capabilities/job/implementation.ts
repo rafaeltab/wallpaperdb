@@ -600,6 +600,12 @@ export function eligible(issue: {
   );
 }
 
+export function eligibleToPrepare(
+  issue: Parameters<typeof eligible>[0] & { joinRequired?: boolean }
+): boolean {
+  return eligible({ ...issue, blockersReady: issue.blockersReady || !!issue.joinRequired });
+}
+
 function matchesResume(
   intent: Intent,
   waiting: import('./contract.js').StageRequest,

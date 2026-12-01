@@ -37,7 +37,7 @@ export type {
   Delivery,
 } from './contract.js';
 
-export { eligible, trustedAuthor } from './implementation.js';
+export { eligible, eligibleToPrepare, trustedAuthor } from './implementation.js';
 export { JobReporting } from './contract.js';
 
 export type { AgentResponse } from './contract.js';

@@ -4,7 +4,7 @@ import { problem } from './protocol.js';
 import { requestOperation } from '../tracing.js';
 import type { Effect } from 'effect';
 import type { Unavailable } from '../../capabilities/job/index.js';
-import type { ReconciliationReset } from '../../capabilities/plan/index.js';
+import type { ReconciliationReset } from '../../capabilities/board/index.js';
 
 const issueParams = z.object({ issue: z.coerce.number().int().positive().safe() });
 const resetTarget = z

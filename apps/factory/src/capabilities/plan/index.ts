@@ -34,6 +34,3 @@ export { PlanningSafetyLive } from './safety.js';
 export { PlanningDiscovery } from './contract.js';
 export type { PlanningDiscoveryFacts } from './contract.js';
 export { PlanningDiscoveryLive } from './discovery.js';
-
-export { reconciliationReset } from './reconciliation-reset.js';
-export type { ReconciliationReset, ReconciliationResetTarget } from './contract.js';

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { repositoryRoot } from "../src/repository-root.mjs";
+import { repositoryRoot } from "../dist/repository-root.mjs";
 
 test.each([
 	{ args: ["--unknown"], error: /Unknown coverage argument/ },

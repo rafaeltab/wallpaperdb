@@ -5,9 +5,11 @@ export default defineBaseConfig({
 		fileParallelism: false,
 		maxWorkers: 1,
 		testTimeout: 120_000,
+		// The merge CLI and Vitest must execute the same compiled modules.
+		experimental: { viteModuleRunner: false, nodeLoader: false },
 		coverage: {
 			autoAttachSubprocess: true,
-			include: ["src/**/*.mts", "src/**/*.ts"],
+			include: ["dist/**/*.{mjs,js}"],
 			reportsDirectory: "coverage/unit",
 		},
 	},

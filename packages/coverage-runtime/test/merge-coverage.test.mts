@@ -37,7 +37,7 @@ test("local coverage merges declared Vitest reports and ignores stale E2E report
 				join(workspace, "package.json"),
 				JSON.stringify({ name, scripts }),
 			);
-			const source = join(workspace, "src", name + ".ts");
+			const source = join(workspace, "src", `${name}.ts`);
 			writeFileSync(source, "export const value=1;\n");
 			const loc = {
 				start: { line: 1, column: 0 },
@@ -72,7 +72,7 @@ test("local coverage merges declared Vitest reports and ignores stale E2E report
 				[
 					"--no-experimental-strip-types",
 					new URL(
-						"../packages/coverage-runtime/dist/command.mjs",
+						"../dist/command.mjs",
 						import.meta.url,
 					).pathname,
 					...args,

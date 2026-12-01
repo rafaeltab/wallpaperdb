@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
-import { reportSchema } from "../src/json.mjs";
+import { reportSchema } from "../dist/json.mjs";
 const require = createRequire(import.meta.url);
 const candidate = pathToFileURL(require.resolve("ast-v8-to-istanbul")).href;
 const acorn = pathToFileURL(require.resolve("acorn")).href;

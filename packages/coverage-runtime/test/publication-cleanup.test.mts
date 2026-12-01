@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 
 import { resolve } from "node:path";
 
-import { clearAggregate } from "../src/command.mjs";
+import { clearAggregate } from "../dist/command.mjs";
 
 import { test } from "vitest";
 test("publication-cleanup preserves the coverage contract", async () => {

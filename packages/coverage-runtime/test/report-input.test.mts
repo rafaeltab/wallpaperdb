@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { reportInput } from "../src/report-input.mjs";
+import { reportInput } from "../dist/report-input.mjs";
 import { mkdtemp, writeFile, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";

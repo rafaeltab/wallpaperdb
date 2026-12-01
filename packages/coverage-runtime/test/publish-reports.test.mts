@@ -1,4 +1,4 @@
-import { repositoryRoot } from "../src/repository-root.mjs";
+import { repositoryRoot } from "../dist/repository-root.mjs";
 import { expect } from "vitest";
 import assert from "node:assert/strict";
 
@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 
 import { resolve } from "node:path";
 
-import { coverageMap, publishReports } from "../src/publish-reports.mjs";
+import { coverageMap, publishReports } from "../dist/publish-reports.mjs";
 
 import { test } from "vitest";
 test("publish-reports preserves the coverage contract", async () => {

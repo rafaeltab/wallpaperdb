@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { matchesGlob, relative, resolve } from "node:path";
 import { expect, test } from "vitest";
-import { coverageWorkspaces } from "../src/inventory.mjs";
-import { repositoryRoot } from "../src/repository-root.mjs";
+import { coverageWorkspaces } from "../dist/inventory.mjs";
+import { repositoryRoot } from "../dist/repository-root.mjs";
 
 test("the root coverage task depends on every maintained unit and integration task", async () => {
 	const root = repositoryRoot();

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { FactoryV2Changes, FactoryV2Delta, FactoryV2Problem } from './contract.js';
 import { fakeState } from './fake-state.js';
 import type { RequestHeaders } from '../tracing.js';
+import { registerReconciliationReset, type ReconciliationReset } from './reconciliation-reset.js';
 import {
   changesQuery,
   commandSchema,
@@ -49,6 +50,7 @@ export type V2Data = Omit<
   ReturnType<typeof fakeState>,
   'submit' | 'plan' | 'receipt' | 'snapshot' | 'changes' | 'details' | 'search' | 'subscribe'
 > & {
+  reconciliationReset?: ReconciliationReset;
   snapshot(headers?: RequestHeaders): import('./contract.js').FactoryV2Snapshot;
   changes(after: string, headers?: RequestHeaders): FactoryV2Changes | FactoryV2Problem;
   details(
@@ -142,6 +144,7 @@ export function registerV2Routes(
     for (const stop of [...waiting]) stop();
     data.close();
   });
+  if (data.reconciliationReset) registerReconciliationReset(app, data.reconciliationReset);
   app.get('/api/v2/board', (request, reply) => {
     const snapshot = data.snapshot(request.headers);
     const etag = `"${snapshot.cursor}"`;

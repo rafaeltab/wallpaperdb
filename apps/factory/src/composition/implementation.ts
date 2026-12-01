@@ -648,6 +648,7 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
       base: configuration.FACTORY_BASE,
       scheduler,
       planningSafety,
+      readRecovery: observations.schedule,
       read: () =>
         Effect.all({
           restackActivities: activitySource.restackActivities?.() ?? Effect.succeed([]),

@@ -533,6 +533,41 @@ it.each(['missing receipt', 'dirty checkout', 'mismatched receipt commit'])(
   }
 );
 
+it('resets reconciliation only for the observed job, stage, run and control revision', () =>
+  composed(async ({ running, save }) => {
+    await start(running);
+    await save({
+      overrides: { status: 'completed' },
+      messages: [{ role: 'assistant', runId: 'run-1', text: 'Implementation incomplete.' }],
+    });
+    const url = '/api/v2/reconciliation-resets/577';
+    const board = () => running.app.inject('/api/v2/board');
+    await vi.waitFor(
+      async () => {
+        expect((await board()).json().entities.jobs['job:rafaeltab/wallpaperdb/577']).toMatchObject(
+          {
+            activity: 'manual-recovery',
+          }
+        );
+      },
+      { timeout: 10000 }
+    );
+    const response = await running.app.inject(url);
+    expect(response.statusCode, response.body).toBe(200);
+    const target = response.json();
+    expect(target).toMatchObject({
+      jobId: expect.any(String),
+      index: expect.any(Number),
+      runId: 'run-1',
+      revision: expect.any(Number),
+    });
+    const submit = (payload: object) => running.app.inject({ method: 'POST', url, payload });
+    expect((await submit({ ...target, runId: 'stale-run' })).statusCode).toBe(409);
+    expect(await submit(target)).toMatchObject({ statusCode: 204 });
+    expect((await submit(target)).statusCode).toBe(409);
+    expect((await board()).json().meta.factory.admission.consumed).toBe(1);
+  }));
+
 it('continues an implementation repaired by an ordinary message in its existing thread', () => {
   const setInterval = globalThis.setInterval;
   // Let the scheduler and board observe the repair sooner with real provider I/O.
@@ -1816,7 +1851,10 @@ it('resumes the exact failed review run through v2 without starting another owni
         latestRunId: 'run-2',
       });
       const next = `${resourcePath}.next`;
-      await writeFile(next, JSON.stringify({ ...review, status: 'failed', pendingRequestCount: 0 }));
+      await writeFile(
+        next,
+        JSON.stringify({ ...review, status: 'failed', pendingRequestCount: 0 })
+      );
       await rename(next, resourcePath);
       await vi.waitFor(
         async () =>

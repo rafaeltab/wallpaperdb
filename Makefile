@@ -223,8 +223,9 @@ coverage: ## Run maintained unit/integration coverage (optional PACKAGE)
 	@node packages/coverage-runtime/dist/command.mjs $(if $(PACKAGE),--package "$(PACKAGE)") $(if $(filter 1,$(FORCE)),--force)
 
 COVERAGE_TASK ?= test:unit test:integration
+COVERAGE_DOCKER ?= 1
 coverage-tasks: ## Run the Turbo tasks used by coverage
-	@$(if $(filter --dry%,$(COVERAGE_FILTERS)),,node scripts/docker-validation.ts --label coverage --) $(TURBO) run $(COVERAGE_TASK) $(COVERAGE_FILTERS) $(if $(filter 1,$(FORCE)),--force) --concurrency=1
+	@$(if $(filter 1,$(COVERAGE_DOCKER)),$(if $(filter --dry%,$(COVERAGE_FILTERS)),,node scripts/docker-validation.ts --label coverage --)) $(TURBO) run $(COVERAGE_TASK) $(COVERAGE_FILTERS) $(if $(filter 1,$(FORCE)),--force) --concurrency=1
 
 coverage-summary: ## Summarize existing test coverage
 	@node scripts/coverage-summary.ts

@@ -361,40 +361,52 @@
 			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/auth#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/events#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/profile-markdown#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/asset#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/color-extractor#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/ingestor#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/tags#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/user#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/variant-generator#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/wallpaper#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/core#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/gateway#test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"outputs": ["coverage/unit/**"]
 		},
 		"@wallpaperdb/factory#test:integration": {
 			"dependsOn": ["^build", "build"],

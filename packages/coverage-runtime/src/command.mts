@@ -55,7 +55,12 @@ async function openProducerLock(path: string) {
 	}
 }
 
-function runTasks(filters: string[], force: boolean, all: boolean) {
+function runTasks(
+	filters: string[],
+	force: boolean,
+	all: boolean,
+	docker: boolean,
+) {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		MAKEFLAGS: (process.env.MAKEFLAGS || "").split(" -- ")[0],
@@ -70,6 +75,7 @@ function runTasks(filters: string[], force: boolean, all: boolean) {
 					`COVERAGE_FILTERS=${filters.map((name) => `--filter=${name}`).join(" ")}`,
 				]),
 		`FORCE=${force ? 1 : 0}`,
+		`COVERAGE_DOCKER=${docker ? 1 : 0}`,
 	];
 	const stdio: Array<"inherit" | "ignore" | number> = [
 		"inherit",
@@ -167,10 +173,16 @@ async function main() {
 		if (mode === "run") {
 			for (const { path } of reports)
 				await rm(resolve(root, path), { force: true });
+			const docker = workspaces.some(
+				({ name, tasks }) =>
+					tasks.includes("integration") ||
+					name === "@wallpaperdb/url-ipv4-resolver",
+			);
 			runTasks(
 				workspaces.map(({ name }) => name),
 				force,
 				all,
+				docker,
 			);
 			if (all) return;
 		}

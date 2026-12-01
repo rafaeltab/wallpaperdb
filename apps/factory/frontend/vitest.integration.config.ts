@@ -10,7 +10,6 @@ export default defineBaseConfig({
       provider: 'v8',
       reporter: [
         ['lcov', { projectRoot: fileURLToPath(new URL('../../../', import.meta.url)) }],
-        'json',
         'json-summary',
       ],
       include: ['frontend/src/**/*.{ts,tsx}'],

@@ -234,11 +234,12 @@ test('executes measured source', () => expect(measured()).toBe(42));`,
 		).toBeTruthy();
 		const coverage: Record<
 			string,
-			{ f: Record<string, number>; s: Record<string, number> }
+			{ path: string; f: Record<string, number>; s: Record<string, number> }
 		> = JSON.parse(readFileSync(reportPath, "utf8"));
-		const measured = coverage[join(workspace, "src/measurement.ts")];
+		const measured = coverage["packages/biome-test-rules/src/measurement.ts"];
+		expect(measured?.path).toBe("packages/biome-test-rules/src/measurement.ts");
 		expect(Object.values(measured.f).some((hits) => hits > 0)).toBeTruthy();
-		const unmeasured = coverage[join(workspace, "src/syntax.ts")];
+		const unmeasured = coverage["packages/biome-test-rules/src/syntax.ts"];
 		expect(
 			unmeasured,
 			"unloaded maintained rules must remain visible",

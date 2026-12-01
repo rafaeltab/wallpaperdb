@@ -1,7 +1,12 @@
-import { expect, it } from 'vitest';
-import { fakeV2Server, serveAssets } from '../src/http/index.js';
-it('serves the app and compiled same-origin assets without reading any external or job dependency', async () => {
-  const app = fakeV2Server();
+import { readFile } from 'node:fs/promises';
+import Fastify from 'fastify';
+import { expect, it, vi } from 'vitest';
+import { serveAssets } from '../src/http/index.js';
+
+vi.mock(import('node:fs/promises'), { spy: true });
+
+it('serves the packaged canvas and its compiled same-origin assets', async () => {
+  const app = Fastify();
   serveAssets(app);
   try {
     const shell = await app.inject('/');
@@ -27,6 +32,22 @@ it('serves the app and compiled same-origin assets without reading any external 
     expect((await app.inject('/assets/missing.js')).statusCode).toBe(404);
     expect((await app.inject('/assets/..%2Fpackage.json')).statusCode).toBe(404);
   } finally {
+    await app.close();
+  }
+});
+
+it('reports a missing frontend shell without disclosing its filesystem path', async () => {
+  const app = Fastify();
+  serveAssets(app);
+  await app.ready();
+  vi.mocked(readFile).mockRejectedValueOnce(new Error('/private/frontend'));
+  try {
+    const response = await app.inject('/');
+    expect(response.statusCode).toBe(500);
+    expect(response.headers['content-type']).toContain('application/problem+json');
+    expect(response.body).not.toContain('/private/frontend');
+  } finally {
+    vi.mocked(readFile).mockClear();
     await app.close();
   }
 });

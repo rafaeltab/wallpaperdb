@@ -8,12 +8,18 @@ export function serveAssets(app: FastifyInstance) {
     import.meta.url.endsWith('/main.js') ? './frontend/' : '../../dist/frontend/',
     import.meta.url
   );
-  app.get('/', async (_request, reply) =>
-    reply
-      .header('cache-control', 'no-cache')
-      .type('text/html')
-      .send(await readFile(new URL('index.html', root)))
-  );
+  app.get('/', async (_request, reply) => {
+    try {
+      const shell = await readFile(new URL('index.html', root));
+      return reply.header('cache-control', 'no-cache').type('text/html').send(shell);
+    } catch {
+      return reply.code(500).type('application/problem+json').send({
+        type: 'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/generic-server.md',
+        status: 500,
+        title: 'Factory frontend unavailable',
+      });
+    }
+  });
   app.get('/assets/:file', async (request, reply) => {
     const { file } = z.object({ file: z.string() }).parse(request.params);
     if (!/^[\w-]+\.(js|css)$/.test(file)) return reply.code(404).send();

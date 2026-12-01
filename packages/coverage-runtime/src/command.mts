@@ -1,19 +1,9 @@
 #!/usr/bin/env node
 import type { Generation } from "./contract.mjs";
 import type { SpawnSyncOptions } from "node:child_process";
-import type {
-	Tier,
-	Report,
-	GeneratedSources,
-	SourceIdentities,
-} from "./contract.mjs";
+import type { Tier, Report, SourceIdentities } from "./contract.mjs";
 import { z } from "zod";
-import {
-	readJson,
-	inventorySchema,
-	reportSchema,
-	selectionSchema,
-} from "./json.mjs";
+import { readJson, inventorySchema, selectionSchema } from "./json.mjs";
 import { repositoryConfiguration, repositoryRoot } from "./repository-root.mjs";
 import { reportInput } from "./report-input.mjs";
 import { checkoutIdentity, checkoutSourceHashes } from "./artifacts.mjs";
@@ -291,16 +281,9 @@ async function main() {
 			const selection = selectionSchema.parse(
 					await json(`${directory}/selection.json`),
 				),
-				rawPath = `${directory}/coverage/coverage-final.json`,
-				rawData = reportSchema.parse(await json(rawPath));
-			const { original: data, generated } = await reportInput(
-				rawData,
-				root,
-				row.workspace,
-			);
-			for (const [path, file] of Object.entries(data)) {
-				inside(row.workspace, path);
-				assert.equal(file.path, path);
+				rawPath = `${directory}/coverage/coverage-final.json`;
+			const data = reportInput(await json(rawPath), root, row.workspace);
+			for (const path of Object.keys(data)) {
 				manifest.sourceHashes[path] = await verifySourceIdentity(
 					path,
 					sourceHashesAtStart,
@@ -340,8 +323,6 @@ async function main() {
 			produced.push({
 				id: row.id,
 				data,
-				rawData,
-				generated,
 				row,
 				rawPath,
 				destination,
@@ -419,11 +400,10 @@ async function main() {
 				resolve(root, "coverage/receipts"),
 				root,
 				item.row,
-				item.rawData,
+				item.data,
 				audited.reports[i].data,
 				identities,
 				manifest.audit.filter((a) => a.report === item.id),
-				item.generated,
 			);
 		}
 		await mergeReceipts(root, rows, undefined, undefined, estimates);
@@ -455,8 +435,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
 interface Produced {
 	id: string;
 	data: Report;
-	rawData: Report;
-	generated: GeneratedSources;
 	row: Tier;
 	rawPath: string;
 	destination: string;

@@ -1,4 +1,3 @@
-import { receiptSchema } from "../src/json.mjs";
 import { expect } from "vitest";
 import { repositoryRoot } from "../src/repository-root.mjs";
 
@@ -10,6 +9,32 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { hash, writeReceipt, mergeReceipts } from "../src/receipts.mjs";
 const root = repositoryRoot();
+test("coverage input rejects paths from the retired generated mock directory", async () => {
+	const root = await mkdtemp(resolve(tmpdir(), "coverage-mock-"));
+	const directory = resolve(root, ".coverage-runtime/native-sources-test");
+	const path = resolve(directory, `${"a".repeat(64)}.js`);
+	try {
+		await mkdir(directory, { recursive: true });
+		await writeFile(path, "export const value = 1;\n");
+		const input = {
+			[path]: {
+				path,
+				statementMap: {},
+				s: {},
+				fnMap: {},
+				f: {},
+				branchMap: {},
+				b: {},
+			},
+		};
+		expect(() => reportInput(input, root, "packages/test")).toThrow(
+			/Coverage path is outside its workspace/,
+		);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 test("merge requires every selected tier and rejects changed source/raw/published evidence", async () => {
 	const directory = await mkdtemp(resolve(tmpdir(), "coverage-receipts-"));
 	const path = resolve(root, "packages/coverage-runtime/dist/receipts.mjs"),
@@ -77,7 +102,7 @@ test("merge requires every selected tier and rejects changed source/raw/publishe
 	}
 });
 
-test("cross-checkout receipt merge preserves absolute paths inside observed JavaScript bytes", async () => {
+test("cross-checkout receipt merge restores original source paths", async () => {
 	const temporary = await mkdtemp(resolve(tmpdir(), "coverage-portable-"));
 	const producer = resolve(temporary, "producer"),
 		receiver = resolve(temporary, "receiver");
@@ -103,38 +128,28 @@ test("cross-checkout receipt merge preserves absolute paths inside observed Java
 			],
 		])
 			execFileSync("git", args, { cwd: producer });
-		const path = `${producer}/original.ts`,
-			synthetic =
-				producer +
-				"/.coverage-runtime/native-sources-test/" +
-				"a".repeat(64) +
-				".js";
-		const code = `const module = getFactoryModule("file://${producer}/original.js");\n`;
-		await mkdir(resolve(synthetic, ".."), { recursive: true });
-		await writeFile(synthetic, code);
+		const path = `${producer}/original.ts`;
 		const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 10 } };
-		const coverage = (path: string) => ({
-			path,
-			statementMap: { 0: loc },
-			s: { 0: 1 },
-			fnMap: {},
-			f: {},
-			branchMap: {},
-			b: {},
-		});
-		const original = { [path]: coverage(path) },
-			raw = { ...original, [synthetic]: coverage(synthetic) },
-			row = { id: "portable-control", workspace: ".", coverage: true };
-		const partition = await reportInput(raw, producer, ".");
+		const original = {
+			[path]: {
+				path,
+				statementMap: { 0: loc },
+				s: { 0: 1 },
+				fnMap: {},
+				f: {},
+				branchMap: {},
+				b: {},
+			},
+		};
+		const row = { id: "portable-control", workspace: ".", coverage: true };
 		await writeReceipt(
 			`${producer}/coverage/receipts`,
 			producer,
 			row,
-			raw,
+			original,
 			original,
 			{ [path]: hash(source) },
 			[],
-			partition.generated,
 		);
 		await cp(producer, receiver, { recursive: true });
 		await mergeReceipts(receiver, [row]);
@@ -143,18 +158,6 @@ test("cross-checkout receipt merge preserves absolute paths inside observed Java
 		);
 		expect(Object.keys(report)).toStrictEqual([`${receiver}/original.ts`]);
 		expect(report[`${receiver}/original.ts`].s).toStrictEqual({ 0: 1 });
-		const receipt = JSON.parse(
-			await readFile(
-				`${receiver}/coverage/receipts/portable-control.json`,
-				"utf8",
-			),
-		);
-		const retained = Object.values(receiptSchema.parse(receipt).generated)[0];
-		expect(
-			Buffer.from(retained.sourceBase64, "base64").toString("utf8"),
-			"observed producer JS is opaque, including embedded paths",
-		).toBe(code);
-		expect(retained.sha256).toBe(hash(code));
 	} finally {
 		await rm(temporary, { recursive: true, force: true });
 	}

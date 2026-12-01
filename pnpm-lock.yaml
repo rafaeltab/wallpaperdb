@@ -1633,12 +1633,6 @@ importers:
 
   packages/coverage-runtime:
     dependencies:
-      '@jridgewell/remapping':
-        specifier: 2.3.5
-        version: 2.3.5
-      '@jridgewell/trace-mapping':
-        specifier: 0.3.31
-        version: 0.3.31
       '@vitest/coverage-v8':
         specifier: 5.0.2
         version: 5.0.2(patch_hash=4896a2a729885b18f420685025dd580c8d0e6e5a6d63d862eb878f947e43ac7b)(@vitest/browser@5.0.2)(vitest@5.0.2)

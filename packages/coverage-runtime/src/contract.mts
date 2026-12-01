@@ -46,12 +46,6 @@ export interface ReportInput {
 	id: string;
 	data: Report;
 }
-export interface GeneratedSource {
-	source: string;
-	sha256: string;
-	coverage: FileCoverageData;
-}
-export type GeneratedSources = Record<string, GeneratedSource>;
 export interface Receipt {
 	identity: string;
 	id: string;
@@ -63,10 +57,6 @@ export interface Receipt {
 	raw: Report | null;
 	data: Report | null;
 	audit: AuditEntry[];
-	generated: Record<
-		string,
-		Omit<GeneratedSource, "source"> & { sourceBase64: string }
-	>;
 	reportHash: string;
 	rawHash: string;
 }

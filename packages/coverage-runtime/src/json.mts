@@ -91,15 +91,6 @@ export const receiptSchema = z.object({
 	raw: reportSchema.nullable(),
 	data: reportSchema.nullable(),
 	audit: z.array(auditEntrySchema),
-	generated: z
-		.record(
-			z.object({
-				sourceBase64: z.string(),
-				sha256: z.string(),
-				coverage: rawFile,
-			}),
-		)
-		.default({}),
 	reportHash: z.string(),
 	rawHash: z.string(),
 });
@@ -117,21 +108,6 @@ export async function readJson(path: string): Promise<unknown> {
 	return JSON.parse(await readFile(path, "utf8"));
 }
 
-export const sourceMapSchema = z
-	.object({
-		version: z.literal(3),
-		sources: z.array(z.string().nullable()),
-		sourcesContent: z.array(z.string().nullable()).optional(),
-		mappings: z.string(),
-		names: z.array(z.string()),
-		file: z.string().nullable().optional(),
-		sourceRoot: z.string().optional(),
-	})
-	.passthrough();
-export const generatedRecordSchema = z.object({
-	url: z.string(),
-	code: z.string(),
-});
 export const workspaceManifestSchema = z.object({
 	name: z.string().optional(),
 	scripts: z.record(z.string()).optional(),

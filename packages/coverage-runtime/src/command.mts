@@ -16,9 +16,10 @@ import { fileURLToPath } from "node:url";
 import { coverageWorkspaces } from "./inventory.mjs";
 import { coverageMap, publishReports } from "./publish-reports.mjs";
 import { reportInput } from "./report-input.mjs";
-import { repositoryRoot } from "./repository-root.mjs";
 
-const root = repositoryRoot();
+const root = resolve(
+	process.env.WALLPAPERDB_COVERAGE_REPO_ROOT ?? process.cwd(),
+);
 const output = resolve(root, "coverage");
 const shards = ["repository", "factory"];
 
@@ -132,15 +133,11 @@ async function main() {
 		"Unsupported CI shard",
 	);
 	const all = !shard && !selected;
+	const shortName = (name: string) =>
+		name === "//" ? "root" : name.split("/").at(-1);
+	selected = selected?.map((name) => (name === "infra" ? "infra-local" : name));
 	const workspaces = (await coverageWorkspaces(root)).filter(({ name }) => {
-		const short = name === "//" ? "root" : name.split("/").at(-1);
-		if (
-			selected &&
-			!selected.some(
-				(value) =>
-					value === short || (value === "infra" && short === "infra-local"),
-			)
-		)
+		if (selected && !selected.some((value) => value === shortName(name)))
 			return false;
 		if (!shard) return true;
 		return (
@@ -151,6 +148,11 @@ async function main() {
 		workspaces.length,
 		"No unit/integration coverage producers selected",
 	);
+	for (const name of selected ?? [])
+		assert.ok(
+			workspaces.some((workspace) => shortName(workspace.name) === name),
+			`No unit/integration coverage producer for ${name}`,
+		);
 	const reports =
 		mode === "shards"
 			? shards.map((name) => ({

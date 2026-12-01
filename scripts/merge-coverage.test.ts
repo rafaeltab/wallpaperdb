@@ -64,7 +64,9 @@ test("local coverage merges declared Vitest reports and ignores stale E2E report
 				);
 			}
 		}
-		const merge = (mode: string) =>
+		const env = { ...process.env };
+		delete env.WALLPAPERDB_COVERAGE_REPO_ROOT;
+		const merge = (...args: string[]) =>
 			spawnSync(
 				process.execPath,
 				[
@@ -73,12 +75,12 @@ test("local coverage merges declared Vitest reports and ignores stale E2E report
 						"../packages/coverage-runtime/dist/command.mjs",
 						import.meta.url,
 					).pathname,
-					mode,
+					...args,
 				],
 				{
 					cwd: root,
 					encoding: "utf8",
-					env: { ...process.env, WALLPAPERDB_COVERAGE_REPO_ROOT: root },
+					env,
 				},
 			);
 		const result = merge("--merge-only");
@@ -89,6 +91,11 @@ test("local coverage merges declared Vitest reports and ignores stale E2E report
 		expect(coverage).toMatch(/DA:1,2/);
 		expect(coverage).toMatch(/DA:1,1/);
 		expect(coverage).not.toMatch(/container|stale/);
+		const unknown = merge("--merge-only", "--packages", "ordinary,unknown");
+		expect(unknown.status).not.toBe(0);
+		expect(unknown.stderr).toContain(
+			"No unit/integration coverage producer for unknown",
+		);
 		const unit = join(
 			root,
 			"packages/ordinary/coverage/unit/coverage-final.json",

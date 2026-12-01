@@ -1,11 +1,18 @@
 import { existsSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
+interface FileCoverage {
+	path: string;
+	s: Record<string, number>;
+	f: Record<string, number>;
+	b: Record<string, number[]>;
+}
+
 interface ReportContext {
 	getTree(kind: "flat"): {
 		visit(visitor: {
 			onDetail(node: {
-				getFileCoverage(): { toJSON(): { path: string } };
+				getFileCoverage(): { toJSON(): FileCoverage };
 			}): void;
 		}): void;
 	};
@@ -21,12 +28,31 @@ function workspaceRoot(directory: string): string {
 	}
 }
 
+function rejectNegativeCounts(file: FileCoverage, path: string) {
+	for (const [kind, counters] of [
+		["statement", file.s],
+		["function", file.f],
+		["branch", file.b],
+	] as const) {
+		for (const [id, counter] of Object.entries(counters)) {
+			const counts = Array.isArray(counter) ? counter : [counter];
+			const index = counts.findIndex((count) => count < 0);
+			if (index !== -1) {
+				const arm = kind === "branch" ? ` arm ${index + 1}` : "";
+				throw new Error(
+					`Negative coverage count in ${path}, ${kind} ${id}${arm}: ${counts[index]}`,
+				);
+			}
+		}
+	}
+}
+
 export default class RepoRelativeJson {
 	constructor(private readonly options: { projectRoot: string }) {}
 
 	execute(context: ReportContext) {
 		const root = workspaceRoot(this.options.projectRoot);
-		const files = new Map<string, { path: string }>();
+		const files = new Map<string, FileCoverage>();
 		context.getTree("flat").visit({
 			onDetail(node) {
 				const file = node.getFileCoverage().toJSON();
@@ -41,6 +67,7 @@ export default class RepoRelativeJson {
 						`Coverage path is outside the repository: ${file.path}`,
 					);
 				const portable = path.split(sep).join("/");
+				rejectNegativeCounts(file, portable);
 				files.set(portable, { ...file, path: portable });
 			},
 		});

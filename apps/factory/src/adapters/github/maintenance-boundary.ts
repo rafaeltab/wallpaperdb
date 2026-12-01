@@ -1,11 +1,6 @@
 import { z } from 'zod';
 import { command } from '../../platform/index.js';
-import {
-  type JoinBoundary,
-  joinBoundary,
-  containsRequired,
-  boundaryStillValid,
-} from './join-boundary.js';
+import { type JoinBoundary, joinBoundary, boundaryStillValid } from './join-boundary.js';
 import { landedPrerequisite } from './landed-prerequisite.js';
 type Gh = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 type Candidate = { base: string; prBase: string };
@@ -41,7 +36,6 @@ async function selectBoundary(
   signal?: AbortSignal
 ) {
   for (const candidate of choices) {
-    if (!(await containsRequired(project, candidate.base, boundary, signal))) continue;
     const selected = { ...boundary, ...candidate };
     if (await boundaryStillValid(project, pin, selected, gh, signal)) return selected;
   }

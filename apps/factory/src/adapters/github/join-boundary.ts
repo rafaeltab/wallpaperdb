@@ -48,7 +48,7 @@ export async function boundaryStillValid(
   );
   const current = text.trim().split(/\s/)[0];
   if (!current) return false;
-  return ancestor(project, boundary.base, current, signal);
+  return current === boundary.base || ancestor(project, boundary.base, current, signal);
 }
 /** Old closed-PR parents identify an issue-only suffix; only its verified merge
  * result supplies the prerequisite code in the new tree. The operator pin is
@@ -79,7 +79,7 @@ export async function openReplayParent(
 ) {
   let parent = (await command('git', ['merge-base', comparison, head], project, signal)).trim();
   for (const fact of boundary.landed) {
-    if (!fact.originalHead) continue;
+    if (!fact.originalHead || fact.originalHead === parent) continue;
     if (!(await ancestor(project, parent, fact.originalHead, signal))) continue;
     if (await ancestor(project, fact.originalHead, head, signal)) parent = fact.originalHead;
   }

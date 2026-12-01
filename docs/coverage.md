@@ -8,4 +8,14 @@ The [coverage command](../packages/coverage-runtime/src/command.mts) runs the un
 
 Node services build unbundled JavaScript with TypeScript and run those files in Vitest and child processes. Browser E2E starts the same build for each Node service. The production images may ship bundles with the same entrypoint names. Browser and tooling suites use their existing Vitest environments. Reports are attributed to authored paths, and publication checks that checkout inputs stayed unchanged during collection.
 
-Published `coverage/receipts` retain each selected tier's original report, audited report, audit entries and source hashes. The [merger](../packages/coverage-runtime/src/receipts.mts) requires every configured tier, verifies checkout and report identity, and reproduces the audit before merging. The [CI shards](../.github/workflows/ci.yml) upload their separate receipts. The aggregate job installs normal dependencies before verifying both shards. Each reported source must be inside the selected workspace. Tier JSON keeps original maps and counters. Raw inputs remain in receipts and attempt directories.
+Published `coverage/receipts` retain each selected tier's raw report and source hashes. The [merger](../packages/coverage-runtime/src/receipts.mts) requires every configured tier and verifies checkout and report identity before merging. The [CI shards](../.github/workflows/ci.yml) upload their separate receipts. The aggregate job installs normal dependencies before verifying both shards. Each reported source must be inside the selected workspace. Tier JSON keeps original maps and counters. Raw inputs remain in receipts and attempt directories.
+
+## Converter maintenance
+
+The [pnpm patch](../patches/ast-v8-to-istanbul-1.0.6.patch) repairs qualified awaited-conditional conversion in the locked converter. Normal frozen installation applies it through [patchedDependencies](../pnpm-workspace.yaml). No runtime download or external checkout is required. Changes to the converter, Vitest or compilation strategy require rerunning the coverage-runtime workspace controls and full configured coverage.
+
+## Branch counts
+
+A mixed synchronous and awaited ternary can make V8 report a continuation range that undercounts a following guard. The [shared Biome rule](../packages/biome-test-rules/src/coverage-branches.ts) warns when a variable uses that ternary immediately before an `if` without an `else`. An explicit `else` gives the converter a range for the false path. Negative, malformed or nonfinite counts fail validation.
+
+V8 information-loss cases, such as the yield range of an unadvanced generator, remain known limits. Crashed or forcibly terminated descendants may fail to flush recordings. Browser E2E and mutation execution use their own collection paths.

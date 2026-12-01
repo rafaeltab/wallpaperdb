@@ -198,7 +198,6 @@ test("unit coverage combines with the CRAP TypeScript rule inventory", () => {
 		for (const file of [
 			".dockerignore",
 			"scripts/lib/coverage-validation.ts",
-			"scripts/coverage-policy.mts",
 			"scripts/merge-coverage.mts",
 			"scripts/tsconfig.coverage.json",
 			"scripts/operator-inbox.ts",

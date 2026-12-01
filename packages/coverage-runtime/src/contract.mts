@@ -1,4 +1,4 @@
-import type { FileCoverageData, Range } from "istanbul-lib-coverage";
+import type { FileCoverageData } from "istanbul-lib-coverage";
 export type Report = Record<string, FileCoverageData>;
 export type SourceIdentities = Record<string, string>;
 export interface TierIdentity {
@@ -13,39 +13,6 @@ export interface Tier extends TierIdentity {
 	args: string[];
 	containers: boolean;
 }
-export interface EstimatePolicy {
-	sourceSHA256: string;
-	branch: number[];
-	body: number[];
-	following: number[];
-	finalReturn?: number[];
-}
-export type AuditPolicy = Record<string, EstimatePolicy>;
-export interface Estimate {
-	trueBody: number;
-	following: number | null;
-	difference: number | null;
-	bodyStatement?: number | null;
-	sourceSHA256?: string;
-	finalReturn?: number | null;
-	reason?: string;
-}
-export interface AuditEntry {
-	report: string;
-	file: string;
-	branch: string;
-	arm: number;
-	location: Range;
-	raw: number;
-	published: number;
-	classification: string;
-	estimate: Estimate;
-	policy: string;
-}
-export interface ReportInput {
-	id: string;
-	data: Report;
-}
 export interface Receipt {
 	identity: string;
 	id: string;
@@ -55,9 +22,6 @@ export interface Receipt {
 	workspace: string;
 	sourceHashes: SourceIdentities;
 	raw: Report | null;
-	data: Report | null;
-	audit: AuditEntry[];
-	reportHash: string;
 	rawHash: string;
 }
 export interface AttemptDetails {
@@ -77,6 +41,5 @@ export interface Generation {
 		rawReport: string;
 	}[];
 	sourceHashes: SourceIdentities;
-	audit: AuditEntry[];
 	scope: string;
 }

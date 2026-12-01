@@ -94,15 +94,9 @@ test("local verified coverage includes unit and integration and flat producers b
 		])
 			execFileSync("git", args, { cwd: root });
 		for (const { row, data, source } of rows)
-			await writeReceipt(
-				join(root, "coverage/receipts"),
-				root,
-				row,
-				data,
-				data,
-				{ [source]: hash(readFileSync(source)) },
-				[],
-			);
+			await writeReceipt(join(root, "coverage/receipts"), root, row, data, {
+				[source]: hash(readFileSync(source)),
+			});
 		const result = spawnSync(
 			process.execPath,
 			[

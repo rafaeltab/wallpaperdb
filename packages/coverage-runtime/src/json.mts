@@ -1,39 +1,14 @@
-import assert from "node:assert/strict";
 import type { FileCoverageData } from "istanbul-lib-coverage";
 import { z } from "zod";
 import {
-	isRecord,
 	normalizeVitestCoverage,
 	validateFileCoverage,
 } from "./coverage-validation.js";
 
-// Validate raw shape without replacing serialized Vitest ranges or negative
-// branch evidence. Publication separately requires nonnegative audited counts.
+// Validate a normalized copy and keep the original serialized Vitest ranges.
 const rawFile = z.custom<FileCoverageData>((value: unknown) => {
 	try {
 		const copy: unknown = structuredClone(value);
-		assert(isRecord(copy));
-		for (const kind of ["s", "f", "b"]) {
-			const counts: unknown = copy[kind];
-			assert(isRecord(counts));
-			for (const [id, count] of Object.entries(counts)) {
-				if (kind === "b") {
-					assert(
-						Array.isArray(count) &&
-							count.every(
-								(hit: unknown) =>
-									typeof hit === "number" && Number.isSafeInteger(hit),
-							),
-					);
-					counts[id] = count.map(Math.abs);
-				} else
-					assert(
-						typeof count === "number" &&
-							Number.isSafeInteger(count) &&
-							count >= 0,
-					);
-			}
-		}
 		normalizeVitestCoverage(copy);
 		validateFileCoverage(copy);
 		return true;
@@ -57,29 +32,6 @@ export const inventorySchema = z.object({
 	workspaces: z.array(z.object({ directory: z.string(), name: z.string() })),
 	tiers: z.array(tierSchema),
 });
-const pointSchema = z.object({ line: z.number(), column: z.number() });
-const rangeSchema = z.object({ start: pointSchema, end: pointSchema });
-const estimateSchema = z.object({
-	trueBody: z.number(),
-	following: z.number().nullable(),
-	difference: z.number().nullable(),
-	bodyStatement: z.number().nullable().optional(),
-	sourceSHA256: z.string().optional(),
-	finalReturn: z.number().nullable().optional(),
-	reason: z.string().optional(),
-});
-const auditEntrySchema = z.object({
-	report: z.string(),
-	file: z.string(),
-	branch: z.string(),
-	arm: z.number(),
-	location: rangeSchema,
-	raw: z.number(),
-	published: z.number(),
-	classification: z.string(),
-	estimate: estimateSchema,
-	policy: z.string(),
-});
 export const receiptSchema = z.object({
 	identity: z.string(),
 	id: z.string(),
@@ -89,9 +41,6 @@ export const receiptSchema = z.object({
 	workspace: z.string(),
 	sourceHashes: sourceIdentitiesSchema,
 	raw: reportSchema.nullable(),
-	data: reportSchema.nullable(),
-	audit: z.array(auditEntrySchema),
-	reportHash: z.string(),
 	rawHash: z.string(),
 });
 export const selectionSchema = z.object({
@@ -107,7 +56,6 @@ export async function readJson(path: string): Promise<unknown> {
 	const { readFile } = await import("node:fs/promises");
 	return JSON.parse(await readFile(path, "utf8"));
 }
-
 export const workspaceManifestSchema = z.object({
 	name: z.string().optional(),
 	scripts: z.record(z.string()).optional(),

@@ -4,6 +4,6 @@ Private tooling for collecting source-bound test coverage and merging verified t
 
 ## Capabilities
 
-The runtime retains raw measurements, audits explicitly configured branch estimates, and publishes JSON, LCOV and HTML reports. Receipt merging verifies the selected tier inventory, checkout identity and original source hashes before publishing an aggregate.
+The runtime retains raw measurements, validates coverage counters, and publishes JSON, LCOV and HTML reports. Receipt merging verifies the selected tier inventory, checkout identity and original source hashes before publishing an aggregate.
 
 The runtime's commands execute compiled ESM. See the [coverage guide](../../docs/coverage.md) for collection and qualification limits.

@@ -1,3 +1,4 @@
+import { receiptSchema } from "../src/json.mjs";
 import { expect } from "vitest";
 import { repositoryRoot } from "../src/repository-root.mjs";
 
@@ -35,7 +36,7 @@ test("coverage input rejects paths from the retired generated mock directory", a
 	}
 });
 
-test("merge requires every selected tier and rejects changed source/raw/published evidence", async () => {
+test("merge requires every selected tier and rejects changed source or raw coverage evidence", async () => {
 	const directory = await mkdtemp(resolve(tmpdir(), "coverage-receipts-"));
 	const path = resolve(root, "packages/coverage-runtime/dist/receipts.mjs"),
 		loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 10 } };
@@ -46,8 +47,8 @@ test("merge requires every selected tier and rejects changed source/raw/publishe
 			s: { 0: 2 },
 			fnMap: {},
 			f: {},
-			branchMap: {},
-			b: {},
+			branchMap: { 0: { type: "if", loc, locations: [loc, loc] } },
+			b: { 0: [2, 0] },
 		},
 	};
 	const row = {
@@ -56,21 +57,16 @@ test("merge requires every selected tier and rejects changed source/raw/publishe
 		coverage: true,
 	};
 	try {
-		await writeReceipt(
-			directory,
-			root,
-			row,
-			data,
-			data,
-			{ [path]: hash(await readFile(path)) },
-			[],
-		);
+		await writeReceipt(directory, root, row, data, {
+			[path]: hash(await readFile(path)),
+		});
 		const original = await readFile(`${directory}/control.json`, "utf8");
 		await mergeReceipts(root, [row], directory, `${directory}/output`);
 		const published = JSON.parse(
 			await readFile(`${directory}/output/coverage-final.json`, "utf8"),
 		);
 		expect(published[path].s).toStrictEqual({ 0: 2 });
+		expect(published[path].b).toStrictEqual({ 0: [2, 0] });
 		await expect(
 			mergeReceipts(
 				root,
@@ -81,7 +77,6 @@ test("merge requires every selected tier and rejects changed source/raw/publishe
 		).rejects.toThrow(/Incomplete/);
 		for (const [key, value, pattern] of [
 			["revision", "outdated", /revision changed/],
-			["reportHash", "changed", /Published coverage changed/],
 			["rawHash", "changed", /Raw coverage changed/],
 		] as const) {
 			const receipt = JSON.parse(original);
@@ -91,6 +86,15 @@ test("merge requires every selected tier and rejects changed source/raw/publishe
 				mergeReceipts(root, [row], directory, `${directory}/output`),
 			).rejects.toThrow(pattern);
 		}
+		const invalid = receiptSchema.parse(JSON.parse(original));
+		const [file] = Object.values(invalid.raw ?? {});
+		file.b[0][1] = -1;
+		invalid.rawHash = hash(JSON.stringify(invalid.raw));
+		await writeFile(`${directory}/control.json`, JSON.stringify(invalid));
+		await expect(
+			mergeReceipts(root, [row], directory, `${directory}/output`),
+		).rejects.toThrow(/Invalid raw coverage file/);
+
 		const receipt = JSON.parse(original);
 		receipt.sourceHashes["packages/coverage-runtime/dist/receipts.mjs"] = "old";
 		await writeFile(`${directory}/control.json`, JSON.stringify(receipt));
@@ -147,9 +151,7 @@ test("cross-checkout receipt merge restores original source paths", async () => 
 			producer,
 			row,
 			original,
-			original,
 			{ [path]: hash(source) },
-			[],
 		);
 		await cp(producer, receiver, { recursive: true });
 		await mergeReceipts(receiver, [row]);

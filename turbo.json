@@ -17,8 +17,7 @@
 	"globalPassThroughEnv": [
 		"GITHUB_ACTIONS",
 		"COMPOSE_PROJECT_NAME",
-		"WALLPAPERDB_COVERAGE_REPO_ROOT",
-		"WALLPAPERDB_COVERAGE_CONFIGURATION"
+		"WALLPAPERDB_COVERAGE_REPO_ROOT"
 	],
 	"globalDependencies": [
 		"packages/vitest-config/src/**",
@@ -302,7 +301,6 @@
 				"$TURBO_ROOT$/packages/*/{test,tests,specs}/**",
 				"$TURBO_ROOT$/apps/*/src/**/*.{test,spec}.{ts,tsx,js,jsx,mjs}",
 				"$TURBO_ROOT$/packages/*/src/**/*.{test,spec}.{ts,tsx,js,jsx,mjs}",
-				"$TURBO_ROOT$/scripts/coverage-policy.mts",
 				"$TURBO_ROOT$/scripts/tsconfig.coverage.json",
 				"$TURBO_ROOT$/scripts/merge-coverage.mts"
 			],

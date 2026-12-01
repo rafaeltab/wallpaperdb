@@ -1,6 +1,5 @@
 import { repositoryRoot } from "../src/repository-root.mjs";
 import { expect } from "vitest";
-import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 
 import { spawnSync } from "node:child_process";
@@ -12,8 +11,6 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
 import { coverageMap, publishReports } from "../src/publish-reports.mjs";
-
-import { auditReports } from "../src/report-audit.mjs";
 
 import { test } from "vitest";
 test("publish-reports preserves the coverage contract", async () => {
@@ -84,7 +81,6 @@ test("publish-reports preserves the coverage contract", async () => {
 			`${directory}/coverage/compiled-manifest.json`,
 			JSON.stringify({
 				workspaces: ["apps/factory"],
-				audit: [{ published: 1 }, { published: 0 }],
 			}),
 		);
 		const summary = spawnSync(
@@ -95,75 +91,8 @@ test("publish-reports preserves the coverage contract", async () => {
 		expect(summary.status, summary.stderr).toBe(0);
 		assert.match(
 			summary.stdout,
-			/estimated-covered: 1; conservatively uncovered: 1/,
-			"summary must distinguish estimated positives from zero fallbacks",
-		);
-		const fixture = resolve(directory, "conditional.ts");
-		const source = "if (flag) work();\nfinish();\n";
-		await writeFile(fixture, source);
-		const decision = {
-			start: { line: 1, column: 0 },
-			end: { line: 1, column: 17 },
-		};
-		const raw = {
-			[fixture]: {
-				path: fixture,
-				statementMap: {
-					0: {
-						start: { line: 1, column: 10 },
-						end: { line: 1, column: 17 },
-					},
-					1: {
-						start: { line: 2, column: 0 },
-						end: { line: 2, column: 9 },
-					},
-				},
-				s: { 0: 2, 1: 3 },
-				fnMap: {},
-				f: {},
-				branchMap: {
-					0: {
-						type: "if",
-						loc: decision,
-						locations: [decision, { start: {}, end: {} }],
-					},
-				},
-				b: { 0: [2, -1] },
-			},
-		};
-		const before = structuredClone(raw),
-			audited = auditReports(
-				[{ id: "publication-control", data: raw }],
-				directory,
-				{
-					"conditional.ts:1:0": {
-						sourceSHA256: createHash("sha256").update(source).digest("hex"),
-						branch: [1, 0, 1, 17],
-						body: [1, 10, 1, 17],
-						following: [2, 0, 2, 9],
-					},
-				},
-			);
-		await publishReports(audited.reports[0].data, `${directory}/estimated`);
-		const estimatedJSON = JSON.parse(
-			await readFile(`${directory}/estimated/coverage-final.json`, "utf8"),
-		);
-		expect(estimatedJSON[fixture].b[0]).toStrictEqual([2, 1]);
-		expect(estimatedJSON[fixture].branchMap).toStrictEqual(
-			raw[fixture].branchMap,
-		);
-		expect(raw, "publication mutated raw evidence").toStrictEqual(before);
-		assert.match(
-			await readFile(`${directory}/estimated/lcov.info`, "utf8"),
-			/BRDA:1,0,1,1/,
-		);
-		const estimatedSummary = JSON.parse(
-			await readFile(`${directory}/estimated/coverage-summary.json`, "utf8"),
-		);
-		expect(estimatedSummary.total.branches.total).toBe(2);
-		expect(estimatedSummary.total.branches.covered).toBe(2);
-		console.log(
-			"Merged JSON and LCOV agree; unloaded zero lines retained; invalid counters rejected",
+			/Compiled coverage scope: apps\/factory/,
+			"summary displays the aggregate scope",
 		);
 	} finally {
 		await rm(directory, { recursive: true, force: true });

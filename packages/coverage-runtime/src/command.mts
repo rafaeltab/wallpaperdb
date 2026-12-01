@@ -4,7 +4,7 @@ import type { SpawnSyncOptions } from "node:child_process";
 import type { Tier, Report, SourceIdentities } from "./contract.mjs";
 import { z } from "zod";
 import { readJson, inventorySchema, selectionSchema } from "./json.mjs";
-import { repositoryConfiguration, repositoryRoot } from "./repository-root.mjs";
+import { repositoryRoot } from "./repository-root.mjs";
 import { reportInput } from "./report-input.mjs";
 import { checkoutIdentity, checkoutSourceHashes } from "./artifacts.mjs";
 // Maintained producer for the existing unit/integration report and CRAP contracts.
@@ -33,7 +33,6 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publishReports } from "./publish-reports.mjs";
 import { mergeReceipts, writeReceipt } from "./receipts.mjs";
-import { auditReports } from "./report-audit.mjs";
 
 const root = repositoryRoot(),
 	base = resolve(root, ".coverage-runtime/production");
@@ -118,7 +117,6 @@ function inside(workspace: string, path: string) {
 	);
 }
 async function main() {
-	const { estimates } = await repositoryConfiguration();
 	const args = process.argv.slice(2);
 	let selected: string[] | undefined;
 	for (let i = 0; i < args.length; i++) {
@@ -215,7 +213,6 @@ async function main() {
 			workspaces,
 			outputs: [],
 			sourceHashes: {},
-			audit: [],
 			scope:
 				"all selected configured unit/integration tests, including noncoverage tiers",
 		};
@@ -333,32 +330,11 @@ async function main() {
 			initialIdentity,
 			"Checkout changed during coverage generation",
 		);
-		const audited = auditReports(
-			produced.map(({ id, data }) => ({ id, data })),
-			root,
-			estimates,
-		);
-		manifest.audit = audited.audit;
-		for (let i = 0; i < produced.length; i++) {
-			const item = produced[i],
-				data = audited.reports[i].data,
-				stage = resolve(attempt, "published", item.id);
-			await publishReports(data, stage);
-			await writeFile(
-				`${stage}/coverage-audit.json`,
-				JSON.stringify(
-					{
-						rawReport: item.rawPath,
-						rawSHA256: sha(await readFile(item.rawPath)),
-						entries: manifest.audit.filter((a) => a.report === item.id),
-					},
-					null,
-					2,
-				),
-			);
-			item.stage = stage;
+		for (const item of produced) {
+			item.stage = resolve(attempt, "published", item.id);
+			await publishReports(item.data, item.stage);
 		}
-		// Publish only after every test, inventory, audit and renderer succeeded.
+		// Publish only after every test, inventory check and renderer succeeded.
 		for (const item of produced) {
 			assert.ok(item.stage);
 			await cp(item.stage, item.destination, { recursive: true });
@@ -384,12 +360,9 @@ async function main() {
 				root,
 				row,
 				null,
-				null,
 				{},
-				[],
 			);
-		for (let i = 0; i < produced.length; i++) {
-			const item = produced[i];
+		for (const item of produced) {
 			const identities = Object.fromEntries(
 				Object.keys(item.data).map((path) => [
 					path,
@@ -401,17 +374,12 @@ async function main() {
 				root,
 				item.row,
 				item.data,
-				audited.reports[i].data,
 				identities,
-				manifest.audit.filter((a) => a.report === item.id),
 			);
 		}
-		await mergeReceipts(root, rows, undefined, undefined, estimates);
-		const estimated = manifest.audit.filter(
-			(entry) => entry.published === 1,
-		).length;
+		await mergeReceipts(root, rows);
 		console.error(
-			`Compiled coverage: ${workspaces.join(", ")}; ${rows.length} reports; ${manifest.audit.length}/2 audited branch arms (${estimated} estimated-covered, ${manifest.audit.length - estimated} conservatively uncovered). Audit: ${path}`,
+			`Compiled coverage: ${workspaces.join(", ")}; ${rows.length} tiers. Manifest: ${path}`,
 		);
 	} catch (error) {
 		for (const output of outputs)

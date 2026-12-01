@@ -9,12 +9,7 @@ const manifestPath = path.join(
 );
 if (fs.existsSync(manifestPath)) {
 	const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-	const estimated = manifest.audit.filter(
-		(entry: { published: number }) => entry.published === 1,
-	).length;
-	console.log(
-		`Compiled coverage scope: ${manifest.workspaces.join(", ")}; audited branch arms: ${manifest.audit.length}; estimated-covered: ${estimated}; conservatively uncovered: ${manifest.audit.length - estimated}`,
-	);
+	console.log(`Compiled coverage scope: ${manifest.workspaces.join(", ")}`);
 }
 
 if (!fs.existsSync(coveragePath)) {

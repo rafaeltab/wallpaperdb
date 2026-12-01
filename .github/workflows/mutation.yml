@@ -99,10 +99,7 @@ jobs:
           team: ${{ vars.TURBO_TEAM }}
       - name: Build
         timeout-minutes: 15
-        run: |
-          make build TURBO_FLAGS='--filter=!@wallpaperdb/web'
-          # Vite reads generated dotenv files whose values vary by workflow.
-          TURBO_TOKEN='' TURBO_TEAM='' make build PACKAGE=web
+        run: make build
       - name: Import explicitly selected acceptance checkpoint
         if: github.event_name != 'pull_request' && inputs.import_run != ''
         timeout-minutes: 2

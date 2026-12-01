@@ -14,9 +14,6 @@ patchedDependencies:
   '@stryker-mutator/vitest-runner@10.0.0':
     hash: 39ecdbebeb734113082eb3b58b0b82bc047fe79cb47f3b0405ea899876fd345d
     path: patches/stryker-vitest-10.0.0.patch
-  ast-v8-to-istanbul@1.0.6:
-    hash: 39e8f1059194f02e5fa638eaf53803606dec850da7a701c6cdc07d08f0f014f5
-    path: patches/ast-v8-to-istanbul-1.0.6.patch
   nats@2.29.3:
     hash: 6cd944b2572f0b3f276cace32d697ab22d9f274f32bd1dd20b6794ed3b9d3cc3
     path: patches/nats-2.29.3.patch
@@ -1638,7 +1635,7 @@ importers:
         version: 8.15.0
       ast-v8-to-istanbul:
         specifier: 1.0.6
-        version: 1.0.6(patch_hash=39e8f1059194f02e5fa638eaf53803606dec850da7a701c6cdc07d08f0f014f5)
+        version: 1.0.6
       istanbul-lib-coverage:
         specifier: 3.2.2
         version: 3.2.2
@@ -2015,7 +2012,7 @@ importers:
         version: link:../packages/crap-typescript-core
       ast-v8-to-istanbul:
         specifier: 1.0.6
-        version: 1.0.6(patch_hash=39e8f1059194f02e5fa638eaf53803606dec850da7a701c6cdc07d08f0f014f5)
+        version: 1.0.6
       istanbul-lib-coverage:
         specifier: 3.2.2
         version: 3.2.2
@@ -16690,7 +16687,7 @@ snapshots:
       '@bcoe/v8-coverage': 1.0.2
       '@vitest/istanbul-lib-coverage': 1.0.1
       '@vitest/istanbul-lib-report': 1.0.1
-      ast-v8-to-istanbul: 1.0.6(patch_hash=39e8f1059194f02e5fa638eaf53803606dec850da7a701c6cdc07d08f0f014f5)
+      ast-v8-to-istanbul: 1.0.6
       magicast: 0.5.5
       obug: 2.2.1
       std-env: 4.2.0
@@ -16917,7 +16914,7 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
-  ast-v8-to-istanbul@1.0.6(patch_hash=39e8f1059194f02e5fa638eaf53803606dec850da7a701c6cdc07d08f0f014f5):
+  ast-v8-to-istanbul@1.0.6:
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       estree-walker: 3.0.3

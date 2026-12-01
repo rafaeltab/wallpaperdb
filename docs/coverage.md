@@ -12,10 +12,12 @@ Published `coverage/receipts` retain each selected tier's raw report and source 
 
 ## Converter maintenance
 
-The [pnpm patch](../patches/ast-v8-to-istanbul-1.0.6.patch) repairs qualified awaited-conditional conversion in the locked converter. Normal frozen installation applies it through [patchedDependencies](../pnpm-workspace.yaml). No runtime download or external checkout is required. Changes to the converter, Vitest or compilation strategy require rerunning the coverage-runtime workspace controls and full configured coverage.
+Vitest uses the stock V8-to-Istanbul converter. Changes to the converter, Vitest or compilation strategy require rerunning the coverage-runtime workspace controls and full configured coverage.
 
 ## Branch counts
 
 A mixed synchronous and awaited ternary can make V8 report a continuation range that undercounts a following guard. The [shared Biome rule](../packages/biome-test-rules/src/coverage-branches.ts) warns when a variable uses that ternary immediately before an `if` without an `else`. An explicit `else` gives the converter a range for the false path. Negative, malformed or nonfinite counts fail validation.
+
+The same plugin warns when both arms of a variable initializer use `await` or both use `yield*`. Move the shared operator outside the ternary, as in `await (condition ? read() : load())`, so V8 records a single continuation.
 
 V8 information-loss cases, such as the yield range of an unadvanced generator, remain known limits. Crashed or forcibly terminated descendants may fail to flush recordings. Browser E2E and mutation execution use their own collection paths.

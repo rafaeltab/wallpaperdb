@@ -1,8 +1,33 @@
 import { execFileSync } from "node:child_process";
-import { matchesGlob, relative } from "node:path";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, matchesGlob } from "node:path";
 import { expect, test } from "vitest";
 import { coverageWorkspaces } from "../dist/inventory.mjs";
 import { fileURLToPath } from "node:url";
+
+test("only non-root workspaces with a coverage script supply reports", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "coverage-inventory-"));
+	t.onTestFinished(() => rm(root, { recursive: true, force: true }));
+	await writeFile(
+		join(root, "pnpm-workspace.yaml"),
+		"packages: [apps/*, infra]\n",
+	);
+	for (const [directory, name, scripts] of [
+		[".", "repository", { coverage: "merge --workspaces" }],
+		["apps/test-only", "test-only", { "test:unit": "vitest run" }],
+		["infra", "infra", { coverage: "merge report.json" }],
+	] as const) {
+		await mkdir(join(root, directory), { recursive: true });
+		await writeFile(
+			join(root, directory, "package.json"),
+			JSON.stringify({ name, scripts }),
+		);
+	}
+	expect(await coverageWorkspaces(root)).toEqual([
+		{ directory: "infra", name: "infra" },
+	]);
+});
 
 test("the root coverage graph runs every declared producer and caches each report at its owning task", async () => {
 	const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -27,38 +52,25 @@ test("the root coverage graph runs every declared producer and caches each repor
 	const tasks = new Map(plan.tasks.map((task) => [task.taskId, task]));
 	const rootMerge = tasks.get("//#coverage");
 	expect(rootMerge?.dependencies).toBeDefined();
-	for (const {
-		name,
-		directory,
-		reports,
-		tasks: tiers,
-	} of await coverageWorkspaces(root)) {
-		for (const tier of tiers)
-			expect(tasks.has(`${name}#test:${tier}`), name).toBe(true);
-		if (reports.length) {
-			expect(rootMerge?.dependencies, name).toContain(`${name}#coverage`);
-			const merge = tasks.get(`${name}#coverage`)?.resolvedTaskDefinition;
-			expect(merge, name).toBeDefined();
-			if (merge?.cache)
-				expect(
-					merge.outputs.some((glob) =>
-						matchesGlob("coverage/workspace/coverage-final.json", glob),
-					),
-					name,
-				).toBe(true);
-		}
-		for (const report of reports) {
-			const path = relative(directory, report);
-			const tier = path.split("/")[1];
-			const task = tasks.get(`${name}#test:${tier}`)?.resolvedTaskDefinition;
-			expect(task, path).toBeDefined();
-			if (task?.cache)
-				expect(
-					task.outputs.some((glob) =>
-						matchesGlob(`${path}/coverage-final.json`, glob),
-					),
-					report,
-				).toBe(true);
-		}
+	expect(rootMerge?.dependencies).toEqual(
+		expect.arrayContaining([
+			"//#test:integration",
+			"@wallpaperdb/infra-local#test:unit",
+		]),
+	);
+	const workspaces = await coverageWorkspaces(root);
+	expect(
+		rootMerge?.dependencies.filter((id) => id.endsWith("#coverage")).sort(),
+	).toEqual(workspaces.map(({ name }) => `${name}#coverage`).sort());
+	for (const { name } of workspaces) {
+		const merge = tasks.get(`${name}#coverage`)?.resolvedTaskDefinition;
+		expect(merge, name).toBeDefined();
+		if (merge?.cache)
+			expect(
+				merge.outputs.some((glob) =>
+					matchesGlob("coverage/workspace/coverage-final.json", glob),
+				),
+				name,
+			).toBe(true);
 	}
 });

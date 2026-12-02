@@ -1,6 +1,6 @@
 # Coverage reporting
 
-Run `make coverage PACKAGE=gateway` to run a workspace's regular unit and integration test tasks and merge its coverage in `apps/gateway/coverage/workspace/`. Run `make coverage` to merge the workspace reports into the repository report in `coverage/`. Root integration and Infra checks participate in repository validation and produce no coverage. Browser E2E runs through its separate workflow.
+Run `make coverage PACKAGE=gateway` to run a workspace's regular unit and integration test tasks and merge its coverage in `apps/gateway/coverage/workspace/`. Run `make coverage` to merge the workspace reports into the repository report in `coverage/`. Each non-root workspace with a `coverage` script supplies `coverage/workspace/coverage-final.json`. Root integration and Infra checks participate in repository validation and produce no coverage. Browser E2E runs through its separate workflow.
 
 `make crap PACKAGE=gateway` scores the workspace's maintained `src/` files using its own workspace coverage report and writes `coverage/crap.tsv` inside the workspace. `make check-crap CRAP_THRESHOLD=…` runs the score check for the selected workspace. Omit `PACKAGE` to run the task independently in every workspace that defines it. The [CRAP configuration](../packages/coverage-tools/src/crap.config.mts) controls source exclusions.
 

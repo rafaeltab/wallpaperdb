@@ -18,11 +18,9 @@ assert(
 let inputs = args;
 if (args.length === 1 && args[0] === "--workspaces") {
 	const workspaces = await coverageWorkspaces(root);
-	inputs = workspaces
-		.filter(({ reports }) => reports.length > 0)
-		.map(({ directory }) =>
-			resolve(root, directory, "coverage/workspace/coverage-final.json"),
-		);
+	inputs = workspaces.map(({ directory }) =>
+		resolve(root, directory, "coverage/workspace/coverage-final.json"),
+	);
 }
 assert(inputs.length, "No coverage reports selected");
 

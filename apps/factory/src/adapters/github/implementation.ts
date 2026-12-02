@@ -351,18 +351,25 @@ export function githubIssues(
         Effect.withSpan('factory.github.joins.reconcile')
       ),
     repairReplay: (intent, head, repaired, authority, failingNames) =>
-      contextualPromise({
-        try: (signal) =>
-          joins?.repair(
-            intent.issue,
-            intent.branch,
-            head,
-            repaired,
-            signal,
-            authority,
-            failingNames ? ciRepairApplicable(failingNames) : undefined
-          ) ?? Promise.resolve(false),
-        catch: (cause) => new Unavailable({ operation: 'repair-replay', cause }),
+      Effect.gen(function* () {
+        // Keep the decision made at writer acquisition for the rest of that reservation.
+        // An already authorized worker refreshes policy before performing a repair or rerun.
+        const canRequestRepair = failingNames
+          ? yield* Effect.cached(ciRepairApplicable(failingNames))
+          : undefined;
+        return yield* contextualPromise({
+          try: (signal) =>
+            joins?.repair(
+              intent.issue,
+              intent.branch,
+              head,
+              repaired,
+              signal,
+              authority,
+              canRequestRepair
+            ) ?? Promise.resolve(false),
+          catch: (cause) => new Unavailable({ operation: 'repair-replay', cause }),
+        });
       }).pipe(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.github.replay-repair')

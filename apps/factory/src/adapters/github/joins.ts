@@ -2811,7 +2811,12 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const selected = z.object({ key: z.string(), head: sha }).parse(await read(dir, name));
     return selected.head === head ? selected.key : null;
   };
-  const claimRepair = async (operation: Intent, head: string, signal?: AbortSignal) => {
+  const claimRepair = async (
+    operation: Intent,
+    head: string,
+    signal?: AbortSignal,
+    canRequestRepair?: RepairPolicy
+  ) => {
     const currentGroups = await groupsFor(operation.members, signal);
     const keys = [
       ...operation.layers.map((value) => `branch:${value.branch}`),
@@ -2820,6 +2825,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     ];
     if (!(await operationFactsValid(operation, signal))) return false;
     if (!(await requestFactsValid(operation, signal))) return false;
+    // Ownership is the start of the repair. Apply the saved policy before pinning this head.
+    if (canRequestRepair && !(await runInContext(canRequestRepair, signal))) return false;
     const key = await repairOwner(operation, head);
     if (!key) return false;
     return acquire(key, keys, operation.writerKey ?? id(operation.numbers));
@@ -2829,9 +2836,10 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     issue: number,
     head: string,
     signal?: AbortSignal,
-    terminalOwner?: { threadId: string; branch: string }
+    terminalOwner?: { threadId: string; branch: string },
+    canRequestRepair?: RepairPolicy
   ) => {
-    if (!(await claimRepair(operation, head, signal))) return false;
+    if (!(await claimRepair(operation, head, signal, canRequestRepair))) return false;
     if (!(await writers(operation.layers, signal, undefined, terminalOwner))) return false;
     if (!(await landingStillPresent(operation.landing, signal))) return false;
     return manualWritersReady(
@@ -2944,7 +2952,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     record: ReplayRecord,
     item: Intent['replay'][number],
     head: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    canRequestRepair?: RepairPolicy
   ) => {
     const original = record.operation;
     const current = await prState(item, signal);
@@ -2953,7 +2962,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const operation = await currentRepairOperation(original, signal);
     if (!operation) return null;
 
-    if (!(await repairWriters(operation, item.issue, head, signal))) return null;
+    if (!(await repairWriters(operation, item.issue, head, signal, undefined, canRequestRepair)))
+      return null;
     await publish(record.directory, comparisonName(original), { original, current: operation });
     const selected = await requiredOperation(record.directory);
     if (JSON.stringify(selected) !== JSON.stringify(intent.parse(operation))) return null;
@@ -2985,7 +2995,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const operation = record.operation;
     const current = await repairObservation(record, item, head, repaired, signal);
     if (!current) return false;
-    if (!(await repairWriters(operation, item.issue, head, signal))) return false;
+    if (!(await repairWriters(operation, item.issue, head, signal, undefined, canRequestRepair)))
+      return false;
     if (repaired) await recoverRepair(record, repaired, signal);
     if (!repaired) return requestRepair(record, item, head, current, signal, canRequestRepair);
     const fixed = await repairHead(record, item, head, repaired, signal);
@@ -3382,7 +3393,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       if (await acceptedRepair(record, issue, branch, head, repaired)) return true;
       const item = record.operation.replay.find((value) => sameReplay(value, issue, branch, head));
       if (item) {
-        const selected = await repairComparison(record, item, head, signal);
+        const selected = await repairComparison(record, item, head, signal, canRequestRepair);
         if (!selected) return false;
         const current = selected.operation.replay.find((value) =>
           sameReplay(value, issue, branch, head)

@@ -12,6 +12,8 @@ const operations: Record<Check['permission'], string> = {
   'project-write': 'Update the WallpaperDB GitHub Project',
   'git-fetch': 'Read the base branch on origin',
   'git-push': 'Connect to origin for pushes',
+  'actions-read': 'Read GitHub Actions runs',
+  't3-orchestration': 'Access T3 orchestration',
 };
 
 const results: Record<Check['state'], string> = {

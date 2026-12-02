@@ -37,13 +37,16 @@ export async function mcpCall(
   );
   return mcpResult(raw);
 }
+export class MissingMcpAuthorization extends Error {}
+
 async function mcpAuthorization(config: Configuration) {
   if (!config.mcpEndpoint || !config.mcpAuthorizationFile)
-    throw new Error('Structured T3 MCP requires an endpoint and authorization file');
-  return {
-    endpoint: config.mcpEndpoint,
-    authorization: (await readFile(config.mcpAuthorizationFile, 'utf8')).trim(),
-  };
+    throw new MissingMcpAuthorization(
+      'Structured T3 MCP requires an endpoint and authorization file'
+    );
+  const authorization = (await readFile(config.mcpAuthorizationFile, 'utf8')).trim();
+  if (!authorization) throw new MissingMcpAuthorization('T3 MCP authorization file is empty');
+  return { endpoint: config.mcpEndpoint, authorization };
 }
 function mcpResult(raw: string) {
   const envelope = z

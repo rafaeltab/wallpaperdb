@@ -83,6 +83,7 @@ import {
   t3Execution,
   t3Planner,
   t3ExecutionConfiguration,
+  t3PermissionObservations,
   t3Observations,
   t3ObserverCredential,
 } from '../adapters/t3/index.js';
@@ -218,7 +219,7 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
       configuration.FACTORY_T3_OBSERVER_ORIGIN ?? configuration.FACTORY_T3_MCP_ENDPOINT;
     if (!observerEndpoint)
       throw new Error('Configure FACTORY_T3_OBSERVER_ORIGIN or FACTORY_T3_MCP_ENDPOINT');
-    const { hosting, sourceControl } = await observerRuntime.runPromise(
+    const { hosting, sourceControl, orchestration } = await observerRuntime.runPromise(
       Effect.all(
         {
           hosting: githubPermissionObservations(github.startupRead),
@@ -227,12 +228,18 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
             base: configuration.FACTORY_BASE,
             branch: configuration.FACTORY_PR_BASE,
           }),
+          orchestration: t3PermissionObservations({
+            project,
+            binary: configuration.FACTORY_T3_BINARY,
+            mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
+            mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+          }),
         },
         { concurrency: 'unbounded' }
       ),
       { signal: requests.signal }
     );
-    const permissions = assessPermissions({ ...hosting, ...sourceControl });
+    const permissions = assessPermissions({ ...hosting, ...sourceControl, ...orchestration });
     const missing = (permission: (typeof permissions.checks)[number]['permission']) =>
       permissions.checks.some(
         (check) => check.permission === permission && check.state === 'missing'
@@ -434,9 +441,12 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
         )
       ),
       Layer.succeed(ScheduleStore, scheduleStore),
-      Layer.succeed(
+      Layer.effect(
         ScheduleObservations,
-        sqliteScheduleObservations(configuration.FACTORY_STATE, systemTime)
+        Effect.map(Observations, (observations) => ({
+          ...sqliteScheduleObservations(configuration.FACTORY_STATE, systemTime),
+          retained: () => observations.schedule(),
+        }))
       ),
       Layer.succeed(JobPool, pool)
     );
@@ -627,7 +637,11 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
         Effect.all(
           [
             Effect.suspend(() => {
-              if (missing('project-read') || metadataAfterCycle === automaticCycles)
+              if (
+                missing('project-read') ||
+                (missing('issues-read') && missing('pull-requests-read')) ||
+                metadataAfterCycle === automaticCycles
+              )
                 return Effect.void;
               // One initial collection is allowed. Subsequent metadata must give
               // the automatic scheduler an opportunity before taking quota again.

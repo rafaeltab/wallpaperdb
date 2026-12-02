@@ -125,6 +125,8 @@ export interface PullObservation {
   evidenceHead: string;
 }
 export interface Facts {
+  /** An intentionally omitted collection carries no membership or association evidence. */
+  unobserved?: 'issues' | 'pullRequests';
   verifiedPrBases?: readonly { base: number; tip: number }[];
   issues: readonly IssueObservation[];
   pullRequests: readonly PullObservation[];

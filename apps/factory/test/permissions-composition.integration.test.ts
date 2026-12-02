@@ -1,3 +1,5 @@
+import { Effect } from 'effect';
+import { fileStore, sqliteObservations } from '../src/adapters/store/index.js';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import type { FactoryV2Snapshot } from '../src/http/index.js';
@@ -9,6 +11,46 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
   vi.stubEnv('FACTORY_FIXTURE', host.configFile);
   let service: Awaited<ReturnType<typeof startFactory>> | undefined;
   try {
+    const state = host.directory + '/state';
+    const updatedAt = new Date().toISOString();
+    const retainedAt = Date.parse(updatedAt) - 60_000;
+    await Effect.runPromise(
+      fileStore(state).reserve({
+        id: 'retained-job',
+        issue: 580,
+        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/580',
+        base: host.base,
+        branch: 'factory/retained-job',
+        context: '',
+        createdAt: retainedAt,
+        expectedStage: 'implementation',
+      })
+    );
+    await Effect.runPromise(
+      sqliteObservations(state).refresh({
+        startedAt: retainedAt,
+        observedAt: retainedAt,
+        facts: {
+          issues: [],
+          pullRequests: [
+            {
+              number: 50,
+              url: 'https://github.com/rafaeltab/wallpaperdb/pull/50',
+              state: 'OPEN',
+              head: host.base,
+              headBranch: 'feature',
+              base: host.base,
+              baseBranch: 'main',
+              linkedIssues: [580],
+              crossReferencedIssues: [],
+              review: 'UNKNOWN',
+              ci: 'UNKNOWN',
+              evidenceHead: host.base,
+            },
+          ],
+        },
+      })
+    );
     await host.save({
       permissions: {
         pulls: { status: 403, error: 'Resource not accessible by personal access token' },
@@ -25,6 +67,42 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
       },
       planning: {
         candidates: [580],
+        projectPages: [
+          {
+            data: {
+              user: {
+                projectV2: {
+                  id: 'P7',
+                  items: {
+                    nodes: [
+                      {
+                        id: 'redacted-pr',
+                        type: 'REDACTED',
+                        updatedAt,
+                        isArchived: false,
+                        content: null,
+                      },
+                      {
+                        id: 'readable-issue',
+                        type: 'ISSUE',
+                        updatedAt,
+                        isArchived: false,
+                        content: {
+                          __typename: 'Issue',
+                          number: 580,
+                          url: 'https://github.com/rafaeltab/wallpaperdb/issues/580',
+                          state: 'OPEN',
+                          updatedAt,
+                        },
+                      },
+                    ],
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                  },
+                },
+              },
+            },
+          },
+        ],
         issues: [
           {
             number: 580,
@@ -46,7 +124,7 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
-      FACTORY_STATE: host.directory + '/state',
+      FACTORY_STATE: state,
       FACTORY_PORT: '0',
     });
     const first = (await service.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
@@ -57,9 +135,9 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
         { permission: 'pull-requests-read', state: 'missing' },
       ]),
     });
-    expect(await service.start(580)).toEqual({ kind: 'rejected' });
+    expect(await service.start(581)).toEqual({ kind: 'rejected' });
     expect(await service.submitPreview()).toEqual({ kind: 'permissions-blocked' });
-    await vi.waitFor(
+    const board = await vi.waitFor(
       async () => {
         const board = (await service!.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
         expect(board.entities.issues['issue:rafaeltab/wallpaperdb/580']?.metadata).toMatchObject({
@@ -73,10 +151,34 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
         const actions = Object.values(board.entities.actions);
         expect(actions.find((a) => a.kind === 'configure')?.availability.state).toBe('available');
         expect(actions.find((a) => a.kind === 'start')?.availability.state).toBe('disabled');
+        return board;
       },
       { timeout: 5000, interval: 30 }
     );
-    expect((await service.schedule()).state.admissions).toEqual([]);
+    const current = await service.schedule();
+    expect(current.state.admissions.map((admission) => admission.issue)).toEqual([580]);
+    expect(current.observations.items?.['pull:50']?.observedAt).toBe(retainedAt);
+    expect(current.observations.facts?.pullRequests).toMatchObject([
+      { number: 50, linkedIssues: [580] },
+    ]);
+    const cancel = Object.values(board.entities.actions).find((action) => action.kind === 'cancel');
+    if (!cancel || cancel.availability.state !== 'available')
+      throw new Error('Cancel is unavailable for the retained intent');
+    const response = await service.app.inject({
+      method: 'POST',
+      url: '/api/v2/commands',
+      payload: {
+        commandId: '4a8196b8-8fbd-4bed-bb7f-b3ab30b3b2d8',
+        kind: 'cancel',
+        actionId: cancel.id,
+        precondition: cancel.availability.precondition,
+        payload: {},
+      },
+    });
+    expect(response.statusCode).toBe(202);
+    await vi.waitFor(async () =>
+      expect((await service!.schedule()).localWork[0]?.control.cancelled).toBe(true)
+    );
     expect(
       (await host.calls()).filter(
         (call) =>

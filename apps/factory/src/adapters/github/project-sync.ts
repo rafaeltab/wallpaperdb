@@ -6,6 +6,7 @@ type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 export interface ProjectSynchronizationOptions {
   directory?: string;
   now?: () => number;
+  content?: 'issues' | 'pull-requests';
 }
 const contentFields = {
   number: z.number().int().positive(),
@@ -36,7 +37,6 @@ const state = z.object({
   details: z.record(z.object({ marker: z.string(), fetchedAt: z.number(), value: z.unknown() })),
 });
 type State = z.infer<typeof state>;
-const recordName = 'github-project-sync-v1';
 const membershipIntervalMs = 5 * 60_000;
 const timestampSettlingMs = 60_000;
 const response = z.array(
@@ -64,6 +64,15 @@ const response = z.array(
 
 /** A private GitHub transport cache. It cannot authorize planning or execution. */
 export function projectSynchronization(options: ProjectSynchronizationOptions = {}) {
+  const recordName = options.content
+    ? `github-project-sync-v1:${options.content}`
+    : 'github-project-sync-v1';
+  const typeFilter =
+    options.content === 'issues' ? 'is:issue' : options.content === 'pull-requests' ? 'is:pr' : '';
+  const contentSelection = [
+    options.content !== 'pull-requests' ? '... on Issue { number url state updatedAt }' : '',
+    options.content !== 'issues' ? '... on PullRequest { number url state updatedAt }' : '',
+  ].join(' ');
   let memory: State | undefined;
   const load = () =>
     options.directory
@@ -86,9 +95,10 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
         startedAt - previous.indexedAt >= membershipIntervalMs;
       // The public API's updated filter accepts absolute days, not ISO timestamps.
       // Include the preceding day for index lag and timestamp boundaries.
-      const filter = full
+      const updatedFilter = full
         ? ''
         : `updated:>=${new Date(previous.checkpoint - 86_400_000).toISOString().slice(0, 10)}`;
+      const filter = [typeFilter, updatedFilter].filter(Boolean).join(' ');
       const pages = response.parse(
         await read(
           [
@@ -97,7 +107,7 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
             '--paginate',
             '--slurp',
             '-f',
-            `query=query($endCursor:String) { user(login:"rafaeltab") { projectV2(number:7) { id items(first:100,after:$endCursor,query:${JSON.stringify(filter)}) { nodes { id updatedAt isArchived content { __typename ... on Issue { number url state updatedAt } ... on PullRequest { number url state updatedAt } } } pageInfo { hasNextPage endCursor } } } } }`,
+            `query=query($endCursor:String) { user(login:"rafaeltab") { projectV2(number:7) { id items(first:100,after:$endCursor,query:${JSON.stringify(filter)}) { nodes { id updatedAt isArchived content { __typename ${contentSelection} } } pageInfo { hasNextPage endCursor } } } } }`,
           ],
           signal
         )

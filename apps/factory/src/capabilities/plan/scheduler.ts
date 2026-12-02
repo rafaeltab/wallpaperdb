@@ -11,6 +11,7 @@ import {
   type Status,
 } from '../job/index.js';
 import {
+  StartupPermissions,
   Plan,
   IPlanner,
   PlanningSource,
@@ -27,7 +28,6 @@ import {
 } from './contract.js';
 import { locallyBlocked, planningInputIdentity, requirementsIdentity } from './implementation.js';
 import { PlanningSafety } from './safety-contract.js';
-import { StartupPermissions } from './permissions.js';
 const limit = (value: number) => Number.isSafeInteger(value) && (value === -1 || value > 0);
 const active = (job: Status) => holdsSlot(job, false) && job.kind === 'job';
 export function holdsSlot(job: Status, resuming: boolean): boolean {
@@ -133,11 +133,8 @@ export const SchedulerLive = Layer.effect(
         }
         return { state, jobs };
       });
-    const retainedStatus = () =>
-      Effect.flatMap(
-        store.read(),
-        (state) => observations?.retained?.(state) ?? Effect.succeed({ state, jobs: [] })
-      );
+    const retainedStatus = (): Effect.Effect<ScheduleStatus, Unavailable> =>
+      observations?.retained?.() ?? Effect.map(store.read(), (state) => ({ state, jobs: [] }));
     const status = () =>
       permissions?.automationBlocked
         ? retainedStatus()

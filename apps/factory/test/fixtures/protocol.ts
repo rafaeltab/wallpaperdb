@@ -258,15 +258,17 @@ export async function runProtocol(
         JSON.stringify({ at: Date.now(), args }) + '\n'
       );
       const permissionProbe =
-        args[1] === 'repos/rafaeltab/wallpaperdb/pulls?per_page=1'
-          ? 'pulls'
-          : args[1] === 'repos/rafaeltab/wallpaperdb/issues?per_page=1'
-            ? 'issues'
-            : args[1] === 'repos/rafaeltab/wallpaperdb'
-              ? 'repository'
-              : args.some((a) => a.includes('query FactoryStartupProject'))
-                ? 'project'
-                : undefined;
+        args[1] === 'repos/rafaeltab/wallpaperdb/actions/runs?per_page=1'
+          ? 'actions'
+          : args[1] === 'repos/rafaeltab/wallpaperdb/pulls?per_page=1'
+            ? 'pulls'
+            : args[1] === 'repos/rafaeltab/wallpaperdb/issues?per_page=1'
+              ? 'issues'
+              : args[1] === 'repos/rafaeltab/wallpaperdb'
+                ? 'repository'
+                : args.some((a) => a.includes('query FactoryStartupProject'))
+                  ? 'project'
+                  : undefined;
       const permission = permissionProbe && config.permissions?.[permissionProbe];
       const rate = config.githubRate ?? {};
       const resource = args[0] === 'api' && args[1] !== 'graphql' ? 'core' : 'graphql';
@@ -1134,6 +1136,18 @@ export async function runProtocol(
         ];
         if (query.includes('projectV2(number:7)')) {
           if (config.planning.projectPages) {
+            const itemType = query.includes('is:issue')
+              ? 'ISSUE'
+              : query.includes('is:pr')
+                ? 'PULL_REQUEST'
+                : undefined;
+            if (itemType)
+              for (const page of config.planning.projectPages) {
+                const items = page.data.user.projectV2.items;
+                items.nodes = items.nodes.filter(
+                  (node: { type?: string }) => node.type === itemType
+                );
+              }
             reply(config.planning.projectPages);
             return 0;
           }

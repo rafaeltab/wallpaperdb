@@ -1,0 +1,48 @@
+import { registerHooks } from "node:module";
+import type { AnyJsAstNode, Severity } from "@biomejs/runtime/plugin";
+
+export const diagnostics: {
+	node: AnyJsAstNode;
+	severity: Severity;
+	message: string;
+}[] = [];
+
+export const ast = (...kinds: string[]) => ({ type: "ast", kinds });
+export const defineRule = <Rule>(rule: Rule) => rule;
+export function registerDiagnostic(
+	node: AnyJsAstNode,
+	severity: Severity,
+	message: string,
+) {
+	diagnostics.push({ node, severity, message });
+}
+
+export async function loadRules() {
+	const nativeConfig = new URL(
+		"../src/native-vitest-config.ts",
+		import.meta.url,
+	);
+	const coverageBranches = new URL(
+		"../src/coverage-branches.ts",
+		import.meta.url,
+	);
+	const rules = new Set([nativeConfig.href, coverageBranches.href]);
+	const hook = registerHooks({
+		resolve(specifier, context, next) {
+			if (
+				specifier === "@biomejs/runtime/plugin" &&
+				rules.has(context.parentURL ?? "")
+			)
+				return { url: import.meta.url, shortCircuit: true };
+			return next(specifier, context);
+		},
+	});
+	try {
+		return {
+			...(await import("../src/native-vitest-config.ts")),
+			...(await import("../src/coverage-branches.ts")),
+		};
+	} finally {
+		hook.deregister();
+	}
+}

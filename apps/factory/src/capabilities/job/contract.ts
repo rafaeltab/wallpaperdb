@@ -245,6 +245,8 @@ export type RecoveryAdmission = (
   continuation?: ContinuationReceipt
 ) => Effect.Effect<boolean, Unavailable>;
 export interface Issues {
+  /** Check observed failures against the saved CI policy before authorizing repair. */
+  ciRepairApplicable?(failingNames: readonly string[]): Effect.Effect<boolean, Unavailable>;
   /** Read-only existence, repository, self-reference and graph validation. */
   validateDependencies?(
     intent: Intent,
@@ -269,7 +271,8 @@ export interface Issues {
     intent: Intent,
     head: string,
     repaired?: string,
-    authority?: { readonly request: StageRequest; readonly evidence: StageEvidence }
+    authority?: { readonly request: StageRequest; readonly evidence: StageEvidence },
+    failingNames?: readonly string[]
   ): Effect.Effect<boolean, Unavailable>;
   /** Observe recovery state and durably retain known adverse publication changes
    * before later maintenance. Restoration or verified landing is observed before clearing them. */
@@ -514,7 +517,11 @@ export type PullRequestObservation =
       readonly base?: string;
       /** Current provider mergeability for this exact PR head and target branch. Reporting only. */
       readonly mergeability?: 'clean' | 'conflicting' | 'pending' | 'unknown';
-      readonly ci?: { readonly failed: boolean; readonly progress: string };
+      readonly ci?: {
+        readonly failed: boolean;
+        readonly failingNames?: readonly string[];
+        readonly progress: string;
+      };
       readonly ready: boolean;
       readonly landed: boolean;
       readonly lifecycle?: string;

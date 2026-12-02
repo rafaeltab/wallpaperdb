@@ -107,6 +107,5 @@ function checkStatus(pull: PullObservation, ignored: readonly string[]): CheckSu
   if (pull.evidenceHead !== pull.head || states.length === 0) return 'unknown';
   if (states.includes('failed')) return 'failed';
   if (states.includes('queued') || states.includes('running')) return 'pending';
-  if (states.includes('unknown')) return 'unknown';
-  return 'passed';
+  return states.includes('passed') && !states.includes('unknown') ? 'passed' : 'unknown';
 }

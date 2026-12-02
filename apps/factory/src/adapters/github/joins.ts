@@ -57,6 +57,7 @@ const recoveryAnswer = z.object({
 type Layer = z.infer<typeof layer>;
 type Intent = z.infer<typeof intent>;
 type RepairAuthority = { request: StageRequest; evidence: StageEvidence };
+type RepairPolicy = Effect.Effect<boolean, Unavailable>;
 export interface JoinConfiguration {
   readonly ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
   readonly readExecution?: () => Promise<
@@ -2978,14 +2979,15 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     item: Intent['replay'][number],
     head: string,
     repaired: string | undefined,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    canRequestRepair?: RepairPolicy
   ) => {
     const operation = record.operation;
     const current = await repairObservation(record, item, head, repaired, signal);
     if (!current) return false;
     if (!(await repairWriters(operation, item.issue, head, signal))) return false;
     if (repaired) await recoverRepair(record, repaired, signal);
-    if (!repaired) return requestRepair(record, item, head, current, signal);
+    if (!repaired) return requestRepair(record, item, head, current, signal, canRequestRepair);
     const fixed = await repairHead(record, item, head, repaired, signal);
     if (!fixed) return false;
     return promoteRepair(record, fixed, signal);
@@ -2995,11 +2997,13 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     item: Intent['replay'][number],
     head: string,
     current: Awaited<ReturnType<typeof prState>>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    canRequestRepair?: RepairPolicy
   ) => {
     if (current.headRefOid !== head || (await publicationGuard(item.issue, item.commit, current)))
       return false;
     if (!(await repairBoundary(record, record.directory, signal))) return false;
+    if (canRequestRepair && !(await runInContext(canRequestRepair, signal))) return false;
     await publish(record.directory, repairRequestName(record.operation, head), {
       issue: item.issue,
       branch: item.branch,
@@ -3357,12 +3361,13 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     head: string,
     repaired?: string,
     signal?: AbortSignal,
-    authority?: RepairAuthority
+    authority?: RepairAuthority,
+    canRequestRepair?: RepairPolicy
   ) => {
     const records = await replayRecords();
     if (authority)
       return reconcileReviewed(records, issue, branch, head, repaired, authority, signal);
-    return repairKnown(records, issue, branch, head, repaired, signal);
+    return repairKnown(records, issue, branch, head, repaired, signal, canRequestRepair);
   };
   const repairKnown = async (
     records: readonly ReplayRecord[],
@@ -3370,7 +3375,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     branch: string,
     head: string,
     repaired?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    canRequestRepair?: RepairPolicy
   ) => {
     for (const record of records) {
       if (await acceptedRepair(record, issue, branch, head, repaired)) return true;
@@ -3381,7 +3387,9 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
         const current = selected.operation.replay.find((value) =>
           sameReplay(value, issue, branch, head)
         );
-        return current ? repairRecord(selected, current, head, repaired, signal) : false;
+        return current
+          ? repairRecord(selected, current, head, repaired, signal, canRequestRepair)
+          : false;
       }
     }
     if (!repaired) return false;

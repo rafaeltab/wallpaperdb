@@ -56,6 +56,10 @@ export function publication(
         const ignored = await runInContext(ignoredCiChecks, signal);
         const checks = eligibleChecks(pr.statusCheckRollup, ignored);
         const passed = passingChecks(normalizeChecks(checks), ignored);
+        const failingNames =
+          pr.state === 'OPEN'
+            ? checks.filter(ciFailed).map((check) => ('name' in check ? check.name : check.context))
+            : [];
         const manual = publicationManual(pr, base, landing.landed);
         return {
           kind: 'found' as const,
@@ -71,7 +75,8 @@ export function publication(
                   ? ('pending' as const)
                   : ('unknown' as const),
           ci: {
-            failed: pr.state === 'OPEN' && checks.some(ciFailed),
+            failed: failingNames.length > 0,
+            failingNames,
             progress: checkProgress(checks, workflow),
           },
           ready: ready(pr, passed) && !manual,
@@ -98,6 +103,7 @@ function ready(pr: z.infer<typeof schema>[number], passed: boolean) {
   return pr.state === 'OPEN' && !pr.isDraft && pr.mergeable === 'MERGEABLE' && passed;
 }
 
+const workflowJobsPageSize = 100;
 const jobsSchema = z.object({
   total_count: z.number().int(),
   jobs: z.array(
@@ -129,12 +135,16 @@ async function observeWorkflowJobs(
   for (const run of workflowJobs(checks).keys()) {
     const result = jobsSchema.parse(
       await gh(
-        ['api', `repos/rafaeltab/wallpaperdb/actions/runs/${run}/jobs?per_page=100&filter=latest`],
+        [
+          'api',
+          `repos/rafaeltab/wallpaperdb/actions/runs/${run}/jobs?per_page=${workflowJobsPageSize}&filter=latest`,
+        ],
         signal
       )
     );
+    // The rollup owns eligibility. A full first page supplies supplementary step progress.
     if (
-      result.total_count !== result.jobs.length ||
+      Math.min(result.total_count, workflowJobsPageSize) !== result.jobs.length ||
       result.jobs.some((job) => job.head_sha !== head || String(job.run_id) !== run)
     )
       throw new Error('Incomplete or stale CI job observation');

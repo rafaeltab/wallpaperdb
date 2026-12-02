@@ -857,9 +857,15 @@ function repairAllowed(
   matches: boolean,
   pr: Extract<PullRequestObservation, { kind: 'found' }>
 ) {
-  if (!requiresRepair(matches, pr)) return Effect.succeed(false);
-  if (!pr.reviewedCommit) return Effect.succeed(true);
-  return issues.repairReplay?.(intent, pr.commit) ?? Effect.succeed(false);
+  return Effect.gen(function* () {
+    if (!requiresRepair(matches, pr)) return false;
+    const names = pr.ci?.failingNames;
+    if (pr.reviewedCommit) {
+      const repair = issues.repairReplay?.(intent, pr.commit, undefined, undefined, names);
+      if (!repair || !(yield* repair)) return false;
+    }
+    return names && issues.ciRepairApplicable ? yield* issues.ciRepairApplicable(names) : true;
+  });
 }
 function acceptReplayRepair(
   issues: Issues,

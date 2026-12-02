@@ -1,3 +1,4 @@
+import type { Effect } from 'effect';
 import { execFileSync } from 'node:child_process';
 import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -44,6 +45,8 @@ export async function joinFixture(
     writer?: boolean | 'completed';
     owningWorktree?: 'clean' | 'dirty';
     ciFails?: boolean;
+    replayFailingCheck?: string;
+    ignoredCiChecks?: Effect.Effect<readonly string[]>;
     lose?: 'base' | 'group' | 'evidence';
     staleHead?: boolean;
     corruptGrouping?: boolean;
@@ -173,6 +176,7 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
           ]
         : undefined,
       newCI: options.ciFails ? 'FAILURE' : 'SUCCESS',
+      failingCheck: options.replayFailingCheck,
       corruptGrouping: options.corruptGrouping,
       evidence: `${options.independentMain === 'with-prerequisite' ? `https://github.com/rafaeltab/wallpaperdb/pull/101 ${a}\n` : ''}https://github.com/rafaeltab/wallpaperdb/pull/103 ${d}\nhttps://github.com/rafaeltab/wallpaperdb/pull/104 ${c}`,
       prs: {
@@ -204,6 +208,7 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
     {
       project: host.repository,
       base: host.base,
+      ignoredCiChecks: options.ignoredCiChecks,
       prerequisites: [
         ...(options.independentMain === 'with-prerequisite'
           ? [{ issue: 1, pr: 101, commit: a }]
@@ -241,6 +246,7 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
         {
           project: host.repository,
           base: host.base,
+          ignoredCiChecks: options.ignoredCiChecks,
           prerequisites: [
             { issue: 3, pr: 103, commit: d },
             {

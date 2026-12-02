@@ -3742,6 +3742,7 @@ it('dates incremental issue facts independently and exposes retained item failur
 
 it.each([
   { eligible: [], state: 'unknown' },
+  { eligible: ['skipped'], state: 'unknown' },
   { eligible: ['passed'], state: 'passed' },
   { eligible: ['passed', 'failed'], state: 'failed' },
   { eligible: ['passed', 'queued'], state: 'pending' },
@@ -3751,7 +3752,7 @@ it.each([
     const { pullObservation } = await import('./fixtures/v2.js');
     const check = (
       name: string,
-      result: 'passed' | 'failed' | 'queued',
+      result: 'passed' | 'failed' | 'queued' | 'skipped',
       head = 'a'.repeat(40)
     ) => ({
       id: name,
@@ -3794,6 +3795,18 @@ it.each([
             expect.objectContaining({ name: 'Report diagnostics', state: 'failed' }),
           ]),
         },
+      });
+      const item = snapshot.entities.items['item:pr:rafaeltab/wallpaperdb/42'];
+      const detail = await app.inject({
+        url: `/api/v2/items/${encodeURIComponent(item.id)}`,
+        headers: { 'if-match': `"${item.version}"` },
+      });
+      expect(detail.statusCode).toBe(200);
+      expect(detail.json().checkRuns).toMatchObject({
+        state: 'known',
+        value: expect.arrayContaining([
+          expect.objectContaining({ name: 'Report diagnostics', state: 'failed' }),
+        ]),
       });
     } finally {
       await app.close();

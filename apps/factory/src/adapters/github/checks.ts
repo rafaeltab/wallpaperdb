@@ -14,13 +14,15 @@ export function passingChecks(
 ) {
   return (
     checks.some((check) => check.success) &&
-    checks.every(
-      (check) => check.success || (check.skipped && !requiredChecks.includes(check.name))
-    ) &&
+    checks.every((check) => check.success || (check.skipped && !checkMustPass(check.name))) &&
     requiredChecks.every(
       (name) => ignored.includes(name) || checks.some((check) => check.name === name)
     )
   );
+}
+
+function checkMustPass(name: string) {
+  return requiredChecks.includes(name) || name.startsWith('codecov/');
 }
 
 export function normalizeChecks(

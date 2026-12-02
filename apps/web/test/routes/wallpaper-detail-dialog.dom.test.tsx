@@ -1,19 +1,17 @@
+import { createRouter } from '@tanstack/react-router';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { notificationsDependencies } from '#src/dependencies/notifications.js';
+import { replaceDependencies } from '../replace-dependencies.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router';
+import { createMemoryHistory, createRootRoute, createRoute } from '@tanstack/react-router';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { userEvent } from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { toast } from 'sonner';
-import type { Wallpaper } from '@/lib/graphql/types';
-import { WallpaperDetailPage } from '@/routes/wallpapers.$wallpaperId';
 
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+import type { Wallpaper } from '#src/lib/graphql/types.js';
+import { WallpaperDetailPage } from '#src/routes/wallpapers.$wallpaperId.js';
+
+replaceDependencies(notificationsDependencies, { toast: { success: vi.fn(), error: vi.fn() } });
 
 const wallpaper: Wallpaper = {
   wallpaperId: 'wlpr_dialog',
@@ -74,7 +72,7 @@ describe('Wallpaper detail action feedback', () => {
     });
     const view = render(
       <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
+        <routerDependencies.RouterProvider router={router} />
       </QueryClientProvider>
     );
     try {
@@ -93,12 +91,12 @@ describe('Wallpaper detail action feedback', () => {
         complete();
       });
       if (destination === 'mounted')
-        expect(toast.success).toHaveBeenCalledExactlyOnceWith('Link copied to clipboard');
-      else expect(toast.success).not.toHaveBeenCalled();
+        expect(notificationsDependencies.toast.success).toHaveBeenCalledExactlyOnceWith('Link copied to clipboard');
+      else expect(notificationsDependencies.toast.success).not.toHaveBeenCalled();
       if (destination === 'returned') {
         fireEvent.click(screen.getByRole('button', { name: 'Share' }));
         await act(async () => {});
-        expect(toast.success).toHaveBeenCalledExactlyOnceWith('Link copied to clipboard');
+        expect(notificationsDependencies.toast.success).toHaveBeenCalledExactlyOnceWith('Link copied to clipboard');
       }
     } finally {
       view.unmount();
@@ -126,7 +124,7 @@ describe('Wallpaper detail dialog', () => {
     const root=createRootRoute();
     const route=createRoute({getParentRoute:()=>root,path:'/wallpapers/$wallpaperId',component:WallpaperDetailPage});
     const router=createRouter({routeTree:root.addChildren([route]),history:createMemoryHistory({initialEntries:['/wallpapers/a']})});
-    render(<QueryClientProvider client={client}><RouterProvider router={router}/></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><routerDependencies.RouterProvider router={router}/></QueryClientProvider>);
     const original=await screen.findByAltText('Wallpaper 1920×1080');
     fireEvent.load(original);
     fireEvent.keyDown(window,{key:'ArrowRight'});
@@ -170,7 +168,7 @@ describe('Wallpaper detail dialog', () => {
     const user = userEvent.setup();
     const view = render(
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
+        <routerDependencies.RouterProvider router={router} />
       </QueryClientProvider>
     );
     try {
@@ -211,7 +209,7 @@ describe('Wallpaper detail admission errors', () => {
     const root = createRootRoute();
     const route = createRoute({ getParentRoute: () => root, path: '/wallpapers/$wallpaperId', component: WallpaperDetailPage });
     const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: ['/wallpapers/wlpr_dialog'] }) });
-    const view = render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+    const view = render(<QueryClientProvider client={client}><routerDependencies.RouterProvider router={router} /></QueryClientProvider>);
     try {
       expect(await screen.findByRole('alert')).toHaveTextContent(status === 429 ? 'network' : 'busy');
       expect(screen.queryByText('Wallpaper not found')).not.toBeInTheDocument();

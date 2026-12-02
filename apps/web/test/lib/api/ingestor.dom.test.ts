@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearTokenProvider, setTokenProvider } from '@/lib/auth/token-provider';
-import { uploadWallpaper, uploadWallpaperWithDetails } from '@/lib/api/ingestor';
+import { clearTokenProvider, setTokenProvider } from '#src/lib/auth/token-provider.js';
+import { uploadWallpaper, uploadWallpaperWithDetails } from '#src/lib/api/ingestor.js';
 
 // Mock fetch globally
 const mockFetch = vi.fn();

@@ -1,6 +1,6 @@
-import { resolveProfileContent } from '@/features/public-profile';
+import { resolveProfileContent } from '#src/features/public-profile/index.js';
 import { expect, it } from 'vitest';
-import { canonicalProfileOutcome, embeddedWallpaperState, projectionRetryDelay, profileInitials, profileFallbackColor, resolveProfilePicture } from '@/features/public-profile';
+import { canonicalProfileOutcome, embeddedWallpaperState, projectionRetryDelay, profileInitials, profileFallbackColor, resolveProfilePicture } from '#src/features/public-profile/index.js';
 it('returns explicit canonical, missing, and redirect outcomes', () => {
   const profile={id:'owner'};
   expect(canonicalProfileOutcome(null,'alias')).toEqual({kind:'missing'});

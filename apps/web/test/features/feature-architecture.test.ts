@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { featureArchitectureErrors } from './feature-architecture';
+import { featureArchitectureErrors } from './feature-architecture.js';
 
 const src = path.resolve(import.meta.dirname, '../../src');
 function files(directory: string): string[] {

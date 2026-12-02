@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { initialPictureCrop, movePictureCrop, zoomPictureCrop, wheelPictureCrop, pinchPictureCrop, pictureCropNeedsEnlargement } from '@/features/picture-editor';
+import { initialPictureCrop, movePictureCrop, zoomPictureCrop, wheelPictureCrop, pinchPictureCrop, pictureCropNeedsEnlargement } from '#src/features/picture-editor/index.js';
 
 it.each([
   { size: 511, width: 512, height: 512, expected: true },

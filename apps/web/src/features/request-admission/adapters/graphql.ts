@@ -4,8 +4,8 @@ import {
   shouldRetryRequest,
   requestRetryDelay,
   shouldRefreshRequest,
-} from '../index';
-export { GatewayAdmissionError } from '../index';
+} from '../index.js';
+export { GatewayAdmissionError } from '../index.js';
 export function admissionError(response: Response): GatewayAdmissionError | undefined {
   if (response.status !== 429 && response.status !== 503) return;
   const header = response.headers.get('Retry-After')?.trim();

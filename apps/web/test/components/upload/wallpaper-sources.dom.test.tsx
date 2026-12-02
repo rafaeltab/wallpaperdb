@@ -1,15 +1,18 @@
+import { wallpaperSourcesDependencies } from '#src/components/upload/wallpaper-sources.js';
+import { creationHttpDependencies } from '#src/features/wallpaper-creation/adapters/http.js';
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+import { replaceDependencies } from '../../replace-dependencies.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { userEvent } from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { WallpaperSources } from '@/components/upload/wallpaper-sources';
-import { browserSourceBatchApi, ownedSources } from '@/features/wallpaper-creation/adapters/http';
-vi.mock('@clerk/react', () => ({ useAuth: () => ({ userId: 'owner' }) }));
-vi.mock('@/features/wallpaper-creation/adapters/http', () => ({
+
+replaceDependencies(clerkDependencies, { useAuth: () => ({ userId: 'owner' }) });
+replaceDependencies(creationHttpDependencies, {
   browserSourceBatchApi: vi.fn(),
   ownedSources: vi.fn(),
   downloadSourceOriginal: vi.fn(),
-}));
+});
 afterEach(cleanup);
 it('shows independent initial outcomes and retries the failed file while keeping the saved Wallpaper', async () => {
   const wallpaper = {
@@ -22,13 +25,13 @@ it('shows independent initial outcomes and retries the failed file while keeping
   let revision = 0,
     attempts = 0;
   const uploads: string[] = [];
-  vi.mocked(ownedSources).mockImplementation(async () => ({
+  vi.mocked(creationHttpDependencies.ownedSources).mockImplementation(async () => ({
     sourceSetRevision: String(revision),
     sources: [],
     hasPendingCandidates: false,
     candidates: [],
   }));
-  vi.mocked(browserSourceBatchApi).mockReturnValue({
+  vi.mocked(creationHttpDependencies.browserSourceBatchApi).mockReturnValue({
     identifier: () => crypto.randomUUID(),
     begin: async () => wallpaper,
     wallpaper: async () => ({ ...wallpaper, state: 'published', sourceId: 'source-one' }),
@@ -70,7 +73,7 @@ it('shows independent initial outcomes and retries the failed file while keeping
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <WallpaperSources />
+      <wallpaperSourcesDependencies.WallpaperSources />
     </QueryClientProvider>
   );
   const user = userEvent.setup();
@@ -102,13 +105,13 @@ it('resumes retained pending files and releases intake capacity after the first 
   };
   const current = () =>
     publicationReady ? { ...wallpaper, state: 'published' as const, sourceId: 'first' } : wallpaper;
-  vi.mocked(ownedSources).mockImplementation(async () => ({
+  vi.mocked(creationHttpDependencies.ownedSources).mockImplementation(async () => ({
     sourceSetRevision: String(revision),
     sources: revision ? [{ sourceId: 'first' }] : [],
     hasPendingCandidates: false,
     candidates: [],
   }));
-  vi.mocked(browserSourceBatchApi).mockReturnValue({
+  vi.mocked(creationHttpDependencies.browserSourceBatchApi).mockReturnValue({
     identifier: () => crypto.randomUUID(),
     begin: async () => current(),
     wallpaper: async () => current(),
@@ -146,7 +149,7 @@ it('resumes retained pending files and releases intake capacity after the first 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <WallpaperSources />
+      <wallpaperSourcesDependencies.WallpaperSources />
     </QueryClientProvider>
   );
   const user = userEvent.setup();
@@ -190,7 +193,7 @@ it('replaces the discovery page and resumes an older inspecting candidate throug
     hasPendingCandidates: true,
     nextCandidateCursor: '7:latest-cancelled',
   };
-  vi.mocked(ownedSources).mockImplementation(async (_asset, _signal, cursor) =>
+  vi.mocked(creationHttpDependencies.ownedSources).mockImplementation(async (_asset, _signal, cursor) =>
     cursor ? { ...latest, candidates: [pending], nextCandidateCursor: undefined } : latest
   );
   const status = vi.fn(async () => pending),
@@ -202,7 +205,7 @@ it('replaces the discovery page and resumes an older inspecting candidate throug
     state: 'published' as const,
     createdAt: 'now',
   };
-  vi.mocked(browserSourceBatchApi).mockReturnValue({
+  vi.mocked(creationHttpDependencies.browserSourceBatchApi).mockReturnValue({
     identifier: () => crypto.randomUUID(),
     begin: async () => {
       throw new Error('Retain saved Wallpaper');
@@ -226,7 +229,7 @@ it('replaces the discovery page and resumes an older inspecting candidate throug
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <WallpaperSources wallpaperId="saved" assetId="asset" />
+      <wallpaperSourcesDependencies.WallpaperSources wallpaperId="saved" assetId="asset" />
     </QueryClientProvider>
   );
   const user = userEvent.setup();
@@ -241,7 +244,7 @@ it('replaces the discovery page and resumes an older inspecting candidate throug
   );
   expect(status).toHaveBeenCalledWith('asset', 'older-inspecting', expect.any(AbortSignal));
   expect(upload).toHaveBeenCalledWith('asset', 'older-inspecting', file, expect.any(AbortSignal));
-  expect(vi.mocked(ownedSources).mock.calls.some((call) => call[2] === '7:latest-cancelled')).toBe(
+  expect(vi.mocked(creationHttpDependencies.ownedSources).mock.calls.some((call) => call[2] === '7:latest-cancelled')).toBe(
     true
   );
   view.unmount();
@@ -266,7 +269,7 @@ it('keeps the accepted predecessor visible on replacement failure and switches t
     hasPendingCandidates: false,
     candidates: [],
   });
-  vi.mocked(ownedSources).mockImplementation(list);
+  vi.mocked(creationHttpDependencies.ownedSources).mockImplementation(list);
   const candidate = {
     candidateId: 'saved-replacement',
     expectedSourceSetRevision: '1',
@@ -274,7 +277,7 @@ it('keeps the accepted predecessor visible on replacement failure and switches t
     targetSourceId: 'old-source',
     status: 'awaiting-bytes',
   };
-  vi.mocked(browserSourceBatchApi).mockReturnValue({
+  vi.mocked(creationHttpDependencies.browserSourceBatchApi).mockReturnValue({
     identifier: () => crypto.randomUUID(),
     begin: async () => wallpaper,
     wallpaper: async () => wallpaper,
@@ -305,7 +308,7 @@ it('keeps the accepted predecessor visible on replacement failure and switches t
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <WallpaperSources wallpaperId="same-wallpaper" assetId="same-asset" />
+      <wallpaperSourcesDependencies.WallpaperSources wallpaperId="same-wallpaper" assetId="same-asset" />
     </QueryClientProvider>
   );
   const user = userEvent.setup();

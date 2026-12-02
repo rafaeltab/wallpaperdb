@@ -1,14 +1,19 @@
-import { GatewayAdmissionError } from '@/features/request-admission/adapters/graphql';
-import { useAuth } from '@clerk/react';
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+import { useWallpaperInfiniteQueryDependencies } from '#src/hooks/useWallpaperInfiniteQuery.js';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { wallpaperGridDependencies } from '#src/components/WallpaperGrid.js';
+import { loadMoreTriggerDependencies } from '#src/components/LoadMoreTrigger.js';
+import { replaceDependencies } from '../../replace-dependencies.js';
+import { GatewayAdmissionError } from '#src/features/request-admission/adapters/graphql.js';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { profileQueryKey } from '@/components/profile-bootstrap';
+import { profileQueryKey } from '#src/components/profile-bootstrap.js';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
-import { PublicProfilePage } from '@/components/profile/public-profile-page';
-import { useWallpaperInfiniteQuery } from '@/hooks/useWallpaperInfiniteQuery';
+import { PublicProfilePage } from '#src/components/profile/public-profile-page.js';
 
-vi.mock('@clerk/react', () => ({ useAuth: vi.fn() }));
-vi.mock('@tanstack/react-router', () => ({
+replaceDependencies(clerkDependencies, { useAuth: vi.fn() });
+replaceDependencies(routerDependencies, {
   Link: ({
     children,
     to,
@@ -26,13 +31,13 @@ vi.mock('@tanstack/react-router', () => ({
       {children}
     </a>
   ),
-}));
+});
 
-vi.mock('@/hooks/useWallpaperInfiniteQuery', () => ({
+replaceDependencies(useWallpaperInfiniteQueryDependencies, {
   useWallpaperInfiniteQuery: vi.fn(),
-}));
+});
 
-vi.mock('@/components/WallpaperGrid', () => ({
+replaceDependencies(wallpaperGridDependencies, {
   WallpaperGrid: ({
     wallpapers,
     isLoading = false,
@@ -48,18 +53,18 @@ vi.mock('@/components/WallpaperGrid', () => ({
       ))}
     </div>
   ),
-}));
+});
 
-vi.mock('@/components/LoadMoreTrigger', () => ({
+replaceDependencies(loadMoreTriggerDependencies, {
   LoadMoreTrigger: ({ onLoadMore, hasMore }: { onLoadMore: () => void; hasMore: boolean }) =>
     hasMore ? <button type="button" onClick={onLoadMore}>Load more wallpapers</button> : null,
-}));
+});
 
 describe('PublicProfilePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (useAuth as Mock).mockReturnValue({ isLoaded: true, isSignedIn: false, userId: null });
-    (useWallpaperInfiniteQuery as Mock).mockReturnValue({
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isLoaded: true, isSignedIn: false, userId: null });
+    (useWallpaperInfiniteQueryDependencies.useWallpaperInfiniteQuery as Mock).mockReturnValue({
       data: { pages: [] },
       isLoading: false,
       isFetchingNextPage: false,
@@ -78,16 +83,16 @@ describe('PublicProfilePage', () => {
       picture: null,
       canonicalPath: '/profiles/@ada',
     };
-    (useAuth as Mock).mockReturnValue({ isLoaded: true, isSignedIn: true, userId: 'user_ada' });
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isLoaded: true, isSignedIn: true, userId: 'user_ada' });
     const rendered = render(<PublicProfilePage profile={profile} />);
     expect(screen.getByRole('link', { name: 'Edit profile' })).toHaveAttribute(
       'href',
       '/settings/profile'
     );
-    (useAuth as Mock).mockReturnValue({ isLoaded: true, isSignedIn: true, userId: 'user_other' });
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isLoaded: true, isSignedIn: true, userId: 'user_other' });
     rendered.rerender(<PublicProfilePage profile={profile} />);
     expect(screen.queryByRole('link', { name: 'Edit profile' })).not.toBeInTheDocument();
-    (useAuth as Mock).mockReturnValue({ isLoaded: true, isSignedIn: false, userId: null });
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isLoaded: true, isSignedIn: false, userId: null });
     rendered.rerender(<PublicProfilePage profile={profile} />);
     expect(screen.queryByRole('link', { name: 'Edit profile' })).not.toBeInTheDocument();
   });
@@ -209,7 +214,7 @@ describe('PublicProfilePage', () => {
 
   it('shows the contributor wallpapers across pages and loads the next page', () => {
     const fetchNextPage = vi.fn();
-    (useWallpaperInfiniteQuery as Mock).mockReturnValue({
+    (useWallpaperInfiniteQueryDependencies.useWallpaperInfiniteQuery as Mock).mockReturnValue({
       data: {
         pages: [
           { edges: [{ node: { wallpaperId: 'wlpr_profile_001' } }] },
@@ -236,7 +241,7 @@ describe('PublicProfilePage', () => {
       />
     );
 
-    expect(useWallpaperInfiniteQuery).toHaveBeenCalledWith({
+    expect(useWallpaperInfiniteQueryDependencies.useWallpaperInfiniteQuery).toHaveBeenCalledWith({
       filter: { profileId: 'user_grace' },
     });
     expect(screen.queryByRole('heading', { name: 'Wallpapers' })).not.toBeInTheDocument();
@@ -249,7 +254,7 @@ describe('PublicProfilePage', () => {
   });
 
   it('shows loading, empty, and initial-error states without presenting stale content', () => {
-    (useWallpaperInfiniteQuery as Mock).mockReturnValue({
+    (useWallpaperInfiniteQueryDependencies.useWallpaperInfiniteQuery as Mock).mockReturnValue({
       data: undefined,
       isLoading: true,
       isFetchingNextPage: false,
@@ -270,7 +275,7 @@ describe('PublicProfilePage', () => {
     expect(screen.getByTestId('profile-wallpaper-grid')).toHaveAttribute('data-loading', 'true');
     expect(screen.getByTestId('profile-wallpaper-grid')).toHaveAttribute('data-loading-more', 'false');
 
-    (useWallpaperInfiniteQuery as Mock).mockReturnValue({
+    (useWallpaperInfiniteQueryDependencies.useWallpaperInfiniteQuery as Mock).mockReturnValue({
       data: { pages: [] },
       isLoading: false,
       isFetchingNextPage: false,
@@ -281,7 +286,7 @@ describe('PublicProfilePage', () => {
     rerender(<PublicProfilePage profile={profile} />);
     expect(screen.getByText('No wallpapers yet.')).toBeInTheDocument();
 
-    (useWallpaperInfiniteQuery as Mock).mockReturnValue({
+    (useWallpaperInfiniteQueryDependencies.useWallpaperInfiniteQuery as Mock).mockReturnValue({
       data: undefined,
       isLoading: false,
       isFetchingNextPage: false,
@@ -295,7 +300,7 @@ describe('PublicProfilePage', () => {
   });
 
   it('keeps loaded wallpapers visible when loading another page fails', () => {
-    (useWallpaperInfiniteQuery as Mock).mockReturnValue({
+    (useWallpaperInfiniteQueryDependencies.useWallpaperInfiniteQuery as Mock).mockReturnValue({
       data: { pages: [{ edges: [{ node: { wallpaperId: 'wlpr_loaded' } }] }] },
       isLoading: false,
       isFetchingNextPage: false,

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ColorComposition } from '@/components/color-filter/color-composition';
+import { ColorComposition } from '#src/components/color-filter/color-composition.js';
 
 const value = [
   { name: 'BLUE' as const, quality: 'FAVORITE' as const, percent: 30 },

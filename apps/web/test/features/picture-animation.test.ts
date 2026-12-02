@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { decodePictureGif, pictureAnimationTiming, encodePictureAnimation } from '../../src/features/picture-editor';
+import { decodePictureGif, pictureAnimationTiming, encodePictureAnimation } from '../../src/features/picture-editor/index.js';
 
 const resolvedLimits = { maxPixels: 20_000_000, maxDecodedBytes: 80_000_000 };
 

@@ -1,5 +1,7 @@
-import { browserUuid } from '@/lib/browser-uuid';
-import { getAuthToken } from '@/lib/auth/token-provider';
+import { authTokenDependencies } from '#src/lib/auth/token-provider.js';
+import { env } from '#src/env.js';
+import { browserUuid } from '#src/lib/browser-uuid.js';
+
 import {
   type CandidateStatus,
   type CreationApi,
@@ -8,10 +10,10 @@ import {
   type SourceBatchApi,
   SourceIntakeError,
   type WallpaperStatus,
-} from '../index';
+} from '../index.js';
 
-const wallpaperUrl = import.meta.env.VITE_WALLPAPER_URL || '/wallpaper';
-const assetUrl = import.meta.env.VITE_ASSET_URL || '/asset';
+const wallpaperUrl = env.VITE_WALLPAPER_URL || '/wallpaper';
+const assetUrl = env.VITE_ASSET_URL || '/asset';
 function object(input: unknown): Record<string, unknown> {
   if (typeof input !== 'object' || input === null || Array.isArray(input))
     throw new Error('Invalid service response');
@@ -49,7 +51,7 @@ function candidate(input: unknown): CandidateStatus {
   return { candidateId: v.candidateId, status: v.status };
 }
 async function request(url: string, init: RequestInit = {}, sourceManagement = false) {
-  const token = await getAuthToken();
+  const token = await authTokenDependencies.getAuthToken();
   if (!token)
     throw new Error(
       sourceManagement ? 'Sign in to manage Wallpaper Sources.' : 'Sign in to create a Wallpaper.'
@@ -387,3 +389,5 @@ export function browserSourceBatchApi(): SourceBatchApi<File> {
     },
   };
 }
+
+export const creationHttpDependencies = { browserSourceBatchApi, downloadSourceOriginal, ownedSources, selectSourceDefault, withdrawSource };

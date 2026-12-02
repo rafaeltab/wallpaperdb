@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist",
+    "noEmit": false,
+    "noEmitOnError": true,
+    "declaration": false,
+    "declarationMap": false,
+    "composite": false,
+    "rewriteRelativeImportExtensions": true,
+    "inlineSources": true
+  },
+  "include": ["src", "test"],
+  "exclude": ["test/hooks/useGrid.test.tsx"]
+}

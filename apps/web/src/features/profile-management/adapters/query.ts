@@ -1,7 +1,8 @@
-import { useIsFetching, useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
+import { queryDependencies } from '#src/dependencies/query.js';
+import { useIsFetching, useIsMutating, useMutation } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
-import type { Profile } from '@/lib/api/user';
-import type { ProfileCommandAvailability, ProfileQueryOwnership } from '../index';
+import type { Profile } from '#src/lib/api/user.js';
+import type { ProfileCommandAvailability, ProfileQueryOwnership } from '../index.js';
 
 export const ownerProfileQueryRoot = ['profile'] as const;
 export function profileQueryKey(profileId: string) {
@@ -22,7 +23,7 @@ export function useOwnerProfileMutation<Command>(
     onError?: (error: Error) => void;
   } = {}
 ) {
-  const client = useQueryClient();
+  const client = queryDependencies.useQueryClient();
   const key = profileQueryKey(profileId);
   const refreshing = useIsFetching({ queryKey: key, exact: true }) > 0;
   const writing = useIsMutating({ mutationKey: key }) > 0;

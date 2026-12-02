@@ -1,7 +1,8 @@
-import { useAuth } from '@clerk/react';
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+
 import { useQuery } from '@tanstack/react-query';
-import { uploadPolicy } from '@/features/wallpaper-creation/adapters/http';
-import { UploadDropZone } from './upload-drop-zone';
+import { uploadPolicy } from '#src/features/wallpaper-creation/adapters/http.js';
+import { UploadDropZone } from './upload-drop-zone.js';
 export function WallpaperUploadSelection({
   onFilesSelected,
   maxFiles,
@@ -11,7 +12,7 @@ export function WallpaperUploadSelection({
   maxFiles?: number;
   disabled?: boolean;
 }) {
-  const { userId, isSignedIn } = useAuth();
+  const { userId, isSignedIn } = clerkDependencies.useAuth();
   const policy = useQuery({
     queryKey: ['wallpaper-source-policy', userId],
     enabled: !!isSignedIn,
@@ -40,3 +41,5 @@ export function WallpaperUploadSelection({
     </div>
   );
 }
+
+export const uploadAdmissionDependencies = { WallpaperUploadSelection };

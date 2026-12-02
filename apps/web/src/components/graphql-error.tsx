@@ -1,5 +1,5 @@
-import { GatewayAdmissionError } from '@/features/request-admission/adapters/graphql';
-import { Button } from '@/components/ui/button';
+import { GatewayAdmissionError } from '#src/features/request-admission/adapters/graphql.js';
+import { Button } from '#src/components/ui/button.js';
 
 export function GraphQLError({
   error,

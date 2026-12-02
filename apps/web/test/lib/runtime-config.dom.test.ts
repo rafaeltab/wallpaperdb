@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { positiveIntegerEnv } from '@/lib/runtime-config';
+import { positiveIntegerEnv } from '#src/lib/runtime-config.js';
 
 describe('positiveIntegerEnv', () => {
   it.each([undefined, '', 'not-a-number', '0', '-1', '1.5'])(

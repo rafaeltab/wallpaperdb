@@ -1,7 +1,7 @@
 import { Plus, RotateCcw, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button } from '#src/components/ui/button.js';
 import {
   type ColorPreference,
   colorEditLimits,
@@ -10,10 +10,9 @@ import {
   isDistributionPreference,
   MATCH_LABELS,
   MATCH_PREFERENCES,
-} from '@/features/browse';
-import { ColorComposition } from './color-composition';
-import { ColorPicker } from './color-picker';
-import './color-filter.css';
+} from '#src/features/browse/index.js';
+import { ColorComposition } from './color-composition.js';
+import { ColorPicker } from './color-picker.js';
 
 export function ColorFilter({
   value,

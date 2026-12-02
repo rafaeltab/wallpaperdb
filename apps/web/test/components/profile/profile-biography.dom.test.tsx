@@ -1,30 +1,33 @@
-import { GatewayAdmissionError } from '@/features/request-admission/adapters/graphql';
+import { gatewayDependencies } from '#src/lib/graphql/client.js';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { replaceDependencies } from '../../replace-dependencies.js';
+import { GatewayAdmissionError } from '#src/features/request-admission/adapters/graphql.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateProfileMarkdown } from '@wallpaperdb/profile-markdown';
-import { BiographyMarkdown, ProfileBiography } from '@/components/profile/profile-biography';
-import { profileQueryKey } from '@/components/profile-bootstrap';
-import { request } from '@/lib/graphql/client';
-import type { Wallpaper } from '@/lib/graphql/types';
+import { BiographyMarkdown, ProfileBiography } from '#src/components/profile/profile-biography.js';
+import { profileQueryKey } from '#src/components/profile-bootstrap.js';
 
-vi.mock('@/lib/graphql/client', () => ({ request: vi.fn() }));
-vi.mock('@tanstack/react-router', () => ({
+import type { Wallpaper } from '#src/lib/graphql/types.js';
+
+replaceDependencies(gatewayDependencies, { request: vi.fn() });
+replaceDependencies(routerDependencies, {
   Link: ({ children, params }: { children: React.ReactNode; params: { wallpaperId: string } }) => (
     <a href={`/wallpapers/${params.wallpaperId}`}>{children}</a>
   ),
-}));
+});
 
 const profileId = 'user_123';
 
 describe('Biography Markdown', () => {
-  beforeEach(() => vi.mocked(request).mockReset());
+  beforeEach(() => vi.mocked(gatewayDependencies.request).mockReset());
   afterEach(() => vi.useRealTimers());
 
   it('keeps public retry budgets across unchanged owner polling and refreshes for a new Profile version', async () => {
     vi.useFakeTimers();
-    vi.mocked(request).mockResolvedValue({ getWallpaper: null });
+    vi.mocked(gatewayDependencies.request).mockResolvedValue({ getWallpaper: null });
     const client = new QueryClient();
     const profile = {
       id: profileId,
@@ -41,15 +44,15 @@ describe('Biography Markdown', () => {
     await act(async () => vi.advanceTimersByTimeAsync(1));
     for (const delay of [1000, 2000, 4000])
       await act(async () => vi.advanceTimersByTimeAsync(delay));
-    expect(request).toHaveBeenCalledTimes(4);
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(4);
     for (let count = 1; count <= 3; count += 1) {
       await act(() =>
         client.setQueryData(profileQueryKey(profileId), profile, { updatedAt: Date.now() + count })
       );
       await act(async () => vi.advanceTimersByTimeAsync(10000));
     }
-    expect(request).toHaveBeenCalledTimes(4);
-    vi.mocked(request).mockResolvedValue({
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(4);
+    vi.mocked(gatewayDependencies.request).mockResolvedValue({
       getWallpaper: {
         wallpaperId: 'wlpr_own',
         profileId,
@@ -71,7 +74,7 @@ describe('Biography Markdown', () => {
     await act(() => client.setQueryData(profileQueryKey(profileId), { ...profile, version: 8 }));
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', '/asset/own.webp');
-    expect(request).toHaveBeenCalledTimes(5);
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(5);
   });
 
   it('keeps an external-link warning open across unrelated parent renders', async () => {
@@ -97,7 +100,7 @@ describe('Biography Markdown', () => {
 
   it('preserves an exhausted or ready embed across unrelated parent renders', async () => {
     vi.useFakeTimers();
-    vi.mocked(request).mockResolvedValue({ getWallpaper: null });
+    vi.mocked(gatewayDependencies.request).mockResolvedValue({ getWallpaper: null });
     const client = new QueryClient();
     const biography = () => (
       <QueryClientProvider client={client}>
@@ -109,13 +112,13 @@ describe('Biography Markdown', () => {
     for (const delay of [1000, 2000, 4000]) {
       await act(async () => vi.advanceTimersByTimeAsync(delay));
     }
-    expect(request).toHaveBeenCalledTimes(4);
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(4);
     for (let count = 0; count < 3; count += 1) {
       rerender(biography());
       await act(async () => vi.advanceTimersByTimeAsync(10000));
     }
-    expect(request).toHaveBeenCalledTimes(4);
-    vi.mocked(request).mockResolvedValue({
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(4);
+    vi.mocked(gatewayDependencies.request).mockResolvedValue({
       getWallpaper: {
         wallpaperId: 'wlpr_own',
         profileId,
@@ -141,12 +144,12 @@ describe('Biography Markdown', () => {
       rerender(biography());
       await act(async () => vi.advanceTimersByTimeAsync(10000));
     }
-    expect(request).toHaveBeenCalledTimes(5);
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(5);
   });
 
   it('starts a fresh retry budget when an exhausted embed changes wallpaper and Profile identity', async () => {
     vi.useFakeTimers();
-    vi.mocked(request).mockResolvedValue({ getWallpaper: null });
+    vi.mocked(gatewayDependencies.request).mockResolvedValue({ getWallpaper: null });
     const client = new QueryClient();
     const { rerender } = render(
       <QueryClientProvider client={client}>
@@ -157,25 +160,25 @@ describe('Biography Markdown', () => {
     for (const delay of [1000, 2000, 4000]) {
       await act(async () => vi.advanceTimersByTimeAsync(delay));
     }
-    expect(request).toHaveBeenCalledTimes(4);
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(4);
     rerender(
       <QueryClientProvider client={client}>
         <BiographyMarkdown profileId="user_other" markdown="![Ocean](wallpaper:wlpr_other)" />
       </QueryClientProvider>
     );
     await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(request).toHaveBeenCalledTimes(5);
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(5);
     for (const delay of [1000, 2000, 4000, 60000]) {
       await act(async () => vi.advanceTimersByTimeAsync(delay));
     }
-    expect(request).toHaveBeenCalledTimes(8);
-    expect(request).toHaveBeenLastCalledWith(expect.any(String), { wallpaperId: 'wlpr_other' });
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(8);
+    expect(gatewayDependencies.request).toHaveBeenLastCalledWith(expect.any(String), { wallpaperId: 'wlpr_other' });
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
 
   it('bounds missing-embed retries and lets a public visitor explicitly try again', async () => {
     vi.useFakeTimers();
-    vi.mocked(request).mockResolvedValue({ getWallpaper: null });
+    vi.mocked(gatewayDependencies.request).mockResolvedValue({ getWallpaper: null });
     const client = new QueryClient();
     render(
       <QueryClientProvider client={client}>
@@ -185,7 +188,7 @@ describe('Biography Markdown', () => {
     await act(async () => vi.advanceTimersByTimeAsync(1));
     for (const delay of [1000, 2000, 4000, 60000])
       await act(async () => vi.advanceTimersByTimeAsync(delay));
-    expect(request).toHaveBeenCalledTimes(4);
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(4);
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     const wallpaper: Wallpaper = {
       wallpaperId: 'wlpr_own',
@@ -204,11 +207,11 @@ describe('Biography Markdown', () => {
         },
       ],
     };
-    vi.mocked(request).mockResolvedValue({ getWallpaper: wallpaper });
+    vi.mocked(gatewayDependencies.request).mockResolvedValue({ getWallpaper: wallpaper });
     fireEvent.click(screen.getByRole('button', { name: 'Try wallpaper again' }));
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', '/asset/own.webp');
-    expect(request).toHaveBeenCalledTimes(5);
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(5);
   });
 
   it('retries missing and unrenderable own wallpapers until a published variant arrives', async () => {
@@ -230,7 +233,7 @@ describe('Biography Markdown', () => {
         },
       ],
     };
-    vi.mocked(request)
+    vi.mocked(gatewayDependencies.request)
       .mockResolvedValueOnce({ getWallpaper: null })
       .mockResolvedValueOnce({ getWallpaper: { ...wallpaper, variants: [] } })
       .mockResolvedValue({ getWallpaper: wallpaper });
@@ -246,7 +249,7 @@ describe('Biography Markdown', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', '/asset/own.webp');
-    expect(request).toHaveBeenCalledTimes(3);
+    expect(gatewayDependencies.request).toHaveBeenCalledTimes(3);
   });
 
   it('supports configured long Biographies and limits only an explicitly bounded preview', () => {
@@ -285,7 +288,7 @@ describe('Biography Markdown', () => {
         },
       ],
     };
-    vi.mocked(request).mockResolvedValueOnce({
+    vi.mocked(gatewayDependencies.request).mockResolvedValueOnce({
       getWallpaper: state === 'missing' ? null : wallpaper,
     });
     render(
@@ -315,7 +318,7 @@ describe('Biography Markdown', () => {
         },
       ],
     };
-    vi.mocked(request).mockResolvedValueOnce({ getWallpaper: wallpaper });
+    vi.mocked(gatewayDependencies.request).mockResolvedValueOnce({ getWallpaper: wallpaper });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { container } = render(
       <QueryClientProvider client={client}>
@@ -329,7 +332,7 @@ describe('Biography Markdown', () => {
     expect(picture).toHaveAttribute('src', '/asset/wallpapers/wlpr_own.webp');
     expect(picture.closest('a')).toHaveAttribute('href', '/wallpapers/wlpr_own');
     expect(container.querySelector('p div, p figure')).toBeNull();
-    expect(request).toHaveBeenCalledWith(expect.any(String), { wallpaperId: 'wlpr_own' });
+    expect(gatewayDependencies.request).toHaveBeenCalledWith(expect.any(String), { wallpaperId: 'wlpr_own' });
   });
 
   it('shows the normalized external destination and requires a keyboard-accessible warning before navigation', async () => {
@@ -398,14 +401,14 @@ describe('Biography wallpaper admission errors', () => {
   afterEach(() => vi.useRealTimers());
   it.each([429, 503] as const)('explains HTTP %s and does not run missing-wallpaper retries after denial', async (status) => {
     vi.useFakeTimers();
-    vi.mocked(request).mockReset().mockRejectedValue(new GatewayAdmissionError(status, 2000));
+    vi.mocked(gatewayDependencies.request).mockReset().mockRejectedValue(new GatewayAdmissionError(status, 2000));
     const client = new QueryClient();
     const view = render(<QueryClientProvider client={client}><BiographyMarkdown profileId={profileId} markdown="![Forest](wallpaper:wlpr_own)" /></QueryClientProvider>);
     try {
       await act(async () => vi.advanceTimersByTimeAsync(10));
       expect(screen.getByRole('alert')).toHaveTextContent(status === 429 ? 'network' : 'busy');
       await act(async () => vi.advanceTimersByTimeAsync(60_000));
-      expect(request).toHaveBeenCalledTimes(status === 429 ? 2 : 1);
+      expect(gatewayDependencies.request).toHaveBeenCalledTimes(status === 429 ? 2 : 1);
       expect(screen.getByRole('button', { name: 'Try wallpaper again' })).toBeEnabled();
       expect(view.container.querySelector('p div, p p')).toBeNull();
     } finally { view.unmount(); client.clear(); }

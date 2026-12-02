@@ -1,12 +1,13 @@
-import { downloadVariant } from '@/features/wallpaper-details/adapters/download';
+import { wallpaperDownloadDependencies } from '#src/features/wallpaper-details/adapters/download.js';
+
 import { Download, Eye } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Separator } from '@/components/ui/separator';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import type { Variant } from '@/lib/graphql/types';
-import { formatFileSize } from '@/lib/utils/wallpaper';
+import { Badge } from '#src/components/ui/badge.js';
+import { Button } from '#src/components/ui/button.js';
+import { Card, CardContent, CardHeader, CardTitle } from '#src/components/ui/card.js';
+import { Separator } from '#src/components/ui/separator.js';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '#src/components/ui/tooltip.js';
+import type { Variant } from '#src/lib/graphql/types.js';
+import { formatFileSize } from '#src/lib/utils/wallpaper.js';
 
 interface VariantListProps {
   variants: Variant[];
@@ -81,7 +82,7 @@ export function VariantList({ variants, selectedIndex, onSelect }: VariantListPr
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => downloadVariant(variant)}
+                            onClick={() => wallpaperDownloadDependencies.downloadVariant(variant)}
                             aria-label={`Download ${variant.width}×${variant.height}`}
                           >
                             <Download className="h-4 w-4" />

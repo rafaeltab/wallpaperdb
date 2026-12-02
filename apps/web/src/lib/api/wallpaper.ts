@@ -1,7 +1,7 @@
-import type { UploadResult } from '@/features/upload-queue';
-import { uploadFirstSource } from '@/features/wallpaper-creation';
-import { browserCreationApi } from '@/features/wallpaper-creation/adapters/http';
-export type { UploadResult } from '@/features/upload-queue';
+import type { UploadResult } from '#src/features/upload-queue/index.js';
+import { uploadFirstSource } from '#src/features/wallpaper-creation/index.js';
+import { browserCreationApi } from '#src/features/wallpaper-creation/adapters/http.js';
+export type { UploadResult } from '#src/features/upload-queue/index.js';
 /** The queue owns the stable request key and the originating session lifetime. */
 export async function uploadWallpaperWithDetails(
   file: File,
@@ -40,3 +40,5 @@ export async function uploadWallpaperWithDetails(
     };
   }
 }
+
+export const wallpaperApiDependencies = { uploadWallpaperWithDetails };

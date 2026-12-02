@@ -1,13 +1,15 @@
+import { routerDependencies } from '#src/dependencies/router.js';
+import { replaceDependencies } from '../../replace-dependencies.js';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { WallpaperMetadata } from '@/components/wallpaper-detail/WallpaperMetadata';
-import type { Wallpaper } from '@/lib/graphql/types';
+import { WallpaperMetadata } from '#src/components/wallpaper-detail/WallpaperMetadata.js';
+import type { Wallpaper } from '#src/lib/graphql/types.js';
 
-vi.mock('@tanstack/react-router', () => ({
+replaceDependencies(routerDependencies, {
   Link: ({ children, params }: { children: React.ReactNode; params: { handle: string } }) => (
     <a href={`/profiles/@${params.handle}`}>{children}</a>
   ),
-}));
+});
 
 const wallpaper: Wallpaper = {
   wallpaperId: 'wlpr_contributor',

@@ -1,6 +1,7 @@
-import { Link } from '@tanstack/react-router';
+import { routerDependencies } from '#src/dependencies/router.js';
+
 import { UserRoundX } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button } from '#src/components/ui/button.js';
 
 export function ProfileNotFoundPage() {
   return (
@@ -13,7 +14,7 @@ export function ProfileNotFoundPage() {
         This Profile does not exist, or its Handle is no longer available.
       </p>
       <Button asChild variant="outline" className="mt-6">
-        <Link to="/">Back to gallery</Link>
+        <routerDependencies.Link to="/">Back to gallery</routerDependencies.Link>
       </Button>
     </div>
   );

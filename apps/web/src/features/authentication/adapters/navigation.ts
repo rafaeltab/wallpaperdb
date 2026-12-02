@@ -1,9 +1,11 @@
-import { useNavigate } from '@tanstack/react-router';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { env } from '#src/env.js';
+
 import { useCallback } from 'react';
-import { buildAuthUrl, postAuthDestination } from '../index';
+import { buildAuthUrl, postAuthDestination } from '../index.js';
 
 export function useAuthNavigation(redirectUrl: string) {
-  const navigate = useNavigate();
+  const navigate = routerDependencies.useNavigate();
   const finalizeNavigation = useCallback(
     async ({
       session,
@@ -23,8 +25,8 @@ export function useAuthNavigation(redirectUrl: string) {
   );
   return {
     oauthUrls: {
-      redirectUrl: buildAuthUrl(import.meta.env.VITE_BASE_PATH || '', redirectUrl),
-      redirectCallbackUrl: buildAuthUrl(import.meta.env.VITE_BASE_PATH || '', '/sso-callback'),
+      redirectUrl: buildAuthUrl(env.VITE_BASE_PATH || '', redirectUrl),
+      redirectCallbackUrl: buildAuthUrl(env.VITE_BASE_PATH || '', '/sso-callback'),
     },
     finalizeNavigation,
   };

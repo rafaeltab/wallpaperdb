@@ -3,12 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#src/*": "./dist/compiled/src/*"
+  },
   "scripts": {
     "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
     "crap": "wallpaperdb-crap report",
     "check-crap": "wallpaperdb-crap check",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch web",
-    "build": "node scripts/generate-routes.ts && tsc -b && vite build",
+    "build": "node scripts/generate-routes.ts && tsc -b && vite build && tsc -p tsconfig.coverage.json && cp -R test/fixtures dist/compiled/test/",
     "preview": "vite preview --port 3005",
     "format": "biome format --write .",
     "lint": "biome lint .",

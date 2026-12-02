@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { FieldError } from '@/components/ui/field';
+import { FieldError } from '#src/components/ui/field.js';
 
 describe('Field error messages', () => {
   it('prefers explicit content over generated messages', () => {

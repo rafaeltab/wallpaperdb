@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import { MuuriGrid } from './strategies';
-import { generateSkeletonItems } from '@/features/grid-layout';
+import { MuuriGrid } from './strategies/index.js';
+import { generateSkeletonItems } from '#src/features/grid-layout/index.js';
 
 interface WallpaperGridSkeletonProps {
   count?: number;

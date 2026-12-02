@@ -9,7 +9,7 @@ import {
   getFormatBadgeLabel,
   parseBrowseSearch,
   resolveClosestAspectRatioPreset,
-} from '@/features/browse';
+} from '#src/features/browse/index.js';
 
 describe('browse filters', () => {
   it('preserves an exact Profile ID in the URL and combines it with wallpaper variant filters', () => {

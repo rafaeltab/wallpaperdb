@@ -1,9 +1,11 @@
+import { createRouter } from '@tanstack/react-router';
+import { routerDependencies } from '#src/dependencies/router.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { createMemoryHistory, createRootRoute, createRoute } from '@tanstack/react-router';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProfileRouteError, ProfileRoutePending, ProfileQueryStatus } from '@/components/profile/profile-route-state';
-import { loadCanonicalProfile, redirectHandleToCanonical, redirectProfileIdToCanonical } from '@/features/public-profile/adapters/routes';
+import { ProfileRouteError, ProfileRoutePending, ProfileQueryStatus } from '#src/components/profile/profile-route-state.js';
+import { loadCanonicalProfile, redirectHandleToCanonical, redirectProfileIdToCanonical } from '#src/features/public-profile/adapters/routes.js';
 
 const profile = { id: 'user_ada', handle: 'ada', displayName: 'Ada', biographyMarkdown: '', picture: null, canonicalPath: '/profiles/@ada' };
 const resolution = { profile, canonicalHandle: 'ada', requestedHandle: 'ada', isAlias: false };
@@ -33,7 +35,7 @@ describe('Profile route admission states', () => {
     const bare = createRoute({ ...common, path: '/profiles/$handle', loader: ({ params }) => redirectHandleToCanonical(client, params.handle) });
     const id = createRoute({ ...common, path: '/profiles/id/$profileId', loader: ({ params }) => redirectProfileIdToCanonical(client, params.profileId) });
     const router = createRouter({ routeTree: root.addChildren([canonical, bare, id]), history: createMemoryHistory({ initialEntries: [path] }) });
-    const view = render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+    const view = render(<QueryClientProvider client={client}><routerDependencies.RouterProvider router={router} /></QueryClientProvider>);
     try {
       expect(await screen.findByRole('alert')).toHaveTextContent(status === 429 ? 'network' : 'busy');
       await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled());
@@ -51,7 +53,7 @@ describe('Profile route admission states', () => {
     const root = createRootRoute();
     const route = createRoute({ getParentRoute: () => root, path: '/profiles/@{$handle}', loader: ({ params }) => loadCanonicalProfile(client, params.handle), component: () => <><ProfileQueryStatus /><p>Ada remains visible</p></>, errorComponent: ProfileRouteError });
     const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: ['/profiles/@ada'] }) });
-    const view = render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+    const view = render(<QueryClientProvider client={client}><routerDependencies.RouterProvider router={router} /></QueryClientProvider>);
     try {
       expect(await screen.findByText('Ada remains visible')).toBeInTheDocument();
       expect(screen.getByRole('alert')).toHaveTextContent('busy');

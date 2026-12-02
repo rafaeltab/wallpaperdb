@@ -1,8 +1,10 @@
+import { authTokenDependencies } from '#src/lib/auth/token-provider.js';
+import { replaceDependencies } from '../replace-dependencies.js';
 import { afterEach, expect, it, vi } from 'vitest';
-vi.mock('@/lib/auth/token-provider', () => ({ getAuthToken: async () => 'owner-token' }));
+replaceDependencies(authTokenDependencies, { getAuthToken: async () => 'owner-token' });
 afterEach(() => vi.unstubAllGlobals());
 it('sends the captured current revision and independent correlation for an additional Source', async () => {
-  const { browserSourceBatchApi } = await import('@/features/wallpaper-creation/adapters/http');
+  const { browserSourceBatchApi } = await import('#src/features/wallpaper-creation/adapters/http.js');
   const requests: { url: string; options: RequestInit }[] = [];
   vi.stubGlobal(
     'fetch',
@@ -37,7 +39,7 @@ it('sends the captured current revision and independent correlation for an addit
   expect(new Headers(requests[0]?.options.headers).get('X-Correlation-Id')).toBe('independent');
 });
 it('keeps candidate continuation opaque and preserves pending work outside the returned page', async () => {
-  const { ownedSources } = await import('@/features/wallpaper-creation/adapters/http');
+  const { ownedSources } = await import('#src/features/wallpaper-creation/adapters/http.js');
   const requests: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -68,7 +70,7 @@ it('keeps candidate continuation opaque and preserves pending work outside the r
 
 it('translates immutable replacement intent on create, accept and saved candidate discovery', async () => {
   const { browserSourceBatchApi, ownedSources } = await import(
-    '@/features/wallpaper-creation/adapters/http'
+    '#src/features/wallpaper-creation/adapters/http.js'
   );
   const requests: { url: string; options: RequestInit }[] = [];
   const mutation = { operation: 'replace-one' as const, targetSourceId: 'source/old' };
@@ -123,7 +125,7 @@ it('translates immutable replacement intent on create, accept and saved candidat
 });
 
 it('downloads the selected Source original using the server filename', async () => {
-  const { downloadSourceOriginal } = await import('@/features/wallpaper-creation/adapters/http');
+  const { downloadSourceOriginal } = await import('#src/features/wallpaper-creation/adapters/http.js');
   const fetchOriginal = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), {
     headers: { 'Content-Disposition': 'attachment; filename="replacement-default.jpg"' },
   }));

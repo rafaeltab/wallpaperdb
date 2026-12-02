@@ -4,4 +4,4 @@ export {
   shouldRetryRequest,
   requestRetryDelay,
   shouldRefreshRequest,
-} from './policy';
+} from './policy.js';

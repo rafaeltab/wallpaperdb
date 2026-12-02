@@ -1,15 +1,10 @@
-import { browserUuid } from '@/lib/browser-uuid';
-import { useAuth } from '@clerk/react';
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+import { creationHttpDependencies } from '#src/features/wallpaper-creation/adapters/http.js';
+import { browserUuid } from '#src/lib/browser-uuid.js';
+
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createWallpaperSourceBatch, type ManagedCandidate } from '@/features/wallpaper-creation';
-import {
-  browserSourceBatchApi,
-  downloadSourceOriginal,
-  ownedSources,
-  selectSourceDefault,
-  withdrawSource,
-} from '@/features/wallpaper-creation/adapters/http';
+import { createWallpaperSourceBatch, type ManagedCandidate } from '#src/features/wallpaper-creation/index.js';
 
 export function WallpaperSources({
   wallpaperId,
@@ -18,7 +13,7 @@ export function WallpaperSources({
   wallpaperId?: string;
   assetId?: string;
 }) {
-  const { userId } = useAuth();
+  const { userId } = clerkDependencies.useAuth();
   return (
     <SourceBatch
       key={`${userId}:${wallpaperId ?? 'new'}`}
@@ -30,7 +25,7 @@ export function WallpaperSources({
 function SourceBatch({ wallpaperId, assetId }: { wallpaperId?: string; assetId?: string }) {
   const [batch] = useState(() =>
     createWallpaperSourceBatch(
-      browserSourceBatchApi(),
+      creationHttpDependencies.browserSourceBatchApi(),
       wallpaperId ? { wallpaperId } : { creationKey: browserUuid() }
     )
   );
@@ -45,13 +40,13 @@ function SourceBatch({ wallpaperId, assetId }: { wallpaperId?: string; assetId?:
   );
   const currentAsset = assetId ?? snapshot.assetId;
   const [candidateCursor, setCandidateCursor] = useState<string>();
-  const { userId } = useAuth();
+  const { userId } = clerkDependencies.useAuth();
   const saved = useQuery({
     queryKey: ['wallpaper-sources', userId, currentAsset, candidateCursor],
     enabled: !!currentAsset,
     queryFn: ({ signal }) =>
       currentAsset
-        ? ownedSources(currentAsset, signal, candidateCursor)
+        ? creationHttpDependencies.ownedSources(currentAsset, signal, candidateCursor)
         : Promise.reject(new Error('Asset pending')),
     refetchInterval: 2000,
   });
@@ -67,7 +62,7 @@ function SourceBatch({ wallpaperId, assetId }: { wallpaperId?: string; assetId?:
     active.current.add(controller);
     const revision = saved.data.sourceSetRevision;
     try {
-      const change = operation === 'select-default' ? selectSourceDefault : withdrawSource;
+      const change = operation === 'select-default' ? creationHttpDependencies.selectSourceDefault : creationHttpDependencies.withdrawSource;
       await change(currentAsset, sourceId, revision, controller.signal);
     } catch (cause) {
       if (!controller.signal.aborted)
@@ -259,7 +254,7 @@ function SourceBatch({ wallpaperId, assetId }: { wallpaperId?: string; assetId?:
                     const controller = new AbortController();
                     active.current.add(controller);
                     setError(null);
-                    void downloadSourceOriginal(currentAsset, source.sourceId, controller.signal)
+                    void creationHttpDependencies.downloadSourceOriginal(currentAsset, source.sourceId, controller.signal)
                       .catch(() => {
                         if (!controller.signal.aborted)
                           setError('Original unavailable. Retry the download.');
@@ -320,3 +315,5 @@ function SourceBatch({ wallpaperId, assetId }: { wallpaperId?: string; assetId?:
     </section>
   );
 }
+
+export const wallpaperSourcesDependencies = { WallpaperSources };

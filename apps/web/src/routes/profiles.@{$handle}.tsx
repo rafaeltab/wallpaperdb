@@ -1,12 +1,13 @@
+import { createFileRoute } from '@tanstack/react-router';
 import {
   ProfileRouteError,
   ProfileRoutePending,
   ProfileQueryStatus,
-} from '@/components/profile/profile-route-state';
-import { createFileRoute } from '@tanstack/react-router';
-import { ProfileNotFoundPage } from '@/components/profile/profile-not-found-page';
-import { PublicProfilePage } from '@/components/profile/public-profile-page';
-import { loadCanonicalProfile } from '@/features/public-profile/adapters/routes';
+} from '#src/components/profile/profile-route-state.js';
+
+import { ProfileNotFoundPage } from '#src/components/profile/profile-not-found-page.js';
+import { PublicProfilePage } from '#src/components/profile/public-profile-page.js';
+import { loadCanonicalProfile } from '#src/features/public-profile/adapters/routes.js';
 
 export const Route = createFileRoute('/profiles/@{$handle}')({
   loader: ({ context, params }) => loadCanonicalProfile(context.queryClient, params.handle),

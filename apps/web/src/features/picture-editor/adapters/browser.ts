@@ -1,10 +1,10 @@
-import type { PictureDecodedLimits, PictureSource } from '../index';
-import type { PictureJob, PictureJobResult } from './protocol';
-import { gifPictureJob } from './gif';
-import { staticPictureJob } from './static';
-import { yieldPictureWork } from './yield';
-import { validateSourceDimensions } from './source';
-import { validateJpegColor } from './jpeg';
+import type { PictureDecodedLimits, PictureSource } from '../index.js';
+import type { PictureJob, PictureJobResult } from './protocol.js';
+import { gifPictureJob } from './gif.js';
+import { staticPictureJob } from './static.js';
+import { yieldPictureWork } from './yield.js';
+import { validateSourceDimensions } from './source.js';
+import { validateJpegColor } from './jpeg.js';
 
 function cancelled() {
   return new DOMException('Picture processing cancelled.', 'AbortError');
@@ -254,3 +254,5 @@ export async function openPictureSource(
     },
   };
 }
+
+export const pictureBrowserDependencies = { openPictureSource };

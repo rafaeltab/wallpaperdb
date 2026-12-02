@@ -1,11 +1,12 @@
-import { useAuth } from '@clerk/react';
-import { Link } from '@tanstack/react-router';
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+import { routerDependencies } from '#src/dependencies/router.js';
+
 import { Upload } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '#src/components/ui/button.js';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#src/components/ui/card.js';
 
 export function UploadAuthGate({ children }: { children: React.ReactNode }) {
-  const { isSignedIn, isLoaded } = useAuth();
+  const { isSignedIn, isLoaded } = clerkDependencies.useAuth();
 
   if (!isLoaded) {
     return null;
@@ -26,13 +27,13 @@ export function UploadAuthGate({ children }: { children: React.ReactNode }) {
           </CardHeader>
           <CardContent className="flex justify-center">
             <Button asChild size="lg">
-              <Link
+              <routerDependencies.Link
                 to="/sign-in"
                 search={{ redirect: '/upload' }}
                 data-testid="upload-auth-gate-sign-in-link"
               >
                 Sign in to upload
-              </Link>
+              </routerDependencies.Link>
             </Button>
           </CardContent>
         </Card>
@@ -42,3 +43,5 @@ export function UploadAuthGate({ children }: { children: React.ReactNode }) {
 
   return <>{children}</>;
 }
+
+export const uploadAuthGateDependencies = { UploadAuthGate };

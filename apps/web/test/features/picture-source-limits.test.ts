@@ -1,6 +1,6 @@
+import { pictureBrowserDependencies } from '#src/features/picture-editor/adapters/browser.js';
 import { Blob as NativeBlob } from 'node:buffer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { openPictureSource } from '@/features/picture-editor/adapters/browser';
 
 beforeEach(() => vi.stubGlobal('Blob', NativeBlob));
 afterEach(() => vi.unstubAllGlobals());
@@ -102,7 +102,7 @@ it.each(formats)(
     vi.stubGlobal('createImageBitmap', decode);
     vi.stubGlobal('Worker', undefined);
     await expect(
-      openPictureSource(source(10001, 10000), new AbortController().signal)
+      pictureBrowserDependencies.openPictureSource(source(10001, 10000), new AbortController().signal)
     ).rejects.toThrow('100 million pixels');
     expect(decode).not.toHaveBeenCalled();
   }
@@ -125,7 +125,7 @@ it.each([
   );
   vi.stubGlobal('Worker', worker);
   vi.stubGlobal('OffscreenCanvas', vi.fn());
-  await expect(openPictureSource(source, new AbortController().signal)).rejects.toThrow(
+  await expect(pictureBrowserDependencies.openPictureSource(source, new AbortController().signal)).rejects.toThrow(
     '20,000 pixels per side'
   );
   expect(worker).not.toHaveBeenCalled();
@@ -149,7 +149,7 @@ it.each(formats)('accepts $name at Ingestor’s 100MP boundary', async ({ source
       }
     }
   );
-  const result = await openPictureSource(source(10000, 10000), new AbortController().signal);
+  const result = await pictureBrowserDependencies.openPictureSource(source(10000, 10000), new AbortController().signal);
   expect(result).toMatchObject({ width: 10000, height: 10000 });
   result.dispose();
 });
@@ -172,7 +172,7 @@ it.each([png, jpeg])('accepts Ingestor’s exact 20,000-pixel axis boundary', as
       }
     }
   );
-  const result = await openPictureSource(source(20000, 1), new AbortController().signal);
+  const result = await pictureBrowserDependencies.openPictureSource(source(20000, 1), new AbortController().signal);
   expect(result).toMatchObject({ width: 20000, height: 1 });
   result.dispose();
 });
@@ -180,7 +180,7 @@ it.each([png, jpeg])('accepts Ingestor’s exact 20,000-pixel axis boundary', as
 it('checks the WebP bitstream dimensions even when the extended canvas declares a small image', async () => {
   const bytes = new Uint8Array(await webp(10001, 10000, 'VP8X').arrayBuffer());
   bytes.fill(0, 24, 30);
-  await expect(openPictureSource(new Blob([bytes]), new AbortController().signal)).rejects.toThrow(
+  await expect(pictureBrowserDependencies.openPictureSource(new Blob([bytes]), new AbortController().signal)).rejects.toThrow(
     '100 million pixels'
   );
 });
@@ -190,7 +190,7 @@ it.each([new Blob([new Uint8Array([255, 216, 255, 192, 0, 30])]), png(0, 10)])(
   async (source) => {
     const decode = vi.fn();
     vi.stubGlobal('createImageBitmap', decode);
-    await expect(openPictureSource(source, new AbortController().signal)).rejects.toThrow(
+    await expect(pictureBrowserDependencies.openPictureSource(source, new AbortController().signal)).rejects.toThrow(
       'valid dimensions'
     );
     expect(decode).not.toHaveBeenCalled();

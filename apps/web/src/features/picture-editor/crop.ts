@@ -1,4 +1,4 @@
-import type { PictureCrop, PictureDimensions } from './contract';
+import type { PictureCrop, PictureDimensions } from './contract.js';
 
 const clamp = (value: number, maximum: number) => Math.max(0, Math.min(value, maximum));
 

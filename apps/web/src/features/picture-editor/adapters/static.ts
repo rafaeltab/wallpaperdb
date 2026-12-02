@@ -1,7 +1,7 @@
-import type { PictureDimensions } from '../index';
-import { encodePictureCanvas, pictureCanvasContext, type PictureCanvas } from './canvas';
-import type { PictureJob, PictureJobResult } from './protocol';
-import { withoutPictureMetadata } from './webp';
+import type { PictureDimensions } from '../index.js';
+import { encodePictureCanvas, pictureCanvasContext, type PictureCanvas } from './canvas.js';
+import type { PictureJob, PictureJobResult } from './protocol.js';
+import { withoutPictureMetadata } from './webp.js';
 
 interface PictureRegion {
   x: number;

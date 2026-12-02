@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { downloadWallpaper } from '@/features/wallpaper-details';
+import { downloadWallpaper } from '#src/features/wallpaper-details/index.js';
 const variant = {url:'/image',width:1200,height:800,format:'image/jpeg'};
 it('downloads cached payloads without network traffic', async () => {
  const fetchPayload=vi.fn(),save=vi.fn();

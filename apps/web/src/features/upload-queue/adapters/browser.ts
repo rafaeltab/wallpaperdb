@@ -1,6 +1,7 @@
-import { browserUuid } from '@/lib/browser-uuid';
-import { uploadWallpaperWithDetails } from '@/lib/api/wallpaper';
-import { createUploadQueue } from '../index';
+import { wallpaperApiDependencies } from '#src/lib/api/wallpaper.js';
+import { browserUuid } from '#src/lib/browser-uuid.js';
+
+import { createUploadQueue } from '../index.js';
 
 export function createBrowserUploadQueue() {
   const keys = new WeakMap<File, string>();
@@ -8,7 +9,7 @@ export function createBrowserUploadQueue() {
     upload(file) {
       const controller = new AbortController();
       return {
-        result: uploadWallpaperWithDetails(
+        result: wallpaperApiDependencies.uploadWallpaperWithDetails(
           file,
           keys.get(file) ??
             (() => {

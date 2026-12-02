@@ -1,19 +1,22 @@
-import { useAuth } from '@clerk/react';
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+import { notificationsDependencies } from '#src/dependencies/notifications.js';
+import { userProfileDependencies } from '#src/lib/api/user.js';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { replaceDependencies } from '../../replace-dependencies.js';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { toast } from 'sonner';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { profileQueryKey } from '@/components/profile-bootstrap';
-import { ProfileSettingsPage } from '@/components/profile/profile-settings-page';
-import { userApi, UserApiError, type Profile } from '@/lib/api/user';
+import { userEvent } from '@testing-library/user-event';
 
-vi.mock('@clerk/react', () => ({ useAuth: vi.fn() }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('@/lib/api/user', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@/lib/api/user')>();
-  return {
-    ...original,
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { profileQueryKey } from '#src/components/profile-bootstrap.js';
+import { ProfileSettingsPage } from '#src/components/profile/profile-settings-page.js';
+import { UserApiError, type Profile } from '#src/lib/api/user.js';
+
+replaceDependencies(clerkDependencies, { useAuth: vi.fn() });
+replaceDependencies(notificationsDependencies, { toast: { success: vi.fn(), error: vi.fn() } });
+replaceDependencies(userProfileDependencies, {
+
     userApi: {
       ensureProfile: vi.fn(),
       updateProfile: vi.fn(),
@@ -22,9 +25,8 @@ vi.mock('@/lib/api/user', async (importOriginal) => {
       expireAlias: vi.fn(),
       reactivateAlias: vi.fn(),
     },
-  };
-});
-vi.mock('@tanstack/react-router', () => ({
+  });
+replaceDependencies(routerDependencies, {
   Link: ({
     children,
     to,
@@ -46,7 +48,7 @@ vi.mock('@tanstack/react-router', () => ({
       {children}
     </a>
   ),
-}));
+});
 
 const profile: Profile = {
   pictureUploadLimits: { maxBytes: 5242880, maxPixels: 20000000, maxDecodedBytes: 80000000 },
@@ -78,18 +80,18 @@ function renderPage(initialProfile: Profile = profile) {
 describe('ProfileSettingsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useAuth, { partial: true }).mockReturnValue({
+    vi.mocked(clerkDependencies.useAuth, { partial: true }).mockReturnValue({
       getToken: vi.fn().mockResolvedValue('token'),
       isLoaded: true,
       isSignedIn: true,
       userId: profile.id,
     });
-    vi.mocked(userApi.ensureProfile).mockReset();
-    vi.mocked(userApi.updateProfile).mockReset();
-    vi.mocked(userApi.updateHandle).mockReset();
-    vi.mocked(userApi.scheduleAliasRemoval).mockReset();
-    vi.mocked(userApi.expireAlias).mockReset();
-    vi.mocked(userApi.reactivateAlias).mockReset();
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockReset();
+    vi.mocked(userProfileDependencies.userApi.updateProfile).mockReset();
+    vi.mocked(userProfileDependencies.userApi.updateHandle).mockReset();
+    vi.mocked(userProfileDependencies.userApi.scheduleAliasRemoval).mockReset();
+    vi.mocked(userProfileDependencies.userApi.expireAlias).mockReset();
+    vi.mocked(userProfileDependencies.userApi.reactivateAlias).mockReset();
   });
 
   it('keeps previous handle details in a dialog behind a compact summary', async () => {
@@ -123,12 +125,12 @@ describe('ProfileSettingsPage', () => {
     await act(() => queryClient.setQueryData(profileQueryKey(profile.id), { ...profile, aliases: [], version: 2 }));
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Previous handles' })).toHaveFocus());
-    expect(userApi.scheduleAliasRemoval).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.scheduleAliasRemoval).not.toHaveBeenCalled();
   });
 
   it('shows the current Display name and immediately adopts the REST response', async () => {
     const updated = { ...profile, displayName: 'Éowyn 雪', version: 2 };
-    vi.mocked(userApi.updateProfile).mockResolvedValue(updated);
+    vi.mocked(userProfileDependencies.userApi.updateProfile).mockResolvedValue(updated);
     const { queryClient } = renderPage();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Edit display name' }));
@@ -141,13 +143,13 @@ describe('ProfileSettingsPage', () => {
 
     await waitFor(() => expect(input).toHaveValue('Éowyn 雪'));
     expect(queryClient.getQueryData(profileQueryKey(profile.id))).toEqual(updated);
-    expect(userApi.updateProfile).toHaveBeenCalledWith({
+    expect(userProfileDependencies.userApi.updateProfile).toHaveBeenCalledWith({
       displayName: '  Éowyn   雪  ',
       expectedVersion: 1,
       expectedProfileId: profile.id,
       tokenProvider: expect.any(Function),
     });
-    expect(toast.success).toHaveBeenCalledWith('Display name updated');
+    expect(notificationsDependencies.toast.success).toHaveBeenCalledWith('Display name updated');
   });
 
   it('separates retained and expiring aliases, counting only retained aliases against the configured limit', async () => {
@@ -211,7 +213,7 @@ describe('ProfileSettingsPage', () => {
       ],
       historicalHandles: [claimed],
     };
-    vi.mocked(userApi.reactivateAlias).mockResolvedValue(updated);
+    vi.mocked(userProfileDependencies.userApi.reactivateAlias).mockResolvedValue(updated);
     const { queryClient } = renderPage(initial);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /^Previous handles:/ }));
@@ -231,13 +233,13 @@ describe('ProfileSettingsPage', () => {
     const dialog = screen.getByRole('alertdialog');
     expect(dialog).toHaveTextContent('retained alias slot');
     expect(dialog).toHaveTextContent(`Your current Handle will stay @${profile.handle}`);
-    expect(userApi.reactivateAlias).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.reactivateAlias).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Reactivate alias' }));
 
     expect(await screen.findByRole('status')).toHaveTextContent(
       '@old-handle is now a retained alias.'
     );
-    expect(userApi.reactivateAlias).toHaveBeenCalledWith({
+    expect(userProfileDependencies.userApi.reactivateAlias).toHaveBeenCalledWith({
       handle: 'old-handle',
       expectedVersion: 1,
       expectedProfileId: profile.id,
@@ -281,7 +283,7 @@ describe('ProfileSettingsPage', () => {
       aliases: [{ ...alias, expiresAt: null }],
       historicalHandles: [],
     };
-    vi.mocked(userApi.reactivateAlias).mockResolvedValue(updated);
+    vi.mocked(userProfileDependencies.userApi.reactivateAlias).mockResolvedValue(updated);
     const { queryClient } = renderPage(initial);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /^Previous handles:/ }));
@@ -298,7 +300,7 @@ describe('ProfileSettingsPage', () => {
     expect(dialog).toHaveTextContent('Cancel the scheduled removal of @old-handle');
     expect(dialog).toHaveTextContent('keep redirecting');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(userApi.reactivateAlias).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.reactivateAlias).not.toHaveBeenCalled();
     await user.click(within(expiring).getByRole('button', { name: 'Keep alias @old-handle' }));
     await user.click(
       within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Keep alias' })
@@ -307,7 +309,7 @@ describe('ProfileSettingsPage', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Scheduled removal canceled for @old-handle.'
     );
-    expect(userApi.reactivateAlias).toHaveBeenCalledWith({
+    expect(userProfileDependencies.userApi.reactivateAlias).toHaveBeenCalledWith({
       handle: alias.handle,
       expectedVersion: 1,
       expectedProfileId: profile.id,
@@ -353,7 +355,7 @@ describe('ProfileSettingsPage', () => {
     await user.click(keep);
     await user.click(reactivate);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    expect(userApi.reactivateAlias).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.reactivateAlias).not.toHaveBeenCalled();
   });
 
   it('disables stale history entries whose reactivation deadline has passed', async () => {
@@ -382,7 +384,7 @@ describe('ProfileSettingsPage', () => {
     expect(
       screen.getAllByText('This Handle is no longer in your recent history. Refresh aliases.')
     ).toHaveLength(2);
-    expect(userApi.reactivateAlias).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.reactivateAlias).not.toHaveBeenCalled();
   });
 
   it('preserves the confirmed version after a reactivation conflict and refreshes eligibility', async () => {
@@ -408,12 +410,12 @@ describe('ProfileSettingsPage', () => {
         },
       ],
     };
-    vi.mocked(userApi.reactivateAlias).mockRejectedValue(
+    vi.mocked(userProfileDependencies.userApi.reactivateAlias).mockRejectedValue(
       new UserApiError('Profile changed.', 409, {
         type: 'https://wallpaperdb.example/problems/profile-version-conflict',
       })
     );
-    vi.mocked(userApi.ensureProfile).mockResolvedValue(refreshed);
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValue(refreshed);
     const { queryClient } = renderPage(initial);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /^Previous handles:/ }));
@@ -428,7 +430,7 @@ describe('ProfileSettingsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Your Profile changed elsewhere. Refresh aliases before reactivating again.'
     );
-    expect(userApi.reactivateAlias).toHaveBeenCalledWith(
+    expect(userProfileDependencies.userApi.reactivateAlias).toHaveBeenCalledWith(
       expect.objectContaining({ expectedVersion: 1 })
     );
     expect(queryClient.getQueryData(profileQueryKey(profile.id))).toEqual(changed);
@@ -453,7 +455,7 @@ describe('ProfileSettingsPage', () => {
     };
     const expiresAt = '2026-09-16T14:35:26.789Z';
     const updated = { ...profile, version: 2, aliases: [{ ...alias, expiresAt }] };
-    vi.mocked(userApi.scheduleAliasRemoval).mockResolvedValue(updated);
+    vi.mocked(userProfileDependencies.userApi.scheduleAliasRemoval).mockResolvedValue(updated);
     const { queryClient } = renderPage({ ...profile, aliases: [alias] });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /^Previous handles:/ }));
@@ -463,9 +465,9 @@ describe('ProfileSettingsPage', () => {
     expect(dialog).toHaveTextContent('@old-handle');
     expect(dialog).toHaveTextContent('24 hours');
     expect(dialog).toHaveTextContent('redirect until it expires');
-    expect(userApi.scheduleAliasRemoval).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.scheduleAliasRemoval).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(userApi.scheduleAliasRemoval).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.scheduleAliasRemoval).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: 'Schedule removal for @old-handle' }));
     await user.click(
@@ -475,7 +477,7 @@ describe('ProfileSettingsPage', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Removal scheduled for @old-handle.'
     );
-    expect(userApi.scheduleAliasRemoval).toHaveBeenCalledWith({
+    expect(userProfileDependencies.userApi.scheduleAliasRemoval).toHaveBeenCalledWith({
       handle: 'old-handle',
       expectedVersion: 1,
       expectedProfileId: profile.id,
@@ -499,7 +501,7 @@ describe('ProfileSettingsPage', () => {
         { handle: 'old-handle', claimGeneration: 1, createdAt: profile.createdAt, expiresAt: null },
       ],
     };
-    vi.mocked(userApi.scheduleAliasRemoval).mockRejectedValue(
+    vi.mocked(userProfileDependencies.userApi.scheduleAliasRemoval).mockRejectedValue(
       new UserApiError('Profile has changed.', 409, {
         type: 'https://wallpaperdb.example/problems/profile-version-conflict',
       })
@@ -543,7 +545,7 @@ describe('ProfileSettingsPage', () => {
       ],
     };
     const updated = { ...initial, version: 2, aliases: [retained] };
-    vi.mocked(userApi.expireAlias).mockResolvedValue(updated);
+    vi.mocked(userProfileDependencies.userApi.expireAlias).mockResolvedValue(updated);
     const { queryClient } = renderPage(initial);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /^Previous handles:/ }));
@@ -558,9 +560,9 @@ describe('ProfileSettingsPage', () => {
     expect(dialog).toHaveTextContent('@old-handle');
     expect(dialog).toHaveTextContent('stop redirecting immediately');
     expect(dialog).toHaveTextContent('available for another User to claim');
-    expect(userApi.expireAlias).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.expireAlias).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(userApi.expireAlias).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.expireAlias).not.toHaveBeenCalled();
     expect(screen.getByText('@old-handle')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Expire @old-handle now' }));
@@ -571,7 +573,7 @@ describe('ProfileSettingsPage', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       '@old-handle has expired and no longer redirects to your Profile.'
     );
-    expect(userApi.expireAlias).toHaveBeenCalledWith({
+    expect(userProfileDependencies.userApi.expireAlias).toHaveBeenCalledWith({
       handle: 'old-handle',
       expectedVersion: 1,
       expectedProfileId: profile.id,
@@ -595,7 +597,7 @@ describe('ProfileSettingsPage', () => {
       ],
     };
     const refreshed = { ...initial, version: 2 };
-    vi.mocked(userApi.expireAlias).mockRejectedValue(
+    vi.mocked(userProfileDependencies.userApi.expireAlias).mockRejectedValue(
       new UserApiError('Profile changed.', 409, {
         type: 'https://wallpaperdb.example/problems/profile-version-conflict',
       })
@@ -614,7 +616,7 @@ describe('ProfileSettingsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Your Profile changed elsewhere. Refresh aliases before expiring again.'
     );
-    expect(userApi.expireAlias).toHaveBeenCalledWith(
+    expect(userProfileDependencies.userApi.expireAlias).toHaveBeenCalledWith(
       expect.objectContaining({ expectedVersion: 1 })
     );
     expect(queryClient.getQueryData(profileQueryKey(profile.id))).toEqual(refreshed);
@@ -637,7 +639,7 @@ describe('ProfileSettingsPage', () => {
       ],
     };
     const updated = { ...profile, version: 2, aliases: [] };
-    vi.mocked(userApi.ensureProfile).mockResolvedValue(updated);
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValue(updated);
     const { queryClient } = renderPage(initial);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /^Previous handles:/ }));
@@ -649,12 +651,12 @@ describe('ProfileSettingsPage', () => {
       expect(screen.queryByRole('list', { name: 'Expiring aliases' })).not.toBeInTheDocument()
     );
     expect(queryClient.getQueryData(profileQueryKey(profile.id))).toEqual(updated);
-    expect(userApi.ensureProfile).toHaveBeenCalledWith({
+    expect(userProfileDependencies.userApi.ensureProfile).toHaveBeenCalledWith({
       signal: expect.any(AbortSignal),
       expectedProfileId: profile.id,
       tokenProvider: expect.any(Function),
     });
-    expect(userApi.expireAlias).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.expireAlias).not.toHaveBeenCalled();
   });
 
   it('prevents alias refreshes and Profile writes from overwriting each other', async () => {
@@ -677,13 +679,13 @@ describe('ProfileSettingsPage', () => {
     };
     let finishRefresh!: (value: Profile) => void;
     let finishExpiry!: (value: Profile) => void;
-    vi.mocked(userApi.ensureProfile).mockImplementation(
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockImplementation(
       () =>
         new Promise((resolve) => {
           finishRefresh = resolve;
         })
     );
-    vi.mocked(userApi.expireAlias).mockImplementation(
+    vi.mocked(userProfileDependencies.userApi.expireAlias).mockImplementation(
       () =>
         new Promise((resolve) => {
           finishExpiry = resolve;
@@ -698,7 +700,7 @@ describe('ProfileSettingsPage', () => {
     await user.click(screen.getByRole('button', { name: /^Previous handles:/ }));
     await user.click(screen.getByRole('button', { name: 'Refresh aliases' }));
 
-    await waitFor(() => expect(userApi.ensureProfile).toHaveBeenCalledOnce());
+    await waitFor(() => expect(userProfileDependencies.userApi.ensureProfile).toHaveBeenCalledOnce());
     expect(screen.getByRole('button', { name: 'Expire @old-handle now' })).toBeDisabled();
     expect(
       screen.getByRole('button', { name: 'Schedule removal for @retained-name' })
@@ -721,10 +723,10 @@ describe('ProfileSettingsPage', () => {
     await user.click(
       within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Expire now' })
     );
-    await waitFor(() => expect(userApi.expireAlias).toHaveBeenCalledOnce());
+    await waitFor(() => expect(userProfileDependencies.userApi.expireAlias).toHaveBeenCalledOnce());
     expect(screen.getByRole('button', { name: 'Refresh aliases' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Refresh aliases' }));
-    expect(userApi.ensureProfile).toHaveBeenCalledOnce();
+    expect(userProfileDependencies.userApi.ensureProfile).toHaveBeenCalledOnce();
     const updated = {
       ...initial,
       version: 3,
@@ -748,7 +750,7 @@ describe('ProfileSettingsPage', () => {
       version: 2,
       aliases: [],
     };
-    vi.mocked(userApi.ensureProfile).mockResolvedValue(updated);
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValue(updated);
     const { queryClient } = renderPage();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Edit profile handle' }));
@@ -767,8 +769,8 @@ describe('ProfileSettingsPage', () => {
     );
     expect(nameInput).toHaveValue('My name draft');
     expect(handleInput).toHaveValue('my-handle-draft');
-    expect(userApi.updateProfile).not.toHaveBeenCalled();
-    expect(userApi.updateHandle).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.updateProfile).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.updateHandle).not.toHaveBeenCalled();
   });
 
   it('resets identity drafts when another signed-in User opens their cached Profile', async () => {
@@ -786,9 +788,9 @@ describe('ProfileSettingsPage', () => {
     await user.type(screen.getByRole('textbox', { name: 'Display name' }), 'First User draft');
     await user.clear(screen.getByRole('textbox', { name: 'Profile handle' }));
     await user.type(screen.getByRole('textbox', { name: 'Profile handle' }), 'first-user-draft');
-    const auth = vi.mocked(useAuth)();
+    const auth = vi.mocked(clerkDependencies.useAuth)();
     if (!auth.isLoaded || !auth.isSignedIn) throw new Error('Expected a signed-in test User');
-    vi.mocked(useAuth, { partial: true }).mockReturnValue({ ...auth, userId: otherProfile.id });
+    vi.mocked(clerkDependencies.useAuth, { partial: true }).mockReturnValue({ ...auth, userId: otherProfile.id });
     queryClient.setQueryData(profileQueryKey(otherProfile.id), otherProfile);
     rerender(
       <QueryClientProvider client={queryClient}>
@@ -806,12 +808,12 @@ describe('ProfileSettingsPage', () => {
     expect(screen.getByRole('textbox', { name: 'Profile handle' })).toHaveValue(
       otherProfile.handle
     );
-    expect(userApi.updateProfile).not.toHaveBeenCalled();
-    expect(userApi.updateHandle).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.updateProfile).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.updateHandle).not.toHaveBeenCalled();
   });
 
   it('retains unsaved input and explains a stale edit', async () => {
-    vi.mocked(userApi.updateProfile).mockRejectedValue(
+    vi.mocked(userProfileDependencies.userApi.updateProfile).mockRejectedValue(
       new UserApiError('Profile has changed since it was last loaded', 409, {
         type: 'https://wallpaperdb.example/problems/profile-version-conflict',
       })
@@ -833,7 +835,7 @@ describe('ProfileSettingsPage', () => {
 
   it('changes the handle and previews the authoritative profile with a public link', async () => {
     const updated = { ...profile, handle: 'new-handle', version: 2 };
-    vi.mocked(userApi.updateHandle).mockResolvedValue(updated);
+    vi.mocked(userProfileDependencies.userApi.updateHandle).mockResolvedValue(updated);
     const { queryClient } = renderPage();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Edit profile handle' }));
@@ -846,13 +848,13 @@ describe('ProfileSettingsPage', () => {
 
     await waitFor(() => expect(input).toHaveValue('new-handle'));
     expect(queryClient.getQueryData(profileQueryKey(profile.id))).toEqual(updated);
-    expect(userApi.updateHandle).toHaveBeenCalledWith({
+    expect(userProfileDependencies.userApi.updateHandle).toHaveBeenCalledWith({
       handle: 'New Handle',
       expectedVersion: 1,
       expectedProfileId: profile.id,
       tokenProvider: expect.any(Function),
     });
-    expect(toast.success).toHaveBeenCalledWith('Profile handle updated');
+    expect(notificationsDependencies.toast.success).toHaveBeenCalledWith('Profile handle updated');
     await user.click(screen.getByRole('button', { name: 'View profile' }));
     const preview = screen.getByRole('dialog', { name: 'Profile preview' });
     expect(within(preview).getByText('@new-handle')).toBeInTheDocument();
@@ -887,7 +889,7 @@ describe('ProfileSettingsPage', () => {
         },
       ],
     };
-    vi.mocked(userApi.updateHandle).mockResolvedValue(updated);
+    vi.mocked(userProfileDependencies.userApi.updateHandle).mockResolvedValue(updated);
     renderPage({ ...profile, aliases });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Edit profile handle' }));
@@ -901,9 +903,9 @@ describe('ProfileSettingsPage', () => {
     expect(dialog).toHaveTextContent('@oldest');
     expect(dialog).not.toHaveTextContent('@middle');
     expect(dialog).toHaveTextContent('24 hours');
-    expect(userApi.updateHandle).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.updateHandle).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(userApi.updateHandle).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.updateHandle).not.toHaveBeenCalled();
     expect(input).toHaveValue('New Handle');
     await user.click(screen.getByRole('button', { name: 'Save profile handle' }));
     await user.click(
@@ -911,7 +913,7 @@ describe('ProfileSettingsPage', () => {
     );
 
     await waitFor(() => expect(input).toHaveValue('new-handle'));
-    expect(userApi.updateHandle).toHaveBeenCalledWith({
+    expect(userProfileDependencies.userApi.updateHandle).toHaveBeenCalledWith({
       handle: 'New Handle',
       expectedVersion: 1,
       expectedProfileId: profile.id,
@@ -933,7 +935,7 @@ describe('ProfileSettingsPage', () => {
       createdAt: `2026-09-0${index + 1}T12:00:00.000Z`,
       expiresAt: null,
     }));
-    vi.mocked(userApi.updateHandle).mockResolvedValue({
+    vi.mocked(userProfileDependencies.userApi.updateHandle).mockResolvedValue({
       ...profile,
       handle: 'my-alias',
       version: 2,
@@ -947,7 +949,7 @@ describe('ProfileSettingsPage', () => {
     await user.type(input, 'Mý Alias');
     await user.click(screen.getByRole('button', { name: 'Save profile handle' }));
 
-    await waitFor(() => expect(userApi.updateHandle).toHaveBeenCalledOnce());
+    await waitFor(() => expect(userProfileDependencies.userApi.updateHandle).toHaveBeenCalledOnce());
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(input).toHaveValue('my-alias');
   });
@@ -965,7 +967,7 @@ describe('ProfileSettingsPage', () => {
     expect(dialog).toHaveTextContent('limit is 0');
     expect(dialog).toHaveTextContent(`@${profile.handle}`);
     expect(dialog).toHaveTextContent('24 hours');
-    expect(userApi.updateHandle).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.updateHandle).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await user.click(screen.getByRole('button', { name: /^Previous handles:/ }));
     expect(screen.getByText('0 of 0 retained aliases')).toBeInTheDocument();
@@ -998,7 +1000,7 @@ describe('ProfileSettingsPage', () => {
     expect(dialog).toHaveTextContent('@oldest, @newest');
     expect(dialog).not.toHaveTextContent('@already-expiring');
     expect(dialog).not.toHaveTextContent(`@${profile.handle}`);
-    expect(userApi.updateHandle).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.updateHandle).not.toHaveBeenCalled();
   });
 
   it('submits a normalized current Handle without a capacity warning', async () => {
@@ -1011,7 +1013,7 @@ describe('ProfileSettingsPage', () => {
         expiresAt: null,
       })),
     };
-    vi.mocked(userApi.updateHandle).mockResolvedValue(initial);
+    vi.mocked(userProfileDependencies.userApi.updateHandle).mockResolvedValue(initial);
     renderPage(initial);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Edit profile handle' }));
@@ -1020,14 +1022,14 @@ describe('ProfileSettingsPage', () => {
     await user.type(input, 'Wallpaper Fan');
     await user.click(screen.getByRole('button', { name: 'Save profile handle' }));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Profile handle unchanged'));
+    await waitFor(() => expect(notificationsDependencies.toast.success).toHaveBeenCalledWith('Profile handle unchanged'));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    expect(userApi.updateHandle).toHaveBeenCalledOnce();
+    expect(userProfileDependencies.userApi.updateHandle).toHaveBeenCalledOnce();
   });
 
   it('confirms the version shown in the capacity warning even if Profile state changes while it is open', async () => {
     const initial = { ...profile, retainedAliasLimit: 0, aliases: [] };
-    vi.mocked(userApi.updateHandle).mockRejectedValue(
+    vi.mocked(userProfileDependencies.userApi.updateHandle).mockRejectedValue(
       new UserApiError('Profile changed.', 409, {
         type: 'https://wallpaperdb.example/problems/profile-version-conflict',
       })
@@ -1048,7 +1050,7 @@ describe('ProfileSettingsPage', () => {
     );
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Your profile changed elsewhere.');
-    expect(userApi.updateHandle).toHaveBeenCalledWith(
+    expect(userProfileDependencies.userApi.updateHandle).toHaveBeenCalledWith(
       expect.objectContaining({ expectedVersion: 1 })
     );
     expect(input).toHaveValue('new-handle');
@@ -1065,7 +1067,7 @@ describe('ProfileSettingsPage', () => {
     await user.click(screen.getByRole('button', { name: /save display name/i }));
 
     expect(screen.getByRole('alert')).toHaveTextContent('at most 80 characters');
-    expect(userApi.updateProfile).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.updateProfile).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1083,7 +1085,7 @@ describe('ProfileSettingsPage', () => {
       'Your profile changed elsewhere. Refresh profile to keep your draft and try again.',
     ],
   ])('preserves the Handle draft and explains %s', async (type, status, detail, expected) => {
-    vi.mocked(userApi.updateHandle).mockRejectedValue(
+    vi.mocked(userProfileDependencies.userApi.updateHandle).mockRejectedValue(
       new UserApiError(detail, status, {
         type: `https://wallpaperdb.example/problems/${type}`,
       })
@@ -1101,15 +1103,15 @@ describe('ProfileSettingsPage', () => {
     expect(input).toHaveValue('My draft handle');
     expect(input).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('status')).toHaveTextContent('Profile handle save failed');
-    expect(toast.success).not.toHaveBeenCalled();
-    expect(toast.error).toHaveBeenCalledWith('Unable to save profile handle', {
+    expect(notificationsDependencies.toast.success).not.toHaveBeenCalled();
+    expect(notificationsDependencies.toast.error).toHaveBeenCalledWith('Unable to save profile handle', {
       description: detail,
     });
   });
 
   it('shows the next permitted change time returned by a cooldown rejection', async () => {
     const nextHandleChangeAt = '2099-09-21T12:00:00.000Z';
-    vi.mocked(userApi.updateHandle).mockRejectedValue(
+    vi.mocked(userProfileDependencies.userApi.updateHandle).mockRejectedValue(
       new UserApiError('You can change your Handle once every seven days.', 429, {
         type: 'https://wallpaperdb.example/problems/handle-cooldown',
         nextHandleChangeAt,
@@ -1148,11 +1150,11 @@ describe('ProfileSettingsPage', () => {
         timeStyle: 'long',
       })
     );
-    expect(userApi.updateHandle).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.updateHandle).not.toHaveBeenCalled();
   });
 
   it('reports an unchanged normalized Handle without claiming the address changed', async () => {
-    vi.mocked(userApi.updateHandle).mockResolvedValue(profile);
+    vi.mocked(userProfileDependencies.userApi.updateHandle).mockResolvedValue(profile);
     renderPage();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Edit profile handle' }));
@@ -1161,8 +1163,8 @@ describe('ProfileSettingsPage', () => {
     await user.type(input, 'Wallpaper Fan');
     await user.click(screen.getByRole('button', { name: /save profile handle/i }));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Profile handle unchanged'));
+    await waitFor(() => expect(notificationsDependencies.toast.success).toHaveBeenCalledWith('Profile handle unchanged'));
     expect(input).toHaveValue(profile.handle);
-    expect(toast.success).not.toHaveBeenCalledWith('Profile handle updated');
+    expect(notificationsDependencies.toast.success).not.toHaveBeenCalledWith('Profile handle updated');
   });
 });

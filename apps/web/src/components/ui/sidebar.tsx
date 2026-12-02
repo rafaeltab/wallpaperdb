@@ -4,20 +4,20 @@ import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Slot } from 'radix-ui';
 
-import { cn } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Separator } from '@/components/ui/separator';
+import { cn } from '#src/lib/utils.js';
+import { Button } from '#src/components/ui/button.js';
+import { Input } from '#src/components/ui/input.js';
+import { Separator } from '#src/components/ui/separator.js';
 import {
   Sheet,
   SheetContent,
   SheetDescription,
   SheetHeader,
   SheetTitle,
-} from '@/components/ui/sheet';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useIsMobile } from '@/hooks/use-mobile';
+} from '#src/components/ui/sheet.js';
+import { Skeleton } from '#src/components/ui/skeleton.js';
+import { Tooltip, TooltipContent, TooltipTrigger } from '#src/components/ui/tooltip.js';
+import { useIsMobile } from '#src/hooks/use-mobile.js';
 import { PanelLeftIcon } from 'lucide-react';
 
 const SIDEBAR_COOKIE_NAME = 'sidebar_state';

@@ -1,15 +1,17 @@
-import { Link } from '@tanstack/react-router';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { notificationsDependencies } from '#src/dependencies/notifications.js';
+
 import { Copy, Keyboard } from 'lucide-react';
-import { toast } from 'sonner';
-import { ProfilePicture } from '@/components/profile/profile-picture';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Kbd } from '@/components/ui/kbd';
-import { Separator } from '@/components/ui/separator';
-import type { Wallpaper } from '@/lib/graphql/types';
-import { formatAspectRatio, formatDate, formatFileSize, truncateId } from '@/lib/utils/wallpaper';
-import { VariantList } from './VariantList';
+
+import { ProfilePicture } from '#src/components/profile/profile-picture.js';
+import { Badge } from '#src/components/ui/badge.js';
+import { Button } from '#src/components/ui/button.js';
+import { Card, CardContent, CardHeader, CardTitle } from '#src/components/ui/card.js';
+import { Kbd } from '#src/components/ui/kbd.js';
+import { Separator } from '#src/components/ui/separator.js';
+import type { Wallpaper } from '#src/lib/graphql/types.js';
+import { formatAspectRatio, formatDate, formatFileSize, truncateId } from '#src/lib/utils/wallpaper.js';
+import { VariantList } from './VariantList.js';
 
 interface WallpaperMetadataProps {
   wallpaper: Wallpaper;
@@ -31,9 +33,9 @@ export function WallpaperMetadata({
   const handleCopyId = async () => {
     try {
       await navigator.clipboard.writeText(wallpaper.wallpaperId);
-      toast.success('ID copied to clipboard');
+      notificationsDependencies.toast.success('ID copied to clipboard');
     } catch {
-      toast.error('Failed to copy ID');
+      notificationsDependencies.toast.error('Failed to copy ID');
     }
   };
 
@@ -170,7 +172,7 @@ function ContributorCard({ wallpaper }: { wallpaper: Wallpaper }) {
   return (
     <Card>
       <CardContent className="py-4">
-        <Link
+        <routerDependencies.Link
           to="/profiles/@{$handle}"
           params={{ handle: profile.handle }}
           className="flex items-center gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -180,7 +182,7 @@ function ContributorCard({ wallpaper }: { wallpaper: Wallpaper }) {
             <div className="truncate font-medium">{profile.displayName}</div>
             <div className="truncate text-sm text-muted-foreground">@{profile.handle}</div>
           </div>
-        </Link>
+        </routerDependencies.Link>
       </CardContent>
     </Card>
   );

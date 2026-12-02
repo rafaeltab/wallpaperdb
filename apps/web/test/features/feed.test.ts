@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { feedPresentation } from '@/features/browse';
+import { feedPresentation } from '#src/features/browse/index.js';
 it('distinguishes initial errors from later errors while preserving cached results', () => {
  const query={error:Error('Request failed'),failureReason:null,itemCount:0,isLoading:false,isFetchNextPageError:false,isFetchingNextPage:false};
  expect(feedPresentation(query)).toMatchObject({initialError:true,showResults:false,retryTarget:'refresh'});

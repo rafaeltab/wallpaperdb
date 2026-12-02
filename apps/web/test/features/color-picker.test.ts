@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { hexToHsv, hsvToHex, spectrumPoint, colorPickerTab } from '@/features/browse';
+import { hexToHsv, hsvToHex, spectrumPoint, colorPickerTab } from '#src/features/browse/index.js';
 it('round-trips colors including grayscale and hue sectors', () => {
   for(const color of ['#000000','#FFFFFF','#808080','#FF0000','#00FF00','#0000FF','#FFFF00','#00FFFF','#FF00FF','#5D80D6'])
     expect(hsvToHex(hexToHsv(color))).toBe(color);

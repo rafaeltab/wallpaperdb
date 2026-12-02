@@ -1,6 +1,6 @@
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-import type { Variant } from '@/lib/graphql/types';
+import { Badge } from '#src/components/ui/badge.js';
+import { Skeleton } from '#src/components/ui/skeleton.js';
+import type { Variant } from '#src/lib/graphql/types.js';
 
 interface WallpaperDisplayProps {
   variant: Variant;

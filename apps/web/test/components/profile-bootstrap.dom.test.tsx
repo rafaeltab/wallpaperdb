@@ -1,16 +1,17 @@
-import { useAuth } from '@clerk/react';
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+import { profileBootstrapDependencies } from '#src/components/profile-bootstrap.js';
+import { userProfileDependencies } from '#src/lib/api/user.js';
+import { replaceDependencies } from '../replace-dependencies.js';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProfileBootstrap, profileQueryKey } from '@/components/profile-bootstrap';
-import { ProfilePicture } from '@/components/profile/profile-picture';
-import { userApi, type Profile } from '@/lib/api/user';
+import { profileQueryKey } from '#src/components/profile-bootstrap.js';
+import { ProfilePicture } from '#src/components/profile/profile-picture.js';
+import type { Profile } from '#src/lib/api/user.js';
 
-vi.mock('@clerk/react', () => ({ useAuth: vi.fn() }));
-vi.mock('@/lib/api/user', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@/lib/api/user')>();
-  return { ...original, userApi: { ensureProfile: vi.fn() } };
-});
+replaceDependencies(clerkDependencies, { useAuth: vi.fn() });
+replaceDependencies(userProfileDependencies, {  userApi: { ensureProfile: vi.fn() } });
 
 const profile: Profile = {
   pictureUploadLimits: { maxBytes: 5242880, maxPixels: 20000000, maxDecodedBytes: 80000000 },
@@ -25,10 +26,10 @@ const profile: Profile = {
 };
 
 function auth(
-  overrides: Partial<Pick<ReturnType<typeof useAuth>, 'isLoaded' | 'isSignedIn' | 'userId'>> = {}
+  overrides: Partial<Pick<ReturnType<typeof clerkDependencies.useAuth>, 'isLoaded' | 'isSignedIn' | 'userId'>> = {}
 ) {
   const getToken = vi.fn().mockResolvedValue('token');
-  const mockedAuth = vi.mocked(useAuth, { partial: true });
+  const mockedAuth = vi.mocked(clerkDependencies.useAuth, { partial: true });
   if (overrides.isLoaded === false) {
     mockedAuth.mockReturnValue({ getToken, isLoaded: false, isSignedIn: undefined, userId: undefined });
     return;
@@ -53,7 +54,7 @@ function renderBootstrap() {
     queryClient,
     ...render(
       <QueryClientProvider client={queryClient}>
-        <ProfileBootstrap />
+        <profileBootstrapDependencies.ProfileBootstrap />
       </QueryClientProvider>
     ),
   };
@@ -62,7 +63,7 @@ function renderBootstrap() {
 describe('ProfileBootstrap', () => {
   afterEach(() => vi.useRealTimers());
   beforeEach(() => {
-    vi.mocked(userApi.ensureProfile).mockReset();
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockReset();
     auth();
   });
 
@@ -74,17 +75,17 @@ describe('ProfileBootstrap', () => {
     renderBootstrap();
 
     await act(async () => {});
-    expect(userApi.ensureProfile).not.toHaveBeenCalled();
+    expect(userProfileDependencies.userApi.ensureProfile).not.toHaveBeenCalled();
   });
 
   it('adopts an owner picture after authentication becomes ready without updating its subscriber during bootstrap render', async () => {
     auth({ isLoaded: false, isSignedIn: false, userId: null });
-    vi.mocked(userApi.ensureProfile).mockResolvedValue({ ...profile, pictureAssetId: 'owner_picture' });
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValue({ ...profile, pictureAssetId: 'owner_picture' });
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = () => (
       <QueryClientProvider client={queryClient}>
-        <ProfileBootstrap />
+        <profileBootstrapDependencies.ProfileBootstrap />
         <ProfilePicture profile={{ id: profile.id, displayName: 'Public profile', picture: null }} />
       </QueryClientProvider>
     );
@@ -109,12 +110,12 @@ describe('ProfileBootstrap', () => {
     ['sign-out', { isSignedIn: false, userId: null }],
     ['owner switch', { userId: 'user_456' }],
   ])('removes the previous owner picture synchronously on %s', async (_label, overrides) => {
-    vi.mocked(userApi.ensureProfile).mockResolvedValueOnce({ ...profile, pictureAssetId: 'private_owner_picture' });
-    vi.mocked(userApi.ensureProfile).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValueOnce({ ...profile, pictureAssetId: 'private_owner_picture' });
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockImplementation(() => new Promise(() => {}));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = () => (
       <QueryClientProvider client={queryClient}>
-        <ProfileBootstrap />
+        <profileBootstrapDependencies.ProfileBootstrap />
         <ProfilePicture profile={{ id: profile.id, displayName: 'Public profile', picture: null }} />
       </QueryClientProvider>
     );
@@ -137,7 +138,7 @@ describe('ProfileBootstrap', () => {
 
   it('refreshes pending and retrying picture imports until the authoritative picture is complete', async () => {
     vi.useFakeTimers();
-    vi.mocked(userApi.ensureProfile)
+    vi.mocked(userProfileDependencies.userApi.ensureProfile)
       .mockResolvedValueOnce({ ...profile, pictureImportStatus: 'pending' })
       .mockResolvedValueOnce({ ...profile, pictureImportStatus: 'retrying' })
       .mockResolvedValue({
@@ -161,12 +162,12 @@ describe('ProfileBootstrap', () => {
       pictureAssetId: 'imported_picture',
     });
     await act(async () => vi.advanceTimersByTimeAsync(20000));
-    expect(userApi.ensureProfile).toHaveBeenCalledTimes(3);
+    expect(userProfileDependencies.userApi.ensureProfile).toHaveBeenCalledTimes(3);
   });
 
   it('pauses import polling while a Profile command is pending so an older refresh cannot overwrite it', async () => {
     vi.useFakeTimers();
-    vi.mocked(userApi.ensureProfile).mockResolvedValue({
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValue({
       ...profile,
       pictureImportStatus: 'pending',
     });
@@ -189,7 +190,7 @@ describe('ProfileBootstrap', () => {
       await vi.advanceTimersByTimeAsync(1);
     });
     await act(async () => vi.advanceTimersByTimeAsync(15000));
-    expect(userApi.ensureProfile).toHaveBeenCalledOnce();
+    expect(userProfileDependencies.userApi.ensureProfile).toHaveBeenCalledOnce();
     await act(async () => {
       resolveCommand?.({ ...profile, version: 2, pictureImportStatus: 'complete' });
       await completion;
@@ -199,18 +200,18 @@ describe('ProfileBootstrap', () => {
       version: 2,
       pictureImportStatus: 'complete',
     });
-    expect(userApi.ensureProfile).toHaveBeenCalledOnce();
+    expect(userProfileDependencies.userApi.ensureProfile).toHaveBeenCalledOnce();
   });
 
   it('retains the ensured Profile in the signed-in user query cache', async () => {
-    vi.mocked(userApi.ensureProfile).mockResolvedValue(profile);
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValue(profile);
     const { queryClient } = renderBootstrap();
 
-    await waitFor(() => expect(userApi.ensureProfile).toHaveBeenCalledOnce());
+    await waitFor(() => expect(userProfileDependencies.userApi.ensureProfile).toHaveBeenCalledOnce());
     await waitFor(() =>
       expect(queryClient.getQueryData(profileQueryKey('user_123'))).toEqual(profile)
     );
-    expect(userApi.ensureProfile).toHaveBeenCalledWith(
+    expect(userProfileDependencies.userApi.ensureProfile).toHaveBeenCalledWith(
       expect.objectContaining({
         expectedProfileId: 'user_123',
         tokenProvider: expect.any(Function),
@@ -219,7 +220,7 @@ describe('ProfileBootstrap', () => {
   });
 
   it('clears Profile cache on sign-out', async () => {
-    vi.mocked(userApi.ensureProfile).mockResolvedValue(profile);
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValue(profile);
     const rendered = renderBootstrap();
     await waitFor(() =>
       expect(rendered.queryClient.getQueryData(profileQueryKey('user_123'))).toEqual(profile)
@@ -228,7 +229,7 @@ describe('ProfileBootstrap', () => {
     auth({ isSignedIn: false, userId: null });
     rendered.rerender(
       <QueryClientProvider client={rendered.queryClient}>
-        <ProfileBootstrap />
+        <profileBootstrapDependencies.ProfileBootstrap />
       </QueryClientProvider>
     );
 
@@ -238,17 +239,17 @@ describe('ProfileBootstrap', () => {
   });
 
   it('isolates User changes from the previous session', async () => {
-    vi.mocked(userApi.ensureProfile).mockResolvedValue(profile);
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValue(profile);
     const rendered = renderBootstrap();
     await waitFor(() =>
       expect(rendered.queryClient.getQueryData(profileQueryKey('user_123'))).toEqual(profile)
     );
 
     auth({ userId: 'user_456' });
-    vi.mocked(userApi.ensureProfile).mockResolvedValue({ ...profile, id: 'user_456' });
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValue({ ...profile, id: 'user_456' });
     rendered.rerender(
       <QueryClientProvider client={rendered.queryClient}>
-        <ProfileBootstrap />
+        <profileBootstrapDependencies.ProfileBootstrap />
       </QueryClientProvider>
     );
 
@@ -264,14 +265,14 @@ describe('ProfileBootstrap', () => {
   });
 
   it('does not cancel the new User ensure request when the signed-in User changes', async () => {
-    vi.mocked(userApi.ensureProfile).mockResolvedValueOnce(profile);
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValueOnce(profile);
     const rendered = renderBootstrap();
     await waitFor(() =>
       expect(rendered.queryClient.getQueryData(profileQueryKey('user_123'))).toEqual(profile)
     );
 
     let resolveEnsure: ((profile: Profile) => void) | undefined;
-    vi.mocked(userApi.ensureProfile).mockImplementationOnce(
+    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockImplementationOnce(
       ({ signal } = {}) =>
         new Promise((resolve, reject) => {
           resolveEnsure = resolve;
@@ -281,11 +282,11 @@ describe('ProfileBootstrap', () => {
     auth({ userId: 'user_456' });
     rendered.rerender(
       <QueryClientProvider client={rendered.queryClient}>
-        <ProfileBootstrap />
+        <profileBootstrapDependencies.ProfileBootstrap />
       </QueryClientProvider>
     );
 
-    await waitFor(() => expect(userApi.ensureProfile).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(userProfileDependencies.userApi.ensureProfile).toHaveBeenCalledTimes(2));
     await act(async () => resolveEnsure?.({ ...profile, id: 'user_456' }));
     await waitFor(() =>
       expect(rendered.queryClient.getQueryData(profileQueryKey('user_456'))).toEqual({

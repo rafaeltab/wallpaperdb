@@ -1,6 +1,6 @@
 import type * as React from 'react';
 
-import { cn } from '@/lib/utils';
+import { cn } from '#src/lib/utils.js';
 
 function Textarea({ className, ...props }: React.ComponentProps<'textarea'>) {
   return (

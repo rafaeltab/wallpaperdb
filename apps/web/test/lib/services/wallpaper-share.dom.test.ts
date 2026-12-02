@@ -1,17 +1,19 @@
+import { env } from '#src/env.js';
+import { wallpaperShareDependencies } from '#src/features/wallpaper-details/adapters/share.js';
+import { notificationsDependencies } from '#src/dependencies/notifications.js';
+import { replaceDependencies } from '../../replace-dependencies.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { shareWallpaper } from '@/features/wallpaper-details/adapters/share';
-import { toast } from 'sonner';
 
 // Mock sonner
-vi.mock('sonner', () => ({
+replaceDependencies(notificationsDependencies, {
 	toast: {
 		success: vi.fn(),
 		error: vi.fn(),
 	},
-}));
+});
 
 function buildExpectedUrl(origin: string, wallpaperId: string): string {
-	const basePath = import.meta.env.VITE_BASE_PATH || '';
+	const basePath = env.VITE_BASE_PATH || '';
 	return `${origin}${basePath}/wallpapers/${wallpaperId}`;
 }
 
@@ -41,7 +43,7 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await shareWallpaper(mockWallpaperId);
+			await wallpaperShareDependencies.shareWallpaper(mockWallpaperId);
 
 			expect(mockShare).toHaveBeenCalledWith({
 				title: 'Wallpaper',
@@ -58,10 +60,10 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await expect(shareWallpaper(mockWallpaperId)).resolves.toBe('shared');
+			await expect(wallpaperShareDependencies.shareWallpaper(mockWallpaperId)).resolves.toBe('shared');
 
-			expect(toast.success).not.toHaveBeenCalled();
-			expect(toast.error).not.toHaveBeenCalled();
+			expect(notificationsDependencies.toast.success).not.toHaveBeenCalled();
+			expect(notificationsDependencies.toast.error).not.toHaveBeenCalled();
 		});
 
 		it('falls back to clipboard when native share is cancelled', async () => {
@@ -80,10 +82,10 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await expect(shareWallpaper(mockWallpaperId)).resolves.toBe('copied');
+			await expect(wallpaperShareDependencies.shareWallpaper(mockWallpaperId)).resolves.toBe('copied');
 
 			expect(mockWriteText).toHaveBeenCalledWith(expectedUrl);
-			expect(toast.success).not.toHaveBeenCalled();
+			expect(notificationsDependencies.toast.success).not.toHaveBeenCalled();
 		});
 
 		it('falls back to clipboard when native share fails', async () => {
@@ -102,7 +104,7 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await shareWallpaper(mockWallpaperId);
+			await wallpaperShareDependencies.shareWallpaper(mockWallpaperId);
 
 			expect(mockWriteText).toHaveBeenCalledWith(expectedUrl);
 		});
@@ -126,7 +128,7 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await shareWallpaper(mockWallpaperId);
+			await wallpaperShareDependencies.shareWallpaper(mockWallpaperId);
 
 			expect(mockWriteText).toHaveBeenCalledWith(expectedUrl);
 		});
@@ -139,9 +141,9 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await expect(shareWallpaper(mockWallpaperId)).resolves.toBe('copied');
+			await expect(wallpaperShareDependencies.shareWallpaper(mockWallpaperId)).resolves.toBe('copied');
 
-			expect(toast.success).not.toHaveBeenCalled();
+			expect(notificationsDependencies.toast.success).not.toHaveBeenCalled();
 		});
 
 		it('returns failed on clipboard failure', async () => {
@@ -152,9 +154,9 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await expect(shareWallpaper(mockWallpaperId)).resolves.toBe('failed');
+			await expect(wallpaperShareDependencies.shareWallpaper(mockWallpaperId)).resolves.toBe('failed');
 
-			expect(toast.error).not.toHaveBeenCalled();
+			expect(notificationsDependencies.toast.error).not.toHaveBeenCalled();
 		});
 
 		it('handles clipboard not available', async () => {
@@ -164,9 +166,9 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await expect(shareWallpaper(mockWallpaperId)).resolves.toBe('failed');
+			await expect(wallpaperShareDependencies.shareWallpaper(mockWallpaperId)).resolves.toBe('failed');
 
-			expect(toast.error).not.toHaveBeenCalled();
+			expect(notificationsDependencies.toast.error).not.toHaveBeenCalled();
 		});
 	});
 
@@ -193,7 +195,7 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await shareWallpaper('wlpr_abc123');
+			await wallpaperShareDependencies.shareWallpaper('wlpr_abc123');
 
 			expect(mockWriteText).toHaveBeenCalledWith(
 				buildExpectedUrl('https://example.com', 'wlpr_abc123'),
@@ -210,7 +212,7 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await shareWallpaper('wlpr_test');
+			await wallpaperShareDependencies.shareWallpaper('wlpr_test');
 
 			expect(mockWriteText).toHaveBeenCalledWith(
 				buildExpectedUrl('https://wallpaperdb.com', 'wlpr_test'),
@@ -225,7 +227,7 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await shareWallpaper('wlpr_01JFABC123');
+			await wallpaperShareDependencies.shareWallpaper('wlpr_01JFABC123');
 
 			expect(mockWriteText).toHaveBeenCalledWith(
 				buildExpectedUrl('https://example.com', 'wlpr_01JFABC123'),
@@ -240,14 +242,14 @@ describe('wallpaper-share service', () => {
 				configurable: true,
 			});
 
-			await shareWallpaper('wlpr_test');
+			await wallpaperShareDependencies.shareWallpaper('wlpr_test');
 
 			expect(mockWriteText).toHaveBeenCalledWith(
 				expect.stringContaining('/wallpapers/wlpr_test'),
 			);
 
 			const calledUrl = mockWriteText.mock.calls[0][0] as string;
-			const basePath = import.meta.env.VITE_BASE_PATH || '';
+			const basePath = env.VITE_BASE_PATH || '';
 			if (basePath) {
 				expect(calledUrl).toContain(basePath);
 			}

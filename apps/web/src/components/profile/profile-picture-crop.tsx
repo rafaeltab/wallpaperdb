@@ -8,10 +8,10 @@ import {
   pictureCropNeedsEnlargement,
   type PictureCrop,
   type PictureDimensions,
-} from '@/features/picture-editor';
+} from '#src/features/picture-editor/index.js';
 import { RotateCcw, TriangleAlert } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { Button } from '#src/components/ui/button.js';
+import { cn } from '#src/lib/utils.js';
 
 export function ProfilePictureCrop({
   source,

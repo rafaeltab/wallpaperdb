@@ -4,18 +4,18 @@ import {
   pictureAnimationFramePlan,
   type PictureEncodedFrame,
   type PictureDimensions,
-} from '../index';
-import { withoutPictureMetadata } from './webp';
-import { yieldPictureWork } from './yield';
-import type { PictureJob, PictureJobResult } from './protocol';
-import { pictureGifSourceByteLimit, type PictureDecodedLimits } from '../contract';
+} from '../index.js';
+import { withoutPictureMetadata } from './webp.js';
+import { yieldPictureWork } from './yield.js';
+import type { PictureJob, PictureJobResult } from './protocol.js';
+import { pictureGifSourceByteLimit, type PictureDecodedLimits } from '../contract.js';
 
 import {
   pictureCanvas as canvas,
   pictureCanvasContext as context,
   encodePictureCanvas as encode,
   type PictureCanvas,
-} from './canvas';
+} from './canvas.js';
 
 interface GifAttempt {
   result: Extract<PictureJobResult, { ok: true }>;

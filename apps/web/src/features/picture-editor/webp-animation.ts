@@ -1,4 +1,4 @@
-import type { PictureDimensions } from './contract';
+import type { PictureDimensions } from './contract.js';
 
 export interface PictureEncodedFrame {
   bytes: Uint8Array<ArrayBuffer>;

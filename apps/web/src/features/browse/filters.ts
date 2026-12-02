@@ -1,5 +1,5 @@
-import { buildColorSort, type ColorPreference, parseColorPreferences } from './colors';
-import type { WallpaperFilter, WallpaperSort } from '@/lib/graphql/types';
+import { buildColorSort, type ColorPreference, parseColorPreferences } from './colors.js';
+import type { WallpaperFilter, WallpaperSort } from '#src/lib/graphql/types.js';
 
 export const BROWSE_FORMAT_OPTIONS = [
   { value: 'any', label: 'Any' },

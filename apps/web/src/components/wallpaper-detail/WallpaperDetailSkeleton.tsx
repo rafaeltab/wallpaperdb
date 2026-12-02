@@ -1,4 +1,4 @@
-import { Skeleton } from '@/components/ui/skeleton';
+import { Skeleton } from '#src/components/ui/skeleton.js';
 
 /**
  * Full-page loading skeleton for wallpaper detail page.

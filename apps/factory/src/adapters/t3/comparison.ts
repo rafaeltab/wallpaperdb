@@ -51,8 +51,11 @@ export async function verifiedComparison(
     );
   const main = authority.object.sha;
   await git(['fetch', '--no-tags', '--no-write-fetch-head', 'origin', main]);
-  if ((await common(original.base, reported)) !== original.base) return false;
-  if ((await common(expected.base, reported)) !== expected.base) return false;
+  const requiredBases = new Set([original.base, expected.base]);
+  requiredBases.delete(reported);
+  for (const base of requiredBases) {
+    if ((await common(base, reported)) !== base) return false;
+  }
   if ((await common(reported, main)) !== reported) return false;
   if ((await common(main, head)) !== reported) return false;
   if (await git(['rev-list', '--merges', `${reported}..${head}`])) return false;

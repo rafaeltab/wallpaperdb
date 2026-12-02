@@ -21,7 +21,7 @@ export function passingChecks(
   );
 }
 
-function checkMustPass(name: string) {
+export function checkMustPass(name: string) {
   return requiredChecks.includes(name) || name.startsWith('codecov/');
 }
 

@@ -271,10 +271,11 @@ export async function startFactory(
       report: observerReport,
     });
     startupCleanup.push(() => executionObservations.close());
-    const readyPrerequisites = () =>
+    const readyPrerequisites = (numbers?: readonly number[]) =>
       Effect.gen(function* () {
         const result: VerifiedPrerequisite[] = [];
         for (const admission of (yield* scheduleStore.read()).admissions) {
+          if (numbers && !numbers.includes(admission.issue)) continue;
           const assertion = readyAssertion(yield* (yield* pool.job(admission.issue)).status());
           if (assertion) result.push(assertion);
         }

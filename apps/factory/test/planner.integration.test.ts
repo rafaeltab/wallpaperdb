@@ -201,11 +201,37 @@ it('translates a bound assistant proposal and rejects malformed or user messages
         },
       ],
     };
+    const active = {
+      action: {
+        id: 'published-implementation',
+        kind: 'implement',
+        issue: 577,
+        reason: 'Retained work',
+        base: { kind: 'main' },
+        dependsOn: [],
+      },
+      state: 'published',
+      result: {
+        kind: 'published-pr',
+        pr: 700,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/700',
+        head: 'b'.repeat(40),
+      },
+    } satisfies NonNullable<PlanningInput['actionPlan']>[number];
+    const failed = {
+      action: { ...active.action, id: 'failed-implementation', issue: 575 },
+      state: 'failed',
+      reason: 'Superseded comparison',
+    } satisfies NonNullable<PlanningInput['actionPlan']>[number];
     await host.save({ planner: { proposal: explicit } });
-    expect(await Effect.runPromise(adapter.propose({ ...input, actionPlan: [] }))).toEqual(
-      explicit
-    );
-
+    expect(
+      await Effect.runPromise(adapter.propose({ ...input, actionPlan: [active, failed] }))
+    ).toEqual(explicit);
+    const explicitPrompt = JSON.parse(
+      await readFile(`${host.directory}/planner.json`, 'utf8')
+    ).prompt;
+    expect(explicitPrompt).toContain(JSON.stringify(active));
+    expect(explicitPrompt).not.toContain('failed-implementation');
     for (const patch of [
       { role: 'user' },
       { malformed: true },

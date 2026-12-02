@@ -1,4 +1,9 @@
-import { includedIssues, type ActionRecord, type ProposedAction } from './action-contract.js';
+import type {
+  ActionRecord,
+  ProposedAction,
+  ImplementationAction,
+  ImplementationBase,
+} from './action-contract.js';
 import type { PlanningInput, Proposal } from './contract.js';
 
 export function validateAdditions(proposal: Proposal, input: PlanningInput): string | undefined {
@@ -97,4 +102,19 @@ export function failAction(
         }
       : record
   );
+}
+
+export const includedIssues = (action: ImplementationAction): readonly number[] =>
+  action.base.kind === 'pr' ? [action.base.issue, ...(action.base.includes ?? [])] : [];
+
+export function matchesImplementationBase(
+  expected: ImplementationBase,
+  prerequisite: { base: string; prBase: string; pullRequest?: number },
+  main: string
+) {
+  return expected.kind === 'main'
+    ? prerequisite.base === main && prerequisite.prBase === 'main'
+    : prerequisite.base === expected.head &&
+        prerequisite.pullRequest === expected.pr &&
+        prerequisite.prBase !== 'main';
 }

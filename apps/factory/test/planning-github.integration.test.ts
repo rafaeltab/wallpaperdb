@@ -1,4 +1,5 @@
 import { Effect } from 'effect';
+import { Unavailable } from '../src/capabilities/job/index.js';
 import { expect, it } from 'vitest';
 import { githubIssues, githubPlanning } from '../src/adapters/github/index.js';
 import { joinFixture } from './fixtures/join.js';
@@ -76,6 +77,35 @@ it('collects full trusted scope, fallback blockers, parent context and job state
     await expect(Effect.runPromise(source.read())).rejects.toMatchObject({ _tag: 'Unavailable' });
     await host.save({ planning: { issues: Array.from({ length: 1000 }, () => issue) } });
     await expect(Effect.runPromise(source.read())).rejects.toMatchObject({ _tag: 'Unavailable' });
+  } finally {
+    process.env.PATH = previous.path;
+    if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous.fixture;
+    await host.cleanup();
+  }
+});
+
+it('verifies an explicit main base while unrelated prerequisite observations are unavailable', async () => {
+  const host = await protocol({ origin: true });
+  const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
+  process.env.PATH = `${host.directory}:${previous.path}`;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  const adapter = githubIssues({
+    project: host.repository,
+    base: host.base,
+    prerequisites: [],
+    readyPrerequisites: (included) =>
+      included?.length === 0
+        ? Effect.succeed([])
+        : Effect.fail(new Unavailable({ operation: 'unrelated-work-unavailable', cause: null })),
+  });
+  try {
+    expect(
+      await Effect.runPromise(adapter.inspect(577, { includeCodeFromIssues: [], explicit: true }))
+    ).toMatchObject({
+      blockersReady: true,
+      prerequisite: { base: host.base, prBase: 'main' },
+    });
   } finally {
     process.env.PATH = previous.path;
     if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;

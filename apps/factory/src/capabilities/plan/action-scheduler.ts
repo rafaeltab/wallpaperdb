@@ -9,13 +9,11 @@ import { locallyBlocked } from './implementation.js';
 export function actionScheduler({
   store,
   runner,
-  status,
   reserve,
   hasCapacity,
 }: {
   store: ScheduleStore;
   runner: ActionRunner;
-  status: () => Effect.Effect<ScheduleStatus, Unavailable>;
   reserve: (command: Start, snapshot: ScheduleStatus) => Effect.Effect<boolean, Unavailable>;
   hasCapacity: (snapshot: ScheduleStatus) => boolean;
 }) {
@@ -59,9 +57,8 @@ export function actionScheduler({
           return;
       }
     });
-  return () =>
+  return (observed: ScheduleStatus, reconcileRunning: boolean) =>
     Effect.gen(function* () {
-      const observed = yield* status();
       const reservations = yield* Semaphore.make(1);
       const jobsByIssue = new Map(
         observed.state.admissions.map((admission, index) => [
@@ -82,12 +79,15 @@ export function actionScheduler({
                 : { kind: 'empty' };
             });
             const snapshot = { ...observed, state, jobs };
+            const included = command.includeCodeFromIssues ?? [];
+            const unobservedPrerequisite = state.admissions.some(
+              (admission, index) =>
+                included.includes(admission.issue) && jobs[index]?.kind !== 'job'
+            );
             if (
               state.cycle?.selected?.length ||
-              !state.actions?.some(
-                (record) => record.action.id === command.actionId && record.state === 'queued'
-              ) ||
-              locallyBlocked(command.includeCodeFromIssues ?? [], jobs) ||
+              unobservedPrerequisite ||
+              locallyBlocked(included, jobs) ||
               !(yield* reserve(command, snapshot))
             )
               return undefined;
@@ -126,7 +126,7 @@ export function actionScheduler({
               if (resolved.kind !== 'resolved') return;
               admission = yield* claim(resolved.command);
               if (!admission) return;
-            } else if (record.state !== 'running') return;
+            } else if (record.state !== 'running' || !reconcileRunning) return;
             if (!admission) {
               yield* updateAction(action.id, { reason: 'Implementation admission was released' });
               return;

@@ -849,14 +849,14 @@ it.each([
   }
 );
 
-it.each([true, false])(
-  'reconciles an unclaimed launch after restart, authorized=%s',
-  async (authorized) => {
+it.each(['eligible', 'unauthorized', 'join-required'] as const)(
+  'reconciles an unclaimed launch after restart, state=%s',
+  async (state) => {
     const store = controlledStore();
     const base = 'a'.repeat(40);
     const command = { actionId: 'first', issue: 577, base, prBase: 'main', context: '' };
     let loseClaim = true;
-    let open = true;
+    let eligibility: typeof state = 'eligible';
     let launches = 0;
     const dependencies = Layer.mergeAll(
       Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
@@ -871,11 +871,12 @@ it.each([true, false])(
         pullRequest: () => Effect.succeed({ kind: 'absent' }),
         inspect: () =>
           Effect.succeed({
-            open,
+            open: eligibility !== 'unauthorized',
             author: 'rafaeltab',
             labels: ['ready-for-agent'],
             blockers: [],
-            blockersReady: true,
+            blockersReady: eligibility !== 'join-required',
+            joinRequired: eligibility === 'join-required',
             url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
             prerequisite: { base, prBase: 'main', evidence: '[]' },
           }),
@@ -902,15 +903,15 @@ it.each([true, false])(
     expect(launches).toBe(0);
     await expect(Effect.runPromise(store.read())).resolves.toMatchObject({ actionId: 'first' });
     loseClaim = false;
-    open = authorized;
-    if (!authorized) {
+    eligibility = state;
+    if (state !== 'eligible') {
       const rejected = await start();
       expect(rejected).toMatchObject({
         kind: 'job',
         launchRejected: true,
         intent: { actionId: 'first' },
       });
-      open = true;
+      eligibility = 'eligible';
       expect(await start()).toEqual(rejected);
       expect(launches).toBe(0);
       return;

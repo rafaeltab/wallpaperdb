@@ -7,12 +7,8 @@ import {
   type Status,
   type Unavailable,
 } from '../job/index.js';
-import {
-  includedIssues,
-  matchesImplementationBase,
-  type ProposedAction,
-  type PublishedActionResult,
-} from './action-contract.js';
+import type { ProposedAction, PublishedActionResult } from './action-contract.js';
+import { includedIssues, matchesImplementationBase } from './action-plan.js';
 import type { JobPool } from './contract.js';
 
 type Resolution =
@@ -45,7 +41,10 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
     resolve: (action: ProposedAction) =>
       Effect.gen(function* () {
         const includeCodeFromIssues = includedIssues(action);
-        const facts = yield* issues.inspect(action.issue, { includeCodeFromIssues });
+        const facts = yield* issues.inspect(action.issue, {
+          includeCodeFromIssues,
+          explicit: true,
+        });
         if (!eligible({ ...facts, blockersReady: true }))
           return { kind: 'failed', reason: 'Issue is no longer authorized' } as const;
         const { prerequisite, selectionBase } = facts;

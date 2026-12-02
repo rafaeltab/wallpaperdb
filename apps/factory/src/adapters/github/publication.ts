@@ -42,7 +42,7 @@ export function publication(
   return (intent, purpose) =>
     contextualPromise({
       try: async (signal) => {
-        const fields = purpose === 'comparison' ? comparisonFields : publicationFields;
+        const fields = purpose ? comparisonFields : publicationFields;
         const prs = await findPublications(gh, intent.branch, base, known, fields, signal);
         if (prs.length === 0) return { kind: 'absent' as const };
         if (prs.length !== 1) return { kind: 'ambiguous' as const };
@@ -51,7 +51,7 @@ export function publication(
           return { kind: 'ambiguous' as const };
         const identity = {
           kind: 'found' as const,
-          ...(intent.actionId || purpose === 'comparison'
+          ...(intent.actionId || purpose
             ? {
                 number: z
                   .number()
@@ -69,6 +69,12 @@ export function publication(
           return target.state !== 'CLOSED' && target.baseRefName === base
             ? { ...identity, ready: false, landed: false }
             : { kind: 'ambiguous' as const };
+        if (purpose === 'landing')
+          return {
+            ...identity,
+            ready: false,
+            ...(await observeLanding(gh, target, intent.issue, signal)),
+          };
         const pr = schema.parse(prs[0]);
         const ignoredAtStart = await runInContext(ignoredCiChecks, signal);
         const workflow = await observeWorkflowJobs(

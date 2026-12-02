@@ -12,5 +12,3 @@ export async function getAuthToken(): Promise<string | null> {
   if (!tokenProvider) return null;
   return tokenProvider();
 }
-
-export const authTokenDependencies = { getAuthToken };

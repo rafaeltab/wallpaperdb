@@ -1,8 +1,8 @@
 import { X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { type DragEventHandler, type ReactNode, type Ref, useId, useRef } from 'react';
-import { ProfileActionButton } from '#src/components/profile/profile-action-button.js';
-import { cn } from '#src/lib/utils.js';
+import { ProfileActionButton } from '@/components/profile/profile-action-button';
+import { cn } from '@/lib/utils';
 
 export function ProfileDialog({
   ref,

@@ -1,10 +1,10 @@
-import { pictureBrowserDependencies } from '#src/features/picture-editor/adapters/browser.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   initialPictureCrop,
   movePictureCrop,
   zoomPictureCrop,
-} from '../../src/features/picture-editor/index.js';
+} from '../../src/features/picture-editor';
+import { openPictureSource } from '../../src/features/picture-editor/adapters/browser';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -27,7 +27,7 @@ async function fixture(name = 'profile-disposal.gif') {
 
 it('keeps an already fitting animation equivalent at the exact canonical byte limit', async () => {
   const controller = new AbortController();
-  const source = await pictureBrowserDependencies.openPictureSource(await fixture(), controller.signal, resolvedLimits);
+  const source = await openPictureSource(await fixture(), controller.signal, resolvedLimits);
   try {
     const crop = initialPictureCrop(source);
     const original = await source.process(crop, policy, controller.signal);
@@ -111,7 +111,7 @@ it.each(['worker', 'fallback'])(
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const file = await fixture();
-    const source = await pictureBrowserDependencies.openPictureSource(file, new AbortController().signal, resolvedLimits);
+    const source = await openPictureSource(file, new AbortController().signal, resolvedLimits);
     try {
       const preview = await decodedAnimation(source.preview, [
         [16, 64],
@@ -124,7 +124,7 @@ it.each(['worker', 'fallback'])(
       for (const frame of preview.frames) expect(frame).toMatchObject({ width: 224, height: 128 });
       expect(preview.frames.map((frame) => frame.samples[1][3])).toEqual([255, 255, 255, 0]);
       await expect(
-        pictureBrowserDependencies.openPictureSource(file, new AbortController().signal, {
+        openPictureSource(file, new AbortController().signal, {
           maxPixels: 28672,
           maxDecodedBytes: 344064,
         })
@@ -153,7 +153,7 @@ it.each(['worker', 'fallback'])(
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const controller = new AbortController();
-    const source = await pictureBrowserDependencies.openPictureSource(manyFrameGif(2), controller.signal, {
+    const source = await openPictureSource(manyFrameGif(2), controller.signal, {
       maxPixels: 16_000_000,
       maxDecodedBytes: 64 * 1024 * 1024,
     });
@@ -181,7 +181,7 @@ it.each(['worker', 'fallback'])(
 
 it('keeps normal-rate source frames subject to the output budget', async () => {
   const controller = new AbortController();
-  const source = await pictureBrowserDependencies.openPictureSource(manyFrameGif(10), controller.signal, {
+  const source = await openPictureSource(manyFrameGif(10), controller.signal, {
     maxPixels: 16_000_000,
     maxDecodedBytes: 64 * 1024 * 1024,
   });
@@ -196,7 +196,7 @@ it('keeps normal-rate source frames subject to the output budget', async () => {
 
 it('reports an impossible byte limit after coalescing and keeps the source retryable', async () => {
   const controller = new AbortController();
-  const source = await pictureBrowserDependencies.openPictureSource(manyFrameGif(2), controller.signal, {
+  const source = await openPictureSource(manyFrameGif(2), controller.signal, {
     maxPixels: 16_000_000,
     maxDecodedBytes: 64 * 1024 * 1024,
   });
@@ -214,7 +214,7 @@ it('reports an impossible byte limit after coalescing and keeps the source retry
 
 it('accepts the largest short-frame run fitting the 50 ms plan, including its merged tail', async () => {
   const controller = new AbortController();
-  const source = await pictureBrowserDependencies.openPictureSource(manyFrameGif(2, 194), controller.signal, {
+  const source = await openPictureSource(manyFrameGif(2, 194), controller.signal, {
     maxPixels: 16_000_000,
     maxDecodedBytes: 64 * 1024 * 1024,
   });
@@ -243,7 +243,7 @@ it('rejects an unencodable frame count with a large valid source tail', async ()
     { type: 'image/gif' }
   );
   const controller = new AbortController();
-  const source = await pictureBrowserDependencies.openPictureSource(file, controller.signal, {
+  const source = await openPictureSource(file, controller.signal, {
     maxPixels: 16_000_000,
     maxDecodedBytes: 64 * 1024 * 1024,
   });
@@ -261,7 +261,7 @@ it.each(['worker', 'fallback'])(
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const controller = new AbortController();
-    const source = await pictureBrowserDependencies.openPictureSource(
+    const source = await openPictureSource(
       await fixture('profile-fitting.gif'),
       controller.signal,
       resolvedLimits
@@ -318,7 +318,7 @@ it.each(['worker', 'fallback'])(
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const controller = new AbortController();
-    const source = await pictureBrowserDependencies.openPictureSource(
+    const source = await openPictureSource(
       await fixture('profile-fast-fitting.gif'),
       controller.signal,
       resolvedLimits
@@ -364,9 +364,9 @@ it.each(['worker', 'fallback'])(
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const controller = new AbortController();
-    let source: Awaited<ReturnType<typeof pictureBrowserDependencies.openPictureSource>> | undefined;
+    let source: Awaited<ReturnType<typeof openPictureSource>> | undefined;
     try {
-      source = await pictureBrowserDependencies.openPictureSource(
+      source = await openPictureSource(
         await fixture('profile-fitting.gif'),
         controller.signal,
         resolvedLimits
@@ -401,9 +401,9 @@ it.each(['worker', 'fallback'])(
     const release = new Promise<void>((resolve) => {
       releaseEncode = resolve;
     });
-    let source: Awaited<ReturnType<typeof pictureBrowserDependencies.openPictureSource>> | undefined;
+    let source: Awaited<ReturnType<typeof openPictureSource>> | undefined;
     try {
-      source = await pictureBrowserDependencies.openPictureSource(
+      source = await openPictureSource(
         await fixture('profile-fitting.gif'),
         controller.signal,
         resolvedLimits
@@ -473,7 +473,7 @@ it.each(['worker', 'fallback'])(
       const response = await fetch(new URL(`../../../web-e2e/fixtures/${name}`, import.meta.url));
       expect(response.ok).toBe(true);
       const controller = new AbortController();
-      const source = await pictureBrowserDependencies.openPictureSource(await response.blob(), controller.signal);
+      const source = await openPictureSource(await response.blob(), controller.signal);
       try {
         const result = await source.process(initialPictureCrop(source), policy, controller.signal);
         const bitmap = await createImageBitmap(result);

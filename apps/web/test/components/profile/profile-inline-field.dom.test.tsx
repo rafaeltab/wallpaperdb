@@ -1,24 +1,24 @@
-import { notificationsDependencies } from '#src/dependencies/notifications.js';
-import { userProfileDependencies } from '#src/lib/api/user.js';
-import { replaceDependencies } from '../../replace-dependencies.js';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+import { profileQueryKey } from '@/components/profile-bootstrap';
+import { ProfileInlineField } from '@/components/profile/profile-inline-field';
+import { userApi, UserApiError, type Profile } from '@/lib/api/user';
 
-import { profileQueryKey } from '#src/components/profile-bootstrap.js';
-import { ProfileInlineField } from '#src/components/profile/profile-inline-field.js';
-import { UserApiError, type Profile } from '#src/lib/api/user.js';
-
-replaceDependencies(notificationsDependencies, { toast: { success: vi.fn(), error: vi.fn() } });
-replaceDependencies(userProfileDependencies, {
-
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/api/user', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/api/user')>();
+  return {
+    ...original,
     userApi: {
-      ...userProfileDependencies.userApi,
+      ...original.userApi,
       updateProfile: vi.fn(),
       updateHandle: vi.fn(),
       ensureProfile: vi.fn(),
     },
-  });
+  };
+});
 const profile: Profile = {
   pictureUploadLimits: { maxBytes: 5242880, maxPixels: 20000000, maxDecodedBytes: 80000000 },
   id: 'user_inline',
@@ -42,7 +42,7 @@ function renderField(
   function Owner() {
     const { data = initial } = useQuery({
       queryKey: profileQueryKey(initial.id),
-      queryFn: () => userProfileDependencies.userApi.ensureProfile(),
+      queryFn: () => userApi.ensureProfile(),
       staleTime: Infinity,
     });
     return <ProfileInlineField field={field} profile={data} tokenProvider={tokenProvider} />;
@@ -66,14 +66,14 @@ describe('production inline profile fields', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
-    vi.mocked(userProfileDependencies.userApi.updateProfile).mockReset();
-    vi.mocked(userProfileDependencies.userApi.updateHandle).mockReset();
-    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockReset();
+    vi.mocked(userApi.updateProfile).mockReset();
+    vi.mocked(userApi.updateHandle).mockReset();
+    vi.mocked(userApi.ensureProfile).mockReset();
   });
   afterEach(() => vi.useRealTimers());
   it('serializes writes across fields before Query notifications flush', async () => {
-    vi.mocked(userProfileDependencies.userApi.updateProfile).mockImplementation(() => new Promise(() => {}));
-    vi.mocked(userProfileDependencies.userApi.updateHandle).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(userApi.updateProfile).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(userApi.updateHandle).mockImplementation(() => new Promise(() => {}));
     const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
     client.setQueryData(profileQueryKey(profile.id), profile);
     render(
@@ -93,13 +93,13 @@ describe('production inline profile fields', () => {
       fireEvent.submit(required(handle.closest('form')));
     });
     await flush();
-    expect(userProfileDependencies.userApi.updateProfile).toHaveBeenCalledTimes(1);
-    expect(userProfileDependencies.userApi.updateHandle).not.toHaveBeenCalled();
+    expect(userApi.updateProfile).toHaveBeenCalledTimes(1);
+    expect(userApi.updateHandle).not.toHaveBeenCalled();
   });
 
   it('waits for the actual save, commits the complete owner response, then finishes its success feedback', async () => {
     let resolve: ((value: Profile) => void) | undefined;
-    vi.mocked(userProfileDependencies.userApi.updateProfile).mockImplementation(
+    vi.mocked(userApi.updateProfile).mockImplementation(
       () =>
         new Promise((done) => {
           resolve = done;
@@ -113,7 +113,7 @@ describe('production inline profile fields', () => {
     await flush();
     expect(screen.getByRole('button', { name: 'Saving display name' })).toBeDisabled();
     expect(input).toBeDisabled();
-    expect(userProfileDependencies.userApi.updateProfile).toHaveBeenCalledWith({
+    expect(userApi.updateProfile).toHaveBeenCalledWith({
       displayName: '  Ada   Byron  ',
       expectedVersion: 1,
       expectedProfileId: profile.id,
@@ -129,15 +129,15 @@ describe('production inline profile fields', () => {
     await flush();
     expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(updated);
     expect(screen.getByRole('button', { name: 'Display name saved' })).toBeDisabled();
-    expect(notificationsDependencies.toast.success).toHaveBeenCalledWith('Display name updated');
+    expect(toast.success).toHaveBeenCalledWith('Display name updated');
     expect(screen.getByRole('textbox', { name: 'Display name' })).toHaveValue('Ada Byron');
     await act(async () => vi.advanceTimersByTimeAsync(1600));
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Ada Byron' })).toBeInTheDocument();
   });
   it('preserves the failed draft with error feedback, then accepts a retry', async () => {
-    vi.mocked(userProfileDependencies.userApi.updateProfile).mockRejectedValueOnce(new Error('Offline'));
-    vi.mocked(userProfileDependencies.userApi.updateProfile).mockResolvedValueOnce({
+    vi.mocked(userApi.updateProfile).mockRejectedValueOnce(new Error('Offline'));
+    vi.mocked(userApi.updateProfile).mockResolvedValueOnce({
       ...profile,
       displayName: 'Ada Byron',
       version: 2,
@@ -151,22 +151,22 @@ describe('production inline profile fields', () => {
     expect(screen.getByRole('button', { name: 'Display name save failed' })).toBeDisabled();
     expect(input).toBeEnabled();
     expect(input).toHaveValue('Ada Byron');
-    expect(notificationsDependencies.toast.error).toHaveBeenCalledWith('Unable to save display name', {
+    expect(toast.error).toHaveBeenCalledWith('Unable to save display name', {
       description: 'Offline',
     });
     await act(async () => vi.advanceTimersByTimeAsync(1600));
     fireEvent.click(screen.getByRole('button', { name: 'Save display name' }));
     await flush();
-    expect(userProfileDependencies.userApi.updateProfile).toHaveBeenCalledTimes(2);
+    expect(userApi.updateProfile).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a dirty draft at its original version until an explicit conflict refresh rebases it', async () => {
-    vi.mocked(userProfileDependencies.userApi.updateProfile).mockRejectedValueOnce(
+    vi.mocked(userApi.updateProfile).mockRejectedValueOnce(
       new UserApiError('Changed elsewhere', 409, {
         type: 'https://example.test/profile-version-conflict',
       })
     );
-    vi.mocked(userProfileDependencies.userApi.ensureProfile).mockResolvedValue({
+    vi.mocked(userApi.ensureProfile).mockResolvedValue({
       ...profile,
       displayName: 'Remote name',
       version: 3,
@@ -186,20 +186,20 @@ describe('production inline profile fields', () => {
     expect(input).toHaveValue('My draft');
     fireEvent.click(screen.getByRole('button', { name: 'Save display name' }));
     await flush();
-    expect(userProfileDependencies.userApi.updateProfile).toHaveBeenLastCalledWith(
+    expect(userApi.updateProfile).toHaveBeenLastCalledWith(
       expect.objectContaining({ expectedVersion: 1 })
     );
     fireEvent.click(screen.getByRole('button', { name: 'Refresh profile' }));
     await flush();
     expect(input).toHaveValue('My draft');
-    vi.mocked(userProfileDependencies.userApi.updateProfile).mockResolvedValue({
+    vi.mocked(userApi.updateProfile).mockResolvedValue({
       ...profile,
       displayName: 'My draft',
       version: 4,
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save display name' }));
     await flush();
-    expect(userProfileDependencies.userApi.updateProfile).toHaveBeenLastCalledWith(
+    expect(userApi.updateProfile).toHaveBeenLastCalledWith(
       expect.objectContaining({ displayName: 'My draft', expectedVersion: 3 })
     );
   });
@@ -210,7 +210,7 @@ describe('production inline profile fields', () => {
       retainedAliasLimit: 1,
       aliases: [{ handle: 'old', claimGeneration: 1 }],
     };
-    vi.mocked(userProfileDependencies.userApi.updateHandle).mockResolvedValue({
+    vi.mocked(userApi.updateHandle).mockResolvedValue({
       ...initial,
       handle: 'ada-byron',
       version: 2,
@@ -222,14 +222,14 @@ describe('production inline profile fields', () => {
     fireEvent.change(input, { target: { value: 'Áda Byron!' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save profile handle' }));
     expect(screen.getByRole('alertdialog')).toHaveTextContent('@old');
-    expect(userProfileDependencies.userApi.updateHandle).not.toHaveBeenCalled();
+    expect(userApi.updateHandle).not.toHaveBeenCalled();
     act(() => {
       client.setQueryData(profileQueryKey(profile.id), { ...initial, version: 8 });
     });
     await flush();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm handle change' }));
     await flush();
-    expect(userProfileDependencies.userApi.updateHandle).toHaveBeenCalledWith({
+    expect(userApi.updateHandle).toHaveBeenCalledWith({
       handle: 'Áda Byron!',
       expectedVersion: 1,
       expectedProfileId: profile.id,
@@ -241,7 +241,7 @@ describe('production inline profile fields', () => {
   });
 
   it('edits biography with a safe preview, codepoint limit, and an empty valid save', async () => {
-    vi.mocked(userProfileDependencies.userApi.updateProfile).mockResolvedValue({
+    vi.mocked(userApi.updateProfile).mockResolvedValue({
       ...profile,
       biographyMarkdown: '',
       version: 2,
@@ -263,7 +263,7 @@ describe('production inline profile fields', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save biography' }));
     await flush();
-    expect(userProfileDependencies.userApi.updateProfile).toHaveBeenCalledWith({
+    expect(userApi.updateProfile).toHaveBeenCalledWith({
       biographyMarkdown: '',
       expectedVersion: 1,
       expectedProfileId: profile.id,
@@ -292,7 +292,7 @@ describe('production inline profile fields', () => {
     'handles a late save after navigation without a toast (owner removed: %s)',
     async (removed) => {
       let resolve: ((value: Profile) => void) | undefined;
-      vi.mocked(userProfileDependencies.userApi.updateProfile).mockImplementation(
+      vi.mocked(userApi.updateProfile).mockImplementation(
         () =>
           new Promise((done) => {
             resolve = done;
@@ -311,13 +311,13 @@ describe('production inline profile fields', () => {
       expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(
         removed ? undefined : updated
       );
-      expect(notificationsDependencies.toast.success).not.toHaveBeenCalled();
-      expect(notificationsDependencies.toast.error).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
     }
   );
 
   it('returns focus to the handle availability tooltip after a successful change locks editing', async () => {
-    vi.mocked(userProfileDependencies.userApi.updateHandle).mockResolvedValue({
+    vi.mocked(userApi.updateHandle).mockResolvedValue({
       ...profile,
       handle: 'new-ada',
       version: 2,
@@ -335,7 +335,7 @@ describe('production inline profile fields', () => {
 
   it('does not overwrite a new owner session with a response from before logout', async () => {
     let resolve: ((value: Profile) => void) | undefined;
-    vi.mocked(userProfileDependencies.userApi.updateProfile).mockImplementation(
+    vi.mocked(userApi.updateProfile).mockImplementation(
       () =>
         new Promise((done) => {
           resolve = done;
@@ -353,7 +353,7 @@ describe('production inline profile fields', () => {
     await act(async () => resolve?.({ ...profile, displayName: 'Old session edit', version: 2 }));
     await flush();
     expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(newSessionProfile);
-    expect(notificationsDependencies.toast.success).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it.each([false, true])(
@@ -387,7 +387,7 @@ describe('production inline profile fields', () => {
     'restores biography focus after native disabled-button blur without stealing focus (%s)',
     async (destination) => {
       let resolve: ((value: Profile) => void) | undefined;
-      vi.mocked(userProfileDependencies.userApi.updateProfile).mockImplementation(
+      vi.mocked(userApi.updateProfile).mockImplementation(
         () =>
           new Promise((done) => {
             resolve = done;
@@ -428,7 +428,7 @@ describe('production inline profile fields', () => {
     'focuses the preserved draft after native blur on failure unless focus moved away (%s)',
     async (movedAway) => {
       let reject: ((cause: Error) => void) | undefined;
-      vi.mocked(userProfileDependencies.userApi.updateProfile).mockImplementation(
+      vi.mocked(userApi.updateProfile).mockImplementation(
         () =>
           new Promise((_resolve, fail) => {
             reject = fail;
@@ -471,7 +471,7 @@ describe('production inline profile fields', () => {
     await flush();
     expect(input).toHaveValue('new-ada');
     expect(input).toHaveFocus();
-    expect(userProfileDependencies.userApi.updateHandle).not.toHaveBeenCalled();
+    expect(userApi.updateHandle).not.toHaveBeenCalled();
   });
 });
 

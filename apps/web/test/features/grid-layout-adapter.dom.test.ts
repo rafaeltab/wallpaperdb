@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createMuuriLayout, type GridLayoutState } from '#src/features/grid-layout/adapters/muuri.js';
+import { createMuuriLayout, type GridLayoutState } from '@/features/grid-layout/adapters/muuri';
 
 function item(id: string, width: number, height: number) {
   const root = document.createElement('div');

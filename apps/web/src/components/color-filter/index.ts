@@ -1,1 +1,1 @@
-export { ColorFilter } from './color-filter.js';
+export { ColorFilter } from './color-filter';

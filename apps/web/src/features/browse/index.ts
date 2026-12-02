@@ -15,13 +15,13 @@ export {
   getAspectRatioFilterValue,
   updateBrowseSearch,
   normalizeProfileSearch,
-} from './filters.js';
+} from './filters';
 export type {
   BrowseFormatValue,
   BrowseAspectRatioValue,
   BrowseAspectRatioPresetValue,
   BrowseSearchState,
-} from './filters.js';
+} from './filters';
 export {
   MATCH_PREFERENCES,
   MATCH_LABELS,
@@ -32,8 +32,8 @@ export {
   isDistributionPreference,
   parseColorPreferences,
   buildColorSort,
-} from './colors.js';
-export type { MatchPreference, ColorPreference } from './colors.js';
+} from './colors';
+export type { MatchPreference, ColorPreference } from './colors';
 
 export {
   compositionLayout,
@@ -42,8 +42,8 @@ export {
   setColorPercentage,
   colorEditLimits,
   saveColorPreference,
-} from './composition.js';
+} from './composition';
 
-export { hexToHsv, hsvToHex, spectrumPoint, colorPickerTab } from './spectrum.js';
-export type { Hsv } from './spectrum.js';
-export { feedPresentation } from './feed.js';
+export { hexToHsv, hsvToHex, spectrumPoint, colorPickerTab } from './spectrum';
+export type { Hsv } from './spectrum';
+export { feedPresentation } from './feed';

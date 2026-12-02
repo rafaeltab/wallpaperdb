@@ -5,5 +5,5 @@ export {
   profileInitials,
   profileFallbackColor,
   resolveProfilePicture,
-} from './decisions.js';
-export { resolveProfileContent } from './decisions.js';
+} from './decisions';
+export { resolveProfileContent } from './decisions';

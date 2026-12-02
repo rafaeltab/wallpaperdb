@@ -1,11 +1,11 @@
 import { ArrowLeft, LoaderCircle, Pencil, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { usePictureEditor } from '#src/features/picture-editor/adapters/react.js';
-import { ProfilePictureCrop } from '#src/components/profile/profile-picture-crop.js';
-import { ProfileActionButton } from '#src/components/profile/profile-action-button.js';
-import { ProfileDialog } from '#src/components/profile/profile-dialog.js';
-import { ProfilePicture } from '#src/components/profile/profile-picture.js';
-import { Alert, AlertDescription } from '#src/components/ui/alert.js';
+import { usePictureEditor } from '@/features/picture-editor/adapters/react';
+import { ProfilePictureCrop } from '@/components/profile/profile-picture-crop';
+import { ProfileActionButton } from '@/components/profile/profile-action-button';
+import { ProfileDialog } from '@/components/profile/profile-dialog';
+import { ProfilePicture } from '@/components/profile/profile-picture';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,10 +15,10 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '#src/components/ui/alert-dialog.js';
-import { Button } from '#src/components/ui/button.js';
-import type { Profile } from '#src/lib/api/user.js';
-import { cn } from '#src/lib/utils.js';
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import type { Profile } from '@/lib/api/user';
+import { cn } from '@/lib/utils';
 
 export function ProfilePictureSettings({
   profile,

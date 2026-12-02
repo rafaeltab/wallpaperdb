@@ -1,14 +1,14 @@
-import { feedPresentation } from '#src/features/browse/index.js';
-import { normalizeProfileSearch } from '#src/features/browse/index.js';
-import { GraphQLError } from '#src/components/graphql-error.js';
-import { graphqlQueryOptions } from '#src/features/request-admission/adapters/graphql.js';
+import { feedPresentation } from '@/features/browse';
+import { normalizeProfileSearch } from '@/features/browse';
+import { GraphQLError } from '@/components/graphql-error';
+import { graphqlQueryOptions } from '@/features/request-admission/adapters/graphql';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useState } from 'react';
-import { ProfilePicture } from '#src/components/profile/profile-picture.js';
-import { Button } from '#src/components/ui/button.js';
-import { Input } from '#src/components/ui/input.js';
-import { searchProfiles } from '#src/lib/graphql/profiles.js';
-import { profileByIdQueryOptions } from '#src/lib/profile-query-options.js';
+import { ProfilePicture } from '@/components/profile/profile-picture';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { searchProfiles } from '@/lib/graphql/profiles';
+import { profileByIdQueryOptions } from '@/lib/profile-query-options';
 
 interface ProfileFilterProps {
   profileId?: string;

@@ -1,4 +1,4 @@
-export { VariantList } from './VariantList.js';
-export { WallpaperDetailSkeleton } from './WallpaperDetailSkeleton.js';
-export { WallpaperDisplay } from './WallpaperDisplay.js';
-export { WallpaperMetadata } from './WallpaperMetadata.js';
+export { VariantList } from './VariantList';
+export { WallpaperDetailSkeleton } from './WallpaperDetailSkeleton';
+export { WallpaperDisplay } from './WallpaperDisplay';
+export { WallpaperMetadata } from './WallpaperMetadata';

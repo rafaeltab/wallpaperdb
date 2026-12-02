@@ -1,12 +1,10 @@
-import { queryDependencies } from '#src/dependencies/query.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-
-import { type ErrorComponentProps, useParams } from '@tanstack/react-router';
+import { useQueryClient } from '@tanstack/react-query';
+import { type ErrorComponentProps, useParams, useRouter } from '@tanstack/react-router';
 import { useCallback, useSyncExternalStore } from 'react';
-import { GraphQLError } from '#src/components/graphql-error.js';
+import { GraphQLError } from '@/components/graphql-error';
 
 export function ProfileRouteError({ error }: ErrorComponentProps) {
-  const router = routerDependencies.useRouter();
+  const router = useRouter();
   return (
     <div className="mx-auto max-w-2xl px-4 py-12">
       <GraphQLError
@@ -20,8 +18,8 @@ export function ProfileRouteError({ error }: ErrorComponentProps) {
 
 // Observe the loader's existing request without starting another fetch or changing its retry budget.
 export function ProfileQueryStatus({ pending = false }: { pending?: boolean }) {
-  const client = queryDependencies.useQueryClient();
-  const router = routerDependencies.useRouter();
+  const client = useQueryClient();
+  const router = useRouter();
   const { handle, profileId } = useParams({ strict: false });
   const subscribe = useCallback(
     (notify: () => void) => client.getQueryCache().subscribe(notify),

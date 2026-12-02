@@ -1,22 +1,15 @@
-import { createRouter } from '@tanstack/react-router';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { userMenuDependencies } from '#src/components/user-menu.js';
-import { themeToggleDependencies } from '#src/components/theme-toggle.js';
-import { uploadQueueToastManagerDependencies } from '#src/components/upload/upload-queue-toast-manager.js';
-import { routerDevtoolsDependencies } from '#src/dependencies/routerDevtools.js';
-import { replaceDependencies } from '../replace-dependencies.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryHistory, createRoute } from '@tanstack/react-router';
+import { createMemoryHistory, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { parseBrowseSearch } from '#src/features/browse/index.js';
-import { Route as RootRoute } from '#src/routes/__root.js';
-import { HomePage } from '#src/routes/index.js';
+import { parseBrowseSearch } from '@/features/browse';
+import { Route as RootRoute } from '@/routes/__root';
+import { HomePage } from '@/routes/index';
 
-replaceDependencies(userMenuDependencies, { UserMenu: () => null });
-replaceDependencies(themeToggleDependencies, { ThemeToggle: () => null });
-replaceDependencies(uploadQueueToastManagerDependencies, { UploadQueueToastManager: () => null });
-replaceDependencies(routerDevtoolsDependencies, { TanStackRouterDevtools: () => null });
+vi.mock('@/components/user-menu', () => ({ UserMenu: () => null }));
+vi.mock('@/components/theme-toggle', () => ({ ThemeToggle: () => null }));
+vi.mock('@/components/upload/upload-queue-toast-manager', () => ({ UploadQueueToastManager: () => null }));
+vi.mock('@tanstack/router-devtools', () => ({ TanStackRouterDevtools: () => null }));
 
 function renderNavigation(initialEntry: string) {
   vi.stubGlobal(
@@ -54,7 +47,7 @@ function renderNavigation(initialEntry: string) {
   });
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <routerDependencies.RouterProvider router={router} />
+      <RouterProvider router={router} />
     </QueryClientProvider>
   );
 

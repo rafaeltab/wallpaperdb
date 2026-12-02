@@ -1,18 +1,19 @@
-import { userProfileDependencies } from '#src/lib/api/user.js';
-import { pictureBrowserDependencies } from '#src/features/picture-editor/adapters/browser.js';
-import { replaceDependencies } from '../replace-dependencies.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cdp, page, userEvent } from 'vitest/browser';
 import type {} from '@vitest/browser-playwright';
-import { ProfilePictureSettings } from '../../src/components/profile/profile-picture-settings.js';
-import { profileQueryKey } from '../../src/features/profile-management/adapters/query.js';
-import { UserApiError, type Profile } from '../../src/lib/api/user.js';
-
+import { ProfilePictureSettings } from '../../src/components/profile/profile-picture-settings';
+import { profileQueryKey } from '../../src/features/profile-management/adapters/query';
+import { userApi, UserApiError, type Profile } from '../../src/lib/api/user';
+import { openPictureSource } from '../../src/features/picture-editor/adapters/browser';
 import '../../src/index.css';
 
-replaceDependencies(pictureBrowserDependencies, {  openPictureSource: vi.fn(pictureBrowserDependencies.openPictureSource) });
+vi.mock('../../src/features/picture-editor/adapters/browser', async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import('../../src/features/picture-editor/adapters/browser')>();
+  return { ...original, openPictureSource: vi.fn(original.openPictureSource) };
+});
 
 const profile: Profile = {
   id: 'picture-editor-owner',
@@ -29,8 +30,8 @@ const profile: Profile = {
 const clients: QueryClient[] = [];
 
 beforeEach(() => {
-  vi.mocked(pictureBrowserDependencies.openPictureSource).mockReset();
-  vi.spyOn(userProfileDependencies.userApi, 'picturePolicy').mockResolvedValue({
+  vi.mocked(openPictureSource).mockReset();
+  vi.spyOn(userApi, 'picturePolicy').mockResolvedValue({
     output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
     maxOutputBytes: 5242880,
     acceptedSourceFormats: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
@@ -51,7 +52,7 @@ function mount(initial = profile) {
   });
   clients.push(client);
   client.setQueryDefaults(profileQueryKey(initial.id), {
-    queryFn: () => userProfileDependencies.userApi.ensureProfile({ tokenProvider: async () => null }),
+    queryFn: () => userApi.ensureProfile({ tokenProvider: async () => null }),
   });
   client.setQueryData(profileQueryKey(initial.id), initial);
   render(
@@ -105,7 +106,7 @@ it.each(['corrupt', 'over-budget'])(
       pictureUploadLimits: { ...profile.pictureUploadLimits, maxDecodedBytes: 4 * 1024 * 1024 },
     };
     const upload = vi
-      .spyOn(userProfileDependencies.userApi, 'uploadPicture')
+      .spyOn(userApi, 'uploadPicture')
       .mockResolvedValue({ ...owner, version: 2, pictureAssetId: 'replacement' });
     const bytes =
       failure === 'corrupt'
@@ -308,7 +309,7 @@ it.each([1280, 360])(
     let failUpload!: (cause: Error) => void;
     const file = await png();
     const url = URL.createObjectURL(file);
-    vi.mocked(pictureBrowserDependencies.openPictureSource).mockResolvedValueOnce({
+    vi.mocked(openPictureSource).mockResolvedValueOnce({
       width: 800,
       height: 400,
       preview: file,
@@ -319,7 +320,7 @@ it.each([1280, 360])(
       dispose: () => URL.revokeObjectURL(url),
     });
     const upload = vi
-      .spyOn(userProfileDependencies.userApi, 'uploadPicture')
+      .spyOn(userApi, 'uploadPicture')
       .mockImplementationOnce(
         () =>
           new Promise((_resolve, reject) => {
@@ -331,7 +332,7 @@ it.each([1280, 360])(
           type: 'https://wallpaperdb.test/problems/profile-version-conflict',
         })
       );
-    vi.spyOn(userProfileDependencies.userApi, 'ensureProfile')
+    vi.spyOn(userApi, 'ensureProfile')
       .mockRejectedValueOnce(new Error('Offline'))
       .mockResolvedValueOnce({ ...profile, version: 7, pictureAssetId: 'latest' });
     mount({ ...profile, pictureImportStatus: 'complete' });

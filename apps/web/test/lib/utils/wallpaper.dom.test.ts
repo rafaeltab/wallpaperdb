@@ -1,5 +1,4 @@
-import { wallpaperDownloadDependencies } from '#src/features/wallpaper-details/adapters/download.js';
-
+import { downloadVariant } from '@/features/wallpaper-details/adapters/download';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import {
   formatFileSize,
@@ -7,8 +6,8 @@ import {
   formatDate,
   truncateId,
   sortVariantsByQuality,
-} from '#src/lib/utils/wallpaper.js';
-import type { Variant } from '#src/lib/graphql/types.js';
+} from '@/lib/utils/wallpaper';
+import type { Variant } from '@/lib/graphql/types';
 
 describe('wallpaper utilities', () => {
   describe('formatFileSize', () => {
@@ -323,7 +322,7 @@ describe('wallpaper utilities', () => {
 
         mockCache.match.mockResolvedValueOnce(cachedResponse);
 
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockCache.match).toHaveBeenCalledWith(mockVariant.url);
         expect(mockFetch).not.toHaveBeenCalled();
@@ -335,7 +334,7 @@ describe('wallpaper utilities', () => {
 
         mockCache.match.mockResolvedValueOnce(cachedResponse);
 
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockFetch).not.toHaveBeenCalled();
       });
@@ -346,7 +345,7 @@ describe('wallpaper utilities', () => {
 
         mockCache.match.mockResolvedValueOnce(cachedResponse);
 
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockLink.click).toHaveBeenCalled();
         expect(mockLink.href).toContain('blob:');
@@ -361,7 +360,7 @@ describe('wallpaper utilities', () => {
         const response = new Response(blob);
         mockFetch.mockResolvedValueOnce(response);
 
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockFetch).toHaveBeenCalledWith(mockVariant.url);
       });
@@ -373,7 +372,7 @@ describe('wallpaper utilities', () => {
         const response = new Response(blob);
         mockFetch.mockResolvedValueOnce(response);
 
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockCache.put).toHaveBeenCalledWith(
           mockVariant.url,
@@ -388,7 +387,7 @@ describe('wallpaper utilities', () => {
         const response = new Response(blob);
         mockFetch.mockResolvedValueOnce(response);
 
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockLink.click).toHaveBeenCalled();
         expect(mockLink.href).toContain('blob:');
@@ -404,13 +403,13 @@ describe('wallpaper utilities', () => {
       });
 
       it('creates download link with correct filename', async () => {
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockLink.download).toBe('wallpaper-1920x1080.jpg');
       });
 
       it('uses format: wallpaper-{width}x{height}.{ext}', async () => {
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockLink.download).toMatch(/^wallpaper-\d+x\d+\.\w+$/);
       });
@@ -421,19 +420,19 @@ describe('wallpaper utilities', () => {
         const response = new Response(blob);
         mockFetch.mockResolvedValueOnce(response);
 
-        await wallpaperDownloadDependencies.downloadVariant(webpVariant);
+        await downloadVariant(webpVariant);
 
         expect(mockLink.download).toBe('wallpaper-1920x1080.webp');
       });
 
       it('clicks link programmatically', async () => {
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockLink.click).toHaveBeenCalled();
       });
 
       it('cleans up created link element', async () => {
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockLink.remove).toHaveBeenCalled();
       });
@@ -451,7 +450,7 @@ describe('wallpaper utilities', () => {
         const response = new Response(blob);
         mockFetch.mockResolvedValueOnce(response);
 
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockFetch).toHaveBeenCalledWith(mockVariant.url);
       });
@@ -461,7 +460,7 @@ describe('wallpaper utilities', () => {
         const response = new Response(blob);
         mockFetch.mockResolvedValueOnce(response);
 
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockCache.put).not.toHaveBeenCalled();
       });
@@ -471,7 +470,7 @@ describe('wallpaper utilities', () => {
         const response = new Response(blob);
         mockFetch.mockResolvedValueOnce(response);
 
-        await wallpaperDownloadDependencies.downloadVariant(mockVariant);
+        await downloadVariant(mockVariant);
 
         expect(mockLink.click).toHaveBeenCalled();
       });
@@ -483,7 +482,7 @@ describe('wallpaper utilities', () => {
         mockFetch.mockRejectedValueOnce(new Error('Network error'));
 
         // Should not throw
-        await expect(wallpaperDownloadDependencies.downloadVariant(mockVariant)).rejects.toThrow(
+        await expect(downloadVariant(mockVariant)).rejects.toThrow(
           'Network error',
         );
       });
@@ -492,7 +491,7 @@ describe('wallpaper utilities', () => {
         mockCache.match.mockResolvedValueOnce(undefined);
         mockFetch.mockResolvedValueOnce(new Response(null, { status: 404, statusText: 'Not Found' }));
 
-        await expect(wallpaperDownloadDependencies.downloadVariant(mockVariant)).rejects.toThrow();
+        await expect(downloadVariant(mockVariant)).rejects.toThrow();
       });
     });
   });

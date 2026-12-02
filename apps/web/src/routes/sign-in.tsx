@@ -1,8 +1,6 @@
-import { createFileRoute } from '@tanstack/react-router';
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-
-import { SignInForm } from '#src/components/sign-in-form.js';
+import { useAuth } from '@clerk/react';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { SignInForm } from '@/components/sign-in-form';
 
 export const Route = createFileRoute('/sign-in')({
   component: SignInPage,
@@ -12,8 +10,8 @@ export const Route = createFileRoute('/sign-in')({
 });
 
 function SignInPage() {
-  const { isSignedIn, isLoaded } = clerkDependencies.useAuth();
-  const navigate = routerDependencies.useNavigate();
+  const { isSignedIn, isLoaded } = useAuth();
+  const navigate = useNavigate();
   const search = Route.useSearch();
 
   if (isLoaded && isSignedIn) {

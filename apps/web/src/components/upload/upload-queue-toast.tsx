@@ -1,5 +1,4 @@
-import { useCountdownDependencies } from '#src/hooks/useCountdown.js';
-import { queuePresentation } from '#src/features/upload-queue/index.js';
+import { queuePresentation } from '@/features/upload-queue';
 import {
   AlertCircle,
   Check,
@@ -13,11 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
-import { Button } from '#src/components/ui/button.js';
-import { Progress } from '#src/components/ui/progress.js';
-import type { QueuedFile } from '#src/contexts/upload-queue-context.js';
-
-import { cn } from '#src/lib/utils.js';
+import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
+import type { QueuedFile } from '@/contexts/upload-queue-context';
+import { useCountdown } from '@/hooks/useCountdown';
+import { cn } from '@/lib/utils';
 
 export interface UploadQueueToastProps {
   files: QueuedFile[];
@@ -77,7 +76,7 @@ export function UploadQueueToast({
   const [localExpanded, setLocalExpanded] = useState(false);
   const isExpanded = controlledExpanded ?? localExpanded;
   const setIsExpanded = onExpandedChange ?? setLocalExpanded;
-  const timeRemaining = useCountdownDependencies.useCountdown(pausedUntil);
+  const timeRemaining = useCountdown(pausedUntil);
 
   const { isUploading, isComplete, hasFailures } = queuePresentation({
     files,

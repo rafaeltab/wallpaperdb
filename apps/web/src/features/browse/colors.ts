@@ -1,4 +1,4 @@
-import type { ColorSort, ColorTargetName } from '#src/lib/graphql/types.js';
+import type { ColorSort, ColorTargetName } from '@/lib/graphql/types';
 
 export type MatchPreference = 'RELAXED' | 'FAVORITE' | 'STRICT';
 export const MATCH_PREFERENCES: readonly MatchPreference[] = ['RELAXED', 'FAVORITE', 'STRICT'];

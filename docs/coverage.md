@@ -12,7 +12,7 @@ Vitest uses [native Node configuration](../packages/vitest-config/src/index.ts) 
 
 Use the filename without its extension to select a test with `make test-focused`, for example `make test-focused PACKAGE=web ARGS=public-profile-page.dom.test`. Compiled suites use Turbo watch for their `test:watch` scripts so edits rebuild the test files.
 
-The [Vitest lint rules](../packages/biome-test-rules/src/native-vitest-config.ts) require a shared config helper and reject overrides of the module runner setting. Pass fake dependencies through explicit interfaces or replace methods on a dependency object in tests.
+The [Vitest lint rules](../packages/biome-test-rules/src/native-vitest-config.ts) require a shared config helper and reject overrides of the module runner setting. In native Node tests, pass fake dependencies through explicit interfaces or replace methods on a dependency object.
 
 The [shared JSON reporter](../packages/vitest-config/src/repo-relative-json.ts) writes repository-relative paths. The merger resolves those paths against its current checkout. The [CI validation job](../.github/workflows/ci.yml) runs `make coverage` and uploads the resulting LCOV report to Codecov.
 

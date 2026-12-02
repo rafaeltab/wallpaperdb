@@ -1,8 +1,8 @@
-import { graphqlQueryOptions } from '#src/features/request-admission/adapters/graphql.js';
+import { graphqlQueryOptions } from '@/features/request-admission/adapters/graphql';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { graphqlClient } from '#src/lib/graphql/client.js';
-import { SEARCH_WALLPAPERS } from '#src/lib/graphql/queries.js';
-import type { WallpaperConnection, WallpaperFilter, WallpaperSort } from '#src/lib/graphql/types.js';
+import { graphqlClient } from '@/lib/graphql/client';
+import { SEARCH_WALLPAPERS } from '@/lib/graphql/queries';
+import type { WallpaperConnection, WallpaperFilter, WallpaperSort } from '@/lib/graphql/types';
 
 interface UseWallpaperInfiniteQueryOptions {
   initialCursor?: string | null;
@@ -38,5 +38,3 @@ export function useWallpaperInfiniteQuery({
     initialPageParam: initialCursor,
   });
 }
-
-export const useWallpaperInfiniteQueryDependencies = { useWallpaperInfiniteQuery };

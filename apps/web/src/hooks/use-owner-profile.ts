@@ -1,7 +1,7 @@
 import { QueryClientContext } from '@tanstack/react-query';
 import { useCallback, useContext, useSyncExternalStore } from 'react';
-import { profileQueryKey } from '#src/components/profile-bootstrap.js';
-import type { Profile } from '#src/lib/api/user.js';
+import { profileQueryKey } from '@/components/profile-bootstrap';
+import type { Profile } from '@/lib/api/user';
 
 /** Observe the owner cache without changing the ensure query's fetch options. */
 export function useOwnerProfile(profileId: string) {

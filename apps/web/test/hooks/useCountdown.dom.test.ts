@@ -1,6 +1,6 @@
-import { useCountdownDependencies } from '#src/hooks/useCountdown.js';
 import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { useCountdown } from '@/hooks/useCountdown';
 
 describe('useCountdown', () => {
   beforeEach(() => {
@@ -12,25 +12,25 @@ describe('useCountdown', () => {
   });
 
   it('returns null when pausedUntil is null', () => {
-    const { result } = renderHook(() => useCountdownDependencies.useCountdown(null));
+    const { result } = renderHook(() => useCountdown(null));
     expect(result.current).toBeNull();
   });
 
   it('returns formatted time remaining when pausedUntil is in the future', () => {
     const pausedUntil = Date.now() + 45000;
-    const { result } = renderHook(() => useCountdownDependencies.useCountdown(pausedUntil));
+    const { result } = renderHook(() => useCountdown(pausedUntil));
     expect(result.current).toBe('45s');
   });
 
   it('returns null when pausedUntil is in the past', () => {
     const pausedUntil = Date.now() - 1000;
-    const { result } = renderHook(() => useCountdownDependencies.useCountdown(pausedUntil));
+    const { result } = renderHook(() => useCountdown(pausedUntil));
     expect(result.current).toBeNull();
   });
 
   it('decrements every second', () => {
     const pausedUntil = Date.now() + 10000;
-    const { result } = renderHook(() => useCountdownDependencies.useCountdown(pausedUntil));
+    const { result } = renderHook(() => useCountdown(pausedUntil));
 
     expect(result.current).toBe('10s');
 
@@ -47,7 +47,7 @@ describe('useCountdown', () => {
 
   it('returns null when countdown reaches zero', () => {
     const pausedUntil = Date.now() + 3000;
-    const { result } = renderHook(() => useCountdownDependencies.useCountdown(pausedUntil));
+    const { result } = renderHook(() => useCountdown(pausedUntil));
 
     expect(result.current).toBe('3s');
 
@@ -59,7 +59,7 @@ describe('useCountdown', () => {
 
   it('updates when pausedUntil changes', () => {
     const { result, rerender } = renderHook<string | null, { pausedUntil: number | null }>(
-      ({ pausedUntil }: { pausedUntil: number | null }) => useCountdownDependencies.useCountdown(pausedUntil),
+      ({ pausedUntil }: { pausedUntil: number | null }) => useCountdown(pausedUntil),
       { initialProps: { pausedUntil: null } }
     );
 
@@ -72,13 +72,13 @@ describe('useCountdown', () => {
 
   it('formats minutes and seconds correctly', () => {
     const pausedUntil = Date.now() + 125000;
-    const { result } = renderHook(() => useCountdownDependencies.useCountdown(pausedUntil));
+    const { result } = renderHook(() => useCountdown(pausedUntil));
     expect(result.current).toBe('2m 5s');
   });
 
   it('cleans up interval on unmount', () => {
     const pausedUntil = Date.now() + 30000;
-    const { unmount } = renderHook(() => useCountdownDependencies.useCountdown(pausedUntil));
+    const { unmount } = renderHook(() => useCountdown(pausedUntil));
 
     const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
     unmount();

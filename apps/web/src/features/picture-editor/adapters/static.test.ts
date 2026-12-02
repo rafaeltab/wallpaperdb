@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
-import { initialPictureCrop, type PictureEncodingPolicy } from '../index.js';
-import { staticPictureJob } from './static.js';
+import { initialPictureCrop, type PictureEncodingPolicy } from '../index';
+import { staticPictureJob } from './static';
 
 afterEach(() => vi.unstubAllGlobals());
 

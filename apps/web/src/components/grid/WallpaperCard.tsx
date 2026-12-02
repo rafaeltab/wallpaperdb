@@ -1,15 +1,13 @@
-import { routerDependencies } from '#src/dependencies/router.js';
-import { notificationsDependencies } from '#src/dependencies/notifications.js';
-import { useWallpaperActions } from '#src/features/wallpaper-details/adapters/react.js';
+import { useWallpaperActions } from '@/features/wallpaper-details/adapters/react';
 import { useState } from 'react';
-
+import { Link } from '@tanstack/react-router';
 import { Eye, Download, Share2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
-import { Skeleton } from '#src/components/ui/skeleton.js';
-import { Tooltip, TooltipContent, TooltipTrigger } from '#src/components/ui/tooltip.js';
-
-import type { Wallpaper } from '#src/lib/graphql/types.js';
-import type { GridItemRendererProps } from './types.js';
+import type { Wallpaper } from '@/lib/graphql/types';
+import type { GridItemRendererProps } from './types';
 
 /**
  * Default renderer for wallpaper items in the grid.
@@ -46,7 +44,7 @@ export function WallpaperCard({
     e.stopPropagation();
 
     if (!wallpaper?.variants[0]) {
-      notificationsDependencies.toast.error('No wallpaper available to download');
+      toast.error('No wallpaper available to download');
       return;
     }
 
@@ -57,7 +55,7 @@ export function WallpaperCard({
     e.stopPropagation();
 
     if (!wallpaper) {
-      notificationsDependencies.toast.error('Cannot share this wallpaper');
+      toast.error('Cannot share this wallpaper');
       return;
     }
 
@@ -104,7 +102,7 @@ export function WallpaperCard({
           {/* Eye Icon - View Details */}
           <Tooltip>
             <TooltipTrigger asChild>
-              <routerDependencies.Link
+              <Link
                 aria-label="View details"
                 to="/wallpapers/$wallpaperId"
                 params={{ wallpaperId: wallpaper.wallpaperId }}
@@ -114,7 +112,7 @@ export function WallpaperCard({
                 className="inline-flex items-center justify-center size-8 rounded-[min(var(--radius-md),10px)] text-white hover:text-white hover:bg-white/20 transition-all"
               >
                 <Eye className="h-4 w-4" />
-              </routerDependencies.Link>
+              </Link>
             </TooltipTrigger>
             <TooltipContent>View details</TooltipContent>
           </Tooltip>

@@ -1,10 +1,9 @@
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-
+import { useAuth } from '@clerk/react';
 import { useEffect } from 'react';
-import { clearTokenProvider, setTokenProvider } from '#src/lib/auth/token-provider.js';
+import { clearTokenProvider, setTokenProvider } from '@/lib/auth/token-provider';
 
 export function AuthBridge({ children }: { children: React.ReactNode }) {
-  const { getToken, isLoaded } = clerkDependencies.useAuth();
+  const { getToken, isLoaded } = useAuth();
 
   useEffect(() => {
     if (isLoaded) {
@@ -17,5 +16,3 @@ export function AuthBridge({ children }: { children: React.ReactNode }) {
 
   return <>{children}</>;
 }
-
-export const authBridgeDependencies = { AuthBridge };

@@ -1,19 +1,18 @@
-import { userProfileDependencies } from '#src/lib/api/user.js';
 import {
   classifyAliases,
   aliasChangeDialog,
   aliasConflictMessage,
   type AliasCommand,
-} from '#src/features/profile-management/index.js';
+} from '@/features/profile-management';
 import { ChevronRight, Link2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { ProfileDialog } from '#src/components/profile/profile-dialog.js';
+import { ProfileDialog } from '@/components/profile/profile-dialog';
 import {
   historicalHandleUnavailableMessage,
   ProfileHistoricalHandles,
-} from '#src/components/profile/profile-historical-handles.js';
-import { useOwnerProfileMutation } from '#src/features/profile-management/adapters/query.js';
-import { Alert, AlertDescription } from '#src/components/ui/alert.js';
+} from '@/components/profile/profile-historical-handles';
+import { useOwnerProfileMutation } from '@/features/profile-management/adapters/query';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,9 +22,9 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '#src/components/ui/alert-dialog.js';
-import { Button } from '#src/components/ui/button.js';
-import { type Profile, UserApiError } from '#src/lib/api/user.js';
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { type Profile, UserApiError, userApi } from '@/lib/api/user';
 
 export function ProfileAliasSettings({
   profile,
@@ -51,10 +50,10 @@ export function ProfileAliasSettings({
     profile.id,
     ({ action, ...command }: AliasCommand) => {
       const options = { ...command, expectedProfileId: profile.id, tokenProvider };
-      if (action === 'reactivate' || action === 'keep') return userProfileDependencies.userApi.reactivateAlias(options);
+      if (action === 'reactivate' || action === 'keep') return userApi.reactivateAlias(options);
       return action === 'expire'
-        ? userProfileDependencies.userApi.expireAlias(options)
-        : userProfileDependencies.userApi.scheduleAliasRemoval(options);
+        ? userApi.expireAlias(options)
+        : userApi.scheduleAliasRemoval(options);
     },
     {
       onSuccess: (_updated: Profile, command: AliasCommand) => {

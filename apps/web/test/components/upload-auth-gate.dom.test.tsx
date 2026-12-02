@@ -1,15 +1,11 @@
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { uploadAuthGateDependencies } from '#src/components/upload-auth-gate.js';
-import { replaceDependencies } from '../replace-dependencies.js';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-replaceDependencies(clerkDependencies, {
+vi.mock('@clerk/react', () => ({
   useAuth: vi.fn(),
-});
+}));
 
-replaceDependencies(routerDependencies, {
+vi.mock('@tanstack/react-router', () => ({
   Link: ({
     children,
     to,
@@ -30,7 +26,10 @@ replaceDependencies(routerDependencies, {
   },
   useNavigate: () => vi.fn(),
   useRouter: () => ({ state: { location: { pathname: '/upload' } } }),
-});
+}));
+
+import { useAuth } from '@clerk/react';
+import { UploadAuthGate } from '@/components/upload-auth-gate';
 
 describe('UploadAuthGate', () => {
   beforeEach(() => {
@@ -38,12 +37,12 @@ describe('UploadAuthGate', () => {
   });
 
   it('shows sign-in CTA when user is not signed in', () => {
-    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: false, isLoaded: true });
+    (useAuth as Mock).mockReturnValue({ isSignedIn: false, isLoaded: true });
 
     render(
-      <uploadAuthGateDependencies.UploadAuthGate>
+      <UploadAuthGate>
         <div>Upload UI</div>
-      </uploadAuthGateDependencies.UploadAuthGate>,
+      </UploadAuthGate>,
     );
 
     expect(screen.getByTestId('upload-auth-gate')).toBeInTheDocument();
@@ -56,12 +55,12 @@ describe('UploadAuthGate', () => {
   });
 
   it('renders children when user is signed in', () => {
-    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true });
+    (useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true });
 
     render(
-      <uploadAuthGateDependencies.UploadAuthGate>
+      <UploadAuthGate>
         <div>Upload UI</div>
-      </uploadAuthGateDependencies.UploadAuthGate>,
+      </UploadAuthGate>,
     );
 
     expect(screen.getByText('Upload UI')).toBeInTheDocument();
@@ -69,24 +68,24 @@ describe('UploadAuthGate', () => {
   });
 
   it('returns null when auth is not loaded', () => {
-    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: false, isLoaded: false });
+    (useAuth as Mock).mockReturnValue({ isSignedIn: false, isLoaded: false });
 
     const { container } = render(
-      <uploadAuthGateDependencies.UploadAuthGate>
+      <UploadAuthGate>
         <div>Upload UI</div>
-      </uploadAuthGateDependencies.UploadAuthGate>,
+      </UploadAuthGate>,
     );
 
     expect(container.innerHTML).toBe('');
   });
 
   it('shows descriptive text explaining the user needs to sign in', () => {
-    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: false, isLoaded: true });
+    (useAuth as Mock).mockReturnValue({ isSignedIn: false, isLoaded: true });
 
     render(
-      <uploadAuthGateDependencies.UploadAuthGate>
+      <UploadAuthGate>
         <div>Upload UI</div>
-      </uploadAuthGateDependencies.UploadAuthGate>,
+      </UploadAuthGate>,
     );
 
     expect(screen.getByText(/sign in to upload wallpapers/i)).toBeInTheDocument();

@@ -59,5 +59,3 @@ export function useBrowseFilterPanel() {
 
   return context;
 }
-
-export const browseFilterPanelContextDependencies = { useBrowseFilterPanel };

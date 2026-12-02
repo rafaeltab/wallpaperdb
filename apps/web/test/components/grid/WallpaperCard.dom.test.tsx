@@ -1,36 +1,33 @@
-import { wallpaperDownloadDependencies } from '#src/features/wallpaper-details/adapters/download.js';
-import { wallpaperShareDependencies } from '#src/features/wallpaper-details/adapters/share.js';
-import { notificationsDependencies } from '#src/dependencies/notifications.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { replaceDependencies } from '../../replace-dependencies.js';
-
+import { downloadVariant } from '@/features/wallpaper-details/adapters/download';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { WallpaperCard } from '#src/components/grid/WallpaperCard.js';
-import type { GridItem } from '#src/components/grid/types.js';
-import type { Wallpaper } from '#src/lib/graphql/types.js';
+import { WallpaperCard } from '@/components/grid/WallpaperCard';
+import type { GridItem } from '@/components/grid/types';
+import type { Wallpaper } from '@/lib/graphql/types';
 
+import { shareWallpaper } from '@/features/wallpaper-details/adapters/share';
+import { toast } from 'sonner';
 import type { ComponentProps, ReactNode } from 'react';
 
 // Mock dependencies
-replaceDependencies(wallpaperDownloadDependencies, {
+vi.mock('@/features/wallpaper-details/adapters/download', () => ({
   downloadVariant: vi.fn(),
-});
+}));
 
-replaceDependencies(wallpaperShareDependencies, {
+vi.mock('@/features/wallpaper-details/adapters/share', () => ({
   shareWallpaper: vi.fn(),
-});
+}));
 
-replaceDependencies(notificationsDependencies, {
+vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),
     error: vi.fn(),
   },
-});
+}));
 
 // Mock TanStack Router Link
-replaceDependencies(routerDependencies, {
+vi.mock('@tanstack/react-router', () => ({
   Link: ({
     to,
     params,
@@ -57,7 +54,7 @@ replaceDependencies(routerDependencies, {
       {children}
     </a>
   ),
-});
+}));
 
 describe('WallpaperCard', () => {
   const mockWallpaper: Wallpaper = {
@@ -234,11 +231,11 @@ describe('WallpaperCard', () => {
       await user.tab();
       expect(screen.getByRole('button', { name: 'Download original' })).toHaveFocus();
       await user.keyboard(' ');
-      expect(wallpaperDownloadDependencies.downloadVariant).toHaveBeenCalledWith(mockWallpaper.variants[0]);
+      expect(downloadVariant).toHaveBeenCalledWith(mockWallpaper.variants[0]);
       await user.tab();
       expect(screen.getByRole('button', { name: 'Share' })).toHaveFocus();
       await user.keyboard('{Enter}');
-      expect(wallpaperShareDependencies.shareWallpaper).toHaveBeenCalledWith(mockWallpaper.wallpaperId);
+      expect(shareWallpaper).toHaveBeenCalledWith(mockWallpaper.wallpaperId);
       expect(onClick).toHaveBeenCalledTimes(1);
     });
 
@@ -305,7 +302,7 @@ describe('WallpaperCard', () => {
       fireEvent.click(downloadButton);
 
       await waitFor(() => {
-        expect(wallpaperDownloadDependencies.downloadVariant).toHaveBeenCalledWith(mockWallpaper.variants[0]);
+        expect(downloadVariant).toHaveBeenCalledWith(mockWallpaper.variants[0]);
       });
     });
 
@@ -347,13 +344,13 @@ describe('WallpaperCard', () => {
         fireEvent.click(actionButton);
 
         await waitFor(() => {
-          expect(notificationsDependencies.toast.error).toHaveBeenCalledWith('No wallpaper available to download');
+          expect(toast.error).toHaveBeenCalledWith('No wallpaper available to download');
         });
       }
     });
 
     it('shows error toast when download fails', async () => {
-      vi.mocked(wallpaperDownloadDependencies.downloadVariant).mockRejectedValueOnce(new Error('Download failed'));
+      vi.mocked(downloadVariant).mockRejectedValueOnce(new Error('Download failed'));
 
       render(<WallpaperCard {...defaultProps} isExpanded={true} />);
 
@@ -366,7 +363,7 @@ describe('WallpaperCard', () => {
         fireEvent.click(actionButton);
 
         await waitFor(() => {
-          expect(notificationsDependencies.toast.error).toHaveBeenCalledWith('Failed to download wallpaper');
+          expect(toast.error).toHaveBeenCalledWith('Failed to download wallpaper');
         });
       }
     });
@@ -387,7 +384,7 @@ describe('WallpaperCard', () => {
         fireEvent.click(shareButton);
 
         await waitFor(() => {
-          expect(wallpaperShareDependencies.shareWallpaper).toHaveBeenCalledWith(mockWallpaper.wallpaperId);
+          expect(shareWallpaper).toHaveBeenCalledWith(mockWallpaper.wallpaperId);
         });
       }
     });

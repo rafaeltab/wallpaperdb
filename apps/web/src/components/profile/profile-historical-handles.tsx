@@ -1,6 +1,6 @@
-import { classifyAliases, historicalHandleAvailability } from '#src/features/profile-management/index.js';
-import { Button } from '#src/components/ui/button.js';
-import type { HistoricalHandle, Profile } from '#src/lib/api/user.js';
+import { classifyAliases, historicalHandleAvailability } from '@/features/profile-management';
+import { Button } from '@/components/ui/button';
+import type { HistoricalHandle, Profile } from '@/lib/api/user';
 
 export function historicalHandleUnavailableMessage(history: HistoricalHandle): string | null {
   return historicalHandleAvailability(

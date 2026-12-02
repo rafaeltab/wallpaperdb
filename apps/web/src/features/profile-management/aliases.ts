@@ -1,4 +1,4 @@
-import type { AliasCommand } from './contract.js';
+import type { AliasCommand } from './contract';
 export function aliasChangeDialog(command: AliasCommand | null, currentHandle: string) {
   const handle = command?.handle ?? '';
   switch (command?.action) {

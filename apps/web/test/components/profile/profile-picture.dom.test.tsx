@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { profileQueryKey } from '#src/components/profile-bootstrap.js';
-import type { Profile } from '#src/lib/api/user.js';
-import { GET_PROFILE, GET_PROFILE_BY_HANDLE, GET_WALLPAPER } from '#src/lib/graphql/queries.js';
+import { profileQueryKey } from '@/components/profile-bootstrap';
+import type { Profile } from '@/lib/api/user';
+import { GET_PROFILE, GET_PROFILE_BY_HANDLE, GET_WALLPAPER } from '@/lib/graphql/queries';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProfilePicture } from '#src/components/profile/profile-picture.js';
+import { ProfilePicture } from '@/components/profile/profile-picture';
 
 const profile = {
   id: 'user_123',

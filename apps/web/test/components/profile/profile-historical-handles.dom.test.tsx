@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProfileHistoricalHandles } from '#src/components/profile/profile-historical-handles.js';
+import { ProfileHistoricalHandles } from '@/components/profile/profile-historical-handles';
 
 describe('Configured Handle history', () => {
   afterEach(() => vi.restoreAllMocks());

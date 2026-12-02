@@ -1,5 +1,4 @@
-import { env } from '#src/env.js';
-import { shareWallpaperLink } from '#src/features/wallpaper-details/index.js';
+import { shareWallpaperLink } from '@/features/wallpaper-details';
 
 /**
  * Share a wallpaper's detail page URL
@@ -10,7 +9,7 @@ import { shareWallpaperLink } from '#src/features/wallpaper-details/index.js';
  * @param wallpaperId - The wallpaper ID
  */
 export function shareWallpaper(wallpaperId: string) {
-  const basePath = env.VITE_BASE_PATH || '';
+  const basePath = import.meta.env.VITE_BASE_PATH || '';
   const url = `${window.location.origin}${basePath}/wallpapers/${wallpaperId}`;
 
   return shareWallpaperLink(url, {
@@ -20,5 +19,3 @@ export function shareWallpaper(wallpaperId: string) {
     copy: (url) => navigator.clipboard.writeText(url),
   });
 }
-
-export const wallpaperShareDependencies = { shareWallpaper };

@@ -1,6 +1,6 @@
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WallpaperGridSkeleton } from '#src/components/grid/WallpaperGridSkeleton.js';
+import { WallpaperGridSkeleton } from '@/components/grid/WallpaperGridSkeleton';
 
 let viewportWidth = 2560;
 

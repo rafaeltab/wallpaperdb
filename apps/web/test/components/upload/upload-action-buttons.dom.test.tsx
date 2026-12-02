@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { UploadActionButtons } from '#src/components/upload/upload-action-buttons.js';
+import { UploadActionButtons } from '@/components/upload/upload-action-buttons';
 
 function renderActionButtons(overrides: Partial<Parameters<typeof UploadActionButtons>[0]> = {}) {
   const defaultProps = {

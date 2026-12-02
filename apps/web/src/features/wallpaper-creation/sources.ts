@@ -1,4 +1,4 @@
-import type { WallpaperStatus } from './contract.js';
+import type { WallpaperStatus } from './contract';
 export type SourceMutation =
   | { readonly operation: 'add' }
   | { readonly operation: 'replace-one'; readonly targetSourceId: string };

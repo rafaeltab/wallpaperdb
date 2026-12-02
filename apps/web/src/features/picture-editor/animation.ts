@@ -1,4 +1,4 @@
-import type { PictureDecodedLimits } from './contract.js';
+import type { PictureDecodedLimits } from './contract';
 
 /** GIF delays follow browser playback: unspecified or <=10ms displays for 100ms. */
 export function pictureAnimationTiming(delays: readonly number[], repetitions?: number) {

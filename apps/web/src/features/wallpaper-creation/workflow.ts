@@ -1,4 +1,4 @@
-import type { CreationApi, CreationOutcome, WallpaperStatus } from './contract.js';
+import type { CreationApi, CreationOutcome, WallpaperStatus } from './contract';
 export async function uploadFirstSource<TFile>(
   api: CreationApi<TFile>,
   file: { readonly value: TFile; readonly size: number },

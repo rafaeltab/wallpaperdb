@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react';
-import type { GridItem, ItemSpan } from '#src/features/grid-layout/index.js';
-export type { GridItem, ItemSpan, SpanSize } from '#src/features/grid-layout/index.js';
+import type { GridItem, ItemSpan } from '@/features/grid-layout';
+export type { GridItem, ItemSpan, SpanSize } from '@/features/grid-layout';
 
 /**
  * Props passed to the item renderer component.

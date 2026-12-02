@@ -1,12 +1,16 @@
-import { createRouter } from '@tanstack/react-router';
 import { QueryClient } from '@tanstack/react-query';
-import { createMemoryHistory, createRootRoute, createRoute } from '@tanstack/react-router';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   loadCanonicalProfile,
   redirectHandleToCanonical,
   redirectProfileIdToCanonical,
-} from '#src/features/public-profile/adapters/routes.js';
+} from '@/features/public-profile/adapters/routes';
 
 const profile = {
   id: 'user_ada',

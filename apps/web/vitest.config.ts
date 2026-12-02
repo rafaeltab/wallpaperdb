@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite';
 import { TanStackRouterVite } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import { defineWebConfig } from '@wallpaperdb/vitest-config';
@@ -8,8 +9,8 @@ import { configDefaults, type ViteUserConfig } from 'vitest/config';
 const domTests = ['test/**/*.dom.test.{ts,tsx}'];
 
 export const configuration = {
-  plugins: [TanStackRouterVite({ addExtensions: true }), react()],
-  resolve: { alias: { '#src': fileURLToPath(new URL('./src', import.meta.url)) } },
+  plugins: [TanStackRouterVite(), react(), tailwindcss()],
+  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   test: {
     name: 'web',
     globals: true,

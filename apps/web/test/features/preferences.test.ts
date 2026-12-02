@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { parseTheme, resolvedTheme } from '#src/features/preferences/index.js';
+import { parseTheme, resolvedTheme } from '@/features/preferences';
 it('accepts saved theme choices and falls back for missing or invalid values', () => {
   expect(parseTheme('dark')).toBe('dark');
   expect(parseTheme('system')).toBe('system');

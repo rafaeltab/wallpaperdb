@@ -1,4 +1,4 @@
-import type { FileStatus } from './contract.js';
+import type { FileStatus } from './contract';
 export function acceptedUploads<T extends { type: string; size: number }>(
   selected: readonly T[],
   maxFiles?: number,

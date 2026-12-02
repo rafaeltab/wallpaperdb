@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { acceptedUploads, queuePresentation } from '#src/features/upload-queue/index.js';
+import { acceptedUploads, queuePresentation } from '@/features/upload-queue';
 it('accepts supported files within size and count limits while explaining rejected entries', () => {
   const files=[{type:'image/png',size:1},{type:'image/gif',size:1},{type:'image/jpeg',size:51*1024*1024},{type:'image/webp',size:1}];
   expect(acceptedUploads(files,1,50*1024*1024)).toEqual({files:[files[0]],rejectionMessage:'Only JPEG, PNG, and WebP images are supported. Images must be 50 MiB or smaller.'});

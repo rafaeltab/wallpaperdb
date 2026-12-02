@@ -29,7 +29,7 @@ import {
   UserIcon,
 } from 'lucide-react';
 import * as React from 'react';
-import { Example, ExampleWrapper } from '#src/components/example.js';
+import { Example, ExampleWrapper } from '@/components/example';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,9 +41,9 @@ import {
   AlertDialogMedia,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from '#src/components/ui/alert-dialog.js';
-import { Badge } from '#src/components/ui/badge.js';
-import { Button } from '#src/components/ui/button.js';
+} from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardAction,
@@ -52,7 +52,7 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-} from '#src/components/ui/card.js';
+} from '@/components/ui/card';
 import {
   Combobox,
   ComboboxContent,
@@ -60,7 +60,7 @@ import {
   ComboboxInput,
   ComboboxItem,
   ComboboxList,
-} from '#src/components/ui/combobox.js';
+} from '@/components/ui/combobox';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -77,9 +77,9 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-} from '#src/components/ui/dropdown-menu.js';
-import { Field, FieldGroup, FieldLabel } from '#src/components/ui/field.js';
-import { Input } from '#src/components/ui/input.js';
+} from '@/components/ui/dropdown-menu';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -87,8 +87,8 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '#src/components/ui/select.js';
-import { Textarea } from '#src/components/ui/textarea.js';
+} from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 
 export function ComponentExample() {
   return (

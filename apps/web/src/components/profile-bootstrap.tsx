@@ -1,20 +1,18 @@
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { queryDependencies } from '#src/dependencies/query.js';
-import { userProfileDependencies } from '#src/lib/api/user.js';
-import { pictureImportPollInterval, shouldClearOwnerProfile } from '#src/features/profile-management/index.js';
-
-import { useIsMutating, useQuery } from '@tanstack/react-query';
+import { pictureImportPollInterval, shouldClearOwnerProfile } from '@/features/profile-management';
+import { useAuth } from '@clerk/react';
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { userApi } from '@/lib/api/user';
 
 import {
   ownerProfileQueryRoot as profileQueryRoot,
   profileQueryKey,
-} from '#src/features/profile-management/adapters/query.js';
-export { profileQueryKey } from '#src/features/profile-management/adapters/query.js';
+} from '@/features/profile-management/adapters/query';
+export { profileQueryKey } from '@/features/profile-management/adapters/query';
 
 export function ProfileBootstrap() {
-  const { getToken, isLoaded, isSignedIn, userId } = clerkDependencies.useAuth();
-  const queryClient = queryDependencies.useQueryClient();
+  const { getToken, isLoaded, isSignedIn, userId } = useAuth();
+  const queryClient = useQueryClient();
   const previousUserId = useRef<string | null>(null);
   const activeUserId = isLoaded && isSignedIn ? userId : null;
   const writing = useIsMutating({ mutationKey: profileQueryKey(activeUserId ?? '') }) > 0;
@@ -33,7 +31,7 @@ export function ProfileBootstrap() {
   useQuery({
     queryKey: profileQueryKey(activeUserId ?? ''),
     queryFn: ({ signal }) =>
-      userProfileDependencies.userApi.ensureProfile({
+      userApi.ensureProfile({
         signal,
         expectedProfileId: activeUserId ?? undefined,
         tokenProvider: getToken,
@@ -46,5 +44,3 @@ export function ProfileBootstrap() {
 
   return null;
 }
-
-export const profileBootstrapDependencies = { ProfileBootstrap };

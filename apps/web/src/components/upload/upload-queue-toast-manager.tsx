@@ -1,18 +1,16 @@
-import { routerDependencies } from '#src/dependencies/router.js';
-import { notificationsDependencies } from '#src/dependencies/notifications.js';
-import { uploadQueueContextDependencies } from '#src/contexts/upload-queue-context.js';
-import { queuePresentation } from '#src/features/upload-queue/index.js';
-
+import { queuePresentation } from '@/features/upload-queue';
+import { useRouter } from '@tanstack/react-router';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-
-import { UploadQueueToast } from './upload-queue-toast.js';
+import { toast } from 'sonner';
+import { useUploadQueue } from '@/contexts/upload-queue-context';
+import { UploadQueueToast } from './upload-queue-toast';
 
 const AUTO_DISMISS_DELAY = 5000; // 5 seconds
 
 export function UploadQueueToastManager() {
   const { state, counts, progress, clearCompleted, retryFailed, stopQueue, resumeQueue } =
-    uploadQueueContextDependencies.useUploadQueue();
-  const router = routerDependencies.useRouter();
+    useUploadQueue();
+  const router = useRouter();
   const toastPrefix = useId();
   const toastGeneration = useRef(0);
   const toastId = useRef<string | null>(null);
@@ -75,7 +73,7 @@ export function UploadQueueToastManager() {
   useEffect(() => {
     if (!isVisible || !hasFiles) {
       if (toastId.current !== null) {
-        notificationsDependencies.toast.dismiss(toastId.current);
+        toast.dismiss(toastId.current);
         toastId.current = null;
       }
       return;
@@ -83,7 +81,7 @@ export function UploadQueueToastManager() {
 
     // A new batch gets a new identity even while the previous toast is exiting.
     toastId.current ??= `${toastPrefix}-${toastGeneration.current++}`;
-    notificationsDependencies.toast.custom(
+    toast.custom(
       () => (
         <UploadQueueToast
           files={state.files}
@@ -129,7 +127,7 @@ export function UploadQueueToastManager() {
   useEffect(
     () => () => {
       if (toastId.current !== null) {
-        notificationsDependencies.toast.dismiss(toastId.current);
+        toast.dismiss(toastId.current);
         toastId.current = null;
       }
     },
@@ -138,5 +136,3 @@ export function UploadQueueToastManager() {
 
   return null;
 }
-
-export const uploadQueueToastManagerDependencies = { UploadQueueToastManager };

@@ -3,7 +3,7 @@ import {
   createProfileEditor,
   type EditableProfile,
   type SaveResult,
-} from '#src/features/profile-editor/index.js';
+} from '@/features/profile-editor';
 
 const profile: EditableProfile = {
   id: 'owner',

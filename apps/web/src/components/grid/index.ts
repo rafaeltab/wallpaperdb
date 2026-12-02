@@ -1,7 +1,6 @@
-import { WallpaperGridSkeleton } from './WallpaperGridSkeleton.js';
 // Types
 
-export { MuuriGrid } from './strategies/index.js';
+export { MuuriGrid } from './strategies';
 export type {
   GridItem,
   GridItemRendererProps,
@@ -9,7 +8,7 @@ export type {
   GridStrategy,
   ItemSpan,
   SpanSize,
-} from './types.js';
+} from './types';
 // Utilities
 export {
   ASPECT_RATIO_THRESHOLDS,
@@ -18,9 +17,7 @@ export {
   getExpandedSpan,
   wallpapersToGridItems,
   wallpaperToGridItem,
-} from '#src/features/grid-layout/index.js';
+} from '@/features/grid-layout';
 // Components
-export { WallpaperCard } from './WallpaperCard.js';
-export { WallpaperGridSkeleton } from './WallpaperGridSkeleton.js';
-
-export const wallpaperGridPartsDependencies = { WallpaperGridSkeleton };
+export { WallpaperCard } from './WallpaperCard';
+export { WallpaperGridSkeleton } from './WallpaperGridSkeleton';

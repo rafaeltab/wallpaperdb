@@ -1,35 +1,29 @@
-import { env } from '#src/env.js';
-import { notificationsDependencies } from '#src/dependencies/notifications.js';
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { queryDevtoolsDependencies } from '#src/dependencies/queryDevtools.js';
-import { routerDevtoolsDependencies } from '#src/dependencies/routerDevtools.js';
-import { replaceDependencies } from './replace-dependencies.js';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-
+import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const { getToken } = (() => ({ getToken: vi.fn(async () => 'test-token') }))();
+const { getToken } = vi.hoisted(() => ({ getToken: vi.fn(async () => 'test-token') }));
 
-replaceDependencies(clerkDependencies, {
+vi.mock('@clerk/react', () => ({
   ClerkProvider: ({ children }: { children: ReactNode }) => children,
   useAuth: () => ({ getToken, isLoaded: true, isSignedIn: true, userId: 'user_navigation' }),
   useClerk: () => ({ signOut: vi.fn() }),
   useUser: () => ({ user: { fullName: 'Navigation User', primaryEmailAddress: null } }),
-});
-replaceDependencies(queryDevtoolsDependencies, { ReactQueryDevtools: () => null });
-replaceDependencies(routerDevtoolsDependencies, { TanStackRouterDevtools: () => null });
+}));
+vi.mock('@tanstack/react-query-devtools', () => ({ ReactQueryDevtools: () => null }));
+vi.mock('@tanstack/router-devtools', () => ({ TanStackRouterDevtools: () => null }));
 
 describe('App upload notification navigation', () => {
   afterEach(async () => {
-    await act(() => notificationsDependencies.toast.dismiss());
+    await act(() => toast.dismiss());
     cleanup();
     vi.unstubAllGlobals();
   });
 
   it('returns from Browse to an in-progress upload through its notification in the production provider tree', async () => {
-    const basePath = (env.VITE_BASE_PATH || '').replace(/\/$/, '');
+    const basePath = (import.meta.env.VITE_BASE_PATH || '').replace(/\/$/, '');
     window.history.replaceState({}, '', `${basePath}/upload`);
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: false,
@@ -61,7 +55,7 @@ describe('App upload notification navigation', () => {
       };
       return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
     }));
-    const { default: App } = await import('../src/App.js');
+    const { default: App } = await import('../src/App');
     const user = userEvent.setup();
     render(<App />);
 

@@ -1,5 +1,5 @@
 import { expect,it } from 'vitest';
-import { uploadFirstSource, type CreationApi } from '#src/features/wallpaper-creation/index.js';
+import { uploadFirstSource, type CreationApi } from '@/features/wallpaper-creation';
 it('records the candidate intent before acceptance and waits for durable Wallpaper publication',async()=>{
  const calls:string[]=[];let polls=0;
  const status={wallpaperId:'wallpaper-1',state:'awaiting-source' as const,assetId:'asset-1',sourceId:null,createdAt:'2026-10-22T00:00:00Z'};

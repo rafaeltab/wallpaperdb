@@ -1,9 +1,8 @@
-import { notificationsDependencies } from '#src/dependencies/notifications.js';
-import { wallpaperDownloadDependencies } from '#src/features/wallpaper-details/adapters/download.js';
-import { wallpaperShareDependencies } from '#src/features/wallpaper-details/adapters/share.js';
 import { useCallback, useLayoutEffect, useMemo } from 'react';
-
-import type { Variant } from '#src/lib/graphql/types.js';
+import { toast } from 'sonner';
+import type { Variant } from '@/lib/graphql/types';
+import { downloadVariant } from './download';
+import { shareWallpaper } from './share';
 
 export function useWallpaperActions(wallpaperId: string | undefined) {
   const lifetime = useMemo(() => ({ wallpaperId, active: false, generation: 0 }), [wallpaperId]);
@@ -20,20 +19,20 @@ export function useWallpaperActions(wallpaperId: string | undefined) {
   const share = useCallback(async () => {
     if (!lifetime.wallpaperId) return;
     const generation = lifetime.generation;
-    const result = await wallpaperShareDependencies.shareWallpaper(lifetime.wallpaperId);
+    const result = await shareWallpaper(lifetime.wallpaperId);
     if (!lifetime.active || lifetime.generation !== generation) return;
-    if (result === 'copied') notificationsDependencies.toast.success('Link copied to clipboard');
-    if (result === 'failed') notificationsDependencies.toast.error('Failed to copy link');
+    if (result === 'copied') toast.success('Link copied to clipboard');
+    if (result === 'failed') toast.error('Failed to copy link');
   }, [lifetime]);
 
   const download = useCallback(
     async (variant: Variant) => {
       const generation = lifetime.generation;
       try {
-        await wallpaperDownloadDependencies.downloadVariant(variant);
+        await downloadVariant(variant);
       } catch {
         if (lifetime.active && lifetime.generation === generation)
-          notificationsDependencies.toast.error('Failed to download wallpaper');
+          toast.error('Failed to download wallpaper');
       }
     },
     [lifetime]

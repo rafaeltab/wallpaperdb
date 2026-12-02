@@ -1,19 +1,26 @@
-import { createRouter } from '@tanstack/react-router';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { browseFilterPanelContextDependencies } from '#src/components/browse-filter-panel-context.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryHistory, createRootRoute, createRoute, Outlet } from '@tanstack/react-router';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from '@tanstack/react-router';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BrowseFilterPanelProvider } from '#src/components/browse-filter-panel-context.js';
-import { SearchBar } from '#src/components/search-bar.js';
-import { parseBrowseSearch } from '#src/features/browse/index.js';
-import { HomePage } from '#src/routes/index.js';
-import { triggerIntersection } from '../setup.js';
+import {
+  BrowseFilterPanelProvider,
+  useBrowseFilterPanel,
+} from '@/components/browse-filter-panel-context';
+import { SearchBar } from '@/components/search-bar';
+import { parseBrowseSearch } from '@/features/browse';
+import { HomePage } from '@/routes/index';
+import { triggerIntersection } from '../setup';
 
 function BrowseLayout() {
-  const { isOpen, toggle } = browseFilterPanelContextDependencies.useBrowseFilterPanel();
+  const { isOpen, toggle } = useBrowseFilterPanel();
   return (
     <>
       <SearchBar showFilterToggle isFilterPanelOpen={isOpen} onToggleFilters={toggle} />
@@ -46,7 +53,7 @@ function renderBrowse(initialEntry: string) {
   const router = createRouter({ routeTree: rootRoute.addChildren([browseRoute]), history });
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <routerDependencies.RouterProvider router={router} />
+      <RouterProvider router={router} />
     </QueryClientProvider>
   );
   return { router, view, queryClient };

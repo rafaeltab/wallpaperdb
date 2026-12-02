@@ -11,7 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from '#src/components/ui/alert-dialog.js';
+} from '@/components/ui/alert-dialog';
 
 export function BiographyExternalLink({ href, children }: { href?: string; children: ReactNode }) {
   const destination = normalizeProfileLink(href ?? '');

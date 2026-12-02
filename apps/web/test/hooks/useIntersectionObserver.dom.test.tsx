@@ -1,8 +1,8 @@
 import { act, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { clearIntersectionObservers, triggerIntersection } from '../setup.js';
-import { useIntersectionObserver } from '#src/hooks/useIntersectionObserver.js';
+import { clearIntersectionObservers, triggerIntersection } from '../setup';
+import { useIntersectionObserver } from '@/hooks/useIntersectionObserver';
 
 // Test component that uses the hook and exposes its state
 function TestComponent({

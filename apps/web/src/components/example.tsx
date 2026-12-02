@@ -1,4 +1,4 @@
-import { cn } from '#src/lib/utils.js';
+import { cn } from '@/lib/utils';
 
 function ExampleWrapper({ className, ...props }: React.ComponentProps<'div'>) {
   return (

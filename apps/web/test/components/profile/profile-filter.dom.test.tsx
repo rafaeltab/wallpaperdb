@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProfileFilter } from '#src/components/profile/profile-filter.js';
+import { ProfileFilter } from '@/components/profile/profile-filter';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);

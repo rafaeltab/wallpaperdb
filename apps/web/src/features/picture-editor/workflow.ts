@@ -1,4 +1,4 @@
-import { pictureSelection } from '#src/features/profile-management/index.js';
+import { pictureSelection } from '@/features/profile-management';
 import type {
   PictureCrop,
   PictureFile,
@@ -8,8 +8,8 @@ import type {
   PictureEditorSnapshot,
   PictureEncodingPolicy,
   PictureSelection,
-} from './contract.js';
-import { initialPictureCrop } from './crop.js';
+} from './contract';
+import { initialPictureCrop } from './crop';
 
 export function createPictureEditor<Input extends PictureFile, Bytes>(
   profile: PictureEditorProfile,

@@ -1,7 +1,6 @@
-import { authTokenDependencies } from '#src/lib/auth/token-provider.js';
-import { env } from '#src/env.js';
 import { GraphQLClient, type RequestMiddleware } from 'graphql-request';
-import { admissionError } from '#src/features/request-admission/adapters/graphql.js';
+import { admissionError } from '@/features/request-admission/adapters/graphql';
+import { getAuthToken } from '@/lib/auth/token-provider';
 
 function resolveGatewayUrl(url: string): string {
   if (url.startsWith('/') && typeof window !== 'undefined') {
@@ -11,10 +10,10 @@ function resolveGatewayUrl(url: string): string {
   return url;
 }
 
-const GATEWAY_URL = resolveGatewayUrl(env.VITE_GATEWAY_URL || '/gateway/graphql');
+const GATEWAY_URL = resolveGatewayUrl(import.meta.env.VITE_GATEWAY_URL || '/gateway/graphql');
 
 const authMiddleware: RequestMiddleware = async (request) => {
-  const token = await authTokenDependencies.getAuthToken();
+  const token = await getAuthToken();
   if (token) {
     const headers = new Headers(request.headers);
     headers.set('Authorization', `Bearer ${token}`);
@@ -38,5 +37,3 @@ export const graphqlClient = new GraphQLClient(GATEWAY_URL, {
 });
 
 export const request = graphqlClient.request.bind(graphqlClient);
-
-export const gatewayDependencies = { request };

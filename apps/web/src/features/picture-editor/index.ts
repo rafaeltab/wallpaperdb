@@ -11,8 +11,8 @@ export type {
   PictureEditorSnapshot,
   PictureCommand,
   PictureSaveResult,
-} from './contract.js';
-export { createPictureEditor } from './workflow.js';
+} from './contract';
+export { createPictureEditor } from './workflow';
 export {
   pictureCropNeedsEnlargement,
   initialPictureCrop,
@@ -20,9 +20,9 @@ export {
   zoomPictureCrop,
   wheelPictureCrop,
   pinchPictureCrop,
-} from './crop.js';
-export { decodePictureGif, pictureAnimationTiming } from './animation.js';
-export type { PictureGifStep } from './animation.js';
-export { encodePictureAnimation } from './webp-animation.js';
-export type { PictureEncodedFrame } from './webp-animation.js';
-export { pictureAnimationFramePlan } from './fitting.js';
+} from './crop';
+export { decodePictureGif, pictureAnimationTiming } from './animation';
+export type { PictureGifStep } from './animation';
+export { encodePictureAnimation } from './webp-animation';
+export type { PictureEncodedFrame } from './webp-animation';
+export { pictureAnimationFramePlan } from './fitting';

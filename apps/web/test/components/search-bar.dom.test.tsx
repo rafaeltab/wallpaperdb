@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { SearchBar } from '#src/components/search-bar.js';
+import { SearchBar } from '@/components/search-bar';
 
 describe('SearchBar', () => {
   it('renders a filter toggle button when requested', async () => {

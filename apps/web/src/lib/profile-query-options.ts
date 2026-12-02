@@ -1,6 +1,6 @@
-import { graphqlQueryOptions } from '#src/features/request-admission/adapters/graphql.js';
+import { graphqlQueryOptions } from '@/features/request-admission/adapters/graphql';
 import { queryOptions } from '@tanstack/react-query';
-import { fetchProfileByHandle, fetchProfileById } from '#src/lib/graphql/profiles.js';
+import { fetchProfileByHandle, fetchProfileById } from '@/lib/graphql/profiles';
 
 export function profileByHandleQueryOptions(handle: string) {
   return queryOptions({

@@ -1,8 +1,8 @@
-import { pictureBrowserDependencies } from '#src/features/picture-editor/adapters/browser.js';
 import { Blob as NativeBlob } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { initialPictureCrop, type PictureEncodingPolicy } from '#src/features/picture-editor/index.js';
+import { initialPictureCrop, type PictureEncodingPolicy } from '@/features/picture-editor';
+import { openPictureSource } from '@/features/picture-editor/adapters/browser';
 
 const policy: PictureEncodingPolicy = {
   output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
@@ -20,7 +20,7 @@ beforeEach(async () => {
   vi.stubGlobal('Worker', undefined);
   vi.stubGlobal('HTMLImageElement', class {});
   closed.mockReset(); draw.mockReset();
-  source = new Blob([await readFile('../web-e2e/fixtures/profile-small.png')]);
+  source = new Blob([await readFile(new URL('../../../web-e2e/fixtures/profile-small.png', import.meta.url))]);
   // Real canonical pixels from the browser journey, with an encoder-added XMP chunk.
   const bytes = await readFile(new URL('../fixtures/profile-canonical.webp', import.meta.url));
   bytes[20] |= 4;
@@ -56,8 +56,8 @@ it.each(['png', 'gif'])('serializes %s fallback jobs until a canceled native enc
       else callbacks.push(callback);
     },
   }) });
-  const firstSource = await pictureBrowserDependencies.openPictureSource(file, new AbortController().signal, limits);
-  const secondSource = await pictureBrowserDependencies.openPictureSource(file, new AbortController().signal, limits);
+  const firstSource = await openPictureSource(file, new AbortController().signal, limits);
+  const secondSource = await openPictureSource(file, new AbortController().signal, limits);
   const requests: Promise<Blob>[] = [];
   vi.useFakeTimers();
   try {
@@ -93,7 +93,7 @@ it.each(['png', 'gif'])('serializes %s fallback jobs until a canceled native enc
 });
 
 it('returns metadata-free WebP through the yielding fallback and releases decoded bitmaps', async () => {
-  const picture = await pictureBrowserDependencies.openPictureSource(source, new AbortController().signal);
+  const picture = await openPictureSource(source, new AbortController().signal);
   expect(picture).toMatchObject({ width: 32, height: 48 });
   const result = await picture.process(initialPictureCrop(picture), policy, new AbortController().signal);
   expect(result.type).toBe('image/webp');
@@ -107,7 +107,7 @@ it('returns metadata-free WebP through the yielding fallback and releases decode
 });
 
 it('rejects an encoded result exceeding the effective output byte limit', async () => {
-  const picture = await pictureBrowserDependencies.openPictureSource(source, new AbortController().signal);
+  const picture = await openPictureSource(source, new AbortController().signal);
   await expect(picture.process(initialPictureCrop(picture), { ...policy, maxOutputBytes: 1 }, new AbortController().signal)).rejects.toThrow('Processed picture exceeds');
   expect(closed).toHaveBeenCalledTimes(2);
   picture.dispose();
@@ -115,14 +115,14 @@ it('rejects an encoded result exceeding the effective output byte limit', async 
 
 it('reports unsupported browser WebP encoding instead of returning another format', async () => {
   encoded = new Blob(['jpeg'], { type: 'image/jpeg' });
-  const picture = await pictureBrowserDependencies.openPictureSource(source, new AbortController().signal);
+  const picture = await openPictureSource(source, new AbortController().signal);
   await expect(picture.process(initialPictureCrop(picture), policy, new AbortController().signal)).rejects.toThrow('cannot encode WebP');
   expect(closed).toHaveBeenCalledTimes(2);
   picture.dispose();
 });
 
 it('cancels fallback drawing without returning partially processed bytes', async () => {
-  const picture = await pictureBrowserDependencies.openPictureSource(source, new AbortController().signal);
+  const picture = await openPictureSource(source, new AbortController().signal);
   const controller = new AbortController();
   draw.mockImplementation(() => controller.abort());
   await expect(picture.process(initialPictureCrop(picture), policy, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
@@ -131,7 +131,7 @@ it('cancels fallback drawing without returning partially processed bytes', async
 });
 
 it('disposes outstanding processing and refuses further work from an abandoned source', async () => {
-  const picture = await pictureBrowserDependencies.openPictureSource(source, new AbortController().signal);
+  const picture = await openPictureSource(source, new AbortController().signal);
   const crop = initialPictureCrop(picture);
   const processing = picture.process(crop, policy, new AbortController().signal);
   picture.dispose();
@@ -147,7 +147,7 @@ it('falls back for preview and processing when the worker module fails after con
     postMessage() { queueMicrotask(() => this.onerror?.(new Event('error'))); }
     terminate() { terminated(); }
   });
-  const picture = await pictureBrowserDependencies.openPictureSource(source, new AbortController().signal);
+  const picture = await openPictureSource(source, new AbortController().signal);
   const result = await picture.process(initialPictureCrop(picture), policy, new AbortController().signal);
   expect(result.type).toBe('image/webp');
   expect(terminated).toHaveBeenCalledTimes(2);
@@ -162,6 +162,6 @@ it('retains explicit worker decode failures without retrying unsupported image d
     postMessage() { queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data: { ok: false, message: 'Invalid image data.' } }))); }
     terminate() {}
   });
-  await expect(pictureBrowserDependencies.openPictureSource(source, new AbortController().signal)).rejects.toThrow('Invalid image data.');
+  await expect(openPictureSource(source, new AbortController().signal)).rejects.toThrow('Invalid image data.');
   expect(closed).not.toHaveBeenCalled();
 });

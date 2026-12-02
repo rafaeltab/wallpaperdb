@@ -1,6 +1,5 @@
-import { wallpaperGridPartsDependencies } from '#src/components/grid/index.js';
-import type { Wallpaper } from '#src/lib/graphql/types.js';
-import { MuuriGrid, wallpapersToGridItems } from './grid/index.js';
+import type { Wallpaper } from '@/lib/graphql/types';
+import { MuuriGrid, WallpaperGridSkeleton, wallpapersToGridItems } from './grid';
 
 interface WallpaperGridProps {
   wallpapers: Wallpaper[];
@@ -15,7 +14,7 @@ export function WallpaperGrid({
   isLoading = false,
   isLoadingMore = false,
 }: WallpaperGridProps) {
-  if (isLoading) return <wallpaperGridPartsDependencies.WallpaperGridSkeleton />;
+  if (isLoading) return <WallpaperGridSkeleton />;
   const items = wallpapersToGridItems(wallpapers);
 
   return (
@@ -38,5 +37,3 @@ export function WallpaperGrid({
     </>
   );
 }
-
-export const wallpaperGridDependencies = { WallpaperGrid };

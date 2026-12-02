@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export default defineBrowserConfig({
   plugins: [react(), tailwindcss()],
-  resolve: { alias: { '#src': fileURLToPath(new URL('./src', import.meta.url)) } },
+  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   optimizeDeps: {
     include: [
       // Pre-optimize app entries so cold starts do not reload active browser tests.

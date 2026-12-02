@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { pictureAnimationFramePlan } from '../../src/features/picture-editor/index.js';
+import { pictureAnimationFramePlan } from '../../src/features/picture-editor';
 
 it('combines excessive frame intervals without rounding or dropping elapsed time', () => {
   expect(pictureAnimationFramePlan([20, 20, 20, 20, 20], 40)).toEqual([

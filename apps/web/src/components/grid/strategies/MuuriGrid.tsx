@@ -1,15 +1,14 @@
-import { muuriDependencies } from '#src/dependencies/muuri.js';
-
+import { MuuriGrid as MuuriGridComponent, MuuriItem, useRefresh } from '@wallpaperdb/react-muuri';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createMuuriLayout, type GridLayoutState } from '#src/features/grid-layout/adapters/muuri.js';
-import type { GridItem, GridProps, ItemSpan } from '../types.js';
+import { createMuuriLayout, type GridLayoutState } from '@/features/grid-layout/adapters/muuri';
+import type { GridItem, GridProps, ItemSpan } from '../types';
 import {
   gridCellSize,
   gridItemDimensions,
   getDefaultSpan,
   getExpandedSpan,
-} from '#src/features/grid-layout/index.js';
-import { WallpaperCard } from '../WallpaperCard.js';
+} from '@/features/grid-layout';
+import { WallpaperCard } from '../WallpaperCard';
 
 interface GridItemWrapperProps {
   item: GridItem;
@@ -47,7 +46,7 @@ function GridItemWrapper({
   onMouseEnter,
   onMouseLeave,
 }: GridItemWrapperProps) {
-  const { refresh } = muuriDependencies.useRefresh();
+  const { refresh } = useRefresh();
   const prevSizeRef = useRef({ width, height });
 
   // Trigger layout when size changes
@@ -252,7 +251,7 @@ export function MuuriGrid({
 
   return (
     <div ref={containerRef} style={{ width: '100%' }}>
-      <muuriDependencies.MuuriGrid
+      <MuuriGridComponent
         layout={customLayout}
         layoutDuration={300}
         layoutEasing="ease-out"
@@ -270,7 +269,7 @@ export function MuuriGrid({
           );
 
           return (
-            <muuriDependencies.MuuriItem key={item.id}>
+            <MuuriItem key={item.id}>
               <div data-item-id={item.id} style={{ width: '100%', height: '100%' }}>
                 <GridItemWrapper
                   item={item}
@@ -285,10 +284,10 @@ export function MuuriGrid({
                   onMouseLeave={() => handleMouseLeave(item)}
                 />
               </div>
-            </muuriDependencies.MuuriItem>
+            </MuuriItem>
           );
         })}
-      </muuriDependencies.MuuriGrid>
+      </MuuriGridComponent>
     </div>
   );
 }

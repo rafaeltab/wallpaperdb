@@ -2545,11 +2545,14 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (!found) return;
     const descendants = await descendantsOf(anchor, observed, found.branch, landed, signal);
     if (!descendants.length) return;
+    const numbers = [-anchor.pr, ...descendants.map((item) => item.issue)];
+    if (await completed(directory(numbers))) return;
     await git(['fetch', 'origin', found.branch], signal);
     const tip = await git(['rev-parse', 'FETCH_HEAD'], signal);
     if (!(await isAncestor(found.commit, tip, signal))) return;
     const required = await affectedLandings(anchor, descendants, landed, signal);
     await maintainDescendants(
+      numbers,
       {
         anchor,
         commit: tip,
@@ -2624,13 +2627,13 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     );
   };
   const maintainDescendants = async (
+    numbers: readonly number[],
     landed: z.infer<typeof landing>,
     descendants: readonly CurrentLayer[],
     signal?: AbortSignal,
     closed: readonly number[] = []
   ) => {
     if (await oversizedMaintenance(landed, descendants)) return;
-    const numbers = [-landed.anchor.pr, ...descendants.map((item) => item.issue)];
     const dir = directory(numbers);
     if (await completed(dir)) return;
     if (

@@ -12,7 +12,7 @@ The regular Vitest configs enable coverage by default. Unit and integration conf
 
 [Web's Node and jsdom tests](../apps/web/vitest.config.ts) use the Vite module runner and report coverage for Web source. They load shared dependencies from their Node builds. The [runner decision](adr/0014-run-vitest-node-projects-with-native-node.md) explains why these dependency hits stay out of the Web unit report.
 
-Use the filename without its extension to select a test with `make test-focused`, for example `make test-focused PACKAGE=web ARGS=public-profile-page.dom.test`. Compiled suites use Turbo watch for their `test:watch` scripts so edits rebuild the test files. Use `make test-integration PACKAGE=ingestor` for the Ingestor telemetry availability tests. A focused run needs the peer service builds listed in [Ingestor’s Turbo config](../apps/ingestor/turbo.json).
+Use the filename without its extension to select a test with `make test-focused`, for example `make test-focused PACKAGE=web ARGS=public-profile-page.dom.test`. Compiled suites use Turbo watch for their `test:watch` scripts so edits rebuild the test files.
 
 The [Vitest lint rules](../packages/biome-test-rules/src/native-vitest-config.ts) require a shared config helper and reject overrides of the module runner setting. In native Node tests, pass fake dependencies through explicit interfaces or replace methods on a dependency object.
 

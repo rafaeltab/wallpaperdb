@@ -34,21 +34,15 @@ export function zodToJsonSchema(
   schema: z.ZodTypeAny,
   options?: ZodToJsonSchemaOptions
 ): JsonSchema {
-  // When no name is provided, we get the raw schema directly
-  // When a name is provided, extract the definition from the result
-  if (options?.name) {
-    const result = zodToJsonSchemaLib(schema, {
-      name: options.name,
-      target: options.target ?? "openApi3",
-      $refStrategy: "none",
-    }) as { definitions?: Record<string, JsonSchema> };
-
-    // Return the named definition if available, otherwise the full result
-    return result.definitions?.[options.name] ?? (result as JsonSchema);
-  }
-
-  return zodToJsonSchemaLib(schema, {
-    target: options?.target ?? "openApi3",
+  const { name, target } = options ?? {};
+  const result = zodToJsonSchemaLib(schema, {
+    name: name || undefined,
+    target: target ?? "openApi3",
     $refStrategy: "none",
-  }) as JsonSchema;
+  });
+  return (name ? namedDefinition(result, name) : result) as JsonSchema;
+}
+
+function namedDefinition(result: ReturnType<typeof zodToJsonSchemaLib>, name: string) {
+  return result.definitions?.[name] ?? result;
 }

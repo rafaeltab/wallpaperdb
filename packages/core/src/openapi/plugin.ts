@@ -134,51 +134,31 @@ export async function registerOpenAPI(
 ): Promise<void> {
   const routePrefix = options.routePrefix ?? "/documentation";
 
-  // Register shared schemas with Fastify (for both serialization and OpenAPI)
-  // These schemas can be referenced via $ref: '#/components/schemas/SchemaName'
-  app.addSchema({
-    $id: "HealthResponse",
-    ...(HealthResponseJsonSchema as object),
-  });
-  app.addSchema({
-    $id: "ReadyResponse",
-    ...(ReadyResponseJsonSchema as object),
-  });
-  app.addSchema({
-    $id: "ProblemDetails",
-    ...(ProblemDetailsJsonSchema as object),
-  });
-  app.addSchema({
-    $id: "ValidationProblemDetails",
-    ...(ValidationProblemDetailsJsonSchema as object),
-  });
+  registerSchemas(app, options.additionalSchemas);
+  await app.register(fastifySwagger, createSwaggerOptions(options));
 
-  // Register additional schemas from the service
-  if (options.additionalSchemas) {
-    for (const [name, schema] of Object.entries(options.additionalSchemas)) {
-      app.addSchema({
-        $id: name,
-        ...(schema as object),
-      });
-    }
-  }
+  registerMultipartDocumentation(app, options.multipartBodies);
 
-  // Build multipart body lookup map
-  const multipartBodyMap = new Map<string, JsonSchema>();
-  if (options.multipartBodies) {
-    for (const { url, schema } of options.multipartBodies) {
-      multipartBodyMap.set(url, schema);
-    }
-  }
+  // Register @fastify/swagger-ui for serving Swagger UI
+  await app.register(fastifySwaggerUi, {
+    routePrefix,
+    uiConfig: {
+      docExpansion: "list",
+      deepLinking: true,
+      defaultModelsExpandDepth: 3,
+      defaultModelExpandDepth: 3,
+    },
+    staticCSP: true,
+  });
+}
 
-  const openapiComponents: Record<string, unknown> = {};
-
-  if (options.securitySchemes) {
-    openapiComponents.securitySchemes = options.securitySchemes;
-  }
+function createSwaggerOptions(options: OpenAPIOptions): SwaggerOptions {
+  const multipartBodyMap = new Map(
+    (options.multipartBodies ?? []).map(({ url, schema }) => [url, schema])
+  );
 
   // Register @fastify/swagger for OpenAPI spec generation
-  const swaggerOptions: SwaggerOptions = {
+  return {
     openapi: {
       openapi: "3.0.3",
       info: {
@@ -187,7 +167,9 @@ export async function registerOpenAPI(
         description: options.description,
       },
       servers: options.servers,
-      ...(Object.keys(openapiComponents).length > 0 ? { components: openapiComponents } : {}),
+      ...(options.securitySchemes
+        ? { components: { securitySchemes: options.securitySchemes } }
+        : {}),
     },
     // refResolver tells swagger to use the schemas we added via addSchema
     refResolver: {
@@ -213,57 +195,52 @@ export async function registerOpenAPI(
       return { schema, url };
     },
   };
-  await app.register(fastifySwagger, swaggerOptions);
+}
 
-  // Add hook to modify OpenAPI spec after generation for multipart endpoints
-  const multipartBodies = options.multipartBodies;
-  if (multipartBodies && multipartBodies.length > 0) {
-    app.addHook("onReady", async () => {
-      const swagger = app.swagger();
-      for (const { url, schema, errorResponses } of multipartBodies) {
-        // Find the path in the generated spec
-        const pathItem = swagger.paths?.[url];
-        if (pathItem?.post) {
-          // Add requestBody for multipart (cast to allow modification)
-          const postOp = pathItem.post as {
-            requestBody?: unknown;
-            responses: Record<string, unknown>;
-          };
-          postOp.requestBody = {
-            required: true,
-            content: {
-              "multipart/form-data": {
-                schema: schema as Record<string, unknown>,
-              },
-            },
-          };
-          // Add error responses if defined
-          if (errorResponses) {
-            for (const { statusCode, description } of errorResponses) {
-              postOp.responses[statusCode] = {
-                description,
-                content: {
-                  "application/problem+json": {
-                    schema: { $ref: "#/components/schemas/ProblemDetails" },
-                  },
-                },
-              };
-            }
-          }
-        }
-      }
-    });
-  }
+function registerSchemas(
+  app: FastifyInstance,
+  additionalSchemas: OpenAPIOptions["additionalSchemas"]
+): void {
+  const builtIn = {
+    HealthResponse: HealthResponseJsonSchema,
+    ReadyResponse: ReadyResponseJsonSchema,
+    ProblemDetails: ProblemDetailsJsonSchema,
+    ValidationProblemDetails: ValidationProblemDetailsJsonSchema,
+  };
+  const schemas = [...Object.entries(builtIn), ...Object.entries(additionalSchemas ?? {})];
+  for (const [name, schema] of schemas) app.addSchema({ $id: name, ...(schema as object) });
+}
 
-  // Register @fastify/swagger-ui for serving Swagger UI
-  await app.register(fastifySwaggerUi, {
-    routePrefix,
-    uiConfig: {
-      docExpansion: "list",
-      deepLinking: true,
-      defaultModelsExpandDepth: 3,
-      defaultModelExpandDepth: 3,
-    },
-    staticCSP: true,
+function registerMultipartDocumentation(
+  app: FastifyInstance,
+  multipartBodies: OpenAPIOptions["multipartBodies"]
+): void {
+  if (!multipartBodies?.length) return;
+  app.addHook("onReady", async () => {
+    const paths = app.swagger().paths ?? {};
+    for (const body of multipartBodies) {
+      const post = paths[body.url]?.post;
+      if (post) documentMultipartPost(post, body);
+    }
   });
+}
+
+function documentMultipartPost(
+  post: { requestBody?: unknown; responses: Record<string, unknown> },
+  { schema, errorResponses }: MultipartBodySchema
+): void {
+  post.requestBody = {
+    required: true,
+    content: { "multipart/form-data": { schema } },
+  };
+  for (const { statusCode, description } of errorResponses ?? []) {
+    post.responses[statusCode] = {
+      description,
+      content: {
+        "application/problem+json": {
+          schema: { $ref: "#/components/schemas/ProblemDetails" },
+        },
+      },
+    };
+  }
 }

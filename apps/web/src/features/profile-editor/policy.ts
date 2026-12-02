@@ -1,5 +1,5 @@
 import { validateProfileMarkdown } from '@wallpaperdb/profile-markdown';
-import type { EditableProfile, ProfileField } from './contract.js';
+import type { EditableProfile, ProfileField } from './contract';
 
 export function aliasesToSchedule(profile: EditableProfile, value: string): string[] {
   const normalized = value

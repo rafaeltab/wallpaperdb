@@ -1,1 +1,1 @@
-export { MuuriGrid } from './MuuriGrid.js';
+export { MuuriGrid } from './MuuriGrid';

@@ -1,7 +1,7 @@
-import { pictureBrowserDependencies } from '#src/features/picture-editor/adapters/browser.js';
 import { Blob as NativeBlob } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { openPictureSource } from '@/features/picture-editor/adapters/browser';
 
 // jsdom's Blob lacks arrayBuffer(); use the native Blob API for real header bytes.
 beforeEach(() => vi.stubGlobal('Blob', NativeBlob));
@@ -53,7 +53,7 @@ it.each([
           }
         : undefined
     );
-    const picture = await pictureBrowserDependencies.openPictureSource(
+    const picture = await openPictureSource(
       new Blob([input], { type: 'image/webp' }),
       new AbortController().signal
     );
@@ -71,7 +71,7 @@ it('rejects an ANMF frame even when a WebP has not declared animation', async ()
   const decode = vi.fn();
   vi.stubGlobal('Worker', undefined);
   vi.stubGlobal('createImageBitmap', decode);
-  await expect(pictureBrowserDependencies.openPictureSource(new Blob([input]), new AbortController().signal)).rejects.toThrow(
+  await expect(openPictureSource(new Blob([input]), new AbortController().signal)).rejects.toThrow(
     'Animated WebP pictures are not supported'
   );
   expect(decode).not.toHaveBeenCalled();
@@ -96,7 +96,7 @@ it.each(['worker', 'fallback'])(
     vi.stubGlobal('Worker', mode === 'worker' ? worker : undefined);
     vi.stubGlobal('OffscreenCanvas', mode === 'worker' ? vi.fn() : undefined);
     await expect(
-      pictureBrowserDependencies.openPictureSource(new Blob([fixture], { type: 'image/png' }), new AbortController().signal)
+      openPictureSource(new Blob([fixture], { type: 'image/png' }), new AbortController().signal)
     ).rejects.toThrow('Animated PNG pictures are not supported');
     expect(decode).not.toHaveBeenCalled();
     expect(worker).not.toHaveBeenCalled();
@@ -105,7 +105,7 @@ it.each(['worker', 'fallback'])(
 
 it('validates detected source bytes before decoding a misleading declared format', async () => {
   await expect(
-    pictureBrowserDependencies.openPictureSource(new Blob(['<svg/>'], { type: 'image/png' }), new AbortController().signal)
+    openPictureSource(new Blob(['<svg/>'], { type: 'image/png' }), new AbortController().signal)
   ).rejects.toThrow('Choose a valid JPEG, PNG, WebP, or GIF picture.');
 });
 
@@ -115,7 +115,7 @@ it('rejects animated WebP instead of silently flattening it in the static editor
   bytes.set(new TextEncoder().encode('WEBPVP8X'), 8);
   bytes[20] = 2;
   await expect(
-    pictureBrowserDependencies.openPictureSource(new Blob([bytes], { type: 'image/webp' }), new AbortController().signal)
+    openPictureSource(new Blob([bytes], { type: 'image/webp' }), new AbortController().signal)
   ).rejects.toThrow('Animated WebP pictures are not supported as an editor source.');
 });
 
@@ -123,7 +123,7 @@ it('honors cancellation before decoded source work can begin', async () => {
   const controller = new AbortController();
   controller.abort();
   await expect(
-    pictureBrowserDependencies.openPictureSource(new Blob([new Uint8Array([255, 216, 255])]), controller.signal)
+    openPictureSource(new Blob([new Uint8Array([255, 216, 255])]), controller.signal)
   ).rejects.toMatchObject({ name: 'AbortError' });
 });
 
@@ -132,7 +132,7 @@ it('rejects detected animated PNG before a generic bitmap can flatten it', async
   bytes.set([137, 80, 78, 71, 13, 10, 26, 10]);
   bytes.set(new TextEncoder().encode('acTL'), 12);
   await expect(
-    pictureBrowserDependencies.openPictureSource(new Blob([bytes], { type: 'image/png' }), new AbortController().signal)
+    openPictureSource(new Blob([bytes], { type: 'image/png' }), new AbortController().signal)
   ).rejects.toThrow('Animated PNG pictures are not supported as an editor source.');
 });
 it.each(['pq', 'hlg'])(
@@ -154,7 +154,7 @@ it.each(['pq', 'hlg'])(
     vi.stubGlobal('Worker', worker);
     vi.stubGlobal('OffscreenCanvas', class {});
     await expect(
-      pictureBrowserDependencies.openPictureSource(new Blob([fixture]), new AbortController().signal)
+      openPictureSource(new Blob([fixture]), new AbortController().signal)
     ).rejects.toThrow('color interpretation is not supported');
     expect(decode).not.toHaveBeenCalled();
     expect(worker).not.toHaveBeenCalled();

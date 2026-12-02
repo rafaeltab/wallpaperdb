@@ -1,23 +1,18 @@
-import { createFileRoute } from '@tanstack/react-router';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { browseFilterPanelContextDependencies } from '#src/components/browse-filter-panel-context.js';
-import { wallpaperGridPartsDependencies } from '#src/components/grid/index.js';
-import { loadMoreTriggerDependencies } from '#src/components/LoadMoreTrigger.js';
-import { wallpaperGridDependencies } from '#src/components/WallpaperGrid.js';
-import { useWallpaperInfiniteQueryDependencies } from '#src/hooks/useWallpaperInfiniteQuery.js';
-import { feedPresentation } from '#src/features/browse/index.js';
-
+import { feedPresentation } from '@/features/browse';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, ImageOff, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-
-import { ColorFilter } from '#src/components/color-filter/index.js';
-import { GraphQLError } from '#src/components/graphql-error.js';
-
-import { ProfileFilter } from '#src/components/profile/profile-filter.js';
-import { Badge } from '#src/components/ui/badge.js';
-import { Button } from '#src/components/ui/button.js';
-import { Card, CardContent } from '#src/components/ui/card.js';
-
+import { useBrowseFilterPanel } from '@/components/browse-filter-panel-context';
+import { ColorFilter } from '@/components/color-filter';
+import { GraphQLError } from '@/components/graphql-error';
+import { WallpaperGridSkeleton } from '@/components/grid';
+import { LoadMoreTrigger } from '@/components/LoadMoreTrigger';
+import { ProfileFilter } from '@/components/profile/profile-filter';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { WallpaperGrid } from '@/components/WallpaperGrid';
+import { useWallpaperInfiniteQuery } from '@/hooks/useWallpaperInfiniteQuery';
 import {
   BROWSE_ASPECT_RATIO_OPTIONS,
   BROWSE_FORMAT_OPTIONS,
@@ -34,12 +29,12 @@ import {
   parseBrowseSearch,
   updateBrowseSearch,
   resolveClosestAspectRatioPreset,
-} from '#src/features/browse/index.js';
+} from '@/features/browse';
 import {
   type ColorPreference,
   colorPreferenceAppearance,
   colorPreferenceLabel,
-} from '#src/features/browse/index.js';
+} from '@/features/browse';
 
 export const Route = createFileRoute('/')({
   component: HomePage,
@@ -48,8 +43,8 @@ export const Route = createFileRoute('/')({
 
 export function HomePage() {
   const { after, color, colors, format, aspectRatio, profileId } = Route.useSearch();
-  const navigate = routerDependencies.useNavigate();
-  const { isOpen, homeNavigationVersion } = browseFilterPanelContextDependencies.useBrowseFilterPanel();
+  const navigate = useNavigate();
+  const { isOpen, homeNavigationVersion } = useBrowseFilterPanel();
   const deviceAspectRatioPreset = useDeviceAspectRatioPreset();
   const preferences = useMemo<readonly ColorPreference[]>(
     () => colors ?? (color ? [{ color: color.toUpperCase(), quality: 'FAVORITE' }] : []),
@@ -67,7 +62,7 @@ export function HomePage() {
     refetch,
     hasNextPage,
     fetchNextPage,
-  } = useWallpaperInfiniteQueryDependencies.useWallpaperInfiniteQuery({
+  } = useWallpaperInfiniteQuery({
     initialCursor: after ?? null,
     filter: buildWallpaperFilter(
       format,
@@ -167,7 +162,7 @@ export function HomePage() {
         />
       ) : (
         <>
-          <wallpaperGridDependencies.WallpaperGrid wallpapers={wallpapers} isLoadingMore={isFetchingNextPage} />
+          <WallpaperGrid wallpapers={wallpapers} isLoadingMore={isFetchingNextPage} />
           {error ? (
             <div className="max-w-2xl mx-auto px-4 py-6">
               <GraphQLError
@@ -178,7 +173,7 @@ export function HomePage() {
               />
             </div>
           ) : (
-            <loadMoreTriggerDependencies.LoadMoreTrigger
+            <LoadMoreTrigger
               onLoadMore={handleLoadMore}
               hasMore={hasNextPage ?? false}
               isLoading={isFetchingNextPage}
@@ -355,7 +350,7 @@ function getDeviceAspectRatioPreset(): BrowseAspectRatioPresetValue {
 }
 
 function LoadingState() {
-  return <wallpaperGridPartsDependencies.WallpaperGridSkeleton count={12} baseSize={375} gap={16} />;
+  return <WallpaperGridSkeleton count={12} baseSize={375} gap={16} />;
 }
 
 function EmptyState({ hasCursor, hasFilters }: { hasCursor: boolean; hasFilters: boolean }) {
@@ -368,10 +363,10 @@ function EmptyState({ hasCursor, hasFilters }: { hasCursor: boolean; hasFilters:
             <>
               <p className="text-muted-foreground mb-4">No wallpapers found from this point</p>
               <Button asChild>
-                <routerDependencies.Link to="/" search={(previous) => ({ ...previous, after: undefined })}>
+                <Link to="/" search={(previous) => ({ ...previous, after: undefined })}>
                   <ArrowLeft className="mr-2 h-4 w-4" />
                   Go to beginning
-                </routerDependencies.Link>
+                </Link>
               </Button>
             </>
           ) : hasFilters ? (
@@ -387,10 +382,10 @@ function EmptyState({ hasCursor, hasFilters }: { hasCursor: boolean; hasFilters:
                 No wallpapers found. Upload your first one!
               </p>
               <Button asChild>
-                <routerDependencies.Link to="/upload">
+                <Link to="/upload">
                   <Upload className="mr-2 h-4 w-4" />
                   Upload wallpaper
-                </routerDependencies.Link>
+                </Link>
               </Button>
             </>
           )}

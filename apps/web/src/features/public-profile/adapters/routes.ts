@@ -1,9 +1,9 @@
-import { canonicalProfileOutcome } from '../index.js';
-import { GatewayAdmissionError } from '#src/features/request-admission/adapters/graphql.js';
+import { canonicalProfileOutcome } from '../index';
+import { GatewayAdmissionError } from '@/features/request-admission/adapters/graphql';
 import type { QueryClient } from '@tanstack/react-query';
 import { notFound, redirect } from '@tanstack/react-router';
-import type { Profile } from '#src/lib/graphql/types.js';
-import { profileByHandleQueryOptions, profileByIdQueryOptions } from '#src/lib/profile-query-options.js';
+import type { Profile } from '@/lib/graphql/types';
+import { profileByHandleQueryOptions, profileByIdQueryOptions } from '@/lib/profile-query-options';
 
 export async function loadCanonicalProfile(
   queryClient: QueryClient,

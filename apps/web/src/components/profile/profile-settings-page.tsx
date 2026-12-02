@@ -1,31 +1,28 @@
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { userProfileDependencies } from '#src/lib/api/user.js';
-
+import { useAuth } from '@clerk/react';
 import { useQuery } from '@tanstack/react-query';
-
+import { Link } from '@tanstack/react-router';
 import { ArrowUpRight, Eye, Loader2 } from 'lucide-react';
 import { useState } from 'react';
-import { profileQueryKey } from '#src/components/profile-bootstrap.js';
-import { Alert, AlertDescription } from '#src/components/ui/alert.js';
-import { Button } from '#src/components/ui/button.js';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#src/components/ui/card.js';
-import type { Profile } from '#src/lib/api/user.js';
-import { ProfileAliasSettings } from './profile-alias-settings.js';
-import { ProfileBiography } from './profile-biography.js';
-import { ProfileDialog } from './profile-dialog.js';
-import { ProfileInlineField } from './profile-inline-field.js';
-import { ProfileOverview } from './profile-overview.js';
-import { ProfilePicture } from './profile-picture.js';
-import { ProfilePictureSettings } from './profile-picture-settings.js';
+import { profileQueryKey } from '@/components/profile-bootstrap';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { type Profile, userApi } from '@/lib/api/user';
+import { ProfileAliasSettings } from './profile-alias-settings';
+import { ProfileBiography } from './profile-biography';
+import { ProfileDialog } from './profile-dialog';
+import { ProfileInlineField } from './profile-inline-field';
+import { ProfileOverview } from './profile-overview';
+import { ProfilePicture } from './profile-picture';
+import { ProfilePictureSettings } from './profile-picture-settings';
 
 export function ProfileSettingsPage() {
-  const { getToken, isLoaded, isSignedIn, userId } = clerkDependencies.useAuth();
+  const { getToken, isLoaded, isSignedIn, userId } = useAuth();
   const activeUserId = isLoaded && isSignedIn ? userId : null;
   const profileQuery = useQuery({
     queryKey: profileQueryKey(activeUserId ?? ''),
     queryFn: ({ signal }) =>
-      userProfileDependencies.userApi.ensureProfile({
+      userApi.ensureProfile({
         signal,
         expectedProfileId: activeUserId ?? undefined,
         tokenProvider: getToken,
@@ -45,9 +42,9 @@ export function ProfileSettingsPage() {
           </CardHeader>
           <CardContent>
             <Button asChild>
-              <routerDependencies.Link to="/sign-in" search={{ redirect: '/settings/profile' }}>
+              <Link to="/sign-in" search={{ redirect: '/settings/profile' }}>
                 Sign in
-              </routerDependencies.Link>
+              </Link>
             </Button>
           </CardContent>
         </Card>
@@ -139,7 +136,7 @@ function ProfileEditor({
             />
             <div className="mt-5 flex justify-end">
               <Button asChild variant="outline">
-                <routerDependencies.Link
+                <Link
                   to="/profiles/id/$profileId"
                   params={{ profileId: profile.id }}
                   target="_blank"
@@ -147,7 +144,7 @@ function ProfileEditor({
                 >
                   Open your profile
                   <ArrowUpRight className="size-4" />
-                </routerDependencies.Link>
+                </Link>
               </Button>
             </div>
           </ProfileDialog>

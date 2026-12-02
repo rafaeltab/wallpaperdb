@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { compositionLayout, moveColorBoundary, setColorPercentage, colorEditLimits, saveColorPreference, type ColorPreference } from '#src/features/browse/index.js';
+import { compositionLayout, moveColorBoundary, setColorPercentage, colorEditLimits, saveColorPreference, type ColorPreference } from '@/features/browse';
 const colors: ColorPreference[] = [
   { color: '#FF0000', quality: 'FAVORITE', percent: 30 },
   { name: 'BLUE', quality: 'STRICT', percent: 40 },

@@ -8,7 +8,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: process.env.VITE_BASE_PATH ?? '/',
   plugins: [
-    TanStackRouterVite({ addExtensions: true }), // Auto-generates route tree
+    TanStackRouterVite(), // Auto-generates route tree
     react(),
     tailwindcss(),
   ],
@@ -19,7 +19,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '#src': path.resolve(__dirname, './src'),
+      '@': path.resolve(__dirname, './src'),
     },
   },
 });

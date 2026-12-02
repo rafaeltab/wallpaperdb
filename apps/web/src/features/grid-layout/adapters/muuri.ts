@@ -1,5 +1,5 @@
 import type { LayoutFunction, MuuriItemInstance } from '@wallpaperdb/react-muuri';
-import { layoutGrid } from '../index.js';
+import { layoutGrid } from '../index';
 
 export interface GridLayoutState {
   expandedItemKey: string | null;

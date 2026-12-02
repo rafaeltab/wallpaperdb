@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearTokenProvider, setTokenProvider } from '#src/lib/auth/token-provider.js';
-import { graphqlClient } from '#src/lib/graphql/client.js';
+import { clearTokenProvider, setTokenProvider } from '@/lib/auth/token-provider';
+import { graphqlClient } from '@/lib/graphql/client';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);

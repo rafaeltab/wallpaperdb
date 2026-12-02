@@ -6,8 +6,8 @@ import type {
   ProfileEditorSnapshot,
   SavePhase,
   SaveResult,
-} from './contract.js';
-import { aliasesToSchedule, fieldError } from './policy.js';
+} from './contract';
+import { aliasesToSchedule, fieldError } from './policy';
 
 export function createProfileEditor(
   options: ProfileEditorOptions,

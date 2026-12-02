@@ -1,7 +1,7 @@
 import type {
   ProfileCommandAvailability,
   ProfileQueryOwnership,
-} from '#src/features/profile-management/index.js';
+} from '@/features/profile-management';
 
 export interface PictureDimensions {
   width: number;

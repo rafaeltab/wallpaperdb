@@ -1,5 +1,4 @@
-import { authTokenDependencies } from '#src/lib/auth/token-provider.js';
-import { env } from '#src/env.js';
+import { getAuthToken } from '@/lib/auth/token-provider';
 
 export interface PicturePolicy {
   output: { width: number; height: number; mimeType: 'image/webp'; colorSpace: 'srgb' };
@@ -411,8 +410,6 @@ function isProfile(value: unknown): value is Profile {
 }
 
 export const userApi = createUserApiClient({
-  baseUrl: env.VITE_USER_URL || '/user',
-  tokenProvider: authTokenDependencies.getAuthToken,
+  baseUrl: import.meta.env.VITE_USER_URL || '/user',
+  tokenProvider: getAuthToken,
 });
-
-export const userProfileDependencies = { userApi };

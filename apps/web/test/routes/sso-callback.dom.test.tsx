@@ -1,6 +1,3 @@
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { replaceDependencies } from '../replace-dependencies.js';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,18 +9,21 @@ const mockAuthenticateWithRedirectCallback = vi.fn(({ signInForceRedirectUrl, si
   />
 ));
 
-replaceDependencies(clerkDependencies, {
+vi.mock('@clerk/react', () => ({
   AuthenticateWithRedirectCallback: (props: Record<string, string>) => mockAuthenticateWithRedirectCallback(props),
-});
+}));
 
 const mockUseSearch = vi.fn(() => ({}));
 
-replaceDependencies(routerDependencies, {
+vi.mock('@tanstack/react-router', () => ({
+  createFileRoute: () => (config: Record<string, unknown>) => ({
+    ...config,
+    useSearch: () => mockUseSearch(),
+  }),
   useNavigate: () => vi.fn(),
-});
+}));
 
-import { Route, SSOCallbackPage } from '#src/routes/sso-callback.js';
-replaceDependencies(Route, { useSearch: mockUseSearch });
+import { SSOCallbackPage } from '@/routes/sso-callback';
 
 describe('SSOCallbackPage', () => {
   beforeEach(() => {

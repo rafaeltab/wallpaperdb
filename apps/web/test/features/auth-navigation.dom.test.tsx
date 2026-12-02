@@ -1,11 +1,9 @@
-import { routerDependencies } from '#src/dependencies/router.js';
-import { replaceDependencies } from '../replace-dependencies.js';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useAuthNavigation } from '#src/features/authentication/adapters/navigation.js';
+import { useAuthNavigation } from '@/features/authentication/adapters/navigation';
 
-const navigate = (() => vi.fn())();
-replaceDependencies(routerDependencies, { useNavigate: () => navigate });
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 
 afterEach(() => {
   vi.unstubAllGlobals();

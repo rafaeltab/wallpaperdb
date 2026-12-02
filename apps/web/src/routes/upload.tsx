@@ -1,21 +1,17 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { queryDependencies } from '#src/dependencies/query.js';
-import { notificationsDependencies } from '#src/dependencies/notifications.js';
-import { uploadAuthGateDependencies } from '#src/components/upload-auth-gate.js';
-import { uploadAdmissionDependencies } from '#src/components/upload/upload-admission.js';
-import { uploadQueueContextDependencies } from '#src/contexts/upload-queue-context.js';
-import { useCountdownDependencies } from '#src/hooks/useCountdown.js';
-
 import { AlertCircle, Check, Copy, FileImage, Loader2 } from 'lucide-react';
-
-import { UploadActionButtons } from '#src/components/upload/upload-action-buttons.js';
-
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#src/components/ui/card.js';
-import { Progress } from '#src/components/ui/progress.js';
-
-import { queuePresentation } from '#src/features/upload-queue/index.js';
-import { getQueueStatusText } from '#src/features/upload-queue/index.js';
-import { cn } from '#src/lib/utils.js';
+import { toast } from 'sonner';
+import { UploadAuthGate } from '@/components/upload-auth-gate';
+import { UploadActionButtons } from '@/components/upload/upload-action-buttons';
+import { WallpaperUploadSelection } from '@/components/upload/upload-admission';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Progress } from '@/components/ui/progress';
+import { MAX_FILES_PER_BATCH, useUploadQueue } from '@/contexts/upload-queue-context';
+import { useCountdown } from '@/hooks/useCountdown';
+import { queuePresentation } from '@/features/upload-queue';
+import { getQueueStatusText } from '@/features/upload-queue';
+import { cn } from '@/lib/utils';
 
 export const Route = createFileRoute('/upload')({
   component: UploadPage,
@@ -58,11 +54,11 @@ export function UploadPage() {
     cancelAll,
     stopQueue,
     resumeQueue,
-  } = uploadQueueContextDependencies.useUploadQueue();
-  const queryClient = queryDependencies.useQueryClient();
+  } = useUploadQueue();
+  const queryClient = useQueryClient();
 
   const { hasFiles, isUploading, isRunning, isComplete, hasFailures } = queuePresentation(state);
-  const timeRemaining = useCountdownDependencies.useCountdown(state.pausedUntil);
+  const timeRemaining = useCountdown(state.pausedUntil);
 
   const statusText = getQueueStatusText({
     isStopped: state.isStopped,
@@ -76,13 +72,13 @@ export function UploadPage() {
   });
 
   const handleFilesSelected = (files: File[]) => {
-    const remainingCapacity = uploadQueueContextDependencies.MAX_FILES_PER_BATCH - state.files.length;
+    const remainingCapacity = MAX_FILES_PER_BATCH - state.files.length;
     if (files.length > remainingCapacity && remainingCapacity > 0) {
-      notificationsDependencies.toast.warning(
-        `Only ${remainingCapacity} more files can be added (max ${uploadQueueContextDependencies.MAX_FILES_PER_BATCH})`
+      toast.warning(
+        `Only ${remainingCapacity} more files can be added (max ${MAX_FILES_PER_BATCH})`
       );
     } else if (remainingCapacity === 0) {
-      notificationsDependencies.toast.error(`Maximum of ${uploadQueueContextDependencies.MAX_FILES_PER_BATCH} files reached`);
+      toast.error(`Maximum of ${MAX_FILES_PER_BATCH} files reached`);
       return;
     }
     addFiles(files);
@@ -94,21 +90,21 @@ export function UploadPage() {
   };
 
   return (
-    <uploadAuthGateDependencies.UploadAuthGate>
+    <UploadAuthGate>
       <div data-testid="upload-page" className="max-w-2xl mx-auto px-4 py-8">
         <Card>
           <CardHeader>
             <CardTitle className="text-2xl">Upload wallpapers</CardTitle>
             <CardDescription>
-              Each image creates a separate wallpaper. Upload up to {uploadQueueContextDependencies.MAX_FILES_PER_BATCH} JPEG, PNG,
+              Each image creates a separate wallpaper. Upload up to {MAX_FILES_PER_BATCH} JPEG, PNG,
               or WebP images at a time.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
             {/* Drop Zone */}
-            <uploadAdmissionDependencies.WallpaperUploadSelection
+            <WallpaperUploadSelection
               onFilesSelected={handleFilesSelected}
-              maxFiles={uploadQueueContextDependencies.MAX_FILES_PER_BATCH - state.files.length}
+              maxFiles={MAX_FILES_PER_BATCH - state.files.length}
               disabled={isUploading}
             />
 
@@ -229,6 +225,6 @@ export function UploadPage() {
           </CardContent>
         </Card>
       </div>
-    </uploadAuthGateDependencies.UploadAuthGate>
+    </UploadAuthGate>
   );
 }

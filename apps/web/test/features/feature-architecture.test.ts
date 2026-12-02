@@ -2,9 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { featureArchitectureErrors } from './feature-architecture.js';
+import { featureArchitectureErrors } from './feature-architecture';
 
-const src = path.resolve('src');
+const src = path.resolve(import.meta.dirname, '../../src');
 function files(directory: string): string[] {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const filename = path.join(directory, entry.name);
@@ -12,10 +12,8 @@ function files(directory: string): string[] {
   });
 }
 it('keeps feature imports public, pure and acyclic', () => {
-  const sourceFiles = files(src);
-  expect(sourceFiles.length).toBeGreaterThan(0);
   const sources = new Map(
-    [...sourceFiles, ...files(path.resolve(src, '../test'))].map((filename) => [
+    [...files(src), ...files(path.resolve(src, '../test'))].map((filename) => [
       filename,
       fs.readFileSync(filename, 'utf8'),
     ])
@@ -33,7 +31,7 @@ describe('feature dependency enforcement', () => {
     expect(
       check({
         'features/editor/index.ts': 'export { edit } from "./workflow";',
-        'features/editor/workflow.ts': 'import { policy } from "#src/features/management/index.js";',
+        'features/editor/workflow.ts': 'import { policy } from "@/features/management";',
         'features/management/index.ts': 'export { policy } from "./policy";',
         'features/management/policy.ts': '',
         'features/consumer/index.ts': 'import { edit } from "../editor/index.ts";',
@@ -41,9 +39,9 @@ describe('feature dependency enforcement', () => {
     ).toEqual([]);
   });
   it.each([
-    '#src/features/management/policy.js',
+    '@/features/management/policy',
     '../management/policy.ts',
-    '#src/features/management/adapters/private.js',
+    '@/features/management/adapters/private',
   ])('rejects private cross-feature imports of %s', (specifier) => {
     expect(
       check({
@@ -58,7 +56,7 @@ describe('feature dependency enforcement', () => {
     expect(
       check({
         'components/field.tsx':
-          'import { useProfileEditor } from "#src/features/profile-editor/adapters/react.js";',
+          'import { useProfileEditor } from "@/features/profile-editor/adapters/react";',
         'features/profile-editor/index.ts': '',
         'features/profile-editor/adapters/react.ts': 'import React from "react";',
       })
@@ -74,7 +72,7 @@ describe('feature dependency enforcement', () => {
     expect(
       check({
         'components/field.tsx':
-          'import { helper } from "#src/features/profile-editor/adapters/helper.js";',
+          'import { helper } from "@/features/profile-editor/adapters/helper";',
         'features/profile-editor/index.ts': '',
         'features/profile-editor/adapters/helper.ts': '',
       }).join('\n')
@@ -83,7 +81,7 @@ describe('feature dependency enforcement', () => {
   it.each([
     'import "react";',
     'export * from "@tanstack/react-query";',
-    'import("#src/lib/api/user.js");',
+    'import("@/lib/api/user");',
     'require("../management/policy");',
     'import(variable);',
     'window.fetch("/");',
@@ -102,7 +100,7 @@ describe('feature dependency enforcement', () => {
     expect(
       check({
         'features/editor/index.ts':
-          'import { validateProfileMarkdown } from "@wallpaperdb/profile-markdown"; import type { Wallpaper } from "#src/lib/graphql/types.js";',
+          'import { validateProfileMarkdown } from "@wallpaperdb/profile-markdown"; import type { Wallpaper } from "@/lib/graphql/types";',
       })
     ).toEqual([]);
   });
@@ -116,9 +114,9 @@ describe('feature dependency enforcement', () => {
     expect(
       check({
         'features/profile-editor/index.ts': '',
-        'features/profile-editor/adapters/react.ts': 'import "#src/features/profile-management/index.js";',
+        'features/profile-editor/adapters/react.ts': 'import "@/features/profile-management";',
         'features/profile-management/index.ts': '',
-        'features/profile-management/adapters/query.ts': 'import "#src/features/profile-editor/index.js";',
+        'features/profile-management/adapters/query.ts': 'import "@/features/profile-editor";',
       }).join('\n')
     ).toContain('cycle');
   });
@@ -126,12 +124,12 @@ describe('feature dependency enforcement', () => {
     expect(
       check({
         'features/editor/index.ts':
-          'type Profile = import("#src/features/management/index.js").Profile; type Wallpaper = import("#src/lib/graphql/types.js").Wallpaper;',
+          'type Profile = import("@/features/management").Profile; type Wallpaper = import("@/lib/graphql/types").Wallpaper;',
         'features/management/index.ts': '',
       })
     ).toEqual([]);
   });
-  it.each(['#src/features/management/policy.js', '../management/policy.ts'])(
+  it.each(['@/features/management/policy', '../management/policy.ts'])(
     'rejects private type-query imports of %s',
     (specifier) => {
       expect(

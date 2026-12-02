@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createUploadQueue, MAX_FILES_PER_BATCH, type UploadResult } from '#src/features/upload-queue/index.js';
+import { createUploadQueue, MAX_FILES_PER_BATCH, type UploadResult } from '@/features/upload-queue';
 
 const response = {
   wallpaperId: 'wallpaper-1',

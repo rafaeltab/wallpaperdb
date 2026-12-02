@@ -1,10 +1,9 @@
-import { routerDependencies } from '#src/dependencies/router.js';
-import { embeddedWallpaperState, projectionRetryDelay } from '#src/features/public-profile/index.js';
-import { GraphQLError } from '#src/components/graphql-error.js';
-import { GatewayAdmissionError } from '#src/features/request-admission/adapters/graphql.js';
-
+import { embeddedWallpaperState, projectionRetryDelay } from '@/features/public-profile';
+import { GraphQLError } from '@/components/graphql-error';
+import { GatewayAdmissionError } from '@/features/request-admission/adapters/graphql';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
-import { useWallpaperQuery } from '#src/hooks/useWallpaperQuery.js';
+import { useWallpaperQuery } from '@/hooks/useWallpaperQuery';
 
 export function BiographyWallpaper({
   wallpaperId,
@@ -69,7 +68,7 @@ export function BiographyWallpaper({
   return (
     <span className="my-4 block overflow-hidden rounded-xl border bg-muted/30">
       {errorDisplay}
-      <routerDependencies.Link
+      <Link
         to="/wallpapers/$wallpaperId"
         params={{ wallpaperId }}
         className="block outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -83,7 +82,7 @@ export function BiographyWallpaper({
           className="max-h-96 w-full object-contain"
         />
         <span className="block px-3 py-2 text-sm font-medium text-primary">View wallpaper</span>
-      </routerDependencies.Link>
+      </Link>
     </span>
   );
 }

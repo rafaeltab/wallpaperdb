@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { createWallpaperSourceBatch, type SourceBatchApi } from '#src/features/wallpaper-creation/index.js';
+import { createWallpaperSourceBatch, type SourceBatchApi } from '@/features/wallpaper-creation';
 
 it('keeps one initial Wallpaper through independent rejection and retry without uploading successful Sources again', async () => {
   let revision = 0;
@@ -261,7 +261,7 @@ it('resumes a saved inspecting first candidate after reload without replacing it
   expect(intents).toEqual(['retained-candidate']);
 });
 it('retries a stale additional candidate against current membership and never repeats a successful file', async () => {
-  const { SourceIntakeError } = await import('#src/features/wallpaper-creation/index.js');
+  const { SourceIntakeError } = await import('@/features/wallpaper-creation');
   const uploads: string[] = [],
     cancellations: string[] = [];
   let revision = 1,
@@ -566,7 +566,7 @@ it('captures replacement intent through failure, retry and resumed candidate wit
 });
 
 it('requires explicit selection of the winner when a competing replacement retires the captured target', async () => {
-  const { SourceIntakeError } = await import('#src/features/wallpaper-creation/index.js');
+  const { SourceIntakeError } = await import('@/features/wallpaper-creation');
   const wallpaper = {
     wallpaperId: 'published',
     assetId: 'asset',

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { UploadDropZone } from '#src/components/upload/upload-drop-zone.js';
+import { UploadDropZone } from '@/components/upload/upload-drop-zone';
 
 function createMockFile(name = 'test.jpg', type = 'image/jpeg'): File {
   return new File(['test'], name, { type });

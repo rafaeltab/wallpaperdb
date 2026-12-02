@@ -1,7 +1,7 @@
 import type { ComponentProps } from 'react';
-import { Button } from '#src/components/ui/button.js';
-import { Tooltip, TooltipContent, TooltipTrigger } from '#src/components/ui/tooltip.js';
-import { cn } from '#src/lib/utils.js';
+import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 
 export function ProfileActionButton({
   label,

@@ -1,4 +1,4 @@
-import type { LayoutItem } from './contract.js';
+import type { LayoutItem } from './contract';
 
 interface FreeRect {
   x: number;

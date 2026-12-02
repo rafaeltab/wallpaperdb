@@ -1,4 +1,4 @@
-import type { VariantSelection, DetailCommand, SharePort } from './contract.js';
+import type { VariantSelection, DetailCommand, SharePort } from './contract';
 export function resolveVariantIndex(
   selection: VariantSelection,
   wallpaperId: string,

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { GatewayAdmissionError, shouldRetryRequest, requestRetryDelay, shouldRefreshRequest, retryAfterDelay } from '#src/features/request-admission/index.js';
+import { GatewayAdmissionError, shouldRetryRequest, requestRetryDelay, shouldRefreshRequest, retryAfterDelay } from '@/features/request-admission';
 it('uses one automatic retry for rate limits and none for overload or ordinary errors', () => {
   expect(shouldRetryRequest(0,new GatewayAdmissionError(429,1000))).toBe(true);
   expect(shouldRetryRequest(1,new GatewayAdmissionError(429,1000))).toBe(false);

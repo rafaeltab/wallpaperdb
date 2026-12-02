@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { updateBrowseSearch, normalizeProfileSearch } from '#src/features/browse/index.js';
+import { updateBrowseSearch, normalizeProfileSearch } from '@/features/browse';
 
 it('resets pagination when changing a filter and preserves the other filters', () => {
   const previous = { after: 'page-2', profileId: 'ada', format: 'png' as const, color: '#FF0000' };

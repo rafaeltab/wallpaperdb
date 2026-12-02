@@ -1,7 +1,7 @@
-import { acceptedUploads } from '#src/features/upload-queue/index.js';
+import { acceptedUploads } from '@/features/upload-queue';
 import { Upload } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
-import { cn } from '#src/lib/utils.js';
+import { cn } from '@/lib/utils';
 
 export interface UploadDropZoneProps {
   onFilesSelected: (files: File[]) => void;

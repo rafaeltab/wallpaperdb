@@ -1,19 +1,17 @@
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { signInNextAction } from '#src/features/authentication/index.js';
-import { useAuthNavigation } from '#src/features/authentication/adapters/navigation.js';
-
+import { signInNextAction } from '@/features/authentication';
+import { useAuthNavigation } from '@/features/authentication/adapters/navigation';
+import { useSignIn } from '@clerk/react';
 import { Loader2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-
-import { Button } from '#src/components/ui/button.js';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#src/components/ui/card.js';
-import { Field, FieldLabel } from '#src/components/ui/field.js';
-import { Input } from '#src/components/ui/input.js';
-import { formatClerkGlobalErrors } from '#src/lib/auth/clerk-errors.js';
+import { Link } from '@tanstack/react-router';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Field, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { formatClerkGlobalErrors } from '@/lib/auth/clerk-errors';
 
 export function SignInForm({ redirectUrl = '/' }: { redirectUrl?: string }) {
-  const { signIn, errors, fetchStatus } = clerkDependencies.useSignIn();
+  const { signIn, errors, fetchStatus } = useSignIn();
   const { oauthUrls, finalizeNavigation } = useAuthNavigation(redirectUrl);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -194,12 +192,12 @@ export function SignInForm({ redirectUrl = '/' }: { redirectUrl?: string }) {
 
         <p className="mt-4 text-center text-sm text-muted-foreground">
           Don&apos;t have an account?{' '}
-          <routerDependencies.Link
+          <Link
             to="/sign-up"
             className="text-primary underline underline-offset-4 hover:text-primary/80"
           >
             Sign up
-          </routerDependencies.Link>
+          </Link>
         </p>
       </CardContent>
     </Card>

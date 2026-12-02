@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Profile } from '#src/lib/graphql/types.js';
+import type { Profile } from '@/lib/graphql/types';
 
 export function ProfileOverview({
   profile,

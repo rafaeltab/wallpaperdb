@@ -1,17 +1,15 @@
-import { muuriDependencies } from '#src/dependencies/muuri.js';
-import { replaceDependencies } from '../../replace-dependencies.js';
 import type { PropsWithChildren } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MuuriGrid } from '#src/components/grid/strategies/MuuriGrid.js';
-import type { GridItemRendererProps } from '#src/components/grid/types.js';
+import { MuuriGrid } from '@/components/grid/strategies/MuuriGrid';
+import type { GridItemRendererProps } from '@/components/grid/types';
 
 // Muuri animation is a driven adapter; exercise the real React expansion and sizing wiring.
-replaceDependencies(muuriDependencies, {
+vi.mock('@wallpaperdb/react-muuri', () => ({
   MuuriGrid: ({ children }: PropsWithChildren) => <div>{children}</div>,
   MuuriItem: ({ children }: PropsWithChildren) => <div>{children}</div>,
   useRefresh: () => ({ refresh: () => {} }),
-});
+}));
 
 const items = ['first', 'second'].map((id) => ({
   id,

@@ -1,17 +1,14 @@
-import { notificationsDependencies } from '#src/dependencies/notifications.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { replaceDependencies } from '../../replace-dependencies.js';
 import { StrictMode, type ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+import { WallpaperCard } from '@/components/grid/WallpaperCard';
+import type { Wallpaper } from '@/lib/graphql/types';
 
-import { WallpaperCard } from '#src/components/grid/WallpaperCard.js';
-import type { Wallpaper } from '#src/lib/graphql/types.js';
-
-replaceDependencies(routerDependencies, {
+vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-});
-replaceDependencies(notificationsDependencies, { toast: { success: vi.fn(), error: vi.fn() } });
+}));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => {};
@@ -94,8 +91,8 @@ describe('Wallpaper action feedback lifetime', () => {
       if (outcome === 'copied') copy.resolve();
       else copy.reject(new Error('Clipboard denied'));
     });
-    expect(notificationsDependencies.toast.success).not.toHaveBeenCalled();
-    expect(notificationsDependencies.toast.error).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('does not revive old feedback when a card changes from A to B to A', async () => {
@@ -108,10 +105,10 @@ describe('Wallpaper action feedback lifetime', () => {
     await act(async () => {
       copy.resolve();
     });
-    expect(notificationsDependencies.toast.success).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Share' }));
     await act(async () => {});
-    expect(notificationsDependencies.toast.success).toHaveBeenCalledExactlyOnceWith('Link copied to clipboard');
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith('Link copied to clipboard');
   });
 
   it('keeps completion feedback for an unchanged card after a rerender', async () => {
@@ -123,7 +120,7 @@ describe('Wallpaper action feedback lifetime', () => {
     await act(async () => {
       copy.reject(new Error('Clipboard denied'));
     });
-    expect(notificationsDependencies.toast.error).toHaveBeenCalledExactlyOnceWith('Failed to copy link');
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to copy link');
   });
 
   it.each([
@@ -146,8 +143,8 @@ describe('Wallpaper action feedback lifetime', () => {
       response.reject(new Error('Network failure'));
     });
     if (state === 'mounted')
-      expect(notificationsDependencies.toast.error).toHaveBeenCalledExactlyOnceWith('Failed to download wallpaper');
-    else expect(notificationsDependencies.toast.error).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to download wallpaper');
+    else expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('finishes an accepted download after unmount', async () => {
@@ -174,6 +171,6 @@ describe('Wallpaper action feedback lifetime', () => {
     });
     expect(save).toHaveBeenCalledOnce();
     expect(createUrl).toHaveBeenCalledOnce();
-    expect(notificationsDependencies.toast.error).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

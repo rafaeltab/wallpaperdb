@@ -1,4 +1,4 @@
-import { colorPreferenceKey, parseColorPreferences, type ColorPreference } from './colors.js';
+import { colorPreferenceKey, parseColorPreferences, type ColorPreference } from './colors';
 export function compositionLayout(value: readonly ColorPreference[]) {
   const used = value.reduce((sum, target) => sum + (target.percent ?? 0), 0);
   const unspecified = value.filter((target) => target.percent === undefined).length;

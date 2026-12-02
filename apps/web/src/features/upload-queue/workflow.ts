@@ -5,7 +5,7 @@ import {
   type UploadQueueSnapshot,
   type UploadQueueState,
   type UploadResult,
-} from './contract.js';
+} from './contract';
 
 const MAX_AUTOMATIC_RATE_LIMIT_RETRIES = 2;
 

@@ -1,31 +1,27 @@
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { loadMoreTriggerDependencies } from '#src/components/LoadMoreTrigger.js';
-import { wallpaperGridDependencies } from '#src/components/WallpaperGrid.js';
-import { useWallpaperInfiniteQueryDependencies } from '#src/hooks/useWallpaperInfiniteQuery.js';
-import { feedPresentation } from '#src/features/browse/index.js';
-
+import { feedPresentation } from '@/features/browse';
+import { useAuth } from '@clerk/react';
+import { Link } from '@tanstack/react-router';
 import { Pencil } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { LoadMoreTrigger } from '@/components/LoadMoreTrigger';
+import { GraphQLError } from '@/components/graphql-error';
+import { Button } from '@/components/ui/button';
+import { WallpaperGrid } from '@/components/WallpaperGrid';
+import { useOwnerProfile } from '@/hooks/use-owner-profile';
+import { useWallpaperInfiniteQuery } from '@/hooks/useWallpaperInfiniteQuery';
+import type { Profile } from '@/lib/graphql/types';
+import { ProfileBiography } from './profile-biography';
+import { ProfileOverview } from './profile-overview';
+import { ProfilePicture } from './profile-picture';
 
-import { GraphQLError } from '#src/components/graphql-error.js';
-import { Button } from '#src/components/ui/button.js';
-
-import { useOwnerProfile } from '#src/hooks/use-owner-profile.js';
-
-import type { Profile } from '#src/lib/graphql/types.js';
-import { ProfileBiography } from './profile-biography.js';
-import { ProfileOverview } from './profile-overview.js';
-import { ProfilePicture } from './profile-picture.js';
-
-export { ProfileOverview } from './profile-overview.js';
+export { ProfileOverview } from './profile-overview';
 
 interface PublicProfilePageProps {
   profile: Profile;
 }
 
 export function PublicProfilePage({ profile }: PublicProfilePageProps) {
-  const { isSignedIn, userId } = clerkDependencies.useAuth();
+  const { isSignedIn, userId } = useAuth();
   const { profile: owner } = useOwnerProfile(profile.id);
   const identity =
     owner?.id === profile.id && owner.version >= (profile.version ?? 0) ? owner : profile;
@@ -39,10 +35,10 @@ export function PublicProfilePage({ profile }: PublicProfilePageProps) {
         actions={
           isOwner && (
             <Button asChild variant="outline" size="sm" className="bg-background/90">
-              <routerDependencies.Link to="/settings/profile">
+              <Link to="/settings/profile">
                 <Pencil className="size-4" />
                 Edit profile
-              </routerDependencies.Link>
+              </Link>
             </Button>
           )
         }
@@ -65,7 +61,7 @@ export function ProfileWallpapers({ profileId }: { profileId: string }) {
     refetch,
     hasNextPage,
     fetchNextPage,
-  } = useWallpaperInfiniteQueryDependencies.useWallpaperInfiniteQuery({ filter: { profileId } });
+  } = useWallpaperInfiniteQuery({ filter: { profileId } });
   const wallpapers = data?.pages.flatMap((page) => page.edges.map((edge) => edge.node)) ?? [];
   const feed = feedPresentation({
     error: queryError,
@@ -90,7 +86,7 @@ export function ProfileWallpapers({ profileId }: { profileId: string }) {
   } else if (feed.showResults) {
     content = (
       <>
-        <wallpaperGridDependencies.WallpaperGrid
+        <WallpaperGrid
           wallpapers={wallpapers}
           isLoading={isLoading}
           isLoadingMore={isFetchingNextPage}
@@ -105,7 +101,7 @@ export function ProfileWallpapers({ profileId }: { profileId: string }) {
             />
           </div>
         ) : (
-          <loadMoreTriggerDependencies.LoadMoreTrigger
+          <LoadMoreTrigger
             onLoadMore={() => void fetchNextPage()}
             hasMore={Boolean(hasNextPage)}
             isLoading={isFetchingNextPage}

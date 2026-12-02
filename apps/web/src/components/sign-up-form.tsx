@@ -1,22 +1,20 @@
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { signUpNextAction } from '#src/features/authentication/index.js';
-import { useAuthNavigation } from '#src/features/authentication/adapters/navigation.js';
-
+import { signUpNextAction } from '@/features/authentication';
+import { useAuthNavigation } from '@/features/authentication/adapters/navigation';
+import { useSignUp } from '@clerk/react';
 import { Loader2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-
-import { Button } from '#src/components/ui/button.js';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#src/components/ui/card.js';
-import { Field, FieldLabel } from '#src/components/ui/field.js';
-import { Input } from '#src/components/ui/input.js';
-import { formatClerkGlobalErrors } from '#src/lib/auth/clerk-errors.js';
+import { Link } from '@tanstack/react-router';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Field, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { formatClerkGlobalErrors } from '@/lib/auth/clerk-errors';
 
 function SignUpErrors({
   errors,
   verifying = false,
 }: {
-  errors: ReturnType<typeof clerkDependencies.useSignUp>['errors'];
+  errors: ReturnType<typeof useSignUp>['errors'];
   verifying?: boolean;
 }) {
   const fieldMessage = verifying
@@ -45,7 +43,7 @@ function SignUpErrors({
 }
 
 export function SignUpForm({ redirectUrl = '/' }: { redirectUrl?: string }) {
-  const { signUp, errors, fetchStatus } = clerkDependencies.useSignUp();
+  const { signUp, errors, fetchStatus } = useSignUp();
   const { oauthUrls, finalizeNavigation } = useAuthNavigation(redirectUrl);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -234,12 +232,12 @@ export function SignUpForm({ redirectUrl = '/' }: { redirectUrl?: string }) {
 
         <p className="mt-4 text-center text-sm text-muted-foreground">
           Already have an account?{' '}
-          <routerDependencies.Link
+          <Link
             to="/sign-in"
             className="text-primary underline underline-offset-4 hover:text-primary/80"
           >
             Sign in
-          </routerDependencies.Link>
+          </Link>
         </p>
       </CardContent>
     </Card>

@@ -1,9 +1,7 @@
-import { routerDependencies } from '#src/dependencies/router.js';
-import { themeToggleDependencies } from '#src/components/theme-toggle.js';
-import { browseFilterPanelContextDependencies } from '#src/components/browse-filter-panel-context.js';
-import { useRouterState } from '@tanstack/react-router';
+import { Link, useRouterState } from '@tanstack/react-router';
 import { Image, ImagePlus } from 'lucide-react';
-
+import { ThemeToggle } from '@/components/theme-toggle';
+import { useBrowseFilterPanel } from '@/components/browse-filter-panel-context';
 import {
   Sidebar,
   SidebarContent,
@@ -15,7 +13,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-} from '#src/components/ui/sidebar.js';
+} from '@/components/ui/sidebar';
 
 const navItems = [
   {
@@ -32,7 +30,7 @@ const navItems = [
 
 export function AppSidebar() {
   const router = useRouterState();
-  const { onBrowseLinkClick } = browseFilterPanelContextDependencies.useBrowseFilterPanel();
+  const { onBrowseLinkClick } = useBrowseFilterPanel();
   const currentPath = router.location.pathname;
 
   return (
@@ -46,14 +44,14 @@ export function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild>
-              <routerDependencies.Link to="/" onClick={onBrowseLinkClick}>
+              <Link to="/" onClick={onBrowseLinkClick}>
                 <div className="bg-primary text-primary-foreground flex aspect-square size-8 items-center justify-center rounded-lg">
                   <Image className="size-4" />
                 </div>
                 <div className="flex flex-col gap-0.5 leading-none">
                   <span className="font-semibold">WallpaperDB</span>
                 </div>
-              </routerDependencies.Link>
+              </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -70,10 +68,10 @@ export function AppSidebar() {
                     isActive={currentPath === item.url}
                     tooltip={item.title}
                   >
-                    <routerDependencies.Link to={item.url} onClick={item.url === '/' ? onBrowseLinkClick : undefined}>
+                    <Link to={item.url} onClick={item.url === '/' ? onBrowseLinkClick : undefined}>
                       <item.icon />
                       <span>{item.title}</span>
-                    </routerDependencies.Link>
+                    </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
@@ -84,7 +82,7 @@ export function AppSidebar() {
       <SidebarFooter>
         <div className="flex items-center justify-between px-2">
           <span className="text-sm text-muted-foreground">Theme</span>
-          <themeToggleDependencies.ThemeToggle />
+          <ThemeToggle />
         </div>
       </SidebarFooter>
     </Sidebar>

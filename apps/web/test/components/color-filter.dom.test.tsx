@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { ColorFilter } from '#src/components/color-filter/index.js';
-import { COLOR_TARGETS, type ColorPreference } from '#src/features/browse/index.js';
+import { ColorFilter } from '@/components/color-filter';
+import { COLOR_TARGETS, type ColorPreference } from '@/features/browse';
 
 function Harness({
   initial = [],

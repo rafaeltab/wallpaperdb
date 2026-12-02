@@ -1,24 +1,22 @@
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { replaceDependencies } from '../replace-dependencies.js';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-replaceDependencies(clerkDependencies, {
+vi.mock('@clerk/react', () => ({
   useSignIn: vi.fn(),
-});
+}));
 
-replaceDependencies(routerDependencies, {
+vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, ...props }: { children: React.ReactNode; to: string }) => (
     <a href={to} {...props}>
       {children}
     </a>
   ),
   useNavigate: () => vi.fn(),
-});
+}));
 
-import { SignInForm } from '#src/components/sign-in-form.js';
+import { useSignIn } from '@clerk/react';
+import { SignInForm } from '@/components/sign-in-form';
 
 describe('SignInForm', () => {
   const mockPassword = vi.fn();
@@ -53,7 +51,7 @@ describe('SignInForm', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    (clerkDependencies.useSignIn as Mock).mockReturnValue(mockSignInReturn());
+    (useSignIn as Mock).mockReturnValue(mockSignInReturn());
   });
 
   it('renders the sign-in form with email and password fields', () => {
@@ -84,7 +82,7 @@ describe('SignInForm', () => {
   });
 
   it('shows loading state when sign-in is in progress', () => {
-    (clerkDependencies.useSignIn as Mock).mockReturnValue(mockSignInReturn({ fetchStatus: 'fetching' }));
+    (useSignIn as Mock).mockReturnValue(mockSignInReturn({ fetchStatus: 'fetching' }));
 
     render(<SignInForm />);
 
@@ -92,7 +90,7 @@ describe('SignInForm', () => {
   });
 
   it('displays error message when sign-in fails', () => {
-    (clerkDependencies.useSignIn as Mock).mockReturnValue(
+    (useSignIn as Mock).mockReturnValue(
       mockSignInReturn({
         errors: {
           global: [
@@ -110,7 +108,7 @@ describe('SignInForm', () => {
   });
 
   it('displays field-level error message', () => {
-    (clerkDependencies.useSignIn as Mock).mockReturnValue(
+    (useSignIn as Mock).mockReturnValue(
       mockSignInReturn({
         errors: {
           global: null,
@@ -198,7 +196,7 @@ describe('SignInForm', () => {
     mockPassword.mockResolvedValue({ error: null });
     mockSendEmailCode.mockResolvedValue(undefined);
 
-    (clerkDependencies.useSignIn as Mock).mockReturnValue(
+    (useSignIn as Mock).mockReturnValue(
       mockSignInReturn({
         signIn: {
           password: mockPassword,

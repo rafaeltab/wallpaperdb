@@ -1,28 +1,26 @@
-import { clerkDependencies } from '#src/dependencies/clerk.js';
-import { gatewayDependencies } from '#src/lib/graphql/client.js';
-import { userProfileDependencies } from '#src/lib/api/user.js';
-import { routerDependencies } from '#src/dependencies/router.js';
-import { replaceDependencies } from '../../replace-dependencies.js';
-
+import { useAuth } from '@clerk/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { profileQueryKey } from '#src/components/profile-bootstrap.js';
-import { ProfileSettingsPage } from '#src/components/profile/profile-settings-page.js';
-import type { Profile } from '#src/lib/api/user.js';
+import { profileQueryKey } from '@/components/profile-bootstrap';
+import { ProfileSettingsPage } from '@/components/profile/profile-settings-page';
+import type { Profile } from '@/lib/api/user';
 
-replaceDependencies(clerkDependencies, { useAuth: vi.fn() });
-replaceDependencies(gatewayDependencies, {
+vi.mock('@clerk/react', () => ({ useAuth: vi.fn() }));
+vi.mock('@/lib/graphql/client', () => ({
   request: vi.fn().mockResolvedValue({ getWallpaper: null }),
+}));
+vi.mock('@/lib/api/user', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/api/user')>();
+  return {
+    ...original,
+    userApi: { ...original.userApi, ensureProfile: vi.fn(), updateProfile: vi.fn() },
+  };
 });
-replaceDependencies(userProfileDependencies, {
-
-    userApi: { ...userProfileDependencies.userApi, ensureProfile: vi.fn(), updateProfile: vi.fn() },
-  });
-replaceDependencies(routerDependencies, {
+vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a href="/profiles/@ada">{children}</a>,
-});
+}));
 const profile: Profile = {
   pictureUploadLimits: { maxBytes: 5242880, maxPixels: 20000000, maxDecodedBytes: 80000000 },
   id: 'user_123',
@@ -53,7 +51,7 @@ function renderPage(initial = profile) {
 
 describe('Production profile overview', () => {
   beforeEach(() => {
-    vi.mocked(clerkDependencies.useAuth, { partial: true }).mockReturnValue({
+    vi.mocked(useAuth, { partial: true }).mockReturnValue({
       getToken: vi.fn().mockResolvedValue('token'),
       isLoaded: true,
       isSignedIn: true,

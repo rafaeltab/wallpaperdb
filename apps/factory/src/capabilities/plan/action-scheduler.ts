@@ -1,4 +1,4 @@
-import { Deferred, Effect, Semaphore } from 'effect';
+import { Deferred, Effect, Fiber, Semaphore } from 'effect';
 import type { Start, Status, Unavailable } from '../job/index.js';
 import type { ActionRecord } from './action-contract.js';
 import { failAction, includedIssues } from './action-plan.js';
@@ -62,7 +62,7 @@ export function actionScheduler({
   return (observed: ScheduleStatus, refreshJobs: boolean) =>
     Effect.gen(function* () {
       const reservations = yield* Semaphore.make(1);
-      const preflight = yield* Semaphore.make(4);
+      const queueAccess = yield* Semaphore.make(1);
       const admissions = observed.state.admissions;
       const records = observed.state.actions ?? [];
       const jobsByIssue = new Map<number, { admission: Start; job?: Status }>(
@@ -89,22 +89,12 @@ export function actionScheduler({
             }),
           })
         );
-      const canResolve = (status: ScheduleStatus, included: readonly number[]) =>
-        hasCapacity(status) &&
-        !status.state.admissions.some(
-          (admission, index) =>
-            included.includes(admission.issue) && status.jobs[index]?.kind !== 'job'
+      const unobservedIssues = (status: ScheduleStatus) =>
+        new Set(
+          status.state.admissions.flatMap((admission, index) =>
+            status.jobs[index]?.kind === 'job' ? [] : [admission.issue]
+          )
         );
-      const awaitAdmissionFacts = (included: readonly number[]) =>
-        Effect.gen(function* () {
-          for (;;) {
-            const change = observationChanged;
-            if (canResolve(yield* snapshot(), included)) return true;
-            if (change !== observationChanged) continue;
-            if (!outstanding) return false;
-            yield* Deferred.await(change);
-          }
-        });
       const notifyObservation = (update?: () => void) =>
         Effect.gen(function* () {
           const next = yield* Deferred.make<void>();
@@ -178,52 +168,87 @@ export function actionScheduler({
         (id) => updateAction(id, { reason: 'Implementation admission was released' }),
         { discard: true }
       );
-      const queued = Effect.forEach(
-        records.filter((record) => record.state === 'queued'),
-        ({ action }) =>
-          Effect.gen(function* () {
-            if (
-              !action.dependsOn.every((id) =>
-                records.some(
-                  (dependency) => dependency.action.id === id && dependency.state === 'published'
-                )
+      const queued = Effect.scoped(
+        Effect.gen(function* () {
+          const scope = yield* Effect.scope;
+          const published = new Set(
+            records.filter((record) => record.state === 'published').map(({ action }) => action.id)
+          );
+          const remaining = new Map(
+            records
+              .filter(
+                ({ state, action }) =>
+                  state === 'queued' && action.dependsOn.every((id) => published.has(id))
               )
-            )
-              return;
-            const included = includedIssues(action);
-            if (!(yield* awaitAdmissionFacts(included))) return;
-            const admission = yield* preflight.withPermits(1)(
-              Effect.gen(function* () {
-                if (!canResolve(yield* snapshot(), included)) return undefined;
-                const resolved = yield* runner.resolve(action).pipe(
-                  Effect.catch((error) =>
-                    Effect.logWarning('Action base observation failed', {
-                      id: action.id,
-                      operation: error.operation,
-                    }).pipe(Effect.as({ kind: 'blocked' as const }))
+              .map(({ action }) => [action.id, { action, included: includedIssues(action) }])
+          );
+          const nextReady = queueAccess.withPermits(1)(
+            Effect.gen(function* () {
+              while (remaining.size) {
+                const change = observationChanged;
+                const current = yield* snapshot();
+                if (hasCapacity(current)) {
+                  const unknown = unobservedIssues(current);
+                  for (const [id, candidate] of remaining) {
+                    if (candidate.included.some((issue) => unknown.has(issue))) continue;
+                    remaining.delete(id);
+                    return candidate;
+                  }
+                }
+                if (change !== observationChanged) continue;
+                if (!outstanding) return undefined;
+                yield* Deferred.await(change);
+              }
+              return undefined;
+            })
+          );
+          const launches: Fiber.Fiber<void, Unavailable>[] = [];
+          const worker = Effect.gen(function* () {
+            for (;;) {
+              const candidate = yield* nextReady;
+              if (!candidate) return;
+              const { action, included } = candidate;
+              const resolved = yield* runner.resolve(action).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning('Action base observation failed', {
+                    id: action.id,
+                    operation: error.operation,
+                  }).pipe(Effect.as({ kind: 'blocked' as const }))
+                )
+              );
+              if (resolved.kind === 'failed') yield* updateAction(action.id, resolved);
+              if (resolved.kind !== 'resolved') continue;
+              const admission = yield* reservations.withPermits(1)(
+                Effect.gen(function* () {
+                  const current = yield* snapshot();
+                  const unknown = unobservedIssues(current);
+                  if (
+                    !hasCapacity(current) ||
+                    included.some((issue) => unknown.has(issue)) ||
+                    locallyBlocked(included, current.jobs) ||
+                    !(yield* reserve(resolved.command, current))
                   )
-                );
-                if (resolved.kind === 'failed') yield* updateAction(action.id, resolved);
-                if (resolved.kind !== 'resolved') return undefined;
-                return yield* reservations.withPermits(1)(
-                  Effect.gen(function* () {
-                    const current = yield* snapshot();
-                    if (
-                      !canResolve(current, included) ||
-                      locallyBlocked(included, current.jobs) ||
-                      !(yield* reserve(resolved.command, current))
-                    )
-                      return undefined;
-                    return (yield* store.read()).admissions.find(
-                      (candidate) => candidate.actionId === action.id
-                    );
-                  })
-                );
-              })
-            );
-            if (admission) yield* run(action, admission);
-          }),
-        { concurrency: 'unbounded', discard: true }
+                    return undefined;
+                  return (yield* store.read()).admissions.find(
+                    (candidate) => candidate.actionId === action.id
+                  );
+                })
+              );
+              if (admission)
+                launches.push(yield* run(action, admission).pipe(Effect.forkIn(scope)));
+            }
+          });
+          // Waiters share a snapshot scan. Only workers for concrete preflight
+          // candidates run, while durable admissions can launch independently.
+          yield* Effect.all(
+            Array.from({ length: Math.min(remaining.size, 4) }, () => worker),
+            {
+              concurrency: 4,
+              discard: true,
+            }
+          );
+          yield* Fiber.joinAll(launches);
+        })
       );
       yield* Effect.all([refresh, queued, released], { concurrency: 'unbounded', discard: true });
     });

@@ -33,11 +33,7 @@ export function port(
 				{
 					model: context.model,
 					nodes,
-					settings: {
-						vitest: {
-							typecheck: context.sourceType.language.kind === "typescript",
-						},
-					},
+					settings: {},
 					report({ node, messageId, data = {} }) {
 						const message = rule.meta.messages[messageId].replace(
 							/{{\s*(\w+)\s*}}/g,

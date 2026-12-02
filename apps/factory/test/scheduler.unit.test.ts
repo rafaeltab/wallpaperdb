@@ -11,6 +11,9 @@ import {
   IPlanner,
   Scheduler,
   SchedulerLive,
+  StartupPermissions,
+  assessPermissions,
+  type PermissionObservations,
   ScheduleStore,
   ScheduleObservations,
   JobPool,
@@ -34,7 +37,10 @@ const issue = (number: number): PlanningIssue => ({
   blockersReady: true,
   prerequisiteEvidence: '',
 });
-function fixture(hooks?: { read: () => void; propose: (deadline?: number) => void }) {
+function fixture(
+  hooks?: { read: () => void; propose: (deadline?: number) => void },
+  permissions: PermissionObservations = {}
+) {
   const persisted = controlledScheduleStore((issue, generation) => {
     const status = statuses.get(issue);
     return status?.kind === 'job' && (status.intent.generation ?? 0) === generation
@@ -284,6 +290,7 @@ function fixture(hooks?: { read: () => void; propose: (deadline?: number) => voi
   );
   const discoveryDeps = PlanningDiscoveryLive.pipe(Layer.provideMerge(deps));
   const layers = SchedulerLive.pipe(
+    Layer.provide(Layer.succeed(StartupPermissions, assessPermissions(permissions))),
     Layer.provide(controlledPlanningSafetyLayer),
     Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(0) })),
     Layer.provideMerge(PlanLive.pipe(Layer.provideMerge(discoveryDeps))),
@@ -341,6 +348,33 @@ function fixture(hooks?: { read: () => void; propose: (deadline?: number) => voi
     },
   };
 }
+it('blocks work on a confirmed denial while retaining read-only access and controls', async () => {
+  const f = fixture(undefined, { 'issues-read': 'granted', 'pull-requests-read': 'missing' });
+  try {
+    expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toEqual({
+      kind: 'rejected',
+    });
+    expect(await f.run((s) => s.authorizeRecovery(1))).toBe(false);
+    expect((await f.run((s) => s.tick(base))).jobs).toEqual([]);
+    const { state } = await f.run((s) => s.status());
+    expect(state.admissions).toEqual([]);
+    expect(
+      await f.run((s) =>
+        s.configure({
+          revision: state.revision,
+          paused: false,
+          concurrency: 2,
+          allowance: 2,
+        })
+      )
+    ).toBe('saved');
+    expect(f.preparations).toEqual([]);
+    expect(f.launches).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it('reserves the initial distinct allowance and does not launch twice under repeated events', async () => {
   const f = fixture();
   try {

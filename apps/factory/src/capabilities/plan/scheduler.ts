@@ -27,6 +27,7 @@ import {
 } from './contract.js';
 import { locallyBlocked, planningInputIdentity, requirementsIdentity } from './implementation.js';
 import { PlanningSafety } from './safety-contract.js';
+import { StartupPermissions } from './permissions.js';
 const limit = (value: number) => Number.isSafeInteger(value) && (value === -1 || value > 0);
 const active = (job: Status) => holdsSlot(job, false) && job.kind === 'job';
 export function holdsSlot(job: Status, resuming: boolean): boolean {
@@ -76,6 +77,7 @@ export const SchedulerLive = Layer.effect(
     const executionConfiguration = Option.getOrUndefined(
       yield* Effect.serviceOption(ExecutionConfiguration)
     );
+    const permissions = Option.getOrUndefined(yield* Effect.serviceOption(StartupPermissions));
     const writers = yield* Semaphore.make(1);
     const recoveryObservations = yield* Semaphore.make(1);
     let lastInput: string | undefined;
@@ -555,6 +557,7 @@ export const SchedulerLive = Layer.effect(
     return {
       retry: (command, revision) =>
         Effect.gen(function* () {
+          if (permissions?.automationBlocked) return { kind: 'rejected' as const };
           const snapshot = yield* status();
           const target = snapshot.jobs.find(
             (job) => job.kind === 'job' && job.intent.id === command.jobId
@@ -592,7 +595,8 @@ export const SchedulerLive = Layer.effect(
           writers.withPermits(1),
           Effect.withSpan('factory.scheduler.retry')
         ),
-      authorizeRecovery: admitRecovery,
+      authorizeRecovery: (issue, continuation) =>
+        permissions?.automationBlocked ? Effect.succeed(false) : admitRecovery(issue, continuation),
       status,
       configure: (command) =>
         Effect.gen(function* () {
@@ -617,7 +621,8 @@ export const SchedulerLive = Layer.effect(
         }).pipe(Effect.withSpan('factory.scheduler.configure')),
       start: (command) =>
         Effect.gen(function* () {
-          if (!validStart(command)) return { kind: 'rejected' as const };
+          if (permissions?.automationBlocked || !validStart(command))
+            return { kind: 'rejected' as const };
           let issue = yield* issues.inspect(command.issue);
           if (!eligibleToPrepare(issue)) return { kind: 'rejected' as const };
           const before = yield* status();
@@ -637,12 +642,13 @@ export const SchedulerLive = Layer.effect(
           Effect.withSpan('factory.scheduler.start')
         ),
       tick: (_base) =>
-        owned(tick(), status).pipe(
+        owned(permissions?.automationBlocked ? status() : tick(), status).pipe(
           writers.withPermits(1),
           Effect.withSpan('factory.scheduler.tick')
         ),
       resume: (command) =>
         Effect.gen(function* () {
+          if (permissions?.automationBlocked) return { kind: 'rejected' as const };
           const snapshot = yield* status();
           const target = snapshot.jobs.find(
             (job) => job.kind === 'job' && job.intent.id === command.jobId

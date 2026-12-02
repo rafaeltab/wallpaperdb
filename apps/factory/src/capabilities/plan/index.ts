@@ -34,3 +34,6 @@ export { PlanningSafetyLive } from './safety.js';
 export { PlanningDiscovery } from './contract.js';
 export type { PlanningDiscoveryFacts } from './contract.js';
 export { PlanningDiscoveryLive } from './discovery.js';
+
+export { StartupPermissions, assessPermissions, permissionBlockedMessage } from './permissions.js';
+export type { PermissionObservations, PermissionReport, PermissionState } from './permissions.js';

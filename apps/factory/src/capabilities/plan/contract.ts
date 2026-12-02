@@ -324,6 +324,7 @@ export interface Attempts {
 export const Attempts = Context.Service<Attempts>('wallpaperdb.factory.Attempts');
 
 export type AttemptSubmission =
+  | { kind: 'permissions-blocked' }
   | { kind: 'accepted'; id: string }
   | { kind: 'busy'; id: string }
   | { kind: 'conflict' }

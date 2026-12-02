@@ -1,4 +1,4 @@
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, Option } from 'effect';
 import { Time, Unavailable } from '../job/index.js';
 import {
   Attempts,
@@ -8,6 +8,8 @@ import {
   type PlanningAttempt,
   type PlannerOwnership,
 } from './contract.js';
+import { StartupPermissions } from './permissions.js';
+
 export const AttemptsLive = Layer.effect(
   Attempts,
   Effect.gen(function* () {
@@ -15,6 +17,7 @@ export const AttemptsLive = Layer.effect(
     const plan = yield* Plan;
     const planner = yield* IPlanner;
     const time = yield* Time;
+    const permissions = Option.getOrUndefined(yield* Effect.serviceOption(StartupPermissions));
     const conflict = () =>
       Effect.fail(new Unavailable({ operation: 'attempt-conflict', cause: null }));
     const save = (attempt: PlanningAttempt) =>
@@ -24,6 +27,7 @@ export const AttemptsLive = Layer.effect(
       pending,
       submit: (id) =>
         Effect.gen(function* () {
+          if (permissions?.automationBlocked) return { kind: 'permissions-blocked' as const };
           const startedAt = yield* time.now();
           const existing = yield* pending();
           if (existing) return { kind: 'busy' as const, id: existing.id };
@@ -78,6 +82,7 @@ export const AttemptsLive = Layer.effect(
         }),
       execute: (id) =>
         Effect.gen(function* () {
+          if (permissions?.automationBlocked) return;
           const attempt = yield* store.get(id);
           if (!attempt || attempt.finishedAt !== undefined) return;
           const operation = Effect.gen(function* () {

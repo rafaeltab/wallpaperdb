@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { githubIssues, githubRequests } from '../src/adapters/github/index.js';
 import type { Intent } from '../src/capabilities/job/index.js';
 import { protocol } from './fixtures/setup.js';
-it('requires a unique matching PR and mandatory current checks while ignoring advisory failures', async () => {
+it('requires a unique matching PR and mandatory current checks while applying exact-name rules', async () => {
   const host = await protocol();
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;
@@ -18,7 +18,13 @@ it('requires a unique matching PR and mandatory current checks while ignoring ad
     createdAt: 1,
     expectedStage: 'implementation',
   };
-  const adapter = githubIssues({ project: host.repository, base: host.base, prerequisites: [] });
+  let ignoredCiChecks: string[] = [];
+  const adapter = githubIssues({
+    project: host.repository,
+    base: host.base,
+    prerequisites: [],
+    readIgnoredCiChecks: async () => ignoredCiChecks,
+  });
   const checks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'].map((name) => ({
     name,
     status: 'COMPLETED',
@@ -77,12 +83,33 @@ it('requires a unique matching PR and mandatory current checks while ignoring ad
           ...pr,
           statusCheckRollup: [
             ...checks,
-            { name: 'Advisory mutation pilot', status: 'COMPLETED', conclusion: 'FAILURE' },
+            { name: 'Report diagnostics', status: 'COMPLETED', conclusion: 'FAILURE' },
           ],
         },
       ],
     });
-    expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({ ready: true });
+    expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+      ready: false,
+      ci: { failed: true },
+    });
+    ignoredCiChecks = ['Report diagnostics'];
+    expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+      ready: true,
+      ci: { failed: false },
+    });
+    const diagnostic = { name: 'Report diagnostics', status: 'COMPLETED', conclusion: 'FAILURE' };
+    for (const [eligible, failed] of [
+      [[], false],
+      [[...checks, { ...diagnostic, name: 'Report Diagnostics' }], true],
+      [[...checks, { ...checks[0], conclusion: 'FAILURE' }], true],
+      [[...checks, { name: 'Package scan', status: 'IN_PROGRESS', conclusion: null }], false],
+    ] as const) {
+      await host.save({ prs: [{ ...pr, statusCheckRollup: [...eligible, diagnostic] }] });
+      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+        ready: false,
+        ci: { failed },
+      });
+    }
     for (const prs of [
       [pr, pr],
       [{ ...pr, baseRefName: 'wrong' }],

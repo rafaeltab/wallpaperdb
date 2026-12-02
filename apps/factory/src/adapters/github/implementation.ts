@@ -24,6 +24,7 @@ export function githubIssues(
     project: string;
     read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
     base: string;
+    readIgnoredCiChecks?: () => Promise<readonly string[]>;
     selection?: { readonly included: readonly number[] };
     joins?: JoinConfiguration;
     prBase?: string;
@@ -43,7 +44,12 @@ export function githubIssues(
         ['edit', 'comment'].includes(args[1]) ? null : text.trim() ? JSON.parse(text) : null
       ));
   const joins = config.joins
-    ? prerequisiteJoin(config.project, config.base, config.joins, gh)
+    ? prerequisiteJoin(
+        config.project,
+        config.base,
+        { ...config.joins, readIgnoredCiChecks: config.readIgnoredCiChecks },
+        gh
+      )
     : undefined;
   const inspect = (
     number: number,
@@ -361,7 +367,8 @@ export function githubIssues(
         const observed = yield* publication(
           gh,
           replay?.comparison ?? targetBase(intent.prBase, config.prBase),
-          replay ?? undefined
+          replay ?? undefined,
+          config.readIgnoredCiChecks
         )(intent);
         const blocked = yield* contextualPromise({
           try: (signal) =>

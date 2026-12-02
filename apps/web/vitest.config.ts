@@ -3,7 +3,7 @@ import { defineNativeConfig } from '@wallpaperdb/vitest-config';
 import { configDefaults } from 'vitest/config';
 
 // Tests run in Node by default; .dom.test.ts(x) opts into browser setup.
-const domTests = ['dist/compiled/test/**/*.dom.test.js'];
+const domTests = ['build/compiled/test/**/*.dom.test.js'];
 
 export default defineNativeConfig({
   test: {
@@ -18,7 +18,7 @@ export default defineNativeConfig({
         test: {
           name: 'web-node',
           environment: 'node',
-          include: ['dist/compiled/test/**/*.test.js', 'dist/compiled/src/**/*.test.js'],
+          include: ['build/compiled/test/**/*.test.js', 'build/compiled/src/**/*.test.js'],
           exclude: [...configDefaults.exclude, ...domTests],
         },
       },
@@ -28,7 +28,7 @@ export default defineNativeConfig({
           name: 'web-dom',
           environment: 'jsdom',
           include: domTests,
-          setupFiles: ['./dist/compiled/test/setup.js'],
+          setupFiles: ['./build/compiled/test/setup.js'],
         },
       },
     ],
@@ -36,7 +36,7 @@ export default defineNativeConfig({
       provider: 'v8',
       allowExternal: true,
       include: [
-        'dist/compiled/src/**/*.js',
+        'build/compiled/src/**/*.js',
         '**/packages/react-muuri/dist/src/**/*.js',
         '**/packages/profile-markdown/dist/src/**/*.js',
       ],

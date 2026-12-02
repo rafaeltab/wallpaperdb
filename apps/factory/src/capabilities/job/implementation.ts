@@ -479,7 +479,7 @@ export const JobLive = Layer.effect(
           const latest = yield* observe(intent);
           if (!matchesRestart(latest.retry, command)) return { kind: 'rejected' as const };
           const issue = yield* issues.inspect(intent.issue, {
-            explicit: Boolean(intent.actionId),
+            ...(intent.actionId ? { explicit: true } : {}),
             base: intent.base,
             includeCodeFromIssues: intent.includeCodeFromIssues,
             selectionBase: intent.selectionBase,
@@ -616,7 +616,7 @@ export const JobLive = Layer.effect(
           const rejected = existing ? { kind: 'occupied' as const } : { kind: 'rejected' as const };
           if (!validCommand(command)) return rejected;
           const issue = yield* issues.inspect(command.issue, {
-            explicit: Boolean(command.actionId),
+            ...(command.actionId ? { explicit: true } : {}),
             base: command.base,
             includeCodeFromIssues: command.includeCodeFromIssues,
             selectionBase: command.selectionBase,

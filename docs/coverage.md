@@ -6,7 +6,9 @@ Run `make coverage PACKAGE=gateway` to run a workspace's regular unit and integr
 
 Coverage retains dependency hits that Vitest recorded. For example, Gateway's tests contribute Core telemetry coverage to the repository report. Core's CRAP task reads Core's workspace report, which records Core's own tests. The [Turbo graph](../turbo.json) caches each workspace coverage and CRAP task using its declared inputs and upstream task hashes. Scripts and Coverage Tools run their test and coverage tasks uncached. The [shared merger](../packages/coverage-tools/src/coverage.mts) receives expected input reports and fails if a file is missing. `make coverage-summary` reads the most recent repository report.
 
-Node services build unbundled JavaScript with TypeScript and run those files in Vitest and child processes. Browser E2E starts the same build for each Node service. The production images may ship bundles with the same entrypoint names. Browser and tooling suites use their existing Vitest environments.
+Vitest uses [native Node configuration](../packages/vitest-config/src/index.ts) for Node and jsdom projects. Coverage tasks use unbundled JavaScript with source maps when the source needs transpilation. Node service tests and their subprocesses run the same build. Browser E2E starts that build for each Node service. Production images may ship bundles with the same entrypoint names. Vitest browser projects use the shared browser config.
+
+The [Vitest lint rules](../packages/biome-test-rules/src/native-vitest-config.ts) require a shared config helper and reject overrides of the module runner setting. Pass fake dependencies through explicit interfaces or replace methods on a dependency object in tests.
 
 The [shared JSON reporter](../packages/vitest-config/src/repo-relative-json.ts) writes repository-relative paths. The merger resolves those paths against its current checkout. The [CI validation job](../.github/workflows/ci.yml) runs `make coverage` and uploads the resulting LCOV report to Codecov.
 

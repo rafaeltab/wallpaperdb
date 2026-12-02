@@ -13,6 +13,11 @@
 			]
 		},
 		{
+			"path": "./src/native-vitest-config.ts",
+			"resolutionKind": "config",
+			"includes": ["**/vitest*.config*.{ts,mts,cts,js,mjs,cjs}"]
+		},
+		{
 			"path": "./src/coverage-branches.ts",
 			"resolutionKind": "config",
 			"includes": [

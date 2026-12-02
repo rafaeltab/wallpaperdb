@@ -10,6 +10,7 @@ export default defineNativeConfig({
     testTimeout: 10000,
     hookTimeout: 10000,
     coverage: {
+      enabled: true,
       provider: 'v8',
       include: ['dist/src/**/*.js'],
       reportsDirectory: './coverage/unit',

@@ -5,6 +5,7 @@ export default defineWebConfig({
   ...configuration,
   test: {
     ...configuration.test,
+    coverage: { enabled: false },
     projects: [
       {
         extends: true,

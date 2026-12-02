@@ -4,6 +4,7 @@ export default defineNativeConfig({
   test: {
     include: ["test/**/*.test.ts"],
     coverage: {
+      enabled: true,
       include: ["src/**/*.ts", "specs/journey-helpers.ts"],
       reportsDirectory: "coverage/unit",
     },

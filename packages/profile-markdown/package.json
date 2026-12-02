@@ -20,9 +20,9 @@
     "format:check": "biome format .",
     "lint": "biome lint .",
     "test": "vitest run",
-    "test:unit": "vitest run --config vitest.config.coverage.ts --coverage",
+    "test:unit": "vitest run",
     "test:mutation": "node ../../scripts/mutation.ts --package profile-markdown",
-    "test:watch": "vitest",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/profile-markdown",
     "check-types": "tsc --noEmit",
     "build": "rm -rf dist && tsc --build tsconfig.coverage.json"
   },

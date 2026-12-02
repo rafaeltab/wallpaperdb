@@ -74,9 +74,9 @@
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
-    "test:unit": "vitest run --config vitest.config.coverage.ts --coverage",
-    "test:integration": "vitest run --config vitest.config.integration.coverage.ts --coverage",
-    "test:watch": "vitest",
+    "test:unit": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/core",
     "check-types": "tsc --noEmit"
   },
   "dependencies": {

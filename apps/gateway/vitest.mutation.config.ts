@@ -1,5 +1,5 @@
 import { defineNativeConfig } from '@wallpaperdb/vitest-config';
-import base from './vitest.config.js';
+import { configuration as base } from './vitest.config.js';
 
 // Bounded driven-adapter pilot. These tests call the instrumented adapter in this
 // process and use real Redis; subprocess and search suites need separate pilots.
@@ -8,6 +8,7 @@ export default defineNativeConfig(
     ...base,
     test: {
       ...base.test,
+      coverage: { enabled: false },
       setupFiles: ['./test/mutation-redis-setup.ts'],
       retry: 0,
       maxWorkers: 1,

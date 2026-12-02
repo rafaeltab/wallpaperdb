@@ -11,12 +11,13 @@ export default defineNativeConfig({
     maxConcurrency: 5,
     isolate: true,
     coverage: {
+      enabled: true,
       provider: 'v8',
       allowExternal: true,
       autoAttachSubprocess: true,
       include: ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources],
       exclude: ['src/**/*.test.ts', 'src/**/*.d.ts', 'src/**/*.d.mts'],
-      reportsDirectory: './coverage',
+      reportsDirectory: './coverage/all',
     },
   },
 });

@@ -8,6 +8,8 @@ Coverage retains dependency hits that Vitest recorded. For example, Gateway's te
 
 Vitest uses [native Node configuration](../packages/vitest-config/src/index.ts) for Node and jsdom projects outside `apps/web`. Coverage tasks use unbundled JavaScript with source maps when the source needs transpilation. Node service tests and their subprocesses run the same build. Browser E2E starts that build for each Node service. Production images may ship bundles with the same entrypoint names. Vitest browser projects use the shared browser config.
 
+The regular Vitest configs enable coverage by default. Unit and integration configs or project filters select tests and write their own reports. Combined suites write under `coverage/all/`. Mutation configs run the source files that Stryker edits.
+
 [Web's Node and jsdom tests](../apps/web/vitest.config.ts) use the Vite module runner and report coverage for Web source. They load shared dependencies from their Node builds. The [runner decision](adr/0014-run-vitest-node-projects-with-native-node.md) explains why these dependency hits stay out of the Web unit report.
 
 Use the filename without its extension to select a test with `make test-focused`, for example `make test-focused PACKAGE=web ARGS=public-profile-page.dom.test`. Compiled suites use Turbo watch for their `test:watch` scripts so edits rebuild the test files.

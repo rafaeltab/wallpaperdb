@@ -1,10 +1,14 @@
 import { defineNativeConfig } from '@wallpaperdb/vitest-config';
-import { mergeConfig } from 'vitest/config';
 import unit from './vitest.config.ts';
 
 export default defineNativeConfig(
-  mergeConfig(unit, {
+  {
+    ...unit,
     test: {
+      ...unit.test,
+      include: ['test/**/*.unit.test.ts'],
+      exclude: [],
+      coverage: { enabled: false },
       env: {
         // Define every loadConfig input before dotenv can load ambient values.
         DOTENV_KEY: '',
@@ -24,6 +28,6 @@ export default defineNativeConfig(
         PNG_COMPRESSION_LEVEL: '6',
       },
     },
-  }),
+  },
   { source: true }
 );

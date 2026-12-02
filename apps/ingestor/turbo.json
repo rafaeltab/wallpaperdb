@@ -25,7 +25,8 @@
       ]
     },
     "test": {
-      "env": ["GITHUB_ACTIONS"]
+      "env": ["GITHUB_ACTIONS"],
+      "outputs": ["coverage/all/**"]
     },
     "test:integration": {
       "env": ["GITHUB_ACTIONS"],

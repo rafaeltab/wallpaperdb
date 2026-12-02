@@ -23,8 +23,8 @@
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
-    "test:unit": "vitest run --config vitest.build.config.ts --coverage",
-    "test:watch": "vitest",
+    "test:unit": "vitest run",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/url-ipv4-resolver",
     "check-types": "tsc --noEmit"
   },
   "dependencies": {},

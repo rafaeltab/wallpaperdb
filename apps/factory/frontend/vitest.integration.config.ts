@@ -11,6 +11,7 @@ export default defineNativeConfig({
     testTimeout: 30000,
     maxWorkers: availableCores === 4 ? 3 : Math.min(2, availableCores),
     coverage: {
+      enabled: true,
       provider: 'v8',
       reporter: [
         ['lcov', { projectRoot: fileURLToPath(new URL('../../../', import.meta.url)) }],

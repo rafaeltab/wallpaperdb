@@ -20,12 +20,13 @@ export const configuration = {
     // Adapter contracts also need CPU capacity for Git and protocol subprocesses.
     maxWorkers: Math.max(1, Math.min(5, Math.floor(availableParallelism() / 2))),
     coverage: {
+      enabled: true,
       provider: 'v8',
       autoAttachSubprocess: true,
       allowExternal: true,
       include: ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources],
       exclude: ['dist/compiled/src/**/*.test.js'],
-      reportsDirectory: './coverage/integration',
+      reportsDirectory: './coverage/all',
     },
   },
 } satisfies ViteUserConfig;

@@ -49,6 +49,7 @@ test.each([
     const { options } = parseCLI(manifest.scripts[`test:${selection}`]);
     const runner = await createVitest({ ...options, root, watch: false });
     try {
+      expect(runner.config.coverage.enabled).toBe(true);
       const specifications = await runner.globTestSpecifications();
       const files = specifications.map((specification) =>
         path.relative(root, specification.moduleId)
@@ -109,12 +110,47 @@ test.each([
     watch: false,
   });
   try {
+    expect(full.config.coverage.enabled).toBe(true);
+    expect(path.resolve(root, full.config.coverage.reportsDirectory)).toBe(
+      path.join(root, 'coverage/all')
+    );
     const specifications = await full.globTestSpecifications();
     expect(
       specifications.map((specification) => path.relative(root, specification.moduleId)).sort()
-    ).toEqual(files.sort());
+    ).toEqual(files.map(emitted).sort());
   } finally {
     await full.close();
+  }
+});
+
+test.each([
+  'apps/asset',
+  'apps/color-extractor',
+  'apps/factory',
+  'apps/gateway',
+  'apps/ingestor',
+  'apps/tags',
+  'apps/user',
+  'apps/variant-generator',
+  'packages/auth',
+  'packages/crap-typescript-core',
+  'packages/events',
+  'packages/profile-markdown',
+])('%s mutation runner selects source tests without coverage', async (workspace) => {
+  const root = path.join(repository, workspace);
+  const manifest = JSON.parse(await readFile(path.join(root, 'mutation.config.json'), 'utf8'));
+  const runner = await createVitest({
+    root,
+    config: path.join(root, manifest.suites.unit.vitest.configFile),
+    watch: false,
+  });
+  try {
+    const specifications = await runner.globTestSpecifications();
+    expect(specifications.length).toBeGreaterThan(0);
+    expect(specifications.every(({ moduleId }) => /\.test\.tsx?$/.test(moduleId))).toBe(true);
+    expect(runner.config.coverage.enabled).toBe(false);
+  } finally {
+    await runner.close();
   }
 });
 
@@ -132,11 +168,11 @@ test.each([
   try {
     const specifications = await runner.globTestSpecifications();
     expect(
-      specifications.some((specification) => specification.moduleId.endsWith('.unit.test.ts'))
+      specifications.some((specification) => specification.moduleId.endsWith('.unit.test.js'))
     ).toBe(true);
     expect(
       specifications.some((specification) =>
-        specification.moduleId.endsWith('.integration.test.ts')
+        specification.moduleId.endsWith('.integration.test.js')
       )
     ).toBe(true);
     expect(new Set(specifications.map((specification) => specification.project)).size).toBe(1);

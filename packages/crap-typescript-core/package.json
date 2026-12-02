@@ -21,7 +21,7 @@
     "format:check": "biome format .",
     "lint": "biome lint .",
     "test": "vitest run",
-    "test:unit": "vitest run --coverage",
+    "test:unit": "vitest run",
     "check-types": "tsc --noEmit"
   },
   "dependencies": {

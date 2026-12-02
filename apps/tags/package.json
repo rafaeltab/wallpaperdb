@@ -21,15 +21,15 @@
     "check-types": "tsc --noEmit",
     "check": "biome check --write .",
     "test": "vitest run",
-    "test:integration": "vitest run --coverage --config vitest.integration.config.coverage.ts",
-    "test:watch": "vitest",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/tags",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "format:files": "biome format --write",
-    "test:unit": "vitest run --config vitest.config.coverage.ts --coverage",
-    "test:all": "vitest run --coverage --config vitest.all.config.ts"
+    "test:unit": "vitest run",
+    "test:all": "vitest run --config vitest.all.config.ts"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",

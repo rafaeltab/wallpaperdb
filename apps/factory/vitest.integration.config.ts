@@ -67,8 +67,8 @@ export default defineNativeConfig(
       {
         name: 'factory-cold-integration-queue',
         config({ test }) {
-          // Vitest merges explicit CLI and programmatic options in its earlier config hook.
-          if (availableCores === 4 && test?.sequence === undefined) {
+          // Opt in with --maxWorkers=6 on four cores.
+          if (availableCores === 4 && test?.maxWorkers === 6 && test.sequence === undefined) {
             return { test: { sequence: { sequencer: ColdIntegrationSequencer } } };
           }
         },
@@ -76,10 +76,9 @@ export default defineNativeConfig(
     ],
     test: {
       ...configuration.test,
-      // Extra workers on four cores overlap Git and provider I/O.
-      maxWorkers: availableCores === 4 ? 6 : Math.min(5, availableCores),
       name: 'factory-integration',
       include: ['dist/compiled/test/**/*.integration.test.js'],
+      coverage: { ...configuration.test.coverage, reportsDirectory: './coverage/integration' },
     },
   })
 );

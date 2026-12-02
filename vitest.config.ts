@@ -10,6 +10,7 @@ export default defineNativeConfig({
 		// Workers and CLI subprocesses must execute the same Node-stripped source.
 
 		coverage: {
+			enabled: true,
 			include: ["scripts/*.{ts,mts}", "scripts/lib/**/*.{ts,mts}"],
 			exclude: ["scripts/**/*.test.ts"],
 			reportsDirectory: "scripts/coverage/unit",

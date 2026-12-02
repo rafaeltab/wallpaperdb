@@ -15,7 +15,7 @@
 		"check-types": "tsc --project tsconfig.json --noEmit && tsc --project tsconfig.test.json",
 		"lint": "biome lint .",
 		"format": "biome format --write .",
-		"test:unit": "vitest run --coverage",
+		"test:unit": "vitest run",
 		"test": "vitest run",
 		"lint:fix": "biome lint --write ."
 	},

@@ -195,6 +195,16 @@ test("repository scripts participate in the unit task graph", () => {
 	expect(task.dependencies).toContain("@wallpaperdb/vitest-config#build");
 });
 
+test.each([
+	["variant-generator", "coverage/unit/**"],
+	["ingestor", "coverage/all/**"],
+	["factory", "coverage/all/**"],
+])("%s ordinary tests build the workspace and cache the right report", (workspace, report) => {
+	const task = plannedTask("test", workspace, "test");
+	expect(task.dependencies).toContain(`@wallpaperdb/${workspace}#build`);
+	expect(task.resolvedTaskDefinition.outputs).toStrictEqual([report]);
+});
+
 test("Biome rule tests build their shared Vitest policy before execution", () => {
 	const task = plannedTask("test-unit", "biome-test-rules", "test:unit");
 	expect(task.dependencies).toContain("@wallpaperdb/vitest-config#build");
@@ -449,7 +459,7 @@ test("focused tests select one workspace and serialize builds and tests", () => 
 	expect(make("test-focused").status).not.toBe(0);
 	for (const [workspace, file] of [
 		["web", "test/components/profile/public-profile-page.dom.test"],
-		["gateway", "test/catalogue.unit.test.ts"],
+		["gateway", "test/catalogue.unit.test"],
 	]) {
 		const focused = output(
 			"test-focused",

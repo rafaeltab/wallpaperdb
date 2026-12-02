@@ -23,8 +23,8 @@
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
-    "test:unit": "vitest run --config vitest.config.coverage.ts --coverage",
-    "test:watch": "vitest",
+    "test:unit": "vitest run",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/auth",
     "check-types": "tsc --noEmit"
   },
   "dependencies": {

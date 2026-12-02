@@ -20,6 +20,7 @@ export default defineBrowserConfig({
       instances: [{ browser: 'chromium' }],
     },
     coverage: {
+      enabled: true,
       provider: 'v8',
       include: ['src/**/*.{ts,tsx}'],
       reportsDirectory: './coverage/integration',

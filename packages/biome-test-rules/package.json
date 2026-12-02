@@ -12,7 +12,7 @@
 		"check-crap": "wallpaperdb-crap check",
 		"format": "biome format --write .",
 		"lint": "biome lint .",
-		"test:unit": "vitest run --coverage",
+		"test:unit": "vitest run",
 		"check-types": "tsc --noEmit"
 	},
 	"devDependencies": {

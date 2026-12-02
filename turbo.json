@@ -222,6 +222,7 @@
         },
         "test": {
             "cache": true,
+            "outputs": ["coverage/unit/**"],
             "inputs": [
                 "src/**",
                 "test/**",
@@ -234,6 +235,30 @@
                 "build",
                 "^build"
             ]
+        },
+        "@wallpaperdb/asset#test": {
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/all/**"]
+        },
+        "@wallpaperdb/gateway#test": {
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/all/**"]
+        },
+        "@wallpaperdb/user#test": {
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/all/**"]
+        },
+        "@wallpaperdb/react-muuri#test": {
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/unit/**", "coverage/integration/**"]
+        },
+        "@wallpaperdb/test-utils#test": {
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/**"]
+        },
+        "@wallpaperdb/testcontainers#test": {
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/**"]
         },
         "test:unit": {
             "cache": true,
@@ -338,6 +363,12 @@
                 "$TURBO_ROOT$/apps/ingestor/vitest.config.ts",
                 "$TURBO_ROOT$/apps/{gateway,asset,user,ingestor}/src/**",
                 "$TURBO_ROOT$/apps/{gateway,asset,user,ingestor}/test/**",
+                "$TURBO_ROOT$/apps/*/mutation.config.json",
+                "$TURBO_ROOT$/apps/*/vitest.mutation*.config.ts",
+                "$TURBO_ROOT$/apps/{color-extractor,factory,tags,variant-generator}/test/**",
+                "$TURBO_ROOT$/packages/*/mutation.config.json",
+                "$TURBO_ROOT$/packages/*/vitest.mutation*.config.ts",
+                "$TURBO_ROOT$/packages/{auth,crap-typescript-core,events,profile-markdown}/test/**",
                 "$TURBO_ROOT$/packages/crap-typescript-core/src/**",
                 "$TURBO_ROOT$/packages/crap-typescript-core/package.json"
             ],
@@ -603,7 +634,8 @@
             "dependsOn": [
                 "^build",
                 "build"
-            ]
+            ],
+            "outputs": ["coverage/all/**"]
         },
         "@wallpaperdb/factory#test:unit": {
             "dependsOn": [

@@ -49,3 +49,18 @@ test("retry translation retains initializer-only syntax instead of adding flow a
 	])
 		expect(retries(source), source).toStrictEqual([]);
 });
+
+test("identically spelled options resolve independently in sibling scopes", () => {
+	const diagnostics = retries(`
+import { it } from 'vitest';
+{
+  const options = { retry: 3 };
+  it('first', options, () => {});
+}
+{
+  const options = { retry: 3 };
+  it('second', options, () => {});
+}
+`);
+	expect(diagnostics).toHaveLength(2);
+});

@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
-import { pullRequestIcons } from './octicons';
+import { pullRequestIcons } from './octicons.js';
 import type { Action, WorkItem } from '../../../src/http/index.js';
-import { type Board, type PullRequest, metadataIssue, subject, title } from './model';
+import { type Board, type PullRequest, metadataIssue, subject, title } from './model.js';
 export function Icon({
   kind,
 }: {

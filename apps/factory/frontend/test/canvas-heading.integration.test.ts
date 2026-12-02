@@ -3,7 +3,7 @@ import { chromium, expect as browserExpect } from '@playwright/test';
 import { createServer } from 'vite';
 import { expect, it } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
-import { issueRoutingBoard } from './fixtures/canvas/issue-routing';
+import { issueRoutingBoard } from './fixtures/canvas/issue-routing.js';
 
 it('keeps empty section controls readable within heading clearance across title modes and zoom', async () => {
   const fake = fakeV2Server({ epoch: 'heading-browser' });

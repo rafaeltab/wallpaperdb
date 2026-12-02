@@ -5,7 +5,7 @@ type PullRequestId = keyof Tables['pullRequests'];
 type Relationship = Tables['relationships'][keyof Tables['relationships']];
 type Stack = Tables['stacks'][keyof Tables['stacks']];
 type Label = Tables['labels'][keyof Tables['labels']];
-import type { FixtureBundle } from './factory-scale-fixture';
+import type { FixtureBundle } from './factory-scale-fixture.js';
 
 /** Test-only translation of the archived visual scenarios to the public v2 wire shape. */
 export function scenarioBoard(seed: FactoryV2Snapshot, fixture: FixtureBundle): FactoryV2Snapshot {

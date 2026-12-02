@@ -1,5 +1,5 @@
 // Packing and text metrics preserved from the selected canvas prototype.
-import type { CanvasData, CanvasItem as Item } from './view-model';
+import type { CanvasData, CanvasItem as Item } from './view-model.js';
 import type {
   Box,
   Group,
@@ -9,8 +9,8 @@ import type {
   RelationshipMode,
   RelationshipDirection,
   Stage,
-} from './geometry-types';
-import type { Edge, Rect } from './routing';
+} from './geometry-types.js';
+import type { Edge, Rect } from './routing.js';
 export const stageHeadingWidth = 310;
 export const stages: { id: Stage; name: string }[] = [
   { id: 'planned', name: 'Planned' },

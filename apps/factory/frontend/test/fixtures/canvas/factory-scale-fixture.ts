@@ -1,5 +1,5 @@
 // Throwaway, deterministic stress data. Synthetic numbers, metadata and relationships are not GitHub facts.
-import type { IssueMetadata } from './factory-metadata-fixture';
+import type { IssueMetadata } from './factory-metadata-fixture.js';
 
 export type CanvasItem = {
   id: number;

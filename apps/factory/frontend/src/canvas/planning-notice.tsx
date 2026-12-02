@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Board } from './model';
-import type { Factory } from './use-factory';
-import { ThreadLink } from './presentation';
+import type { Board } from './model.js';
+import type { Factory } from './use-factory.js';
+import { ThreadLink } from './presentation.js';
 
 export function planningResumeBlocked(board: Board) {
   const state = board.meta.factory.planning;

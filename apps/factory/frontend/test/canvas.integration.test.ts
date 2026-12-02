@@ -309,8 +309,8 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
 it.each([100, 200, 300] as const)(
   'renders the archived %i-item scale scenario through the public v2 data model',
   async (count) => {
-    const { buildScaleFixture } = await import('./fixtures/canvas/factory-scale-fixture');
-    const { scenarioBoard } = await import('./fixtures/canvas/board');
+    const { buildScaleFixture } = await import('./fixtures/canvas/factory-scale-fixture.js');
+    const { scenarioBoard } = await import('./fixtures/canvas/board.js');
     const backend = fakeV2Server({ epoch: 'scale-browser' });
     const seed = (await backend.inject('/api/v2/board')).json<
       import('../../src/http/index.js').FactoryV2Snapshot

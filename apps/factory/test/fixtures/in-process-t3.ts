@@ -1,11 +1,11 @@
-import { command } from '../../src/platform/index.js';
+import { commands } from '../../src/platform/index.js';
 import { runProtocol } from './protocol.js';
 
 export function inProcessT3Reads(
   repository: string,
   configFiles: ReadonlyMap<string, string>
-): typeof command {
-  const runCommand = command;
+): typeof commands.run {
+  const runCommand = commands.run;
   const authenticated = new Set<string>();
   return async (...call) => {
     const [binary, args, cwd, signal, environment, input] = call;

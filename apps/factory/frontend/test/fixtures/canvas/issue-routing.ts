@@ -1,5 +1,5 @@
 import type { FactoryV2Snapshot } from '../../../../src/http/index.js';
-import { scenarioBoard } from './board';
+import { scenarioBoard } from './board.js';
 
 /** Three sibling dependants wrap into a second row; #461 is also a parent namespace. */
 export function issueRoutingBoard(seed: FactoryV2Snapshot): FactoryV2Snapshot {

@@ -1,5 +1,5 @@
-import type { Rect } from './routing';
-import type { CanvasItem as Item } from './view-model';
+import type { Rect } from './routing.js';
+import type { CanvasItem as Item } from './view-model.js';
 export type Stage = 'planned' | 'working' | 'review' | 'unclassified';
 export type Box = Rect & { item: Item };
 export type Group = {

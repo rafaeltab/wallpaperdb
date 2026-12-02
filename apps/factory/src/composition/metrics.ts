@@ -11,7 +11,11 @@ import {
 import { OtlpMetrics, OtlpSerialization } from 'effect/unstable/observability';
 
 /** Metrics borrow the same factory-owned bounded DNS and sockets as tracing. */
-export function metricsLayer(endpoint: string, transport: TelemetryExportTransport) {
+export function metricsLayer(
+  endpoint: string,
+  transport: TelemetryExportTransport,
+  exportIntervalMs = 10_000
+) {
   const diagnosticRequest = HttpClientRequest.post('http://factory-collector.invalid/v1/metrics');
   const client = HttpClient.make((request, url, signal) =>
     Effect.tryPromise({
@@ -63,7 +67,7 @@ export function metricsLayer(endpoint: string, transport: TelemetryExportTranspo
   return OtlpMetrics.layer({
     url: `${endpoint.replace(/\/+$/, '')}/v1/metrics`,
     resource: { serviceName: 'wallpaperdb.factory' },
-    exportInterval: '10 seconds',
+    exportInterval: exportIntervalMs,
     shutdownTimeout: '1 second',
   }).pipe(
     Layer.provide(OtlpSerialization.layerJson),

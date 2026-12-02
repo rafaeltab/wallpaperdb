@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { fakeV2Server } from '../../src/http/index.js';
-import { FactoryClient } from '../src/canvas/client';
+import { FactoryClient } from '../src/canvas/client.js';
 
 it('reads conditional snapshots, searches, loads versioned details, and executes a fake command', async () => {
   const server = fakeV2Server({ epoch: 'ui-test' });

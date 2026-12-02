@@ -4,7 +4,7 @@ import type {
   FactoryV2CommandReceipt,
   FactoryV2Snapshot,
 } from '../../../src/http/index.js';
-import type { FactoryClient, CommandInput } from './client';
+import type { FactoryClient, CommandInput } from './client.js';
 export function useFactory(client: FactoryClient) {
   const [board, setBoard] = useState<FactoryV2Snapshot>();
   const [error, setError] = useState('');

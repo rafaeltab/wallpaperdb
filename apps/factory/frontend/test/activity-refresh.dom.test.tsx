@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { FactoryClient } from '../src/canvas/client';
-import { useFactory } from '../src/canvas/use-factory';
+import { FactoryClient } from '../src/canvas/client.js';
+import { useFactory } from '../src/canvas/use-factory.js';
 afterEach(() => {
   cleanup();
   vi.useRealTimers();

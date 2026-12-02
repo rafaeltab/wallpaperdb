@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createItemDependencyLinkExecutor,
   type ItemDependencyLinkExecutor,
-} from './item-dependency-link-executor';
-import type { ItemDependencyLink, ItemDependencyLinkInput } from './item-dependency-links';
+} from './item-dependency-link-executor.js';
+import type { ItemDependencyLink, ItemDependencyLinkInput } from './item-dependency-links.js';
 
 type Completed = {
   input: ItemDependencyLinkInput;

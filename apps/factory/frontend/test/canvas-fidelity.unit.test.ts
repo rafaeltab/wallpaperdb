@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { canvasLayout } from '../src/canvas/geometry';
-import type { CanvasData } from '../src/canvas/view-model';
-import { buildScaleFixture, type FixtureBundle } from './fixtures/canvas/factory-scale-fixture';
+import { canvasLayout } from '../src/canvas/geometry.js';
+import type { CanvasData } from '../src/canvas/view-model.js';
+import { buildScaleFixture, type FixtureBundle } from './fixtures/canvas/factory-scale-fixture.js';
 
 // Geometry recorded from PR #677 at ecd35afb, before porting the production canvas.
 // Node uses the prototype's deterministic text-measurement fallback; browser tests

@@ -1,4 +1,3 @@
-import './fixtures/fast-metrics.js';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -135,7 +134,7 @@ it.each(['absent', 'ambiguous'] as const)(
         FACTORY_STATE: state,
         FACTORY_PORT: '0',
         FACTORY_OTEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
-      }).finally(() => {
+      }, { metricsExportIntervalMs: 250 }).finally(() => {
         intervals?.mockRestore();
       });
       const waitForJob = (expected: object) =>

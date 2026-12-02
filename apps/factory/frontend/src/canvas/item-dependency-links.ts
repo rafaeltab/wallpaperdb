@@ -1,5 +1,5 @@
-import { stageHeadingWidth, type canvasLayout } from './geometry';
-import { createCanvasRouter, routeCanvas, type Edge, type Rect } from './routing';
+import { stageHeadingWidth, type canvasLayout } from './geometry.js';
+import { createCanvasRouter, routeCanvas, type Edge, type Rect } from './routing.js';
 
 /** Ordered geometry only. Earlier links affect the paths chosen for later links. */
 export type ItemDependencyLinkInput = {

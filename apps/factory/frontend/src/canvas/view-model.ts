@@ -1,7 +1,7 @@
 import type { WorkItem } from '../../../src/http/index.js';
-import { issueIds, metadataIssue, subject, title, type Board, type Issue } from './model';
-import type { Edge } from './routing';
-import type { Stage } from './geometry-types';
+import { issueIds, metadataIssue, subject, title, type Board, type Issue } from './model.js';
+import type { Edge } from './routing.js';
+import type { Stage } from './geometry-types.js';
 
 export interface CanvasMetadata {
   number: number | null;

@@ -1,4 +1,4 @@
-import type { Factory } from './use-factory';
+import type { Factory } from './use-factory.js';
 export function CommandFeedback({ factory }: { factory: Factory }) {
   if (!factory.receipt && !factory.commandError && !factory.busy) return null;
   return (

@@ -1,12 +1,12 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Checks } from '../src/canvas/presentation';
+import { Checks } from '../src/canvas/presentation.js';
 import { expect, it } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot, type WorkItem } from '../../src/http/index.js';
-import { related } from '../src/canvas/model';
-import { createCanvasProjection } from '../src/canvas/view-model';
-import { canvasLayout } from '../src/canvas/geometry';
-import { scenarioBoard } from './fixtures/canvas/board';
+import { related } from '../src/canvas/model.js';
+import { createCanvasProjection } from '../src/canvas/view-model.js';
+import { canvasLayout } from '../src/canvas/geometry.js';
+import { scenarioBoard } from './fixtures/canvas/board.js';
 function layout(board: FactoryV2Snapshot, collapsed: Set<string>) {
   return canvasLayout(createCanvasProjection()(board), {
     collapsed,
@@ -14,11 +14,11 @@ function layout(board: FactoryV2Snapshot, collapsed: Set<string>) {
     expandedNames: new Set(),
   });
 }
-import { routeCanvas } from '../src/canvas/routing';
+import { routeCanvas } from '../src/canvas/routing.js';
 import {
   computeItemDependencyLinks,
   createItemDependencyLinkInput,
-} from '../src/canvas/item-dependency-links';
+} from '../src/canvas/item-dependency-links.js';
 const routeLayout = (graph: ReturnType<typeof canvasLayout>) =>
   computeItemDependencyLinks(createItemDependencyLinkInput(graph));
 async function sample() {
@@ -181,7 +181,7 @@ it('routes around an intervening card and ends its arrow on the prerequisite', (
   expect(graph[0].points.some((p) => p.y > 210 || p.y < 50)).toBe(true);
 });
 it('distinguishes current, previous, and head-only provider evidence', async () => {
-  const { comparisonLabel } = await import('../src/canvas/presentation');
+  const { comparisonLabel } = await import('../src/canvas/presentation.js');
   const board = await sample(),
     pr = board.entities.pullRequests['pr:2003'];
   if (pr.metadata.state !== 'known') throw new Error('Expected current PR metadata');

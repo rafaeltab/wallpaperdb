@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
-import { createProjectCanvasScene } from '../src/canvas/project-canvas-scene';
+import { createProjectCanvasScene } from '../src/canvas/project-canvas-scene.js';
 
 it('reuses Project canvas geometry while exposing the latest Project item status and actions', async () => {
   const app = fakeV2Server({ epoch: 'scene-reuse' });

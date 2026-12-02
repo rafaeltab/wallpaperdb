@@ -1,4 +1,3 @@
-import './fixtures/fast-metrics.js';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
@@ -84,7 +83,7 @@ it('exports actual scheduler failure while liveness succeeds, then recovers thro
       FACTORY_OTEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
       FACTORY_T3_MCP_ENDPOINT: 'http://127.0.0.1:1/mcp',
       FACTORY_T3_MCP_AUTHORIZATION_FILE: authorization,
-    });
+    }, { metricsExportIntervalMs: 250 });
     try {
       // Inject the fault before the observer can retain a valid snapshot of the owning thread.
       await host.save({ malformed: true });

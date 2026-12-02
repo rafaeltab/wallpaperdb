@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
-import { FactoryApp } from '../src/canvas/app';
-import { FactoryClient } from '../src/canvas/client';
+import { FactoryApp } from '../src/canvas/app.js';
+import { FactoryClient } from '../src/canvas/client.js';
 const json = (value: unknown) =>
   new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 async function sample() {

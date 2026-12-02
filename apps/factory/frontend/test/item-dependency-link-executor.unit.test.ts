@@ -2,11 +2,11 @@ import { expect, it } from 'vitest';
 import {
   createItemDependencyLinkExecutor,
   type ItemDependencyLinkRequest,
-} from '../src/canvas/item-dependency-link-executor';
+} from '../src/canvas/item-dependency-link-executor.js';
 import type {
   ItemDependencyLink,
   ItemDependencyLinkInput,
-} from '../src/canvas/item-dependency-links';
+} from '../src/canvas/item-dependency-links.js';
 
 class ControlledWorker extends EventTarget {
   requests: ItemDependencyLinkRequest[] = [];

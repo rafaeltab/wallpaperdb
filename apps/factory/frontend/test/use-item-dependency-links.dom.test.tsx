@@ -1,11 +1,11 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { useItemDependencyLinks } from '../src/canvas/use-item-dependency-links';
+import { useItemDependencyLinks } from '../src/canvas/use-item-dependency-links.js';
 import type {
   ItemDependencyLink,
   ItemDependencyLinkInput,
-} from '../src/canvas/item-dependency-links';
-import type { ItemDependencyLinkExecutor } from '../src/canvas/item-dependency-link-executor';
+} from '../src/canvas/item-dependency-links.js';
+import type { ItemDependencyLinkExecutor } from '../src/canvas/item-dependency-link-executor.js';
 
 afterEach(cleanup);
 const input: ItemDependencyLinkInput = { nodes: [], edges: [], width: 100, height: 100 };

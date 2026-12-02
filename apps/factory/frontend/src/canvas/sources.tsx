@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
-import type { Board } from './model';
-import { Icon } from './canvas-presentation';
+import type { Board } from './model.js';
+import { Icon } from './canvas-presentation.js';
 
 function useSourceTime() {
   const [now, setNow] = useState(Date.now);

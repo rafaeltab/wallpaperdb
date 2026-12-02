@@ -220,7 +220,7 @@ it('reports current CI step progress and rejects unrelated run or head observati
       ...pr,
       statusCheckRollup: pr.statusCheckRollup.map((check) => ({
         ...check,
-        detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
+        detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456?pr=999',
         status: 'IN_PROGRESS',
         conclusion: null,
       })),

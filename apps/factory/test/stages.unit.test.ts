@@ -46,7 +46,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
     Layer.succeed(Time, { now: () => Effect.succeed(now) }),
     Layer.succeed(Issues, {
       pullRequest: (_intent, purpose) =>
-        ciUnavailable && purpose !== 'comparison'
+        ciUnavailable && purpose === undefined
           ? Effect.fail(new Unavailable({ operation: 'controlled-ci-unavailable', cause: null }))
           : !publicationAvailable
             ? Effect.succeed({ kind: 'ambiguous' as const })

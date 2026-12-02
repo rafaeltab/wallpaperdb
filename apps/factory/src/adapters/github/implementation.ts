@@ -429,7 +429,7 @@ export function githubIssues(
           replay ?? undefined,
           config.ignoredCiChecks
         )(intent, purpose);
-        if (purpose === 'comparison') return observed;
+        if (purpose) return observed;
         const blocked = yield* contextualPromise({
           try: (signal) =>
             observed.kind === 'found'

@@ -659,6 +659,12 @@ it('verifies authenticated default landing and exposes missing lifecycle automat
       landed: true,
       lifecycle: 'Linked issue closed; project Done',
     });
+    expect(await Effect.runPromise(f.adapter.pullRequest(f.intent, 'landing'))).toMatchObject({
+      landed: true,
+      ready: false,
+      number: 999,
+      commit: f.pr.headRefOid,
+    });
     await f.host.save({ prs: [merged], landing: { ...landing, status: 'Released' } });
     expect(await Effect.runPromise(f.adapter.pullRequest(f.intent))).toMatchObject({
       landed: true,

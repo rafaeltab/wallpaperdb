@@ -709,6 +709,40 @@ it.each(['unverified', 'manual-recovery', 'manual-continuation'] as const)(
   }
 );
 
+it('releases an explicit job with verified landing and no accepted publication receipt', async () => {
+  const store = controlledStore();
+  await Effect.runPromise(
+    store.reserve({
+      id: 'externally-landed',
+      actionId: 'original-implementation',
+      issue: 757,
+      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/757',
+      branch: 'factory/externally-landed',
+      base: 'a'.repeat(40),
+      context: 'issue only',
+      createdAt: 0,
+      expectedStage: 'implementation',
+    })
+  );
+  const f = await fixture(3, store);
+  try {
+    f.state({
+      observationStatus: 'completed',
+      landed: true,
+      inspectFailed: true,
+      publicationUnavailable: true,
+    });
+    const status = await f.status();
+    expect(status).toMatchObject({ delivery: { landed: true, active: false } });
+    if (status.kind !== 'job') throw new Error('Expected the owning job');
+    expect(status.publication).toBeUndefined();
+    expect(f.releases).toEqual([757]);
+    expect(f.sends).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('retains landed work until the completed owner and all managed descendants are idle', async () => {
   const f = await fixture();
   try {

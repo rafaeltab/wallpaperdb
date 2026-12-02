@@ -302,6 +302,26 @@ function readiness(
   });
 }
 
+function retainPublication(
+  store: JobStore,
+  pr: Extract<PullRequestObservation, { kind: 'found' }>
+) {
+  return Effect.gen(function* () {
+    for (;;) {
+      const state = yield* store.readControl();
+      if (state.publication || state.released || state.cancelled) return;
+      if (
+        yield* store.saveControl({
+          ...state,
+          revision: state.revision + 1,
+          publication: { url: pr.url, commit: pr.commit, base: pr.base },
+        })
+      )
+        return;
+    }
+  });
+}
+
 export function associateStage(
   store: JobStore,
   evidence: StageEvidence | null,
@@ -467,6 +487,8 @@ function reconcileStage(
       return { ...delivery, active: false };
     if (!(yield* continuationAllowed(intent, waiting, verified, continuation)))
       return { ...delivery, active: false };
+    if (intent.actionId && waiting.stage === 'publication' && publication?.kind === 'found')
+      yield* retainPublication(store, publication);
     return yield* advance(store, execution, issues, intent, waiting, verified, time);
   });
 }

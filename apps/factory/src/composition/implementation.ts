@@ -519,6 +519,7 @@ export async function startFactory(
                           })
                   )
                 ),
+                actionPlan: state.actions,
                 scheduleRevision: state.revision,
                 admissions: state.admissions.map((a) => a.issue),
                 paused: state.paused,

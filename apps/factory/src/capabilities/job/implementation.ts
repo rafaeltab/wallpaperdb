@@ -281,6 +281,7 @@ export const JobLive = Layer.effect(
                 }
               : undefined,
             intent: { ...intent, branch: activeIntent.branch },
+            publication: control.publication,
             prerequisite: control.cancelled ? undefined : control.prerequisite,
             resume,
             retry: publicationLanded
@@ -555,6 +556,13 @@ export const JobLive = Layer.effect(
             prBase: command.prBase,
           });
           if (!eligible(issue)) return { kind: 'rejected' as const };
+          if (
+            command.actionId &&
+            (!issue.prerequisite ||
+              issue.prerequisite.prBase !== command.prBase ||
+              issue.prerequisite.pullRequest !== command.basePullRequest)
+          )
+            return { kind: 'rejected' as const };
           if (!matchesPrerequisite(command, issue.prerequisite))
             return { kind: 'rejected' as const };
           const createdAt = yield* time.now();
@@ -760,6 +768,7 @@ function retiredStatus(
     controlRevision: control.revision,
     stageIndex: retirement.stageIndex,
     prerequisite: control.prerequisite,
+    publication: control.publication,
     execution: { kind: 'unverified', ...retirement.execution },
     elapsedMs: Math.max(0, now - intent.createdAt),
     delivery: {

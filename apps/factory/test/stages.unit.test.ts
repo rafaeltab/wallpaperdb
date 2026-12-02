@@ -23,141 +23,157 @@ import {
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
 import { controlledStore } from './fixtures/store.js';
 
-it('requires fresh accepted stages and matching current CI before reporting readiness', async () => {
-  const store = controlledStore();
-  let stage = 0;
-  let now = 100;
-  let accepted = false;
-  let ci = false;
-  let landed = false;
-  let publicationAvailable = true;
-  let releasedOwner = false;
-  let publishedCommit = 'b'.repeat(40);
-  const sent: number[] = [];
-  const released: number[] = [];
-  const deps = Layer.mergeAll(
-    Layer.succeed(JobStore, store),
-    Layer.succeed(Time, { now: () => Effect.succeed(now) }),
-    Layer.succeed(Issues, {
-      pullRequest: () =>
-        !publicationAvailable
-          ? Effect.succeed({ kind: 'ambiguous' as const })
-          : Effect.succeed({
-              kind: 'found' as const,
-              url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-              commit: publishedCommit,
-              ready: ci,
-              landed,
-            }),
-      inspect: () =>
-        Effect.succeed({
-          open: true,
-          author: 'rafaeltab',
-          labels: ['ready-for-agent'],
-          blockers: [],
-          blockersReady: true,
-          url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-        }),
-    }),
-    Layer.succeed(Execution, {
-      isIdle: () => Effect.succeed(true),
-      release: (intent) =>
-        Effect.sync(() => {
-          released.push(intent.issue);
-          releasedOwner = true;
-        }),
-      interrupt: () => Effect.void,
-      launch: () => Effect.succeed({ kind: 'submitted' as const }),
-      observe: (intent) =>
-        Effect.succeed({
-          kind: 'found' as const,
-          threadId: 't',
-          status: 'completed',
-          worktree: '/worker',
-          branch: intent.branch,
-          model: 'gpt-6.1-sol',
-        }),
-      inspectStage: (_intent, request) =>
-        Effect.succeed({
-          runId: `run-${stage}`,
-          ordinal: stage + 1,
-          stageIndex: request.index,
-          commit: 'b'.repeat(40),
-          accepted: accepted && request.index === stage && !releasedOwner,
-          linked: ['https://github.com/rafaeltab/wallpaperdb/pull/999'],
-        }),
-      sendStage: (_intent, request) =>
-        Effect.sync(() => {
-          sent.push(request.index);
-          stage = request.index;
-          accepted = false;
-        }),
-    })
-  );
-  const run = <A>(
-    effect: Effect.Effect<A, import('../src/capabilities/job/index.js').Unavailable, Job>
-  ) => Effect.runPromise(effect.pipe(Effect.provide(JobLive.pipe(Layer.provide(deps)))));
-  await run(
-    Effect.flatMap(Job, (job) => job.start({ issue: 577, base: 'a'.repeat(40), context: '' }))
-  );
-  await run(Effect.flatMap(Job, (job) => job.status()));
-  expect(sent).toEqual([]);
-  now = 200;
-  accepted = true;
-  await run(Effect.flatMap(Job, (job) => job.status()));
-  expect(sent).toEqual([1]);
-  await run(Effect.flatMap(Job, (job) => job.status()));
-  expect(sent).toEqual([1]);
-  now = 300;
-  accepted = true;
-  expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    publicationStartedAt: 300,
-    delivery: { stage: 'publication' },
-  });
-  expect(sent).toEqual([1, 2]);
-  expect(await Effect.runPromise(store.readStage(2))).toMatchObject({ publicationStartedAt: 300 });
-  now = 400;
-  expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    publicationStartedAt: 300,
-    delivery: { stage: 'publication' },
-  });
-  accepted = true;
-  expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    delivery: { stage: 'ci', ready: false, landed: false },
-  });
-  ci = true;
-  expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    delivery: { stage: 'ci', ready: true, landed: false, active: false },
-  });
-  publicationAvailable = false;
-  expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    prerequisite: { commit: 'b'.repeat(40) },
-    delivery: { ready: false, pr: { kind: 'ambiguous' } },
-  });
-  publicationAvailable = true;
-  ci = false;
-  expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    prerequisite: {
-      url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-      commit: 'b'.repeat(40),
-    },
-    delivery: { ready: false },
-  });
-  landed = true;
-  expect(released).toEqual([]);
-  expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    delivery: { ready: false, landed: true, active: false },
-  });
-  expect(sent).toEqual([1, 2]);
-  expect(released).toEqual([577]);
-  expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    delivery: { ready: false, landed: true, active: false },
-  });
-  publishedCommit = 'c'.repeat(40);
-  expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    delivery: { ready: false, landed: true, active: false, commit: 'b'.repeat(40) },
-  });
-});
+it.each([undefined, 'first'])(
+  'requires fresh accepted stages and matching current CI before reporting readiness (action %s)',
+  async (actionId) => {
+    const store = controlledStore();
+    let stage = 0;
+    let now = 100;
+    let accepted = false;
+    let ci = false;
+    let landed = false;
+    let publicationAvailable = true;
+    let releasedOwner = false;
+    let publishedCommit = 'b'.repeat(40);
+    const sent: number[] = [];
+    const released: number[] = [];
+    const deps = Layer.mergeAll(
+      Layer.succeed(JobStore, store),
+      Layer.succeed(Time, { now: () => Effect.succeed(now) }),
+      Layer.succeed(Issues, {
+        pullRequest: () =>
+          !publicationAvailable
+            ? Effect.succeed({ kind: 'ambiguous' as const })
+            : Effect.succeed({
+                kind: 'found' as const,
+                url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+                commit: publishedCommit,
+                ready: ci,
+                landed,
+              }),
+        inspect: () =>
+          Effect.succeed({
+            open: true,
+            author: 'rafaeltab',
+            labels: ['ready-for-agent'],
+            blockers: [],
+            blockersReady: true,
+            url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+            prerequisite: { base: 'a'.repeat(40), prBase: 'main', evidence: '[]' },
+          }),
+      }),
+      Layer.succeed(Execution, {
+        isIdle: () => Effect.succeed(true),
+        release: (intent) =>
+          Effect.sync(() => {
+            released.push(intent.issue);
+            releasedOwner = true;
+          }),
+        interrupt: () => Effect.void,
+        launch: () => Effect.succeed({ kind: 'submitted' as const }),
+        observe: (intent) =>
+          Effect.succeed({
+            kind: 'found' as const,
+            threadId: 't',
+            status: 'completed',
+            worktree: '/worker',
+            branch: intent.branch,
+            model: 'gpt-6.1-sol',
+          }),
+        inspectStage: (_intent, request) =>
+          Effect.succeed({
+            runId: `run-${stage}`,
+            ordinal: stage + 1,
+            stageIndex: request.index,
+            commit: 'b'.repeat(40),
+            accepted: accepted && request.index === stage && !releasedOwner,
+            linked: ['https://github.com/rafaeltab/wallpaperdb/pull/999'],
+          }),
+        sendStage: (_intent, request) =>
+          Effect.sync(() => {
+            sent.push(request.index);
+            stage = request.index;
+            accepted = false;
+          }),
+      })
+    );
+    const run = <A>(
+      effect: Effect.Effect<A, import('../src/capabilities/job/index.js').Unavailable, Job>
+    ) => Effect.runPromise(effect.pipe(Effect.provide(JobLive.pipe(Layer.provide(deps)))));
+    await run(
+      Effect.flatMap(Job, (job) =>
+        job.start({ actionId, issue: 577, base: 'a'.repeat(40), prBase: 'main', context: '' })
+      )
+    );
+    await run(Effect.flatMap(Job, (job) => job.status()));
+    expect(sent).toEqual([]);
+    now = 200;
+    accepted = true;
+    await run(Effect.flatMap(Job, (job) => job.status()));
+    expect(sent).toEqual([1]);
+    await run(Effect.flatMap(Job, (job) => job.status()));
+    expect(sent).toEqual([1]);
+    now = 300;
+    accepted = true;
+    expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
+      publicationStartedAt: 300,
+      delivery: { stage: 'publication' },
+    });
+    expect(sent).toEqual([1, 2]);
+    expect(await Effect.runPromise(store.readStage(2))).toMatchObject({
+      publicationStartedAt: 300,
+    });
+    now = 400;
+    expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
+      publicationStartedAt: 300,
+      delivery: { stage: 'publication' },
+    });
+    accepted = true;
+    const published = await run(Effect.flatMap(Job, (job) => job.status()));
+    expect(published).toMatchObject({ delivery: { stage: 'ci', ready: false, landed: false } });
+    if (published.kind !== 'job') throw new Error('Expected owning job');
+    expect(published.publication).toEqual(
+      actionId
+        ? {
+            url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+            commit: 'b'.repeat(40),
+          }
+        : undefined
+    );
+    ci = true;
+    expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
+      delivery: { stage: 'ci', ready: true, landed: false, active: false },
+    });
+    publicationAvailable = false;
+    expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
+      prerequisite: { commit: 'b'.repeat(40) },
+      delivery: { ready: false, pr: { kind: 'ambiguous' } },
+    });
+    publicationAvailable = true;
+    ci = false;
+    expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
+      prerequisite: {
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+        commit: 'b'.repeat(40),
+      },
+      delivery: { ready: false },
+    });
+    landed = true;
+    expect(released).toEqual([]);
+    expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
+      delivery: { ready: false, landed: true, active: false },
+    });
+    expect(sent).toEqual([1, 2]);
+    expect(released).toEqual([577]);
+    expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
+      delivery: { ready: false, landed: true, active: false },
+    });
+    publishedCommit = 'c'.repeat(40);
+    expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
+      delivery: { ready: false, landed: true, active: false, commit: 'b'.repeat(40) },
+    });
+  }
+);
 
 async function stagesFixture(admission?: ContinuationAdmission) {
   const store = controlledStore();

@@ -70,6 +70,8 @@ export const legacyExecutionSettings: ExecutionSettings = {
   permissionLevel: null,
 };
 export interface Intent {
+  readonly actionId?: string;
+  readonly basePullRequest?: number;
   readonly execution?: ExecutionSettings;
   readonly generation?: number;
   readonly receiptProtocol?: 'delivery-v1';
@@ -161,6 +163,8 @@ export interface AcceptedPublication {
   readonly base?: string;
 }
 export interface Control {
+  /** First verified publication of an explicit implementation, independent of CI. */
+  readonly publication?: AcceptedPublication;
   /** Retained answer observation and run-order boundary for reporting only; never continuation authority. */
   readonly answerWait?: {
     readonly index: number;
@@ -329,7 +333,12 @@ export interface Issues {
       labels: readonly string[];
       /** Complete explicit blocking issue identities, including native and fallback edges. */
       blockers: readonly number[];
-      prerequisite?: { readonly base: string; readonly prBase: string; readonly evidence: string };
+      prerequisite?: {
+        readonly base: string;
+        readonly prBase: string;
+        readonly evidence: string;
+        readonly pullRequest?: number;
+      };
       blockersReady: boolean;
       selectionBase?: string;
       joinRequired?: boolean;
@@ -377,6 +386,8 @@ export interface Execution {
 }
 export const Execution = Context.Service<Execution>('wallpaperdb.factory.Execution');
 export interface Start {
+  readonly actionId?: string;
+  readonly basePullRequest?: number;
   readonly execution?: ExecutionSettings;
   readonly generation?: number;
   readonly includeCodeFromIssues?: readonly number[];
@@ -417,6 +428,7 @@ export type Status =
       /** Admission identity and original base remain stable; branch describes the current attempt. */
       intent: Intent;
       prerequisite?: AcceptedPublication;
+      publication?: AcceptedPublication;
       execution: Observation;
       elapsedMs: number;
       resume?: ResumeAction;

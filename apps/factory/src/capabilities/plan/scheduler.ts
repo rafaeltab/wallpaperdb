@@ -1,3 +1,5 @@
+import { actionRunner } from './action-runner.js';
+import { actionScheduler } from './action-scheduler.js';
 import { Effect, Layer, Option, Semaphore, Random } from 'effect';
 import {
   Issues,
@@ -71,6 +73,7 @@ export const SchedulerLive = Layer.effect(
     const plan = yield* Plan;
     const planner = Option.getOrUndefined(yield* Effect.serviceOption(IPlanner));
     const issues = yield* Issues;
+    const runner = actionRunner(issues, pool);
     const source = yield* PlanningSource;
     const discovery = Option.getOrUndefined(yield* Effect.serviceOption(PlanningDiscovery));
     const time = yield* Time;
@@ -164,6 +167,13 @@ export const SchedulerLive = Layer.effect(
         return yield* store.save({
           ...state,
           revision: state.revision + 1,
+          actions: command.actionId
+            ? state.actions?.map((record) =>
+                record.action.id === command.actionId && record.state === 'queued'
+                  ? { ...record, state: 'running' as const }
+                  : record
+              )
+            : state.actions,
           admissions: [
             ...state.admissions,
             {
@@ -248,10 +258,18 @@ export const SchedulerLive = Layer.effect(
         yield* issues.reconcile?.(admitRecovery) ?? Effect.void;
         const state = yield* store.read();
         for (const admission of state.admissions) {
+          if (admission.actionId) continue;
           const job = yield* pool.job(admission.issue);
           if ((yield* job.status()).kind === 'empty') yield* job.start(admission);
         }
       });
+    const advanceActions = actionScheduler({
+      store,
+      runner,
+      status,
+      reserve,
+      hasCapacity: available,
+    });
     const commandJob = (id: string) =>
       Effect.gen(function* () {
         if (permissions?.automationBlocked) {
@@ -416,6 +434,12 @@ export const SchedulerLive = Layer.effect(
     const tick = () =>
       Effect.gen(function* () {
         yield* reconcile();
+        if (
+          (yield* store.read()).actions?.some(
+            (record) => record.state === 'queued' || record.state === 'running'
+          )
+        )
+          yield* advanceActions();
         let snapshot = yield* status();
         if (snapshot.state.paused) return snapshot;
         let cycle = snapshot.state.cycle;
@@ -431,7 +455,11 @@ export const SchedulerLive = Layer.effect(
             cycle.concurrency === snapshot.state.concurrency &&
             cycle.allowance === snapshot.state.allowance
           ) {
-            lastInput = planningInputIdentity({ ...input, scheduleRevision: undefined });
+            lastInput = planningInputIdentity({
+              ...input,
+              actionPlan: snapshot.state.actions,
+              scheduleRevision: undefined,
+            });
             yield* saveCycle(snapshot.state, undefined);
             return yield* status();
           }
@@ -445,7 +473,11 @@ export const SchedulerLive = Layer.effect(
           const gatheredAt = yield* time.now();
           const input = yield* discovery?.poll() ?? source.poll?.() ?? source.read();
           if (!input || !hasFrontier(input, snapshot.state)) return snapshot;
-          const signature = planningInputIdentity({ ...input, scheduleRevision: undefined });
+          const signature = planningInputIdentity({
+            ...input,
+            actionPlan: snapshot.state.actions,
+            scheduleRevision: undefined,
+          });
           if (signature === lastInput) return snapshot;
           cycle = {
             requestId: `cycle-${yield* time.now()}-${yield* Random.nextInt}`,
@@ -509,6 +541,30 @@ export const SchedulerLive = Layer.effect(
           );
           if (snapshot.state.paused) yield* saveCycle(snapshot.state, undefined);
           else yield* replan(snapshot.state);
+          return yield* status();
+        }
+        if (preview.additions?.length) {
+          if (
+            !(yield* store.save({
+              ...snapshot.state,
+              revision: snapshot.state.revision + 1,
+              controlsRevision: snapshot.state.controlsRevision ?? snapshot.state.revision,
+              cycle: {
+                ...cycle,
+                selected: [],
+                scope: requirementsIdentity(preview.input, []),
+                modelAttemptId: preview.modelAttemptId,
+              },
+              actions: [
+                ...(snapshot.state.actions ?? []),
+                ...preview.additions.map((action) => ({ action, state: 'queued' as const })),
+              ],
+            }))
+          )
+            return yield* status();
+          if (preview.modelAttemptId) yield* planningSafety.accepted(preview.modelAttemptId);
+          yield* saveCycle(yield* store.read(), undefined);
+          yield* advanceActions();
           return yield* status();
         }
         // Retain selection before acceptance bookkeeping or base/launch effects. Exact request ownership
@@ -646,7 +702,14 @@ export const SchedulerLive = Layer.effect(
           let issue = yield* issues.inspect(command.issue);
           if (!eligibleToPrepare(issue)) return { kind: 'rejected' as const };
           const before = yield* status();
-          if (before.state.cycle || !available(before)) return { kind: 'occupied' as const };
+          if (
+            before.state.cycle ||
+            !available(before) ||
+            before.state.actions?.some(
+              (record) => record.state === 'queued' && record.action.issue === command.issue
+            )
+          )
+            return { kind: 'occupied' as const };
           issue = yield* prepareIssue(command.issue, before.jobs, issue);
           const snapshot = yield* status();
           if (!dispatchable(issue, snapshot.jobs)) return { kind: 'rejected' as const };
@@ -713,7 +776,10 @@ function hasFrontier(input: PlanningInput, state: ScheduleState) {
     (issue) =>
       issue.open &&
       issue.labels.includes('ready-for-agent') &&
-      !state.admissions.some((a) => a.issue === issue.number)
+      !state.admissions.some((a) => a.issue === issue.number) &&
+      !state.actions?.some(
+        (record) => record.state !== 'failed' && record.action.issue === issue.number
+      )
   );
 }
 

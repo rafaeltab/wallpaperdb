@@ -80,6 +80,22 @@ const assertion = (modifiers: string[] = [], args = [literal(1)]) => {
 	for (const modifier of modifiers) expression = member(expression, modifier);
 	return call(member(expression, "toBe"), [literal(1)]);
 };
+const initializedVariable = (
+	name: string,
+	initializer: Input,
+	keyword: "const" | "let" = "const",
+): Input => ({
+	kind: "JS_VARIABLE_DECLARATION",
+	text: `${keyword} ${name}=${initializer.text};`,
+	declarators: [
+		{
+			kind: "JS_VARIABLE_DECLARATOR",
+			text: `${name}=${initializer.text}`,
+			id: { kind: "JS_IDENTIFIER_BINDING", text: name },
+			initializer: { expression: initializer },
+		},
+	],
+});
 const registration = (body: Input[]) =>
 	call(identifier("test"), [literal("case"), arrow(block(body))]);
 
@@ -414,18 +430,7 @@ test("promise algorithm keeps ordinary promise work and helper contracts valid",
 
 test("promise algorithm tracks whether an assigned assertion promise is consumed", () => {
 	const chain = call(member(identifier("work"), "then"), [arrow(assertion())]);
-	const declaration: Input = {
-		kind: "JS_VARIABLE_DECLARATION",
-		text: `const pending=${chain.text};`,
-		declarators: [
-			{
-				kind: "JS_VARIABLE_DECLARATOR",
-				text: `pending=${chain.text}`,
-				id: { kind: "JS_IDENTIFIER_BINDING", text: "pending" },
-				initializer: { expression: chain },
-			},
-		],
-	};
+	const declaration = initializedVariable("pending", chain);
 	for (const [consumption, expected] of [
 		[[], ["expectInFloatingPromise"]],
 		[[statement(awaited(identifier("pending")))], []],
@@ -470,6 +475,60 @@ test("promise algorithm tracks whether an assigned assertion promise is consumed
 			]),
 		).toStrictEqual(expected);
 	}
+});
+
+test("promise tracking continues after chaining but stops after replacement", () => {
+	const initial = call(member(identifier("work"), "then"), [
+		arrow(assertion()),
+	]);
+	const declaration = initializedVariable("pending", initial, "let");
+	const pending = identifier("pending");
+	const assignment = (right: Input): Input => ({
+		kind: "JS_ASSIGNMENT_EXPRESSION",
+		text: `pending=${right.text}`,
+		left: { kind: "JS_IDENTIFIER_ASSIGNMENT", text: "pending" },
+		right,
+	});
+	const sameChain = call(member(pending, "then"), [arrow(literal(1))]);
+	const followingAwait = statement(awaited(pending));
+	const check = (right: Input) =>
+		diagnose(validExpectInPromise, [
+			statement(
+				registration([
+					declaration,
+					statement(assignment(right)),
+					followingAwait,
+				]),
+			),
+		]);
+
+	expect(check(sameChain)).toStrictEqual([]);
+	expect(check(identifier("replacement"))).toStrictEqual([
+		"expectInFloatingPromise",
+	]);
+});
+
+test("an await nested in a call argument array consumes the matching promise", () => {
+	const initial = call(member(identifier("work"), "then"), [
+		arrow(assertion()),
+	]);
+	const declaration = initializedVariable("pending", initial);
+	const array = (element: Input): Input => ({
+		kind: "JS_ARRAY_EXPRESSION",
+		text: `[${element.text}]`,
+		elements: [element],
+	});
+	const check = (name: string) => {
+		const consume = call(identifier("consume"), [
+			array(array(awaited(identifier(name)))),
+		]);
+		return diagnose(validExpectInPromise, [
+			statement(registration([declaration, statement(consume)])),
+		]);
+	};
+
+	expect(check("pending")).toStrictEqual([]);
+	expect(check("unrelated")).toStrictEqual(["expectInFloatingPromise"]);
 });
 
 test("retry algorithm rejects registration overrides while accepting application options", () => {

@@ -24,14 +24,9 @@ export default createEslintRule({
 		return {
 			CallExpression(node) {
 				const vitestFnCall = parseVitestFnCall(node, context);
-				if (
-					vitestFnCall?.type !== "expect" ||
-					!vitestFnCall.members.length ||
-					!memberRequiresAwait(vitestFnCall.members[0])
-				) {
-					return;
-				}
-				const nodeToReport = vitestFnCall.members[0].parent;
+				const member = pollMember(vitestFnCall);
+				if (!member || !vitestFnCall) return;
+				const nodeToReport = member.parent;
 				if (!nodeToReport)
 					throw new Error("Expected an assertion member parent");
 				if (reported.has(nodeToReport)) {
@@ -40,17 +35,12 @@ export default createEslintRule({
 				const topMostNode = skipSequenceExpressions(
 					skipMatchersAndModifiers(vitestFnCall.head.node),
 				);
-				const isHandled =
-					topMostNode.parent?.type === AST_NODE_TYPES.AwaitExpression ||
-					topMostNode.parent?.type === AST_NODE_TYPES.ReturnStatement;
-				if (isHandled) {
-					return;
-				}
+				if (isHandled(topMostNode)) return;
 				context.report({
 					node: nodeToReport,
 					messageId: "notAwaited",
 					data: {
-						method: `expect.${getAccessorValue(vitestFnCall.members[0])}`,
+						method: `expect.${getAccessorValue(member)}`,
 					},
 				});
 				reported.add(nodeToReport);
@@ -58,6 +48,20 @@ export default createEslintRule({
 		};
 	},
 });
+function pollMember(call: ReturnType<typeof parseVitestFnCall>) {
+	if (call?.type !== "expect") return undefined;
+	const [member] = call.members;
+	return member && memberRequiresAwait(member) ? member : undefined;
+}
+
+function isHandled(node: SyntaxNode) {
+	const parentType = node.parent?.type;
+	return (
+		parentType === AST_NODE_TYPES.AwaitExpression ||
+		parentType === AST_NODE_TYPES.ReturnStatement
+	);
+}
+
 const awaitedMembers = ["poll", "element"];
 function memberRequiresAwait(member: SyntaxNode) {
 	return awaitedMembers.includes(getAccessorValue(member));

@@ -98,14 +98,14 @@ export const isStringNode = (node: SyntaxNode, specifics?: string) =>
 export const getAccessorValue = (accessor: SyntaxNode) =>
 	accessor.type === AST_NODE_TYPES.Identifier
 		? accessor.name
-		: (getStringValue(accessor) as string);
+		: (stringValue(accessor) as string);
 /**
  * Gets the value of the given `StringNode`.
  *
  * If the `node` is a `TemplateLiteral`, the `raw` value is used;
  * otherwise, `value` is returned instead.
  */
-export const getStringValue = (node: SyntaxNode) =>
-	node?.type === AST_NODE_TYPES.TemplateLiteral
+const stringValue = (node: SyntaxNode) =>
+	node.type === AST_NODE_TYPES.TemplateLiteral
 		? node.quasis[0].value.raw
-		: node?.value;
+		: node.value;

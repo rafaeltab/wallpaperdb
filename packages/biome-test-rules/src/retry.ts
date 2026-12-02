@@ -29,20 +29,36 @@ function registrationBase(callee: SyntaxNode, members: RegistrationMember[]) {
 	}
 }
 
+type Binding = ReturnType<typeof definition>;
+
+function variableInitializer(binding: Binding) {
+	return binding?.type === "Variable" ? binding.node.init : undefined;
+}
+
 function isImportedRegistration(
-	binding: NonNullable<ReturnType<typeof definition>>,
+	binding: NonNullable<Binding>,
 	members: RegistrationMember[],
 ) {
-	if (
-		binding.type !== "ImportBinding" ||
-		binding.parent.source.value !== "vitest"
-	)
-		return false;
-	return binding.node.type === "ImportNamespaceSpecifier"
-		? registrations.has(members.at(-1) as string)
-		: registrations.has(
-				binding.node.imported.name ?? binding.node.imported.value,
-			);
+	return (
+		binding.type === "ImportBinding" &&
+		binding.parent.source.value === "vitest" &&
+		registrations.has(importedRegistrationName(binding.node, members))
+	);
+}
+
+function importedRegistrationName(
+	binding: Extract<NonNullable<Binding>, { type: "ImportBinding" }>["node"],
+	members: RegistrationMember[],
+) {
+	return binding.type === "ImportNamespaceSpecifier"
+		? (members.at(-1) as string)
+		: binding.imported.name;
+}
+
+function optionKey(property: SyntaxNode) {
+	return property.computed
+		? property.key.value
+		: (property.key.name ?? property.key.value);
 }
 
 export default {
@@ -55,44 +71,43 @@ export default {
 	},
 	create(context) {
 		const reported = new WeakSet();
-		function isRegistration(
-			callee: SyntaxNode,
-			seen = new Set<SyntaxNode>(),
-			members: RegistrationMember[] = [],
-		): boolean {
-			if (seen.has(callee)) return false;
-			seen.add(callee);
-			const base = registrationBase(callee, members);
-			if (base.type !== "Identifier") return false;
-			const binding = definition(context, base);
-			if (!binding) return registrations.has(base.name);
-			if (binding.type === "Variable" && binding.node.init)
-				return isRegistration(binding.node.init, seen, members);
-			return isImportedRegistration(binding, members);
+		function isRegistration(callee: SyntaxNode): boolean {
+			const seen = new Set<SyntaxNode>();
+			const members: RegistrationMember[] = [];
+			while (!seen.has(callee)) {
+				seen.add(callee);
+				const base = registrationBase(callee, members);
+				if (base.type !== "Identifier") return false;
+				const binding = definition(context, base);
+				if (!binding) return registrations.has(base.name);
+				const initializer = variableInitializer(binding);
+				if (!initializer) return isImportedRegistration(binding, members);
+				callee = initializer;
+			}
+			return false;
 		}
-		function inspectOptions(node: SyntaxNode, seen = new Set()) {
+
+		function inspectOptions(node: SyntaxNode, seen = new Set<SyntaxNode>()) {
 			if (seen.has(node)) return;
 			seen.add(node);
 			if (node.type === "Identifier") {
-				const binding = definition(context, node);
-				if (binding?.type === "Variable" && binding.node.init)
-					inspectOptions(binding.node.init, seen);
+				const initializer = variableInitializer(definition(context, node));
+				if (initializer) inspectOptions(initializer, seen);
 			} else if (node.type === "ObjectExpression") {
-				for (const property of node.properties) {
-					if (property.type === "SpreadElement")
-						inspectOptions(property.argument, seen);
-					else if (
-						(property.computed
-							? property.key.value
-							: (property.key.name ?? property.key.value)) === "retry" &&
-						!reported.has(property)
-					) {
-						reported.add(property);
-						context.report({ node: property, messageId: "retry" });
-					}
-				}
+				for (const property of node.properties) inspectProperty(property, seen);
 			}
 		}
+
+		function inspectProperty(property: SyntaxNode, seen: Set<SyntaxNode>) {
+			if (property.type === "SpreadElement") {
+				inspectOptions(property.argument, seen);
+				return;
+			}
+			if (optionKey(property) !== "retry" || reported.has(property)) return;
+			reported.add(property);
+			context.report({ node: property, messageId: "retry" });
+		}
+
 		return {
 			CallExpression(node) {
 				if (node.arguments.length < 2 || !isRegistration(node.callee)) return;

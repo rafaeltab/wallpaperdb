@@ -61,15 +61,18 @@ export const parseVitestFnCallWithReason = (
 	parseVitestFnCallCache.set(node, parsedVitestFnCall);
 	return parsedVitestFnCall;
 };
-const determineVitestFnType = (name: string) => {
-	if (name === "expect") return "expect";
-	if (name === "expectTypeOf") return "expectTypeOf";
-	if (name === "vi" || name === "vitest") return "vi";
-	if (Object.hasOwn(DescribeAlias, name)) return "describe";
-	if (Object.hasOwn(TestCaseName, name)) return "test";
-	if (Object.hasOwn(HookName, name)) return "hook";
-	return "unknown";
-};
+const functionTypes = new Map([
+	...Object.keys(HookName).map((name) => [name, "hook"] as const),
+	...Object.keys(TestCaseName).map((name) => [name, "test"] as const),
+	...Object.keys(DescribeAlias).map((name) => [name, "describe"] as const),
+	["expect", "expect"],
+	["expectTypeOf", "expectTypeOf"],
+	["vi", "vi"],
+	["vitest", "vi"],
+] as const);
+
+const determineVitestFnType = (name: string) =>
+	functionTypes.get(name) ?? "unknown";
 const hasInvalidExpectChain = (chains: ExpectChain[], matcherIndex: number) => {
 	const modifierChains =
 		matcherIndex === -1 ? chains : chains.slice(0, matcherIndex);
@@ -176,34 +179,37 @@ const getCallExpression = (member: SyntaxNode) =>
 	member.parent.parent.callee === member.parent
 		? member.parent.parent
 		: null;
+function calledMemberKind(name: string, isStatic: boolean) {
+	if (isStatic && expectApiMethods.has(name)) return "expect-api";
+	// expect.any is an asymmetric factory. Uncalled .any is a Chai flag.
+	if (isStatic && name === "any") return "matcher";
+	return isCalledLanguageMember(name) ? "language-chain" : "matcher";
+}
+
+function isCalledLanguageMember(name: string) {
+	return (
+		expectModifiers.has(name) ||
+		(chaiChainableProperties.has(name) &&
+			!chaiDualRoleChainProperties.has(name))
+	);
+}
+
+function uncalledMemberKind(name: string, isStatic: boolean) {
+	if (isStatic && name === "assert") return "expect-api";
+	if (chaiChainableProperties.has(name)) return "language-chain";
+	return expectModifiers.has(name) ? "modifier" : "unknown";
+}
+
 const classifyExpectChain = (
 	member: SyntaxNode,
-	isFirstMemberOfStaticExpectCall = false,
-) => {
+	isStatic: boolean,
+): ExpectChain => {
 	const name = getAccessorValue(member);
 	const callExpression = getCallExpression(member);
-	if (callExpression) {
-		if (isFirstMemberOfStaticExpectCall && expectApiMethods.has(name))
-			return { kind: "expect-api", member, callExpression };
-		// `expect.any(...)` is a static asymmetric matcher factory, not Chai's
-		// `.any` flag. Keep uncalled `.any` in Chai chains as a language chain.
-		if (isFirstMemberOfStaticExpectCall && name === "any")
-			return { kind: "matcher", member, callExpression };
-		if (
-			expectModifiers.has(name) ||
-			(chaiChainableProperties.has(name) &&
-				!chaiDualRoleChainProperties.has(name))
-		)
-			return { kind: "language-chain", member, callExpression };
-		return { kind: "matcher", member, callExpression };
-	}
-	if (isFirstMemberOfStaticExpectCall && name === "assert")
-		return { kind: "expect-api", member, callExpression };
-	if (chaiChainableProperties.has(name))
-		return { kind: "language-chain", member, callExpression };
-	if (!expectModifiers.has(name))
-		return { kind: "unknown", member, callExpression };
-	return { kind: "modifier", member, callExpression };
+	const kind = callExpression
+		? calledMemberKind(name, isStatic)
+		: uncalledMemberKind(name, isStatic);
+	return { kind, member, callExpression };
 };
 function isInteriorAssertionCall(
 	node: SyntaxNode,
@@ -231,19 +237,31 @@ const parseExpectCallExpression = (
 	topMostCallExpression: SyntaxNode,
 	typeLessParsedVitestFnCall: ParsedHead,
 ) => {
-	const chains = typeLessParsedVitestFnCall.members.map(
-		(member: SyntaxNode, index) =>
-			classifyExpectChain(
-				member,
-				index === 0 &&
-					typeLessParsedVitestFnCall.head.node.parent?.type ===
-						AST_NODE_TYPES.MemberExpression,
-			),
-	);
+	const chains = assertionMembers(typeLessParsedVitestFnCall);
 	const matcherIndex = chains.findIndex((chain) => chain.kind === "matcher");
 	if (isInteriorAssertionCall(node, topMostCallExpression)) return null;
 	if (hasInvalidExpectChain(chains, matcherIndex)) return "modifier-unknown";
 	if (matcherIndex === -1) return missingMatcherReason(node);
+	return parsedRuntimeAssertion(
+		typeLessParsedVitestFnCall,
+		chains,
+		matcherIndex,
+	);
+};
+
+function assertionMembers(head: ParsedHead) {
+	const isStatic =
+		head.head.node.parent?.type === AST_NODE_TYPES.MemberExpression;
+	return head.members.map((member, index) =>
+		classifyExpectChain(member, index === 0 && isStatic),
+	);
+}
+
+function parsedRuntimeAssertion(
+	typeLessParsedVitestFnCall: ParsedHead,
+	chains: ExpectChain[],
+	matcherIndex: number,
+) {
 	const modifierChains = chains.slice(0, matcherIndex);
 	const matcher = chains[matcherIndex];
 	const expectApi = chains.find((chain) => chain.kind === "expect-api");
@@ -261,7 +279,8 @@ const parseExpectCallExpression = (
 			.filter((chain) => chain.kind === "modifier")
 			.map((chain) => chain.member),
 	};
-};
+}
+
 function splitTypeAssertionMembers(members: SyntaxNode[]) {
 	const modifiers: SyntaxNode[] = [];
 	for (const member of members) {
@@ -459,11 +478,4 @@ const resolvePossibleAliasedGlobal = (global: string, context: Context) => {
 	);
 	if (alias) return alias[0];
 	return null;
-};
-const _isAncestorTestCaseCall = ({ parent }: SyntaxNode) => {
-	return (
-		parent?.type === AST_NODE_TYPES.CallExpression &&
-		parent.callee.type === AST_NODE_TYPES.Identifier &&
-		Object.hasOwn(TestCaseName, parent.callee.name)
-	);
 };

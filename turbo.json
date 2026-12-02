@@ -618,6 +618,21 @@
             ],
             "cache": false
         },
+        "@wallpaperdb/web#test:unit": {
+            "dependsOn": ["build", "^build"]
+        },
+        "@wallpaperdb/react-muuri#test:unit": {
+            "dependsOn": ["build", "^build"]
+        },
+        "@wallpaperdb/crap-typescript-core#test:unit": {
+            "dependsOn": ["build", "^build"]
+        },
+        "@wallpaperdb/test-utils#test:e2e": {
+            "dependsOn": ["build", "^build"]
+        },
+        "@wallpaperdb/testcontainers#test:e2e": {
+            "dependsOn": ["build", "^build"]
+        },
         "@wallpaperdb/coverage-tools#test": {
             "dependsOn": [
                 "build",

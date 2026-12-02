@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
-import { resolveClerkSecretKey } from "./auth-state";
+import { resolveClerkSecretKey } from "./auth-state.ts";
 
 type DisposableOwner = {
   readonly id: string;

@@ -12,7 +12,7 @@ import {
   namedDecision,
   partialGenerator,
   sameLine,
-} from './callbacks';
+} from './callbacks.ts';
 
 test('construct callbacks and effects, then execute only selected bodies', () => {
   expect(branchedFactory(1)).toBeTypeOf('function');

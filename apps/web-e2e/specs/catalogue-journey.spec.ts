@@ -5,7 +5,7 @@ import {
   uniquePng,
   waitForCataloguePage,
   waitForWallpaper,
-} from "./journey-helpers";
+} from "./journey-helpers.ts";
 
 test.use({ actionTimeout: 15000 });
 

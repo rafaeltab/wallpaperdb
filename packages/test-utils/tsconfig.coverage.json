@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist/compiled",
+    "incremental": true,
+    "tsBuildInfoFile": "dist/compiled/build.tsbuildinfo",
+    "inlineSources": true,
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": [
+    "src/**/*",
+    "tests/**/*"
+  ]
+}

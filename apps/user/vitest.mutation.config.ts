@@ -1,9 +1,9 @@
-import { defineConfig, mergeConfig } from 'vitest/config';
+import { defineNativeConfig } from '@wallpaperdb/vitest-config';
+import { mergeConfig } from 'vitest/config';
 import unit from './vitest.unit.config.ts';
 
-export default defineConfig(async (environment: any) => {
-  const base = typeof unit === 'function' ? await unit(environment) : await unit;
-  return mergeConfig(base, {
+export default defineNativeConfig(
+  mergeConfig(unit, {
     test: {
       env: {
         // Every input consumed by loadConfig is present before dotenv runs.
@@ -37,5 +37,6 @@ export default defineConfig(async (environment: any) => {
         USER_MEDIA_SERVICE_TOKEN: 'mutation',
       },
     },
-  });
-});
+  }),
+  { source: true }
+);

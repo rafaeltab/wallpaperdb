@@ -1,8 +1,7 @@
-import { compiledDependencySources, defineBaseConfig } from '@wallpaperdb/vitest-config';
+import { compiledDependencySources, defineNativeConfig } from '@wallpaperdb/vitest-config';
 
-export default defineBaseConfig({
+export default defineNativeConfig({
   test: {
-    experimental: { viteModuleRunner: false, nodeLoader: false },
     globals: true,
     environment: 'node',
     testTimeout: 120000,

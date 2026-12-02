@@ -13,7 +13,7 @@
     }
   },
   "scripts": {
-    "build": "rm -rf dist && tsc --project tsconfig.build.json",
+    "build": "rm -rf dist && tsc --project tsconfig.build.json && tsc -p tsconfig.coverage.json",
     "coverage": "pnpm --workspace-root exec wallpaperdb-coverage --workspace packages/crap-typescript-core coverage/workspace coverage/unit/coverage-final.json",
     "crap": "pnpm --workspace-root exec wallpaperdb-crap --workspace packages/crap-typescript-core report",
     "check-crap": "pnpm --workspace-root exec wallpaperdb-crap --workspace packages/crap-typescript-core check",

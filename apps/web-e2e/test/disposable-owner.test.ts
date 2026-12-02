@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { withDisposableOwner } from "../src/disposable-owner";
+import { withDisposableOwner } from "../src/disposable-owner.ts";
 
 const env = { CLERK_SECRET_KEY: "sk_test_fixture" };
 

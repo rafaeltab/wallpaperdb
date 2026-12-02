@@ -6,6 +6,12 @@ import path from "node:path";
 import { IGNORED_DIRECTORIES, IGNORED_SOURCE_ROOT_DISCOVERY_DIRECTORIES } from "./constants.js";
 import { normalizeSlashes, runCommand, toRelativePath } from "./utils.js";
 
+type DirectoryEntry = Pick<Dirent, "name" | "isDirectory" | "isFile">;
+type ReadDirectory = (
+  path: string,
+  options: { withFileTypes: true },
+) => Promise<readonly DirectoryEntry[]>;
+
 const ANALYZABLE_EXTENSIONS = [".ts", ".tsx", ".mts", ".js"];
 const TEST_FILE_MARKERS = [".test.", ".spec."];
 const BUILD_OUTPUT_SOURCE_ROOT_SEGMENTS = new Set(["build", "out", "target"]);
@@ -23,13 +29,14 @@ const EXCLUDED_PATH_SEGMENTS = [
 
 export async function findAllTypeScriptFilesUnderSourceRoots(
   projectRoot: string,
+  readDirectory: ReadDirectory = readdir,
 ): Promise<string[]> {
   const files = new Set<string>();
   await walkForSourceRoots(projectRoot, async (sourceRoot) => {
     await walkSourceTree(sourceRoot, async (filePath) => {
       files.add(path.resolve(filePath));
-    });
-  });
+    }, readDirectory);
+  }, readDirectory);
   return Array.from(files).sort();
 }
 
@@ -54,8 +61,9 @@ export async function expandExplicitPaths(
 
 export async function changedTypeScriptFilesUnderSourceRoots(
   projectRoot: string,
+  runGit = runCommand,
 ): Promise<string[]> {
-  const result = await runCommand("git", ["status", "--porcelain", "-z"], projectRoot, {
+  const result = await runGit("git", ["status", "--porcelain", "-z"], projectRoot, {
     rejectOnTruncatedOutput: true,
   });
   if (result.exitCode !== 0) {
@@ -182,8 +190,9 @@ function hasSourceAncestor(directoryPath: string): boolean {
 async function walkForSourceRoots(
   currentDir: string,
   onSourceRoot: (sourceRoot: string) => Promise<void>,
+  readDirectory: ReadDirectory = readdir,
 ): Promise<void> {
-  const entries = await readdir(currentDir, { withFileTypes: true });
+  const entries = await readDirectory(currentDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) {
       continue;
@@ -196,28 +205,30 @@ async function walkForSourceRoots(
       await onSourceRoot(absolutePath);
       continue;
     }
-    await walkForSourceRoots(absolutePath, onSourceRoot);
+    await walkForSourceRoots(absolutePath, onSourceRoot, readDirectory);
   }
 }
 
 async function walkSourceTree(
   currentDir: string,
   onFile: (filePath: string) => Promise<void>,
+  readDirectory: ReadDirectory = readdir,
 ): Promise<void> {
-  const entries = await readdir(currentDir, { withFileTypes: true });
+  const entries = await readDirectory(currentDir, { withFileTypes: true });
   for (const entry of entries) {
-    await walkSourceTreeEntry(currentDir, entry, onFile);
+    await walkSourceTreeEntry(currentDir, entry, onFile, readDirectory);
   }
 }
 
 async function walkSourceTreeEntry(
   currentDir: string,
-  entry: Dirent,
+  entry: DirectoryEntry,
   onFile: (filePath: string) => Promise<void>,
+  readDirectory: ReadDirectory = readdir,
 ): Promise<void> {
   const absolutePath = path.join(currentDir, entry.name);
   if (entry.isDirectory()) {
-    await walkDirectory(absolutePath, onFile);
+    await walkDirectory(absolutePath, onFile, readDirectory);
     return;
   }
   if (!entry.isFile() || !isAnalyzableFile(absolutePath)) {
@@ -229,11 +240,12 @@ async function walkSourceTreeEntry(
 async function walkDirectory(
   directoryPath: string,
   onFile: (filePath: string) => Promise<void>,
+  readDirectory: ReadDirectory = readdir,
 ): Promise<void> {
   if (IGNORED_DIRECTORIES.has(path.basename(directoryPath).toLowerCase())) {
     return;
   }
-  await walkSourceTree(directoryPath, onFile);
+  await walkSourceTree(directoryPath, onFile, readDirectory);
 }
 
 async function expandDirectoryPath(directoryPath: string, files: Set<string>): Promise<void> {

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { expect, it, vi } from "vitest";
 
-import { waitForCataloguePage } from "../specs/journey-helpers";
+import { waitForCataloguePage } from "../specs/journey-helpers.ts";
 
 it("finds a fresh upload beyond the first Profile and PNG page after color is cleared", async () => {
   const post = vi.fn(

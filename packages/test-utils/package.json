@@ -21,7 +21,7 @@
     }
   },
   "scripts": {
-    "build": "tsc --build tsconfig.build.json && cp -R src/fixtures/orientation dist/fixtures/",
+    "build": "tsc --build tsconfig.build.json && cp -R src/fixtures/orientation dist/fixtures/ && tsc -p tsconfig.coverage.json && cp -R src/fixtures/orientation dist/compiled/src/fixtures/",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",

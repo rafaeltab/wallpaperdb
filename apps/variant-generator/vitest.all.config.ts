@@ -1,11 +1,11 @@
-import { defineBaseConfig } from '@wallpaperdb/vitest-config';
+import { compiledDependencySources, defineNativeConfig } from '@wallpaperdb/vitest-config';
 
-export default defineBaseConfig({
+export default defineNativeConfig({
   test: {
     name: 'variant-generator-all',
     globals: true,
     environment: 'node',
-    include: ['test/**/*.test.ts'],
+    include: ['dist/compiled/test/**/*.test.js'],
     testTimeout: 120000,
     hookTimeout: 60000,
     maxConcurrency: 1,
@@ -13,7 +13,9 @@ export default defineBaseConfig({
     fileParallelism: false,
     coverage: {
       provider: 'v8',
-      include: ['src/**/*.ts', 'src/**/*.mts'],
+      allowExternal: true,
+      autoAttachSubprocess: true,
+      include: ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources],
       exclude: ['src/**/*.test.ts', 'src/**/*.d.ts', 'src/**/*.d.mts'],
       reportsDirectory: './coverage',
     },

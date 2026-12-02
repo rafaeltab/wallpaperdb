@@ -1,10 +1,9 @@
-import { compiledDependencySources, defineBaseConfig } from '@wallpaperdb/vitest-config';
+import { compiledDependencySources, defineNativeConfig } from '@wallpaperdb/vitest-config';
 import { configuration } from './vitest.config.ts';
 
-export default defineBaseConfig({
+export default defineNativeConfig({
   ...configuration,
   test: {
-    experimental: { viteModuleRunner: false, nodeLoader: false },
     ...configuration.test,
     name: 'user-integration',
     include: ['dist/compiled/test/**/*.integration.test.js'],

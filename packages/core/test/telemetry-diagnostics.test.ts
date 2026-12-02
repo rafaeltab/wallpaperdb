@@ -1,11 +1,13 @@
-import * as fs from "node:fs";
 import { expect, it, vi } from "vitest";
 import { TelemetryExportTransport } from "../src/telemetry/index.js";
 
-vi.mock("node:fs", { spy: true });
+type DiagnosticWriter = NonNullable<NonNullable<ConstructorParameters<typeof TelemetryExportTransport>[0]>["writeDiagnostic"]>;
 
 it("reports recovery only after every failing exporter recovers", async () => {
-  const transport = new TelemetryExportTransport();
+  const write = vi.fn<DiagnosticWriter>((_fd, message, callback) => {
+    callback(null, Buffer.byteLength(message), message);
+  });
+  const transport = new TelemetryExportTransport({ writeDiagnostic: write });
   const signal = () => {
     let code = 1;
     return {
@@ -24,9 +26,6 @@ it("reports recovery only after every failing exporter recovers", async () => {
   const metrics = signal();
   metrics.recover();
   const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
-  const write = vi.spyOn(fs, "write").mockImplementation((_fd, message, callback) => {
-    callback(null, Buffer.byteLength(message), message);
-  });
   const completed = vi.fn();
   try {
     traces.exporter.export([], completed);
@@ -52,53 +51,51 @@ it("reports recovery only after every failing exporter recovers", async () => {
     );
     expect(completed).toHaveBeenCalledTimes(5);
   } finally {
-    write.mockRestore();
     now.mockRestore();
     await transport.close();
   }
 });
 
 it("preserves export completion when the local diagnostic output throws", async () => {
-  const transport = new TelemetryExportTransport();
+  const write = vi.fn<DiagnosticWriter>(() => {
+    throw new Error("Local diagnostic output unavailable");
+  });
+  const transport = new TelemetryExportTransport({ writeDiagnostic: write });
   const exporter = transport.monitor({
     export(_items: readonly unknown[], callback: (result: { code: number }) => void) {
       callback({ code: 1 });
     },
   });
   const completion = vi.fn();
-  const write = vi.spyOn(fs, "write").mockImplementation(() => {
-    throw new Error("Local diagnostic output unavailable");
-  });
   try {
     expect(() => exporter.export([], completion)).not.toThrow();
     expect(completion).toHaveBeenCalledWith({ code: 1 });
   } finally {
-    write.mockRestore();
     await transport.close();
   }
 });
 
 it("does not add diagnostic output while stderr is backpressured", async () => {
-  const transport = new TelemetryExportTransport();
+  const write = vi.fn<DiagnosticWriter>(() => undefined);
+  const transport = new TelemetryExportTransport({ writeDiagnostic: write });
   const exporter = transport.monitor({
     export(_items: readonly unknown[], callback: (result: { code: number }) => void) {
       callback({ code: 1 });
     },
   });
   const draining = vi.spyOn(process.stderr, "writableNeedDrain", "get").mockReturnValue(true);
-  const write = vi.spyOn(fs, "write").mockImplementation(() => undefined);
   try {
     exporter.export([], () => undefined);
     expect(write).not.toHaveBeenCalled();
   } finally {
-    write.mockRestore();
     draining.mockRestore();
     await transport.close();
   }
 });
 
 it("bounds pending diagnostics across transports without delaying export completion or close", async () => {
-  const transports = [new TelemetryExportTransport(), new TelemetryExportTransport()];
+  const write = vi.fn<DiagnosticWriter>(() => undefined);
+  const transports = [new TelemetryExportTransport({ writeDiagnostic: write }), new TelemetryExportTransport({ writeDiagnostic: write })];
   const exporters = transports.map((transport) =>
     transport.monitor({
       export(_items: readonly unknown[], callback: (result: { code: number }) => void) {
@@ -107,7 +104,6 @@ it("bounds pending diagnostics across transports without delaying export complet
     })
   );
   const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
-  const write = vi.spyOn(fs, "write").mockImplementation(() => undefined);
   const completion = vi.fn();
   try {
     exporters[0]?.export([], completion);
@@ -138,7 +134,6 @@ it("bounds pending diagnostics across transports without delaying export complet
     expect(write).toHaveBeenCalledTimes(2);
   } finally {
     for (const [_fd, message, callback] of write.mock.calls) callback(null, 0, message);
-    write.mockRestore();
     now.mockRestore();
     for (const transport of transports) await transport.close();
   }

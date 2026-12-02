@@ -18,7 +18,18 @@ export const telemetryBatchOptions = {
 // more filesystem work if stderr stalls. The callback owns no transport resources.
 let diagnosticPending = false;
 
-function writeDiagnostic(message: string): void {
+type DiagnosticWriter = (
+  fd: number,
+  message: string,
+  callback: (error: NodeJS.ErrnoException | null, bytes: number, message: string) => void
+) => void;
+
+interface TransportDependencies {
+  writeDiagnostic?: DiagnosticWriter;
+  createResolver?: (options: ConstructorParameters<typeof Resolver>[0]) => Resolver;
+}
+
+function writeDiagnostic(message: string, writeToStderr: DiagnosticWriter): void {
   if (diagnosticPending) return;
   try {
     if (process.stderr.writableNeedDrain || process.stderr.destroyed) return;
@@ -26,7 +37,7 @@ function writeDiagnostic(message: string): void {
     // Borrow stderr's descriptor without using its shared Writable. Asynchronous
     // failures stay in this callback; application stream errors keep their owner.
     // Never close the descriptor, retry partial output, or report write failures.
-    write(process.stderr.fd, message, () => {
+    writeToStderr(process.stderr.fd, message, () => {
       diagnosticPending = false;
     });
   } catch {
@@ -65,6 +76,8 @@ export class TelemetryExportTransport {
   private nextDiagnostic = 0;
   private unavailable = false;
 
+  constructor(private readonly dependencies: TransportDependencies = {}) {}
+
   readonly options = {
     timeoutMillis: telemetryExportTimeoutMillis,
     concurrencyLimit: 1,
@@ -96,7 +109,8 @@ export class TelemetryExportTransport {
       // Never send exporter failures back through the telemetry logger. No endpoint,
       // credentials, payload, collector response or vendor error reaches stderr.
       writeDiagnostic(
-        `telemetry export ${success ? "recovered" : "unavailable"}; bounded best-effort export\n`
+        `telemetry export ${success ? "recovered" : "unavailable"}; bounded best-effort export\n`,
+        this.dependencies.writeDiagnostic ?? write
       );
       if (success) this.unavailable = false;
     }
@@ -116,7 +130,8 @@ export class TelemetryExportTransport {
       queueMicrotask(() => finish(null, local));
       return;
     }
-    const resolver = new Resolver({ timeout: dnsTimeoutMillis, tries: 1 });
+    const resolverOptions = { timeout: dnsTimeoutMillis, tries: 1 };
+    const resolver = this.dependencies.createResolver?.(resolverOptions) ?? new Resolver(resolverOptions);
     this.resolvers.add(resolver);
     const addresses: LookupAddress[] = [];
     let pending = family ? 1 : 2;

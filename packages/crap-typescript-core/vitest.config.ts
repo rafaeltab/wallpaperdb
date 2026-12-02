@@ -1,15 +1,15 @@
-import { defineBaseConfig } from "@wallpaperdb/vitest-config";
+import { defineNativeConfig } from "@wallpaperdb/vitest-config";
 
-export default defineBaseConfig({
+export default defineNativeConfig({
   test: {
     name: "crap-typescript-core",
     environment: "node",
-    include: ["test/**/*.test.ts"],
+    include: ["dist/compiled/test/**/*.test.js"],
     fileParallelism: false,
     maxWorkers: 1,
     coverage: {
       provider: "v8",
-      include: ["src/**/*.ts"],
+      include: ["dist/compiled/src/**/*.js"],
       reportsDirectory: "./coverage/unit",
     },
   },

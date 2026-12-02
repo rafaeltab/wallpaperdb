@@ -1,24 +1,9 @@
 import { createHook } from "node:async_hooks";
 import { createSocket } from "node:dgram";
-import { getServers } from "node:dns";
+import { getServers, Resolver } from "node:dns";
 import { createServer, get, type Agent } from "node:http";
 import { expect, it, vi } from "vitest";
 import { TelemetryExportTransport } from "../src/telemetry/index.js";
-
-const resolverFixture = vi.hoisted(() => ({ server: "" }));
-vi.mock("node:dns", async (original) => {
-  const dns = await original<typeof import("node:dns")>();
-  return {
-    ...dns,
-    Resolver: class extends dns.Resolver {
-      constructor(options?: ConstructorParameters<typeof dns.Resolver>[0]) {
-        super(options);
-        // Only point this external resolver instance at the owned DNS fixture.
-        this.setServers([resolverFixture.server]);
-      }
-    },
-  };
-});
 
 function request(agent: Agent, url: string): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -56,7 +41,7 @@ it("bounds DNS work, uses a resolved family when its peer stalls and recovers wi
   });
   await new Promise<void>((resolve) => dns.bind(0, "127.0.0.1", resolve));
   const originalServers = getServers();
-  resolverFixture.server = `127.0.0.1:${dns.address().port}`;
+  const server = `127.0.0.1:${dns.address().port}`;
   const collector = createServer((incoming, response) => {
     expect(incoming.headers.host).toMatch(/^(collector\.test|localhost):/);
     response.end();
@@ -70,7 +55,13 @@ it("bounds DNS work, uses a resolved family when its peer stalls and recovers wi
       if (type === "GETADDRINFOREQWRAP") systemLookups++;
     },
   }).enable();
-  const transport = new TelemetryExportTransport();
+  const transport = new TelemetryExportTransport({
+    createResolver(options) {
+      const resolver = new Resolver(options);
+      resolver.setServers([server]);
+      return resolver;
+    },
+  });
   try {
     const agent = await transport.options.httpAgentOptions("http:");
     const endpoint = `http://collector.test:${address.port}`;

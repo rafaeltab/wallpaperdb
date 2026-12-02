@@ -327,8 +327,8 @@ export interface Issues {
    * External refs and PR metadata are read-only at this boundary. */
   pullRequest(
     intent: Intent,
-    /** Comparison verifies publication identity and target without observing CI or granting readiness. */
-    purpose?: 'comparison'
+    /** Comparison and landing reads verify their own milestone without observing CI or granting readiness. */
+    purpose?: 'comparison' | 'landing'
   ): Effect.Effect<PullRequestObservation, Unavailable>;
   /** Read-only verification. An explicit inclusion list is authoritative for new work:
    * anchor it at the retained selectionBase or freshly fetched origin/main and return

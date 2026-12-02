@@ -57,13 +57,14 @@ export function reconcileStages(
     // Landing is an external delivery fact, independent of the worker receipt.
     // Check it before recovering or sending any further stage instructions.
     if (
-      (!intent.actionId || authority.publication) &&
       (observation.kind === 'found' || observation.kind === 'unverified') &&
       ['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
         observation.status
       )
     ) {
-      const pr = yield* issues.pullRequest(intent).pipe(Effect.catch(() => Effect.succeed(null)));
+      const pr = yield* issues
+        .pullRequest(intent, intent.actionId ? 'landing' : undefined)
+        .pipe(Effect.catch(() => Effect.succeed(null)));
       if (pr?.kind === 'found' && pr.landed && execution.isIdle) {
         const idle = yield* execution
           .isIdle(observation.threadId, observation.run?.id ?? null)

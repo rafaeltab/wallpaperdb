@@ -75,10 +75,10 @@ export async function completionFixture(
                 blockersReady: true,
                 url: 'https://github.com/rafaeltab/wallpaperdb/issues/757',
               }),
-            pullRequest: () =>
+            pullRequest: (_intent, purpose) =>
               publicationAbsent
                 ? Effect.succeed({ kind: 'absent' as const })
-                : publicationUnavailable
+                : publicationUnavailable && purpose === undefined
                   ? Effect.fail(
                       new Unavailable({ operation: 'observe-publication', cause: 'outage' })
                     )

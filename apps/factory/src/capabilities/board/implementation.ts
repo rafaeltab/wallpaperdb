@@ -48,7 +48,7 @@ export function makeBoard(config: {
         yield* store.planBasis(`plan:${config.initialPlan.id}`),
         planningIdentity(input)
       );
-      initial.snapshot = includePlan(initial.snapshot, detail, !!input.observations.facts);
+      initial.snapshot = includePlan(initial.snapshot, detail, input.observations.facts);
     }
     let current = {
       ...initial,
@@ -123,7 +123,7 @@ export function makeBoard(config: {
             basis ?? undefined,
             planningIdentity(input)
           );
-          next.snapshot = includePlan(next.snapshot, detail, !!input.observations.facts);
+          next.snapshot = includePlan(next.snapshot, detail, input.observations.facts);
         }
         revision++;
         next.snapshot = actions(

@@ -26,6 +26,16 @@ describe("deterministic immutable asset addresses", () => {
     ).toEqual({ bucket: "wallpapers", key: "wlpr_01ABC/variant_854x480.png" });
   });
 
+  it("preserves safe integer dimensions at the upper boundary", () => {
+    expect(
+      resolveVariantAsset(
+        { owner: "variant-generator", id: "wlpr_1:9007199254740991x9007199254740991:image/png" },
+        { wallpaperId: "wlpr_1", mimeType: "image/png" },
+        "wallpapers"
+      ).key
+    ).toBe("wlpr_1/variant_9007199254740991x9007199254740991.png");
+  });
+
   it("preserves the private Profile picture path using the owning Profile", () => {
     expect(
       resolveProfilePictureAsset({ owner: "user", id: "pic_01ABC" }, "user_01ABC", "pictures")
@@ -48,20 +58,20 @@ describe("deterministic immutable asset addresses", () => {
     ).toThrow();
   });
 
-  it.each([
-    "",
-    "../other",
-    "a/b",
-    "a\\b",
-    "%2e%2e",
-    "with space",
-  ])("rejects unsafe path component %j", (id) => {
-    expect(() => resolveOriginalAsset({ owner: "ingestor", id }, "image/png", "assets")).toThrow();
-    expect(() => resolveProfilePictureAsset({ owner: "user", id }, "user_1", "pictures")).toThrow();
-    expect(() =>
-      resolveProfilePictureAsset({ owner: "user", id: "pic_1" }, id, "pictures")
-    ).toThrow();
-  });
+  it.each(["", "../other", "a/b", "a\\b", "%2e%2e", "with space"])(
+    "rejects unsafe path component %j",
+    (id) => {
+      expect(() =>
+        resolveOriginalAsset({ owner: "ingestor", id }, "image/png", "assets")
+      ).toThrow();
+      expect(() =>
+        resolveProfilePictureAsset({ owner: "user", id }, "user_1", "pictures")
+      ).toThrow();
+      expect(() =>
+        resolveProfilePictureAsset({ owner: "user", id: "pic_1" }, id, "pictures")
+      ).toThrow();
+    }
+  );
 
   it.each([
     "other:854x480:image/png",
@@ -72,6 +82,7 @@ describe("deterministic immutable asset addresses", () => {
     "wlpr_1:8.5x480:image/png",
     "wlpr_1:0854x480:image/png",
     "wlpr_1:9007199254740992x480:image/png",
+    "wlpr_1:854x9007199254740992:image/png",
     "wlpr_1:854x480:image/png:extra",
   ])("rejects ambiguous or inconsistent rendition identity %s", (id) => {
     expect(() =>

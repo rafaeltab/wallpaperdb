@@ -16,9 +16,12 @@ const pathComponent = z
   .max(255)
   .regex(/^[A-Za-z0-9_-]+$/);
 const bucketName = z.string().min(1).max(255);
-function ownedId(reference: AssetReference, owner: AssetReference["owner"]): string {
+function assertOwner(reference: AssetReference, owner: AssetReference["owner"]): void {
   if (reference.owner !== owner)
     throw new Error("Asset reference owner does not match its purpose");
+}
+function ownedId(reference: AssetReference, owner: AssetReference["owner"]): string {
+  assertOwner(reference, owner);
   return pathComponent.parse(reference.id);
 }
 
@@ -39,25 +42,26 @@ export function resolveVariantAsset(
   metadata: { readonly wallpaperId: string; readonly mimeType: string },
   bucket: string
 ): AssetLocation {
-  if (reference.owner !== "variant-generator")
-    throw new Error("Asset reference owner does not match its purpose");
+  assertOwner(reference, "variant-generator");
   const wallpaperId = pathComponent.parse(metadata.wallpaperId);
   const mimeType = imageMimeType.parse(metadata.mimeType);
-  const match = /^([A-Za-z0-9_-]+):([1-9][0-9]*)x([1-9][0-9]*):(image\/(?:jpeg|png|webp))$/.exec(
-    reference.id
-  );
-  if (
-    !match ||
-    match[1] !== wallpaperId ||
-    match[4] !== mimeType ||
-    !Number.isSafeInteger(Number(match[2])) ||
-    !Number.isSafeInteger(Number(match[3]))
-  )
-    throw new Error("Variant identity does not match its wallpaper, target or format");
+  const [width, height] = variantDimensions(reference.id, wallpaperId, mimeType);
   return {
     bucket: bucketName.parse(bucket),
-    key: `${wallpaperId}/variant_${match[2]}x${match[3]}.${extensions[mimeType]}`,
+    key: `${wallpaperId}/variant_${width}x${height}.${extensions[mimeType]}`,
   };
+}
+
+function variantDimensions(id: string, wallpaperId: string, mimeType: string): [string, string] {
+  const match = /^([A-Za-z0-9_-]+):([1-9][0-9]*)x([1-9][0-9]*):(image\/(?:jpeg|png|webp))$/.exec(
+    id
+  );
+  if (match && match[1] === wallpaperId && match[4] === mimeType) {
+    const [, , width, height] = match;
+    if ([width, height].every((dimension) => Number.isSafeInteger(Number(dimension))))
+      return [width, height];
+  }
+  throw new Error("Variant identity does not match its wallpaper, target or format");
 }
 
 export function resolveProfilePictureAsset(

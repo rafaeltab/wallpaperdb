@@ -59,22 +59,28 @@ function metadata(
   value.set("ce-reason", reason);
   value.set("ce-originalsubject", message.subject);
   value.set("ce-consumer", message.info.consumer);
-  // Preserve every original CloudEvent value, including ambiguous repeats. Replay
-  // must not silently turn quarantined invalid metadata into a valid occurrence.
-  for (const key of copyOriginal ? (message.headers?.keys() ?? []) : []) {
-    if (key.toLowerCase().startsWith("ce-")) {
-      for (const original of message.headers?.values(key) ?? [])
-        value.append(`original-${key}`, original);
-    }
-  }
+  const original = copyOriginal ? message.headers : undefined;
+  if (original) copyOriginalCloudEvents(original, value);
   value.set("Nats-Msg-Id", id);
   value.set("Nats-Expected-Stream", owner.stream);
-  for (const key of copyOriginal ? ["traceparent", "tracestate"] : []) {
-    const traceValue = message.headers?.get(key);
-    if (traceValue && traceValue.length <= 512) value.set(key, traceValue);
-  }
+  if (original) copyBoundedTraceHeaders(original, value);
   return value;
 }
+// Preserve repeated values so replay cannot turn invalid metadata into a valid occurrence.
+function copyOriginalCloudEvents(original: MsgHdrs, envelope: MsgHdrs): void {
+  for (const key of original.keys()) {
+    if (!key.toLowerCase().startsWith("ce-")) continue;
+    copyHeaderValues(original, envelope, key, `original-${key}`);
+  }
+}
+
+function copyBoundedTraceHeaders(original: MsgHdrs, envelope: MsgHdrs): void {
+  for (const key of ["traceparent", "tracestate"]) {
+    const value = original.get(key);
+    if (value && value.length <= 512) envelope.set(key, value);
+  }
+}
+
 function wireBytes(record: QuarantineRecord) {
   return record.data.byteLength + Buffer.byteLength(record.headers.toString());
 }
@@ -120,9 +126,11 @@ function planRecords(
   encoding?: "original-message-v1"
 ): QuarantinePlan {
   const id = quarantineIdentity(message);
+  const makeHeaders = (recordId: string, suffix: string) =>
+    metadata(owner, message, reason, recordId, suffix, !encoding);
   const single = {
     data: payload,
-    headers: metadata(owner, message, reason, id, "quarantined", !encoding),
+    headers: makeHeaders(id, "quarantined"),
   };
   if (
     !encoding &&
@@ -130,16 +138,19 @@ function planRecords(
     Buffer.byteLength(single.headers.toString()) <= 64 * 1024
   )
     return { records: [single] };
+  return planChunks(id, payload, limit, makeHeaders, encoding);
+}
+
+function planChunks(
+  id: string,
+  payload: Uint8Array,
+  limit: number,
+  makeHeaders: (recordId: string, suffix: string) => MsgHdrs,
+  encoding?: "original-message-v1"
+): QuarantinePlan {
   const recordId = encoding ? `${id}:${encoding}` : id;
   const chunkMetadata = (index: number, count: number, size: number) => {
-    const value = metadata(
-      owner,
-      message,
-      reason,
-      `${recordId}:${size}:${index}`,
-      "quarantine-chunk",
-      !encoding
-    );
+    const value = makeHeaders(`${recordId}:${size}:${index}`, "quarantine-chunk");
     value.set("ce-quarantineid", id);
     value.set("ce-chunkindex", String(index));
     value.set("ce-chunkcount", String(count));
@@ -147,11 +158,7 @@ function planRecords(
   };
   const bound = payload.byteLength;
   const overhead = Buffer.byteLength(chunkMetadata(bound, bound, bound).toString());
-  if (overhead > 64 * 1024) throw cannotFit();
-  const size = Math.min(128 * 1024, limit - overhead);
-  if (size <= 0) throw cannotFit();
-  const count = Math.ceil(payload.byteLength / size);
-  if (count > 1024) throw cannotFit();
+  const { size, count } = chunkLayout(bound, overhead, limit);
   const digest = createHash("sha256").update(payload).digest("hex");
   const encodeManifest = (sequences: readonly number[]) =>
     new TextEncoder().encode(
@@ -165,14 +172,7 @@ function planRecords(
         ...(encoding ? { encoding } : {}),
       })
     );
-  const manifestHeaders = metadata(
-    owner,
-    message,
-    reason,
-    `${recordId}:manifest:${size}`,
-    "quarantine-manifest",
-    !encoding
-  );
+  const manifestHeaders = makeHeaders(`${recordId}:manifest:${size}`, "quarantine-manifest");
   if (
     wireBytes({
       data: encodeManifest(Array.from({ length: count }, () => Number.MAX_SAFE_INTEGER)),
@@ -194,6 +194,15 @@ function planRecords(
       return { data: encodeManifest(sequences), headers: manifestHeaders };
     },
   };
+}
+
+function chunkLayout(bytes: number, overhead: number, limit: number) {
+  if (overhead > 64 * 1024) throw cannotFit();
+  const size = Math.min(128 * 1024, limit - overhead);
+  if (size <= 0) throw cannotFit();
+  const count = Math.ceil(bytes / size);
+  if (count > 1024) throw cannotFit();
+  return { size, count };
 }
 
 /** Verify a deduplicated receipt still points to the complete replay record. */
@@ -249,28 +258,48 @@ export function decodeQuarantineReplay(
   record: QuarantineRecord,
   chunks: readonly Uint8Array[] = []
 ): QuarantineRecord {
-  const restored = headers();
-  for (const key of record.headers.keys()) {
-    if (key.toLowerCase().startsWith("original-ce-")) {
-      for (const value of record.headers.values(key))
-        restored.append(key.slice("original-".length), value);
-    }
-  }
-  for (const key of ["traceparent", "tracestate"])
-    for (const value of record.headers.values(key)) restored.append(key, value);
+  const restored = restoreEnvelopeHeaders(record.headers);
   const type = record.headers.get("ce-type");
   if (type.endsWith(".quarantined") && chunks.length === 0)
     return { data: record.data, headers: restored };
-  if (!type.endsWith(".quarantine-manifest") || record.data.byteLength > 64 * 1024)
+  const manifest = decodeManifest(type, record.data, chunks.length);
+  const payload = assembleChunks(manifest, chunks);
+  if (manifest.encoding) return decodeOriginalFrame(payload);
+  return { data: payload, headers: restored };
+}
+
+function restoreEnvelopeHeaders(envelope: MsgHdrs): MsgHdrs {
+  const restored = headers();
+  for (const key of envelope.keys()) {
+    if (key.toLowerCase().startsWith("original-ce-")) {
+      copyHeaderValues(envelope, restored, key, key.slice("original-".length));
+    }
+  }
+  for (const key of ["traceparent", "tracestate"]) copyHeaderValues(envelope, restored, key);
+  return restored;
+}
+
+function decodeManifest(type: string, data: Uint8Array, receivedCount: number) {
+  if (!type.endsWith(".quarantine-manifest") || data.byteLength > 64 * 1024)
     throw new Error("Invalid quarantine replay manifest");
-  const manifest = manifestSchema.parse(decodeJson(record.data));
+  const manifest = manifestSchema.parse(decodeJson(data));
+  validateChunkCount(manifest, receivedCount);
+  return manifest;
+}
+
+type ReplayManifest = z.infer<typeof manifestSchema>;
+
+function validateChunkCount(manifest: ReplayManifest, receivedCount: number): void {
   if (
-    chunks.length !== manifest.chunkCount ||
+    receivedCount !== manifest.chunkCount ||
     manifest.sequences.length !== manifest.chunkCount ||
     new Set(manifest.sequences).size !== manifest.chunkCount ||
     Math.ceil(manifest.totalBytes / manifest.chunkSize) !== manifest.chunkCount
   )
     throw new Error("Invalid quarantine chunk count");
+}
+
+function assembleChunks(manifest: ReplayManifest, chunks: readonly Uint8Array[]): Uint8Array {
   const digest = createHash("sha256");
   for (const [index, chunk] of chunks.entries()) {
     const expected =
@@ -281,22 +310,32 @@ export function decodeQuarantineReplay(
     digest.update(chunk);
   }
   if (digest.digest("hex") !== manifest.sha256) throw new Error("Invalid quarantine payload hash");
-  const payload = Buffer.concat(
+  return Buffer.concat(
     chunks.map((chunk) => Buffer.from(chunk)),
     manifest.totalBytes
   );
-  if (!manifest.encoding) return { data: payload, headers: restored };
+}
+
+function decodeOriginalFrame(payload: Uint8Array): QuarantineRecord {
   const frame = frameSchema.parse(decodeJson(payload));
   const data = Buffer.from(frame.data, "base64");
   if (data.toString("base64") !== frame.data) throw new Error("Invalid quarantine original bytes");
   const original = headers();
   for (const [key, values] of Object.entries(frame.headers))
     for (const value of values) original.append(key, value);
+  return { data, headers: selectReplayHeaders(original) };
+}
+
+function selectReplayHeaders(original: MsgHdrs): MsgHdrs {
   const replay = headers();
   for (const key of original.keys()) {
     if (/^ce-/i.test(key) || /^(traceparent|tracestate)$/i.test(key)) {
-      for (const value of original.values(key)) replay.append(key, value);
+      copyHeaderValues(original, replay, key);
     }
   }
-  return { data, headers: replay };
+  return replay;
+}
+
+function copyHeaderValues(source: MsgHdrs, destination: MsgHdrs, key: string, name = key): void {
+  for (const value of source.values(key)) destination.append(name, value);
 }

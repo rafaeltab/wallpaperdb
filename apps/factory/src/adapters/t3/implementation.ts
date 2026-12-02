@@ -318,13 +318,6 @@ function currentRun(thread: z.infer<typeof detail>['thread']) {
   return thread.latestRunId ? { id: thread.latestRunId, ordinal: thread.runCount } : undefined;
 }
 
-function exactReplayHead(head: string, repair?: StageRequest) {
-  if (repair?.stage !== 'babysitting' || !repair.comparison) return false;
-  return (
-    head === repair.comparison.previousHead ||
-    Boolean(repair.comparison.owningHeads?.includes(head))
-  );
-}
 function replayObservationBase(intent: Intent, repair?: StageRequest) {
   return repair?.comparison?.base ?? repair?.acceptedBase ?? intent.base;
 }
@@ -337,8 +330,11 @@ async function verifyObservedHead(
   signal: AbortSignal
 ) {
   const bound = repair?.threadId === threadId ? repair : undefined;
-  const head = (await command('git', ['rev-parse', 'HEAD'], worktree, signal)).trim();
-  if (exactReplayHead(head, bound)) return;
+  const comparison = bound?.stage === 'babysitting' ? bound.comparison : undefined;
+  if (comparison) {
+    const head = (await command('git', ['rev-parse', 'HEAD'], worktree, signal)).trim();
+    if (head === comparison.previousHead || comparison.owningHeads?.includes(head)) return;
+  }
   try {
     await command(
       'git',

@@ -854,9 +854,17 @@ it.each(['eligible', 'unauthorized', 'join-required'] as const)(
   async (state) => {
     const store = controlledStore();
     const base = 'a'.repeat(40);
-    const command = { actionId: 'first', issue: 577, base, prBase: 'main', context: '' };
+    const prBase = 'factory/published';
+    const command = {
+      actionId: 'first',
+      issue: 577,
+      base,
+      prBase,
+      basePullRequest: 42,
+      context: '',
+    };
     let loseClaim = true;
-    let eligibility: typeof state = 'eligible';
+    let eligibility: typeof state | 'ci-pending' = 'eligible';
     let launches = 0;
     const dependencies = Layer.mergeAll(
       Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
@@ -869,16 +877,20 @@ it.each(['eligible', 'unauthorized', 'join-required'] as const)(
       }),
       Layer.succeed(Issues, {
         pullRequest: () => Effect.succeed({ kind: 'absent' }),
+        observeImplementationBase: () => Effect.succeed({ open: true, head: base, branch: prBase }),
         inspect: () =>
           Effect.succeed({
             open: eligibility !== 'unauthorized',
             author: 'rafaeltab',
             labels: ['ready-for-agent'],
             blockers: [],
-            blockersReady: eligibility !== 'join-required',
+            blockersReady: eligibility === 'eligible',
             joinRequired: eligibility === 'join-required',
             url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-            prerequisite: { base, prBase: 'main', evidence: '[]' },
+            prerequisite:
+              eligibility === 'eligible'
+                ? { base, prBase, pullRequest: 42, evidence: '[]' }
+                : undefined,
           }),
       }),
       Layer.succeed(Execution, {
@@ -899,6 +911,13 @@ it.each(['eligible', 'unauthorized', 'join-required'] as const)(
           Effect.provide(JobLive.pipe(Layer.provide(dependencies)))
         )
       );
+    if (state === 'eligible') {
+      eligibility = 'ci-pending';
+      await expect(start()).resolves.toEqual({ kind: 'occupied' });
+      expect(await Effect.runPromise(store.read())).toBeNull();
+      expect(launches).toBe(0);
+      eligibility = 'eligible';
+    }
     await expect(start()).rejects.toMatchObject({ operation: 'injected-claim-failure' });
     expect(launches).toBe(0);
     await expect(Effect.runPromise(store.read())).resolves.toMatchObject({ actionId: 'first' });

@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   ProjectCanvasViewport,
   type ProjectCanvasViewportHandle,
-} from '../src/canvas/project-canvas-viewport';
+} from '../src/canvas/project-canvas-viewport.js';
 
 afterEach(() => {
   cleanup();

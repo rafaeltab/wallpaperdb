@@ -1,9 +1,9 @@
 import { render, cleanup, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
-import { Canvas } from '../src/canvas/canvas';
-import { issueRoutingBoard } from './fixtures/canvas/issue-routing';
+import { Canvas } from '../src/canvas/canvas.js';
+import { issueRoutingBoard } from './fixtures/canvas/issue-routing.js';
 
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);

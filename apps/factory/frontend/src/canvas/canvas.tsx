@@ -9,15 +9,15 @@ import {
   type ReactNode,
 } from 'react';
 import type { Action, WorkItem } from '../../../src/http/index.js';
-import type { Board } from './model';
-import { createProjectCanvasScene } from './project-canvas-scene';
-import { createItemDependencyLinkInput, type ItemDependencyLink } from './item-dependency-links';
-import { useItemDependencyLinks } from './use-item-dependency-links';
-import { ProjectCanvasViewport, type ProjectCanvasViewportHandle } from './project-canvas-viewport';
-import { ProjectCanvasTooltip, type ProjectCanvasTooltipHandle } from './project-canvas-tooltip';
-import { useProjectCanvasMotion } from './project-canvas-motion';
-import { ProjectItemPresentation } from './project-item-presentation';
-import { relationshipHighlights, stages } from './geometry';
+import type { Board } from './model.js';
+import { createProjectCanvasScene } from './project-canvas-scene.js';
+import { createItemDependencyLinkInput, type ItemDependencyLink } from './item-dependency-links.js';
+import { useItemDependencyLinks } from './use-item-dependency-links.js';
+import { ProjectCanvasViewport, type ProjectCanvasViewportHandle } from './project-canvas-viewport.js';
+import { ProjectCanvasTooltip, type ProjectCanvasTooltipHandle } from './project-canvas-tooltip.js';
+import { useProjectCanvasMotion } from './project-canvas-motion.js';
+import { ProjectItemPresentation } from './project-item-presentation.js';
+import { relationshipHighlights, stages } from './geometry.js';
 import type {
   Box,
   CanvasFocus,
@@ -25,9 +25,9 @@ import type {
   TitleMode,
   RelationshipMode,
   RelationshipDirection,
-} from './geometry-types';
-import { FactoryActivity } from './activity';
-import { AttentionControl } from './sources';
+} from './geometry-types.js';
+import { FactoryActivity } from './activity.js';
+import { AttentionControl } from './sources.js';
 import {
   CanvasContext,
   Icon,
@@ -35,9 +35,8 @@ import {
   StackSummary,
   statusAppearance,
   CanvasThread,
-} from './canvas-presentation';
-import { actionLabel, retryExplanation } from './presentation';
-import './canvas.css';
+} from './canvas-presentation.js';
+import { actionLabel, retryExplanation } from './presentation.js';
 
 const DependencyLinkMarker = memo(function DependencyLinkMarker({
   link,

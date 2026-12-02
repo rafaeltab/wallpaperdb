@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import type { Board } from './model';
+import type { Board } from './model.js';
 type Settings = NonNullable<Board['meta']['factory']['execution']>;
 export const inheritedExecution: Settings = {
   model: 'gpt-6.1-sol',

@@ -1,16 +1,15 @@
 import { useState } from 'react';
 import type { Action, WorkItem } from '../../../src/http/index.js';
-import { FactoryActivity } from './activity';
-import { FactoryClient } from './client';
-import { useFactory } from './use-factory';
-import { Canvas } from './canvas';
-import type { TitleMode, RelationshipMode } from './geometry-types';
-import { subject } from './model';
-import { SourceCoverage } from './sources';
-import { CommandFeedback } from './feedback';
-import { Controls, Details, Panel, Plan, Start } from './panels';
-import { PlanningNotice, planningResumeBlocked } from './planning-notice';
-import './style.css';
+import { FactoryActivity } from './activity.js';
+import { FactoryClient } from './client.js';
+import { useFactory } from './use-factory.js';
+import { Canvas } from './canvas.js';
+import type { TitleMode, RelationshipMode } from './geometry-types.js';
+import { subject } from './model.js';
+import { SourceCoverage } from './sources.js';
+import { CommandFeedback } from './feedback.js';
+import { Controls, Details, Panel, Plan, Start } from './panels.js';
+import { PlanningNotice, planningResumeBlocked } from './planning-notice.js';
 export function FactoryApp({ client: provided }: { client?: FactoryClient }) {
   const [client] = useState(() => provided ?? new FactoryClient());
   const factory = useFactory(client),

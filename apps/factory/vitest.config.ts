@@ -1,4 +1,5 @@
-import { defineBaseConfig } from '@wallpaperdb/vitest-config';
+import type { ViteUserConfig } from 'vitest/config';
+import { compiledDependencySources, defineNativeConfig } from '@wallpaperdb/vitest-config';
 import { availableParallelism } from 'node:os';
 
 export const configuration = {
@@ -11,8 +12,8 @@ export const configuration = {
     ],
     globals: true,
     environment: 'node',
-    include: ['test/**/*.test.ts'],
-    exclude: ['test/**/*.e2e.test.ts'],
+    include: ['dist/compiled/test/**/*.test.js'],
+    exclude: ['dist/compiled/test/**/*.e2e.test.js'],
     testTimeout: 60000,
     hookTimeout: 60000,
     maxConcurrency: 5,
@@ -21,11 +22,12 @@ export const configuration = {
     coverage: {
       provider: 'v8',
       autoAttachSubprocess: true,
-      include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts', 'src/**/*.d.ts'],
+      allowExternal: true,
+      include: ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources],
+      exclude: ['dist/compiled/src/**/*.test.js'],
       reportsDirectory: './coverage/integration',
     },
   },
-} satisfies Parameters<typeof defineBaseConfig>[0];
+} satisfies ViteUserConfig;
 
-export default defineBaseConfig(configuration);
+export default defineNativeConfig(configuration);

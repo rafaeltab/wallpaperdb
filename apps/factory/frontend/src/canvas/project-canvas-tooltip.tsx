@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import type { TitleMode } from './geometry-types';
-import type { CanvasData } from './view-model';
+import type { TitleMode } from './geometry-types.js';
+import type { CanvasData } from './view-model.js';
 
 export interface ProjectCanvasTooltipHandle {
   show(target: Element): void;

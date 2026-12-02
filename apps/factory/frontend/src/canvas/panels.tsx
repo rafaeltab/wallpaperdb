@@ -6,12 +6,12 @@ import type {
   FactoryV2PlanDetails,
   WorkItem,
 } from '../../../src/http/index.js';
-import type { FactoryClient } from './client';
-import type { Factory } from './use-factory';
-import { CommandFeedback } from './feedback';
-import { planningResumeBlocked } from './planning-notice';
-import { ExecutionControls, ExecutionSummary, inheritedExecution } from './execution-controls';
-import { type Board, type Issue, subject, title, metadataIssue, issueIds } from './model';
+import type { FactoryClient } from './client.js';
+import type { Factory } from './use-factory.js';
+import { CommandFeedback } from './feedback.js';
+import { planningResumeBlocked } from './planning-notice.js';
+import { ExecutionControls, ExecutionSummary, inheritedExecution } from './execution-controls.js';
+import { type Board, type Issue, subject, title, metadataIssue, issueIds } from './model.js';
 import {
   Checks,
   External,
@@ -21,7 +21,7 @@ import {
   actionLabel,
   retryExplanation,
   ThreadLink,
-} from './presentation';
+} from './presentation.js';
 export function Panel({
   name,
   close,

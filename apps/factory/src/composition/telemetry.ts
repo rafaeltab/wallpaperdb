@@ -7,7 +7,7 @@ import { Effect, Layer, Metric } from 'effect';
 import { metricsLayer } from './metrics.js';
 /** A local provider keeps factory telemetry independent of product processes and
  * of other runtimes in the same process. Export transport owns bounded sockets. */
-export function telemetry(endpoint: string | undefined) {
+export function telemetry(endpoint: string | undefined, metricsExportIntervalMs?: number) {
   return Layer.unwrap(
     Effect.gen(function* () {
       if (!endpoint) return Layer.empty;
@@ -44,7 +44,7 @@ export function telemetry(endpoint: string | undefined) {
           Layer.succeed(OtelTracer.OtelTracer, provider.getTracer('wallpaperdb.factory'))
         )
       );
-      const metrics = metricsLayer(endpoint, transport);
+      const metrics = metricsLayer(endpoint, transport, metricsExportIntervalMs);
       return Layer.mergeAll(tracing, metrics).pipe(
         Layer.provideMerge(Layer.succeed(Metric.MetricRegistry, new Map()))
       );

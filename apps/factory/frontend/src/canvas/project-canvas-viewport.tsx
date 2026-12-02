@@ -9,9 +9,9 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { Icon } from './canvas-presentation';
-import type { Box, Stage } from './geometry-types';
-import { stages } from './geometry';
+import { Icon } from './canvas-presentation.js';
+import type { Box, Stage } from './geometry-types.js';
+import { stages } from './geometry.js';
 
 type Bounds = { x: number; y: number; width: number; height: number };
 export interface ProjectCanvasViewportHandle {

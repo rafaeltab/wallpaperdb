@@ -8,9 +8,13 @@ import { stripTypeScriptTypes } from 'node:module';
 import { observedProtocol } from './observed-protocol.js';
 import { persistentT3Reads } from './persistent-protocol.js';
 
-async function readTrace(path: string) {
+interface TraceFiles {
+  readFile(path: string, encoding: 'utf8'): Promise<string>;
+}
+
+async function readTrace(path: string, files: TraceFiles) {
   for (let attempt = 1; ; attempt++) {
-    const lines = (await readFile(path, 'utf8')).split('\n');
+    const lines = (await files.readFile(path, 'utf8')).split('\n');
     const incomplete = lines.pop();
     const records = lines.filter(Boolean).map((line) => JSON.parse(line));
     if (!incomplete) return records;
@@ -20,7 +24,12 @@ async function readTrace(path: string) {
   }
 }
 
-export async function protocol(options: { origin?: boolean; persistentT3Reads?: boolean } = {}) {
+export async function protocol(options: {
+  origin?: boolean;
+  persistentT3Reads?: boolean;
+  traceFiles?: TraceFiles;
+} = {}) {
+  const traceFiles = options.traceFiles ?? { readFile };
   const directory = await mkdtemp(join(tmpdir(), 'factory-protocol-'));
   const repository = join(directory, 'repo');
   execFileSync('git', ['init', '--initial-branch=main', repository]);
@@ -118,8 +127,8 @@ export async function protocol(options: { origin?: boolean; persistentT3Reads?: 
       await writeFile(next, JSON.stringify({ ...config, ...patch }));
       await rename(next, configFile);
     },
-    calls: () => readTrace(join(directory, 'calls.jsonl')),
-    githubRequests: () => readTrace(join(directory, 'github-requests.jsonl')),
+    calls: () => readTrace(join(directory, 'calls.jsonl'), traceFiles),
+    githubRequests: () => readTrace(join(directory, 'github-requests.jsonl'), traceFiles),
     observationConnections: observations.connections,
     cleanup: async () => {
       try {

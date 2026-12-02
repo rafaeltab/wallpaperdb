@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { activityView, activityDuration } from '../src/canvas/activity-model';
+import { activityView, activityDuration } from '../src/canvas/activity-model.js';
 import type { FactoryV2Snapshot } from '../../src/http/index.js';
 type Facts = NonNullable<FactoryV2Snapshot['meta']['activity']>;
 const facts: Facts = {

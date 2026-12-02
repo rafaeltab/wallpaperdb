@@ -1,4 +1,4 @@
-import type { ItemDependencyLink, ItemDependencyLinkInput } from './item-dependency-links';
+import type { ItemDependencyLink, ItemDependencyLinkInput } from './item-dependency-links.js';
 
 export type ItemDependencyLinkRequest = { id: number; input: ItemDependencyLinkInput };
 export type ItemDependencyLinkResponse =

@@ -1,7 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import { defineBaseConfig } from '@wallpaperdb/vitest-config';
-export default defineBaseConfig({
-  esbuild: { jsx: 'automatic' },
+import { defineNativeConfig } from '@wallpaperdb/vitest-config';
+export default defineNativeConfig({
   test: {
     name: 'factory-frontend',
     projects: [
@@ -10,7 +9,7 @@ export default defineBaseConfig({
         test: {
           name: 'factory-frontend-node',
           environment: 'node',
-          include: ['frontend/test/**/*.unit.test.ts', 'frontend/test/**/*.unit.test.tsx'],
+          include: ['dist/compiled/frontend/test/**/*.unit.test.js'],
         },
       },
       {
@@ -18,8 +17,8 @@ export default defineBaseConfig({
         test: {
           name: 'factory-frontend-dom',
           environment: 'jsdom',
-          setupFiles: ['frontend/test/dependency-link-worker.setup.ts'],
-          include: ['frontend/test/**/*.dom.test.tsx'],
+          setupFiles: ['dist/compiled/frontend/test/dependency-link-worker.setup.js'],
+          include: ['dist/compiled/frontend/test/**/*.dom.test.js'],
         },
       },
     ],
@@ -29,7 +28,7 @@ export default defineBaseConfig({
         ['lcov', { projectRoot: fileURLToPath(new URL('../../../', import.meta.url)) }],
         'json-summary',
       ],
-      include: ['frontend/src/**/*.{ts,tsx}'],
+      include: ['dist/compiled/frontend/src/**/*.js'],
       reportsDirectory: './coverage/unit/frontend',
     },
   },

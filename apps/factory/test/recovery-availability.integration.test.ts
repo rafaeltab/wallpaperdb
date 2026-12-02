@@ -1,4 +1,3 @@
-import './fixtures/fast-metrics.js';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFile, rename, writeFile } from './fixtures/durable-state.js';
@@ -127,7 +126,7 @@ it.each(['absent', 'ambiguous'] as const)(
         FACTORY_OTEL_ENDPOINT: collector.endpoint,
         FACTORY_T3_MCP_ENDPOINT: 'http://controlled.invalid/mcp',
         FACTORY_T3_MCP_AUTHORIZATION_FILE: `${f.host.directory}/mcp-auth`,
-      }).finally(() => {
+      }, { metricsExportIntervalMs: 250 }).finally(() => {
         intervals.mockRestore();
       });
       try {
@@ -323,7 +322,7 @@ it('keeps idle and unlaunched writer-parked recovery available without dispatchi
         })
       )
     ).toBe(true);
-    const idle = await startFactory(configuration);
+    const idle = await startFactory(configuration, { metricsExportIntervalMs: 250 });
     try {
       await vi.waitFor(() => expect(collector.observations.at(-1)?.healthy).toBe(1), {
         timeout: 15000,
@@ -343,7 +342,7 @@ it('keeps idle and unlaunched writer-parked recovery available without dispatchi
     const owning = `${f.host.directory}/owning-C`;
     f.git('worktree', 'add', owning, 'C');
     await writeFile(`${owning}/writer.txt`, 'retained uncommitted work');
-    const running = await startFactory(configuration);
+    const running = await startFactory(configuration, { metricsExportIntervalMs: 250 });
     try {
       await vi.waitFor(
         () =>

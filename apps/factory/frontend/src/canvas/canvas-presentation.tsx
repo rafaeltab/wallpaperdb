@@ -1,9 +1,9 @@
 import { createContext, useContext } from 'react';
-import type { CanvasData, CanvasItem as Item } from './view-model';
-import type { TitleMode } from './geometry-types';
-import type { Board } from './model';
-import { checkHeadLabel, comparisonLabel } from './presentation';
-import { pullRequestIcons } from './octicons';
+import type { CanvasData, CanvasItem as Item } from './view-model.js';
+import type { TitleMode } from './geometry-types.js';
+import type { Board } from './model.js';
+import { checkHeadLabel, comparisonLabel } from './presentation.js';
+import { pullRequestIcons } from './octicons.js';
 export const CanvasContext = createContext<{
   data: CanvasData;
   board: Board;

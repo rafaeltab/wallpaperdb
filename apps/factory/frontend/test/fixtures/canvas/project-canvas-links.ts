@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { canvasLayout } from '../../../src/canvas/geometry';
-import { createItemDependencyLinkInput } from '../../../src/canvas/item-dependency-links';
-import type { CanvasData } from '../../../src/canvas/view-model';
-import { buildScaleFixture, type FixtureBundle } from './factory-scale-fixture';
+import { canvasLayout } from '../../../src/canvas/geometry.js';
+import { createItemDependencyLinkInput } from '../../../src/canvas/item-dependency-links.js';
+import type { CanvasData } from '../../../src/canvas/view-model.js';
+import { buildScaleFixture, type FixtureBundle } from './factory-scale-fixture.js';
 
 export function projectCanvasLinkScenarios() {
   const arranged = ['varied', 'nested', 'scale100', 'scale200', 'scale300'].flatMap((name) => {

@@ -103,7 +103,10 @@ const httpUrl = z
     }
   }, 'Expected an HTTP or HTTPS URL');
 
-export async function startFactory(environment: NodeJS.ProcessEnv) {
+export async function startFactory(
+  environment: NodeJS.ProcessEnv,
+  options: { metricsExportIntervalMs?: number } = {}
+) {
   const configuration = z
     .object({
       FACTORY_AGENT_RECONCILIATION_LIMIT: z.coerce
@@ -185,7 +188,7 @@ export async function startFactory(environment: NodeJS.ProcessEnv) {
   const requests = new AbortController();
   const startupCleanup: Array<() => Promise<unknown>> = [];
   try {
-    const observability = telemetry(configuration.FACTORY_OTEL_ENDPOINT);
+    const observability = telemetry(configuration.FACTORY_OTEL_ENDPOINT, options.metricsExportIntervalMs);
     const observerRuntime = ManagedRuntime.make(
       Layer.mergeAll(
         observability,

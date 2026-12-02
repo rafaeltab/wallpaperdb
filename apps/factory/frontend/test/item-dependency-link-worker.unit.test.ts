@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
-import type { ItemDependencyLinkResponse } from '../src/canvas/item-dependency-link-executor';
+import type { ItemDependencyLinkResponse } from '../src/canvas/item-dependency-link-executor.js';
 import type {
   ItemDependencyLink,
   ItemDependencyLinkInput,
-} from '../src/canvas/item-dependency-links';
+} from '../src/canvas/item-dependency-links.js';
 
 it('posts the first finished link and the exact final scene without a redundant tail update', async () => {
   const fixtures: { name: string; input: ItemDependencyLinkInput; links: ItemDependencyLink[] }[] =
@@ -22,7 +22,7 @@ it('posts the first finished link and the exact final scene without a redundant 
   vi.stubGlobal('self', scope);
   const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
   try {
-    await import('../src/canvas/item-dependency-link-worker');
+    await import('../src/canvas/item-dependency-link-worker.js');
     scope.dispatchEvent(new MessageEvent('message', { data: { id: 7, input: fixture.input } }));
     const batches = messages.flatMap((message) =>
       'progress' in message ? [message.progress] : []

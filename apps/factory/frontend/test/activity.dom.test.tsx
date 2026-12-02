@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { FactoryActivity } from '../src/canvas/activity';
-import type { ActivityFacts } from '../src/canvas/activity-model';
+import { FactoryActivity } from '../src/canvas/activity.js';
+import type { ActivityFacts } from '../src/canvas/activity-model.js';
 afterEach(() => {
   cleanup();
   vi.useRealTimers();

@@ -1,16 +1,16 @@
 import { existsSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { basename } from 'node:path';
-import { defaults } from '@wallpaperdb/vitest-config/defaults';
-import { defineConfig, mergeConfig } from 'vitest/config';
+import { defineNativeConfig } from '@wallpaperdb/vitest-config';
+import { defineConfig } from 'vitest/config';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
 import { configuration } from './vitest.config.ts';
 
 const availableCores = availableParallelism();
 const longRunningFiles = new Set([
-  'restack-restart.integration.test.ts',
-  'restack-provider-restart.integration.test.ts',
-  'retained-worktrees.integration.test.ts',
+  'restack-restart.integration.test.js',
+  'restack-provider-restart.integration.test.js',
+  'retained-worktrees.integration.test.js',
 ]);
 
 class ColdIntegrationSequencer extends BaseSequencer {
@@ -60,26 +60,26 @@ class ColdIntegrationSequencer extends BaseSequencer {
   }
 }
 
-const integrationConfig = defineConfig({
-  ...configuration,
-  plugins: [
-    {
-      name: 'factory-cold-integration-queue',
-      config({ test }) {
-        // Vitest merges explicit CLI and programmatic options in its earlier config hook.
-        if (availableCores === 4 && test?.sequence === undefined) {
-          return { test: { sequence: { sequencer: ColdIntegrationSequencer } } };
-        }
+export default defineNativeConfig(
+  defineConfig({
+    ...configuration,
+    plugins: [
+      {
+        name: 'factory-cold-integration-queue',
+        config({ test }) {
+          // Vitest merges explicit CLI and programmatic options in its earlier config hook.
+          if (availableCores === 4 && test?.sequence === undefined) {
+            return { test: { sequence: { sequencer: ColdIntegrationSequencer } } };
+          }
+        },
       },
+    ],
+    test: {
+      ...configuration.test,
+      // Extra workers on four cores overlap Git and provider I/O.
+      maxWorkers: availableCores === 4 ? 6 : Math.min(5, availableCores),
+      name: 'factory-integration',
+      include: ['dist/compiled/test/**/*.integration.test.js'],
     },
-  ],
-  test: {
-    ...configuration.test,
-    // Extra workers on four cores overlap Git and provider I/O.
-    maxWorkers: availableCores === 4 ? 6 : Math.min(5, availableCores),
-    name: 'factory-integration',
-    include: ['test/**/*.integration.test.ts'],
-  },
-});
-
-export default mergeConfig(defaults, integrationConfig);
+  })
+);

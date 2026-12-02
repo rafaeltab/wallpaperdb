@@ -6,13 +6,10 @@ import { expect, it, vi } from 'vitest';
 import { stopOwnedProcesses, stopProcess } from './fixtures/processes.js';
 import { protocol } from './fixtures/setup.js';
 
-vi.mock('node:fs/promises', { spy: true });
-
 it('waits for incomplete trace appends and rejects malformed complete records', async (t) => {
-  const host = await protocol();
+  const readTraceFile = vi.fn((path: string, encoding: 'utf8') => readFile(path, encoding));
+  const host = await protocol({ traceFiles: { readFile: readTraceFile } });
   t.onTestFinished(host.cleanup);
-  const nativeRead = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises'))
-    .readFile;
   const call = { binary: 't3', args: ['thread', 'show'] };
   const request = { at: 0, args: ['api', 'graphql'] };
   for (const { filename, read, record } of [
@@ -22,17 +19,13 @@ it('waits for incomplete trace appends and rejects malformed complete records', 
     const path = join(host.directory, filename);
     const line = JSON.stringify(record);
     await writeFile(path, `${line}\n${line.slice(0, -3)}`);
-    const firstRead = vi.mocked(readFile).mockImplementationOnce(async () => {
-      const snapshot = await nativeRead(path, 'utf8');
+    readTraceFile.mockImplementationOnce(async (tracePath, encoding) => {
+      expect(tracePath).toBe(path);
+      const snapshot = await readFile(tracePath, encoding);
       await appendFile(path, `${line.slice(-3)}\n`);
       return snapshot;
     });
-    try {
-      await expect(read()).resolves.toEqual([record, record]);
-      expect(firstRead).toHaveBeenCalledWith(path, 'utf8');
-    } finally {
-      firstRead.mockReset();
-    }
+    await expect(read()).resolves.toEqual([record, record]);
     await appendFile(path, '{"unterminated\n{"pending');
     await expect(read()).rejects.toThrow('Unterminated string');
   }

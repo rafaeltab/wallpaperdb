@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { createItemDependencyLinkRouter } from '../src/canvas/item-dependency-links';
-import { itemDependencyLinkGoldens as goldens } from './fixtures/canvas/item-dependency-link-goldens';
+import { createItemDependencyLinkRouter } from '../src/canvas/item-dependency-links.js';
+import { itemDependencyLinkGoldens as goldens } from './fixtures/canvas/item-dependency-link-goldens.js';
 
 it.each(goldens)(
   'reuses exactly the validated links in a repeated $name scene',

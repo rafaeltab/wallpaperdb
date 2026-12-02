@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef } from 'react';
-import './project-canvas-motion.css';
 
 /** Synchronizes local opacity animations without updating inherited styles each frame. */
 export function synchronizeProjectActivity(root: HTMLElement) {
@@ -33,7 +32,7 @@ export function synchronizeProjectActivity(root: HTMLElement) {
 export function useProjectCanvasMotion() {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (root.current) return synchronizeProjectActivity(root.current);
+    return root.current ? synchronizeProjectActivity(root.current) : undefined;
   }, []);
   return root;
 }

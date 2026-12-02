@@ -1,9 +1,9 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { userEvent } from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
-import { FactoryApp } from '../src/canvas/app';
-import { FactoryClient } from '../src/canvas/client';
+import { FactoryApp } from '../src/canvas/app.js';
+import { FactoryClient } from '../src/canvas/client.js';
 
 afterEach(() => {
   cleanup();

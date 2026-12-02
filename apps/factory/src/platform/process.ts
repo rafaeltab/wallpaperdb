@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const execute = promisify(execFile);
-export async function command(
+async function runCommand(
   binary: string,
   args: readonly string[],
   cwd: string,
@@ -29,4 +29,10 @@ export async function command(
   });
   const [result] = await Promise.all([pending, written]);
   return result.stdout;
+}
+
+export const commands = { run: runCommand };
+
+export function command(...args: Parameters<typeof runCommand>) {
+  return commands.run(...args);
 }

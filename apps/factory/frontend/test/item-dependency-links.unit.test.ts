@@ -3,9 +3,9 @@ import {
   computeItemDependencyLinks,
   createItemDependencyLinkRouter,
   type ItemDependencyLinkInput,
-} from '../src/canvas/item-dependency-links';
-import { itemDependencyLinkGoldens as goldens } from './fixtures/canvas/item-dependency-link-goldens';
-import { projectCanvasLinkScenarios } from './fixtures/canvas/project-canvas-links';
+} from '../src/canvas/item-dependency-links.js';
+import { itemDependencyLinkGoldens as goldens } from './fixtures/canvas/item-dependency-link-goldens.js';
+import { projectCanvasLinkScenarios } from './fixtures/canvas/project-canvas-links.js';
 
 it('preserves a missing Project item dependency endpoint without inventing a link', () => {
   expect(

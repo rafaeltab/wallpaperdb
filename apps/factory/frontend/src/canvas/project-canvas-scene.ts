@@ -1,7 +1,7 @@
-import { canvasLayout } from './geometry';
-import type { LayoutOptions } from './geometry-types';
-import type { Board } from './model';
-import { createCanvasProjection, type CanvasData } from './view-model';
+import { canvasLayout } from './geometry.js';
+import type { LayoutOptions } from './geometry-types.js';
+import type { Board } from './model.js';
+import { createCanvasProjection, type CanvasData } from './view-model.js';
 
 export type ProjectCanvasGeometry = ReturnType<typeof canvasLayout>;
 

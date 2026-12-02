@@ -1,4 +1,4 @@
-export { command } from './process.js';
+export { command, commands } from './process.js';
 export { publisher } from './durable.js';
 export {
   initializeState,

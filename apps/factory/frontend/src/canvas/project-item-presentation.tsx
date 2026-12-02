@@ -1,6 +1,6 @@
 import { memo } from 'react';
-import type { CanvasItem, CanvasMetadata } from './view-model';
-import type { TitleMode } from './geometry-types';
+import type { CanvasItem, CanvasMetadata } from './view-model.js';
+import type { TitleMode } from './geometry-types.js';
 import {
   Identity,
   CanvasThread,
@@ -9,7 +9,7 @@ import {
   Labels,
   ParentTag,
   CanvasEvidence,
-} from './canvas-presentation';
+} from './canvas-presentation.js';
 
 /** Selection changes the outer item; unchanged content keeps its render lifetime. */
 export const ProjectItemPresentation = memo(function ProjectItemPresentation({

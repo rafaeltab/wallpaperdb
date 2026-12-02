@@ -2,9 +2,9 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
-import { Canvas } from '../src/canvas/canvas';
-import type { ItemDependencyLinkRequest } from '../src/canvas/item-dependency-link-executor';
-import { computeItemDependencyLinks } from '../src/canvas/item-dependency-links';
+import { Canvas } from '../src/canvas/canvas.js';
+import type { ItemDependencyLinkRequest } from '../src/canvas/item-dependency-link-executor.js';
+import { computeItemDependencyLinks } from '../src/canvas/item-dependency-links.js';
 
 class HeldWorker extends EventTarget {
   static current: HeldWorker;

@@ -1,12 +1,12 @@
 import { onTestFinished, vi } from 'vitest';
-import * as platform from '../../src/platform/index.js';
+import { commands } from '../../src/platform/index.js';
 
-export function reuseGitAncestry(repository: string, command = platform.command) {
+export function reuseGitAncestry(repository: string, command = commands.run) {
   const commitId = /^[0-9a-f]{40}$/;
   const ancestry = new Map<string, { stdout: string } | { error: Error }>();
   // Use only with a complete fixture graph that does not remove objects or use
   // replacement refs. Ancestry queries for the same immutable commits stay valid.
-  const commandSpy = vi.spyOn(platform, 'command').mockImplementation(async (...call) => {
+  const commandSpy = vi.spyOn(commands, 'run').mockImplementation(async (...call) => {
     const [binary, args, cwd, signal, environment, input] = call;
     const [operation, option, parent, child] = args;
     if (

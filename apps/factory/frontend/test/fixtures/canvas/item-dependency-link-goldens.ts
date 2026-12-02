@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import type {
   ItemDependencyLink,
   ItemDependencyLinkInput,
-} from '../../../src/canvas/item-dependency-links';
+} from '../../../src/canvas/item-dependency-links.js';
 
 export const itemDependencyLinkGoldens: {
   name: string;

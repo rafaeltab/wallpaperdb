@@ -53,6 +53,7 @@ it('collects full trusted scope, fallback blockers, parent context and job state
       { project: host.repository, base: host.base, prerequisites: [] },
       {
         retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+        readPublication: () => Effect.succeed(undefined),
         status: () => Effect.succeed({ kind: 'empty' }),
         start: () => Effect.succeed({ kind: 'rejected' }),
         resume: () => Effect.succeed({ kind: 'rejected' }),
@@ -166,6 +167,7 @@ it.each([undefined, false, true])(
       });
       const job: import('../src/capabilities/job/index.js').Job = {
         retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+        readPublication: () => Effect.succeed(undefined),
         status: () => required(scheduled.reconcile)().pipe(Effect.as({ kind: 'empty' as const })),
         start: () => Effect.die('Planning must not admit work'),
         resume: () => Effect.die('Planning must not resume a job'),
@@ -293,6 +295,7 @@ it('deduplicates converging parents, blockers and cycles and retains PRs without
         { project: host.repository, base: host.base, prerequisites: [] },
         {
           retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+          readPublication: () => Effect.succeed(undefined),
           status: () => Effect.succeed({ kind: 'empty' }),
           start: () => Effect.succeed({ kind: 'rejected' }),
           resume: () => Effect.succeed({ kind: 'rejected' }),

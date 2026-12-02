@@ -2,6 +2,7 @@ import { Effect } from 'effect';
 import {
   eligible,
   implementationBaseSuperseded,
+  type ImplementationPublication,
   type Issues,
   type Start,
   type Status,
@@ -28,6 +29,9 @@ type ActionOutcome =
 
 export interface ActionRunner {
   resolve(action: ProposedAction): Effect.Effect<Resolution, Unavailable>;
+  readPublication(
+    action: ProposedAction
+  ): Effect.Effect<PublishedActionResult | undefined, Unavailable>;
   /** A reservation is durable before execution. An existing job is observed, never relaunched. */
   run(
     action: ProposedAction,
@@ -39,6 +43,12 @@ export interface ActionRunner {
 
 export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
   const implementation = {
+    readPublication: (action: ProposedAction) =>
+      Effect.gen(function* () {
+        const job = yield* jobs.job(action.issue);
+        const receipt = yield* job.readPublication(action.id);
+        return receipt && publishedResult(receipt);
+      }),
     resolve: (action: ProposedAction) =>
       Effect.gen(function* () {
         const includeCodeFromIssues = includedIssues(action);
@@ -100,6 +110,7 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
   const strategies = { implement: implementation };
   return {
     resolve: (action) => strategies[action.kind].resolve(action),
+    readPublication: (action) => strategies[action.kind].readPublication(action),
     run: (action, admission, allowStart, observedJob) =>
       strategies[action.kind].run(action, admission, allowStart, observedJob),
   };
@@ -107,14 +118,7 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
 
 function implementationOutcome(action: ProposedAction, status: Status): ActionOutcome {
   if (status.kind !== 'job' || status.intent.actionId !== action.id) return { kind: 'pending' };
-  const publication = status.publication;
-  if (publication)
-    return {
-      kind: 'published-pr',
-      pr: publication.pr,
-      url: publication.url,
-      head: publication.commit,
-    };
+  if (status.publication) return publishedResult(status.publication);
   if (status.launchRejected)
     return {
       kind: 'failed',
@@ -130,4 +134,8 @@ function implementationOutcome(action: ProposedAction, status: Status): ActionOu
       reason: 'Issue landed before implementation publication was verified',
     };
   return { kind: 'pending' };
+}
+
+function publishedResult({ pr, url, commit }: ImplementationPublication): PublishedActionResult {
+  return { kind: 'published-pr', pr, url, head: commit };
 }

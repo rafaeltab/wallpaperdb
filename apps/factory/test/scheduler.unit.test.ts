@@ -102,6 +102,13 @@ function fixture(
         if (!job) {
           job = {
             retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+            readPublication: (actionId) =>
+              Effect.sync(() => {
+                const status = statuses.get(number);
+                return status?.kind === 'job' && status.intent.actionId === actionId
+                  ? status.publication
+                  : undefined;
+              }),
             status: () =>
               statusGate(number).pipe(
                 Effect.andThen(Effect.sync<Status>(() => statuses.get(number) ?? { kind: 'empty' }))
@@ -1142,6 +1149,7 @@ it.each([-1, 1, 2])(
     const decisions: boolean[] = [];
     const job: Job = {
       retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+      readPublication: () => Effect.succeed(undefined),
       status: () =>
         Effect.gen(function* () {
           depth++;
@@ -1821,6 +1829,15 @@ it('recovers parallel explicit implementations and retains publication before CI
     });
     factory.proposeActions([implementationAction('third', 3, ['first'])]);
     await factory.reopen();
+    factory.gateStatus((issue) =>
+      Effect.sync(() => {
+        if (issue === 1)
+          expect(factory.snapshot().actions?.[0]).toMatchObject({
+            state: 'published',
+            result: { pr: 42, head: base },
+          });
+      })
+    );
     const snapshot = await factory.run((scheduler) => scheduler.tick(base));
     expect(seen).toEqual(['first', 'second']);
     expect([...factory.launches].sort((a, b) => a - b)).toEqual([1, 2]);

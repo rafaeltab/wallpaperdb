@@ -93,6 +93,7 @@ it('retains native merged PRs, open PRs without issues and owner-specific projec
     });
     const job = {
       retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+      readPublication: () => Effect.succeed(undefined),
       status: () => Effect.succeed({ kind: 'empty' as const }),
       start: () => Effect.succeed({ kind: 'rejected' as const }),
       resume: () => Effect.succeed({ kind: 'rejected' as const }),
@@ -157,6 +158,7 @@ it('preserves last-known facts on partial metadata and refuses a fresh planner r
       });
       const job = {
         retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+        readPublication: () => Effect.succeed(undefined),
         status: () => Effect.succeed({ kind: 'empty' as const }),
         start: () => Effect.succeed({ kind: 'rejected' as const }),
         resume: () => Effect.succeed({ kind: 'rejected' as const }),

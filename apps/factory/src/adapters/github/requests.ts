@@ -3,6 +3,11 @@ import { requestBudget, type RequestClock } from './request-budget.js';
 import { requestProcess, type RateResponse } from './request-process.js';
 import { graphqlDiagnostic } from './request-diagnostics.js';
 
+export interface GitHubProbedResponse {
+  value: unknown;
+  oauthScopes?: RateResponse['oauthScopes'];
+}
+
 const rate = z.object({
   cost: z.number().int().nonnegative().safe(),
   limit: z.number().int().positive().safe(),
@@ -33,7 +38,8 @@ export function githubRequests(config: {
     args: readonly string[];
     signal: AbortSignal;
     priority: 'work' | 'background';
-    resolve: (value: unknown) => void;
+    probe: boolean;
+    resolve: (value: GitHubProbedResponse) => void;
     reject: (error: unknown) => void;
     abort: () => void;
   };
@@ -181,9 +187,18 @@ export function githubRequests(config: {
         ? [...result.responses, { status: 429 }]
         : result.responses;
     const success = result.code === 0 && !result.failure && !malformed && !graphErrors.length;
-    budget.complete(reservation, responses, costs, success);
+    // A confirmed authorization failure must not throttle independent reads.
+    const accounting =
+      entry.probe && result.diagnostics.includes('permissions') && !result.limited && !secondary
+        ? responses.map((response) =>
+            response.status === 403 && response.remaining !== 0 && !response.retryAfter
+              ? { ...response, status: 200 }
+              : response
+          )
+        : responses;
+    budget.complete(reservation, accounting, costs, success);
     if (!success) throw failure({ ...result, limited: result.limited || secondary }, graphErrors);
-    return value;
+    return { value, oauthScopes: result.responses.at(-1)?.oauthScopes };
   };
   const pump = () => {
     while (running.size < 4) {
@@ -216,8 +231,9 @@ export function githubRequests(config: {
   const request = (
     args: readonly string[],
     caller?: AbortSignal,
-    priority: 'work' | 'background' = 'work'
-  ): Promise<unknown> => {
+    priority: 'work' | 'background',
+    probe = false
+  ): Promise<GitHubProbedResponse> => {
     const signal = caller ? AbortSignal.any([config.signal, caller]) : config.signal;
     if (signal.aborted) return Promise.reject(signal.reason);
     if (queue.length >= 128) return Promise.reject(new Error('GitHub request queue is full'));
@@ -226,6 +242,7 @@ export function githubRequests(config: {
         args,
         signal,
         priority,
+        probe,
         resolve,
         reject,
         abort: () => {
@@ -240,7 +257,14 @@ export function githubRequests(config: {
       pump();
     });
   };
-  return Object.assign(request, {
+  const read = async (
+    args: readonly string[],
+    signal?: AbortSignal,
+    priority: 'work' | 'background' = 'work'
+  ) => (await request(args, signal, priority)).value;
+  return Object.assign(read, {
+    startupRead: (args: readonly string[], signal: AbortSignal) =>
+      request(args, signal, 'work', true),
     cycleReady: budget.cycleReady,
     waitForCycle: budget.waitForCycle,
     // Composition cancels the owner first, then joins process exit and durable accounting.

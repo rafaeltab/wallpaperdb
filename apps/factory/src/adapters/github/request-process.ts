@@ -8,6 +8,7 @@ export interface RateResponse {
   remaining?: number;
   reset?: number;
   retryAfter?: string;
+  oauthScopes?: { repo: boolean; publicRepo: boolean; project: boolean };
 }
 
 /** Debug traffic is streamed through a bounded header allowlist. Bodies and credentials are discarded. */
@@ -73,7 +74,14 @@ export function requestProcess(project: string, args: readonly string[], signal:
         text = header[2].trim();
       if (name === 'x-ratelimit-resource') headers.resource = text;
       else if (name === 'retry-after') headers.retryAfter = text.slice(0, 128);
-      else if (/^\d+$/.test(text)) {
+      else if (name === 'x-oauth-scopes' && text) {
+        const scopes = text.split(',').map((scope) => scope.trim());
+        headers.oauthScopes = {
+          repo: scopes.includes('repo'),
+          publicRepo: scopes.includes('public_repo'),
+          project: scopes.includes('project'),
+        };
+      } else if (/^\d+$/.test(text)) {
         const number = Number(text);
         if (!Number.isSafeInteger(number)) return;
         if (name === 'x-ratelimit-limit') headers.limit = number;

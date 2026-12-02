@@ -257,20 +257,37 @@ export async function runProtocol(
         join(config.directory, 'github-requests.jsonl'),
         JSON.stringify({ at: Date.now(), args }) + '\n'
       );
+      const permissionProbe =
+        args[1] === 'repos/rafaeltab/wallpaperdb/pulls?per_page=1'
+          ? 'pulls'
+          : args[1] === 'repos/rafaeltab/wallpaperdb/issues?per_page=1'
+            ? 'issues'
+            : args[1] === 'repos/rafaeltab/wallpaperdb'
+              ? 'repository'
+              : args.some((a) => a.includes('query FactoryStartupProject'))
+                ? 'project'
+                : undefined;
+      const permission = permissionProbe && config.permissions?.[permissionProbe];
       const rate = config.githubRate ?? {};
       const resource = args[0] === 'api' && args[1] !== 'graphql' ? 'core' : 'graphql';
-      const status = rate.status ?? 200;
+      const status = permission?.status ?? rate.status ?? 200;
       process.stderr.write(
         `< HTTP/2.0 ${status} Fixture\n` +
           `< X-Ratelimit-Resource: ${resource}\n` +
           `< X-Ratelimit-Limit: ${rate.limit ?? 1000000}\n` +
           `< X-Ratelimit-Remaining: ${rate.remaining ?? 999999}\n` +
           `< X-Ratelimit-Reset: ${rate.reset ?? config.githubQuotaReset}\n` +
-          (rate.retryAfter ? `< Retry-After: ${rate.retryAfter}\n` : '') +
+          (permission?.retryAfter || rate.retryAfter
+            ? `< Retry-After: ${permission?.retryAfter ?? rate.retryAfter}\n`
+            : '') +
+          (permission?.scopes ? `< X-OAuth-Scopes: ${permission.scopes}\n` : '') +
           '<\n'
       );
       if (status !== 200) {
-        console.log(JSON.stringify({ message: 'Controlled provider throttling' }));
+        if (permission?.error) process.stderr.write(`gh: ${permission.error} (HTTP ${status})\n`);
+        console.log(
+          JSON.stringify({ message: permission?.error ?? 'Controlled provider failure' })
+        );
         process.exit(1);
       }
       if (rate.limited && resource === 'graphql') {
@@ -320,6 +337,10 @@ export async function runProtocol(
         }
         log(...values);
       };
+      if (permissionProbe) {
+        console.log(JSON.stringify(permission?.body ?? null));
+        process.exit(0);
+      }
     }
     if (args[0] === 'acp-mcp-call' && args[1] === 't3_environment_read') {
       console.log(

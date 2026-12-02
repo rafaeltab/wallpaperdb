@@ -1,10 +1,9 @@
 import { instrumentDrizzleClient } from "@kubiks/otel-drizzle";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import pg from "pg";
+import type pg from "pg";
 import { BaseConnection } from "./base/base-connection.js";
+import { createPool } from "./database.js";
 import type { DatabaseConfig } from "./types.js";
-
-const { Pool } = pg;
 
 export interface DatabaseConnectionOptions {
   /** Maximum connections in pool (default: 20) */
@@ -66,13 +65,7 @@ export class DatabaseConnection<
   }
 
   protected createClient(): DatabaseClient<TSchema> {
-    const pool = new Pool({
-      connectionString: this.config.databaseUrl,
-      max: this.options.max ?? 20,
-      idleTimeoutMillis: this.options.idleTimeoutMillis ?? 30000,
-      connectionTimeoutMillis: this.options.connectionTimeoutMillis ?? 2000,
-    });
-
+    const pool = createPool(this.config, this.options);
     const db = drizzle(pool, { schema: this.schema });
 
     // Instrument Drizzle client for OpenTelemetry tracing

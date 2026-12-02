@@ -4,7 +4,7 @@ import {
   DockerTesterBuilder,
   RedisTesterBuilder,
 } from "@wallpaperdb/test-utils";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   checkRedisHealth,
   closeRedisClient,
@@ -56,5 +56,47 @@ it("creates a ready standalone Redis client and ends its connection on close", a
 
   const ended = once(client, "end", { signal: AbortSignal.timeout(5_000) });
   await Promise.all([ended, closeRedisClient(client)]);
+  await expect(closeRedisClient(client)).resolves.toBeUndefined();
+  await expect(client.ping()).rejects.toThrow();
+});
+
+it("honors eager connection and offline queuing options for a standalone Redis client", async ({
+  onTestFinished,
+}) => {
+  const client = await createRedisClient(redisConfig(), {
+    lazyConnect: false,
+    enableOfflineQueue: true,
+    maxRetriesPerRequest: 0,
+  });
+  onTestFinished(() => client.disconnect());
+
+  await expect(client.ping()).resolves.toBe("PONG");
+  expect(client.options).toMatchObject({
+    lazyConnect: false,
+    enableOfflineQueue: true,
+    maxRetriesPerRequest: 0,
+  });
+});
+
+it("rejects disabled Redis configuration through either connection API", async () => {
+  const config = { ...redisConfig(), redisEnabled: false };
+
+  await expect(new RedisConnection(config).initialize()).rejects.toThrow("Redis is not enabled");
+  await expect(createRedisClient(config)).rejects.toThrow("Redis is not enabled");
+});
+
+it("disconnects a managed Redis client when graceful shutdown fails", async ({
+  onTestFinished,
+}) => {
+  const connection = new RedisConnection(redisConfig());
+  const client = await connection.initialize();
+  onTestFinished(() => client.disconnect());
+  const quit = vi.spyOn(client, "quit").mockRejectedValueOnce(new Error("Redis rejected QUIT"));
+
+  const ended = once(client, "end", { signal: AbortSignal.timeout(5_000) });
+  await Promise.all([ended, connection.close()]);
+
+  expect(quit).toHaveBeenCalledOnce();
+  expect(connection.isInitialized()).toBe(false);
   await expect(client.ping()).rejects.toThrow();
 });

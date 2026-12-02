@@ -1,5 +1,6 @@
 import { connect, type ConnectionOptions, type NatsConnection } from "nats";
 import { BaseConnection } from "./base/base-connection.js";
+import { checkNatsHealth } from "./nats.js";
 import type { NatsConfig } from "./types.js";
 
 export interface NatsConnectionOptions {
@@ -54,8 +55,7 @@ export class NatsConnectionManager extends BaseConnection<NatsConnection, NatsCo
    */
   async checkHealth(): Promise<boolean> {
     try {
-      const info = this.getClient().info;
-      return info !== null && !this.getClient().isClosed();
+      return checkNatsHealth(this.getClient());
     } catch (error) {
       console.error("NATS health check failed:", error);
       return false;

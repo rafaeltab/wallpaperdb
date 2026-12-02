@@ -34,6 +34,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
   let now = 100;
   let accepted = false;
   let ci = false;
+  let ciUnavailable = false;
   let landed = false;
   let publicationAvailable = true;
   let releasedOwner = false;
@@ -44,17 +45,19 @@ async function verifyPublicationLifecycle(actionId?: string) {
     Layer.succeed(JobStore, store),
     Layer.succeed(Time, { now: () => Effect.succeed(now) }),
     Layer.succeed(Issues, {
-      pullRequest: () =>
-        !publicationAvailable
-          ? Effect.succeed({ kind: 'ambiguous' as const })
-          : Effect.succeed({
-              kind: 'found' as const,
-              number: 999,
-              url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-              commit: publishedCommit,
-              ready: ci,
-              landed,
-            }),
+      pullRequest: (_intent, purpose) =>
+        ciUnavailable && purpose !== 'comparison'
+          ? Effect.fail(new Unavailable({ operation: 'controlled-ci-unavailable', cause: null }))
+          : !publicationAvailable
+            ? Effect.succeed({ kind: 'ambiguous' as const })
+            : Effect.succeed({
+                kind: 'found' as const,
+                number: 999,
+                url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+                commit: publishedCommit,
+                ready: ci,
+                landed,
+              }),
       inspect: () =>
         Effect.succeed({
           open: true,
@@ -133,6 +136,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
     delivery: { stage: 'publication' },
   });
   accepted = true;
+  ciUnavailable = actionId !== undefined;
   const published = await run(Effect.flatMap(Job, (job) => job.status()));
   expect(published).toMatchObject({ delivery: { stage: 'ci', ready: false, landed: false } });
   if (published.kind !== 'job') throw new Error('Expected owning job');
@@ -145,6 +149,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
         }
       : undefined
   );
+  ciUnavailable = false;
   ci = true;
   expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
     delivery: { stage: 'ci', ready: true, landed: false, active: false },

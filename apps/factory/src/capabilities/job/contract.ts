@@ -325,7 +325,11 @@ export interface Issues {
   ): Effect.Effect<void, Unavailable>;
   /** Observe the bound publication and retain known adverse observations locally.
    * External refs and PR metadata are read-only at this boundary. */
-  pullRequest(intent: Intent): Effect.Effect<PullRequestObservation, Unavailable>;
+  pullRequest(
+    intent: Intent,
+    /** Comparison verifies publication identity and target without observing CI or granting readiness. */
+    purpose?: 'comparison'
+  ): Effect.Effect<PullRequestObservation, Unavailable>;
   /** Read-only verification. An explicit inclusion list is authoritative for new work:
    * anchor it at the retained selectionBase or freshly fetched origin/main and return
    * that root for durable preparation. A supplied final base must pass current proof
@@ -333,6 +337,7 @@ export interface Issues {
   inspect(
     issue: number,
     candidate?: {
+      readonly explicit?: boolean;
       readonly base?: string;
       readonly prBase?: string;
       readonly includeCodeFromIssues?: readonly number[];

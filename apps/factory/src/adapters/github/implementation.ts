@@ -25,11 +25,13 @@ export function githubIssues(
     read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
     base: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
-    selection?: { readonly included: readonly number[] };
+    selection?: { readonly included: readonly number[]; readonly explicit?: boolean };
     joins?: JoinConfiguration;
     prBase?: string;
     prerequisites: readonly VerifiedPrerequisite[];
-    readyPrerequisites?: () => Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
+    readyPrerequisites?: (
+      issues?: readonly number[]
+    ) => Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
     admitRecovery?: import('../../capabilities/job/index.js').RecoveryAdmission;
   },
   read?: (args: string[], signal?: AbortSignal) => Promise<unknown>
@@ -91,7 +93,12 @@ export function githubIssues(
           );
         }
         const selected = githubIssues(
-          { ...config, base, prBase: 'main', selection: { included } },
+          {
+            ...config,
+            base,
+            prBase: 'main',
+            selection: { included, explicit: candidate.explicit },
+          },
           gh
         );
         const comparison = candidate.base
@@ -111,7 +118,10 @@ export function githubIssues(
     );
   async function joinContext(numbers: readonly number[], signal: AbortSignal) {
     const dynamic = config.readyPrerequisites
-      ? await runInContext(config.readyPrerequisites(), signal)
+      ? await runInContext(
+          config.readyPrerequisites(config.selection?.explicit ? numbers : undefined),
+          signal
+        )
       : [];
     const pending = await joins?.state(numbers);
     const currentAssertions = [...dynamic, ...config.prerequisites];
@@ -404,7 +414,7 @@ export function githubIssues(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.github.replay-repair')
       ),
-    pullRequest: (intent) =>
+    pullRequest: (intent, purpose) =>
       Effect.gen(function* () {
         const replay = yield* Effect.tryPromise({
           try: (signal) => joins?.replayFor(intent.issue, signal) ?? Promise.resolve(null),
@@ -418,7 +428,8 @@ export function githubIssues(
           replay?.comparison ?? targetBase(intent.prBase, config.prBase),
           replay ?? undefined,
           config.ignoredCiChecks
-        )(intent);
+        )(intent, purpose);
+        if (purpose === 'comparison') return observed;
         const blocked = yield* contextualPromise({
           try: (signal) =>
             observed.kind === 'found'

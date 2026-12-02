@@ -162,16 +162,21 @@ export const SchedulerLive = Layer.effect(
       Effect.gen(function* () {
         const { state } = snapshot;
         if (state.admissions.some((a) => a.issue === command.issue)) return false;
+        const action = command.actionId
+          ? state.actions?.find(
+              (record) =>
+                record.action.id === command.actionId && record.action.issue === command.issue
+            )
+          : undefined;
+        if (command.actionId && action?.state !== 'queued') return false;
         // Empty reserved jobs still occupy capacity until reconciled. Never release an uncertain launch.
         if (!available(snapshot)) return false;
         return yield* store.save({
           ...state,
           revision: state.revision + 1,
-          actions: command.actionId
+          actions: action
             ? state.actions?.map((record) =>
-                record.action.id === command.actionId && record.state === 'queued'
-                  ? { ...record, state: 'running' as const }
-                  : record
+                record === action ? { ...record, state: 'running' as const } : record
               )
             : state.actions,
           admissions: [
@@ -266,7 +271,6 @@ export const SchedulerLive = Layer.effect(
     const advanceActions = actionScheduler({
       store,
       runner,
-      status,
       reserve,
       hasCapacity: available,
     });
@@ -433,15 +437,32 @@ export const SchedulerLive = Layer.effect(
       });
     const tick = () =>
       Effect.gen(function* () {
-        yield* reconcile();
+        const state = yield* store.read();
         if (
-          (yield* store.read()).actions?.some(
-            (record) => record.state === 'queued' || record.state === 'running'
-          )
-        )
-          yield* advanceActions();
+          state.actions?.some((record) => record.state === 'queued' || record.state === 'running')
+        ) {
+          // Unobserved admissions still occupy a slot. Independent work with spare
+          // capacity can proceed before unrelated job observations settle.
+          const recoveries = yield* issues.recoveries?.() ?? Effect.succeed([]);
+          yield* advanceActions(
+            {
+              state,
+              recoveries,
+              jobs: state.admissions.map(() => ({ kind: 'empty' })),
+            },
+            true
+          );
+        }
+        yield* reconcile();
         let snapshot = yield* status();
         if (snapshot.state.paused) return snapshot;
+        if (
+          available(snapshot) &&
+          snapshot.state.actions?.some((record) => record.state === 'queued')
+        ) {
+          yield* advanceActions(snapshot, false);
+          snapshot = yield* status();
+        }
         let cycle = snapshot.state.cycle;
         if (cycle?.selected !== undefined) {
           if (cycle.modelAttemptId) yield* planningSafety.accepted(cycle.modelAttemptId);
@@ -563,8 +584,14 @@ export const SchedulerLive = Layer.effect(
           )
             return yield* status();
           if (preview.modelAttemptId) yield* planningSafety.accepted(preview.modelAttemptId);
-          yield* saveCycle(yield* store.read(), undefined);
-          yield* advanceActions();
+          const acceptedState = yield* store.read();
+          if (acceptedState.cycle?.requestId === cycle.requestId)
+            yield* store.save({
+              ...acceptedState,
+              revision: acceptedState.revision + 1,
+              cycle: undefined,
+            });
+          yield* advanceActions({ ...snapshot, state: yield* store.read() }, false);
           return yield* status();
         }
         // Retain selection before acceptance bookkeeping or base/launch effects. Exact request ownership
@@ -697,7 +724,12 @@ export const SchedulerLive = Layer.effect(
         }).pipe(Effect.withSpan('factory.scheduler.configure')),
       start: (command) =>
         Effect.gen(function* () {
-          if (permissions?.automationBlocked || !validStart(command))
+          if (
+            permissions?.automationBlocked ||
+            command.actionId !== undefined ||
+            command.basePullRequest !== undefined ||
+            !validStart(command)
+          )
             return { kind: 'rejected' as const };
           let issue = yield* issues.inspect(command.issue);
           if (!eligibleToPrepare(issue)) return { kind: 'rejected' as const };

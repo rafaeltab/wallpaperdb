@@ -33,18 +33,3 @@ export type ActionRecord = { readonly action: ProposedAction } & (
   | { readonly state: 'published'; readonly result: PublishedActionResult }
   | { readonly state: 'failed'; readonly reason: string }
 );
-
-export const includedIssues = (action: ImplementationAction): readonly number[] =>
-  action.base.kind === 'pr' ? [action.base.issue, ...(action.base.includes ?? [])] : [];
-
-export function matchesImplementationBase(
-  expected: ImplementationBase,
-  prerequisite: { base: string; prBase: string; pullRequest?: number },
-  main: string
-) {
-  return expected.kind === 'main'
-    ? prerequisite.base === main && prerequisite.prBase === 'main'
-    : prerequisite.base === expected.head &&
-        prerequisite.pullRequest === expected.pr &&
-        prerequisite.prBase !== 'main';
-}

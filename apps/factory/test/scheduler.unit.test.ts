@@ -77,6 +77,7 @@ function fixture(
   let basePullRequest: number | undefined;
   let observedBase: { open: boolean; head: string } | undefined;
   let inspectGate: (issue: number) => Effect.Effect<void> = () => Effect.void;
+  let statusGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
   let launchGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
   let observePlan:
     | ((input: import('../src/capabilities/plan/index.js').PlanningInput) => void)
@@ -101,7 +102,10 @@ function fixture(
         if (!job) {
           job = {
             retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-            status: () => Effect.sync(() => statuses.get(number) ?? { kind: 'empty' }),
+            status: () =>
+              statusGate(number).pipe(
+                Effect.andThen(Effect.sync<Status>(() => statuses.get(number) ?? { kind: 'empty' }))
+              ),
             start: (command) =>
               Effect.sync(() => {
                 const prior = statuses.get(number);
@@ -344,6 +348,9 @@ function fixture(
     },
     setObservedBase: (value: typeof observedBase) => {
       observedBase = value;
+    },
+    gateStatus: (gate: typeof statusGate) => {
+      statusGate = gate;
     },
     gateInspection: (gate: typeof inspectGate) => {
       inspectGate = gate;
@@ -1941,3 +1948,51 @@ it.each([
     }
   }
 );
+
+it('advances accepted independent work while another admitted job observation is stalled', async () => {
+  const factory = fixture();
+  factory.proposeActions([implementationAction('first', 1), implementationAction('second', 2)]);
+  factory.duringPlan(() => factory.setIssues([issue(1), { ...issue(2), blockersReady: false }]));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 2,
+        allowance: 2,
+        paused: false,
+      })
+    );
+    const first = await factory.run((scheduler) => scheduler.tick(base));
+    expect(first.state.actions).toMatchObject([
+      { action: { id: 'first' }, state: 'running' },
+      { action: { id: 'second' }, state: 'queued' },
+    ]);
+    const secondStarted = Effect.runSync(Deferred.make<void>());
+    factory.setIssues([issue(1), issue(2)]);
+    factory.gateStatus((issue) => (issue === 1 ? Deferred.await(secondStarted) : Effect.void));
+    factory.gateLaunch((issue) =>
+      issue === 2 ? Deferred.succeed(secondStarted, undefined).pipe(Effect.asVoid) : Effect.void
+    );
+    await factory.run((scheduler) =>
+      scheduler.tick(base).pipe(Effect.timeout('2 seconds'), Effect.orDie)
+    );
+    expect(factory.launches).toEqual([1, 2]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('rejects action ownership fields on manual starts', async () => {
+  const factory = fixture();
+  try {
+    expect(
+      await factory.run((scheduler) =>
+        scheduler.start({ actionId: 'unaccepted', issue: 1, base, context: '' })
+      )
+    ).toEqual({ kind: 'rejected' });
+    expect(factory.snapshot().admissions).toEqual([]);
+    expect(factory.launches).toEqual([]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});

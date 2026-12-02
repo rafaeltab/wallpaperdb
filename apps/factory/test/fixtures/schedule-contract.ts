@@ -18,6 +18,7 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
     resuming: [{ issue: 1, index: 0, questionId: 'q', run: { id: 'run-1', ordinal: 1 } }],
     admissions: [
       { issue: 1, actionId: 'published-action', base: 'a'.repeat(40), context: 'Approved scope' },
+      { issue: 6, actionId: 'running-action', base: 'a'.repeat(40), context: '' },
     ],
     actions: [
       {
@@ -36,6 +37,28 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
           head: 'b'.repeat(40),
           url: 'https://github.com/rafaeltab/wallpaperdb/pull/102',
         },
+      },
+      {
+        action: {
+          id: 'queued-action',
+          kind: 'implement',
+          issue: 7,
+          reason: 'Capacity needed',
+          base: { kind: 'main' },
+          dependsOn: [],
+        },
+        state: 'queued',
+      },
+      {
+        action: {
+          id: 'running-action',
+          kind: 'implement',
+          issue: 6,
+          reason: 'Independent work',
+          base: { kind: 'main' },
+          dependsOn: [],
+        },
+        state: 'running',
       },
     ],
     cycle: {

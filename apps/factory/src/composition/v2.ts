@@ -11,6 +11,7 @@ import {
 import { Time, Unavailable } from '../capabilities/job/index.js';
 import {
   AttemptStore,
+  permissionBlockedMessage,
   IPlanner,
   type PlanningSafety,
   type Scheduler,
@@ -188,6 +189,8 @@ function commandAdapter(config: {
             try: () => config.submitPlan(parent),
             catch: (cause) => new Unavailable({ operation: 'v2-preview', cause }),
           });
+          if (result.kind === 'permissions-blocked')
+            return rejected(result.kind, permissionBlockedMessage);
           return result.kind === 'accepted'
             ? {
                 state: 'succeeded' as const,

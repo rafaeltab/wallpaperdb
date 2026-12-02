@@ -23,11 +23,12 @@ export function project(input: ScheduleSnapshot, at: string, scopeId: string, cu
   populateMaintenance(context);
   populateCards(context);
   const { tables, details, observed, facts } = context;
-  const coverage = coverageFor(tables.issues, !!facts);
+  const coverage = coverageFor(tables.issues, !!facts, input.permissions);
   const factory = entity({
     id: 'factory:local' as const,
     execution: input.state.execution ?? legacyExecutionSettings,
     executionCatalog: input.executionCatalog,
+    permissions: input.permissions,
     paused: input.state.paused,
     planning: planning(
       input.planningSafety ?? emptyPlanningSafety,

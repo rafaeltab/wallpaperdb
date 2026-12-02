@@ -200,7 +200,9 @@ function translateIssue(
   };
 }
 const pullMetadataFields = '__typename number url title isDraft updatedAt';
-const pullRuntimeFields = `number url labels(first:100) { nodes { ${labelFields} } pageInfo { hasNextPage } } closingIssuesReferences(first:100) { nodes { number url } pageInfo { hasNextPage } } mergeable reviewRequests(first:100) { nodes { requestedReviewer { __typename ... on User { ${userFields} } ... on Team { id } } } pageInfo { hasNextPage } } state headRefOid headRefName baseRefOid baseRefName reviewDecision reviews(first:100) { nodes { state submittedAt author { login avatarUrl url ... on User { id name } ... on Bot { id } } commit { oid } } pageInfo { hasNextPage } } commits(last:1) { nodes { commit { oid statusCheckRollup { state contexts(first:100) { nodes { __typename ... on CheckRun { id name status conclusion detailsUrl startedAt completedAt } ... on StatusContext { id context state targetUrl } } pageInfo { hasNextPage } } } } } }`;
+const closingIssuesFields =
+  'closingIssuesReferences(first:100) { nodes { number url } pageInfo { hasNextPage } }';
+const pullRuntimeFields = `number url labels(first:100) { nodes { ${labelFields} } pageInfo { hasNextPage } } mergeable reviewRequests(first:100) { nodes { requestedReviewer { __typename ... on User { ${userFields} } ... on Team { id } } } pageInfo { hasNextPage } } state headRefOid headRefName baseRefOid baseRefName reviewDecision reviews(first:100) { nodes { state submittedAt author { login avatarUrl url ... on User { id name } ... on Bot { id } } commit { oid } } pageInfo { hasNextPage } } commits(last:1) { nodes { commit { oid statusCheckRollup { state contexts(first:100) { nodes { __typename ... on CheckRun { id name status conclusion detailsUrl startedAt completedAt } ... on StatusContext { id context state targetUrl } } pageInfo { hasNextPage } } } } } }`;
 
 export async function observeIssue(
   project: string,
@@ -294,7 +296,10 @@ export function githubObservations(
   admitted: () => Effect.Effect<readonly number[], Unavailable>,
   evaluate?: EvaluateIssue | Effect.Effect<EvaluateIssue, Unavailable>,
   read?: GitHubRead,
-  synchronization: ProjectSynchronizationOptions = {}
+  synchronization: ProjectSynchronizationOptions & {
+    readIssues?: boolean;
+    readPullRequests?: boolean;
+  } = {}
 ): ObservationSource {
   const gh =
     read ??
@@ -302,6 +307,9 @@ export function githubObservations(
       command('gh', args, project, signal).then(JSON.parse));
   const synchronizationCache = projectSynchronization(synchronization);
   const collections = Semaphore.makeUnsafe(1);
+  const readIssues = synchronization.readIssues !== false;
+  const readPullRequests = synchronization.readPullRequests !== false;
+  const emptyConnection = { nodes: [], pageInfo: { hasNextPage: false } };
   return {
     read: (publish) =>
       Effect.gen(function* () {
@@ -411,7 +419,8 @@ export function githubObservations(
               );
               if (issuePointers.length > 1000)
                 throw new Error('Issue index exceeds supported bound');
-              const issueFieldsWithContext = `number url ${issuePresentationFields} blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } } closedByPullRequestsReferences(first:100,includeClosedPrs:true) { nodes { ${associationFields} } pageInfo { hasNextPage } } timelineItems(first:100,itemTypes:[CROSS_REFERENCED_EVENT]) { nodes { ... on CrossReferencedEvent { source { ... on PullRequest { ${associationFields} } ... on Issue { __typename } } } } pageInfo { hasNextPage } }`;
+              const issuePullFields = `closedByPullRequestsReferences(first:100,includeClosedPrs:true) { nodes { ${associationFields} } pageInfo { hasNextPage } } timelineItems(first:100,itemTypes:[CROSS_REFERENCED_EVENT]) { nodes { ... on CrossReferencedEvent { source { ... on PullRequest { ${associationFields} } ... on Issue { __typename } } } } pageInfo { hasNextPage } }`;
+              const issueFieldsWithContext = `number url ${issuePresentationFields} blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } } ${readPullRequests ? issuePullFields : ''}`;
               const rawIssues = new Map<number, unknown>();
               const refreshRelationships = async (numbers: readonly number[]) => {
                 const relations = await snapshot.hydrate(
@@ -427,7 +436,13 @@ export function githubObservations(
                   });
               };
               const decodeIssue = (n: number) => {
-                const raw = rawIssues.get(n);
+                const raw = readPullRequests
+                  ? rawIssues.get(n)
+                  : {
+                      ...z.record(z.unknown()).parse(rawIssues.get(n)),
+                      closedByPullRequestsReferences: emptyConnection,
+                      timelineItems: emptyConnection,
+                    };
                 const parsed = schema.parse({ data: { repository: { issue: raw } } }).data
                   .repository.issue;
                 const native = z.object({ blockedBy: connection(ref) }).parse(raw).blockedBy.nodes;
@@ -440,7 +455,9 @@ export function githubObservations(
                 );
               };
               const pendingIssues = [
-                ...new Set([...issuePointers.map((i) => i.number), ...retained]),
+                ...(readIssues
+                  ? new Set([...issuePointers.map((i) => i.number), ...retained])
+                  : []),
               ];
               const seen = new Set<number>();
               const issues: IssueObservation[] = [];
@@ -481,7 +498,7 @@ export function githubObservations(
                   const values = await snapshot.hydrate(
                     'PullRequest',
                     numbers,
-                    pullRuntimeFields,
+                    readIssues ? `${pullRuntimeFields} ${closingIssuesFields}` : pullRuntimeFields,
                     true
                   );
                   return { metadata, values };
@@ -499,6 +516,7 @@ export function githubObservations(
                       const parsed = pull.parse({
                         ...z.record(z.unknown()).parse(metadata.get(n)),
                         ...z.record(z.unknown()).parse(raw),
+                        ...(!readIssues ? { closingIssuesReferences: emptyConnection } : {}),
                       });
                       if (
                         parsed.number !== n ||
@@ -533,13 +551,15 @@ export function githubObservations(
               };
               let pullsFinished = false;
               initialPulls = collectPulls(
-                snapshot.members
-                  .filter((item) => item.__typename === 'PullRequest' && item.state === 'OPEN')
-                  .map((item) => item.number)
+                !readPullRequests
+                  ? []
+                  : snapshot.members
+                      .filter((item) => item.__typename === 'PullRequest' && item.state === 'OPEN')
+                      .map((item) => item.number)
               )
                 .then(() => {
                   for (const pr of pulls.values()) {
-                    if (pr.state === 'OPEN') pendingIssues.push(...pr.linkedIssues);
+                    if (readIssues && pr.state === 'OPEN') pendingIssues.push(...pr.linkedIssues);
                   }
                 })
                 .finally(() => {

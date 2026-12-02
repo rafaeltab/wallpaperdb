@@ -133,23 +133,30 @@ export const SchedulerLive = Layer.effect(
         }
         return { state, jobs };
       });
+    const retainedStatus = () =>
+      Effect.flatMap(
+        store.read(),
+        (state) => observations?.retained?.(state) ?? Effect.succeed({ state, jobs: [] })
+      );
     const status = () =>
-      Effect.gen(function* () {
-        const snapshot = yield* Effect.flatMap(store.read(), observe);
-        const recoveries = yield* issues.recoveries?.() ?? Effect.succeed([]);
-        const remaining = snapshot.state.recovering?.filter(
-          (number) => !recoveries.some((item) => item.issue === number && item.active !== false)
-        );
-        if (remaining && remaining.length !== snapshot.state.recovering?.length) {
-          const next = {
-            ...snapshot.state,
-            revision: snapshot.state.revision + 1,
-            recovering: remaining,
-          };
-          if (yield* store.save(next)) return { ...snapshot, state: next, recoveries };
-        }
-        return { ...snapshot, recoveries };
-      }).pipe(Effect.tap((snapshot) => observations?.publish(snapshot) ?? Effect.void));
+      permissions?.automationBlocked
+        ? retainedStatus()
+        : Effect.gen(function* () {
+            const snapshot = yield* Effect.flatMap(store.read(), observe);
+            const recoveries = yield* issues.recoveries?.() ?? Effect.succeed([]);
+            const remaining = snapshot.state.recovering?.filter(
+              (number) => !recoveries.some((item) => item.issue === number && item.active !== false)
+            );
+            if (remaining && remaining.length !== snapshot.state.recovering?.length) {
+              const next = {
+                ...snapshot.state,
+                revision: snapshot.state.revision + 1,
+                recovering: remaining,
+              };
+              if (yield* store.save(next)) return { ...snapshot, state: next, recoveries };
+            }
+            return { ...snapshot, recoveries };
+          }).pipe(Effect.tap((snapshot) => observations?.publish(snapshot) ?? Effect.void));
     const reserve = (command: Start, snapshot: ScheduleStatus) =>
       Effect.gen(function* () {
         const { state } = snapshot;
@@ -249,6 +256,11 @@ export const SchedulerLive = Layer.effect(
       });
     const commandJob = (id: string) =>
       Effect.gen(function* () {
+        if (permissions?.automationBlocked) {
+          const snapshot = yield* retainedStatus();
+          const job = snapshot.jobs.find((value) => value.kind === 'job' && value.intent.id === id);
+          return job?.kind === 'job' ? yield* pool.job(job.intent.issue) : null;
+        }
         for (const admission of (yield* store.read()).admissions) {
           const job = yield* pool.job(admission.issue);
           const value = yield* job.status();
@@ -642,7 +654,7 @@ export const SchedulerLive = Layer.effect(
           Effect.withSpan('factory.scheduler.start')
         ),
       tick: (_base) =>
-        owned(permissions?.automationBlocked ? status() : tick(), status).pipe(
+        owned(permissions?.automationBlocked ? retainedStatus() : tick(), status).pipe(
           writers.withPermits(1),
           Effect.withSpan('factory.scheduler.tick')
         ),

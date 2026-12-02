@@ -442,11 +442,31 @@ export function Canvas({
           {Object.values(board.entities.items).some((i) => i.attention.state === 'unknown') && (
             <span className="cc-muted">Attention partly unknown</span>
           )}
+          {board.meta.factory.permissions?.automationBlocked && (
+            <span className="cc-muted" role="status">
+              Automation blocked · see Settings
+            </span>
+          )}
+          {board.meta.coverage.reasons.some(
+            (reason) => reason.code === 'pull-requests-unavailable'
+          ) && (
+            <span className="cc-muted" role="status">
+              Pull request data unavailable
+            </span>
+          )}
           <span className="cc-toolbar-space" />
-          <button type="button" onClick={onPlan}>
+          <button
+            type="button"
+            onClick={onPlan}
+            disabled={board.meta.factory.permissions?.automationBlocked}
+          >
             ◇ Preview plan
           </button>
-          <button type="button" onClick={onStartIssue}>
+          <button
+            type="button"
+            onClick={onStartIssue}
+            disabled={board.meta.factory.permissions?.automationBlocked}
+          >
             + Start issue
           </button>
           <button

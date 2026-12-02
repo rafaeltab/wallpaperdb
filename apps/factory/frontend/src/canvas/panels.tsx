@@ -1,3 +1,4 @@
+import { StartupPermissions } from './permissions';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   Action,
@@ -124,6 +125,9 @@ export function Controls({
     .find((a) => a?.kind === 'configure');
   return (
     <Panel name="Factory controls" close={close} feedback={<CommandFeedback factory={factory} />}>
+      {board.meta.factory.permissions && (
+        <StartupPermissions report={board.meta.factory.permissions} />
+      )}
       {children}
       <form
         onSubmit={(event) => {

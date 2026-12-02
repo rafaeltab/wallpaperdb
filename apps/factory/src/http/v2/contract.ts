@@ -407,9 +407,25 @@ export interface ExecutionCatalog {
   }[];
   readonly permissionLevels: readonly Exclude<ExecutionSettings['permissionLevel'], null>[];
 }
+interface StartupPermissionReport {
+  readonly automationBlocked: boolean;
+  readonly checks: readonly {
+    readonly permission:
+      | 'issues-read'
+      | 'issues-write'
+      | 'pull-requests-read'
+      | 'pull-requests-write'
+      | 'project-read'
+      | 'project-write'
+      | 'git-fetch'
+      | 'git-push';
+    readonly state: 'granted' | 'missing' | 'unverified';
+  }[];
+}
 export interface FactoryControl extends Entity<EntityId<'factory'>> {
   readonly execution?: ExecutionSettings;
   readonly executionCatalog?: ExecutionCatalog;
+  readonly permissions?: StartupPermissionReport;
   readonly planning: FactoryPlanningState;
   readonly paused: boolean;
   readonly concurrency: { readonly limit: Limit; readonly occupied: number };

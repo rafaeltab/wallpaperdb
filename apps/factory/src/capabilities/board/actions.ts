@@ -1,3 +1,4 @@
+import { permissionBlockedMessage } from '../plan/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import type { Action, ActionKind, BoardSnapshot, ItemDetails } from './model.js';
 import { entity, jobId, version } from './values.js';
@@ -17,17 +18,26 @@ export function actions(
     basis: unknown
   ) => {
     const id = `action:${kind}/${targetId}` as const;
+    const permissionsBlocked =
+      input.permissions?.automationBlocked &&
+      (kind === 'start' || kind === 'resume' || kind === 'retry' || kind === 'preview-plan');
     result[id] = entity({
       id,
       kind,
       targetId,
-      availability: available
-        ? {
-            state: 'available' as const,
-            precondition: version({ scope: snapshot.scopeId, kind, targetId, basis }),
-            validUntil: null,
-          }
-        : { state: 'disabled' as const, reasons: [{ code: 'unavailable', message }] },
+      availability:
+        available && !permissionsBlocked
+          ? {
+              state: 'available' as const,
+              precondition: version({ scope: snapshot.scopeId, kind, targetId, basis }),
+              validUntil: null,
+            }
+          : {
+              state: 'disabled' as const,
+              reasons: permissionsBlocked
+                ? [{ code: 'permissions-blocked', message: permissionBlockedMessage }]
+                : [{ code: 'unavailable', message }],
+            },
     });
     return id;
   };

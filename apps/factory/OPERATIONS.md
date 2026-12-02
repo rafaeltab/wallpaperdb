@@ -24,6 +24,12 @@ The scheduler captures execution settings at admission. Planner attempts and rec
 
 Existing records without execution settings retain the legacy model and inherited options and permissions. Saving unrelated scheduling controls preserves the current execution settings. Configured launches require the authenticated MCP connection described above and use structured launch controls; unavailable combinations fail without substitution. Model validation searches for an exact requested model when T3 omits it from the default list. Capability preflight completes before durable launch claims for planners, workers, fresh implementation retries and recovery. A discovery failure without a launch request leaves preparation retryable; uncertain outcomes after sending retain their claims for reconciliation. See the [job launch ordering](src/capabilities/job/implementation.ts). Settings persist in the existing revisioned [JSON records](src/platform/record-schemas.ts) in SQLite, so rollback needs a reader compatible with those additional fields.
 
+### Startup permissions
+
+Settings reports what Factory could verify with its configured GitHub CLI credentials for the repository and GitHub Project, and its Git transport credentials for `origin`. The [GitHub probes](src/adapters/github/permissions.ts) read provider data. The [Git probes](src/adapters/github/git-permissions.ts) inspect the base branch and open the push transport in dry-run mode so they send no ref updates or commits. A granted push transport does not establish whether a branch rule will allow a specific update. GitHub may also omit evidence of individual token grants. Settings shows those results as **Could not verify**.
+
+A confirmed denial blocks automatic work, including advancement of retained work. Readable board data and local Settings remain available. When Factory cannot read PRs, the board reports unavailable coverage. Correct the credential or repository access and restart Factory to check again.
+
 ## Upgrade and recovery
 
 Stop all writers and back up the entire state directory, including database journals, before migration or restoration. Retain the previous release, unit and private configuration. Verify copied production state through the [migration-only entry point](src/main.ts). Starting a full factory against that copy can contact retained external workers even while admissions are paused. Development and demonstrations need isolated state and controlled external endpoints.

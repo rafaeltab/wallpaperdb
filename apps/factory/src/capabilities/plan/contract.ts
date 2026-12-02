@@ -218,6 +218,8 @@ export interface ScheduleStatus {
  * A technical publication failure aborts the current operation before downstream
  * planning/admission; it must not be represented as successfully published facts. */
 export interface ScheduleObservations {
+  /** Reads retained facts without reconciling or advancing a job. */
+  retained?(state: ScheduleState): Effect.Effect<ScheduleStatus, Unavailable>;
   publish(snapshot: ScheduleStatus): Effect.Effect<void, Unavailable>;
 }
 export const ScheduleObservations = Context.Service<ScheduleObservations>(

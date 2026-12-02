@@ -106,6 +106,21 @@ export const JobLive = Layer.effect(
             if (reporting) yield* reporting.observed(generation, status);
             return status;
           }
+          if (
+            intent.actionId &&
+            !before.ownership &&
+            (yield* store.launchClaim?.() ?? Effect.succeed('unclaimed')) === 'rejected'
+          ) {
+            const status = {
+              kind: 'job' as const,
+              intent,
+              execution: { kind: 'absent' as const },
+              elapsedMs: Math.max(0, (yield* time.now()) - intent.createdAt),
+              launchRejected: true,
+            };
+            if (reporting) yield* reporting.observed(generation, status);
+            return status;
+          }
           const activeIntent = attemptIntent(intent, before.restart?.index ?? 0);
           if (before.retirement) {
             const status = retiredStatus(
@@ -442,6 +457,7 @@ export const JobLive = Layer.effect(
           });
           if (
             !eligible(issue) ||
+            !matchesExplicitBase(intent, issue.prerequisite) ||
             (issue.prerequisite &&
               (issue.prerequisite.base !== intent.base ||
                 issue.prerequisite.prBase !== intent.prBase))
@@ -550,13 +566,11 @@ export const JobLive = Layer.effect(
         Effect.gen(function* () {
           const existing = yield* store.read();
           if (existing) {
-            if (
-              !requested.actionId ||
-              existing.actionId !== requested.actionId ||
-              !store.launchClaimed ||
-              (yield* store.launchClaimed())
-            )
+            if (!requested.actionId || existing.actionId !== requested.actionId)
               return { kind: 'occupied' as const };
+            const claim = yield* store.launchClaim();
+            if (claim === 'rejected') return yield* observe(existing);
+            if (claim === 'claimed') return { kind: 'occupied' as const };
             const control = yield* store.readControl();
             if (
               control.cancelled ||
@@ -577,15 +591,25 @@ export const JobLive = Layer.effect(
             selectionBase: command.selectionBase,
             prBase: command.prBase,
           });
-          if (!eligible(issue)) return rejected;
           if (
-            command.actionId &&
-            (!issue.prerequisite ||
-              issue.prerequisite.prBase !== command.prBase ||
-              issue.prerequisite.pullRequest !== command.basePullRequest)
-          )
+            !eligible(issue) ||
+            !matchesExplicitBase(command, issue.prerequisite) ||
+            !matchesPrerequisite(command, issue.prerequisite)
+          ) {
+            if (existing) {
+              const terminal =
+                !eligible({ ...issue, blockersReady: true }) ||
+                (yield* implementationBaseSuperseded(
+                  issues,
+                  command.basePullRequest,
+                  command.base,
+                  command.prBase
+                ));
+              if (terminal && (yield* store.claimLaunch('rejected')))
+                return yield* observe(existing);
+            }
             return rejected;
-          if (!matchesPrerequisite(command, issue.prerequisite)) return rejected;
+          }
           let intent = existing;
           if (!intent) {
             const createdAt = yield* time.now();
@@ -718,6 +742,31 @@ function resumeEvidence(
       ? evidence
       : null;
   });
+}
+
+function matchesExplicitBase(
+  command: Start,
+  prerequisite?: { prBase: string; pullRequest?: number }
+) {
+  return (
+    !command.actionId ||
+    (prerequisite !== undefined &&
+      prerequisite.prBase === command.prBase &&
+      prerequisite.pullRequest === command.basePullRequest)
+  );
+}
+
+export function implementationBaseSuperseded(
+  issues: Issues,
+  pr: number | undefined,
+  head: string,
+  branch?: string
+) {
+  if (pr === undefined || !issues.observeImplementationBase) return Effect.succeed(false);
+  return Effect.map(
+    issues.observeImplementationBase(pr),
+    (base) => !base.open || base.head !== head || (branch !== undefined && base.branch !== branch)
+  );
 }
 
 function matchesPrerequisite(command: Start, prerequisite?: { base: string }) {

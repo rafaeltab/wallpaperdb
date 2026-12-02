@@ -75,6 +75,8 @@ function fixture(
   let explicit: readonly ProposedAction[] | undefined;
   let availableCode: import('../src/capabilities/plan/index.js').PlanningInput['availableCode'];
   let basePullRequest: number | undefined;
+  let observedBase: { open: boolean; head: string } | undefined;
+  let inspectGate: (issue: number) => Effect.Effect<void> = () => Effect.void;
   let launchGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
   let observePlan:
     | ((input: import('../src/capabilities/plan/index.js').PlanningInput) => void)
@@ -237,25 +239,34 @@ function fixture(
                 : i
             );
         }),
+      observeImplementationBase: () =>
+        Effect.sync(() => ({
+          branch: 'factory/issue-4',
+          ...(observedBase ?? { open: true, head: base }),
+        })),
       inspect: (number) =>
-        Effect.sync(() => {
-          const candidate = issues.find((i) => i.number === number);
-          return {
-            selectionBase: base,
-            open: candidate?.open ?? false,
-            author: candidate?.author ?? '',
-            labels: candidate?.labels ?? [],
-            blockers: candidate?.blockers ?? [],
-            blockersReady: candidate?.blockersReady ?? false,
-            joinRequired: candidate?.joinRequired,
-            url: issue(number).url,
-            prerequisite:
-              (candidate?.prerequisite
-                ? { ...candidate.prerequisite, pullRequest: basePullRequest }
-                : undefined) ??
-              (candidate?.blockersReady ? { base, prBase: 'main', evidence: '[]' } : undefined),
-          };
-        }),
+        inspectGate(number).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              const candidate = issues.find((i) => i.number === number);
+              return {
+                selectionBase: base,
+                open: candidate?.open ?? false,
+                author: candidate?.author ?? '',
+                labels: candidate?.labels ?? [],
+                blockers: candidate?.blockers ?? [],
+                blockersReady: candidate?.blockersReady ?? false,
+                joinRequired: candidate?.joinRequired,
+                url: issue(number).url,
+                prerequisite:
+                  (candidate?.prerequisite
+                    ? { ...candidate.prerequisite, pullRequest: basePullRequest }
+                    : undefined) ??
+                  (candidate?.blockersReady ? { base, prBase: 'main', evidence: '[]' } : undefined),
+              };
+            })
+          )
+        ),
       pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
     }),
     Layer.succeed(ScheduleStore, store),
@@ -330,6 +341,12 @@ function fixture(
     setAvailableCode: (code: typeof availableCode, selectedPr: number) => {
       availableCode = code;
       basePullRequest = selectedPr;
+    },
+    setObservedBase: (value: typeof observedBase) => {
+      observedBase = value;
+    },
+    gateInspection: (gate: typeof inspectGate) => {
+      inspectGate = gate;
     },
     gateLaunch: (gate: typeof launchGate) => {
       launchGate = gate;
@@ -1785,7 +1802,11 @@ it('recovers parallel explicit implementations and retains publication before CI
     if (first?.kind !== 'job') throw new Error('Missing owning job');
     factory.statuses.set(1, {
       ...first,
-      publication: { url: 'https://github.com/rafaeltab/wallpaperdb/pull/42', commit: base },
+      publication: {
+        pr: 42,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+        commit: base,
+      },
     });
     let seen: readonly string[] | undefined;
     factory.observePlan((input) => {
@@ -1823,20 +1844,37 @@ it.each([42, 43])(
     factory.setIssues([
       {
         ...issue(1),
-        blockers: [4],
+        blockers: [3, 4],
         prerequisite: { base: head, prBase: 'factory/issue-4', evidence: 'Verified CI' },
       },
+      issue(3),
       issue(4),
     ]);
-    factory.setAvailableCode([{ issue: 4, pr: 42, commit: head }], observedPr);
+    factory.setAvailableCode(
+      [
+        { issue: 4, pr: 42, commit: head },
+        { issue: 3, pr: 41, commit: base },
+      ],
+      observedPr
+    );
     factory.proposeActions([
-      { ...implementationAction('first', 1), base: { kind: 'pr', issue: 4, pr: 42, head } },
+      {
+        ...implementationAction('first', 1),
+        base: { kind: 'pr', issue: 4, pr: 42, head, includes: [3] },
+      },
     ]);
     try {
       const snapshot = await factory.run((scheduler) => scheduler.tick(base));
       if (observedPr === 42) {
         expect(snapshot.jobs).toMatchObject([
-          { intent: { base: head, prBase: 'factory/issue-4', basePullRequest: 42 } },
+          {
+            intent: {
+              base: head,
+              prBase: 'factory/issue-4',
+              basePullRequest: 42,
+              includeCodeFromIssues: [4, 3],
+            },
+          },
         ]);
         expect(factory.launches).toEqual([1]);
       } else {
@@ -1846,6 +1884,58 @@ it.each([42, 43])(
         expect(factory.launches).toEqual([]);
       }
       expect(factory.preparations).toEqual([]);
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it('dispatches an independent action while another action is still resolving its base', async () => {
+  const factory = fixture();
+  const secondStarted = Effect.runSync(Deferred.make<void>());
+  factory.gateInspection((issue) => (issue === 1 ? Deferred.await(secondStarted) : Effect.void));
+  factory.gateLaunch((issue) =>
+    issue === 2 ? Deferred.succeed(secondStarted, undefined).pipe(Effect.asVoid) : Effect.void
+  );
+  factory.proposeActions([implementationAction('first', 1), implementationAction('second', 2)]);
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 2,
+        allowance: 2,
+        paused: false,
+      })
+    );
+    await factory.run((scheduler) =>
+      scheduler.tick(base).pipe(Effect.timeout('2 seconds'), Effect.orDie)
+    );
+    expect(factory.launches).toEqual([2, 1]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each([
+  { name: 'CI pending', head: 'c'.repeat(40), state: 'queued' },
+  { name: 'head superseded', head: 'd'.repeat(40), state: 'failed' },
+])(
+  'distinguishes a temporarily blocked PR base from a superseded one, $name',
+  async ({ head, state }) => {
+    const factory = fixture();
+    const pinned = 'c'.repeat(40);
+    factory.setIssues([issue(1), issue(4)]);
+    factory.setAvailableCode([{ issue: 4, pr: 42, commit: pinned }], 42);
+    factory.setObservedBase({ open: true, head });
+    factory.proposeActions([
+      { ...implementationAction('first', 1), base: { kind: 'pr', issue: 4, pr: 42, head: pinned } },
+    ]);
+    // The base was available to the planner. Simulate losing verified readiness before dispatch.
+    factory.duringPlan(() => factory.setIssues([{ ...issue(1), blockersReady: false }, issue(4)]));
+    try {
+      const snapshot = await factory.run((scheduler) => scheduler.tick(base));
+      expect(snapshot.state.actions).toMatchObject([{ action: { id: 'first' }, state }]);
+      expect(factory.launches).toEqual([]);
     } finally {
       await factory.runtime.dispose();
     }

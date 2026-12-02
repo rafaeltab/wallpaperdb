@@ -1,4 +1,4 @@
-import { type ActionRecord, type ProposedAction } from './action-contract.js';
+import { includedIssues, type ActionRecord, type ProposedAction } from './action-contract.js';
 import type { PlanningInput, Proposal } from './contract.js';
 
 export function validateAdditions(proposal: Proposal, input: PlanningInput): string | undefined {
@@ -42,9 +42,13 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
 function validBase(action: ProposedAction, input: PlanningInput) {
   const { base } = action;
   if (base.kind === 'main') return true;
+  const included = includedIssues(action);
   return (
     base.kind === 'pr' &&
-    base.issue !== action.issue &&
+    included.length <= 100 &&
+    !included.includes(action.issue) &&
+    new Set(included).size === included.length &&
+    included.every((issue) => input.availableCode?.some((code) => code.issue === issue)) &&
     /^[a-f0-9]{40}$/.test(base.head) &&
     input.availableCode?.some(
       (code) => code.issue === base.issue && code.pr === base.pr && code.commit === base.head

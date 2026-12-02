@@ -153,9 +153,10 @@ export interface JobStore {
   readStage(index: number): Effect.Effect<StageRequest | null, Unavailable>;
   saveStage(request: StageRequest): Effect.Effect<boolean, Unavailable>;
   claimStage(index: number): Effect.Effect<boolean, Unavailable>;
-  /** Absence proves the initial launch was never sent. */
-  launchClaimed?(): Effect.Effect<boolean, Unavailable>;
-  claimLaunch(): Effect.Effect<boolean, Unavailable>;
+  /** The exclusive initial launch disposition. A missing claim proves no send. */
+  launchClaim(): Effect.Effect<'claimed' | 'rejected' | 'unclaimed', Unavailable>;
+  /** A rejection claims the same immutable record as a send and forbids that send. */
+  claimLaunch(disposition?: 'rejected'): Effect.Effect<boolean, Unavailable>;
 }
 export interface AcceptedPublication {
   readonly url: string;
@@ -164,9 +165,14 @@ export interface AcceptedPublication {
   readonly parent?: string;
   readonly base?: string;
 }
+export interface ImplementationPublication {
+  readonly pr: number;
+  readonly url: string;
+  readonly commit: string;
+}
 export interface Control {
   /** First verified publication of an explicit implementation, independent of CI. */
-  readonly publication?: AcceptedPublication;
+  readonly publication?: ImplementationPublication;
   /** Retained answer observation and run-order boundary for reporting only; never continuation authority. */
   readonly answerWait?: {
     readonly index: number;
@@ -261,6 +267,10 @@ export type RecoveryAdmission = (
   continuation?: ContinuationReceipt
 ) => Effect.Effect<boolean, Unavailable>;
 export interface Issues {
+  /** Authoritative PR identity check. Unavailable observations do not prove a changed base. */
+  observeImplementationBase?(
+    pr: number
+  ): Effect.Effect<{ head: string; branch: string; open: boolean }, Unavailable>;
   /** Check observed failures against the saved CI policy before authorizing repair. */
   ciRepairApplicable?(failingNames: readonly string[]): Effect.Effect<boolean, Unavailable>;
   /** Read-only existence, repository, self-reference and graph validation. */
@@ -430,8 +440,9 @@ export type Status =
       /** Admission identity and original base remain stable; branch describes the current attempt. */
       intent: Intent;
       prerequisite?: AcceptedPublication;
-      publication?: AcceptedPublication;
+      publication?: ImplementationPublication;
       cancelled?: boolean;
+      launchRejected?: boolean;
       execution: Observation;
       elapsedMs: number;
       resume?: ResumeAction;
@@ -532,6 +543,7 @@ export type PullRequestObservation =
   | { readonly kind: 'absent' | 'ambiguous' }
   | {
       readonly kind: 'found';
+      readonly number?: number;
       readonly url: string;
       readonly commit: string;
       /** Original accepted/reviewed commit of a durable issue-only replay. Current CI and maintenance still gate readiness. */

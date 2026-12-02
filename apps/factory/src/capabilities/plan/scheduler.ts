@@ -785,6 +785,7 @@ function hasFrontier(input: PlanningInput, state: ScheduleState) {
 
 function finished(job: Extract<Status, { kind: 'job' }>) {
   return (
+    job.launchRejected ||
     job.cancelled ||
     job.delivery?.ready ||
     job.delivery?.landed ||

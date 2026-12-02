@@ -9,6 +9,7 @@ it('requires a unique matching PR and mandatory current checks while applying ex
   process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   const intent: Intent = {
+    actionId: 'published-implementation',
     id: '1',
     issue: 577,
     issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
@@ -46,6 +47,7 @@ it('requires a unique matching PR and mandatory current checks while applying ex
     await host.save({ prs: [pr] });
     expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
       kind: 'found',
+      number: 999,
       ready: true,
       landed: false,
       mergeability: 'clean',

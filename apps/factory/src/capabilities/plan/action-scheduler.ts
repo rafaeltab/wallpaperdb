@@ -91,7 +91,6 @@ export function actionScheduler({
         );
       const canResolve = (status: ScheduleStatus, included: readonly number[]) =>
         hasCapacity(status) &&
-        !status.state.cycle?.selected?.length &&
         !status.state.admissions.some(
           (admission, index) =>
             included.includes(admission.issue) && status.jobs[index]?.kind !== 'job'

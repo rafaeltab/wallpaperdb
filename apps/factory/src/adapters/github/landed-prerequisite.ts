@@ -70,15 +70,8 @@ export async function landedPrerequisite(
     signal
   );
   if (!landing) return null;
-  // Explicit object fetch avoids FETCH_HEAD, tracking ref and working branch
-  // races with other admissions. No checkout, reset or operator pin is changed.
-  await command(
-    'git',
-    ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', target.target.oid],
-    project,
-    signal
-  );
-  if (!(await ancestor(project, landing.commit, target.target.oid, signal))) return null;
+  if (!(await verifyLandingHistory(project, landing.commit, target.target.oid, signal)))
+    return null;
   return {
     issue: number,
     pr: landing.pr,
@@ -88,6 +81,29 @@ export async function landedPrerequisite(
     branch: target.name,
     tip: target.target.oid,
   };
+}
+async function verifyLandingHistory(
+  project: string,
+  commit: string,
+  tip: string,
+  signal?: AbortSignal
+) {
+  // GitHub authenticated the exact tip. Existing objects can prove containment locally.
+  try {
+    if (await ancestor(project, commit, tip, signal)) return true;
+  } catch (cause) {
+    // Git exits 128 when an object is unavailable. Retry with the fetched history.
+    if (!(cause instanceof Error && 'code' in cause && cause.code === 128)) throw cause;
+  }
+  // Explicit object fetch avoids FETCH_HEAD, tracking ref and working branch
+  // races with other admissions. No checkout, reset or operator pin is changed.
+  await command(
+    'git',
+    ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', tip],
+    project,
+    signal
+  );
+  return ancestor(project, commit, tip, signal);
 }
 function landedAssociation(pr: z.infer<typeof merged>, url: string, branch: string) {
   return (

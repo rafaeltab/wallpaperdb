@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { completionFixture as fixture } from './fixtures/completion.js';
 import { controlledStore } from './fixtures/store.js';
 import { Unavailable } from '../src/capabilities/job/index.js';
+import { requireFixture } from './fixtures/required.js';
 
 it.each([false, true])(
   'interrupts cancelled work when provisional reporting fails %s',
@@ -307,7 +308,7 @@ it('requires explicit revision-checked reset after budget exhaustion and preserv
     const control = await Effect.runPromise(f.store.readControl());
     const request = {
       jobId: exhausted.intent.id,
-      index: exhausted.stageIndex!,
+      index: requireFixture(exhausted.stageIndex, 'exhausted.stageIndex'),
       runId: 'run-2',
       revision: control.revision,
       resetReconciliation: true,
@@ -323,7 +324,11 @@ it('requires explicit revision-checked reset after budget exhaustion and preserv
     await f.cancel(exhausted.intent.id);
     const cancelled = await Effect.runPromise(f.store.readControl());
     expect(
-      await f.resume({ ...request, index: f.sends.at(-1)!.index, revision: cancelled.revision })
+      await f.resume({
+        ...request,
+        index: requireFixture(f.sends.at(-1), 'f.sends.at(-1)').index,
+        revision: cancelled.revision,
+      })
     ).toEqual({ kind: 'rejected' });
     expect(f.sends).toHaveLength(2);
   } finally {

@@ -34,7 +34,7 @@ it('adopts pre-manifest state without discarding controls or reservations', asyn
   const host = await protocol({ origin: true });
   const previous = process.env.FACTORY_FIXTURE;
   const previousPath = process.env.PATH;
-  process.env.PATH = host.directory + ':' + previousPath;
+  process.env.PATH = `${host.directory}:${previousPath}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   const state = join(host.directory, 'state');
   await mkdir(state);

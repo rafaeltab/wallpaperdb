@@ -137,11 +137,16 @@ class ProgressReporter {
 		this.save();
 	}
 }
-const vitestFactory = vitestPlugins.find(
+const vitestPlugin = vitestPlugins.find(
 	(plugin) => plugin.kind === "TestRunner" && plugin.name === "vitest",
-)!.factory;
-function timedVitestFactory(...args: Parameters<typeof vitestFactory>) {
-	return timeMutationRunner(vitestFactory(args[0]!));
+);
+if (!vitestPlugin)
+	throw new Error("Stryker Vitest runner plugin is unavailable");
+const { factory: vitestFactory } = vitestPlugin;
+function timedVitestFactory(
+	injector: NonNullable<Parameters<typeof vitestFactory>[0]>,
+) {
+	return timeMutationRunner(vitestFactory(injector));
 }
 timedVitestFactory.inject = (
 	vitestFactory as typeof vitestFactory & { inject: string[] }

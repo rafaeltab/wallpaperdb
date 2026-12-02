@@ -10,14 +10,30 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import type { Baseline } from "./mutation-types.ts";
 import {
 	git,
+	type mutationContext,
 	importBaseline,
 	restoreBaseline,
 	validateBaseline,
 } from "./mutation-state.ts";
 
-const isRecord = (value: unknown) =>
+type CheckpointJob = {
+	id: string;
+	context: ReturnType<typeof mutationContext>;
+};
+export type CheckpointScheduling = {
+	cursor: string | null;
+	attempts: Record<string, { inputDigest: string; noProgress: number }>;
+};
+type Checkpoint = {
+	version: 1;
+	scheduling: CheckpointScheduling;
+	stages: Record<string, Baseline>;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
 const isStageId = (value: unknown) =>
 	typeof value === "string" &&
@@ -44,15 +60,12 @@ export function checkpointDirectory(root: string) {
 		"repository-v1",
 	);
 }
-export function validateCheckpoint(state: {
-	version: any;
-	commit?: string;
-	createdAt?: string;
-	scheduling: any;
-	stages: any;
-}) {
+export function validateCheckpoint(
+	state: unknown,
+): asserts state is Checkpoint {
 	if (
-		state?.version !== 1 ||
+		!isRecord(state) ||
+		state.version !== 1 ||
 		!isRecord(state.stages) ||
 		!isRecord(state.scheduling)
 	)
@@ -60,13 +73,12 @@ export function validateCheckpoint(state: {
 	const { cursor, attempts } = state.scheduling;
 	if ((cursor !== null && !isStageId(cursor)) || !isRecord(attempts))
 		throw new Error("Invalid checkpoint scheduling");
-	for (const [id, attempt] of Object.entries(
-		attempts as Record<string, { inputDigest: string; noProgress: number }>,
-	)) {
+	for (const [id, attempt] of Object.entries(attempts)) {
 		if (
 			!isStageId(id) ||
 			!isRecord(attempt) ||
 			!isDigest(attempt.inputDigest) ||
+			typeof attempt.noProgress !== "number" ||
 			!Number.isSafeInteger(attempt.noProgress) ||
 			attempt.noProgress < 0
 		)
@@ -74,48 +86,15 @@ export function validateCheckpoint(state: {
 	}
 	for (const [id, stage] of Object.entries(state.stages)) {
 		if (!isStageId(id)) throw new Error(`Invalid checkpoint stage: ${id}`);
-		validateBaseline(stage as import("./mutation-types.ts").Baseline);
+		validateBaseline(stage as Baseline);
 	}
 }
 export function importCheckpoint(
 	root: string,
-	jobs: {
-		id: string;
-		workspace: string;
-		suite: string;
-		config: unknown;
-		sourceFiles: string[];
-		mutate: string[];
-		context: {
-			root: any;
-			workspace: any;
-			suite: any;
-			config: any;
-			compatibility: {
-				runtime: {
-					node: string;
-					versions: NodeJS.ProcessVersions;
-					platform: NodeJS.Platform;
-					arch: NodeJS.Architecture;
-					os: { [k: string]: string };
-					libc: any;
-				};
-				diagnostics: { kernelRelease: string };
-				tools: any[][];
-				configDigest: string;
-				externalInputsDigest: string;
-				environmentDigest: string;
-			};
-			key: string;
-			inputDigest: string;
-			watchRoots: any[];
-			cacheDirectory: string;
-		};
-		scope: string;
-	}[],
+	jobs: CheckpointJob[],
 	file: string,
 ) {
-	const state = JSON.parse(readFileSync(file, "utf8"));
+	const state: unknown = JSON.parse(readFileSync(file, "utf8"));
 	validateCheckpoint(state);
 	let importedStages = 0;
 	const incompatibleStages = [];
@@ -160,7 +139,7 @@ export function importCheckpoint(
 	return { ...state, importedStages, incompatibleStages };
 }
 
-export function restoreScheduling(root: string) {
+export function restoreScheduling(root: string): CheckpointScheduling {
 	const directory = checkpointDirectory(root);
 	if (!existsSync(directory)) return { cursor: null, attempts: {} };
 	for (const name of readdirSync(directory)
@@ -168,7 +147,9 @@ export function restoreScheduling(root: string) {
 		.sort()
 		.reverse()) {
 		try {
-			const state = JSON.parse(readFileSync(join(directory, name), "utf8"));
+			const state: unknown = JSON.parse(
+				readFileSync(join(directory, name), "utf8"),
+			);
 			validateCheckpoint(state);
 			return state.scheduling;
 		} catch {
@@ -180,47 +161,14 @@ export function restoreScheduling(root: string) {
 
 export function publishCheckpoint(
 	root: string,
-	jobs: {
-		id: string;
-		workspace: string;
-		suite: string;
-		config: unknown;
-		sourceFiles: string[];
-		mutate: string[];
-		context: {
-			root: any;
-			workspace: any;
-			suite: any;
-			config: any;
-			compatibility: {
-				runtime: {
-					node: string;
-					versions: NodeJS.ProcessVersions;
-					platform: NodeJS.Platform;
-					arch: NodeJS.Architecture;
-					os: { [k: string]: string };
-					libc: any;
-				};
-				diagnostics: { kernelRelease: string };
-				tools: any[][];
-				configDigest: string;
-				externalInputsDigest: string;
-				environmentDigest: string;
-			};
-			key: string;
-			inputDigest: string;
-			watchRoots: any[];
-			cacheDirectory: string;
-		};
-		scope: string;
-	}[],
-	scheduling: { cursor: string | null; attempts: Record<string, any> },
+	jobs: CheckpointJob[],
+	scheduling: CheckpointScheduling,
 	destination: string,
 	readBaseline: (
-		context: ReturnType<typeof import("./mutation-state.ts").mutationContext>,
-	) => any = restoreBaseline,
+		context: CheckpointJob["context"],
+	) => Baseline | null = restoreBaseline,
 ) {
-	const stages: Record<string, import("./mutation-types.ts").Baseline> = {};
+	const stages: Record<string, Baseline> = {};
 	for (const job of jobs) {
 		const stage = readBaseline(job.context);
 		if (!stage) continue;

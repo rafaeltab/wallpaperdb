@@ -47,13 +47,15 @@ if (!/^[/a-zA-Z0-9_.-]+$/.test(installation.node))
   throw new Error('Unsupported Node executable path');
 const unit = join(homedir(), '.config/systemd/user', `${name}.service`);
 await mkdir(dirname(unit), { recursive: true });
+const executablePath = process.env.PATH;
+if (executablePath === undefined) throw new Error('PATH is required to activate the factory');
 const contents = `[Unit]
 Description=WallpaperDB factory ${installation.commit}
 After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=${dirname(config)}
-Environment="PATH=${process.env.PATH!.replaceAll('%', '%%').replaceAll('"', '\\"')}"
+Environment="PATH=${executablePath.replaceAll('%', '%%').replaceAll('"', '\\"')}"
 EnvironmentFile=${config}
 ExecStart=/usr/bin/flock --nonblock --no-fork ${state}/service.lock ${installation.node} --env-file=${config} ${release}/main.js
 Restart=on-failure

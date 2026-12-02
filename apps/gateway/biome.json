@@ -58,6 +58,12 @@
       "scripts/**/*.mjs"
     ]
   },
+  "overrides": [
+    {
+      "includes": ["test/fixtures/prototype/ranking.json"],
+      "files": { "maxSize": 1572864 }
+    }
+  ],
   "root": false,
   "extends": "//"
 }

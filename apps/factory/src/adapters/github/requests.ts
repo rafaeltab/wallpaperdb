@@ -11,9 +11,9 @@ export interface GitHubProbedResponse {
 const repository = 'repos/rafaeltab/wallpaperdb';
 const startupRequests = {
   repository: ['api', repository],
-  issues: ['api', repository + '/issues?per_page=1'],
-  pulls: ['api', repository + '/pulls?per_page=1'],
-  actions: ['api', repository + '/actions/runs?per_page=1'],
+  issues: ['api', `${repository}/issues?per_page=1`],
+  pulls: ['api', `${repository}/pulls?per_page=1`],
+  actions: ['api', `${repository}/actions/runs?per_page=1`],
   project: [
     'api',
     'graphql',

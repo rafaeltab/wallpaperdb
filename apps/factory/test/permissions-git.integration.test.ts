@@ -35,11 +35,11 @@ it('opens the configured Git fetch and push transports without publishing a ref 
         })
       )
     ).toEqual({ 'git-fetch': 'granted', 'git-push': 'granted' });
-    expect(git(['--git-dir=' + remote, 'for-each-ref', '--format=%(objectname) %(refname)'])).toBe(
-      host.base + ' refs/heads/main'
+    expect(git([`--git-dir=${remote}`, 'for-each-ref', '--format=%(objectname) %(refname)'])).toBe(
+      `${host.base} refs/heads/main`
     );
     expect(
-      git(['--git-dir=' + remote, 'cat-file', '--batch-check', '--batch-all-objects'])
+      git([`--git-dir=${remote}`, 'cat-file', '--batch-check', '--batch-all-objects'])
     ).not.toContain(localHead);
   } finally {
     await host.cleanup();
@@ -60,7 +60,7 @@ it('reports missing push credentials when origin requires authentication', async
     if (!address || typeof address === 'string')
       throw new Error('Missing local Git fixture address');
     git(['config', 'credential.helper', '']);
-    git(['remote', 'set-url', '--push', 'origin', 'http://127.0.0.1:' + address.port + '/repo']);
+    git(['remote', 'set-url', '--push', 'origin', `http://127.0.0.1:${address.port}/repo`]);
     expect(
       await Effect.runPromise(
         gitPermissionObservations({

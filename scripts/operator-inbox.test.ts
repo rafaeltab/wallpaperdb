@@ -251,7 +251,7 @@ test("optional recovery targets are validated without rejecting legacy notices",
 		await fetch(`${url}/receipts`, { headers: operator })
 	).json();
 	expect(
-		receipts.map((receipt: { notice: any }) => receipt.notice),
+		receipts.map((receipt: { notice: unknown }) => receipt.notice),
 	).toStrictEqual(valid);
 });
 

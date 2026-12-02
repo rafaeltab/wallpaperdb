@@ -122,7 +122,7 @@ function rounded(points: Point[]) {
     d += ` L${p.x},${p.y} Q${b.x},${b.y} ${q.x},${q.y}`;
   }
   const last = points[points.length - 1];
-  return d + ` L${last.x},${last.y}`;
+  return `${d} L${last.x},${last.y}`;
 }
 /** A session retains only the preceding completed scene's validated search footprints. */
 export function createCanvasRouter() {

@@ -87,7 +87,7 @@ export async function runStage({
 					.map(([id]) => id),
 			),
 		);
-	const options: Record<string, any> = {
+	const options: Record<string, unknown> = {
 		testRunner: "checkpoint-vitest",
 		plugins: [
 			import.meta.resolve("@stryker-mutator/vitest-runner"),
@@ -107,7 +107,28 @@ export async function runStage({
 		timeoutMS: config.timeoutMS ?? 5000,
 		timeoutFactor: 1.5,
 	};
-	const summary: Record<string, any> = {
+	const summary: {
+		workspace: string;
+		suite: string;
+		total: number | null;
+		completed: number;
+		executed: number;
+		errors: number;
+		baselineRestored: boolean;
+		checkpointSaved: boolean;
+		checkpointReuseSeconds: number;
+		run: string;
+		outcome?: string;
+		elapsedSeconds?: number;
+		fixtureError?: string;
+		results?: ReturnType<typeof resultCounts>;
+		diagnostic?: string;
+		cleanupError?: string;
+		error?: string;
+		fixture?: { name: string; image: string; containerIds: string[] } & Awaited<
+			ReturnType<typeof redisFixture>
+		>["timings"];
+	} = {
 		workspace,
 		suite,
 		total: null,
@@ -136,7 +157,7 @@ export async function runStage({
 		if (config.fixture === "redis-owned-reuse")
 			fixture = await redisFixture(
 				cwd,
-				config.fixtureImage!,
+				config.fixtureImage,
 				start + budgetMs,
 				Math.max(100, graceMs / 2),
 				signal,

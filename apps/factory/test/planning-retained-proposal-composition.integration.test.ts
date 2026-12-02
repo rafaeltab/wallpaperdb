@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import type { FactoryV2Snapshot } from '../src/http/index.js';
 import { protocol } from './fixtures/setup.js';
+import { requireFixture } from './fixtures/required.js';
 
 it('processes a retained selection even when its input matches an older deferred plan', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -94,7 +95,9 @@ it('processes a retained selection even when its input matches an older deferred
         (call) => call.args[1] === 'start' && !call.args.includes('--help')
       );
     const board = async () =>
-      (await running!.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+      (
+        await requireFixture(running, 'running').app.inject('/api/v2/board')
+      ).json<FactoryV2Snapshot>();
     await vi.waitFor(async () => expect(await starts()).toHaveLength(1), {
       timeout: 6000,
       interval: 20,
@@ -103,7 +106,11 @@ it('processes a retained selection even when its input matches an older deferred
     // The test-owned marker coordinates the committed first transaction only.
     await vi.waitFor(
       () =>
-        expect(database!.prepare('SELECT * FROM successful_write_marker').all()).toHaveLength(1),
+        expect(
+          requireFixture(database, 'database')
+            .prepare('SELECT * FROM successful_write_marker')
+            .all()
+        ).toHaveLength(1),
       { timeout: 6000, interval: 20 }
     );
     expect((await board()).meta.factory.admission.consumed).toBe(0);

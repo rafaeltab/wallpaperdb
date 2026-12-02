@@ -34,9 +34,9 @@ export function runBounded(
 			group = false,
 		) => {
 			try {
-				if (group && process.platform !== "win32")
-					process.kill(-child.pid!, name);
-				else child.kill(name);
+				if (group && process.platform !== "win32") {
+					if (child.pid !== undefined) process.kill(-child.pid, name);
+				} else child.kill(name);
 			} catch (caught) {
 				const error = caught as NodeJS.ErrnoException & { status?: number };
 				if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;

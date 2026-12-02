@@ -104,7 +104,7 @@ function malformedResponse(text: string, matchesField = responseField) {
     } else if (character === '}' || character === ']') {
       depth--;
       if (depth === 1) key = true;
-    } else if (depth === 1 && character !== ':' && Boolean(character?.trim())) {
+    } else if (depth === 1 && character !== ':' && character?.trim()) {
       key = true;
     }
   }

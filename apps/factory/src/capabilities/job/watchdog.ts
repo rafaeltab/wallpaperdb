@@ -118,8 +118,7 @@ function recordProgress(
       revision: (saved?.revision ?? -1) + 1,
       progress,
       // Progress within one comparison preserves its interval; a validated new head starts another.
-      startedAt:
-        saved && saved.progress.startsWith(`${delivery.waitCommit}:`) ? saved.startedAt : now,
+      startedAt: saved?.progress.startsWith(`${delivery.waitCommit}:`) ? saved.startedAt : now,
       deadline: now + 3600000,
       nudged: false,
     };

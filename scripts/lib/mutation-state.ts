@@ -103,12 +103,12 @@ export function mutationContext(
 			(m: { directory: string }) => m.directory === workspace,
 		);
 	if (!own) throw new Error(`Unknown workspace: ${workspace}`);
-	const dependencies = new Set();
+	const dependencies = new Set<string>();
 	function visit(manifest: {
-		dependencies: {};
-		devDependencies: {};
-		peerDependencies: {};
-		optionalDependencies: {};
+		dependencies?: Record<string, string>;
+		devDependencies?: Record<string, string>;
+		peerDependencies?: Record<string, string>;
+		optionalDependencies?: Record<string, string>;
 	}) {
 		for (const name of Object.keys({
 			...manifest.dependencies,
@@ -316,7 +316,7 @@ export function validateBaseline(state: Baseline) {
 					file.includes("\0") ||
 					file.split("/").some((part) => ["", ".", ".."].includes(part)),
 			) ||
-			discovery.selected.some((file: any) => !discovery.files.includes(file)))
+			discovery.selected.some((file) => !discovery.files.includes(file)))
 	)
 		throw new Error("Invalid checkpoint discovery");
 	validateReport(state.report);
@@ -389,8 +389,7 @@ export function importBaseline(
 	return true;
 }
 export function restoreBaseline(
-	context: Pick<ReturnType<typeof mutationContext>, "cacheDirectory" | "key"> &
-		Partial<ReturnType<typeof mutationContext>>,
+	context: ReturnType<typeof mutationContext>,
 	{ forExecution = false }: { forExecution?: boolean } = {},
 ) {
 	if (!existsSync(context.cacheDirectory)) return null;
@@ -469,7 +468,7 @@ export function restoreBaseline(
 						))) &&
 				!(m.static && state.inputDigest !== context.inputDigest),
 		);
-	report.projectRoot = resolve(context.root!, context.workspace!);
+	report.projectRoot = resolve(context.root, context.workspace);
 	const discoveries = compatible
 		.map((entry: Baseline) => entry.discovery)
 		.filter((value) => value !== null && value !== undefined);

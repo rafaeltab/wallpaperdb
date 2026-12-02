@@ -171,12 +171,7 @@ it.each(['absent', 'ambiguous'] as const)(
         const failedAt = await vi.waitFor(
           () => {
             const sample = observations.at(-1);
-            if (
-              !sample ||
-              sample.healthy !== 0 ||
-              sample.observed <= idleAt ||
-              sample.observed < missingAt
-            )
+            if (sample?.healthy !== 0 || sample.observed <= idleAt || sample.observed < missingAt)
               throw new Error(
                 `No fresh unhealthy scheduler sample in ${JSON.stringify(observations)}`
               );

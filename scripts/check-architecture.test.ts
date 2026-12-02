@@ -1,4 +1,4 @@
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -57,7 +57,7 @@ function fixture(
 	return {
 		root,
 		write,
-		source: (relative: any, content: any) =>
+		source: (relative: string, content: string) =>
 			write(`apps/example/src/${relative}`, content),
 		run() {
 			const result = spawnSync(
@@ -249,12 +249,9 @@ test("architecture workspace check rejects a deployable backend without opt-in",
 	expect(run().status).toBe(0);
 });
 
-function validGraph(project: {
-	root?: string;
-	write: any;
-	source: any;
-	run?: () => SpawnSyncReturns<string>;
-}) {
+function validGraph(
+	project: Pick<ReturnType<typeof fixture>, "write" | "source">,
+) {
 	project.source(
 		"capabilities/catalogue/private.ts",
 		"export const normalize = (value: string) => value.toLowerCase();\n",

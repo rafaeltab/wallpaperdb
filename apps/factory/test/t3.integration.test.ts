@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { t3Execution, t3ExecutionConfiguration } from '../src/adapters/t3/index.js';
 import type { Intent } from '../src/capabilities/job/index.js';
 import { protocol } from './fixtures/setup.js';
+import { requireFixture } from './fixtures/required.js';
 it('preserves inherited effort, mode and permissions on a configured model launch', async () => {
   const host = await protocol();
   const previous = process.env.FACTORY_FIXTURE;
@@ -113,7 +114,7 @@ it.each(['standard', 'fast'] as const)(
       });
       const request = (await host.calls()).find((call) => call.args[1] === 't3_thread_launch');
       expect(request).toBeDefined();
-      expect(JSON.parse(request!.args[2])).toMatchObject({
+      expect(JSON.parse(requireFixture(request, 'request').args[2])).toMatchObject({
         modelSelection: {
           instanceId: 'codex',
           model: 'gpt-6.2-sol',

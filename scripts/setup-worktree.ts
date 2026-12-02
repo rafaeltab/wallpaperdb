@@ -309,17 +309,7 @@ function checkSlugCollisions(worktreeGitRoot: string) {
 function buildWorktreeFileContent(
 	slot: number,
 	projectName: string,
-	ports: {
-		INGRESS_PORT: any;
-		POSTGRES_HOST_PORT: any;
-		S3_API_HOST_PORT: any;
-		NATS_HOST_PORT: any;
-		REDIS_HOST_PORT: any;
-		OPENSEARCH_HOST_PORT: any;
-		OTEL_HTTP_HOST_PORT: any;
-		OTEL_GRPC_HOST_PORT: any;
-		FACTORY_PORT?: number;
-	},
+	ports: ReturnType<typeof computePorts>,
 ) {
 	return [
 		`WORKTREE_SLOT=${slot}`,
@@ -422,31 +412,31 @@ const globalOverrides = {
 	REDIS_ENABLED: "true",
 };
 
-function buildServiceOverrides() {
+type ServiceEnvironment = {
+	projectName: string;
+	ports: ReturnType<typeof computePorts>;
+	repoRoot: string;
+};
+
+function buildServiceOverrides(): Record<
+	string,
+	Record<string, string | ((ctx: ServiceEnvironment) => string)>
+> {
 	return {
 		infra: {
-			COMPOSE_PROJECT_NAME: (ctx: { projectName: any }) => ctx.projectName,
-			INGRESS_PORT: (ctx: { ports: { INGRESS_PORT: any } }) =>
-				String(ctx.ports.INGRESS_PORT),
-			POSTGRES_HOST_PORT: (ctx: { ports: { POSTGRES_HOST_PORT: any } }) =>
-				String(ctx.ports.POSTGRES_HOST_PORT),
-			S3_API_HOST_PORT: (ctx: { ports: { S3_API_HOST_PORT: any } }) =>
-				String(ctx.ports.S3_API_HOST_PORT),
-			NATS_HOST_PORT: (ctx: { ports: { NATS_HOST_PORT: any } }) =>
-				String(ctx.ports.NATS_HOST_PORT),
-			REDIS_HOST_PORT: (ctx: { ports: { REDIS_HOST_PORT: any } }) =>
-				String(ctx.ports.REDIS_HOST_PORT),
-			OPENSEARCH_HOST_PORT: (ctx: { ports: { OPENSEARCH_HOST_PORT: any } }) =>
-				String(ctx.ports.OPENSEARCH_HOST_PORT),
-			OTEL_HTTP_HOST_PORT: (ctx: { ports: { OTEL_HTTP_HOST_PORT: any } }) =>
-				String(ctx.ports.OTEL_HTTP_HOST_PORT),
-			OTEL_GRPC_HOST_PORT: (ctx: { ports: { OTEL_GRPC_HOST_PORT: any } }) =>
-				String(ctx.ports.OTEL_GRPC_HOST_PORT),
+			COMPOSE_PROJECT_NAME: (ctx) => ctx.projectName,
+			INGRESS_PORT: (ctx) => String(ctx.ports.INGRESS_PORT),
+			POSTGRES_HOST_PORT: (ctx) => String(ctx.ports.POSTGRES_HOST_PORT),
+			S3_API_HOST_PORT: (ctx) => String(ctx.ports.S3_API_HOST_PORT),
+			NATS_HOST_PORT: (ctx) => String(ctx.ports.NATS_HOST_PORT),
+			REDIS_HOST_PORT: (ctx) => String(ctx.ports.REDIS_HOST_PORT),
+			OPENSEARCH_HOST_PORT: (ctx) => String(ctx.ports.OPENSEARCH_HOST_PORT),
+			OTEL_HTTP_HOST_PORT: (ctx) => String(ctx.ports.OTEL_HTTP_HOST_PORT),
+			OTEL_GRPC_HOST_PORT: (ctx) => String(ctx.ports.OTEL_GRPC_HOST_PORT),
 		},
 		"apps/factory": {
-			FACTORY_PORT: (ctx: { ports: { FACTORY_PORT: any } }) =>
-				String(ctx.ports.FACTORY_PORT),
-			FACTORY_PROJECT: (ctx: { repoRoot: any }) => ctx.repoRoot,
+			FACTORY_PORT: (ctx) => String(ctx.ports.FACTORY_PORT),
+			FACTORY_PROJECT: (ctx) => ctx.repoRoot,
 		},
 		"apps/ingestor": {
 			DATABASE_URL:
@@ -459,7 +449,7 @@ function buildServiceOverrides() {
 		},
 		"apps/gateway": {
 			OPENSEARCH_URL: "http://opensearch:9200",
-			ASSET_SERVICE_URL: (ctx: { ports: { INGRESS_PORT: any } }) =>
+			ASSET_SERVICE_URL: (ctx) =>
 				`http://localhost:${ctx.ports.INGRESS_PORT}/asset`,
 			ASSET_PUBLIC_PATH: "/asset",
 			ASSET_PUBLIC_BASE_URL: "",
@@ -486,7 +476,7 @@ function buildServiceOverrides() {
 			VITE_ASSET_URL: "/asset",
 		},
 		"apps/web-e2e": {
-			PLAYWRIGHT_BASE_URL: (ctx: { ports: { INGRESS_PORT: any } }) =>
+			PLAYWRIGHT_BASE_URL: (ctx) =>
 				`http://localhost:${ctx.ports.INGRESS_PORT}/web`,
 		},
 	};
@@ -560,23 +550,10 @@ function loadSecrets(secretEnvPath: string) {
 function generateAllEnvFiles(
 	repoRoot: string,
 	projectName: string,
-	ports: {
-		INGRESS_PORT: number;
-		POSTGRES_HOST_PORT: number;
-		S3_API_HOST_PORT: number;
-		NATS_HOST_PORT: number;
-		REDIS_HOST_PORT: number;
-		OPENSEARCH_HOST_PORT: number;
-		OTEL_HTTP_HOST_PORT: number;
-		OTEL_GRPC_HOST_PORT: number;
-		FACTORY_PORT: number;
-	},
+	ports: ReturnType<typeof computePorts>,
 ) {
 	const ctx = { projectName, ports, repoRoot };
-	const serviceOverrides: Record<
-		string,
-		Record<string, string | ((ctx: any) => string)>
-	> = buildServiceOverrides();
+	const serviceOverrides = buildServiceOverrides();
 	const secretEnvPath = resolveSecretEnvPath();
 
 	ensureSecretEnv(secretEnvPath);
@@ -624,7 +601,7 @@ function generateAllEnvFiles(
 		const envOverrides: NodeJS.ProcessEnv = {};
 		for (const key of exampleKeys) {
 			if (key in environment) {
-				envOverrides[key] = environment[key]!;
+				envOverrides[key] = environment[key];
 			}
 		}
 		if (Object.keys(envOverrides).length > 0) {
@@ -656,17 +633,7 @@ function generateAllEnvFiles(
  */
 function generateBrunoEnv(
 	repoRoot: string,
-	ports: {
-		INGRESS_PORT: any;
-		POSTGRES_HOST_PORT?: number;
-		S3_API_HOST_PORT?: number;
-		NATS_HOST_PORT?: number;
-		REDIS_HOST_PORT?: number;
-		OPENSEARCH_HOST_PORT?: number;
-		OTEL_HTTP_HOST_PORT?: number;
-		OTEL_GRPC_HOST_PORT?: number;
-		FACTORY_PORT: any;
-	},
+	ports: Pick<ReturnType<typeof computePorts>, "INGRESS_PORT" | "FACTORY_PORT">,
 ) {
 	const examplePath = join(
 		repoRoot,

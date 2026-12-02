@@ -7,6 +7,7 @@ import { startFactory } from '../src/composition/index.js';
 import { t3Planner } from '../src/adapters/t3/index.js';
 import { protocol } from './fixtures/setup.js';
 import type { BoardSnapshot } from '../src/capabilities/board/index.js';
+import { requireFixture } from './fixtures/required.js';
 
 async function expireModel(host: Awaited<ReturnType<typeof protocol>>, elapsed: number) {
   const at = Date.now() + elapsed;
@@ -124,8 +125,8 @@ it('pauses after three distinct automatic model deadlines and retains their dura
         await vi.waitFor(
           async () =>
             expect(
-              (await running!.app.inject('/api/v2/board')).json().meta.factory.planning
-                .consecutiveModelDeadlineFailures
+              (await requireFixture(running, 'running').app.inject('/api/v2/board')).json().meta
+                .factory.planning.consecutiveModelDeadlineFailures
             ).toBe(1),
           { timeout: 5000, interval: 20 }
         );
@@ -153,20 +154,26 @@ it('pauses after three distinct automatic model deadlines and retains their dura
         await vi.waitFor(
           async () =>
             expect(
-              (await running!.app.inject('/api/v2/board')).json().meta.factory.planning
-                .pendingNoticeCount
+              (await requireFixture(running, 'running').app.inject('/api/v2/board')).json().meta
+                .factory.planning.pendingNoticeCount
             ).toBe(0),
           { timeout: 5000, interval: 20 }
         );
       }
     }
-    await vi.waitFor(async () => expect((await running!.schedule()).state.paused).toBe(true), {
-      timeout: 6000,
-      interval: 20,
-    });
+    await vi.waitFor(
+      async () =>
+        expect((await requireFixture(running, 'running').schedule()).state.paused).toBe(true),
+      {
+        timeout: 6000,
+        interval: 20,
+      }
+    );
     await vi.waitFor(
       async () => {
-        const current = (await running!.app.inject('/api/v2/board')).json();
+        const current = (
+          await requireFixture(running, 'running').app.inject('/api/v2/board')
+        ).json();
         expect(current.meta.factory).toMatchObject({
           paused: true,
           planning: { consecutiveModelDeadlineFailures: 3 },
@@ -238,7 +245,11 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     await vi.waitFor(
       async () =>
         expect(
-          (await running!.app.inject(`/api/v2/commands/${mixed.commandId}`)).json()
+          (
+            await requireFixture(running, 'running').app.inject(
+              `/api/v2/commands/${mixed.commandId}`
+            )
+          ).json()
         ).toMatchObject({ state: 'rejected', reasons: [{ code: 'acknowledgement-required' }] }),
       { timeout: 5000, interval: 20 }
     );
@@ -259,7 +270,11 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     await vi.waitFor(
       async () =>
         expect(
-          (await running!.app.inject(`/api/v2/commands/${pausedEdit.commandId}`)).json().state
+          (
+            await requireFixture(running, 'running').app.inject(
+              `/api/v2/commands/${pausedEdit.commandId}`
+            )
+          ).json().state
         ).toBe('succeeded'),
       { timeout: 5000, interval: 20 }
     );
@@ -271,7 +286,8 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     await vi.waitFor(
       async () =>
         expect(
-          (await running!.app.inject('/api/v2/board')).json().meta.factory.planning
+          (await requireFixture(running, 'running').app.inject('/api/v2/board')).json().meta.factory
+            .planning
         ).toMatchObject({
           consecutiveModelDeadlineFailures: 3,
           pendingNoticeCount: 1,
@@ -283,8 +299,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
       (value) => value.kind === 'acknowledge-planning-failures'
     );
     expect(action?.availability.state).toBe('available');
-    if (!action || action.availability.state !== 'available')
-      throw new Error('Missing acknowledgement');
+    if (action?.availability.state !== 'available') throw new Error('Missing acknowledgement');
     const request = {
       commandId: randomUUID(),
       actionId: action.id,
@@ -293,7 +308,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
       payload: {},
     };
     const send = (payload: object) =>
-      running!.app.inject({
+      requireFixture(running, 'running').app.inject({
         method: 'POST',
         url: '/api/v2/commands',
         payload,
@@ -301,14 +316,18 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     expect((await send(request)).statusCode).toBe(202);
     await vi.waitFor(
       async () => {
-        const receipt = (await running!.app.inject(`/api/v2/commands/${request.commandId}`)).json();
+        const receipt = (
+          await requireFixture(running, 'running').app.inject(
+            `/api/v2/commands/${request.commandId}`
+          )
+        ).json();
         expect(receipt).toMatchObject({ state: 'succeeded', result: null });
       },
       { timeout: 5000, interval: 20 }
     );
     await vi.waitFor(
       async () => {
-        const seen = (await running!.app.inject('/api/v2/board')).json();
+        const seen = (await requireFixture(running, 'running').app.inject('/api/v2/board')).json();
         expect(seen.meta.factory.planning.pendingNoticeCount).toBe(0);
         expect(seen.meta.factory.planning.notice.acknowledgedAt).not.toBeNull();
         expect(seen.meta.factory).toMatchObject({
@@ -334,7 +353,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     await expireObservedModel(11 * 60_000);
     await vi.waitFor(
       async () => {
-        const next = (await running!.app.inject('/api/v2/board')).json();
+        const next = (await requireFixture(running, 'running').app.inject('/api/v2/board')).json();
         expect(next.meta.factory.planning.consecutiveModelDeadlineFailures).toBe(1);
         expect(next.meta.factory.planning.notice.id).not.toBe(notice.id);
       },
@@ -353,7 +372,9 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     running = await start();
     await vi.waitFor(
       async () => {
-        const planned = (await running!.app.inject('/api/v2/board')).json();
+        const planned = (
+          await requireFixture(running, 'running').app.inject('/api/v2/board')
+        ).json();
         expect(planned.meta.factory.planning.consecutiveModelDeadlineFailures).toBe(0);
         expect(planned.meta.factory.planning.notice).toEqual(unseen);
       },
@@ -371,7 +392,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     await expireObservedModel(11 * 60_000);
     await vi.waitFor(
       async () => {
-        const next = (await running!.app.inject('/api/v2/board')).json();
+        const next = (await requireFixture(running, 'running').app.inject('/api/v2/board')).json();
         expect(next.meta.factory.planning).toMatchObject({
           consecutiveModelDeadlineFailures: 1,
           pendingNoticeCount: 2,
@@ -398,7 +419,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     ).toBe(202);
     await vi.waitFor(
       async () => {
-        const next = (await running!.app.inject('/api/v2/board')).json();
+        const next = (await requireFixture(running, 'running').app.inject('/api/v2/board')).json();
         expect(next.meta.factory.planning.pendingNoticeCount).toBe(1);
         expect(next.meta.factory.planning.notice.id).not.toBe(unseen.id);
         expect(next.meta.factory.planning.notice.acknowledgedAt).toBeNull();
@@ -477,8 +498,8 @@ it('keeps a nonexhausted streak through manual previews, pause/resume and empty 
     await vi.waitFor(
       async () =>
         expect(
-          (await running!.app.inject('/api/v2/board')).json().meta.factory.planning
-            .consecutiveModelDeadlineFailures
+          (await requireFixture(running, 'running').app.inject('/api/v2/board')).json().meta.factory
+            .planning.consecutiveModelDeadlineFailures
         ).toBe(1),
       { timeout: 6000, interval: 20 }
     );
@@ -527,12 +548,17 @@ it('keeps a nonexhausted streak through manual previews, pause/resume and empty 
     let planId = '';
     await vi.waitFor(
       async () => {
-        const receipt = (await running!.app.inject(`/api/v2/commands/${commandId}`)).json();
+        const receipt = (
+          await requireFixture(running, 'running').app.inject(`/api/v2/commands/${commandId}`)
+        ).json();
         expect(receipt.state).toBe('succeeded');
         planId = receipt.result.planId;
         expect(
-          (await running!.app.inject(`/api/v2/plans/${encodeURIComponent(planId)}`)).json().attempt
-            .phase
+          (
+            await requireFixture(running, 'running').app.inject(
+              `/api/v2/plans/${encodeURIComponent(planId)}`
+            )
+          ).json().attempt.phase
         ).toBe('succeeded');
       },
       { timeout: 6000, interval: 20 }
@@ -554,7 +580,7 @@ it('keeps a nonexhausted streak through manual previews, pause/resume and empty 
     vi.setSystemTime(Date.now() + 5 * 60000);
     await vi.waitFor(
       async () => {
-        const board = (await running!.app.inject('/api/v2/board')).json();
+        const board = (await requireFixture(running, 'running').app.inject('/api/v2/board')).json();
         expect(board.meta.factory.paused).toBe(false);
         expect(board.meta.factory.planning.consecutiveModelDeadlineFailures).toBe(1);
       },

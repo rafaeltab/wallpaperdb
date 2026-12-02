@@ -126,7 +126,7 @@ ${receiptInstructions(intent, 'implementation')}`,
     prepareLaunch,
     launch: (intent: Intent) =>
       prepareLaunch(intent).pipe(
-        Effect.flatMap((launch) => launch),
+        Effect.flatten,
         Effect.catch((error) =>
           Effect.logError(error).pipe(Effect.as({ kind: 'uncertain' as const }))
         )

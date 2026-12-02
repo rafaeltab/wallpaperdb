@@ -70,13 +70,13 @@ function publicModule(filename: string) {
 	const relative = path.relative(src, filename).split(path.sep).join("/");
 	const capabilityName = capability(filename);
 	if (capabilityName) return `capabilities/${capabilityName}`;
-	return config.publicModules.find((module: any) =>
+	return config.publicModules.find((module: string) =>
 		relative.startsWith(`${module}/`),
 	);
 }
 
 function importPaths(source: import("typescript").SourceFile) {
-	const imports: { specifier: any; node: any }[] = [];
+	const imports: { specifier: string; node: import("typescript").Node }[] = [];
 	function visit(node: import("typescript").Node) {
 		if (
 			(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
@@ -137,7 +137,7 @@ for (const filename of [
 				`${location}: ${owner} depends on external technology ${specifier}`,
 			);
 		if (!resolved?.startsWith(`${src}${path.sep}`)) continue;
-		if (graph.has(filename)) graph.get(filename)!.push(resolved);
+		graph.get(filename)?.push(resolved);
 		const module = publicModule(resolved);
 		if (
 			module &&

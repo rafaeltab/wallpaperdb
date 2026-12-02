@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { activityView, activityDuration } from '../src/canvas/activity-model.js';
 import type { FactoryV2Snapshot } from '../../src/http/index.js';
+import { requireFixture } from '../../test/fixtures/required.js';
 type Facts = NonNullable<FactoryV2Snapshot['meta']['activity']>;
 const facts: Facts = {
   observedAt: '2026-11-17T12:00:00Z',
@@ -252,7 +253,10 @@ it('shows Reconciling only during investigation and preserves known summaries du
   expect(activityView({ ...uncertain, items: [recovery] }, 0).summary).toBe('Reconciling');
   expect(
     activityDuration(
-      activityView({ ...facts, items: [recovery] }, 0).selected!.startedAt,
+      requireFixture(
+        activityView({ ...facts, items: [recovery] }, 0).selected,
+        'activityView({ ...facts, items: [recovery] }, 0).selected'
+      ).startedAt,
       Date.parse('2026-11-17T12:00:01Z')
     )
   ).toBe('1m 1s');

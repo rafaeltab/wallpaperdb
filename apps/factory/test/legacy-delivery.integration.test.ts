@@ -16,6 +16,7 @@ import {
   type StageRequest,
 } from '../src/capabilities/job/index.js';
 import { protocol } from './fixtures/setup.js';
+import { requireFixture } from './fixtures/required.js';
 
 it('migrates a retained legacy worker once while preserving its immutable stage and observation history', async () => {
   const host = await protocol();
@@ -80,7 +81,8 @@ it('migrates a retained legacy worker once while preserving its immutable stage 
         )
       )
     );
-    const status = () => runtime!.runPromise(Effect.flatMap(Job, (job) => job.status()));
+    const status = () =>
+      requireFixture(runtime, 'runtime').runPromise(Effect.flatMap(Job, (job) => job.status()));
     const old = {
       jobId: intent.id,
       stage: 'implementation',

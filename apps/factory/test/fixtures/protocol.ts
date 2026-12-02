@@ -13,6 +13,16 @@ import {
 import { basename, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
+// setup.ts copies this protocol into the fixture's standalone CLI.
+function requireProtocolInput<T>(value: T, description: string): NonNullable<T> {
+  if (value == null) throw new Error(`Missing controlled protocol input: ${description}`);
+  return value;
+}
+
+function matchProtocol(input: string, pattern: RegExp): RegExpMatchArray {
+  return requireProtocolInput(input.match(pattern), pattern.source);
+}
+
 export function readLooseHead(origin: string, branch: string): string | undefined {
   if (!/^[\w-]+(?:\/[\w-]+)*$/.test(branch)) return undefined;
   try {
@@ -60,13 +70,19 @@ export async function runProtocol(
   };
   const console = output;
   try {
-    const config = JSON.parse(readFileSync(process.env.FACTORY_FIXTURE!, 'utf8'));
+    const config = JSON.parse(
+      readFileSync(
+        requireProtocolInput(process.env.FACTORY_FIXTURE, 'FACTORY_FIXTURE path'),
+        'utf8'
+      )
+    );
     const publishResource = (path: string, resource: object) => {
       const next = `${path}.${process.pid}.next`;
       writeFileSync(next, JSON.stringify(resource));
       renameSync(next, path);
     };
     const args = process.argv.slice(2);
+    const apiResource = args[1]?.slice(args[1].lastIndexOf('/') + 1) ?? '';
     // Manual-operation fixtures still serve the background observation queries.
     // Reuse the project protocol without inventing discoverable admissions.
     const observationQuery =
@@ -107,7 +123,8 @@ export async function runProtocol(
       ((resource?.stage === 'implementation' && config.holdImplementation) ||
         (resource?.stage === 'review' && config.holdReview) ||
         (resource?.stage === 'publication' && config.holdPublication));
-    const hold = async (boundary: string) => {
+    const hold = async (boundary: string | null) => {
+      if (boundary === null) return;
       const separate = config.holds?.includes(boundary);
       if (!separate && config.hold !== boundary) return;
       writeFileSync(join(config.directory, separate ? `held-${boundary}` : 'held'), boundary);
@@ -255,7 +272,7 @@ export async function runProtocol(
     if (basename(process.argv[1]) === 'gh' && process.env.GH_DEBUG === 'api') {
       appendFileSync(
         join(config.directory, 'github-requests.jsonl'),
-        JSON.stringify({ at: Date.now(), args }) + '\n'
+        `${JSON.stringify({ at: Date.now(), args })}\n`
       );
       const permissionProbe =
         args[1] === 'repos/rafaeltab/wallpaperdb/actions/runs?per_page=1'
@@ -420,7 +437,7 @@ export async function runProtocol(
       earlyFlag('-f')?.includes('closedByPullRequestsReferences') &&
       !earlyFlag('-f')?.includes('includeClosedPrs:true')
     ) {
-      const number = Number(earlyFlag('-f').match(/issue\(number:(\d+)\)/)![1]);
+      const number = Number(matchProtocol(earlyFlag('-f'), /issue\(number:(\d+)\)/)[1]);
       console.log(
         JSON.stringify({
           data: {
@@ -451,9 +468,9 @@ export async function runProtocol(
       basename(process.argv[1]) === 'gh' &&
       args[0] === 'api' &&
       /^repos\/rafaeltab\/wallpaperdb\/pulls\/\d+$/.test(args[1]) &&
-      Object.hasOwn(config.mergedPrerequisites ?? {}, args[1].split('/').at(-1)!)
+      Object.hasOwn(config.mergedPrerequisites ?? {}, apiResource)
     ) {
-      console.log(JSON.stringify(config.mergedPrerequisites?.[args[1].split('/').at(-1)!] ?? null));
+      console.log(JSON.stringify(config.mergedPrerequisites?.[apiResource] ?? null));
       process.exit(0);
     }
     if (
@@ -487,7 +504,7 @@ export async function runProtocol(
       const path = join(
         config.directory,
         automatic && args[1] === 'start'
-          ? `restacker-${args[3].match(/Operation ([a-f0-9]+)\./)![1]}.json`
+          ? `restacker-${matchProtocol(args[3], /Operation ([a-f0-9]+)\./)[1]}.json`
           : (selected?.name ?? 'restacker.json')
       );
       const flag = (name: string) => args[args.indexOf(name) + 1];
@@ -559,9 +576,12 @@ export async function runProtocol(
         );
       } else if (args[1] === 'start') {
         const prompt = args[3];
-        const operation = prompt.match(/Operation ([a-f0-9]+)\./)![1];
-        const implemented = prompt.match(/issues\/(\d+)/)![1];
-        const [onto, parent] = prompt.match(/git rebase --onto ([a-f0-9]+) ([a-f0-9]+)/)!.slice(1);
+        const operation = matchProtocol(prompt, /Operation ([a-f0-9]+)\./)[1];
+        const implemented = matchProtocol(prompt, /issues\/(\d+)/)[1];
+        const [onto, parent] = matchProtocol(
+          prompt,
+          /git rebase --onto ([a-f0-9]+) ([a-f0-9]+)/
+        ).slice(1);
         const worktree = join(config.directory, `recovery-worker-${operation}`);
         git(
           config.repository,
@@ -646,7 +666,7 @@ export async function runProtocol(
                           config.restack.stale || config.restack.wrongDelivery
                             ? 'stale'
                             : operation,
-                        implemented: prompt.match(/issues\/(\d+)/)![1],
+                        implemented,
                         base: config.restack.wrongBase ? config.base : onto,
                         checked: config.recoveryChecked ?? head,
                         reviewed: automatic && config.restack.review ? head : undefined,
@@ -678,7 +698,7 @@ export async function runProtocol(
           state.thread.runCount += 1;
           state.thread.latestRunId = `reconciliation-${state.thread.runCount}`;
           state.thread.status = config.cancelRecoveryOnSend ? 'cancelled' : 'completed';
-          const phase = args[3].match(/Factory instruction [^:]+:(resolve|review)\./)![1];
+          const phase = matchProtocol(args[3], /Factory instruction [^:]+:(resolve|review)\./)[1];
           const head = git(state.thread.worktreePath, 'rev-parse', 'HEAD');
           state.messages.push(
             { role: 'user', text: args[3] },
@@ -815,8 +835,8 @@ export async function runProtocol(
       args[0] === 'api' &&
       args[1].includes('/pulls/') &&
       (!config.landing ||
-        (Number(args[1].split('/').at(-1)!) !== config.landing.pr &&
-          !Object.hasOwn(config.landing.merges ?? {}, args[1].split('/').at(-1)!)))
+        (Number(apiResource) !== config.landing.pr &&
+          !Object.hasOwn(config.landing.merges ?? {}, apiResource)))
     ) {
       console.log(
         JSON.stringify({
@@ -835,10 +855,10 @@ export async function runProtocol(
       (args[1] === 'repos/rafaeltab/wallpaperdb' ||
         args[1].includes('/compare/') ||
         (args[1].includes('/pulls/') &&
-          (Number(args[1].split('/').at(-1)!) === config.landing.pr ||
-            Object.hasOwn(config.landing.merges ?? {}, args[1].split('/').at(-1)!))))
+          (Number(apiResource) === config.landing.pr ||
+            Object.hasOwn(config.landing.merges ?? {}, apiResource))))
     ) {
-      const value = config.landing.merges?.[args[1].split('/').at(-1)!] ?? config.landing;
+      const value = config.landing.merges?.[apiResource] ?? config.landing;
       if (args[1].includes('/compare/'))
         console.log(
           JSON.stringify({
@@ -1019,7 +1039,7 @@ export async function runProtocol(
           : [];
       } else if (args[0] === 'api' && args.includes('POST')) {
         const path = args.find((value) => value.includes('/unstack'));
-        const number = Number(path!.split('/').at(-2));
+        const number = Number(requireProtocolInput(path, 'unstack request path').split('/').at(-2));
         if (state.groups)
           state.groups = state.groups.filter(
             (group: { number: number; pull_requests: { number: number }[] }) =>
@@ -1065,7 +1085,7 @@ export async function runProtocol(
       // Queries can overlap each other and metadata edits. They must not publish
       // their old snapshots over a completed edit or expose a truncated JSON file.
       if (boundary || (args[0] === 'api' && args.includes('POST'))) save();
-      await hold(boundary!);
+      await hold(boundary);
       console.log(JSON.stringify(result));
       process.exit(0);
     }
@@ -1227,7 +1247,7 @@ export async function runProtocol(
             ]
           );
         else if (/pullRequest\(number:\d+\)/.test(args.join(' '))) {
-          const n = Number(args.join(' ').match(/pullRequest\(number:(\d+)\)/)![1]);
+          const n = Number(matchProtocol(args.join(' '), /pullRequest\(number:(\d+)\)/)[1]);
           const pr =
             config.planning.hydratedPulls?.[n] ??
             [
@@ -1581,7 +1601,7 @@ export async function runProtocol(
         config.parallel ? `resource-${args[2].replaceAll('/', '-')}.json` : 'resource.json'
       );
       const resource = JSON.parse(readFileSync(path, 'utf8'));
-      const index = Number(args[3].match(/Stage (\d+) of factory/)![1]);
+      const index = Number(matchProtocol(args[3], /Stage (\d+) of factory/)[1]);
       resource.runCount = Math.max(resource.runCount, config.overrides?.runCount ?? 0) + 1;
       resource.instructions = [...(resource.instructions ?? []), { role: 'user', text: args[3] }];
       resource.stageIndex = index;

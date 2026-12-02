@@ -54,7 +54,7 @@ it.each([false, true])(
       );
       const requests = githubRequests({
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: stop.signal,
       });
       const first = requests(['pr', 'edit', '1', '--body', 'Controlled mutation']);
@@ -62,7 +62,7 @@ it.each([false, true])(
       let second: Promise<unknown> | undefined;
       try {
         await vi.waitFor(async () =>
-          expect(await readFile(host.directory + '/started-1', 'utf8')).toBe('ready')
+          expect(await readFile(`${host.directory}/started-1`, 'utf8')).toBe('ready')
         );
         let settled = false;
         second = requests(
@@ -73,25 +73,25 @@ it.each([false, true])(
         });
         void second.catch(() => undefined);
         expect(await requests(['issue', 'view', '581', '--json', 'number'])).toEqual({});
-        await expect(readFile(host.directory + '/started-2')).rejects.toMatchObject({
+        await expect(readFile(`${host.directory}/started-2`)).rejects.toMatchObject({
           code: 'ENOENT',
         });
         if (cancel) {
           caller.abort();
           await vi.waitFor(() => expect(settled).toBe(true), { timeout: 300, interval: 10 });
           await expect(second).rejects.toBeDefined();
-          await expect(readFile(host.directory + '/started-2')).rejects.toMatchObject({
+          await expect(readFile(`${host.directory}/started-2`)).rejects.toMatchObject({
             code: 'ENOENT',
           });
         }
-        await writeFile(host.directory + '/release-1', 'release');
+        await writeFile(`${host.directory}/release-1`, 'release');
         await first;
         if (!cancel) {
           await vi.waitFor(
-            async () => expect(await readFile(host.directory + '/started-2', 'utf8')).toBe('ready'),
+            async () => expect(await readFile(`${host.directory}/started-2`, 'utf8')).toBe('ready'),
             { timeout: 3000, interval: 20 }
           );
-          await writeFile(host.directory + '/release-2', 'release');
+          await writeFile(`${host.directory}/release-2`, 'release');
           expect(await second).toEqual({});
         }
       } finally {
@@ -121,7 +121,7 @@ it('runs bounded parallel reads within a cycle and retains its next-cycle budget
     const open = () =>
       githubRequests({
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: stop.signal,
         clock,
       });
@@ -183,14 +183,14 @@ it('rechecks a refunded in-flight pagination estimate before granting the next q
     );
     const requests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
       clock,
     });
     const pagination = requests(['api', 'repos/rafaeltab/wallpaperdb/issues', '--paginate']);
     void pagination.catch(() => undefined);
     await vi.waitFor(async () =>
-      expect(await readFile(host.directory + '/pagination-started', 'utf8')).toBe('ready')
+      expect(await readFile(`${host.directory}/pagination-started`, 'utf8')).toBe('ready')
     );
     let completed = false;
     const turn = requests.waitForCycle(stop.signal).then(() => {
@@ -198,7 +198,7 @@ it('rechecks a refunded in-flight pagination estimate before granting the next q
     });
     void turn.catch(() => undefined);
     await vi.waitFor(() => expect(wake).toBeDefined());
-    await writeFile(host.directory + '/pagination-release', 'release');
+    await writeFile(`${host.directory}/pagination-release`, 'release');
     await pagination;
     for (let step = 0; step < 4 && !completed; step++) {
       await vi.waitFor(() => expect(!!wake || completed).toBe(true));
@@ -259,7 +259,7 @@ it.each([
       );
       const config = {
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: stop.signal,
         clock,
       };
@@ -280,11 +280,11 @@ it.each([
           );
         }
         now = startedAt + firstAt;
-        await writeFile(host.directory + '/release-A', 'release');
+        await writeFile(`${host.directory}/release-A`, 'release');
         await pending[0]?.result;
         if (secondAt !== undefined) {
           now = startedAt + secondAt;
-          await writeFile(host.directory + '/release-B', 'release');
+          await writeFile(`${host.directory}/release-B`, 'release');
           await pending[1]?.result;
         }
         const uncertain = pending.at(-1);
@@ -315,7 +315,7 @@ it('bounds parallel reads and reserves request capacity for work while backgroun
     );
     const requests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
     });
     const first = requests(['issue', 'view', '577', '--json', 'number'], undefined, 'background');
@@ -333,21 +333,21 @@ it('bounds parallel reads and reserves request capacity for work while backgroun
     try {
       await vi.waitFor(
         async () => {
-          expect(await readFile(host.directory + '/started-577', 'utf8')).toBe('started');
-          expect(await readFile(host.directory + '/started-578', 'utf8')).toBe('started');
-          expect(await readFile(host.directory + '/started-900', 'utf8')).toBe('started');
-          expect(await readFile(host.directory + '/started-901', 'utf8')).toBe('started');
+          expect(await readFile(`${host.directory}/started-577`, 'utf8')).toBe('started');
+          expect(await readFile(`${host.directory}/started-578`, 'utf8')).toBe('started');
+          expect(await readFile(`${host.directory}/started-900`, 'utf8')).toBe('started');
+          expect(await readFile(`${host.directory}/started-901`, 'utf8')).toBe('started');
         },
         { timeout: 2000, interval: 20 }
       );
-      await expect(readFile(host.directory + '/started-579')).rejects.toMatchObject({
+      await expect(readFile(`${host.directory}/started-579`)).rejects.toMatchObject({
         code: 'ENOENT',
       });
-      await expect(readFile(host.directory + '/started-902')).rejects.toMatchObject({
+      await expect(readFile(`${host.directory}/started-902`)).rejects.toMatchObject({
         code: 'ENOENT',
       });
     } finally {
-      await writeFile(host.directory + '/reads-release', 'release');
+      await writeFile(`${host.directory}/reads-release`, 'release');
       await Promise.all([first, second, queuedBackground, ...work]);
     }
   }));
@@ -358,7 +358,7 @@ it('cancels one caller during shared quota discovery without cancelling another 
     const caller = new AbortController();
     const requests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
     });
     const first = requests(['issue', 'view', '577', '--json', 'number'], caller.signal);
@@ -371,13 +371,13 @@ it('cancels one caller during shared quota discovery without cancelling another 
     try {
       await vi.waitFor(
         async () =>
-          expect(await readFile(host.directory + '/held', 'utf8')).toBe('github-bootstrap'),
+          expect(await readFile(`${host.directory}/held`, 'utf8')).toBe('github-bootstrap'),
         { timeout: 2000, interval: 20 }
       );
       caller.abort();
       await vi.waitFor(() => expect(cancelled).toBe(true), { timeout: 1000, interval: 20 });
     } finally {
-      await writeFile(host.directory + '/release', 'continue');
+      await writeFile(`${host.directory}/release`, 'continue');
       await observed;
       await second;
     }
@@ -454,7 +454,7 @@ it.each([
         }
         console.error('> Authorization: Bearer ${secret}');
         console.error(JSON.stringify({ debugBody: ${JSON.stringify(secret)} }));
-        console.error(${JSON.stringify(failure.stderr + ' ' + secret)});
+        console.error(${JSON.stringify(`${failure.stderr} ${secret}`)});
         console.log(JSON.stringify(${JSON.stringify({ errors: failure.errors?.map((error) => ({ ...error, message: `${error.message} ${secret}` })) })}));
         process.exitCode = ${failure.errors ? 0 : 1};
       }
@@ -462,7 +462,7 @@ it.each([
     );
     const requests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
     });
     const pending = requests(['api', 'graphql', '-f', 'query=query { viewer { login } }']);
@@ -497,7 +497,7 @@ it('retains successful GitHub output when stderr contains diagnostic-looking tex
     );
     const requests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
     });
     expect(await requests(['api', 'graphql', '-f', 'query=query { viewer { login } }'])).toEqual({
@@ -521,7 +521,7 @@ it.each([false, true])(
       };
       const requests = githubRequests({
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: stop.signal,
         clock,
       });
@@ -588,7 +588,7 @@ it.each([
       );
       const config = {
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: stop.signal,
         clock,
       };
@@ -618,7 +618,7 @@ it('backs off exponentially for CLI GraphQL throttling reported with HTTP 200', 
       { project: host.repository, base: host.base, prerequisites: [] },
       githubRequests({
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: stop.signal,
         clock,
       })
@@ -642,7 +642,7 @@ it.each([429, 503])(
       await host.save({ githubRate: { status, retryAfter: '2' } });
       const requests = githubRequests({
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: stop.signal,
       });
       const issues = githubIssues(
@@ -683,7 +683,7 @@ it.each([
           { project: host.repository, base: host.base, prerequisites: [] },
           githubRequests({
             project: host.repository,
-            directory: host.directory + '/state',
+            directory: `${host.directory}/state`,
             signal: stop.signal,
             clock,
           })
@@ -716,7 +716,7 @@ it('cancels a queued GitHub read during provider backoff without dispatching it'
     await host.save({ githubRate: { status: 429, retryAfter: '2' } });
     const requests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
     });
     const issues = githubIssues(
@@ -767,7 +767,7 @@ it.each([
     });
     const requests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
     });
     const issues = githubIssues(
@@ -816,7 +816,7 @@ it('retains provider backoff when the GitHub request owner is reopened', async (
       { project: host.repository, base: host.base, prerequisites: [] },
       githubRequests({
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: firstStop.signal,
       })
     );
@@ -830,7 +830,7 @@ it('retains provider backoff when the GitHub request owner is reopened', async (
     await host.save({ githubRate: { status: 200 } });
     const requests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
     });
     const reopened = githubIssues(
@@ -944,7 +944,7 @@ it('accounts for explicit GraphQL costs on every page across metadata and issue 
     });
     const requests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
       clock,
     });
@@ -1007,7 +1007,7 @@ it('waits through primary exhaustion and obtains usable quota after the reset', 
       { project: host.repository, base: host.base, prerequisites: [] },
       githubRequests({
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: stop.signal,
         clock,
       })
@@ -1035,7 +1035,7 @@ it.each([
     const open = () => {
       const requests = githubRequests({
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: stop.signal,
         clock,
       });
@@ -1088,7 +1088,7 @@ it('retains an interrupted request reservation beyond its quota reset after reop
   withGithub(async (host, stop) => {
     const startedAt = Date.UTC(2026, 10, 7, 12),
       reset = startedAt + 3_600_000,
-      originalProtocol = await readFile(host.directory + '/commands/gh.mjs', 'utf8'),
+      originalProtocol = await readFile(`${host.directory}/commands/gh.mjs`, 'utf8'),
       firstStop = new AbortController();
     let now = startedAt;
     const clock = {
@@ -1105,7 +1105,7 @@ it('retains an interrupted request reservation beyond its quota reset after reop
       if (process.argv[3] === 'rate_limit') {
         console.log(JSON.stringify({ resources: { graphql: { limit: 7200, remaining: 1, reset: ${reset / 1000} } } }));
       } else {
-        writeFileSync(${JSON.stringify(host.directory + '/reserved-read-ready')}, 'ready');
+        writeFileSync(${JSON.stringify(`${host.directory}/reserved-read-ready`)}, 'ready');
         setInterval(() => {}, 1000);
       }
       `
@@ -1114,7 +1114,7 @@ it('retains an interrupted request reservation beyond its quota reset after reop
       { project: host.repository, base: host.base, prerequisites: [] },
       githubRequests({
         project: host.repository,
-        directory: host.directory + '/state',
+        directory: `${host.directory}/state`,
         signal: AbortSignal.any([firstStop.signal, stop.signal]),
         clock,
       })
@@ -1124,7 +1124,7 @@ it('retains an interrupted request reservation beyond its quota reset after reop
     try {
       await vi.waitFor(
         async () =>
-          expect(await readFile(host.directory + '/reserved-read-ready', 'utf8')).toBe('ready'),
+          expect(await readFile(`${host.directory}/reserved-read-ready`, 'utf8')).toBe('ready'),
         { timeout: 5000, interval: 20 }
       );
     } finally {
@@ -1134,7 +1134,7 @@ it('retains an interrupted request reservation beyond its quota reset after reop
     await host.nodeCommand('gh', originalProtocol, { module: true });
     const reopenedRequests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
       clock,
     });
@@ -1176,7 +1176,7 @@ it('serves admitted work before queued background collections when a slot opens'
     );
     const requests = githubRequests({
       project: host.repository,
-      directory: host.directory + '/state',
+      directory: `${host.directory}/state`,
       signal: stop.signal,
     });
     const request = (id: string, priority: 'work' | 'background') => {
@@ -1186,7 +1186,7 @@ it('serves admitted work before queued background collections when a slot opens'
     };
     const started = async (id: string) =>
       vi.waitFor(
-        async () => expect(await readFile(host.directory + '/started-' + id, 'utf8')).toBe('ready'),
+        async () => expect(await readFile(`${host.directory}/started-${id}`, 'utf8')).toBe('ready'),
         { timeout: 5000, interval: 20 }
       );
     // Occupy every shared slot, including both background slots, before queuing
@@ -1200,14 +1200,14 @@ it('serves admitted work before queued background collections when a slot opens'
     await Promise.all(['background-1', 'background-2', 'work-1', 'work-2'].map(started));
     const background = request('background-3', 'background');
     const work = request('work-3', 'work');
-    await writeFile(host.directory + '/release-background-1', 'continue');
+    await writeFile(`${host.directory}/release-background-1`, 'continue');
     await started('work-3');
-    await expect(readFile(host.directory + '/started-background-3', 'utf8')).rejects.toMatchObject({
+    await expect(readFile(`${host.directory}/started-background-3`, 'utf8')).rejects.toMatchObject({
       code: 'ENOENT',
     });
     await Promise.all(
       ['background-2', 'background-3', 'work-1', 'work-2', 'work-3'].map((id) =>
-        writeFile(host.directory + '/release-' + id, 'continue')
+        writeFile(`${host.directory}/release-${id}`, 'continue')
       )
     );
     await Promise.all([...active, background, work]);

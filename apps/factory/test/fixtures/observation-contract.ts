@@ -582,7 +582,7 @@ export function reportingStoreContract(
     const { store, close } = await open();
     try {
       const job = parkedSnapshot(pullObservation(42), false).jobs[0];
-      if (!job || job.kind !== 'job') throw new Error('Missing job fixture');
+      if (job?.kind !== 'job') throw new Error('Missing job fixture');
       const jobGeneration = await Effect.runPromise(store.begin());
       await Effect.runPromise(
         store.publish(jobGeneration, [{ kind: 'job', value: job, sequence: 1, at: 10 }])

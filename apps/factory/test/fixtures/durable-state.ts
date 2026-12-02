@@ -99,7 +99,7 @@ export async function rename(source: string, target: string) {
   const sourceIsRecord = isRecord(source);
   const targetIsRecord = isRecord(target);
   if (!sourceIsRecord && !targetIsRecord) return fs.rename(source, target);
-  const data = sourceIsRecord ? await readFile(source, 'utf8') : await fs.readFile(source, 'utf8');
+  const data = await (sourceIsRecord ? readFile(source, 'utf8') : fs.readFile(source, 'utf8'));
   if (targetIsRecord) await writeFile(target, data);
   else await fs.writeFile(target, data);
   if (sourceIsRecord) await unlink(source);

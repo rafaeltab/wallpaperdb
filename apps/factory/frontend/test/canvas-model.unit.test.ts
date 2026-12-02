@@ -238,7 +238,7 @@ it('keeps opaque work identities stable across snapshots and separate from displ
 it('does not let cyclic parent context hide authoritative work items', async () => {
   const seed = await sample();
   const edge = Object.values(seed.entities.relationships).find((r) => r.kind === 'parent');
-  if (!edge || edge.kind !== 'parent') throw new Error('Expected parent relation');
+  if (edge?.kind !== 'parent') throw new Error('Expected parent relation');
   const board = {
     ...seed,
     entities: {
@@ -464,7 +464,7 @@ it.each(['expanded', 'target collapsed', 'all collapsed'])(
 it('displays a cyclic prerequisite component beside another dependency chain', async () => {
   const seed = await sample(),
     edge = Object.values(seed.entities.relationships).find((r) => r.kind === 'prerequisite');
-  if (!edge || edge.kind !== 'prerequisite') throw new Error('Expected prerequisite fixture');
+  if (edge?.kind !== 'prerequisite') throw new Error('Expected prerequisite fixture');
   const items = { ...seed.entities.items };
   for (const item of Object.values(items)) {
     if (['item:1001', 'item:1002', 'item:1005', 'item:1007'].includes(item.id))

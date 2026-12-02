@@ -23,11 +23,14 @@ const escapeHtml = (value: string | number) =>
 				character as "&" | "<" | ">" | '"' | "'"
 			],
 	);
-function isNotice(value: Record<string, any> | null) {
+type Notice = Record<string, unknown>;
+type Receipt = { notice: Notice; receivedAt: string };
+
+function isNotice(value: Notice | null): value is Notice {
 	return (
 		value !== null &&
 		typeof value === "object" &&
-		/^[a-f0-9]{64}$/.test(value.id) &&
+		/^[a-f0-9]{64}$/.test(String(value.id)) &&
 		(!Object.hasOwn(value, "resultId") ||
 			(typeof value.resultId === "string" &&
 				/^[a-f0-9]{64}$/.test(value.resultId))) &&
@@ -36,7 +39,7 @@ function isNotice(value: Record<string, any> | null) {
 				/^source-accepted:source_[a-f0-9-]{36}$/.test(
 					value.sourceConfirmationId,
 				))) &&
-		/^[A-Za-z0-9_-]{1,64}$/.test(value.applicationId) &&
+		/^[A-Za-z0-9_-]{1,64}$/.test(String(value.applicationId)) &&
 		[
 			"command-quarantine",
 			"result-quarantine",
@@ -44,10 +47,10 @@ function isNotice(value: Record<string, any> | null) {
 			"wallpaper-workflow-quarantine",
 			"user-workflow-quarantine",
 			"cleanup-quarantine",
-		].includes(value.kind) &&
+		].some((kind) => kind === value.kind) &&
 		typeof value.subject === "string" &&
 		value.subject.length <= 256 &&
-		["invalid", "exhausted"].includes(value.reason)
+		["invalid", "exhausted"].some((reason) => reason === value.reason)
 	);
 }
 function problem(
@@ -80,15 +83,13 @@ export async function createOperatorInbox({
 		throw new Error("Operator inbox credential required");
 	await mkdir(directory, { recursive: true, mode: 0o700 });
 	const path = join(directory, "receipts.json");
-	let records = new Map();
+	let records = new Map<string, Receipt>();
 	try {
 		records = new Map(
-			JSON.parse(await readFile(path, "utf8")).map(
-				(record: { notice: { applicationId: any; id: any } }) => [
-					`${record.notice.applicationId}:${record.notice.id}`,
-					record,
-				],
-			),
+			JSON.parse(await readFile(path, "utf8")).map((record: Receipt) => [
+				`${record.notice.applicationId}:${record.notice.id}`,
+				record,
+			]),
 		);
 	} catch (caught) {
 		const error = caught as NodeJS.ErrnoException & { status?: number };
@@ -140,7 +141,7 @@ export async function createOperatorInbox({
 					}
 					chunks.push(chunk);
 				}
-				let notice: Record<string, any>;
+				let notice: Notice | null;
 				try {
 					notice = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 				} catch {
@@ -168,12 +169,11 @@ export async function createOperatorInbox({
 					.then(async () => {
 						const id = `${notice.applicationId}:${notice.id}`;
 						if (records.has(id)) return;
-						const next = new Map(
-							[
-								...records,
-								[id, { notice, receivedAt: new Date().toISOString() }],
-							].slice(-1000) as [string, any][],
-						);
+						const entries: [string, Receipt][] = [
+							...records,
+							[id, { notice, receivedAt: new Date().toISOString() }],
+						];
+						const next = new Map(entries.slice(-1000));
 						await writeFile(`${path}.tmp`, JSON.stringify([...next.values()]), {
 							mode: 0o600,
 						});
@@ -224,9 +224,10 @@ export async function createOperatorInbox({
 	});
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-	const config = JSON.parse(
-		await readFile(process.env.OPERATOR_INBOX_CONFIG!, "utf8"),
-	);
+	const configPath = process.env.OPERATOR_INBOX_CONFIG;
+	if (configPath === undefined)
+		throw new Error("OPERATOR_INBOX_CONFIG is required");
+	const config = JSON.parse(await readFile(configPath, "utf8"));
 	const server = await createOperatorInbox({
 		directory: process.env.OPERATOR_INBOX_DATA ?? "/data",
 		token: config.operatorNotification.token,

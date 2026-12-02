@@ -85,9 +85,7 @@ export function Icon({ kind, size = 14 }: { kind: string; size?: number }) {
           <path d="m7 17-1 4 6-4M7 9h10m-10 4h6" />
         </>
       ) : kind === 'restack' ? (
-        <>
-          <path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6" />
-        </>
+        <path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6" />
       ) : kind === 'fit' ? (
         <path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6" />
       ) : kind === 'eye' ? (
@@ -178,11 +176,7 @@ export function CanvasThread({ item }: { item: Item }) {
     <>
       {item.item.threadIds.map((id) => {
         const thread = board.entities.threads[id];
-        if (
-          !thread ||
-          thread.metadata.state !== 'known' ||
-          thread.association.state !== 'confirmed'
-        )
+        if (thread?.metadata.state !== 'known' || thread.association.state !== 'confirmed')
           return (
             <span key={id} className="cc-thread" data-tip="T3 metadata or association unavailable">
               T3 ?

@@ -149,7 +149,21 @@ async function main() {
 		else
 			mutate = sourceFiles.filter((f) => changed.includes(`${workspace}/${f}`));
 	}
-	const summary: Record<string, any> = {
+	const summary: {
+		workspace: string;
+		suite: string;
+		scope: string;
+		budgetSeconds: number;
+		outcome: string;
+		total: number | null;
+		completed: number;
+		executed: number;
+		errors: number;
+		baselineRestored: boolean;
+		checkpointSaved: boolean;
+		checkpointReuseSeconds: number;
+		elapsedSeconds?: number;
+	} = {
 		workspace,
 		suite: values.suite,
 		scope,

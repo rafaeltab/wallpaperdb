@@ -1,4 +1,10 @@
-import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
+import assert from "node:assert/strict";
+import {
+	spawn,
+	spawnSync,
+	type ChildProcess,
+	type SpawnSyncReturns,
+} from "node:child_process";
 import { createServer } from "node:http";
 import {
 	copyFileSync,
@@ -20,6 +26,17 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { expect, test, type TestContext } from "vitest";
+
+function diagnosticsDirectory(output: string) {
+	const match = output.match(/E2E diagnostics retained at (\S+)\./);
+	assert.ok(match, "Expected a diagnostics directory in the command output");
+	return match[1];
+}
+
+function signalFixtureGroup(child: ChildProcess, signal: NodeJS.Signals) {
+	assert.ok(child.pid, "Expected the fixture process to have started");
+	process.kill(-child.pid, signal);
+}
 
 const repository = new URL("../", import.meta.url).pathname;
 
@@ -106,15 +123,12 @@ appendFileSync(new URL('./environment.jsonl', import.meta.url), JSON.stringify({
 
 interface Fixture {
 	root: string;
-	env: NodeJS.ProcessEnv;
+	env: NodeJS.ProcessEnv & { E2E_LOCK_FILE: string };
 	args: string[];
 	run: (
 		...extra: string[]
 	) => import("node:child_process").SpawnSyncReturns<string>;
 	calls: () => string[][];
-	runAsync?: (
-		...extra: string[]
-	) => Promise<{ status: number | null; stdout: string; stderr: string }>;
 	onOutput?: (
 		output: string,
 		child: import("node:child_process").ChildProcessWithoutNullStreams,
@@ -280,7 +294,7 @@ if (args.includes('down') && args.includes('infra/docker-compose.apps.yml') && p
 `,
 		{ mode: 0o700 },
 	);
-	const env: NodeJS.ProcessEnv = {
+	const env: Fixture["env"] = {
 		...process.env,
 		PATH: `${root}:${process.env.PATH}`,
 		MAKEFLAGS: "",
@@ -310,7 +324,7 @@ if (args.includes('down') && args.includes('infra/docker-compose.apps.yml') && p
 		root,
 		env,
 		args,
-		run: (...extra: any) =>
+		run: (...extra: string[]) =>
 			spawnSync("make", [...args, ...extra], {
 				cwd: root,
 				env,
@@ -380,9 +394,9 @@ syncBuiltinESMExports();`,
 		expect(result.stdout).not.toMatch(
 			/All requested E2E phases and cleanup passed/,
 		);
-		expect(
-			spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status,
-		).toBe(0);
+		expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
+			0,
+		);
 	});
 }
 
@@ -412,7 +426,7 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 		server.close();
 	});
 	// Reserve another eight ports independently; startup itself is controlled by the Docker adapter.
-	const ports: any[] = [];
+	const ports: number[] = [];
 	const reservations = [];
 	for (let index = 0; index < 8; index++) {
 		const reservation = createServer();
@@ -482,7 +496,7 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 		join(playwright, "index.js"),
 		"exports.chromium = { executablePath: () => process.execPath };",
 	);
-	f.runAsync = (...extra: any) =>
+	const runAsync = (...extra: string[]) =>
 		new Promise<{ status: number | null; stdout: string; stderr: string }>(
 			(resolve, reject) => {
 				const child = spawn(
@@ -520,14 +534,14 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 				child.on("close", (status) => resolve({ status, stdout, stderr }));
 			},
 		);
-	return f as Fixture & { runAsync: NonNullable<Fixture["runAsync"]> };
+	return Object.assign(f, { runAsync });
 }
 
 test("owned browser Compose ignores developer profiles throughout startup and cleanup", async (t) => {
 	const f = await browserFixture(t);
 	f.env.COMPOSE_PROFILES = "admin,*";
 	f.env.TEST_PROFILES_FILE = join(f.root, "profiles.jsonl");
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status, result.stderr).toBe(0);
 	const observed = readFileSync(f.env.TEST_PROFILES_FILE, "utf8")
 		.trim()
@@ -540,7 +554,7 @@ test("owned browser Compose ignores developer profiles throughout startup and cl
 
 test("complete explicit E2E builds current images and releases its owned browser stack before container suites", async (t) => {
 	const f = await browserFixture(t);
-	const result = await f.runAsync!();
+	const result = await f.runAsync();
 	expect(result.status, result.stderr).toBe(0);
 	const calls = f.calls();
 	const build = calls.findIndex(
@@ -588,7 +602,7 @@ test("complete explicit E2E builds current images and releases its owned browser
 test("browser command fixtures await observable startup even when startup takes over one second", async (t) => {
 	const f = await browserFixture(t);
 	f.env.TEST_UP_DELAY = "1100";
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status, result.stderr).toBe(0);
 	expect(
 		f
@@ -600,7 +614,7 @@ test("browser command fixtures await observable startup even when startup takes 
 test("cold infrastructure becomes healthy within the startup budget before dependent browser apps start", async (t) => {
 	const f = await browserFixture(t);
 	f.env.TEST_COLD_INFRA = "1";
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status, result.stderr).toBe(0);
 	const calls = f.calls();
 	const infrastructure = calls.findIndex(
@@ -623,7 +637,7 @@ test("unhealthy required infrastructure prevents app and browser execution and r
 	const f = await browserFixture(t);
 	f.env.TEST_COLD_INFRA = "1";
 	f.env.TEST_INFRA_UNHEALTHY = "1";
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status).not.toBe(0);
 	expect(result.stderr).toMatch(
 		/phase "infrastructure startup" failed, exit 24/,
@@ -642,19 +656,17 @@ test("unhealthy required infrastructure prevents app and browser execution and r
 		calls.filter((call) => call.includes("down") && call.includes("--volumes"))
 			.length,
 	).toBe(2);
-	expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status).toBe(
+	expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
 		0,
 	);
-	const directory = result.stdout.match(
-		/E2E diagnostics retained at (\S+)\./,
-	)![1];
+	const directory = diagnosticsDirectory(result.stdout);
 	t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
 });
 
 test("a successfully completed one-shot does not fail long-running infrastructure readiness", async (t) => {
 	const f = await browserFixture(t);
 	f.env.TEST_FAST_ONE_SHOT = "1";
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status, result.stderr).toBe(0);
 	const calls = f.calls();
 	const initialization = calls.filter((call) => call.includes("nats-setup"));
@@ -674,7 +686,7 @@ test("failed one-shot setup preserves its failure and cleans up without starting
 	const f = await browserFixture(t);
 	f.env.TEST_FAST_ONE_SHOT = "1";
 	f.env.TEST_NATS_SETUP_EXIT = "28";
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status).not.toBe(0);
 	expect(result.stderr).toMatch(
 		/phase "infrastructure startup" failed, exit 28/,
@@ -693,25 +705,14 @@ test("failed one-shot setup preserves its failure and cleans up without starting
 		calls.filter((call) => call.includes("down") && call.includes("--volumes"))
 			.length,
 	).toBe(2);
-	expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status).toBe(
+	expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
 		0,
 	);
-	const directory = result.stdout.match(
-		/E2E diagnostics retained at (\S+)\./,
-	)![1];
+	const directory = diagnosticsDirectory(result.stdout);
 	t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
 });
 
-function failRunLog(
-	f: {
-		root: any;
-		env: any;
-		args?: string[];
-		run?: (...extra: any[]) => SpawnSyncReturns<string>;
-		calls?: () => any[];
-	},
-	line: string,
-) {
+function failRunLog(f: Pick<Fixture, "root" | "env">, line: string) {
 	const hook = join(f.root, "full-diagnostics.mjs");
 	writeFileSync(
 		hook,
@@ -734,7 +735,7 @@ test("run-log write failure stops the detached child, tears down the owned stack
 	f.env.TEST_HOLD = "1";
 	let pid: number | undefined;
 	try {
-		const result = await f.runAsync!("PACKAGE=web-e2e");
+		const result = await f.runAsync("PACKAGE=web-e2e");
 		pid = Number(
 			readFileSync(join(f.root, "active-fixture-child.pid!"), "utf8"),
 		);
@@ -745,16 +746,17 @@ test("run-log write failure stops the detached child, tears down the owned stack
 			/All requested E2E phases and cleanup passed/,
 		);
 		expect(f.calls().filter((call) => call.includes("down")).length).toBe(2);
-		expect(() => process.kill(pid!, 0)).toThrow(
+		const observedPid = pid;
+		expect(() => process.kill(observedPid, 0)).toThrow(
 			expect.objectContaining({ code: "ESRCH" }),
 		);
-		expect(
-			spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status,
-		).toBe(0);
+		expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
+			0,
+		);
 	} finally {
-		if (Number.isInteger(pid) && pid! > 0) {
+		if (pid !== undefined && Number.isInteger(pid) && pid > 0) {
 			try {
-				process.kill(-pid!, "SIGKILL");
+				process.kill(-pid, "SIGKILL");
 			} catch {}
 		}
 	}
@@ -766,7 +768,7 @@ for (const browserStatus of [0, 23] as const) {
 		failRunLog(f, "Cleanup fixture running");
 		if (browserStatus) f.env.TEST_BROWSER_EXIT = String(browserStatus);
 		f.env.TEST_HOLD_CLEANUP = "1";
-		const result = await f.runAsync!("PACKAGE=web-e2e");
+		const result = await f.runAsync("PACKAGE=web-e2e");
 		expect(result.status).not.toBe(0);
 		expect(result.stderr).toMatch(
 			new RegExp(
@@ -778,9 +780,7 @@ for (const browserStatus of [0, 23] as const) {
 		expect(result.stdout).not.toMatch(
 			/All requested E2E phases and cleanup passed/,
 		);
-		const directory = result.stdout.match(
-			/E2E diagnostics retained at (\S+)\./,
-		)![1];
+		const directory = diagnosticsDirectory(result.stdout);
 		expect(existsSync(directory)).toBeTruthy();
 	});
 }
@@ -789,7 +789,7 @@ for (const value of ["invalid", "0", "-1"] as const) {
 	test(`invalid readiness timeout ${value} fails before building application images`, async (t) => {
 		const f = await browserFixture(t);
 		f.env.E2E_READY_TIMEOUT = value;
-		const result = await f.runAsync!("PACKAGE=web-e2e");
+		const result = await f.runAsync("PACKAGE=web-e2e");
 		expect(result.status).not.toBe(0);
 		expect(result.stderr).toMatch(
 			/E2E_READY_TIMEOUT must be a positive number/,
@@ -802,14 +802,14 @@ for (const value of ["invalid", "0", "-1"] as const) {
 
 for (const browser of [false, true] as const) {
 	test(`successful ${browser ? "browser" : "container-only"} runs remove their temporary diagnostics`, async (t) => {
-		const f = browser ? await browserFixture(t) : fixture(t);
-		const result = browser
-			? await f.runAsync!("PACKAGE=web-e2e")
+		const f = browser
+			? await browserFixture(t)
+			: { ...fixture(t), runAsync: undefined };
+		const result = f.runAsync
+			? await f.runAsync("PACKAGE=web-e2e")
 			: f.run("PACKAGE=test-utils");
 		expect(result.status, result.stderr).toBe(0);
-		const directory = result.stdout.match(
-			/E2E diagnostics retained at (\S+)\./,
-		)![1];
+		const directory = diagnosticsDirectory(result.stdout);
 		expect(
 			!existsSync(directory),
 			"successful runs must remove private temporary diagnostics",
@@ -821,25 +821,26 @@ for (const buildFailure of [false, true] as const) {
 	test(`owned application images are removed after ${buildFailure ? "a failed build" : "successful browser tests"} while pulled images are preserved`, async (t) => {
 		const f = await browserFixture(t);
 		if (buildFailure) f.env.TEST_BUILD_EXIT = "37";
-		const result = await f.runAsync!("PACKAGE=web-e2e");
+		const result = await f.runAsync("PACKAGE=web-e2e");
 		expect(result.status === 0, result.stderr).toBe(!buildFailure);
 		const teardown = f.calls().filter((call) => call.includes("down"));
 		expect(teardown.length).toBe(2);
 		const apps = teardown.find((call) =>
 			call.includes("infra/docker-compose.apps.yml"),
 		);
-		expect(apps![apps!.indexOf("--rmi") + 1]).toBe("local");
-		expect(
-			!teardown
-				.find((call) => call.includes("infra/docker-compose.yml"))!
-				.includes("--rmi"),
-		).toBeTruthy();
+		assert.ok(apps, "Expected application cleanup");
+		expect(apps[apps.indexOf("--rmi") + 1]).toBe("local");
+		const infra = teardown.find((call) =>
+			call.includes("infra/docker-compose.yml"),
+		);
+		assert.ok(infra, "Expected infrastructure cleanup");
+		expect(infra).not.toContain("--rmi");
 	});
 }
 
 test("readiness failure identifies affected services and endpoints, retains diagnostics, and cleans up without running tests", async (t) => {
 	const f = await browserFixture(t, false);
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status).not.toBe(0);
 	expect(result.stderr).toMatch(/browser readiness.*exit 124/);
 	expect(result.stderr).toMatch(
@@ -852,9 +853,7 @@ test("readiness failure identifies affected services and endpoints, retains diag
 			.some((call) => call[0] === "turbo" && !call.includes("--dry=json")),
 	).toBeTruthy();
 	expect(f.calls().filter((call) => call.includes("down")).length).toBe(2);
-	const directory = result.stdout.match(
-		/E2E diagnostics retained at (\S+)\./,
-	)![1];
+	const directory = diagnosticsDirectory(result.stdout);
 	t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
 	expect(readFileSync(join(directory, "run.log"), "utf8")).toMatch(
 		/gateway readiness/,
@@ -867,7 +866,7 @@ test("readiness failure identifies affected services and endpoints, retains diag
 test("readiness deadline cancels hanging HTTP probes and still cleans up", async (t) => {
 	const f = await browserFixture(t, "hang");
 	const start = Date.now();
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status).not.toBe(0);
 	expect(result.stderr).toMatch(/browser readiness.*exit 124/);
 	expect(Date.now() - start < 8000).toBeTruthy();
@@ -882,11 +881,9 @@ test("browser task failure before Playwright starts preserves old reports withou
 		mkdirSync(directory, { recursive: true });
 		writeFileSync(join(directory, "old.txt"), "previous browser run");
 	}
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.stderr).toMatch(/browser tests.*exit 41/);
-	const diagnostics = result.stdout.match(
-		/E2E diagnostics retained at (\S+)\./,
-	)![1];
+	const diagnostics = diagnosticsDirectory(result.stdout);
 	for (const name of ["test-results", "playwright-report"] as const) {
 		expect(!existsSync(join(diagnostics, name))).toBeTruthy();
 		expect(
@@ -905,11 +902,9 @@ test("failures before browser tests preserve old reports without copying them in
 		mkdirSync(directory, { recursive: true });
 		writeFileSync(join(directory, "old.txt"), "previous browser run");
 	}
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.stderr).toMatch(/image build.*exit 23/);
-	const diagnostics = result.stdout.match(
-		/E2E diagnostics retained at (\S+)\./,
-	)![1];
+	const diagnostics = diagnosticsDirectory(result.stdout);
 	for (const name of ["test-results", "playwright-report"] as const) {
 		expect(!existsSync(join(diagnostics, name))).toBeTruthy();
 		expect(
@@ -939,7 +934,7 @@ for (const [name, settings, expectedPhase, status] of [
 	test(`${name} preserves phase and status and attempts both cleanup steps`, async (t) => {
 		const f = await browserFixture(t);
 		Object.assign(f.env, settings);
-		const result = await f.runAsync!();
+		const result = await f.runAsync();
 		expect(result.status).not.toBe(0);
 		expect(result.stderr).toMatch(
 			new RegExp(`phase "${expectedPhase}" failed, exit ${status}`),
@@ -960,18 +955,16 @@ for (const [name, settings, expectedPhase, status] of [
 		);
 		if (settings.TEST_CLEANUP_EXIT)
 			expect(result.stderr).toMatch(/Cleanup failed for apps, exit 29/);
-		const directory = result.stdout.match(
-			/E2E diagnostics retained at (\S+)\./,
-		)![1];
+		const directory = diagnosticsDirectory(result.stdout);
 		t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
 		if (settings.TEST_BROWSER_EXIT)
 			expect(
 				readFileSync(join(directory, "test-results/trace.zip"), "utf8"),
 			).toBe("retained browser artifact");
 		// The command releases shared ownership even after a failure.
-		expect(
-			spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status,
-		).toBe(0);
+		expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
+			0,
+		);
 	});
 }
 
@@ -996,7 +989,7 @@ for (const kind of [
 		if (kind === "public init file")
 			chmodSync(join(f.root, "infra/postgres/init/00.sql"), 0o600);
 		if (kind === "existing project") f.env.TEST_EXISTING = "1";
-		const result = await f.runAsync!("PACKAGE=web-e2e");
+		const result = await f.runAsync("PACKAGE=web-e2e");
 		expect(result.status).not.toBe(0);
 		expect(result.stderr).toMatch(/browser preflight/);
 		expect(
@@ -1025,7 +1018,7 @@ for (const [service, key, value] of [
 		const config = JSON.parse(readFileSync(path, "utf8"));
 		config.services[service].environment[key] = value;
 		writeFileSync(path, JSON.stringify(config));
-		const result = await f.runAsync!("PACKAGE=web-e2e");
+		const result = await f.runAsync("PACKAGE=web-e2e");
 		expect(result.status).not.toBe(0);
 		expect(result.stderr).toMatch(/browser preflight/);
 		expect(result.stderr).toMatch(
@@ -1056,26 +1049,27 @@ test("terminal hangup cleans its owned stack, stops its detached child, and rele
 		child: import("node:child_process").ChildProcessWithoutNullStreams,
 	) => {
 		if (output.includes("Browser fixture running"))
-			process.kill(-child.pid!, "SIGHUP");
+			signalFixtureGroup(child, "SIGHUP");
 	};
 	let pid: number | undefined;
 	try {
-		const result = await f.runAsync!("PACKAGE=web-e2e");
+		const result = await f.runAsync("PACKAGE=web-e2e");
 		pid = Number(
 			readFileSync(join(f.root, "active-fixture-child.pid!"), "utf8"),
 		);
 		expect(result.stderr).toMatch(/browser tests.*exit 129/);
 		expect(f.calls().filter((call) => call.includes("down")).length).toBe(2);
-		expect(() => process.kill(pid!, 0)).toThrow(
+		const observedPid = pid;
+		expect(() => process.kill(observedPid, 0)).toThrow(
 			expect.objectContaining({ code: "ESRCH" }),
 		);
-		expect(
-			spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status,
-		).toBe(0);
+		expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
+			0,
+		);
 	} finally {
-		if (Number.isInteger(pid) && pid! > 0) {
+		if (pid !== undefined && Number.isInteger(pid) && pid > 0) {
 			try {
-				process.kill(-pid!, "SIGKILL");
+				process.kill(-pid, "SIGKILL");
 			} catch {}
 		}
 	}
@@ -1089,13 +1083,13 @@ test("interruption cleans its owned stack and releases the lock", async (t) => {
 		child: import("node:child_process").ChildProcessWithoutNullStreams,
 	) => {
 		if (output.includes("Browser fixture running"))
-			process.kill(-child.pid!, "SIGTERM");
+			signalFixtureGroup(child, "SIGTERM");
 	};
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status).not.toBe(0);
 	expect(result.stderr).toMatch(/browser tests.*exit 143/);
 	expect(f.calls().filter((call) => call.includes("down")).length).toBe(2);
-	expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status).toBe(
+	expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
 		0,
 	);
 });
@@ -1107,7 +1101,7 @@ test("interruption kills an E2E descendant retaining the lease after its parent 
 	t.onTestFinished(() => {
 		if (pid) {
 			try {
-				process.kill(pid!, "SIGKILL");
+				process.kill(pid, "SIGKILL");
 			} catch {}
 		}
 	});
@@ -1119,12 +1113,12 @@ test("interruption kills an E2E descendant retaining the lease after its parent 
 			pid = Number(
 				readFileSync(join(f.root, "stubborn-descendant.pid"), "utf8"),
 			);
-			process.kill(-child.pid!, "SIGTERM");
+			signalFixtureGroup(child, "SIGTERM");
 		}
 	};
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status).not.toBe(0);
-	expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status).toBe(
+	expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
 		0,
 	);
 	try {
@@ -1144,12 +1138,12 @@ test("interruption during successful browser cleanup finishes teardown and repor
 		child: import("node:child_process").ChildProcessWithoutNullStreams,
 	) => {
 		if (output.includes("Cleanup fixture running"))
-			process.kill(-child.pid!, "SIGTERM");
+			signalFixtureGroup(child, "SIGTERM");
 	};
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.stderr).toMatch(/phase "browser cleanup" failed, exit 143/);
 	expect(f.calls().filter((call) => call.includes("down")).length).toBe(2);
-	expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status).toBe(
+	expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
 		0,
 	);
 	expect(result.stdout).not.toMatch(
@@ -1163,21 +1157,20 @@ test("concurrent worktrees wait visibly within a deadline and cannot overlap own
 	contender.env.E2E_LOCK_FILE = owner.env.E2E_LOCK_FILE;
 	contender.env.E2E_LOCK_TIMEOUT = "1";
 	owner.env.TEST_HOLD = "1";
-	let waiting:
-		| Awaited<ReturnType<NonNullable<Fixture["runAsync"]>>>
-		| undefined;
+	let waiting: SpawnSyncReturns<string> | undefined;
 	owner.onOutput = (
 		output: string | string[],
 		child: import("node:child_process").ChildProcessWithoutNullStreams,
 	) => {
 		if (!output.includes("Browser fixture running")) return;
 		waiting = contender.run("PACKAGE=test-utils");
-		process.kill(-child.pid!, "SIGTERM");
+		signalFixtureGroup(child, "SIGTERM");
 	};
 	await owner.runAsync("PACKAGE=web-e2e");
-	expect(waiting!.status).not.toBe(0);
-	expect(waiting!.stdout).toMatch(/Docker host lock busy/);
-	expect(waiting!.stderr).toMatch(/lock timed out/);
+	assert.ok(waiting, "Expected a contender result");
+	expect(waiting.status).not.toBe(0);
+	expect(waiting.stdout).toMatch(/Docker host lock busy/);
+	expect(waiting.stderr).toMatch(/lock timed out/);
 	expect(!existsSync(join(contender.root, "calls.jsonl"))).toBeTruthy();
 	expect(contender.run("PACKAGE=test-utils").status).toBe(0);
 });
@@ -1188,20 +1181,19 @@ test("test-runner dry flags cannot bypass a lock held by another worktree", asyn
 	contender.env.E2E_LOCK_FILE = owner.env.E2E_LOCK_FILE;
 	contender.env.E2E_LOCK_TIMEOUT = "1";
 	owner.env.TEST_HOLD = "1";
-	let waiting:
-		| Awaited<ReturnType<NonNullable<Fixture["runAsync"]>>>
-		| undefined;
+	let waiting: SpawnSyncReturns<string> | undefined;
 	owner.onOutput = (
 		output: string | string[],
 		child: import("node:child_process").ChildProcessWithoutNullStreams,
 	) => {
 		if (!output.includes("Browser fixture running")) return;
 		waiting = contender.run("PACKAGE=test-utils", "ARGS=--dry-run");
-		process.kill(-child.pid!, "SIGTERM");
+		signalFixtureGroup(child, "SIGTERM");
 	};
 	await owner.runAsync("PACKAGE=web-e2e");
-	expect(waiting!.status).not.toBe(0);
-	expect(waiting!.stderr).toMatch(/lock timed out/);
+	assert.ok(waiting, "Expected a contender result");
+	expect(waiting.status).not.toBe(0);
+	expect(waiting.stderr).toMatch(/lock timed out/);
 	expect(!existsSync(join(contender.root, "calls.jsonl"))).toBeTruthy();
 	const inspection = contender.run("TURBO_FLAGS=--dry=json");
 	expect(inspection.status, inspection.stderr).toBe(0);
@@ -1227,7 +1219,7 @@ test("occupied worktree ingress fails early without altering the existing listen
 			`INGRESS_PORT=${(listener.address() as import("node:net").AddressInfo).port}`,
 		),
 	);
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.status).not.toBe(0);
 	expect(result.stderr).toMatch(
 		/INGRESS_PORT=.*unavailable.*Preserve the existing stack/,
@@ -1305,9 +1297,9 @@ for (const [signal, status] of [
 		expect(result.stderr).toMatch(
 			new RegExp(`phase "container tests" failed, exit ${status}`),
 		);
-		expect(
-			spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status,
-		).toBe(0);
+		expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
+			0,
+		);
 	});
 }
 
@@ -1346,9 +1338,7 @@ for (const mode of ["lines", "unterminated", "progress"] as const) {
 				Math.max(0, statSync(join(f.root, "output.log")).size - tail.length),
 			);
 			expect(result.status, result.error?.message ?? tail.toString()).toBe(0);
-			const directory = header
-				.toString()
-				.match(/E2E diagnostics retained at (\S+)\./)![1];
+			const directory = diagnosticsDirectory(header.toString());
 			if (mode === "unterminated") {
 				expect(tail.toString()).toMatch(/Omitted output line longer than/);
 				expect(
@@ -1360,7 +1350,7 @@ for (const mode of ["lines", "unterminated", "progress"] as const) {
 				).toBeTruthy();
 			expect(!existsSync(directory)).toBeTruthy();
 			expect(
-				spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status,
+				spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status,
 			).toBe(0);
 		} finally {
 			closeSync(output);
@@ -1371,7 +1361,7 @@ for (const mode of ["lines", "unterminated", "progress"] as const) {
 test("a complete run suggests the container suite that actually failed", async (t) => {
 	const f = await browserFixture(t);
 	f.env.TEST_FAILED_PACKAGE = "@wallpaperdb/testcontainers";
-	const result = await f.runAsync!();
+	const result = await f.runAsync();
 	expect(result.status).not.toBe(0);
 	expect(result.stderr).toMatch(/phase "container tests" failed, exit 27/);
 	expect(result.stderr).toMatch(
@@ -1400,11 +1390,9 @@ test("overlapping credentials are fully redacted in console and retained diagnos
 	);
 	f.env.TEST_LOG_MESSAGE = "fixture-overlap-private-suffix fixture-overlap";
 	f.env.TEST_BROWSER_EXIT = "23";
-	const result = await f.runAsync!("PACKAGE=web-e2e");
+	const result = await f.runAsync("PACKAGE=web-e2e");
 	expect(result.stderr).toMatch(/browser tests.*exit 23/);
-	const directory = result.stdout.match(
-		/E2E diagnostics retained at (\S+)\./,
-	)![1];
+	const directory = diagnosticsDirectory(result.stdout);
 	for (const text of [
 		result.stdout + result.stderr,
 		readFileSync(join(directory, "apps.log"), "utf8"),
@@ -1421,11 +1409,9 @@ for (const failed of [false, true] as const) {
 		f.env.TMPDIR = ".";
 		f.env.TEST_PACKAGE_CWD = "1";
 		if (failed) f.env.TEST_BROWSER_EXIT = "23";
-		const result = await f.runAsync!("PACKAGE=web-e2e");
+		const result = await f.runAsync("PACKAGE=web-e2e");
 		expect(result.status, result.stderr).toBe(failed ? 2 : 0);
-		const directory = result.stdout.match(
-			/E2E diagnostics retained at (\S+)\./,
-		)![1];
+		const directory = diagnosticsDirectory(result.stdout);
 		expect(isAbsolute(directory), directory).toBeTruthy();
 		expect(directory.startsWith(`${f.root}/wallpaperdb-e2e-`)).toBeTruthy();
 		if (failed)
@@ -1457,9 +1443,9 @@ for (const [signal, status, browserStatus] of [
 			child: import("node:child_process").ChildProcessWithoutNullStreams,
 		) => {
 			if (output.includes("Cleanup fixture running"))
-				process.kill(-child.pid!, signal);
+				signalFixtureGroup(child, signal);
 		};
-		const result = await f.runAsync!("PACKAGE=web-e2e");
+		const result = await f.runAsync("PACKAGE=web-e2e");
 		expect(result.stderr).toMatch(
 			new RegExp(
 				`phase "${browserStatus ? "browser tests" : "browser cleanup"}" failed, exit ${browserStatus || status}`,
@@ -1467,9 +1453,9 @@ for (const [signal, status, browserStatus] of [
 		);
 		expect(result.stderr).toMatch(/Cleanup failed for apps, exit 29/);
 		expect(f.calls().filter((call) => call.includes("down")).length).toBe(2);
-		expect(
-			spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status,
-		).toBe(0);
+		expect(spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status).toBe(
+			0,
+		);
 		expect(result.stdout).not.toMatch(
 			/All requested E2E phases and cleanup passed/,
 		);
@@ -1501,18 +1487,17 @@ for (const [stream, keepOpen] of [
 		};
 		let pid: number | undefined;
 		try {
-			const result = await f.runAsync!("PACKAGE=web-e2e");
+			const result = await f.runAsync("PACKAGE=web-e2e");
 			pid = Number(
 				readFileSync(join(f.root, "active-fixture-child.pid!"), "utf8"),
 			);
 			expect(result.status).not.toBe(0);
 			expect(f.calls().filter((call) => call.includes("down")).length).toBe(2);
-			expect(() => process.kill(pid!, 0)).toThrow(
+			const observedPid = pid;
+			expect(() => process.kill(observedPid, 0)).toThrow(
 				expect.objectContaining({ code: "ESRCH" }),
 			);
-			const directory = result.stdout.match(
-				/E2E diagnostics retained at (\S+)\./,
-			)![1];
+			const directory = diagnosticsDirectory(result.stdout);
 			const log = readFileSync(join(directory, "run.log"), "utf8");
 			expect(log).toMatch(/Console output failed.*EPIPE/);
 			expect(log).toMatch(
@@ -1520,16 +1505,16 @@ for (const [stream, keepOpen] of [
 			);
 			expect(result.stdout + result.stderr).not.toMatch(/Unhandled/);
 			expect(
-				spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status,
+				spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status,
 			).toBe(0);
 		} finally {
 			if (!pid && existsSync(join(f.root, "active-fixture-child.pid!")))
 				pid = Number(
 					readFileSync(join(f.root, "active-fixture-child.pid!"), "utf8"),
 				);
-			if (Number.isInteger(pid) && pid! > 0) {
+			if (pid !== undefined && Number.isInteger(pid) && pid > 0) {
 				try {
-					process.kill(-pid!, "SIGKILL");
+					process.kill(-pid, "SIGKILL");
 				} catch {}
 			}
 		}
@@ -1551,7 +1536,7 @@ for (const [capture, stream, browserStatus] of [
 		f.env.NODE_OPTIONS = "--max-old-space-size=32";
 		if (browserStatus) f.env.TEST_BROWSER_EXIT = String(browserStatus);
 		try {
-			const result = await f.runAsync!("PACKAGE=web-e2e");
+			const result = await f.runAsync("PACKAGE=web-e2e");
 			expect(result.status).not.toBe(0);
 			expect(result.stderr).not.toMatch(/heap out of memory|FATAL ERROR/);
 			expect(result.stderr).toMatch(/Capture exceeded 1048576 bytes/);
@@ -1570,9 +1555,7 @@ for (const [capture, stream, browserStatus] of [
 				expect(
 					!calls.some((call) => call.includes("build") || call.includes("up")),
 				).toBeTruthy();
-			const directory = result.stdout.match(
-				/E2E diagnostics retained at (\S+)\./,
-			)![1];
+			const directory = diagnosticsDirectory(result.stdout);
 			expect(existsSync(join(directory, "run.log"))).toBeTruthy();
 			expect(result.stdout).not.toMatch(
 				/All requested E2E phases and cleanup passed/,
@@ -1585,7 +1568,7 @@ for (const [capture, stream, browserStatus] of [
 					).toThrow(expect.objectContaining({ code: "ESRCH" }));
 			}
 			expect(
-				spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE!, "true"]).status,
+				spawnSync("flock", ["-n", f.env.E2E_LOCK_FILE, "true"]).status,
 			).toBe(0);
 		} finally {
 			for (const name of ["apps", "infra"] as const) {
@@ -1610,7 +1593,7 @@ for (const kind of ["existing data", "symbolic link", "hard link"] as const) {
 			kind === "existing data" ? target : join(f.root, "selected.lock");
 		if (kind === "symbolic link") symlinkSync(target, selected);
 		if (kind === "hard link") linkSync(target, selected);
-		f.env.E2E_LOCK_FILE! = selected;
+		f.env.E2E_LOCK_FILE = selected;
 		const result = f.run("PACKAGE=test-utils");
 		expect(readFileSync(target, "utf8")).toBe(
 			"PRIVATE_FIXTURE_VALUE=preserved\n",
@@ -1629,7 +1612,7 @@ test("a FIFO lock target is rejected without blocking or starting Docker", (t) =
 	const f = fixture(t);
 	const selected = join(f.root, "unsafe.fifo");
 	expect(spawnSync("mkfifo", [selected]).status).toBe(0);
-	f.env.E2E_LOCK_FILE! = selected;
+	f.env.E2E_LOCK_FILE = selected;
 	const result = f.run("PACKAGE=test-utils");
 	expect(result.error).toBe(undefined);
 	expect(result.status).not.toBe(0);
@@ -1647,11 +1630,9 @@ for (const failure of ["none", "build", "browser"] as const) {
 		f.env.E2E_BASE_TEST_PASSWORD = "override-fixture-password";
 		if (failure === "build") f.env.TEST_BUILD_EXIT = "23";
 		if (failure === "browser") f.env.TEST_BROWSER_EXIT = "26";
-		const result = await f.runAsync!();
+		const result = await f.runAsync();
 		expect(result.status, result.stderr).toBe(failure === "none" ? 0 : 2);
-		const directory = result.stdout.match(
-			/E2E diagnostics retained at (\S+)\./,
-		)![1];
+		const directory = diagnosticsDirectory(result.stdout);
 		const observed = readFileSync(join(f.root, "child-env.jsonl"), "utf8")
 			.trim()
 			.split("\n")

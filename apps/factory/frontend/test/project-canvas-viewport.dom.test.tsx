@@ -63,11 +63,11 @@ it('flushes the final drag position before pointer release and suppresses its ba
   const viewport = container.querySelector<HTMLElement>('.cc-viewport');
   if (!viewport) throw new Error('Expected Project canvas viewport');
   viewport.setPointerCapture = () => {};
-  function pointer(type: string, x: number, y: number) {
+  const pointer = (type: string, x: number, y: number) => {
     const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
     Object.defineProperty(event, 'pointerId', { value: 1 });
-    fireEvent(viewport!, event);
-  }
+    fireEvent(viewport, event);
+  };
   pointer('pointerdown', 10, 20);
   pointer('pointermove', 25, 45);
   pointer('pointermove', 40, 60);

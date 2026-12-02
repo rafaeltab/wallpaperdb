@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileScheduleStore } from '../src/adapters/store/index.js';
 import { protocol } from './fixtures/setup.js';
+import { requireFixture } from './fixtures/required.js';
 
 it('admits an automatic proposal after discovery outlasts the model time allowance', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -78,7 +79,9 @@ it('admits an automatic proposal after discovery outlasts the model time allowan
     );
     await vi.waitFor(
       async () => {
-        const activity = (await running!.app.inject('/api/v2/board')).json().meta.activity;
+        const activity = (
+          await requireFixture(running, 'running').app.inject('/api/v2/board')
+        ).json().meta.activity;
         expect(activity.items).toContainEqual(
           expect.objectContaining({
             category: 'checking-plan-freshness',
@@ -91,7 +94,7 @@ it('admits an automatic proposal after discovery outlasts the model time allowan
     await writeFile(`${host.directory}/release-prerequisite-verification`, 'continue');
     await vi.waitFor(
       async () => {
-        expect(await running!.schedule()).toMatchObject({
+        expect(await requireFixture(running, 'running').schedule()).toMatchObject({
           state: { allowance: 2, concurrency: 1, admissions: [{ issue: 581 }] },
         });
       },
@@ -194,7 +197,7 @@ it('collects once before model handoff and retains completion across restart', a
     if (submitted.kind !== 'accepted') throw new Error('Preview did not start');
     const id = submitted.id;
     const details = async () => {
-      const current = await running!.observePreview(id);
+      const current = await requireFixture(running, 'running').observePreview(id);
       if (!current) throw new Error('Missing plan attempt');
       return current;
     };
@@ -202,7 +205,7 @@ it('collects once before model handoff and retains completion across restart', a
     expect(await details()).toMatchObject({ phase: 'discovery', deadline: null });
     await vi.waitFor(
       async () => {
-        const board = (await running!.app.inject('/api/v2/board')).json();
+        const board = (await requireFixture(running, 'running').app.inject('/api/v2/board')).json();
         expect(board.entities.plans[`plan:${id}`]).toMatchObject({
           deadline: null,
           phase: 'discovery',
@@ -218,7 +221,7 @@ it('collects once before model handoff and retains completion across restart', a
     expect(modelStartedAt).toBeGreaterThanOrEqual(handoffStart);
     await vi.waitFor(
       async () => {
-        const board = (await running!.app.inject('/api/v2/board')).json();
+        const board = (await requireFixture(running, 'running').app.inject('/api/v2/board')).json();
         expect(board.meta.activity.items).toContainEqual(
           expect.objectContaining({
             category: 'planning',
@@ -244,7 +247,9 @@ it('collects once before model handoff and retains completion across restart', a
     );
     await vi.waitFor(
       async () => {
-        const activity = (await running!.app.inject('/api/v2/board')).json().meta.activity;
+        const activity = (
+          await requireFixture(running, 'running').app.inject('/api/v2/board')
+        ).json().meta.activity;
         expect(activity.items).toContainEqual(
           expect.objectContaining({
             category: 'checking-plan-freshness',
@@ -267,7 +272,7 @@ it('collects once before model handoff and retains completion across restart', a
     );
     await vi.waitFor(
       async () => {
-        const board = (await running!.app.inject('/api/v2/board')).json();
+        const board = (await requireFixture(running, 'running').app.inject('/api/v2/board')).json();
         expect(board.entities.plans[`plan:${id}`]).toMatchObject({
           deadline: new Date(deadline).toISOString(),
           phase: 'succeeded',
@@ -282,7 +287,9 @@ it('collects once before model handoff and retains completion across restart', a
     );
     await vi.waitFor(
       async () => {
-        const activity = (await running!.app.inject('/api/v2/board')).json().meta.activity;
+        const activity = (
+          await requireFixture(running, 'running').app.inject('/api/v2/board')
+        ).json().meta.activity;
         expect(
           activity.items.some(
             (item: { category: string }) => item.category === 'checking-plan-freshness'

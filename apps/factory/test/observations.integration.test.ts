@@ -8,7 +8,41 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { sqliteObservations } from '../src/adapters/store/index.js';
-import { initializeState } from '../src/platform/index.js';
+import { githubRichFacts, initializeState, stateConnection } from '../src/platform/index.js';
+import { pullObservation } from './fixtures/v2.js';
+it('retains a legacy pull after beginning and completing an issue-only refresh', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-observe-legacy-'));
+  try {
+    const store = sqliteObservations(directory);
+    const pull = pullObservation(42);
+    await Effect.runPromise(
+      store.refresh({
+        startedAt: 10,
+        observedAt: 20,
+        facts: { issues: [], pullRequests: [pull] },
+      })
+    );
+    // A pre-rich-format database has only the split issue and PR tables.
+    stateConnection(directory, (db) => db.delete(githubRichFacts).run());
+    const legacyPulls = (await Effect.runPromise(store.read())).facts?.pullRequests;
+    expect(legacyPulls).toEqual([expect.objectContaining({ number: 42, head: pull.head })]);
+    const generation = await Effect.runPromise(store.begin());
+    await Effect.runPromise(
+      store.refresh({
+        startedAt: 30,
+        observedAt: 40,
+        generation,
+        facts: { unobserved: 'pullRequests', issues: [], pullRequests: [] },
+      })
+    );
+    expect(await Effect.runPromise(store.read())).toMatchObject({
+      facts: { pullRequests: legacyPulls },
+      items: { 'pull:42': { observedAt: 20 } },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 it('migrates observation tables and retains last complete facts and dates on failure across reopen', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'factory-observe-'));
   try {

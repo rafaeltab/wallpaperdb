@@ -59,6 +59,10 @@ function unavailable(error: unknown): Observation<never> {
   )
     return { state: 'missing' };
   if (response?.status === 404) return { state: 'unverified', reason: 'target-unavailable' };
+  const transport = ['dns', 'tls', 'connection', 'graphql-schema', 'graphql'].find((kind) =>
+    diagnostics.includes(kind)
+  );
+  if (transport) return { state: 'unverified', reason: transport };
   return { state: 'unverified', reason: 'provider-request-failed' };
 }
 

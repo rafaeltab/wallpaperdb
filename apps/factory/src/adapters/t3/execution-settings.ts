@@ -8,7 +8,7 @@ import {
   type ExecutionSettings,
 } from '../../capabilities/job/index.js';
 import { command, executionSettingsSchema } from '../../platform/index.js';
-import type { PermissionObservations, PermissionState } from '../../capabilities/plan/index.js';
+import type { PermissionObservations } from '../../capabilities/plan/index.js';
 import { mcpCall, MissingMcpAuthorization } from './questions.js';
 import type { T3Observations } from './observations.js';
 
@@ -49,35 +49,44 @@ export function t3PermissionObservations(
     // Older CLI-only configurations cannot establish MCP access at startup.
     if (!config.mcpEndpoint && !config.mcpAuthorizationFile)
       return { 't3-orchestration': 'unverified' } satisfies PermissionObservations;
-    const state = yield* Effect.promise(async (signal): Promise<PermissionState> => {
+    const result = yield* Effect.promise(async (signal) => {
+      const probe = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
       try {
-        capabilities.parse(
-          await mcpCall(
-            config,
-            'orchestrator_capabilities',
-            {},
-            AbortSignal.any([signal, AbortSignal.timeout(3000)])
-          )
-        );
-        return 'granted';
+        capabilities.parse(await mcpCall(config, 'orchestrator_capabilities', {}, probe));
+        // Reading the catalog provides no authority to launch or manage a thread.
+        return { state: 'unverified' } as const;
       } catch (error) {
         const code = error instanceof Error && 'code' in error ? error.code : undefined;
         const stderr = error instanceof Error && 'stderr' in error ? error.stderr : undefined;
-        return error instanceof MissingMcpAuthorization ||
+        const status =
+          typeof stderr === 'string'
+            ? /T3 Code MCP endpoint responded with HTTP (\d{3})\./.exec(stderr)?.[1]
+            : undefined;
+        if (
+          error instanceof MissingMcpAuthorization ||
           code === 'ENOENT' ||
           code === 'EACCES' ||
-          (typeof stderr === 'string' &&
-            /T3 Code MCP endpoint responded with HTTP (401|403)\./.test(stderr))
-          ? 'missing'
-          : 'unverified';
+          status === '401' ||
+          status === '403'
+        )
+          return { state: 'missing' } as const;
+        const reason = probe.aborted
+          ? 'deadline-or-interruption'
+          : status
+            ? 'http-request-failed'
+            : error instanceof SyntaxError || error instanceof z.ZodError
+              ? 'unexpected-provider-response'
+              : 'capability-request-failed';
+        return { state: 'unverified', reason, status } as const;
       }
     });
-    if (state === 'unverified')
+    if (result.reason)
       yield* Effect.logWarning('T3 startup permission unverified', {
         operation: 'orchestrator_capabilities',
-        reason: 'capability-observation-unavailable',
+        reason: result.reason,
+        status: result.status,
       });
-    return { 't3-orchestration': state } satisfies PermissionObservations;
+    return { 't3-orchestration': result.state } satisfies PermissionObservations;
   }).pipe(Effect.withSpan('factory.t3.startup-permissions'));
 }
 

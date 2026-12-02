@@ -409,9 +409,12 @@ export function githubObservations(
                         : item;
                   if (complete.kind === 'issue')
                     completed.set(complete.value.number, complete.value);
-                  // A partial collection commits only its readable membership. Preserve
-                  // retained associations until the store can merge the completed sample.
-                  if (publish && !unobserved) yield* publish(complete);
+                  if (publish)
+                    yield* publish(
+                      complete.kind === 'issue' && !readPullRequests
+                        ? { ...complete, pullRequestsUnobserved: true }
+                        : complete
+                    );
                 }
               })
             ),

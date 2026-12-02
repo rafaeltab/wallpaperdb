@@ -4,6 +4,8 @@ import { Unavailable } from '../../capabilities/job/index.js';
 import {
   jobObservationIsOlder,
   retainedWaitDelivery,
+  retainIssuePullRequests,
+  retainUnobservedFacts,
   type ObservationStore,
   type ReportingStore,
 } from '../../capabilities/observe/index.js';
@@ -31,10 +33,19 @@ export function sqliteObservations(directory: string): ObservationStore & Report
               .where(eq(githubRichFacts.id, 1))
               .get()?.value;
             const generation = (prior?.reporting?.generation ?? 0) + 1;
+            const legacyObservedAt = prior
+              ? undefined
+              : tx.select().from(table).where(eq(table.id, 1)).get()?.observedAt;
             const value = {
-              observedAt: 0,
-              facts: { issues: [], pullRequests: [] },
-              ...prior,
+              observedAt: prior?.observedAt ?? legacyObservedAt ?? 0,
+              facts:
+                prior?.facts ??
+                (legacyObservedAt == null
+                  ? { issues: [], pullRequests: [] }
+                  : {
+                      issues: tx.select().from(githubIssues).all(),
+                      pullRequests: tx.select().from(githubPulls).all(),
+                    }),
               reporting: { ...prior?.reporting, generation, items: prior?.reporting?.items ?? {} },
             };
             tx.insert(githubRichFacts)
@@ -101,7 +112,13 @@ export function sqliteObservations(directory: string): ObservationStore & Report
                   ? { observedAt: previous?.observedAt, failedAt: item.at, error: item.error }
                   : { observedAt: item.at }),
               };
-              if (item.kind === 'issue') issues.set(item.value.number, item.value);
+              if (item.kind === 'issue')
+                issues.set(
+                  item.value.number,
+                  item.pullRequestsUnobserved
+                    ? retainIssuePullRequests(item.value, issues.get(item.value.number))
+                    : item.value
+                );
               if (item.kind === 'pull') {
                 const before = pulls.get(item.value.number);
                 pulls.set(item.value.number, {
@@ -255,50 +272,26 @@ export function sqliteObservations(directory: string): ObservationStore & Report
                     };
                 }
               }
-              const priorIssueByNumber = new Map(oldIssues.map((issue) => [issue.number, issue]));
-              const priorPullByNumber = new Map(oldPulls.map((pr) => [pr.number, pr]));
+              const retained = retainUnobservedFacts(incoming, {
+                ...prior?.facts,
+                issues: oldIssues,
+                pullRequests: oldPulls,
+              });
               const issues =
                 incoming.unobserved === 'issues'
-                  ? oldIssues
-                  : merge(
-                      'issue',
-                      incoming.issues.map((issue) => ({
-                        ...issue,
-                        pullRequests:
-                          incoming.unobserved === 'pullRequests'
-                            ? (priorIssueByNumber.get(issue.number)?.pullRequests ??
-                              issue.pullRequests)
-                            : issue.pullRequests,
-                      })),
-                      oldIssues
-                    );
+                  ? retained.issues
+                  : merge('issue', retained.issues, oldIssues);
               const pullRequests =
                 incoming.unobserved === 'pullRequests'
-                  ? oldPulls
-                  : merge(
-                      'pull',
-                      incoming.pullRequests.map((pr) => {
-                        const before =
-                          incoming.unobserved === 'issues'
-                            ? priorPullByNumber.get(pr.number)
-                            : undefined;
-                        return before
-                          ? {
-                              ...pr,
-                              linkedIssues: before.linkedIssues,
-                              crossReferencedIssues: before.crossReferencedIssues,
-                            }
-                          : pr;
-                      }),
-                      oldPulls
-                    );
+                  ? retained.pullRequests
+                  : merge('pull', retained.pullRequests, oldPulls);
               const facts = {
                 ...incoming,
                 issues,
                 pullRequests,
                 verifiedPrBases:
                   incoming.unobserved === 'pullRequests'
-                    ? prior?.facts.verifiedPrBases
+                    ? retained.verifiedPrBases
                     : incoming.verifiedPrBases?.filter((edge) =>
                         [edge.base, edge.tip].every((n) => {
                           const collected = incoming.pullRequests.find((pr) => pr.number === n);
@@ -314,7 +307,15 @@ export function sqliteObservations(directory: string): ObservationStore & Report
                 observedAt: value.observedAt ?? 0,
                 facts,
                 ...(generation === undefined
-                  ? {}
+                  ? incoming.unobserved
+                    ? {
+                        reporting: {
+                          ...prior?.reporting,
+                          generation: prior?.reporting?.generation ?? 0,
+                          items,
+                        },
+                      }
+                    : {}
                   : {
                       reporting: {
                         ...prior?.reporting,

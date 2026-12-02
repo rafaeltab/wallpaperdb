@@ -144,12 +144,7 @@ export type ItemObservation = {
   generation?: number;
   sequence: number;
   at: number;
-} & (
-  | { kind: 'issue'; value: IssueObservation }
-  | { kind: 'pull'; value: PullObservation }
-  | { kind: 'job'; value: Extract<Status, { kind: 'job' }> }
-  | { kind: 'failure'; key: string; error: string }
-);
+} & (CollectedObservation | { kind: 'job'; value: Extract<Status, { kind: 'job' }> });
 /** Generations survive restart. Each batch atomically accepts only newer item versions.
  * Failures retain the previous complete value and successful observation date.
  * Provisional completed watcher observations retain a same-stage validated wait until an owning outcome replaces it.
@@ -194,7 +189,7 @@ export const ObservationStore = Context.Service<ObservationStore>(
   'wallpaperdb.factory.ObservationStore'
 );
 export type CollectedObservation =
-  | { kind: 'issue'; value: IssueObservation }
+  | { kind: 'issue'; value: IssueObservation; pullRequestsUnobserved?: true }
   | { kind: 'pull'; value: PullObservation }
   | { kind: 'failure'; key: string; error: string };
 export interface ObservationSource {

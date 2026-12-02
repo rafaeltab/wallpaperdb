@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { t3PermissionObservations } from '../src/adapters/t3/index.js';
@@ -34,7 +38,49 @@ it('uses the configured T3 MCP credential and distinguishes auth rejection from 
     ).toEqual({
       't3-orchestration': 'unverified',
     });
+    const readable = await host.nodeCommand(
+      't3-readable',
+      `
+      console.log(JSON.stringify({ structuredContent: { runtimeMode: 'approval-required', providers: [] } }));
+    `
+    );
+    expect(
+      await Effect.runPromise(t3PermissionObservations({ ...configuration, binary: readable }))
+    ).toEqual({
+      't3-orchestration': 'unverified',
+    });
   } finally {
+    await host.cleanup();
+  }
+});
+
+it('reports an invalid authorization file without waiting on a pipe writer', async () => {
+  const host = await protocol();
+  const pipe = join(host.directory, 'authorization.pipe');
+  execFileSync('mkfifo', [pipe]);
+  // The writer lets a regression finish rather than leaving a blocked open in the test worker.
+  const release = setTimeout(async () => {
+    const file = await open(pipe, constants.O_WRONLY | constants.O_NONBLOCK).catch(() => undefined);
+    if (!file) return;
+    try {
+      await file.writeFile('Bearer controlled-fixture');
+    } finally {
+      await file.close();
+    }
+  }, 250);
+  try {
+    expect(
+      await Effect.runPromise(
+        t3PermissionObservations({
+          project: host.repository,
+          binary: host.binary,
+          mcpEndpoint: host.mcp.mcpEndpoint,
+          mcpAuthorizationFile: pipe,
+        })
+      )
+    ).toEqual({ 't3-orchestration': 'missing' });
+  } finally {
+    clearTimeout(release);
     await host.cleanup();
   }
 });

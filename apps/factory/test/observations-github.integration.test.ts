@@ -470,6 +470,7 @@ function incrementalTransport(options: {
   failure?: 'issue' | 'pull';
   includePull?: boolean;
   crossReference?: boolean;
+  invalidSecondIssue?: boolean;
 }) {
   const metadata = {
     ...issue,
@@ -529,6 +530,22 @@ function incrementalTransport(options: {
                         updatedAt: '2026-11-01T00:00:00Z',
                       },
                     },
+                    ...(options.invalidSecondIssue
+                      ? [
+                          {
+                            id: 'I2',
+                            updatedAt: '2026-11-01T00:00:00Z',
+                            isArchived: false,
+                            content: {
+                              __typename: 'Issue',
+                              number: 2,
+                              state: 'OPEN',
+                              url: 'https://github.com/rafaeltab/wallpaperdb/issues/2',
+                              updatedAt: '2026-11-01T00:00:00Z',
+                            },
+                          },
+                        ]
+                      : []),
                     ...(options.includePull
                       ? [
                           {
@@ -555,7 +572,14 @@ function incrementalTransport(options: {
       ];
     if (query.includes('i1:issue')) {
       if (options.failure === 'issue') throw new Error('Issue hydration unavailable');
-      return { data: { repository: { i1: metadata } } };
+      return {
+        data: {
+          repository: {
+            i1: metadata,
+            ...(options.invalidSecondIssue ? { i2: { ...metadata, number: 2 } } : {}),
+          },
+        },
+      };
     }
     if (query.includes('p42:pullRequest')) {
       if (options.failure === 'pull') throw new Error('Pull hydration unavailable');
@@ -639,6 +663,33 @@ it.each(['issue', 'pull'] as const)(
     );
   }
 );
+
+it('publishes a readable issue when PR access is denied and a different issue fails', async () => {
+  const events: import('../src/capabilities/observe/index.js').CollectedObservation[] = [];
+  const source = githubObservations(
+    '/tmp',
+    () => Effect.succeed([]),
+    undefined,
+    incrementalTransport({ invalidSecondIssue: true }),
+    { readPullRequests: false }
+  );
+  await expect(
+    Effect.runPromise(
+      source.read((item) =>
+        Effect.sync(() => {
+          events.push(item);
+        })
+      )
+    )
+  ).rejects.toMatchObject({ operation: 'github-observations' });
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      kind: 'issue',
+      value: expect.objectContaining({ number: 1 }),
+    })
+  );
+  expect(events).toContainEqual({ kind: 'failure', key: 'issue:2', error: 'github-observations' });
+});
 
 it('publishes a consistently associated issue while related PR runtime hydration remains blocked', async () => {
   const transport = incrementalTransport({ issueState: 'CLOSED' });

@@ -1,4 +1,4 @@
-import type { Board } from './model';
+import type { Board } from './model.js';
 
 type PermissionReport = NonNullable<Board['meta']['factory']['permissions']>;
 type Check = PermissionReport['checks'][number];

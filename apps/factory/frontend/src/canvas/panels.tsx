@@ -1,4 +1,4 @@
-import { StartupPermissions } from './permissions';
+import { StartupPermissions } from './permissions.js';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   Action,

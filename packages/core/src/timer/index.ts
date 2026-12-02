@@ -42,18 +42,14 @@ export class SystemTimerService implements TimerService {
 // FakeTimerService — test implementation
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface IntervalEntry {
-  callback: () => void | Promise<void>;
-  intervalMs: number;
-  nextFireAt: number;
-  cleared: boolean;
-}
-
-interface TimeoutEntry {
+interface TimerEntry {
   callback: () => void | Promise<void>;
   fireAt: number;
-  cleared: boolean;
-  fired: boolean;
+  active: boolean;
+}
+
+interface IntervalEntry extends TimerEntry {
+  intervalMs: number;
 }
 
 /**
@@ -68,7 +64,7 @@ interface TimeoutEntry {
 export class FakeTimerService implements TimerService {
   private currentTime = 0;
   private intervals = new Map<NodeJS.Timeout, IntervalEntry>();
-  private timeouts = new Map<NodeJS.Timeout, TimeoutEntry>();
+  private timeouts = new Map<NodeJS.Timeout, TimerEntry>();
   private nextHandle = 1;
 
   // ── public API ────────────────────────────────────────────────────────────
@@ -78,17 +74,15 @@ export class FakeTimerService implements TimerService {
     this.intervals.set(handle, {
       callback,
       intervalMs: ms,
-      nextFireAt: this.currentTime + ms,
-      cleared: false,
+      fireAt: this.currentTime + ms,
+      active: true,
     });
     return handle;
   }
 
   clearInterval(handle: NodeJS.Timeout): void {
     const entry = this.intervals.get(handle);
-    if (entry) {
-      entry.cleared = true;
-    }
+    if (entry) entry.active = false;
   }
 
   setTimeout(callback: () => void | Promise<void>, ms: number): NodeJS.Timeout {
@@ -96,17 +90,14 @@ export class FakeTimerService implements TimerService {
     this.timeouts.set(handle, {
       callback,
       fireAt: this.currentTime + ms,
-      cleared: false,
-      fired: false,
+      active: true,
     });
     return handle;
   }
 
   clearTimeout(handle: NodeJS.Timeout): void {
     const entry = this.timeouts.get(handle);
-    if (entry) {
-      entry.cleared = true;
-    }
+    if (entry) entry.active = false;
   }
 
   /**
@@ -167,59 +158,41 @@ export class FakeTimerService implements TimerService {
    */
   private findNextEvent(ceiling: number): number | null {
     let earliest: number | null = null;
-
-    for (const entry of this.intervals.values()) {
-      if (!entry.cleared && entry.nextFireAt <= ceiling) {
-        if (earliest === null || entry.nextFireAt < earliest) {
-          earliest = entry.nextFireAt;
-        }
+    for (const timers of [this.intervals, this.timeouts]) {
+      for (const { fireAt, active } of timers.values()) {
+        if (active && fireAt <= ceiling) earliest = earlierTime(earliest, fireAt);
       }
     }
-
-    for (const entry of this.timeouts.values()) {
-      if (!entry.cleared && !entry.fired && entry.fireAt <= ceiling) {
-        if (earliest === null || entry.fireAt < earliest) {
-          earliest = entry.fireAt;
-        }
-      }
-    }
-
     return earliest;
   }
 
-  /**
-   * Fire (and await) all callbacks whose fire time equals `at`.
-   * Intervals have their nextFireAt bumped forwards after firing.
-   */
   private async fireAllDueAt(at: number): Promise<void> {
-    // Snapshot current keys so callbacks that register new entries during
-    // this tick don't get processed in the same batch.
-    const intervalKeys = Array.from(this.intervals.keys());
-    const timeoutKeys = Array.from(this.timeouts.keys());
+    // Snapshot both lists before callbacks run. Intervals precede timeouts at a tie.
+    const scheduled = [
+      ...Array.from(this.intervals.keys(), (key) => ({ key, timers: this.intervals })),
+      ...Array.from(this.timeouts.keys(), (key) => ({ key, timers: this.timeouts })),
+    ];
+    for (const { key, timers } of scheduled) {
+      // An earlier callback can clear a later timer in this batch.
+      const entry = timers.get(key);
+      if (!isDue(entry, at)) continue;
 
-    for (const key of intervalKeys) {
-      const entry = this.intervals.get(key);
-      if (!entry || entry.cleared || entry.nextFireAt !== at) {
-        continue;
-      }
-      // Bump schedule before firing so re-entrant clears are respected.
-      entry.nextFireAt = at + entry.intervalMs;
-      const result = entry.callback();
-      if (result instanceof Promise) {
-        await result;
-      }
-    }
-
-    for (const key of timeoutKeys) {
-      const entry = this.timeouts.get(key);
-      if (!entry || entry.cleared || entry.fired || entry.fireAt !== at) {
-        continue;
-      }
-      entry.fired = true;
-      const result = entry.callback();
-      if (result instanceof Promise) {
-        await result;
-      }
+      const result = fireTimer(entry, at);
+      if (result instanceof Promise) await result;
     }
   }
+}
+
+function earlierTime(earliest: number | null, fireAt: number): number {
+  return earliest === null || fireAt < earliest ? fireAt : earliest;
+}
+
+function isDue(entry: TimerEntry | undefined, at: number): entry is TimerEntry {
+  return !!entry?.active && entry.fireAt === at;
+}
+
+function fireTimer(entry: TimerEntry | IntervalEntry, at: number): void | Promise<void> {
+  if ("intervalMs" in entry) entry.fireAt = at + entry.intervalMs;
+  else entry.active = false;
+  return entry.callback();
 }

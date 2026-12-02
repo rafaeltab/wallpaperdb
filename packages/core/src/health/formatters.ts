@@ -1,21 +1,16 @@
-import type { HealthResponse, ReadyResponse, LiveResponse } from "./types.js";
+import type { HealthResponse, HealthStatus, ReadyResponse, LiveResponse } from "./types.js";
 
-/**
- * Determines the HTTP status code for a health response.
- */
+const healthStatusCodes = new Map<HealthStatus, number>([
+  ["healthy", 200],
+  ["degraded", 200],
+  ["unhealthy", 503],
+  ["error", 503],
+  ["shutting_down", 503],
+]);
+
+/** Determines the HTTP status code for a health response. */
 export function getHealthStatusCode(response: HealthResponse): number {
-  switch (response.status) {
-    case "healthy":
-      return 200;
-    case "degraded":
-      return 200; // Degraded is still operational
-    case "unhealthy":
-    case "error":
-    case "shutting_down":
-      return 503;
-    default:
-      return 500;
-  }
+  return healthStatusCodes.get(response.status) ?? 500;
 }
 
 /**

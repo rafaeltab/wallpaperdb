@@ -89,39 +89,10 @@ export class HealthAggregator {
     const results: Record<string, boolean> = {};
 
     try {
-      if (this.options.parallel) {
-        const entries = Array.from(this.checks.entries());
-        const checkResults = await Promise.all(
-          entries.map(async ([name, check]) => {
-            const healthy = await this.runCheckWithTimeout(name, check);
-            return { name, healthy };
-          })
-        );
-
-        for (const { name, healthy } of checkResults) {
-          results[name] = healthy;
-        }
-      } else {
-        for (const [name, check] of this.checks) {
-          results[name] = await this.runCheckWithTimeout(name, check);
-        }
-      }
-
-      const values = Object.values(results);
-      const allHealthy = values.length > 0 && values.every(Boolean);
-      const anyHealthy = values.some(Boolean);
-
-      let status: HealthStatus;
-      if (values.length === 0 || allHealthy) {
-        status = "healthy";
-      } else if (anyHealthy) {
-        status = "degraded";
-      } else {
-        status = "unhealthy";
-      }
+      await this.collectResults(results);
 
       return {
-        status,
+        status: healthStatus(Object.values(results)),
         checks: results,
         timestamp: new Date().toISOString(),
         totalDurationMs: Date.now() - startTime,
@@ -173,6 +144,24 @@ export class HealthAggregator {
     };
   }
 
+  private async collectResults(results: Record<string, boolean>): Promise<void> {
+    if (!this.options.parallel) {
+      for (const [name, check] of this.checks) {
+        results[name] = await this.runCheckWithTimeout(name, check);
+      }
+      return;
+    }
+
+    const entries = Array.from(this.checks.entries());
+    const completed = await Promise.all(
+      entries.map(async ([name, check]) => ({
+        name,
+        healthy: await this.runCheckWithTimeout(name, check),
+      }))
+    );
+    for (const { name, healthy } of completed) results[name] = healthy;
+  }
+
   private async runCheckWithTimeout(name: string, check: HealthCheckFn): Promise<boolean> {
     try {
       const timeoutPromise = new Promise<boolean>((_, reject) => {
@@ -187,4 +176,9 @@ export class HealthAggregator {
       return false;
     }
   }
+}
+
+function healthStatus(results: boolean[]): HealthStatus {
+  if (results.every(Boolean)) return "healthy";
+  return results.some(Boolean) ? "degraded" : "unhealthy";
 }

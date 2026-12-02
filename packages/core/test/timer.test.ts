@@ -198,6 +198,19 @@ describe("FakeTimerService", () => {
   // ── callbacks scheduled during a tick ─────────────────────────────────────
 
   describe("callbacks scheduled during a tick", () => {
+    it("lets a due interval cancel a timeout scheduled for the same instant", async () => {
+      const callback = vi.fn();
+      const timeout = fake.setTimeout(callback, 50);
+      fake.setInterval(async () => {
+        await Promise.resolve();
+        fake.clearTimeout(timeout);
+      }, 50);
+
+      await fake.tickAsync(50);
+
+      expect(callback).not.toHaveBeenCalled();
+    });
+
     it("handles an interval registered inside another callback", async () => {
       let innerCount = 0;
 

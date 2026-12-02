@@ -2,9 +2,12 @@ import { ast, defineRule, registerDiagnostic } from "@biomejs/runtime/plugin";
 
 export const requireNativeVitestConfig = defineRule({
 	query: ast("JS_MODULE"),
-	run(module) {
+	run(module, context) {
 		const items = module.items;
 		const helpers = new Set<string>();
+		const isWeb = /(?:^|\/)apps\/web\/[^/]+$/.test(
+			context.filePath.replaceAll("\\", "/"),
+		);
 		for (const item of items) {
 			if (item.kind !== "JS_IMPORT") continue;
 			const clause = item.importClause;
@@ -22,7 +25,11 @@ export const requireNativeVitestConfig = defineRule({
 				)
 					continue;
 				const name = specifier.localName.nameToken;
-				if (name === "defineNativeConfig" || name === "defineBrowserConfig")
+				if (
+					name === "defineNativeConfig" ||
+					name === "defineBrowserConfig" ||
+					(isWeb && name === "defineWebConfig")
+				)
 					helpers.add(name);
 			}
 		}
@@ -41,7 +48,7 @@ export const requireNativeVitestConfig = defineRule({
 			registerDiagnostic(
 				module,
 				"error",
-				'requireNativeVitestConfig: Export the result of defineNativeConfig or defineBrowserConfig from "@wallpaperdb/vitest-config".',
+				'requireNativeVitestConfig: Use defineNativeConfig or defineBrowserConfig from "@wallpaperdb/vitest-config". The defineWebConfig helper is reserved for apps/web.',
 			);
 	},
 });

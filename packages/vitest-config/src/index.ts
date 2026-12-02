@@ -49,4 +49,10 @@ export function defineBrowserConfig<T extends BrowserTestConfig>(config: T) {
 	return mergeConfig<typeof defaults, BrowserTestConfig>(defaults, config);
 }
 
+export function defineWebConfig(config: object) {
+	return mergeConfig(mergeConfig(defaults, config), {
+		test: { experimental: { viteModuleRunner: true } },
+	});
+}
+
 export { compiledDependencySources } from "./defaults.js";

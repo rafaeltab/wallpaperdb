@@ -3,6 +3,28 @@ import { lint } from "./lint.ts";
 
 const factoryConfig = "apps/factory/vitest.integration.config.coverage.ts";
 
+const webConfig = `import { defineWebConfig } from "@wallpaperdb/vitest-config";
+	export default defineWebConfig({ test: {} });`;
+
+test("allows the Web runner in apps/web", () => {
+	expect(lint(webConfig, {}, "apps/web/vitest.config.ts")).toEqual([]);
+});
+
+test.each([
+	factoryConfig,
+	"apps/factory/frontend/vitest.config.ts",
+	"apps/web-e2e/vitest.config.ts",
+	"packages/react-muuri/vitest.config.ts",
+	"vitest.config.ts",
+])("restricts the Web runner in %s", (filename) => {
+	expect(lint(webConfig, {}, filename)).toEqual([
+		expect.objectContaining({
+			severity: "error",
+			message: expect.stringContaining("requireNativeVitestConfig:"),
+		}),
+	]);
+});
+
 test.each([
 	`import { defineBaseConfig } from "@wallpaperdb/vitest-config";
 	export default defineBaseConfig({ test: {} });`,

@@ -1,15 +1,22 @@
-import { loadEnv } from 'vite';
-import { defineNativeConfig } from '@wallpaperdb/vitest-config';
-import { configDefaults } from 'vitest/config';
+import { TanStackRouterVite } from '@tanstack/router-plugin/vite';
+import react from '@vitejs/plugin-react';
+import { defineWebConfig } from '@wallpaperdb/vitest-config';
+import { fileURLToPath } from 'node:url';
+import { configDefaults, type ViteUserConfig } from 'vitest/config';
 
 // Tests run in Node by default; .dom.test.ts(x) opts into browser setup.
-const domTests = ['build/compiled/test/**/*.dom.test.js'];
+const domTests = ['test/**/*.dom.test.{ts,tsx}'];
 
-export default defineNativeConfig({
+export const configuration = {
+  plugins: [TanStackRouterVite({ addExtensions: true }), react()],
+  resolve: { alias: { '#src': fileURLToPath(new URL('./src', import.meta.url)) } },
   test: {
     name: 'web',
     globals: true,
-    env: loadEnv('test', process.cwd(), 'VITE_'),
+    server: {
+      // Use the same built dependencies as the other Node suites.
+      deps: { external: [/\/packages\/(?:profile-markdown|react-muuri)\/dist\/src\//] },
+    },
     testTimeout: 10000,
     hookTimeout: 10000,
     projects: [
@@ -18,7 +25,7 @@ export default defineNativeConfig({
         test: {
           name: 'web-node',
           environment: 'node',
-          include: ['build/compiled/test/**/*.test.js', 'build/compiled/src/**/*.test.js'],
+          include: ['test/**/*.test.{ts,tsx}', 'src/**/*.test.{ts,tsx}'],
           exclude: [...configDefaults.exclude, ...domTests],
         },
       },
@@ -28,20 +35,18 @@ export default defineNativeConfig({
           name: 'web-dom',
           environment: 'jsdom',
           include: domTests,
-          setupFiles: ['./build/compiled/test/setup.js'],
+          setupFiles: ['./test/setup.ts'],
         },
       },
     ],
     coverage: {
       provider: 'v8',
-      allowExternal: true,
-      include: [
-        'build/compiled/src/**/*.js',
-        '**/packages/react-muuri/dist/src/**/*.js',
-        '**/packages/profile-markdown/dist/src/**/*.js',
-      ],
-      exclude: ['**/*.test.js', '**/routeTree.gen.js'],
+      // Vitest's Vite runner remaps external packages using transformed code.
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['**/*.test.{ts,tsx}', '**/*.d.ts', '**/routeTree.gen.ts'],
       reportsDirectory: './coverage/unit',
     },
   },
-});
+} satisfies ViteUserConfig;
+
+export default defineWebConfig(configuration);

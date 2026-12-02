@@ -34,6 +34,7 @@ export type {
   ReconciliationReason,
   RequiredCheck,
   PullRequestObservation,
+  ImplementationPublication,
   Delivery,
 } from './contract.js';
 

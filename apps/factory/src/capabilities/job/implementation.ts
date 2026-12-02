@@ -535,6 +535,13 @@ export const JobLive = Layer.effect(
           const intent = yield* store.read();
           return intent ? yield* observe(intent) : { kind: 'empty' as const };
         }),
+      readPublication: (actionId) =>
+        Effect.gen(function* () {
+          const intent = yield* store.read();
+          return intent?.actionId === actionId
+            ? (yield* store.readControl()).publication
+            : undefined;
+        }),
       resume: (command) =>
         Effect.gen(function* () {
           const intent = yield* store.read();

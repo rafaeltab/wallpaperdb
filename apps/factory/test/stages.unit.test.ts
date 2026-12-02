@@ -34,6 +34,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
   let now = 100;
   let accepted = false;
   let ci = false;
+  let ciPending = false;
   let ciUnavailable = false;
   let landed = false;
   let publicationAvailable = true;
@@ -46,18 +47,20 @@ async function verifyPublicationLifecycle(actionId?: string) {
     Layer.succeed(Time, { now: () => Effect.succeed(now) }),
     Layer.succeed(Issues, {
       pullRequest: (_intent, purpose) =>
-        ciUnavailable && purpose === undefined
-          ? Effect.fail(new Unavailable({ operation: 'controlled-ci-unavailable', cause: null }))
-          : !publicationAvailable
-            ? Effect.succeed({ kind: 'ambiguous' as const })
-            : Effect.succeed({
-                kind: 'found' as const,
-                number: 999,
-                url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-                commit: publishedCommit,
-                ready: ci,
-                landed,
-              }),
+        ciPending && purpose === undefined
+          ? Effect.never
+          : ciUnavailable && purpose === undefined
+            ? Effect.fail(new Unavailable({ operation: 'controlled-ci-unavailable', cause: null }))
+            : !publicationAvailable
+              ? Effect.succeed({ kind: 'ambiguous' as const })
+              : Effect.succeed({
+                  kind: 'found' as const,
+                  number: 999,
+                  url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+                  commit: publishedCommit,
+                  ready: ci,
+                  landed,
+                }),
       inspect: () =>
         Effect.succeed({
           open: true,
@@ -136,8 +139,10 @@ async function verifyPublicationLifecycle(actionId?: string) {
     delivery: { stage: 'publication' },
   });
   accepted = true;
-  ciUnavailable = actionId !== undefined;
-  const published = await run(Effect.flatMap(Job, (job) => job.status()));
+  ciPending = actionId !== undefined;
+  const published = await run(
+    Effect.flatMap(Job, (job) => job.status()).pipe(Effect.timeout('2 seconds'), Effect.orDie)
+  );
   expect(published).toMatchObject({ delivery: { stage: 'ci', ready: false, landed: false } });
   if (published.kind !== 'job') throw new Error('Expected owning job');
   expect(published.publication).toEqual(
@@ -149,7 +154,19 @@ async function verifyPublicationLifecycle(actionId?: string) {
         }
       : undefined
   );
-  ciUnavailable = false;
+  if (actionId) {
+    expect(await run(Effect.flatMap(Job, (job) => job.readPublication(actionId)))).toEqual(
+      published.publication
+    );
+    expect(await run(Effect.flatMap(Job, (job) => job.readPublication('another')))).toBeUndefined();
+    ciPending = false;
+    ciUnavailable = true;
+    expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
+      publication: published.publication,
+      delivery: { ready: false, activity: 'waiting-for-github' },
+    });
+    ciUnavailable = false;
+  }
   ci = true;
   expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
     delivery: { stage: 'ci', ready: true, landed: false, active: false },
@@ -1537,6 +1554,7 @@ it.each(['status', 'tick'] as const)(
                   issue === 577
                     ? {
                         retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+                        readPublication: () => Effect.succeed(undefined),
                         status: () =>
                           Effect.promise(async () => {
                             const value = await job.status();
@@ -1550,6 +1568,7 @@ it.each(['status', 'tick'] as const)(
                       }
                     : {
                         retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+                        readPublication: () => Effect.succeed(undefined),
                         status: () =>
                           Effect.succeed({
                             ...own,

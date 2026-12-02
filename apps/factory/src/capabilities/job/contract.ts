@@ -459,6 +459,10 @@ export interface Job {
   retry(command: Retry): Effect.Effect<StartResult, Unavailable>;
   start(command: Start): Effect.Effect<StartResult, Unavailable>;
   status(): Effect.Effect<Status, Unavailable>;
+  /** Read an accepted publication from the owning journal without reconciling CI. */
+  readPublication(
+    actionId: string
+  ): Effect.Effect<ImplementationPublication | undefined, Unavailable>;
   resume(command: Resume): Effect.Effect<StartResult, Unavailable>;
   cancel(jobId: string): Effect.Effect<StartResult, Unavailable>;
 }

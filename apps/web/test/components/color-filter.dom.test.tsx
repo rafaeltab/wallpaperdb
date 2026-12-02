@@ -47,18 +47,19 @@ describe('Color filter editor', () => {
     expect(changed).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Edit #004AFF' })).toHaveFocus();
   });
-  it.each(
-    COLOR_TARGETS
-  )('supports $name as a named target without silently assigning an amount', async (option) => {
-    const user = userEvent.setup();
-    const changed = vi.fn();
-    render(<Harness changed={changed} />);
-    await user.click(screen.getByRole('button', { name: 'Add color or feature' }));
-    await user.click(screen.getByRole('tab', { name: option.category }));
-    await user.click(screen.getByRole('button', { name: option.label }));
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(changed).toHaveBeenLastCalledWith([{ name: option.name, quality: 'FAVORITE' }]);
-  });
+  it.each(COLOR_TARGETS)(
+    'supports $name as a named target without silently assigning an amount',
+    async (option) => {
+      const user = userEvent.setup();
+      const changed = vi.fn();
+      render(<Harness changed={changed} />);
+      await user.click(screen.getByRole('button', { name: 'Add color or feature' }));
+      await user.click(screen.getByRole('tab', { name: option.category }));
+      await user.click(screen.getByRole('button', { name: option.label }));
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      expect(changed).toHaveBeenLastCalledWith([{ name: option.name, quality: 'FAVORITE' }]);
+    }
+  );
 });
 
 describe('Color preference constraints', () => {

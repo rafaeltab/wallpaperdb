@@ -11,9 +11,7 @@ interface FileCoverage {
 interface ReportContext {
 	getTree(kind: "flat"): {
 		visit(visitor: {
-			onDetail(node: {
-				getFileCoverage(): { toJSON(): FileCoverage };
-			}): void;
+			onDetail(node: { getFileCoverage(): { toJSON(): FileCoverage } }): void;
 		}): void;
 	};
 	writer: {

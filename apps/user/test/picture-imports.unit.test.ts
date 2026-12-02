@@ -167,19 +167,20 @@ describe('Initial picture import decisions', () => {
     expect(test.jobs.get('a_failed')?.attempts).toBe(0);
     expect(test.jobs.get('b_healthy')?.status).toBe('complete');
   });
-  it.each([
-    0, 12,
-  ])('continues after settlement fails for a job with %i preceding attempts', async (attempts) => {
-    const test = setup();
-    const job = test.jobs.get('a_failed');
-    if (!job) throw new Error('Expected the failing import');
-    job.attempts = attempts;
-    test.settlementFailures.add('a_failed');
-    expect(await test.run()).toEqual({ failed: 1 });
-    expect(test.jobs.get('b_healthy')?.status).toBe('complete');
-    expect(job.status).toBe('pending');
-    expect(job.leaseUntil.getTime()).toBe(61_000);
-  });
+  it.each([0, 12])(
+    'continues after settlement fails for a job with %i preceding attempts',
+    async (attempts) => {
+      const test = setup();
+      const job = test.jobs.get('a_failed');
+      if (!job) throw new Error('Expected the failing import');
+      job.attempts = attempts;
+      test.settlementFailures.add('a_failed');
+      expect(await test.run()).toEqual({ failed: 1 });
+      expect(test.jobs.get('b_healthy')?.status).toBe('complete');
+      expect(job.status).toBe('pending');
+      expect(job.leaseUntil.getTime()).toBe(61_000);
+    }
+  );
 
   it('visits work beyond a full batch of permanently failing claims and revisits failures on wrap', async () => {
     const poisoned = Array.from({ length: 100 }, (_, i) => `a_${String(i).padStart(3, '0')}`);
@@ -192,26 +193,26 @@ describe('Initial picture import decisions', () => {
     expect(await test.run()).toEqual({ failed: 99 });
     expect(test.jobs.get('a_000')?.status).toBe('complete');
   });
-  it.each([
-    'source-not-found',
-    'invalid-picture',
-  ])('completes %s imports permanently without staging or adopting a picture', async (failure) => {
-    const test = setup(['owner']);
-    if (failure === 'invalid-picture') {
-      test.source(() => Effect.succeed({ _tag: 'Downloaded', bytes: Buffer.from('<svg/>') }));
-      test.codec(() =>
-        Effect.succeed({
-          _tag: 'Rejected',
-          reason: 'invalid-picture',
-          message: 'Unsupported image',
-        })
-      );
+  it.each(['source-not-found', 'invalid-picture'])(
+    'completes %s imports permanently without staging or adopting a picture',
+    async (failure) => {
+      const test = setup(['owner']);
+      if (failure === 'invalid-picture') {
+        test.source(() => Effect.succeed({ _tag: 'Downloaded', bytes: Buffer.from('<svg/>') }));
+        test.codec(() =>
+          Effect.succeed({
+            _tag: 'Rejected',
+            reason: 'invalid-picture',
+            message: 'Unsupported image',
+          })
+        );
+      }
+      expect(await test.run()).toEqual({ failed: 0 });
+      expect(test.settlements).toMatchObject([{ permanent: true, job: { profileId: 'owner' } }]);
+      await test.run();
+      expect(test.downloads).toEqual(['https://img.clerk.com/owner?secret=captured']);
     }
-    expect(await test.run()).toEqual({ failed: 0 });
-    expect(test.settlements).toMatchObject([{ permanent: true, job: { profileId: 'owner' } }]);
-    await test.run();
-    expect(test.downloads).toEqual(['https://img.clerk.com/owner?secret=captured']);
-  });
+  );
 
   it('persists first retry backoff without preventing another due import from completing', async () => {
     const test = setup();

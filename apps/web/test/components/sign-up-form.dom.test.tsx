@@ -117,15 +117,22 @@ describe('SignUpForm', () => {
   });
 
   it('shows field and global errors together, preferring the email error', () => {
-    (useSignUp as Mock).mockReturnValue(mockSignUpReturn({
-      errors: {
-        fields: { emailAddress: { message: 'Email is taken' }, password: { message: 'Weak password' } },
-        global: [{ code: 'unknown', message: 'Try again later', longMessage: 'Try again later' }],
-      },
-    }));
+    (useSignUp as Mock).mockReturnValue(
+      mockSignUpReturn({
+        errors: {
+          fields: {
+            emailAddress: { message: 'Email is taken' },
+            password: { message: 'Weak password' },
+          },
+          global: [{ code: 'unknown', message: 'Try again later', longMessage: 'Try again later' }],
+        },
+      })
+    );
     render(<SignUpForm />);
-    expect(screen.getAllByRole('alert').map((alert) => alert.textContent))
-      .toEqual(['Email is taken', 'Try again later']);
+    expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+      'Email is taken',
+      'Try again later',
+    ]);
     expect(screen.queryByText('Weak password')).not.toBeInTheDocument();
   });
 

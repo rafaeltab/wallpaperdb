@@ -68,27 +68,42 @@ describe('Production telemetry composition', () => {
           yield* Effect.tryPromise(() => tester.setup());
           const s3 = tester.getS3();
           const config: Config = {
-            nodeEnv: 'test', port: 0, jpegQuality: 90, webpQuality: 90, pngCompressionLevel: 6,
-            s3Endpoint: s3.endpoints.fromHost, s3Region: 'us-east-1', s3Bucket: 'wallpapers',
-            s3AccessKeyId: s3.options.accessKey, s3SecretAccessKey: s3.options.secretKey,
-            natsUrl: tester.getNats().endpoints.fromHost, natsStream: 'WALLPAPER',
+            nodeEnv: 'test',
+            port: 0,
+            jpegQuality: 90,
+            webpQuality: 90,
+            pngCompressionLevel: 6,
+            s3Endpoint: s3.endpoints.fromHost,
+            s3Region: 'us-east-1',
+            s3Bucket: 'wallpapers',
+            s3AccessKeyId: s3.options.accessKey,
+            s3SecretAccessKey: s3.options.secretKey,
+            natsUrl: tester.getNats().endpoints.fromHost,
+            natsStream: 'WALLPAPER',
             otelServiceName: 'variant-generator-contract',
           };
           // Decorate the public port while retaining the production dependencies and tracer.
           // Only this test-owned span name is part of the telemetry contract.
-          const services = Layer.effect(Availability, Effect.gen(function* () {
-            const actual = yield* Availability;
-            return Availability.of({
-              health: (shuttingDown) => Effect.logInfo('Telemetry contract').pipe(
-                Effect.andThen(Metric.update(
-                  Metric.counter('telemetry.effect.contract', { incremental: true }), 7
-                )),
-                Effect.andThen(actual.health(shuttingDown)),
-                Effect.withSpan('telemetry.http.contract')
-              ),
-              ready: (shuttingDown, initialized) => actual.ready(shuttingDown, initialized),
-            });
-          })).pipe(Layer.provideMerge(variantGeneratorLayer(config, { otelHealthy: true })));
+          const services = Layer.effect(
+            Availability,
+            Effect.gen(function* () {
+              const actual = yield* Availability;
+              return Availability.of({
+                health: (shuttingDown) =>
+                  Effect.logInfo('Telemetry contract').pipe(
+                    Effect.andThen(
+                      Metric.update(
+                        Metric.counter('telemetry.effect.contract', { incremental: true }),
+                        7
+                      )
+                    ),
+                    Effect.andThen(actual.health(shuttingDown)),
+                    Effect.withSpan('telemetry.http.contract')
+                  ),
+                ready: (shuttingDown, initialized) => actual.ready(shuttingDown, initialized),
+              });
+            })
+          ).pipe(Layer.provideMerge(variantGeneratorLayer(config, { otelHealthy: true })));
           const app = yield* Effect.acquireRelease(
             Effect.tryPromise(() => createHttpApp({ nodeEnv: 'test', port: 0 }, services)),
             (app) => Effect.promise(() => app.close())
@@ -116,13 +131,15 @@ describe('Production telemetry composition', () => {
           return value;
         });
       }
-      expect(exportedMetrics).toContainEqual(expect.objectContaining({
-        name: 'telemetry.effect.contract',
-        sum: expect.objectContaining({
-          isMonotonic: true,
-          dataPoints: expect.arrayContaining([expect.objectContaining({ asDouble: 7 })]),
-        }),
-      }));
+      expect(exportedMetrics).toContainEqual(
+        expect.objectContaining({
+          name: 'telemetry.effect.contract',
+          sum: expect.objectContaining({
+            isMonotonic: true,
+            dataPoints: expect.arrayContaining([expect.objectContaining({ asDouble: 7 })]),
+          }),
+        })
+      );
       const spans: unknown[] = [];
       for (const body of exported.get('/v1/traces') ?? []) {
         JSON.parse(body, (key, value: unknown) => {

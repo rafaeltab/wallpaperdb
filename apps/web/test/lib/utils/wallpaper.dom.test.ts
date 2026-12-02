@@ -163,11 +163,7 @@ describe('wallpaper utilities', () => {
   });
 
   describe('sortVariantsByQuality', () => {
-    const createVariant = (
-      width: number,
-      height: number,
-      format = 'image/jpeg',
-    ): Variant => ({
+    const createVariant = (width: number, height: number, format = 'image/jpeg'): Variant => ({
       width,
       height,
       aspectRatio: width / height,
@@ -284,9 +280,7 @@ describe('wallpaper utilities', () => {
         put: vi.fn(() => Promise.resolve()),
       };
 
-      vi.spyOn(globalThis.caches, 'open').mockResolvedValue(
-        mockCache as unknown as Cache,
-      );
+      vi.spyOn(globalThis.caches, 'open').mockResolvedValue(mockCache as unknown as Cache);
 
       // Mock fetch
       mockFetch = vi.fn();
@@ -374,10 +368,7 @@ describe('wallpaper utilities', () => {
 
         await downloadVariant(mockVariant);
 
-        expect(mockCache.put).toHaveBeenCalledWith(
-          mockVariant.url,
-          expect.any(Response),
-        );
+        expect(mockCache.put).toHaveBeenCalledWith(mockVariant.url, expect.any(Response));
       });
 
       it('triggers browser download with fetched blob', async () => {
@@ -441,7 +432,7 @@ describe('wallpaper utilities', () => {
     describe('Cache API Unavailable', () => {
       beforeEach(() => {
         vi.spyOn(globalThis.caches, 'open').mockRejectedValueOnce(
-          new Error('Cache API not available'),
+          new Error('Cache API not available')
         );
       });
 
@@ -482,14 +473,14 @@ describe('wallpaper utilities', () => {
         mockFetch.mockRejectedValueOnce(new Error('Network error'));
 
         // Should not throw
-        await expect(downloadVariant(mockVariant)).rejects.toThrow(
-          'Network error',
-        );
+        await expect(downloadVariant(mockVariant)).rejects.toThrow('Network error');
       });
 
       it('handles fetch returning non-ok response', async () => {
         mockCache.match.mockResolvedValueOnce(undefined);
-        mockFetch.mockResolvedValueOnce(new Response(null, { status: 404, statusText: 'Not Found' }));
+        mockFetch.mockResolvedValueOnce(
+          new Response(null, { status: 404, statusText: 'Not Found' })
+        );
 
         await expect(downloadVariant(mockVariant)).rejects.toThrow();
       });

@@ -50,7 +50,9 @@ export class InProcessVariantGeneratorTesterBuilder extends BaseTesterBuilder<
           if (!s3 || !nats) throw new Error('S3 and NATS are required');
           const config: Config = {
             nodeEnv: 'test',
-            jpegQuality: 90, webpQuality: 90, pngCompressionLevel: 6,
+            jpegQuality: 90,
+            webpQuality: 90,
+            pngCompressionLevel: 6,
             port: 3006,
             s3Endpoint: s3.endpoints.fromHost,
             s3AccessKeyId: s3.options.accessKey,

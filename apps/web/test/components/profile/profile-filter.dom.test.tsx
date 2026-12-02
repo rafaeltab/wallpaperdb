@@ -39,9 +39,11 @@ describe('Profile wallpaper filter', () => {
     mockFetch.mockResolvedValue(response({ profile: { ...ada, biographyMarkdown: '' } }));
     const onChange = vi.fn();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}>
-      <ProfileFilter profileId={ada.id} collapsed onChange={onChange} />
-    </QueryClientProvider>);
+    render(
+      <QueryClientProvider client={client}>
+        <ProfileFilter profileId={ada.id} collapsed onChange={onChange} />
+      </QueryClientProvider>
+    );
     expect(await screen.findByText('@ada-lovelace')).toBeInTheDocument();
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Clear Profile filter' }));
@@ -50,17 +52,24 @@ describe('Profile wallpaper filter', () => {
   });
 
   it('searches a Handle alias and selects the current Profile identity by its exact ID', async () => {
-    mockFetch.mockResolvedValue(response({
-      searchProfiles: {
-        edges: [{ node: ada }],
-        pageInfo: { hasNextPage: false, hasPreviousPage: false },
-      },
-    }));
+    mockFetch.mockResolvedValue(
+      response({
+        searchProfiles: {
+          edges: [{ node: ada }],
+          pageInfo: { hasNextPage: false, hasPreviousPage: false },
+        },
+      })
+    );
     const user = userEvent.setup();
     const { onChange } = renderFilter();
     await user.type(screen.getByRole('searchbox', { name: 'Profile' }), ' countess ');
-    const result = await screen.findByRole('button', { name: 'Select Ada Lovelace (@ada-lovelace)' });
-    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute('src', ada.picture.url);
+    const result = await screen.findByRole('button', {
+      name: 'Select Ada Lovelace (@ada-lovelace)',
+    });
+    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
+      'src',
+      ada.picture.url
+    );
     expect(onChange).not.toHaveBeenCalled();
     const [, init] = mockFetch.mock.calls[0] as [string, RequestInit];
     expect(JSON.parse(init.body as string)).toMatchObject({
@@ -90,19 +99,33 @@ describe('Profile wallpaper filter', () => {
 
   it('explains search loading, failure, and empty results while allowing a retry', async () => {
     let rejectSearch: (error: Error) => void = () => {};
-    mockFetch.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSearch = reject; }));
+    mockFetch.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSearch = reject;
+        })
+    );
     const user = userEvent.setup();
     const { onChange } = renderFilter();
     await user.type(screen.getByRole('searchbox', { name: 'Profile' }), 'missing');
     expect(await screen.findByRole('status')).toHaveTextContent('Searching Profiles…');
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
     rejectSearch(new Error('offline'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not search Profiles. Try again.');
-    mockFetch.mockResolvedValueOnce(response({ searchProfiles: {
-      edges: [], pageInfo: { hasNextPage: false, hasPreviousPage: false },
-    } }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not search Profiles. Try again.'
+    );
+    mockFetch.mockResolvedValueOnce(
+      response({
+        searchProfiles: {
+          edges: [],
+          pageInfo: { hasNextPage: false, hasPreviousPage: false },
+        },
+      })
+    );
     await user.click(screen.getByRole('button', { name: 'Retry Profile search' }));
-    expect(await screen.findByText('No Profiles found. Try another Handle or Display name.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('No Profiles found. Try another Handle or Display name.')
+    ).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -110,7 +133,9 @@ describe('Profile wallpaper filter', () => {
     mockFetch.mockRejectedValueOnce(new Error('offline'));
     const user = userEvent.setup();
     const { onChange } = renderFilter(ada.id);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the selected Profile.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load the selected Profile.'
+    );
     expect(onChange).not.toHaveBeenCalled();
     mockFetch.mockResolvedValueOnce(response({ profile: null }));
     await user.click(screen.getByRole('button', { name: 'Retry selected Profile' }));
@@ -121,29 +146,48 @@ describe('Profile wallpaper filter', () => {
   });
 
   it('loads another page with its opaque cursor and can select a later result', async () => {
-    mockFetch.mockResolvedValueOnce(response({ searchProfiles: {
-      edges: [{ node: ada }],
-      pageInfo: { hasNextPage: true, hasPreviousPage: false, endCursor: 'opaque_cursor' },
-    } }));
+    mockFetch.mockResolvedValueOnce(
+      response({
+        searchProfiles: {
+          edges: [{ node: ada }],
+          pageInfo: { hasNextPage: true, hasPreviousPage: false, endCursor: 'opaque_cursor' },
+        },
+      })
+    );
     const user = userEvent.setup();
     const { onChange } = renderFilter();
     await user.type(screen.getByRole('searchbox', { name: 'Profile' }), 'ada');
     const loadMore = await screen.findByRole('button', { name: 'Load more Profiles' });
-    mockFetch.mockResolvedValueOnce(response({ searchProfiles: {
-      edges: [{ node: { ...ada, id: 'user_Grace', handle: 'grace', displayName: 'Grace Hopper' } }],
-      pageInfo: { hasNextPage: false, hasPreviousPage: true },
-    } }));
+    mockFetch.mockResolvedValueOnce(
+      response({
+        searchProfiles: {
+          edges: [
+            { node: { ...ada, id: 'user_Grace', handle: 'grace', displayName: 'Grace Hopper' } },
+          ],
+          pageInfo: { hasNextPage: false, hasPreviousPage: true },
+        },
+      })
+    );
     await user.click(loadMore);
     await user.click(await screen.findByRole('button', { name: 'Select Grace Hopper (@grace)' }));
     const [, init] = mockFetch.mock.calls[1] as [string, RequestInit];
-    expect(JSON.parse(init.body as string).variables).toEqual({ query: 'ada', first: 10, after: 'opaque_cursor' });
+    expect(JSON.parse(init.body as string).variables).toEqual({
+      query: 'ada',
+      first: 10,
+      after: 'opaque_cursor',
+    });
     expect(onChange).toHaveBeenCalledWith('user_Grace');
   });
 
   it('accepts a displayed @Handle and does not search a lone @', async () => {
-    mockFetch.mockResolvedValue(response({ searchProfiles: {
-      edges: [{ node: ada }], pageInfo: { hasNextPage: false, hasPreviousPage: false },
-    } }));
+    mockFetch.mockResolvedValue(
+      response({
+        searchProfiles: {
+          edges: [{ node: ada }],
+          pageInfo: { hasNextPage: false, hasPreviousPage: false },
+        },
+      })
+    );
     const user = userEvent.setup();
     renderFilter();
     await user.type(screen.getByRole('searchbox', { name: 'Profile' }), '@');
@@ -156,19 +200,31 @@ describe('Profile wallpaper filter', () => {
   });
 
   it('keeps existing results and retries a failed next page with the same cursor', async () => {
-    mockFetch.mockResolvedValueOnce(response({ searchProfiles: {
-      edges: [{ node: ada }], pageInfo: { hasNextPage: true, hasPreviousPage: false, endCursor: 'cursor_ada' },
-    } }));
+    mockFetch.mockResolvedValueOnce(
+      response({
+        searchProfiles: {
+          edges: [{ node: ada }],
+          pageInfo: { hasNextPage: true, hasPreviousPage: false, endCursor: 'cursor_ada' },
+        },
+      })
+    );
     const user = userEvent.setup();
     renderFilter();
     await user.type(screen.getByRole('searchbox', { name: 'Profile' }), 'ada');
     mockFetch.mockRejectedValueOnce(new Error('offline'));
     await user.click(await screen.findByRole('button', { name: 'Load more Profiles' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load more Profiles.');
-    expect(screen.getByRole('button', { name: 'Select Ada Lovelace (@ada-lovelace)' })).toBeInTheDocument();
-    mockFetch.mockResolvedValueOnce(response({ searchProfiles: {
-      edges: [], pageInfo: { hasNextPage: false, hasPreviousPage: true },
-    } }));
+    expect(
+      screen.getByRole('button', { name: 'Select Ada Lovelace (@ada-lovelace)' })
+    ).toBeInTheDocument();
+    mockFetch.mockResolvedValueOnce(
+      response({
+        searchProfiles: {
+          edges: [],
+          pageInfo: { hasNextPage: false, hasPreviousPage: true },
+        },
+      })
+    );
     await user.click(screen.getByRole('button', { name: 'Retry loading more Profiles' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     expect(mockFetch).toHaveBeenCalledTimes(3);
@@ -178,28 +234,50 @@ describe('Profile wallpaper filter', () => {
 
   it('ignores late results from an earlier query and hides results immediately when text changes', async () => {
     let resolveEarlier: (value: Response) => void = () => {};
-    mockFetch.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveEarlier = resolve; }));
+    mockFetch.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveEarlier = resolve;
+        })
+    );
     const user = userEvent.setup();
     const { onChange } = renderFilter();
     const input = screen.getByRole('searchbox', { name: 'Profile' });
     await user.type(input, 'ada');
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
-    mockFetch.mockResolvedValueOnce(response({ searchProfiles: {
-      edges: [{ node: { ...ada, id: 'user_Grace', handle: 'grace', displayName: 'Grace Hopper' } }],
-      pageInfo: { hasNextPage: false, hasPreviousPage: false },
-    } }));
+    mockFetch.mockResolvedValueOnce(
+      response({
+        searchProfiles: {
+          edges: [
+            { node: { ...ada, id: 'user_Grace', handle: 'grace', displayName: 'Grace Hopper' } },
+          ],
+          pageInfo: { hasNextPage: false, hasPreviousPage: false },
+        },
+      })
+    );
     await user.clear(input);
     await user.type(input, 'grace');
     await screen.findByRole('button', { name: 'Select Grace Hopper (@grace)' });
     await act(async () => {
-      resolveEarlier(response({ searchProfiles: {
-        edges: [{ node: ada }], pageInfo: { hasNextPage: false, hasPreviousPage: false },
-      } }));
+      resolveEarlier(
+        response({
+          searchProfiles: {
+            edges: [{ node: ada }],
+            pageInfo: { hasNextPage: false, hasPreviousPage: false },
+          },
+        })
+      );
     });
-    expect(screen.queryByRole('button', { name: 'Select Ada Lovelace (@ada-lovelace)' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Select Grace Hopper (@grace)' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Select Ada Lovelace (@ada-lovelace)' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Select Grace Hopper (@grace)' })
+    ).toBeInTheDocument();
     await user.type(input, 'x');
-    expect(screen.queryByRole('button', { name: 'Select Grace Hopper (@grace)' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Select Grace Hopper (@grace)' })
+    ).not.toBeInTheDocument();
     await user.clear(input);
     expect(screen.queryByRole('list', { name: 'Matching Profiles' })).not.toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
@@ -209,28 +287,44 @@ describe('Profile wallpaper filter', () => {
 describe('Profile filter admission errors', () => {
   beforeEach(() => mockFetch.mockReset());
   it.each([429, 503])('explains HTTP %s for a selected Profile', async (status) => {
-    mockFetch.mockImplementation(() => Promise.resolve(new Response('{}', { status, headers: { 'retry-after': '0' } })));
+    mockFetch.mockImplementation(() =>
+      Promise.resolve(new Response('{}', { status, headers: { 'retry-after': '0' } }))
+    );
     const { client } = renderFilter(ada.id);
     expect(await screen.findByRole('alert')).toHaveTextContent(status === 429 ? 'network' : 'busy');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry selected Profile' })).toBeEnabled());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Retry selected Profile' })).toBeEnabled()
+    );
     expect(mockFetch).toHaveBeenCalledTimes(status === 429 ? 2 : 1);
     client.clear();
   });
 
   it.each([429, 503])('keeps Profile results before an HTTP %s next-page error', async (status) => {
-    mockFetch.mockResolvedValueOnce(response({ searchProfiles: {
-      edges: [{ node: ada }], pageInfo: { hasNextPage: true, endCursor: 'cursor_ada' },
-    } }));
+    mockFetch.mockResolvedValueOnce(
+      response({
+        searchProfiles: {
+          edges: [{ node: ada }],
+          pageInfo: { hasNextPage: true, endCursor: 'cursor_ada' },
+        },
+      })
+    );
     const user = userEvent.setup();
     const { client } = renderFilter();
     await user.type(screen.getByRole('searchbox', { name: 'Profile' }), 'ada');
     await screen.findByRole('button', { name: 'Load more Profiles' });
-    mockFetch.mockImplementation(() => Promise.resolve(new Response('{}', { status, headers: { 'retry-after': '0' } })));
+    mockFetch.mockImplementation(() =>
+      Promise.resolve(new Response('{}', { status, headers: { 'retry-after': '0' } }))
+    );
     await user.click(screen.getByRole('button', { name: 'Load more Profiles' }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(status === 429 ? 'network' : 'busy');
-    expect(screen.getByRole('list', { name: 'Matching Profiles' }).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry loading more Profiles' })).toBeEnabled());
+    expect(
+      screen.getByRole('list', { name: 'Matching Profiles' }).compareDocumentPosition(alert) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Retry loading more Profiles' })).toBeEnabled()
+    );
     expect(mockFetch).toHaveBeenCalledTimes(status === 429 ? 3 : 2);
     client.clear();
   });

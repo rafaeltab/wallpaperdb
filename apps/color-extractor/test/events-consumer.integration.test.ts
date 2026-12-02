@@ -377,54 +377,53 @@ it('preserves binary occurrence metadata through quarantine and successful opera
   }
 });
 
-it.each([
-  { max_bytes: -1 },
-  { max_age: 300 * 1_000_000_000 },
-  { max_msgs_per_subject: 1 },
-])('refuses incompatible quarantine policy %j without overwriting it', async (override) => {
-  const options = {
-    url: tester.nats.config.endpoints.fromHost,
-    stream: 'WALLPAPER',
-    serviceName: 'quarantine-config-contract',
-  };
-  const makeRuntime = () =>
-    ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
-        Layer.provide(Layer.succeed(ExtractColors, { extract: () => Effect.die('no input') }))
-      )
-    );
-  const initial = makeRuntime();
-  const manager = await (await tester.nats.getConnection()).jetstreamManager();
-  await initial.runPromise(ConsumerHealth);
-  await initial.dispose();
-  const config = (await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).config;
-  expect(config).toMatchObject({
-    retention: 'limits',
-    storage: 'file',
-    discard: 'new',
-    max_bytes: 1024 * 1024 * 1024,
-    max_age: 30 * 24 * 60 * 60 * 1_000_000_000,
-  });
-  await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', override);
-  const incompatible = makeRuntime();
-  try {
-    await expect(incompatible.runPromise(ConsumerHealth)).rejects.toMatchObject({
-      _tag: 'ExtractionUnavailable',
-      operation: 'configure-quarantine',
-    });
-    expect((await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).config).toMatchObject(
-      override
-    );
-  } finally {
-    await incompatible.dispose();
-    await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', {
+it.each([{ max_bytes: -1 }, { max_age: 300 * 1_000_000_000 }, { max_msgs_per_subject: 1 }])(
+  'refuses incompatible quarantine policy %j without overwriting it',
+  async (override) => {
+    const options = {
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'quarantine-config-contract',
+    };
+    const makeRuntime = () =>
+      ManagedRuntime.make(
+        natsConsumerLayer(options).pipe(
+          Layer.provide(natsEventsLayer(options)),
+          Layer.provide(Layer.succeed(ExtractColors, { extract: () => Effect.die('no input') }))
+        )
+      );
+    const initial = makeRuntime();
+    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    await initial.runPromise(ConsumerHealth);
+    await initial.dispose();
+    const config = (await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).config;
+    expect(config).toMatchObject({
+      retention: 'limits',
+      storage: 'file',
+      discard: 'new',
       max_bytes: 1024 * 1024 * 1024,
       max_age: 30 * 24 * 60 * 60 * 1_000_000_000,
-      max_msgs_per_subject: -1,
     });
+    await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', override);
+    const incompatible = makeRuntime();
+    try {
+      await expect(incompatible.runPromise(ConsumerHealth)).rejects.toMatchObject({
+        _tag: 'ExtractionUnavailable',
+        operation: 'configure-quarantine',
+      });
+      expect((await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).config).toMatchObject(
+        override
+      );
+    } finally {
+      await incompatible.dispose();
+      await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', {
+        max_bytes: 1024 * 1024 * 1024,
+        max_age: 30 * 24 * 60 * 60 * 1_000_000_000,
+        max_msgs_per_subject: -1,
+      });
+    }
   }
-});
+);
 
 const decodeManifest = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -493,146 +492,45 @@ it('durably quarantines an invalid body at the broker payload limit without losi
   }
 });
 
-it.each([
-  false,
-  true,
-])('resumes a rejected chunk handoff after capacity recovery (purge partial records: %s)', async (purgePartial) => {
-  let attempts = 0;
-  const options = {
-    url: tester.nats.config.endpoints.fromHost,
-    stream: 'WALLPAPER',
-    serviceName: 'quarantine-partial-contract',
-    retryDelayMs: 20,
-  };
-  const makeRuntime = () =>
-    ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
-        Layer.provide(
-          Layer.succeed(ExtractColors, {
-            extract: () =>
-              Effect.suspend(() => {
-                attempts++;
-                return Effect.fail(
-                  new ExtractionUnavailable({ operation: 'controlled', cause: 'offline' })
-                );
-              }),
-          })
-        )
-      )
-    );
-  let runtime = makeRuntime();
-  const manager = await (await tester.nats.getConnection()).jetstreamManager();
-  try {
-    await runtime.runPromise(ConsumerHealth);
-    await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msg_size: 2048, max_msgs: 1 });
-    const event = upload('partial-quarantine');
-    event.wallpaper.originalFilename = 'x'.repeat(8192);
-    const payload = new TextEncoder().encode(JSON.stringify(event));
-    await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
-    await expect
-      .poll(
-        async () =>
-          (await manager.consumers.info('WALLPAPER', 'color-extractor-wallpaper-uploaded-consumer'))
-            .delivered.consumer_seq,
-        { timeout: 5000 }
-      )
-      .toBeGreaterThanOrEqual(4);
-    // Delivery does not mean the failed handoff has finished. Drain the writer before
-    // changing capacity or purging partial records that it may still be verifying.
-    await runtime.dispose();
-    expect(attempts).toBe(3);
-    expect((await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).state.messages).toBe(1);
-    expect(
-      (await manager.consumers.info('WALLPAPER', 'color-extractor-wallpaper-uploaded-consumer'))
-        .num_ack_pending
-    ).toBe(1);
-    if (purgePartial) await manager.streams.purge('COLOR_EXTRACTOR_QUARANTINE');
-    await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msgs: -1 });
-    runtime = makeRuntime();
-    await runtime.runPromise(ConsumerHealth);
-    await expect
-      .poll(
-        async () =>
-          (await manager.consumers.info('WALLPAPER', 'color-extractor-wallpaper-uploaded-consumer'))
-            .num_ack_pending,
-        { timeout: 5000 }
-      )
-      .toBe(0);
-    expect(attempts).toBe(3);
-    const manifest = decodeManifest(
-      (
-        await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', {
-          last_by_subj: 'color-extractor.quarantine',
-        })
-      ).json()
-    );
-    const chunks = await Promise.all(
-      manifest.sequences.map(
-        async (seq: number) =>
-          (await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', { seq })).data
-      )
-    );
-    expect(Buffer.concat(chunks)).toEqual(Buffer.from(payload));
-    expect((await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).state.messages).toBe(
-      manifest.chunkCount + 1
-    );
-  } finally {
-    await runtime.dispose();
-    await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msg_size: -1, max_msgs: -1 });
-  }
-});
-
-it.each([
-  'single',
-  'chunked',
-])('preserves repeated CloudEvent values through %s quarantine and replay', async (mode) => {
-  const fixture = uploadEnvelopeConformance().find(
-    (entry) => entry.name === 'repeated binary source'
-  );
-  if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
-  fixture.metadata.set('ce-customextension', 'retained-extension');
-  const originalHeaders = fixture.metadata;
-  const options = {
-    url: tester.nats.config.endpoints.fromHost,
-    stream: 'WALLPAPER',
-    serviceName: 'repeated-header-replay',
-  };
-  let calls = 0;
-  const runtime = ManagedRuntime.make(
-    natsConsumerLayer(options).pipe(
-      Layer.provide(natsEventsLayer(options)),
-      Layer.provide(
-        Layer.succeed(ExtractColors, {
-          extract: () =>
-            Effect.sync(() => {
-              calls++;
-              throw new Error('Ambiguous input reached capability');
-            }),
-        })
-      )
-    )
-  );
-  const manager = await (await tester.nats.getConnection()).jetstreamManager();
-  try {
-    await runtime.runPromise(ConsumerHealth);
-    if (mode === 'chunked')
-      await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msg_size: 4096 });
-    let payload =
-      mode === 'single'
-        ? fixture.payload
-        : new TextEncoder().encode(
-            JSON.stringify({
-              ...JSON.parse(new TextDecoder().decode(fixture.payload)),
-              padding: 'x'.repeat(16000),
+it.each([false, true])(
+  'resumes a rejected chunk handoff after capacity recovery (purge partial records: %s)',
+  async (purgePartial) => {
+    let attempts = 0;
+    const options = {
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'quarantine-partial-contract',
+      retryDelayMs: 20,
+    };
+    const makeRuntime = () =>
+      ManagedRuntime.make(
+        natsConsumerLayer(options).pipe(
+          Layer.provide(natsEventsLayer(options)),
+          Layer.provide(
+            Layer.succeed(ExtractColors, {
+              extract: () =>
+                Effect.suspend(() => {
+                  attempts++;
+                  return Effect.fail(
+                    new ExtractionUnavailable({ operation: 'controlled', cause: 'offline' })
+                  );
+                }),
             })
-          );
-    const originalBytes = payload;
-    let metadata = originalHeaders;
-    for (let replay = 0; replay < 2; replay++) {
-      const ack = await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload, {
-        headers: metadata,
+          )
+        )
+      );
+    let runtime = makeRuntime();
+    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    try {
+      await runtime.runPromise(ConsumerHealth);
+      await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', {
+        max_msg_size: 2048,
+        max_msgs: 1,
       });
+      const event = upload('partial-quarantine');
+      event.wallpaper.originalFilename = 'x'.repeat(8192);
+      const payload = new TextEncoder().encode(JSON.stringify(event));
+      await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
       await expect
         .poll(
           async () =>
@@ -641,37 +539,152 @@ it.each([
                 'WALLPAPER',
                 'color-extractor-wallpaper-uploaded-consumer'
               )
-            ).ack_floor.stream_seq
+            ).delivered.consumer_seq,
+          { timeout: 5000 }
         )
-        .toBe(ack.seq);
-      const stored = await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', {
-        last_by_subj: 'color-extractor.quarantine',
-      });
-      const chunks =
-        mode === 'single'
-          ? []
-          : await Promise.all(
-              decodeManifest(stored.json()).sequences.map(
-                async (seq) =>
-                  (await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', { seq })).data
+        .toBeGreaterThanOrEqual(4);
+      // Delivery does not mean the failed handoff has finished. Drain the writer before
+      // changing capacity or purging partial records that it may still be verifying.
+      await runtime.dispose();
+      expect(attempts).toBe(3);
+      expect((await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).state.messages).toBe(1);
+      expect(
+        (await manager.consumers.info('WALLPAPER', 'color-extractor-wallpaper-uploaded-consumer'))
+          .num_ack_pending
+      ).toBe(1);
+      if (purgePartial) await manager.streams.purge('COLOR_EXTRACTOR_QUARANTINE');
+      await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msgs: -1 });
+      runtime = makeRuntime();
+      await runtime.runPromise(ConsumerHealth);
+      await expect
+        .poll(
+          async () =>
+            (
+              await manager.consumers.info(
+                'WALLPAPER',
+                'color-extractor-wallpaper-uploaded-consumer'
               )
-            );
-      const restored = decodeQuarantineReplay(
-        { data: stored.data, headers: stored.header },
-        chunks
+            ).num_ack_pending,
+          { timeout: 5000 }
+        )
+        .toBe(0);
+      expect(attempts).toBe(3);
+      const manifest = decodeManifest(
+        (
+          await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', {
+            last_by_subj: 'color-extractor.quarantine',
+          })
+        ).json()
       );
-      for (const key of originalHeaders.keys())
-        expect(restored.headers.values(key)).toEqual(originalHeaders.values(key));
-      payload = restored.data;
-      expect(Buffer.from(payload)).toEqual(Buffer.from(originalBytes));
-      metadata = restored.headers;
-      expect(calls).toBe(0);
+      const chunks = await Promise.all(
+        manifest.sequences.map(
+          async (seq: number) =>
+            (await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', { seq })).data
+        )
+      );
+      expect(Buffer.concat(chunks)).toEqual(Buffer.from(payload));
+      expect((await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE')).state.messages).toBe(
+        manifest.chunkCount + 1
+      );
+    } finally {
+      await runtime.dispose();
+      await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', {
+        max_msg_size: -1,
+        max_msgs: -1,
+      });
     }
-  } finally {
-    await runtime.dispose();
-    await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msg_size: -1 });
   }
-});
+);
+
+it.each(['single', 'chunked'])(
+  'preserves repeated CloudEvent values through %s quarantine and replay',
+  async (mode) => {
+    const fixture = uploadEnvelopeConformance().find(
+      (entry) => entry.name === 'repeated binary source'
+    );
+    if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
+    fixture.metadata.set('ce-customextension', 'retained-extension');
+    const originalHeaders = fixture.metadata;
+    const options = {
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'repeated-header-replay',
+    };
+    let calls = 0;
+    const runtime = ManagedRuntime.make(
+      natsConsumerLayer(options).pipe(
+        Layer.provide(natsEventsLayer(options)),
+        Layer.provide(
+          Layer.succeed(ExtractColors, {
+            extract: () =>
+              Effect.sync(() => {
+                calls++;
+                throw new Error('Ambiguous input reached capability');
+              }),
+          })
+        )
+      )
+    );
+    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    try {
+      await runtime.runPromise(ConsumerHealth);
+      if (mode === 'chunked')
+        await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msg_size: 4096 });
+      let payload =
+        mode === 'single'
+          ? fixture.payload
+          : new TextEncoder().encode(
+              JSON.stringify({
+                ...JSON.parse(new TextDecoder().decode(fixture.payload)),
+                padding: 'x'.repeat(16000),
+              })
+            );
+      const originalBytes = payload;
+      let metadata = originalHeaders;
+      for (let replay = 0; replay < 2; replay++) {
+        const ack = await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload, {
+          headers: metadata,
+        });
+        await expect
+          .poll(
+            async () =>
+              (
+                await manager.consumers.info(
+                  'WALLPAPER',
+                  'color-extractor-wallpaper-uploaded-consumer'
+                )
+              ).ack_floor.stream_seq
+          )
+          .toBe(ack.seq);
+        const stored = await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', {
+          last_by_subj: 'color-extractor.quarantine',
+        });
+        const chunks =
+          mode === 'single'
+            ? []
+            : await Promise.all(
+                decodeManifest(stored.json()).sequences.map(
+                  async (seq) =>
+                    (await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', { seq })).data
+                )
+              );
+        const restored = decodeQuarantineReplay(
+          { data: stored.data, headers: stored.header },
+          chunks
+        );
+        for (const key of originalHeaders.keys())
+          expect(restored.headers.values(key)).toEqual(originalHeaders.values(key));
+        payload = restored.data;
+        expect(Buffer.from(payload)).toEqual(Buffer.from(originalBytes));
+        metadata = restored.headers;
+        expect(calls).toBe(0);
+      }
+    } finally {
+      await runtime.dispose();
+      await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_msg_size: -1 });
+    }
+  }
+);
 
 it('repairs a deduplicated legacy quarantine receipt that lost repeated headers', async () => {
   const fixture = uploadEnvelopeConformance().find(

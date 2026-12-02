@@ -34,10 +34,7 @@ export const configuration = {
         extends: true,
         test: {
           name: 'gateway-unit',
-          include: [
-            `${output}test/**/*.unit.test.js`,
-            `${output}src/**/*.unit.test.js`,
-          ],
+          include: [`${output}test/**/*.unit.test.js`, `${output}src/**/*.unit.test.js`],
         },
       },
       {

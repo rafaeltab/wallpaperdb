@@ -124,17 +124,20 @@ it.each(['absent', 'ambiguous'] as const)(
                 setInterval(handler, ms === 1000 ? 250 : ms, ...args)
               )
           : undefined;
-      const running = await startFactory({
-        FACTORY_AGENT_RECONCILIATION_LIMIT: '0',
-        FACTORY_PROJECT: host.repository,
-        ...host.mcpEnvironment,
-        FACTORY_T3_PROJECT_ID: 'project-id',
-        FACTORY_BASE: host.base,
-        FACTORY_T3_BINARY: host.binary,
-        FACTORY_STATE: state,
-        FACTORY_PORT: '0',
-        FACTORY_OTEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
-      }, { metricsExportIntervalMs: 250 }).finally(() => {
+      const running = await startFactory(
+        {
+          FACTORY_AGENT_RECONCILIATION_LIMIT: '0',
+          FACTORY_PROJECT: host.repository,
+          ...host.mcpEnvironment,
+          FACTORY_T3_PROJECT_ID: 'project-id',
+          FACTORY_BASE: host.base,
+          FACTORY_T3_BINARY: host.binary,
+          FACTORY_STATE: state,
+          FACTORY_PORT: '0',
+          FACTORY_OTEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
+        },
+        { metricsExportIntervalMs: 250 }
+      ).finally(() => {
         intervals?.mockRestore();
       });
       const waitForJob = (expected: object) =>

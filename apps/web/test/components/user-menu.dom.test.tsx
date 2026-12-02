@@ -10,8 +10,23 @@ vi.mock('@clerk/react', () => ({
 }));
 
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children, to, params, ...props }: { children: React.ReactNode; to: string; params?: Record<string, string> }) => (
-    <a href={Object.entries(params ?? {}).reduce((href, [key, value]) => href.replace(`$${key}`, value), to)} {...props}>
+  Link: ({
+    children,
+    to,
+    params,
+    ...props
+  }: {
+    children: React.ReactNode;
+    to: string;
+    params?: Record<string, string>;
+  }) => (
+    <a
+      href={Object.entries(params ?? {}).reduce(
+        (href, [key, value]) => href.replace(`$${key}`, value),
+        to
+      )}
+      {...props}
+    >
       {children}
     </a>
   ),
@@ -87,8 +102,13 @@ describe('UserMenu', () => {
       })
     );
     expect(screen.getByRole('status')).toHaveTextContent('Loading profile picture');
-    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute('src', '/asset/profile-pictures/owner_picture');
-    expect(screen.getByTestId('user-menu-trigger')).toHaveAccessibleName("Ada Lovelace's profile picture Ada Lovelace");
+    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
+      'src',
+      '/asset/profile-pictures/owner_picture'
+    );
+    expect(screen.getByTestId('user-menu-trigger')).toHaveAccessibleName(
+      "Ada Lovelace's profile picture Ada Lovelace"
+    );
     await act(() =>
       client.setQueryData(profileQueryKey('user_123'), {
         id: 'user_123',

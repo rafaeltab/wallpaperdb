@@ -8,7 +8,7 @@ import type {
   SourceExclusionAudit,
   SourceExclusionKind,
   SourceExclusionReasonCount,
-  SourceExclusionSource
+  SourceExclusionSource,
 } from "./types.js";
 
 const DEFAULT_PATH_GLOBS = [
@@ -23,7 +23,7 @@ const DEFAULT_PATH_GLOBS = [
   "**/*.pb.ts",
   "**/*.ngfactory.ts",
   "**/*.ngsummary.ts",
-  "**/*.ngtypecheck.ts"
+  "**/*.ngtypecheck.ts",
 ];
 
 const DEFAULT_GENERATED_MARKERS = [
@@ -33,7 +33,7 @@ const DEFAULT_GENERATED_MARKERS = [
   "This file was generated",
   "This file is generated",
   "Do not edit",
-  "DO NOT EDIT"
+  "DO NOT EDIT",
 ];
 const HEADER_READ_CHUNK_SIZE = 8192;
 
@@ -63,7 +63,7 @@ interface EffectiveExclusionOptions {
 export async function filterSourceFiles(
   projectRoot: string,
   candidateFiles: string[],
-  options: AnalyzeProjectOptions
+  options: AnalyzeProjectOptions,
 ): Promise<{ files: string[]; audit: SourceExclusionAudit }> {
   const effectiveOptions = createEffectiveOptions(options);
   const includedFiles: string[] = [];
@@ -85,8 +85,8 @@ export async function filterSourceFiles(
       candidateFiles: candidateFiles.length,
       includedFiles: includedFiles.length,
       excludedFiles: candidateFiles.length - includedFiles.length,
-      reasons: Array.from(reasons.values()).sort(compareReasonCounts)
-    }
+      reasons: Array.from(reasons.values()).sort(compareReasonCounts),
+    },
   };
 }
 
@@ -95,7 +95,7 @@ export function emptySourceExclusionAudit(): SourceExclusionAudit {
     candidateFiles: 0,
     includedFiles: 0,
     excludedFiles: 0,
-    reasons: []
+    reasons: [],
   };
 }
 
@@ -109,15 +109,19 @@ function createEffectiveOptions(options: AnalyzeProjectOptions): EffectiveExclus
     useDefaultExclusions,
     ...createUserExclusionRules(options),
     defaultPathGlobs: createDefaultPathRules(useDefaultExclusions),
-    defaultGeneratedMarkers: createDefaultGeneratedMarkers(useDefaultExclusions)
+    defaultGeneratedMarkers: createDefaultGeneratedMarkers(useDefaultExclusions),
   };
 }
 
 function createUserExclusionRules(options: AnalyzeProjectOptions) {
   return {
     userPathGlobs: (options.excludes ?? []).map((glob) => pathGlobRule("user", glob)),
-    userPathRegexes: (options.excludePathRegexes ?? []).map((regex) => pathRegexRule("user", regex)),
-    userGeneratedMarkers: (options.excludeGeneratedMarkers ?? []).map((marker) => markerRule("user", marker))
+    userPathRegexes: (options.excludePathRegexes ?? []).map((regex) =>
+      pathRegexRule("user", regex),
+    ),
+    userGeneratedMarkers: (options.excludeGeneratedMarkers ?? []).map((marker) =>
+      markerRule("user", marker),
+    ),
   };
 }
 
@@ -132,12 +136,18 @@ function createDefaultGeneratedMarkers(enabled: boolean): ExclusionReason[] {
 async function exclusionReason(
   filePath: string,
   relativePath: string,
-  options: EffectiveExclusionOptions
+  options: EffectiveExclusionOptions,
 ): Promise<ExclusionReason | null> {
-  return pathExclusionReason(relativePath, options) ?? (await generatedMarkerExclusionReason(filePath, options));
+  return (
+    pathExclusionReason(relativePath, options) ??
+    (await generatedMarkerExclusionReason(filePath, options))
+  );
 }
 
-function pathExclusionReason(relativePath: string, options: EffectiveExclusionOptions): ExclusionReason | null {
+function pathExclusionReason(
+  relativePath: string,
+  options: EffectiveExclusionOptions,
+): ExclusionReason | null {
   if (options.useDefaultExclusions) {
     const directoryReason = generatedDirectoryReason(relativePath);
     if (directoryReason) {
@@ -159,31 +169,37 @@ function generatedDirectoryReason(relativePath: string): ExclusionReason | null 
       return {
         source: "default",
         kind: "path",
-        rule: "directory segment contains generated"
+        rule: "directory segment contains generated",
       };
     }
     if (normalizedSegment === "gen") {
       return {
         source: "default",
         kind: "path",
-        rule: "directory segment is gen"
+        rule: "directory segment is gen",
       };
     }
   }
   return null;
 }
 
-function firstMatchingPathGlob(relativePath: string, rules: PathGlobRule[]): ExclusionReason | null {
+function firstMatchingPathGlob(
+  relativePath: string,
+  rules: PathGlobRule[],
+): ExclusionReason | null {
   return rules.find((rule) => rule.pattern.test(relativePath)) ?? null;
 }
 
-function firstMatchingPathRegex(relativePath: string, rules: PathRegexRule[]): ExclusionReason | null {
+function firstMatchingPathRegex(
+  relativePath: string,
+  rules: PathRegexRule[],
+): ExclusionReason | null {
   return rules.find((rule) => rule.pattern.test(relativePath)) ?? null;
 }
 
 async function generatedMarkerExclusionReason(
   filePath: string,
-  options: EffectiveExclusionOptions
+  options: EffectiveExclusionOptions,
 ): Promise<ExclusionReason | null> {
   const markerRules = [...options.defaultGeneratedMarkers, ...options.userGeneratedMarkers];
   if (markerRules.length === 0) {
@@ -249,7 +265,11 @@ interface HeaderCommentStep {
   comment: LeadingComment;
 }
 
-function readHeaderStep(sourceText: string, startIndex: number, finalChunk: boolean): HeaderStep | HeaderCommentStep {
+function readHeaderStep(
+  sourceText: string,
+  startIndex: number,
+  finalChunk: boolean,
+): HeaderStep | HeaderCommentStep {
   const index = skipWhitespace(sourceText, startIndex);
   if (index >= sourceText.length) {
     return doneHeaderStep(finalChunk);
@@ -264,14 +284,14 @@ function readHeaderStep(sourceText: string, startIndex: number, finalChunk: bool
 function doneHeaderStep(complete: boolean): HeaderStep {
   return {
     done: true,
-    complete
+    complete,
   };
 }
 
 function headerResult(comments: string[], complete: boolean): LeadingCommentHeader {
   return {
     header: comments.join("\n"),
-    complete
+    complete,
   };
 }
 
@@ -281,7 +301,11 @@ interface LeadingComment {
   complete: boolean;
 }
 
-function readLeadingComment(sourceText: string, index: number, finalChunk: boolean): LeadingComment | null {
+function readLeadingComment(
+  sourceText: string,
+  index: number,
+  finalChunk: boolean,
+): LeadingComment | null {
   if (sourceText.startsWith("#!", index) || sourceText.startsWith("//", index)) {
     return readLineComment(sourceText, index, finalChunk);
   }
@@ -297,7 +321,7 @@ function readLineComment(sourceText: string, index: number, finalChunk: boolean)
   return {
     text: sourceText.slice(index, end),
     nextIndex: end,
-    complete
+    complete,
   };
 }
 
@@ -307,13 +331,13 @@ function readBlockComment(sourceText: string, index: number, finalChunk: boolean
     return {
       text: sourceText.slice(index),
       nextIndex: sourceText.length,
-      complete: finalChunk
+      complete: finalChunk,
     };
   }
   return {
     text: sourceText.slice(index, end + 2),
     nextIndex: end + 2,
-    complete: true
+    complete: true,
   };
 }
 
@@ -335,7 +359,7 @@ function pathGlobRule(source: SourceExclusionSource, glob: string): PathGlobRule
     source,
     kind: "path",
     rule: glob,
-    pattern: globToRegex(glob)
+    pattern: globToRegex(glob),
   };
 }
 
@@ -344,7 +368,7 @@ function pathRegexRule(source: SourceExclusionSource, regex: string): PathRegexR
     source,
     kind: "pathRegex",
     rule: regex,
-    pattern: new RegExp(regex)
+    pattern: new RegExp(regex),
   };
 }
 
@@ -352,7 +376,7 @@ function markerRule(source: SourceExclusionSource, marker: string): ExclusionRea
   return {
     source,
     kind: "generatedMarker",
-    rule: marker
+    rule: marker,
   };
 }
 
@@ -402,7 +426,10 @@ function escapeRegex(value: string): string {
   return value.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 }
 
-function recordReason(reasons: Map<string, SourceExclusionReasonCount>, reason: ExclusionReason): void {
+function recordReason(
+  reasons: Map<string, SourceExclusionReasonCount>,
+  reason: ExclusionReason,
+): void {
   const key = `${reason.source}\0${reason.kind}\0${reason.rule}`;
   const existing = reasons.get(key);
   if (existing) {
@@ -413,11 +440,14 @@ function recordReason(reasons: Map<string, SourceExclusionReasonCount>, reason: 
     source: reason.source,
     kind: reason.kind,
     rule: reason.rule,
-    count: 1
+    count: 1,
   });
 }
 
-function compareReasonCounts(left: SourceExclusionReasonCount, right: SourceExclusionReasonCount): number {
+function compareReasonCounts(
+  left: SourceExclusionReasonCount,
+  right: SourceExclusionReasonCount,
+): number {
   return (
     left.source.localeCompare(right.source) ||
     left.kind.localeCompare(right.kind) ||

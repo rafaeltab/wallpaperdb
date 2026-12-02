@@ -199,11 +199,14 @@ test.each([
 	["variant-generator", "coverage/unit/**"],
 	["ingestor", "coverage/all/**"],
 	["factory", "coverage/all/**"],
-])("%s ordinary tests build the workspace and cache the right report", (workspace, report) => {
-	const task = plannedTask("test", workspace, "test");
-	expect(task.dependencies).toContain(`@wallpaperdb/${workspace}#build`);
-	expect(task.resolvedTaskDefinition.outputs).toStrictEqual([report]);
-});
+])(
+	"%s ordinary tests build the workspace and cache the right report",
+	(workspace, report) => {
+		const task = plannedTask("test", workspace, "test");
+		expect(task.dependencies).toContain(`@wallpaperdb/${workspace}#build`);
+		expect(task.resolvedTaskDefinition.outputs).toStrictEqual([report]);
+	},
+);
 
 test("Biome rule tests build their shared Vitest policy before execution", () => {
 	const task = plannedTask("test-unit", "biome-test-rules", "test:unit");

@@ -1,8 +1,8 @@
 {
-  "identities": [
-    {
-      "name": "anonymous",
-      "actions": ["Read:wallpapers", "Read:example-bucket"]
-    }
-  ]
+	"identities": [
+		{
+			"name": "anonymous",
+			"actions": ["Read:wallpapers", "Read:example-bucket"]
+		}
+	]
 }

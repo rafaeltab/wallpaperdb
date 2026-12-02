@@ -117,9 +117,7 @@ describe('uploadWallpaperWithDetails', () => {
 
     expect(result.success).toBe(false);
     expect(result.error?.type).toBe('validation');
-    expect(result.error?.message).toBe(
-      'Image dimensions 10001x10000 exceed the 100MP limit.'
-    );
+    expect(result.error?.message).toBe('Image dimensions 10001x10000 exceed the 100MP limit.');
     expect(result.error?.retryAfter).toBeUndefined();
   });
 
@@ -332,7 +330,9 @@ describe('uploadWallpaper', () => {
       headers: new Headers(),
     });
 
-    await expect(uploadWallpaper(createMockFile(), 'user_1')).rejects.toThrow('Internal server error');
+    await expect(uploadWallpaper(createMockFile(), 'user_1')).rejects.toThrow(
+      'Internal server error'
+    );
   });
 
   it('sends userId in FormData', async () => {

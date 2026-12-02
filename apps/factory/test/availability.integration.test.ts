@@ -72,18 +72,21 @@ it('exports actual scheduler failure while liveness succeeds, then recovers thro
   const authorization = `${host.directory}/authorization`;
   await writeFile(authorization, 'Bearer controlled');
   try {
-    const running = await startFactory({
-      FACTORY_PROJECT: host.repository,
-      ...host.mcpEnvironment,
-      FACTORY_T3_PROJECT_ID: 'project-id',
-      FACTORY_BASE: host.base,
-      FACTORY_T3_BINARY: host.binary,
-      FACTORY_STATE: `${host.directory}/state`,
-      FACTORY_PORT: '0',
-      FACTORY_OTEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
-      FACTORY_T3_MCP_ENDPOINT: 'http://127.0.0.1:1/mcp',
-      FACTORY_T3_MCP_AUTHORIZATION_FILE: authorization,
-    }, { metricsExportIntervalMs: 250 });
+    const running = await startFactory(
+      {
+        FACTORY_PROJECT: host.repository,
+        ...host.mcpEnvironment,
+        FACTORY_T3_PROJECT_ID: 'project-id',
+        FACTORY_BASE: host.base,
+        FACTORY_T3_BINARY: host.binary,
+        FACTORY_STATE: `${host.directory}/state`,
+        FACTORY_PORT: '0',
+        FACTORY_OTEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
+        FACTORY_T3_MCP_ENDPOINT: 'http://127.0.0.1:1/mcp',
+        FACTORY_T3_MCP_AUTHORIZATION_FILE: authorization,
+      },
+      { metricsExportIntervalMs: 250 }
+    );
     try {
       // Inject the fault before the observer can retain a valid snapshot of the owning thread.
       await host.save({ malformed: true });

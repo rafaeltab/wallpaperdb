@@ -47,22 +47,27 @@ export function toRelativePath(projectRoot: string, filePath: string): string {
 
 export function isWithinOrEqual(candidatePath: string, parentPath: string): boolean {
   const relative = path.relative(parentPath, candidatePath);
-  return relative === "" ||
-    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+  return (
+    relative === "" ||
+    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  );
 }
 
 export async function runCommand(
   command: string,
   args: string[],
   cwd: string,
-  options: RunCommandOptions = {}
+  options: RunCommandOptions = {},
 ): Promise<RunCommandResult> {
   return new Promise((resolve, reject) => {
     const timeoutMs = normalizeNonNegativeOption(options.timeoutMs, defaultCommandTimeoutMs());
-    const maxBufferBytes = normalizeNonNegativeOption(options.maxBufferBytes, DEFAULT_COMMAND_MAX_BUFFER_BYTES);
+    const maxBufferBytes = normalizeNonNegativeOption(
+      options.maxBufferBytes,
+      DEFAULT_COMMAND_MAX_BUFFER_BYTES,
+    );
     const child = spawn(command, args, {
       cwd,
-      stdio: ["ignore", "pipe", "pipe"]
+      stdio: ["ignore", "pipe", "pipe"],
     });
     const stdout = createBoundedOutput(maxBufferBytes);
     const stderr = createBoundedOutput(maxBufferBytes);
@@ -79,7 +84,11 @@ export async function runCommand(
     if (timeoutMs > 0) {
       timeout = setTimeout(() => {
         child.kill("SIGKILL");
-        rejectOnce(new Error(`Command timed out after ${timeoutMs}ms: ${formatCommandForMessage(command, args)}`));
+        rejectOnce(
+          new Error(
+            `Command timed out after ${timeoutMs}ms: ${formatCommandForMessage(command, args)}`,
+          ),
+        );
       }, timeoutMs);
     }
 
@@ -99,9 +108,11 @@ export async function runCommand(
       const stdoutResult = stdout.toResult();
       const stderrResult = stderr.toResult();
       if (options.rejectOnTruncatedOutput && (stdoutResult.truncated || stderrResult.truncated)) {
-        rejectOnce(new Error(
-          `Command output exceeded ${maxBufferBytes} bytes: ${formatCommandForMessage(command, args)}`
-        ));
+        rejectOnce(
+          new Error(
+            `Command output exceeded ${maxBufferBytes} bytes: ${formatCommandForMessage(command, args)}`,
+          ),
+        );
         return;
       }
       settled = true;
@@ -111,7 +122,7 @@ export async function runCommand(
         stdout: stdoutResult.output,
         stderr: stderrResult.output,
         stdoutTruncated: stdoutResult.truncated,
-        stderrTruncated: stderrResult.truncated
+        stderrTruncated: stderrResult.truncated,
       });
     });
   });
@@ -161,9 +172,9 @@ function createBoundedOutput(maxBufferBytes: number): {
     toResult() {
       return {
         output: chunks.length > 0 ? Buffer.concat(chunks, byteLength).toString("utf8") : "",
-        truncated
+        truncated,
       };
-    }
+    },
   };
 }
 

@@ -73,39 +73,39 @@ describe('Picture HTTP translation', () => {
     }
   });
 
-  it.each([
-    'image/gif',
-    'image/webp',
-  ])('passes untrusted %s multipart bytes unchanged and returns the accepted authoritative Profile', async (mimeType) => {
-    const bytes = readFileSync(new URL('./fixtures/profile-compressed.gif', import.meta.url));
-    const uploads: unknown[] = [];
-    const accepted = { ...profile, pictureAssetId: 'animated-picture', version: 5 };
-    const app = await createHttpApp(
-      { ...config, profilePictureMaxBytes: bytes.length },
-      pictureServices((principal, input, version) => {
-        uploads.push({ principal, input, version });
-        return Effect.succeed({ _tag: 'Success', profile: accepted });
-      })
-    );
-    try {
-      const response = await app.inject({
-        method: 'PUT',
-        url: '/profile/me/picture',
-        ...multipart(bytes, '4', mimeType),
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({
-        ...accepted,
-        createdAt: accepted.createdAt.toISOString(),
-        updatedAt: accepted.updatedAt.toISOString(),
-      });
-      expect(uploads).toEqual([
-        { principal: { profileId: 'user_owner' }, input: bytes, version: 4 },
-      ]);
-    } finally {
-      await app.close();
+  it.each(['image/gif', 'image/webp'])(
+    'passes untrusted %s multipart bytes unchanged and returns the accepted authoritative Profile',
+    async (mimeType) => {
+      const bytes = readFileSync(new URL('./fixtures/profile-compressed.gif', import.meta.url));
+      const uploads: unknown[] = [];
+      const accepted = { ...profile, pictureAssetId: 'animated-picture', version: 5 };
+      const app = await createHttpApp(
+        { ...config, profilePictureMaxBytes: bytes.length },
+        pictureServices((principal, input, version) => {
+          uploads.push({ principal, input, version });
+          return Effect.succeed({ _tag: 'Success', profile: accepted });
+        })
+      );
+      try {
+        const response = await app.inject({
+          method: 'PUT',
+          url: '/profile/me/picture',
+          ...multipart(bytes, '4', mimeType),
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({
+          ...accepted,
+          createdAt: accepted.createdAt.toISOString(),
+          updatedAt: accepted.updatedAt.toISOString(),
+        });
+        expect(uploads).toEqual([
+          { principal: { profileId: 'user_owner' }, input: bytes, version: 4 },
+        ]);
+      } finally {
+        await app.close();
+      }
     }
-  });
+  );
   it('requires owner authentication before either picture command', async () => {
     const app = await createHttpApp(config, pictureServices());
     try {
@@ -192,49 +192,55 @@ describe('Picture HTTP translation', () => {
     ['invalid-picture', 400, 'invalid-picture'],
     ['picture-too-large', 413, 'picture-too-large'],
     ['version-conflict', 409, 'profile-version-conflict'],
-  ] as const)('maps %s rejection to its public status and problem type', async (reason, status, type) => {
-    const app = await createHttpApp(
-      config,
-      pictureServices(() =>
-        Effect.succeed({ _tag: 'Rejected', reason, message: 'Rejected command' })
-      )
-    );
-    try {
-      const reply = await app.inject({
-        method: 'PUT',
-        url: '/profile/me/picture',
-        ...multipart(Buffer.from('image')),
-      });
-      expect(reply.statusCode).toBe(status);
-      expect(reply.json().type).toContain(type);
-    } finally {
-      await app.close();
+  ] as const)(
+    'maps %s rejection to its public status and problem type',
+    async (reason, status, type) => {
+      const app = await createHttpApp(
+        config,
+        pictureServices(() =>
+          Effect.succeed({ _tag: 'Rejected', reason, message: 'Rejected command' })
+        )
+      );
+      try {
+        const reply = await app.inject({
+          method: 'PUT',
+          url: '/profile/me/picture',
+          ...multipart(Buffer.from('image')),
+        });
+        expect(reply.statusCode).toBe(status);
+        expect(reply.json().type).toContain(type);
+      } finally {
+        await app.close();
+      }
     }
-  });
+  );
   it.each([
     ['put-picture', 503],
     ['create-candidate', 500],
-  ] as const)('maps %s technical failure without exposing diagnostics', async (operation, status) => {
-    const app = await createHttpApp(
-      config,
-      pictureServices(() =>
-        Effect.fail(
-          new PictureUnavailable({ operation, cause: new Error('PRIVATE_STORAGE_SECRET') })
+  ] as const)(
+    'maps %s technical failure without exposing diagnostics',
+    async (operation, status) => {
+      const app = await createHttpApp(
+        config,
+        pictureServices(() =>
+          Effect.fail(
+            new PictureUnavailable({ operation, cause: new Error('PRIVATE_STORAGE_SECRET') })
+          )
         )
-      )
-    );
-    try {
-      const reply = await app.inject({
-        method: 'PUT',
-        url: '/profile/me/picture',
-        ...multipart(Buffer.from('image')),
-      });
-      expect(reply.statusCode).toBe(status);
-      expect(reply.body).not.toContain('PRIVATE_STORAGE_SECRET');
-    } finally {
-      await app.close();
+      );
+      try {
+        const reply = await app.inject({
+          method: 'PUT',
+          url: '/profile/me/picture',
+          ...multipart(Buffer.from('image')),
+        });
+        expect(reply.statusCode).toBe(status);
+        expect(reply.body).not.toContain('PRIVATE_STORAGE_SECRET');
+      } finally {
+        await app.close();
+      }
     }
-  });
+  );
   it('maps stale removal to a conflict', async () => {
     const app = await createHttpApp(
       config,

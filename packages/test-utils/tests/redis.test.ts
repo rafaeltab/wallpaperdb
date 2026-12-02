@@ -1,7 +1,11 @@
 import Docker from 'dockerode';
 import { createClient, type RedisClientType } from 'redis';
 import { describe, expect, it } from 'vitest';
-import { createDefaultTesterBuilder, DockerTesterBuilder, RedisTesterBuilder } from '../src/index.js';
+import {
+  createDefaultTesterBuilder,
+  DockerTesterBuilder,
+  RedisTesterBuilder,
+} from '../src/index.js';
 
 const docker = new Docker();
 

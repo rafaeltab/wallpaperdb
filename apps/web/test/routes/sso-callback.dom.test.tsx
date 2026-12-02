@@ -1,16 +1,19 @@
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mockAuthenticateWithRedirectCallback = vi.fn(({ signInForceRedirectUrl, signUpForceRedirectUrl }) => (
-  <div
-    data-testid="authenticate-callback"
-    data-sign-in-redirect-url={signInForceRedirectUrl}
-    data-sign-up-redirect-url={signUpForceRedirectUrl}
-  />
-));
+const mockAuthenticateWithRedirectCallback = vi.fn(
+  ({ signInForceRedirectUrl, signUpForceRedirectUrl }) => (
+    <div
+      data-testid="authenticate-callback"
+      data-sign-in-redirect-url={signInForceRedirectUrl}
+      data-sign-up-redirect-url={signUpForceRedirectUrl}
+    />
+  )
+);
 
 vi.mock('@clerk/react', () => ({
-  AuthenticateWithRedirectCallback: (props: Record<string, string>) => mockAuthenticateWithRedirectCallback(props),
+  AuthenticateWithRedirectCallback: (props: Record<string, string>) =>
+    mockAuthenticateWithRedirectCallback(props),
 }));
 
 const mockUseSearch = vi.fn(() => ({}));
@@ -46,7 +49,7 @@ describe('SSOCallbackPage', () => {
       expect.objectContaining({
         signInForceRedirectUrl: expect.stringMatching(/\/(web\/)?$/),
         signUpForceRedirectUrl: expect.stringMatching(/\/(web\/)?$/),
-      }),
+      })
     );
   });
 
@@ -59,7 +62,7 @@ describe('SSOCallbackPage', () => {
       expect.objectContaining({
         signInForceRedirectUrl: expect.stringContaining('upload'),
         signUpForceRedirectUrl: expect.stringContaining('upload'),
-      }),
+      })
     );
   });
 

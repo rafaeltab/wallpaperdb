@@ -38,7 +38,7 @@ export const IGNORED_SOURCE_ROOT_DISCOVERY_DIRECTORIES = new Set([
   "dist",
   "node_modules",
   "out",
-  "target"
+  "target",
 ]);
 
 export const IGNORED_DIRECTORIES = new Set([
@@ -50,5 +50,5 @@ export const IGNORED_DIRECTORIES = new Set([
   ".vite",
   "coverage",
   "dist",
-  "node_modules"
+  "node_modules",
 ]);

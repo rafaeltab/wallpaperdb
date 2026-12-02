@@ -65,18 +65,19 @@ describe('Profile filter navigation', () => {
   it('saves the displayed default color through the real route without changing the picker', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            data: {
-              searchWallpapers: {
-                edges: [],
-                pageInfo: { hasNextPage: false, hasPreviousPage: false, endCursor: null },
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              data: {
+                searchWallpapers: {
+                  edges: [],
+                  pageInfo: { hasNextPage: false, hasPreviousPage: false, endCursor: null },
+                },
               },
-            },
-          }),
-          { headers: { 'content-type': 'application/json' } }
-        )
+            }),
+            { headers: { 'content-type': 'application/json' } }
+          )
       )
     );
     const user = userEvent.setup();
@@ -88,7 +89,10 @@ describe('Profile filter navigation', () => {
       await user.click(screen.getByRole('button', { name: 'Save' }));
 
       await waitFor(() =>
-        expect(router.state.location.search).toEqual({ format: 'png', colors: [{ color: '#5D80D6', quality: 'FAVORITE' }] })
+        expect(router.state.location.search).toEqual({
+          format: 'png',
+          colors: [{ color: '#5D80D6', quality: 'FAVORITE' }],
+        })
       );
     } finally {
       view.unmount();
@@ -352,46 +356,46 @@ describe('Profile filter navigation', () => {
     }
   });
 
-  it.each([
-    'pending',
-    'failed',
-  ] as const)('lets readers clear a Profile while wallpaper requests are %s', async (state) => {
-    const wallpaperRequests: GraphQLRequest[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_url: string, init: RequestInit) => {
-        const request: GraphQLRequest = JSON.parse(String(init.body));
-        if (request.operationName === 'SearchWallpapers') {
-          wallpaperRequests.push(request);
-          if (state === 'failed') throw new Error('Gateway unavailable');
-          return new Promise<Response>(() => {});
-        }
-        return new Response(JSON.stringify({ data: { profile: null } }), {
-          headers: { 'content-type': 'application/json' },
-        });
-      })
-    );
-    const user = userEvent.setup();
-    const { router, view, queryClient } = renderBrowse('/?profileId=user_Ada&format=png');
-    try {
-      await waitFor(() => expect(wallpaperRequests).toHaveLength(1));
-      if (state === 'failed') {
-        expect(await screen.findByText('Failed to load wallpapers')).toBeInTheDocument();
-      }
-      await user.click(await screen.findByRole('button', { name: 'Toggle filters' }));
-      expect(screen.getByRole('searchbox', { name: 'Profile' })).toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: 'Clear Profile filter' }));
-      await waitFor(() => expect(router.state.location.search).toEqual({ format: 'png' }));
-      await waitFor(() =>
-        expect(wallpaperRequests.at(-1)?.variables).toEqual({
-          filter: { variants: { format: 'image/png' } },
-          first: 20,
-          after: null,
+  it.each(['pending', 'failed'] as const)(
+    'lets readers clear a Profile while wallpaper requests are %s',
+    async (state) => {
+      const wallpaperRequests: GraphQLRequest[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: string, init: RequestInit) => {
+          const request: GraphQLRequest = JSON.parse(String(init.body));
+          if (request.operationName === 'SearchWallpapers') {
+            wallpaperRequests.push(request);
+            if (state === 'failed') throw new Error('Gateway unavailable');
+            return new Promise<Response>(() => {});
+          }
+          return new Response(JSON.stringify({ data: { profile: null } }), {
+            headers: { 'content-type': 'application/json' },
+          });
         })
       );
-    } finally {
-      view.unmount();
-      queryClient.clear();
+      const user = userEvent.setup();
+      const { router, view, queryClient } = renderBrowse('/?profileId=user_Ada&format=png');
+      try {
+        await waitFor(() => expect(wallpaperRequests).toHaveLength(1));
+        if (state === 'failed') {
+          expect(await screen.findByText('Failed to load wallpapers')).toBeInTheDocument();
+        }
+        await user.click(await screen.findByRole('button', { name: 'Toggle filters' }));
+        expect(screen.getByRole('searchbox', { name: 'Profile' })).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Clear Profile filter' }));
+        await waitFor(() => expect(router.state.location.search).toEqual({ format: 'png' }));
+        await waitFor(() =>
+          expect(wallpaperRequests.at(-1)?.variables).toEqual({
+            filter: { variants: { format: 'image/png' } },
+            first: 20,
+            after: null,
+          })
+        );
+      } finally {
+        view.unmount();
+        queryClient.clear();
+      }
     }
-  });
+  );
 });

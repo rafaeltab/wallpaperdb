@@ -31,7 +31,10 @@ async function analyzeProvider(directory: string) {
 	const modules = path.join(directory, "node_modules");
 	await mkdir(modules);
 	for (const dependency of ["vitest", "@vitest", "@wallpaperdb"]) {
-		await symlink(path.join(installation, "node_modules", dependency), path.join(modules, dependency));
+		await symlink(
+			path.join(installation, "node_modules", dependency),
+			path.join(modules, dependency),
+		);
 	}
 	await symlink(
 		path.join(installation, "apps/gateway/node_modules/effect"),

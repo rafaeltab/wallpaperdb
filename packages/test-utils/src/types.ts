@@ -26,9 +26,8 @@ export type AnyConstructorFor<T> = {
 type Includes<T extends readonly unknown[], V> = V extends TupleToUnion<T> ? true : false;
 
 // Helper: push unique values into an accumulator (set semantics)
-type PushIfNotIncluded<Acc extends readonly unknown[], V> = Includes<Acc, V> extends true
-  ? Acc
-  : [...Acc, V];
+type PushIfNotIncluded<Acc extends readonly unknown[], V> =
+  Includes<Acc, V> extends true ? Acc : [...Acc, V];
 
 // Main: RightMinusLeft — elements in Right that are not in Left (set difference)
 export type RightMinusLeft<

@@ -71,10 +71,7 @@
       "compositePrimaryKeys": {
         "catalog_processed_source_occurrence_id_pk": {
           "name": "catalog_processed_source_occurrence_id_pk",
-          "columns": [
-            "source",
-            "occurrence_id"
-          ]
+          "columns": ["source", "occurrence_id"]
         }
       },
       "uniqueConstraints": {},

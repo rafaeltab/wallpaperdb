@@ -21,11 +21,7 @@ export function WallpaperUploadSelection({
   return (
     <div className="space-y-2">
       {policy.isPending && <p role="status">Getting uploads ready…</p>}
-      {policy.isError && (
-        <p role="alert">
-          Uploads are temporarily unavailable.
-        </p>
-      )}
+      {policy.isError && <p role="alert">Uploads are temporarily unavailable.</p>}
       <UploadDropZone
         onFilesSelected={onFilesSelected}
         maxFiles={maxFiles}

@@ -32,44 +32,45 @@ function running(pid: number): boolean {
 // Process inspection and SIGSTOP exercise a real nonresponsive decoder on Linux CI.
 // No decoder replacement or application-only test hooks are used.
 describe.skipIf(process.platform !== 'linux')('Native image process ownership', () => {
-  it.each([
-    'deadline',
-    'interruption',
-  ])('reaps a stopped decoder before %s completes', async (mode) => {
-    const runtime = ManagedRuntime.make(Layer.empty.pipe(Layer.provideMerge(TestClock.layer())));
-    const controller = new AbortController();
-    let child: number | undefined;
-    try {
-      const operation = runtime.runPromise(
-        Effect.result(measurementsFromImage(Buffer.from('bytes'))),
-        {
-          signal: controller.signal,
-        }
-      );
-      const settled = operation.then(
-        (value) => ({ value }),
-        (error: unknown) => ({ error })
-      );
-      child = await decoderProcess();
-      process.kill(child, 'SIGSTOP');
-      if (mode === 'deadline') await runtime.runPromise(TestClock.adjust('10 seconds'));
-      else controller.abort();
-      const result = await settled;
-      expect(running(child)).toBe(false);
-      if (mode === 'deadline') {
-        expect('value' in result).toBe(true);
-        if ('value' in result) {
-          expect(Result.isFailure(result.value)).toBe(true);
-          if (Result.isFailure(result.value)) {
-            expect(result.value.failure._tag).toBe('ExtractionUnavailable');
-            expect(result.value.failure.operation).toBe('decode-image');
+  it.each(['deadline', 'interruption'])(
+    'reaps a stopped decoder before %s completes',
+    async (mode) => {
+      const runtime = ManagedRuntime.make(Layer.empty.pipe(Layer.provideMerge(TestClock.layer())));
+      const controller = new AbortController();
+      let child: number | undefined;
+      try {
+        const operation = runtime.runPromise(
+          Effect.result(measurementsFromImage(Buffer.from('bytes'))),
+          {
+            signal: controller.signal,
           }
-        }
-      } else expect('error' in result).toBe(true);
-    } finally {
-      if (child !== undefined && running(child)) process.kill(child, 'SIGKILL');
-      controller.abort();
-      await runtime.dispose();
-    }
-  }, 5000);
+        );
+        const settled = operation.then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error })
+        );
+        child = await decoderProcess();
+        process.kill(child, 'SIGSTOP');
+        if (mode === 'deadline') await runtime.runPromise(TestClock.adjust('10 seconds'));
+        else controller.abort();
+        const result = await settled;
+        expect(running(child)).toBe(false);
+        if (mode === 'deadline') {
+          expect('value' in result).toBe(true);
+          if ('value' in result) {
+            expect(Result.isFailure(result.value)).toBe(true);
+            if (Result.isFailure(result.value)) {
+              expect(result.value.failure._tag).toBe('ExtractionUnavailable');
+              expect(result.value.failure.operation).toBe('decode-image');
+            }
+          }
+        } else expect('error' in result).toBe(true);
+      } finally {
+        if (child !== undefined && running(child)) process.kill(child, 'SIGKILL');
+        controller.abort();
+        await runtime.dispose();
+      }
+    },
+    5000
+  );
 });

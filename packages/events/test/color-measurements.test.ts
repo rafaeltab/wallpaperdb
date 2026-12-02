@@ -68,17 +68,14 @@ describe("versioned color measurement contract", () => {
     }
   });
 
-  it.each([
-    NaN,
-    Infinity,
-    -1,
-    1.1,
-    0.123456789,
-  ])("rejects invalid or non-float32 quality %s", (quality) => {
-    const invalid = structuredClone(measurements);
-    invalid.layers[0].quality[0] = quality;
-    expect(ColorMeasurementsSchema.safeParse(invalid).success).toBe(false);
-  });
+  it.each([NaN, Infinity, -1, 1.1, 0.123456789])(
+    "rejects invalid or non-float32 quality %s",
+    (quality) => {
+      const invalid = structuredClone(measurements);
+      invalid.layers[0].quality[0] = quality;
+      expect(ColorMeasurementsSchema.safeParse(invalid).success).toBe(false);
+    }
+  );
 
   it("rejects wrong cutoff order, increasing coverage and quality below admission", () => {
     for (const mutate of [

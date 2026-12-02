@@ -24,11 +24,9 @@ async function readTrace(path: string, files: TraceFiles) {
   }
 }
 
-export async function protocol(options: {
-  origin?: boolean;
-  persistentT3Reads?: boolean;
-  traceFiles?: TraceFiles;
-} = {}) {
+export async function protocol(
+  options: { origin?: boolean; persistentT3Reads?: boolean; traceFiles?: TraceFiles } = {}
+) {
   const traceFiles = options.traceFiles ?? { readFile };
   const directory = await mkdtemp(join(tmpdir(), 'factory-protocol-'));
   const repository = join(directory, 'repo');

@@ -47,9 +47,10 @@ type RequireTesters<
   TType,
   TRequiredTesters extends TupleOfTesters,
   TAvailable extends TupleOfTesters,
-> = MissingTesters<TRequiredTesters, TAvailable> extends []
-  ? TType
-  : `Some testers require testers that aren't already added. The required testers are ${JoinStrings<InferNames<MissingTesters<TRequiredTesters, TAvailable>>>}`;
+> =
+  MissingTesters<TRequiredTesters, TAvailable> extends []
+    ? TType
+    : `Some testers require testers that aren't already added. The required testers are ${JoinStrings<InferNames<MissingTesters<TRequiredTesters, TAvailable>>>}`;
 
 // Somehow an ...any[] was sneaking in, so this prevents that issue.
 type MergeTester<

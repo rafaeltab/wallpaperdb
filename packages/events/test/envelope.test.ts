@@ -85,16 +85,14 @@ it.each([
   if (!Object.hasOwn(metadata, key)) value.append(`ce-${key}`, "second");
   expect(reconcileEventMetadata(event, value, event, decode)).toEqual({ valid: false });
 });
-it.each([
-  "source",
-  "correlationid",
-  "causationid",
-  "causationsource",
-])("rejects disagreeing or missing %s across representations", (key) => {
-  expect(
-    reconcileEventMetadata({ ...metadata, [key]: "structured" }, binary(), event, decode)
-  ).toEqual({ valid: false });
-});
+it.each(["source", "correlationid", "causationid", "causationsource"])(
+  "rejects disagreeing or missing %s across representations",
+  (key) => {
+    expect(
+      reconcileEventMetadata({ ...metadata, [key]: "structured" }, binary(), event, decode)
+    ).toEqual({ valid: false });
+  }
+);
 it("rejects malformed structured and partial binary envelopes", () => {
   expect(reconcileEventMetadata({ specversion: "0.3" }, undefined, event, decode)).toEqual({
     valid: false,

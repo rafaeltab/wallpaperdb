@@ -38,17 +38,18 @@ it('sends protected Default and withdrawal commands with exact decimal revisions
     expect(new Headers(call[1]?.headers).get('Content-Type')).toBe('application/json');
   }
 });
-it.each([
-  409, 422,
-])('reports a Source-management rejection without an intake restart or automatic mutation retry: %s', async (status) => {
-  const fetcher = vi.fn(
-    async () => new Response(JSON.stringify({ private: 'not client guidance' }), { status })
-  );
-  vi.stubGlobal('fetch', fetcher);
-  await expect(
-    withdrawSource('asset', 'source', '3', new AbortController().signal)
-  ).rejects.toThrow(
-    'Sources changed or this Source cannot be changed. Review the current Sources and try again.'
-  );
-  expect(fetcher).toHaveBeenCalledTimes(1);
-});
+it.each([409, 422])(
+  'reports a Source-management rejection without an intake restart or automatic mutation retry: %s',
+  async (status) => {
+    const fetcher = vi.fn(
+      async () => new Response(JSON.stringify({ private: 'not client guidance' }), { status })
+    );
+    vi.stubGlobal('fetch', fetcher);
+    await expect(
+      withdrawSource('asset', 'source', '3', new AbortController().signal)
+    ).rejects.toThrow(
+      'Sources changed or this Source cannot be changed. Review the current Sources and try again.'
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  }
+);

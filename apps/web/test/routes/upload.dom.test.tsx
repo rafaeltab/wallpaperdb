@@ -93,7 +93,6 @@ describe('UploadPage', () => {
     expect(screen.getByTestId('upload-file-list')).toBeInTheDocument();
     expect(screen.getAllByTestId('upload-file-item')).toHaveLength(1);
     expect(screen.getByTestId('clear-completed-button')).toBeInTheDocument();
-
   });
 
   it('exposes the failed-status selector when upload failures are present', () => {
@@ -136,9 +135,7 @@ describe('UploadPage', () => {
     expect(screen.getByTestId('upload-failed-count')).toHaveTextContent('1 failed');
     const failedFile = screen.getByTestId('upload-file-item');
     expect(failedFile).toHaveTextContent('fixture-b.jpg');
-    expect(failedFile).toHaveTextContent(
-      'Image dimensions 10001x10000 exceed the 100MP limit.'
-    );
+    expect(failedFile).toHaveTextContent('Image dimensions 10001x10000 exceed the 100MP limit.');
     expect(screen.queryByText('Recover a previous upload')).not.toBeInTheDocument();
     expect(screen.getByTestId('retry-failed-button')).toBeInTheDocument();
   });

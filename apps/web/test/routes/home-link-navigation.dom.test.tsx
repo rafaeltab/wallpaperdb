@@ -1,5 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryHistory, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import {
+  createMemoryHistory,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseBrowseSearch } from '@/features/browse';
@@ -8,24 +13,27 @@ import { HomePage } from '@/routes/index';
 
 vi.mock('@/components/user-menu', () => ({ UserMenu: () => null }));
 vi.mock('@/components/theme-toggle', () => ({ ThemeToggle: () => null }));
-vi.mock('@/components/upload/upload-queue-toast-manager', () => ({ UploadQueueToastManager: () => null }));
+vi.mock('@/components/upload/upload-queue-toast-manager', () => ({
+  UploadQueueToastManager: () => null,
+}));
 vi.mock('@tanstack/router-devtools', () => ({ TanStackRouterDevtools: () => null }));
 
 function renderNavigation(initialEntry: string) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          data: {
-            searchWallpapers: {
-              edges: [],
-              pageInfo: { hasNextPage: false, hasPreviousPage: false, endCursor: null },
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              searchWallpapers: {
+                edges: [],
+                pageInfo: { hasNextPage: false, hasPreviousPage: false, endCursor: null },
+              },
             },
-          },
-        }),
-        { headers: { 'content-type': 'application/json' } }
-      )
+          }),
+          { headers: { 'content-type': 'application/json' } }
+        )
     )
   );
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -72,11 +80,14 @@ it.each(['header Home', 'sidebar Browse'] as const)(
 
     try {
       fireEvent.click(await screen.findByRole('button', { name: 'Toggle filters' }));
-      const homeLink = link === 'header Home'
-        ? within(screen.getByRole('banner')).getByRole('link', { name: 'WallpaperDB' })
-        : screen.getByRole('link', { name: 'Browse' });
+      const homeLink =
+        link === 'header Home'
+          ? within(screen.getByRole('banner')).getByRole('link', { name: 'WallpaperDB' })
+          : screen.getByRole('link', { name: 'Browse' });
       fireEvent.click(screen.getByRole('button', { name: 'Add color or feature' }));
-      fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), { target: { value: '#00ff00' } });
+      fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), {
+        target: { value: '#00ff00' },
+      });
       fireEvent.click(homeLink);
 
       await waitFor(() => expect(router.state.location.search).toEqual({}));
@@ -105,9 +116,7 @@ it('restores the selected color when Back remounts browse after a Home link visi
     });
     expect(await screen.findByText('Wallpaper detail')).toBeInTheDocument();
 
-    fireEvent.click(
-      within(screen.getByRole('banner')).getByRole('link', { name: 'WallpaperDB' })
-    );
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('link', { name: 'WallpaperDB' }));
     await waitFor(() => expect(router.state.location.search).toEqual({}));
     expect(await screen.findByRole('button', { name: 'Add color or feature' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit #FF0000' })).not.toBeInTheDocument();

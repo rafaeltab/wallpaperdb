@@ -1,5 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { activityView, activityDuration, activityAge, type ActivityFacts } from './activity-model.js';
+import {
+  activityView,
+  activityDuration,
+  activityAge,
+  type ActivityFacts,
+} from './activity-model.js';
 export function FactoryActivity({
   facts,
   paused,

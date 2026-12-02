@@ -33,7 +33,7 @@ export async function copyFixture(name: string): Promise<string> {
 
 export async function writeProjectFiles(
   rootDir: string,
-  files: Record<string, string>
+  files: Record<string, string>,
 ): Promise<void> {
   for (const [relativePath, content] of Object.entries(files)) {
     const targetPath = path.join(rootDir, relativePath);
@@ -45,12 +45,12 @@ export async function writeProjectFiles(
 export async function runProcess(
   command: string,
   args: string[],
-  cwd: string
+  cwd: string,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
-      stdio: ["ignore", "pipe", "pipe"]
+      stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
@@ -66,7 +66,7 @@ export async function runProcess(
       resolve({
         exitCode: exitCode ?? 1,
         stdout,
-        stderr
+        stderr,
       });
     });
   });
@@ -105,16 +105,16 @@ export function risky(flagA: boolean, flagB: boolean): number {
         statementMap: {
           "0": {
             start: { line: 2, column: 2 },
-            end: { line: 2, column: 19 }
+            end: { line: 2, column: 19 },
           },
           "1": {
             start: { line: 7, column: 4 },
-            end: { line: 7, column: 13 }
+            end: { line: 7, column: 13 },
           },
           "2": {
             start: { line: 9, column: 2 },
-            end: { line: 9, column: 11 }
-          }
+            end: { line: 9, column: 11 },
+          },
         },
         fnMap: {},
         branchMap: {
@@ -123,46 +123,46 @@ export function risky(flagA: boolean, flagB: boolean): number {
             type: "if",
             loc: {
               start: { line: 6, column: 2 },
-              end: { line: 8, column: 3 }
+              end: { line: 8, column: 3 },
             },
             locations: [
               {
                 start: { line: 6, column: 2 },
-                end: { line: 8, column: 3 }
+                end: { line: 8, column: 3 },
               },
-              {}
-            ]
+              {},
+            ],
           },
           "1": {
             line: 6,
             type: "binary-expr",
             loc: {
               start: { line: 6, column: 6 },
-              end: { line: 6, column: 31 }
+              end: { line: 6, column: 31 },
             },
             locations: [
               {
                 start: { line: 6, column: 6 },
-                end: { line: 6, column: 20 }
+                end: { line: 6, column: 20 },
               },
               {
                 start: { line: 6, column: 24 },
-                end: { line: 6, column: 29 }
-              }
-            ]
-          }
+                end: { line: 6, column: 29 },
+              },
+            ],
+          },
         },
         s: {
           "0": 1,
           "1": 0,
-          "2": 0
+          "2": 0,
         },
         f: {},
         b: {
           "0": [0, 0],
-          "1": [0, 0]
-        }
-      }
-    })
+          "1": [0, 0],
+        },
+      },
+    }),
   };
 }

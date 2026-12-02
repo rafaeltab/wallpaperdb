@@ -105,12 +105,8 @@
           "name": "handle_claims_profile_id_profiles_id_fk",
           "tableFrom": "handle_claims",
           "tableTo": "profiles",
-          "columnsFrom": [
-            "profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["profile_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -355,12 +351,8 @@
           "name": "profile_picture_assets_profile_id_profiles_id_fk",
           "tableFrom": "profile_picture_assets",
           "tableTo": "profiles",
-          "columnsFrom": [
-            "profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["profile_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -458,12 +450,8 @@
           "name": "profile_picture_imports_profile_id_profiles_id_fk",
           "tableFrom": "profile_picture_imports",
           "tableTo": "profiles",
-          "columnsFrom": [
-            "profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["profile_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -591,22 +579,12 @@
     "public.picture_asset_state": {
       "name": "picture_asset_state",
       "schema": "public",
-      "values": [
-        "staged",
-        "active",
-        "retired",
-        "uploading",
-        "deleting"
-      ]
+      "values": ["staged", "active", "retired", "uploading", "deleting"]
     },
     "public.picture_import_status": {
       "name": "picture_import_status",
       "schema": "public",
-      "values": [
-        "pending",
-        "retrying",
-        "complete"
-      ]
+      "values": ["pending", "retrying", "complete"]
     }
   },
   "schemas": {},

@@ -42,7 +42,11 @@ vi.mock('@/components/WallpaperGrid', () => ({
     isLoading?: boolean;
     isLoadingMore: boolean;
   }) => (
-    <div data-testid="profile-wallpaper-grid" data-loading={isLoading} data-loading-more={isLoadingMore}>
+    <div
+      data-testid="profile-wallpaper-grid"
+      data-loading={isLoading}
+      data-loading-more={isLoadingMore}
+    >
       {wallpapers.map((wallpaper) => (
         <span key={wallpaper.wallpaperId}>{wallpaper.wallpaperId}</span>
       ))}
@@ -52,7 +56,11 @@ vi.mock('@/components/WallpaperGrid', () => ({
 
 vi.mock('@/components/LoadMoreTrigger', () => ({
   LoadMoreTrigger: ({ onLoadMore, hasMore }: { onLoadMore: () => void; hasMore: boolean }) =>
-    hasMore ? <button type="button" onClick={onLoadMore}>Load more wallpapers</button> : null,
+    hasMore ? (
+      <button type="button" onClick={onLoadMore}>
+        Load more wallpapers
+      </button>
+    ) : null,
 }));
 
 describe('PublicProfilePage', () => {
@@ -268,7 +276,10 @@ describe('PublicProfilePage', () => {
     };
     const { rerender } = render(<PublicProfilePage profile={profile} />);
     expect(screen.getByTestId('profile-wallpaper-grid')).toHaveAttribute('data-loading', 'true');
-    expect(screen.getByTestId('profile-wallpaper-grid')).toHaveAttribute('data-loading-more', 'false');
+    expect(screen.getByTestId('profile-wallpaper-grid')).toHaveAttribute(
+      'data-loading-more',
+      'false'
+    );
 
     (useWallpaperInfiniteQuery as Mock).mockReturnValue({
       data: { pages: [] },

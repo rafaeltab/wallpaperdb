@@ -1,4 +1,7 @@
-import { createItemDependencyLinkRouter, type ItemDependencyLink } from './item-dependency-links.js';
+import {
+  createItemDependencyLinkRouter,
+  type ItemDependencyLink,
+} from './item-dependency-links.js';
 import type {
   ItemDependencyLinkRequest,
   ItemDependencyLinkResponse,

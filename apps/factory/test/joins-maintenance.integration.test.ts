@@ -962,7 +962,9 @@ it('parks an oversized affected family without blocking reconciliation of retain
     execFileSync('git', ['-C', f.host.repository, 'fast-import', '--quiet', '--done'], {
       input: `${history}done\n`,
     });
-    const heads = f.git('rev-parse', ...branches.map((branch) => `refs/heads/${branch}`)).split('\n');
+    const heads = f
+      .git('rev-parse', ...branches.map((branch) => `refs/heads/${branch}`))
+      .split('\n');
     let parent = f.c;
     let previousBranch = 'C';
     for (const [index, branch] of branches.entries()) {

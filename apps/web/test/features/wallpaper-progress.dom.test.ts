@@ -124,9 +124,12 @@ it('translates immutable replacement intent on create, accept and saved candidat
 
 it('downloads the selected Source original using the server filename', async () => {
   const { downloadSourceOriginal } = await import('@/features/wallpaper-creation/adapters/http');
-  const fetchOriginal = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), {
-    headers: { 'Content-Disposition': 'attachment; filename="replacement-default.jpg"' },
-  }));
+  const fetchOriginal = vi.fn(
+    async () =>
+      new Response(new Uint8Array([1, 2, 3]), {
+        headers: { 'Content-Disposition': 'attachment; filename="replacement-default.jpg"' },
+      })
+  );
   vi.stubGlobal('fetch', fetchOriginal);
   vi.stubGlobal(
     'URL',

@@ -135,27 +135,26 @@ it("preserves both the journey failure and cleanup failure", async () => {
   });
 });
 
-it.each([
-  "transport",
-  "response",
-  "identity",
-])("keeps ambiguous creation diagnosable without deleting an unconfirmed account (%s)", async (failure) => {
-  const requests: Request[] = [];
-  const fetchImpl: typeof fetch = async (input, init) => {
-    requests.push(new Request(input, init));
-    if (failure === "transport")
-      throw new Error(`Sensitive fetch detail ${env.CLERK_SECRET_KEY}`);
-    if (failure === "response")
-      return new Response(`Sensitive body ${env.CLERK_SECRET_KEY}`);
-    return Response.json({ id: "user_/../unrelated" });
-  };
-  const result = withDisposableOwner(env, async () => "unused", fetchImpl);
-  const marker = (await requests[0].clone().json()).external_id;
-  await expect(result).rejects.toThrow(`external_id=${marker}`);
-  await expect(result).rejects.not.toThrow(env.CLERK_SECRET_KEY);
-  expect(requests).toHaveLength(1);
-  expect(requests[0].method).toBe("POST");
-});
+it.each(["transport", "response", "identity"])(
+  "keeps ambiguous creation diagnosable without deleting an unconfirmed account (%s)",
+  async (failure) => {
+    const requests: Request[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      requests.push(new Request(input, init));
+      if (failure === "transport")
+        throw new Error(`Sensitive fetch detail ${env.CLERK_SECRET_KEY}`);
+      if (failure === "response")
+        return new Response(`Sensitive body ${env.CLERK_SECRET_KEY}`);
+      return Response.json({ id: "user_/../unrelated" });
+    };
+    const result = withDisposableOwner(env, async () => "unused", fetchImpl);
+    const marker = (await requests[0].clone().json()).external_id;
+    await expect(result).rejects.toThrow(`external_id=${marker}`);
+    await expect(result).rejects.not.toThrow(env.CLERK_SECRET_KEY);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].method).toBe("POST");
+  },
+);
 
 it("assigns different credentials and ownership markers to simultaneous journeys", async () => {
   const owners: Array<{ email: string; password: string }> = [];

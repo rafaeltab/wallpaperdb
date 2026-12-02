@@ -1,6 +1,3 @@
 {
-  "publicModules": [
-    "http",
-    "adapters/dependencies"
-  ]
+  "publicModules": ["http", "adapters/dependencies"]
 }

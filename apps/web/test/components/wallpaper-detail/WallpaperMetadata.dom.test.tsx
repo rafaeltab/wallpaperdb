@@ -38,18 +38,18 @@ const wallpaper: Wallpaper = {
 describe('WallpaperMetadata contributor', () => {
   it('links a resolved contributor Profile with its picture and public identity', () => {
     render(
-      <WallpaperMetadata wallpaper={wallpaper} selectedVariantIndex={0} onVariantSelect={vi.fn()} />,
+      <WallpaperMetadata wallpaper={wallpaper} selectedVariantIndex={0} onVariantSelect={vi.fn()} />
     );
 
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      'https://asset.example/pic_ada.webp',
+      'https://asset.example/pic_ada.webp'
     );
     expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
     expect(screen.getByText('@ada-lovelace')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Ada Lovelace/ })).toHaveAttribute(
       'href',
-      '/profiles/@ada-lovelace',
+      '/profiles/@ada-lovelace'
     );
     expect(screen.queryByText('User ID')).not.toBeInTheDocument();
   });
@@ -60,10 +60,12 @@ describe('WallpaperMetadata contributor', () => {
         wallpaper={{ ...wallpaper, profileId: 'user_legacy', profile: null }}
         selectedVariantIndex={0}
         onVariantSelect={vi.fn()}
-      />,
+      />
     );
 
-    expect(screen.getByRole('img', { name: "Unknown Profile's profile picture" })).toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: "Unknown Profile's profile picture" })
+    ).toBeInTheDocument();
     expect(screen.getByText('Unknown Profile')).toBeInTheDocument();
     expect(screen.getByText('user_legacy')).toBeInTheDocument();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();

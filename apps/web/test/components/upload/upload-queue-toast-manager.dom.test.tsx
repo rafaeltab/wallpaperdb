@@ -334,30 +334,30 @@ describe('UploadQueueToastManager', () => {
         },
       },
       { label: 'duplicate', result: { ...uploaded, isDuplicate: true } },
-    ])('retains a $label upload and its successful sibling past the expiry', async ({
-      label,
-      result,
-    }) => {
-      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
-      vi.mocked(uploadWallpaperWithDetails)
-        .mockResolvedValueOnce(result)
-        .mockResolvedValueOnce(uploaded);
-      renderQueue();
-      await user.click(screen.getByRole('button', { name: 'Add upload' }));
-      await user.click(screen.getByRole('button', { name: 'Add upload' }));
-      await act(async () => vi.advanceTimersByTimeAsync(0));
-      expect(screen.getByText('1 uploaded')).toBeInTheDocument();
-      await act(async () => vi.advanceTimersByTimeAsync(5000));
-      expect(screen.getByRole('status', { name: 'Queue size' })).toHaveTextContent('2');
-      expect(screen.getByText('Upload complete')).toBeInTheDocument();
-      expect(screen.getByText('1 uploaded')).toBeInTheDocument();
-      expect(screen.getByText(`1 ${label}`)).toBeInTheDocument();
+    ])(
+      'retains a $label upload and its successful sibling past the expiry',
+      async ({ label, result }) => {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
+        vi.mocked(uploadWallpaperWithDetails)
+          .mockResolvedValueOnce(result)
+          .mockResolvedValueOnce(uploaded);
+        renderQueue();
+        await user.click(screen.getByRole('button', { name: 'Add upload' }));
+        await user.click(screen.getByRole('button', { name: 'Add upload' }));
+        await act(async () => vi.advanceTimersByTimeAsync(0));
+        expect(screen.getByText('1 uploaded')).toBeInTheDocument();
+        await act(async () => vi.advanceTimersByTimeAsync(5000));
+        expect(screen.getByRole('status', { name: 'Queue size' })).toHaveTextContent('2');
+        expect(screen.getByText('Upload complete')).toBeInTheDocument();
+        expect(screen.getByText('1 uploaded')).toBeInTheDocument();
+        expect(screen.getByText(`1 ${label}`)).toBeInTheDocument();
 
-      await user.click(screen.getByRole('button', { name: 'Dismiss' }));
-      expect(screen.getByRole('status', { name: 'Queue size' })).toHaveTextContent(
-        label === 'failed' ? '1' : '0'
-      );
-    });
+        await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+        expect(screen.getByRole('status', { name: 'Queue size' })).toHaveTextContent(
+          label === 'failed' ? '1' : '0'
+        );
+      }
+    );
 
     it('cancels completion expiry when the manager unmounts', async () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });

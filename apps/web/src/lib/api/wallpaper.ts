@@ -33,9 +33,7 @@ export async function uploadWallpaperWithDetails(
       error: {
         type: 'server',
         message:
-          error instanceof Error
-            ? error.message
-            : 'The upload could not be confirmed. Try again.',
+          error instanceof Error ? error.message : 'The upload could not be confirmed. Try again.',
       },
     };
   }

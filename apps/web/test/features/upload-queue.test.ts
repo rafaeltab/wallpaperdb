@@ -79,13 +79,20 @@ const failed: UploadResult = {
   error: { type: 'validation', message: 'Invalid image' },
 };
 
-it('resumes a pending confirmation with the retained file instead of starting another creation',async()=>{
- const {queue,uploads}=setup();queue.addFiles(['retained-image']);
- await complete(uploads[0],{success:false,pending:true,isDuplicate:false,response:{wallpaperId:'original-wallpaper',uploadState:'creating-asset'}});
- expect(queue.getSnapshot().counts).toMatchObject({confirming:1,success:0,failed:0});
- queue.resumeConfirming();
- expect(uploads.map(u=>u.file)).toEqual(['retained-image','retained-image']);
- await complete(uploads[1]);expect(queue.getSnapshot().counts.success).toBe(1);
+it('resumes a pending confirmation with the retained file instead of starting another creation', async () => {
+  const { queue, uploads } = setup();
+  queue.addFiles(['retained-image']);
+  await complete(uploads[0], {
+    success: false,
+    pending: true,
+    isDuplicate: false,
+    response: { wallpaperId: 'original-wallpaper', uploadState: 'creating-asset' },
+  });
+  expect(queue.getSnapshot().counts).toMatchObject({ confirming: 1, success: 0, failed: 0 });
+  queue.resumeConfirming();
+  expect(uploads.map((u) => u.file)).toEqual(['retained-image', 'retained-image']);
+  await complete(uploads[1]);
+  expect(queue.getSnapshot().counts.success).toBe(1);
 });
 
 describe('upload queue workflow', () => {
@@ -130,20 +137,20 @@ describe('upload queue controls', () => {
     expect(queue.getSnapshot().counts.success).toBe(1);
   });
 
-  it.each([
-    new Error('Offline'),
-    'not an Error',
-  ])('handles a rejected upload and keeps processing', async (error) => {
-    const { queue, uploads } = setup();
-    queue.addFiles(['a', 'b']);
-    uploads[0].reject(error);
-    await Promise.resolve();
-    expect(queue.getSnapshot().state.files[0].error).toEqual({
-      type: 'network',
-      message: error instanceof Error ? error.message : 'Unknown error',
-    });
-    expect(uploads[1].file).toBe('b');
-  });
+  it.each([new Error('Offline'), 'not an Error'])(
+    'handles a rejected upload and keeps processing',
+    async (error) => {
+      const { queue, uploads } = setup();
+      queue.addFiles(['a', 'b']);
+      uploads[0].reject(error);
+      await Promise.resolve();
+      expect(queue.getSnapshot().state.files[0].error).toEqual({
+        type: 'network',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+      expect(uploads[1].file).toBe('b');
+    }
+  );
 
   it('treats a malformed result as a failure rather than leaving the queue stuck', async () => {
     const { queue, uploads } = setup();
@@ -165,21 +172,20 @@ describe('upload queue controls', () => {
     expect(uploads[1].file).toBe('b');
   });
 
-  it.each([
-    success,
-    failed,
-    { ...success, isDuplicate: true },
-  ])('clears a stopped queue when its last upload settles', async (result) => {
-    const { queue, uploads } = setup();
-    queue.addFiles(['a']);
-    queue.stopQueue();
-    await complete(uploads[0], result);
-    expect(queue.getSnapshot().state).toMatchObject({
-      files: [],
-      isStopped: false,
-      isProcessing: false,
-    });
-  });
+  it.each([success, failed, { ...success, isDuplicate: true }])(
+    'clears a stopped queue when its last upload settles',
+    async (result) => {
+      const { queue, uploads } = setup();
+      queue.addFiles(['a']);
+      queue.stopQueue();
+      await complete(uploads[0], result);
+      expect(queue.getSnapshot().state).toMatchObject({
+        files: [],
+        isStopped: false,
+        isProcessing: false,
+      });
+    }
+  );
 
   it('waits for the rate limit and automatically retries only that file', async () => {
     const { queue, uploads, advance } = setup();
@@ -212,8 +218,16 @@ describe('upload queue controls', () => {
       expect(uploads).toHaveLength(attempt + 1);
       advance(1);
     }
-    expect(uploads.map((request) => request.file)).toEqual(['limited', 'limited', 'limited', 'next']);
-    expect(queue.getSnapshot().state.files[0]).toMatchObject({ status: 'failed', error: rateLimited.error });
+    expect(uploads.map((request) => request.file)).toEqual([
+      'limited',
+      'limited',
+      'limited',
+      'next',
+    ]);
+    expect(queue.getSnapshot().state.files[0]).toMatchObject({
+      status: 'failed',
+      error: rateLimited.error,
+    });
     await complete(uploads[3]);
     expect(timers.size).toBe(0);
     expect(queue.getSnapshot().state).toMatchObject({ isPaused: false, pausedUntil: null });
@@ -280,60 +294,59 @@ describe('upload queue controls', () => {
     expect(uploads).toHaveLength(1);
   });
 
-  it.each([
-    0,
-    -1,
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-    undefined,
-  ])('uses a bounded default cooldown for invalid retry-after %s', async (retryAfter) => {
-    const { queue, uploads, advance } = setup();
-    queue.addFiles(['a']);
-    await complete(uploads[0], {
-      ...rateLimited,
-      error: { type: 'rate_limit', message: 'Wait', retryAfter },
-    });
-    expect(queue.getSnapshot().state.pausedUntil).toBe(60000);
-    advance(59999);
-    expect(uploads).toHaveLength(1);
-    advance(1);
-    expect(uploads).toHaveLength(2);
-  });
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, undefined])(
+    'uses a bounded default cooldown for invalid retry-after %s',
+    async (retryAfter) => {
+      const { queue, uploads, advance } = setup();
+      queue.addFiles(['a']);
+      await complete(uploads[0], {
+        ...rateLimited,
+        error: { type: 'rate_limit', message: 'Wait', retryAfter },
+      });
+      expect(queue.getSnapshot().state.pausedUntil).toBe(60000);
+      advance(59999);
+      expect(uploads).toHaveLength(1);
+      advance(1);
+      expect(uploads).toHaveLength(2);
+    }
+  );
 
-  it.each([
-    success,
-    rateLimited,
-    failed,
-  ])('cancels and ignores an old response after a new batch is added', async (result) => {
-    const { queue, uploads, timers } = setup();
-    queue.addFiles(['old']);
-    queue.cancelAll();
-    expect(uploads[0].cancelled).toBe(true);
-    queue.addFiles(['new']);
-    const before = queue.getSnapshot();
-    await complete(uploads[0], result);
-    expect(queue.getSnapshot()).toBe(before);
-    expect(timers.size).toBe(0);
-    await complete(uploads[1]);
-    expect(queue.getSnapshot().state.files[0].file).toBe('new');
-    expect(queue.getSnapshot().counts.success).toBe(1);
-  });
+  it.each([success, rateLimited, failed])(
+    'cancels and ignores an old response after a new batch is added',
+    async (result) => {
+      const { queue, uploads, timers } = setup();
+      queue.addFiles(['old']);
+      queue.cancelAll();
+      expect(uploads[0].cancelled).toBe(true);
+      queue.addFiles(['new']);
+      const before = queue.getSnapshot();
+      await complete(uploads[0], result);
+      expect(queue.getSnapshot()).toBe(before);
+      expect(timers.size).toBe(0);
+      await complete(uploads[1]);
+      expect(queue.getSnapshot().state.files[0].file).toBe('new');
+      expect(queue.getSnapshot().counts.success).toBe(1);
+    }
+  );
 
   it('clears only the completed entries belonging to a dismissed toast', async () => {
-    const { queue, uploads }=setup();
+    const { queue, uploads } = setup();
     queue.addFiles(['old']);
     await complete(uploads[0]);
-    const oldIds=queue.getSnapshot().state.files.map(file=>file.id);
+    const oldIds = queue.getSnapshot().state.files.map((file) => file.id);
     queue.addFiles(['new']);
     await complete(uploads[1]);
     queue.clearCompleted(oldIds);
-    expect(queue.getSnapshot().state.files.map(file=>file.file)).toEqual(['new']);
+    expect(queue.getSnapshot().state.files.map((file) => file.file)).toEqual(['new']);
   });
 
   it('resets an empty stopped queue so the next batch starts normally', async () => {
-    const {queue,uploads}=setup();
-    queue.addFiles(['old']);await complete(uploads[0]);queue.stopQueue();
-    queue.clearCompleted();queue.addFiles(['new']);
+    const { queue, uploads } = setup();
+    queue.addFiles(['old']);
+    await complete(uploads[0]);
+    queue.stopQueue();
+    queue.clearCompleted();
+    queue.addFiles(['new']);
     expect(uploads[1]?.file).toBe('new');
   });
 

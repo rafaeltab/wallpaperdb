@@ -28,7 +28,9 @@ function config(port: number): Config {
   const s3 = tester.s3.config;
   return {
     nodeEnv: 'test',
-    jpegQuality: 90, webpQuality: 90, pngCompressionLevel: 6,
+    jpegQuality: 90,
+    webpQuality: 90,
+    pngCompressionLevel: 6,
     port,
     s3Endpoint: s3.endpoints.fromHost,
     s3AccessKeyId: s3.options.accessKey,

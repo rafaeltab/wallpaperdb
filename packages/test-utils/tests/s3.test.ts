@@ -9,11 +9,7 @@ import {
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import {
-  createDefaultTesterBuilder,
-  DockerTesterBuilder,
-  S3TesterBuilder,
-} from '../src/index.js';
+import { createDefaultTesterBuilder, DockerTesterBuilder, S3TesterBuilder } from '../src/index.js';
 
 function createTester() {
   const Tester = createDefaultTesterBuilder()

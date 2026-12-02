@@ -1,5 +1,6 @@
-import { Client, type ClientOptions } from "@opensearch-project/opensearch";
+import type { Client } from "@opensearch-project/opensearch";
 import { BaseConnection } from "./base/base-connection.js";
+import { createOpenSearchClient } from "./opensearch.js";
 import type { OpenSearchConfig } from "./types.js";
 
 export interface OpenSearchConnectionOptions {
@@ -46,45 +47,10 @@ export class OpenSearchConnection extends BaseConnection<Client, OpenSearchConfi
   }
 
   protected async createClient(): Promise<Client> {
-    const isTest = process.env.NODE_ENV === "test";
-
-    const clientOptions: ClientOptions = {
-      node: this.config.opensearchUrl,
-    };
-
-    // Add authentication if provided
-    if (this.config.opensearchUsername && this.config.opensearchPassword) {
-      clientOptions.auth = {
-        username: this.config.opensearchUsername,
-        password: this.config.opensearchPassword,
-      };
-    }
-
-    // Configure SSL based on environment and options
-    if (this.options.rejectUnauthorized !== undefined || isTest) {
-      clientOptions.ssl = {
-        rejectUnauthorized: this.options.rejectUnauthorized ?? !isTest,
-      };
-    }
-
-    const client = new Client(clientOptions);
-
-    // Test connection with retries
-    const retries = this.options.retries ?? 2;
-    const delay = this.options.retryDelay ?? 1000;
-
-    for (let i = 0; i < retries; i++) {
-      try {
-        await client.ping();
-        return client;
-      } catch (error) {
-        if (i === retries - 1) {
-          throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, delay));
-      }
-    }
-
+    const client = createOpenSearchClient(this.config, {
+      rejectUnauthorized: startupTlsVerification(this.options.rejectUnauthorized),
+    });
+    await pingForStartup(client, this.options.retries ?? 2, this.options.retryDelay ?? 1000);
     return client;
   }
 
@@ -112,6 +78,24 @@ export class OpenSearchConnection extends BaseConnection<Client, OpenSearchConfi
     } catch (error) {
       console.error("OpenSearch health check failed:", error);
       return false;
+    }
+  }
+}
+
+function startupTlsVerification(configured: boolean | undefined): boolean | undefined {
+  const isTest = process.env.NODE_ENV === "test";
+  if (configured === undefined && !isTest) return undefined;
+  return configured ?? !isTest;
+}
+
+async function pingForStartup(client: Client, retries: number, delay: number): Promise<void> {
+  for (let attempt = 0; attempt < retries; attempt++) {
+    try {
+      await client.ping();
+      return;
+    } catch (error) {
+      if (attempt === retries - 1) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
 }

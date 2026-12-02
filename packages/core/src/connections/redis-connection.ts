@@ -1,5 +1,6 @@
 import { Redis } from "ioredis";
 import { BaseConnection } from "./base/base-connection.js";
+import { redisClientSettings, shutdownRedisClient } from "./redis.js";
 import type { RedisConfig } from "./types.js";
 
 export interface RedisConnectionOptions {
@@ -35,26 +36,10 @@ export class RedisConnection extends BaseConnection<Redis, RedisConfig> {
   }
 
   protected async createClient(): Promise<Redis> {
-    if (!this.config.redisEnabled) {
-      throw new Error("Redis is not enabled");
-    }
-
+    const settings = redisClientSettings(this.config, this.options);
     console.log(`Connecting to Redis at '${this.config.redisHost}:${this.config.redisPort}'`);
 
-    const client = new Redis({
-      host: this.config.redisHost,
-      port: this.config.redisPort,
-      password: this.config.redisPassword,
-      maxRetriesPerRequest: this.options.maxRetriesPerRequest ?? 3,
-      enableOfflineQueue: this.options.enableOfflineQueue ?? false,
-      retryStrategy: (times) => {
-        if (times > 3) {
-          return null; // Stop retrying after 3 attempts
-        }
-        return Math.min(times * 100, 2000); // Exponential backoff (max 2s)
-      },
-      lazyConnect: this.options.lazyConnect ?? true,
-    });
+    const client = new Redis(settings);
 
     client.on("error", (err) => {
       console.error("Redis connection error:", err);
@@ -69,7 +54,7 @@ export class RedisConnection extends BaseConnection<Redis, RedisConfig> {
     });
 
     // Explicitly connect since we use lazyConnect: true by default
-    if (this.options.lazyConnect !== false) {
+    if (settings.lazyConnect !== false) {
       await client.connect();
     }
 
@@ -77,24 +62,9 @@ export class RedisConnection extends BaseConnection<Redis, RedisConfig> {
   }
 
   protected async closeClient(client: Redis): Promise<void> {
-    // Check if client is in a state where it can be closed
-    if (client.status === "end" || client.status === "close") {
-      return; // Already closed
-    }
-
-    try {
-      // Only quit if connected or ready
-      if (client.status === "ready" || client.status === "connecting") {
-        await client.quit();
-      } else {
-        // Force disconnect for other states
-        client.disconnect();
-      }
-    } catch (error) {
-      // If quit fails, force disconnect
+    await shutdownRedisClient(client, (error) => {
       console.warn("Redis quit failed, forcing disconnect:", error);
-      client.disconnect();
-    }
+    });
   }
 
   /**

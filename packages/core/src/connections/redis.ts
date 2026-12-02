@@ -29,31 +29,25 @@ export async function createRedisClient(
   config: RedisConfig,
   options: RedisClientOptions = {}
 ): Promise<Redis> {
-  if (!config.redisEnabled) {
-    throw new Error("Redis is not enabled");
-  }
+  const settings = redisClientSettings(config, options);
+  const client = new Redis(settings);
 
-  const client = new Redis({
+  // Only lazy clients need an explicit connect call.
+  if (settings.lazyConnect !== false) await client.connect();
+  return client;
+}
+
+export function redisClientSettings(config: RedisConfig, options: RedisClientOptions) {
+  if (!config.redisEnabled) throw new Error("Redis is not enabled");
+  return {
     host: config.redisHost,
     port: config.redisPort,
     password: config.redisPassword,
     maxRetriesPerRequest: options.maxRetriesPerRequest ?? 3,
     enableOfflineQueue: options.enableOfflineQueue ?? false,
-    retryStrategy: (times) => {
-      if (times > 3) {
-        return null; // Stop retrying after 3 attempts
-      }
-      return Math.min(times * 100, 2000); // Exponential backoff (max 2s)
-    },
+    retryStrategy: (times: number) => (times > 3 ? null : Math.min(times * 100, 2000)),
     lazyConnect: options.lazyConnect ?? true,
-  });
-
-  // Explicitly connect since we use lazyConnect: true by default
-  if (options.lazyConnect !== false) {
-    await client.connect();
-  }
-
-  return client;
+  };
 }
 
 /**
@@ -72,17 +66,26 @@ export async function checkRedisHealth(client: Redis): Promise<boolean> {
  * Safely closes a Redis client.
  */
 export async function closeRedisClient(client: Redis): Promise<void> {
-  if (client.status === "end" || client.status === "close") {
-    return;
-  }
+  await shutdownRedisClient(client);
+}
 
+const closedStatuses = new Set(["end", "close"]);
+const gracefulShutdownStatuses = new Set(["ready", "connecting"]);
+
+export async function shutdownRedisClient(
+  client: Redis,
+  onFailure?: (error: unknown) => void
+): Promise<void> {
+  if (closedStatuses.has(client.status)) return;
   try {
-    if (client.status === "ready" || client.status === "connecting") {
-      await client.quit();
-    } else {
-      client.disconnect();
-    }
-  } catch {
+    await closeActiveRedisClient(client);
+  } catch (error) {
+    onFailure?.(error);
     client.disconnect();
   }
+}
+
+async function closeActiveRedisClient(client: Redis): Promise<void> {
+  if (gracefulShutdownStatuses.has(client.status)) await client.quit();
+  else client.disconnect();
 }

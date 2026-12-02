@@ -188,14 +188,18 @@ export const JobLive = Layer.effect(
             yield* execution.interrupt(activeIntent, observation.threadId);
           // Backfill existing publications from the issue adapter, including failed CI.
           // This association is ownership evidence and does not assert readiness.
-          let observedPublication: string | undefined;
+          let observedPublication = before.publication?.url;
           if (
             !cancelled &&
+            !observedPublication &&
             owningStage &&
             ['publication', 'babysitting', 'ci'].includes(owningStage.stage) &&
             !(yield* store.readControl()).ownership?.prUrl
           ) {
-            const publication = yield* issues.pullRequest(activeIntent);
+            const publication = yield* issues.pullRequest(
+              activeIntent,
+              activeIntent.actionId ? 'comparison' : undefined
+            );
             if (publication.kind === 'found') {
               observedPublication = publication.url;
               if (observedOwnership) observedOwnership.prUrl = publication.url;
@@ -211,10 +215,35 @@ export const JobLive = Layer.effect(
             continuation,
             before,
             policy?.limit ?? defaultAgentReconciliationLimit
-          ).pipe((work) =>
-            !investigationOwned && owningStage?.previousRunId && !owningStage.observedRunId
-              ? investigate(intent, work, owningStage.stage)
-              : work
+          ).pipe(
+            (work) =>
+              !investigationOwned && owningStage?.previousRunId && !owningStage.observedRunId
+                ? investigate(intent, work, owningStage.stage)
+                : work,
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                if (!intent.actionId) return yield* Effect.fail(error);
+                const publication = (yield* store.readControl()).publication;
+                if (!publication) return yield* Effect.fail(error);
+                const stage = yield* currentStage(store);
+                yield* Effect.logWarning(
+                  'Verified implementation publication retained during observation failure',
+                  {
+                    issue: intent.issue,
+                    operation: error.operation,
+                  }
+                );
+                return {
+                  stage: stage?.stage ?? 'publication',
+                  commit: stage?.commit ?? publication.commit,
+                  ready: false,
+                  landed: false,
+                  active: true,
+                  activity: 'waiting-for-github' as const,
+                  progress: 'Publication verified. Delivery observation unavailable.',
+                } satisfies Delivery;
+              })
+            )
           );
           // Publish adopted-stage question retention even before another found observation.
           const reportedStage = yield* currentStage(store);
@@ -450,6 +479,7 @@ export const JobLive = Layer.effect(
           const latest = yield* observe(intent);
           if (!matchesRestart(latest.retry, command)) return { kind: 'rejected' as const };
           const issue = yield* issues.inspect(intent.issue, {
+            explicit: Boolean(intent.actionId),
             base: intent.base,
             includeCodeFromIssues: intent.includeCodeFromIssues,
             selectionBase: intent.selectionBase,
@@ -586,6 +616,7 @@ export const JobLive = Layer.effect(
           const rejected = existing ? { kind: 'occupied' as const } : { kind: 'rejected' as const };
           if (!validCommand(command)) return rejected;
           const issue = yield* issues.inspect(command.issue, {
+            explicit: Boolean(command.actionId),
             base: command.base,
             includeCodeFromIssues: command.includeCodeFromIssues,
             selectionBase: command.selectionBase,
@@ -599,6 +630,7 @@ export const JobLive = Layer.effect(
             if (existing) {
               const terminal =
                 !eligible({ ...issue, blockersReady: true }) ||
+                issue.joinRequired ||
                 (yield* implementationBaseSuperseded(
                   issues,
                   command.basePullRequest,

@@ -57,6 +57,7 @@ export function reconcileStages(
     // Landing is an external delivery fact, independent of the worker receipt.
     // Check it before recovering or sending any further stage instructions.
     if (
+      (!intent.actionId || authority.publication) &&
       (observation.kind === 'found' || observation.kind === 'unverified') &&
       ['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
         observation.status
@@ -448,13 +449,15 @@ function reconcileStage(
         progress: 'Unexpected comparison base; manual recovery required.',
       };
     const verified = completedEvidence(evidence) ? evidence : null;
+    const explicitPublication = Boolean(intent.actionId && waiting.stage === 'publication');
     const publication =
       verified && ['publication', 'babysitting'].includes(waiting.stage)
-        ? yield* issues.pullRequest(intent)
+        ? yield* issues.pullRequest(intent, explicitPublication ? 'comparison' : undefined)
         : null;
     const publicationValid =
       !publication ||
       (publication.kind === 'found' &&
+        (!explicitPublication || publication.number !== undefined) &&
         publication.commit === verified?.commit &&
         Boolean(verified?.linked?.includes(publication.url)));
     if (!verified || !publicationValid) {

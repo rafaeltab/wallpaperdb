@@ -7,9 +7,9 @@ import {
 } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 
-import { fittingPicture } from "../fixtures/profile-fitting";
+import { fittingPicture } from "../fixtures/profile-fitting.ts";
 
-import { withDisposableOwner } from "../src/disposable-owner";
+import { withDisposableOwner } from "../src/disposable-owner.ts";
 
 test.use({ actionTimeout: 15000, storageState: { cookies: [], origins: [] } });
 

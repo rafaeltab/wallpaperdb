@@ -69,12 +69,12 @@ test.each([
 		);
 		try {
 			await writeFile(
-				path.join(root, "behavior.test.ts"),
+				path.join(root, "behavior.test.mjs"),
 				`import { expect, test } from 'vitest';\n${source}\n`,
 			);
 			await writeFile(
 				path.join(root, "vitest.config.mjs"),
-				`import { defineBaseConfig } from '@wallpaperdb/vitest-config';\nexport default defineBaseConfig({ test: { include: ['*.test.ts'] } });\n`,
+				`import { defineNativeConfig } from '@wallpaperdb/vitest-config';\nexport default defineNativeConfig({ test: { include: ['*.test.mjs'] } });\n`,
 			);
 			const result = spawnSync(
 				process.execPath,

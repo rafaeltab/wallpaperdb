@@ -3,8 +3,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ParseError, parseFileMethods } from "../src/parser";
-import { createTempDir, disposeTempDir } from "./testUtils";
+import { ParseError, parseFileMethods } from "../src/parser.js";
+import { createTempDir, disposeTempDir } from "./testUtils.js";
 
 const tempDirs: string[] = [];
 

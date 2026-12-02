@@ -8,22 +8,19 @@ import {
   expandExplicitPaths,
   findAllTypeScriptFilesUnderSourceRoots,
   isAnalyzableFile,
-} from "../src/fileSelection";
-import type * as UtilsModule from "../src/utils";
-import { parseFileMethods } from "../src/parser";
+} from "../src/fileSelection.js";
+import { parseFileMethods } from "../src/parser.js";
 import {
   createTempDir,
   disposeTempDir,
   initGitRepository,
   runProcess,
   writeProjectFiles,
-} from "./testUtils";
+} from "./testUtils.js";
 
 const tempDirs: string[] = [];
 
 afterEach(async () => {
-  vi.doUnmock("node:fs/promises");
-  vi.doUnmock("../src/utils");
   vi.resetModules();
   await Promise.all(tempDirs.splice(0).map(disposeTempDir));
 });
@@ -161,7 +158,6 @@ describe("file selection", () => {
   });
 
   it("does not descend into mixed-case ignored directories inside source trees", async () => {
-    vi.resetModules();
     const repoRoot = path.join(process.cwd(), "mock-repo");
     const srcRoot = path.join(repoRoot, "src");
     const mixedCaseIgnored = path.join(srcRoot, "Node_Modules");
@@ -177,12 +173,7 @@ describe("file selection", () => {
       }
       return [];
     });
-    vi.doMock("node:fs/promises", () => ({ readdir }));
-
-    const { findAllTypeScriptFilesUnderSourceRoots: findFiles } = await import(
-      "../src/fileSelection"
-    );
-    const files = await findFiles(repoRoot);
+    const files = await findAllTypeScriptFilesUnderSourceRoots(repoRoot, readdir);
 
     expect(files).toEqual([path.join(srcRoot, "app.ts")]);
     expect(readdir).not.toHaveBeenCalledWith(mixedCaseIgnored, { withFileTypes: true });
@@ -369,22 +360,12 @@ describe("file selection", () => {
   });
 
   it("requires complete git status output for changed-file parsing", async () => {
-    vi.resetModules();
     const runCommand = vi.fn(async () => {
       throw new Error("Command output exceeded 1 bytes: git status --porcelain -z");
     });
-    vi.doMock("../src/utils", async () => {
-      const actual = await vi.importActual<typeof UtilsModule>("../src/utils");
-      return {
-        ...actual,
-        runCommand,
-      };
-    });
-    const { changedTypeScriptFilesUnderSourceRoots: changedFiles } = await import(
-      "../src/fileSelection"
+    await expect(changedTypeScriptFilesUnderSourceRoots("repo", runCommand)).rejects.toThrow(
+      "Command output exceeded 1 bytes",
     );
-
-    await expect(changedFiles("repo")).rejects.toThrow("Command output exceeded 1 bytes");
     expect(runCommand).toHaveBeenCalledWith("git", ["status", "--porcelain", "-z"], "repo", {
       rejectOnTruncatedOutput: true,
     });

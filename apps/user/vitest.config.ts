@@ -1,4 +1,5 @@
-import { defineBaseConfig } from '@wallpaperdb/vitest-config';
+import type { ViteUserConfig } from 'vitest/config';
+import { defineNativeConfig } from '@wallpaperdb/vitest-config';
 
 export const configuration = {
   test: {
@@ -18,6 +19,6 @@ export const configuration = {
       reportsDirectory: './coverage/integration',
     },
   },
-} satisfies Parameters<typeof defineBaseConfig>[0];
+} satisfies ViteUserConfig;
 
-export default defineBaseConfig(configuration);
+export default defineNativeConfig(configuration);

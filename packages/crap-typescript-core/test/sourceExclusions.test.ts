@@ -2,8 +2,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { filterSourceFiles } from "../src/sourceExclusions";
-import { createTempDir, disposeTempDir, writeProjectFiles } from "./testUtils";
+import { filterSourceFiles } from "../src/sourceExclusions.js";
+import { createTempDir, disposeTempDir, writeProjectFiles } from "./testUtils.js";
 
 const tempDirs: string[] = [];
 

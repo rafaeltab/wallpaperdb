@@ -8,7 +8,6 @@ import {
 	symlink,
 	writeFile,
 } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,25 +23,24 @@ import {
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 const fixtures = path.join(repository, "test/fixtures/crap");
 const run = promisify(execFile);
-const gatewayRequire = createRequire(
-	path.join(repository, "apps/gateway/package.json"),
-);
-const effect = gatewayRequire.resolve("effect/Effect");
-
 type Analysis = Awaited<ReturnType<typeof analyzeProvider>>;
 
 async function analyzeProvider(directory: string) {
 	const installation = repository;
 	await mkdir(directory);
+	const modules = path.join(directory, "node_modules");
+	await mkdir(modules);
+	for (const dependency of ["vitest", "@vitest", "@wallpaperdb"]) {
+		await symlink(path.join(installation, "node_modules", dependency), path.join(modules, dependency));
+	}
 	await symlink(
-		path.join(installation, "node_modules"),
-		path.join(directory, "node_modules"),
+		path.join(installation, "apps/gateway/node_modules/effect"),
+		path.join(modules, "effect"),
 	);
 	for (const file of ["callbacks.ts", "callbacks.test.ts"]) {
 		await copyFile(path.join(fixtures, file), path.join(directory, file));
 	}
 	const config = {
-		resolve: { alias: { "effect/Effect": effect } },
 		test: {
 			include: ["callbacks.test.ts"],
 			fileParallelism: false,
@@ -59,7 +57,7 @@ async function analyzeProvider(directory: string) {
 	};
 	await writeFile(
 		path.join(directory, "vitest.config.mjs"),
-		`export default ${JSON.stringify(config)};\n`,
+		`import { defineNativeConfig } from "@wallpaperdb/vitest-config";\nexport default defineNativeConfig(${JSON.stringify(config)});\n`,
 	);
 	await run(
 		process.execPath,

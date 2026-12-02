@@ -6,13 +6,13 @@ import {
   BASE_USER_AUTH,
   ensureAuthPersonaBypassesClientTrust,
   resolveAuthCredentials,
-} from "../src/auth-state";
+} from "../src/auth-state.ts";
 import {
   buildIngressOrigin,
   buildWebE2EBaseUrl,
   verifyWebE2EEnvironment,
-} from "../src/environment-contract";
-import { buildWebE2EConfig } from "../src/playwright-config";
+} from "../src/environment-contract.ts";
+import { buildWebE2EConfig } from "../src/playwright-config.ts";
 
 function createFetchMock(
   implementation: (url: string) => Promise<Response>,

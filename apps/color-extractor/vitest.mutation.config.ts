@@ -1,9 +1,9 @@
-import { defineConfig, mergeConfig } from 'vitest/config';
+import { defineNativeConfig } from '@wallpaperdb/vitest-config';
+import { mergeConfig } from 'vitest/config';
 import unit from './vitest.config.ts';
 
-export default defineConfig(async (environment: any) => {
-  const base = typeof unit === 'function' ? await unit(environment) : await unit;
-  return mergeConfig(base, {
+export default defineNativeConfig(
+  mergeConfig(unit, {
     test: {
       env: {
         // Define every loadConfig input before dotenv can load ambient values.
@@ -21,5 +21,6 @@ export default defineConfig(async (environment: any) => {
         OTEL_SERVICE_NAME: 'color-extractor-mutation',
       },
     },
-  });
-});
+  }),
+  { source: true }
+);

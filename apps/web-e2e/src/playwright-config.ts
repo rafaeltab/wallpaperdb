@@ -1,8 +1,8 @@
 import { devices, type PlaywrightTestConfig } from "@playwright/test";
 import { dirname, join } from "node:path";
 
-import { BASE_USER_AUTH, resolveAuthStorageStatePath } from "./auth-state";
-import { buildWebE2EBaseUrl } from "./environment-contract";
+import { BASE_USER_AUTH, resolveAuthStorageStatePath } from "./auth-state.ts";
+import { buildWebE2EBaseUrl } from "./environment-contract.ts";
 
 type WebE2EEnv = NodeJS.ProcessEnv;
 

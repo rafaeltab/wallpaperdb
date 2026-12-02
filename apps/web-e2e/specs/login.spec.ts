@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { resolveAuthCredentials } from "../src/auth-state";
+import { resolveAuthCredentials } from "../src/auth-state.ts";
 
 test.use({
   storageState: {

@@ -1,11 +1,9 @@
-import { defaults } from '@wallpaperdb/vitest-config/defaults';
-import { defineConfig, mergeConfig } from 'vitest/config';
+import { defineNativeConfig } from '@wallpaperdb/vitest-config';
 
 const instrumentationTests = ['test/instrumentation/**/*.integration.test.ts'];
 
-export default mergeConfig(
-  defaults,
-  defineConfig({
+export default defineNativeConfig(
+  {
     test: {
       name: 'ingestor',
       environment: 'node',
@@ -46,5 +44,6 @@ export default mergeConfig(
         reportsDirectory: './coverage/integration',
       },
     },
-  })
+  },
+  { source: true }
 );

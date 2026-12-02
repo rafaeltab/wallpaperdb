@@ -2,8 +2,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { coverageForMethods, parseCoverageReport, parseFileMethods } from "../src/index";
-import { createTempDir, disposeTempDir, writeProjectFiles } from "./testUtils";
+import { coverageForMethods, parseCoverageReport, parseFileMethods } from "../src/index.js";
+import { createTempDir, disposeTempDir, writeProjectFiles } from "./testUtils.js";
 
 const tempDirs: string[] = [];
 

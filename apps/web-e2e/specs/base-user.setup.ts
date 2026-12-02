@@ -9,7 +9,7 @@ import {
   formatAuthSetupFailure,
   resolveAuthCredentials,
   resolveAuthStorageStatePath,
-} from "../src/auth-state";
+} from "../src/auth-state.ts";
 
 test.setTimeout(60000);
 

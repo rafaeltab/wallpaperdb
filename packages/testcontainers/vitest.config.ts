@@ -1,19 +1,19 @@
-import { defineBaseConfig } from "@wallpaperdb/vitest-config";
+import { defineNativeConfig } from '@wallpaperdb/vitest-config';
 
-export default defineBaseConfig({
-    test: {
-        name: "testcontainers",
-        globals: true,
-        environment: "node",
-        include: ['test/**/*.test.ts'],
-        testTimeout: 60000, // 60 seconds for testcontainers
-        hookTimeout: 60000,
-        maxConcurrency: 30,
-        coverage: {
-            provider: 'v8',
-            include: ['src/**/*.ts'],
-            exclude: ['src/**/*.test.ts', 'src/**/*.d.ts', 'test/**/*.ts'],
-            reportsDirectory: './coverage',
-        },
+export default defineNativeConfig({
+  test: {
+    name: 'testcontainers',
+    globals: true,
+    environment: 'node',
+    include: ['dist/compiled/test/**/*.test.js'],
+    testTimeout: 60000, // 60 seconds for testcontainers
+    hookTimeout: 60000,
+    maxConcurrency: 30,
+    coverage: {
+      provider: 'v8',
+      include: ['dist/compiled/src/**/*.js'],
+      exclude: ['dist/compiled/src/**/*.test.js', 'src/**/*.d.ts', 'dist/compiled/test/**/*.js'],
+      reportsDirectory: './coverage',
     },
+  },
 });

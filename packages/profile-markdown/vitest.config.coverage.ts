@@ -1,8 +1,7 @@
-import { defineBaseConfig } from "@wallpaperdb/vitest-config";
+import { defineNativeConfig } from "@wallpaperdb/vitest-config";
 
-export default defineBaseConfig({
+export default defineNativeConfig({
   test: {
-    experimental: { viteModuleRunner: false, nodeLoader: false },
     name: "profile-markdown",
     globals: true,
     environment: "node",

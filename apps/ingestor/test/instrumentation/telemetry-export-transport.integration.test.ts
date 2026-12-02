@@ -1,4 +1,3 @@
-import * as fs from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
@@ -7,7 +6,7 @@ import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { expect, it, vi } from 'vitest';
 import { TelemetryExportTransport, telemetryBatchOptions } from '@wallpaperdb/core/telemetry';
 
-vi.mock('node:fs', { spy: true });
+type WriteDiagnostic = NonNullable<NonNullable<ConstructorParameters<typeof TelemetryExportTransport>[0]>['writeDiagnostic']>;
 
 it('bounds streaming collector sockets and preserves a local diagnostic without exporting it', async () => {
   const sockets = new Set<Socket>();
@@ -34,16 +33,16 @@ it('bounds streaming collector sockets and preserves a local diagnostic without 
   await new Promise<void>((resolve) => collector.listen(0, '127.0.0.1', resolve));
   const address = collector.address();
   if (!address || typeof address === 'string') throw new Error('Missing collector address');
-  const transport = new TelemetryExportTransport();
+  const write = vi.fn<WriteDiagnostic>((_fd, message, callback) => {
+    callback(null, Buffer.byteLength(message), message);
+  });
+  const transport = new TelemetryExportTransport({ writeDiagnostic: write });
   const exporter = transport.monitor(
     new OTLPTraceExporter({
       ...transport.options,
       url: `http://127.0.0.1:${address.port}/private-collector-token/v1/traces`,
     })
   );
-  const write = vi.spyOn(fs, 'write').mockImplementation((_fd, message, callback) => {
-    callback(null, Buffer.byteLength(message), message);
-  });
   try {
     await new Promise((resolve) => exporter.export([], resolve));
     await vi.waitFor(() => expect(sockets.size).toBe(0));
@@ -80,7 +79,6 @@ it('bounds streaming collector sockets and preserves a local diagnostic without 
     });
     expect(connections).toBe(3);
   } finally {
-    write.mockRestore();
     await transport.close();
     await exporter.shutdown();
     collector.closeAllConnections();

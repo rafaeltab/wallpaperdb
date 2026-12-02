@@ -3,9 +3,9 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { CoverageReportParseError, coverageForMethods, parseCoverageReport } from "../src/istanbul";
-import { parseFileMethods } from "../src/parser";
-import { createTempDir, disposeTempDir, writeProjectFiles } from "./testUtils";
+import { CoverageReportParseError, coverageForMethods, parseCoverageReport } from "../src/istanbul.js";
+import { parseFileMethods } from "../src/parser.js";
+import { createTempDir, disposeTempDir, writeProjectFiles } from "./testUtils.js";
 
 const tempDirs: string[] = [];
 

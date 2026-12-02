@@ -1,3 +1,4 @@
+import type { ActionRecord, ProposedAction } from './action-contract.js';
 import { Context, type Effect, type Option } from 'effect';
 import type { Status, Unavailable, RecoveryStatus } from '../job/index.js';
 export const requiredPermissions = [
@@ -74,6 +75,7 @@ export interface PlanningIssue {
   };
 }
 export interface PlanningInput {
+  readonly actionPlan?: readonly ActionRecord[];
   /** Maximum new issues that current free slots and permanent admissions permit. */
   readonly maximumSelections?: number;
   readonly availableCode?: readonly {
@@ -93,7 +95,10 @@ export interface PlanningInput {
 export interface PlanningSource {
   /** Read-only verification of the exact requested code and mandatory blockers. Allows
    * verified divergent code whose automatic base construction remains in this cycle. */
-  verify(selection: Proposal['selected'][number]): Effect.Effect<string | undefined, Unavailable>;
+  verify(
+    selection: Proposal['selected'][number],
+    action?: ProposedAction
+  ): Effect.Effect<string | undefined, Unavailable>;
   /** Periodic discovery may coalesce demand without returning cached authority.
    * Undefined means no new observation; explicit previews and freshness checks use read. */
   poll?(): Effect.Effect<PlanningInput | undefined, Unavailable>;
@@ -101,6 +106,7 @@ export interface PlanningSource {
 }
 export const PlanningSource = Context.Service<PlanningSource>('wallpaperdb.factory.PlanningSource');
 export interface Proposal {
+  readonly additions?: readonly ProposedAction[];
   readonly selected: readonly {
     issue: number;
     reason: string;
@@ -133,6 +139,7 @@ export interface IPlanner {
 }
 export const IPlanner = Context.Service<IPlanner>('wallpaperdb.factory.IPlanner');
 export interface Preview {
+  readonly additions?: readonly ProposedAction[];
   readonly modelAttemptId?: string;
   readonly kind: 'preview' | 'stale' | 'paused';
   readonly selected: Proposal['selected'];
@@ -184,6 +191,7 @@ export interface ExecutionCycle {
   readonly allowance: number;
 }
 export interface ScheduleState {
+  readonly actions?: readonly ActionRecord[];
   readonly ignoredCiChecks?: readonly string[];
   readonly execution?: import('../job/index.js').ExecutionSettings;
   /** Abandoned dependency attempts remain audit records, outside current allowance. */

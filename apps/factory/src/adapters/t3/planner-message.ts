@@ -72,8 +72,16 @@ export function plannerMessage(input: PlanningInput, requestId: string) {
 Project status, priority, size and assignees are informational, not execution ownership. Select at most maximumSelections distinct authorized Candidate issues, excluding every existing admission, including cancelled admissions. Select only a mutually executable batch. Prefer user-facing bugs, thin end-to-end experiments, polish, then refactors. Consider active and parked owning work and retained commitments; unselected backlog overlap alone is not a prohibition. Choose fewer rather than filler work. Explicit blockers cannot be waived; reject cycles, future-work and specs without implementation tickets.
 Each selection must name includeCodeFromIssues as numeric issue numbers of existing verified code needed in its execution base. Empty means freshly fetched origin/main and a PR targeting main. Do not include itself, another new selection, unfinished work, ambiguous PR identities or unverified changes. Include mandatory open prerequisites explicitly. The factory verifies these exact references, prepares containing bases and automatically joins verified divergent code under its verification policy within this cycle. An already constructed containing branch or human merge is not required before selecting work. Never schedule future prerequisite implementation. Explanations of unselected work remain advisory.
 Return one JSON object as the entire final assistant response: {requestId, selected:[{issue,reason,includeCodeFromIssues:[issue numbers]}],deferred:[{issue,reason}]}. No dependsOn or conflicts fields.
+When an Action plan section is present, prefer the explicit response {requestId, selected:[], additions:[{id,kind:"implement",issue,reason,dependsOn:[],base:{kind:"main"}}],deferred:[{issue,reason}]}. Pick stable unique IDs (letters, digits, underscores or hyphens). A known eligible PR base is {kind:"pr",issue,pr,head}, with head equal to its commit in availableCode. Each action names its exact base. Do not mix additions with selected. Use retained selections for work requiring a legacy join or several included issues. Only implement actions are authorized in this rollout. Direct implementation dependencies are forbidden, including dependencies on existing implementations.
 Request: ${JSON.stringify({ requestId, capacity: input.capacity, maximumSelections: input.maximumSelections, admissions: input.admissions ?? [], availableCode: input.availableCode ?? [] })}
 
+${
+  input.actionPlan
+    ? `# Action plan
+${JSON.stringify(input.actionPlan.filter((record) => record.state !== 'failed'))}
+`
+    : ''
+}
 # Owning work
 
 ${[...owning.values()].map(owningSection).join('\n\n') || 'none'}

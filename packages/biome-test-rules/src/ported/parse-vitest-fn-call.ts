@@ -205,6 +205,27 @@ const classifyExpectChain = (
 		return { kind: "unknown", member, callExpression };
 	return { kind: "modifier", member, callExpression };
 };
+function isInteriorAssertionCall(
+	node: SyntaxNode,
+	topMostCallExpression: SyntaxNode,
+) {
+	return (
+		node.parent?.type === AST_NODE_TYPES.MemberExpression &&
+		topMostCallExpression !== node
+	);
+}
+
+function missingMatcherReason(node: SyntaxNode) {
+	return node.parent?.type === AST_NODE_TYPES.MemberExpression
+		? "matcher-not-called"
+		: "matcher-not-found";
+}
+
+function assertionHeadCall(head: ParsedHead["head"]) {
+	const parent = head.node.parent;
+	return parent?.type === AST_NODE_TYPES.CallExpression ? parent : null;
+}
+
 const parseExpectCallExpression = (
 	node: SyntaxNode,
 	topMostCallExpression: SyntaxNode,
@@ -220,17 +241,9 @@ const parseExpectCallExpression = (
 			),
 	);
 	const matcherIndex = chains.findIndex((chain) => chain.kind === "matcher");
-	if (
-		node.parent?.type === AST_NODE_TYPES.MemberExpression &&
-		topMostCallExpression !== node
-	)
-		return null;
+	if (isInteriorAssertionCall(node, topMostCallExpression)) return null;
 	if (hasInvalidExpectChain(chains, matcherIndex)) return "modifier-unknown";
-	if (matcherIndex === -1) {
-		if (node.parent?.type === AST_NODE_TYPES.MemberExpression)
-			return "matcher-not-called";
-		return "matcher-not-found";
-	}
+	if (matcherIndex === -1) return missingMatcherReason(node);
 	const modifierChains = chains.slice(0, matcherIndex);
 	const matcher = chains[matcherIndex];
 	const expectApi = chains.find((chain) => chain.kind === "expect-api");
@@ -242,68 +255,53 @@ const parseExpectCallExpression = (
 		expectApiName: expectApi ? getAccessorValue(expectApi.member) : null,
 		expectCall:
 			expectApi?.callExpression ??
-			(typeLessParsedVitestFnCall.head.node.parent?.type ===
-			AST_NODE_TYPES.CallExpression
-				? typeLessParsedVitestFnCall.head.node.parent
-				: null),
+			assertionHeadCall(typeLessParsedVitestFnCall.head),
 		args: matcher.callExpression?.arguments ?? [],
 		modifiers: modifierChains
 			.filter((chain) => chain.kind === "modifier")
 			.map((chain) => chain.member),
 	};
 };
+function splitTypeAssertionMembers(members: SyntaxNode[]) {
+	const modifiers: SyntaxNode[] = [];
+	for (const member of members) {
+		const call = getCallExpression(member);
+		if (call) return { modifiers, matcher: { member, call } };
+		modifiers.push(member);
+	}
+	return { modifiers, matcher: null };
+}
+
+function hasInvalidTypeModifiers(
+	modifiers: SyntaxNode[],
+	matcher: SyntaxNode | undefined,
+) {
+	const names = modifiers.map(getAccessorValue);
+	return (
+		names.some((name) => !expectTypeOfModifiers.has(name)) ||
+		names.filter((name) => name === ModifierName.not).length > 1 ||
+		(!!matcher && expectTypeOfModifiers.has(getAccessorValue(matcher)))
+	);
+}
+
 const parseExpectTypeOfCallExpression = (
 	node: SyntaxNode,
 	topMostCallExpression: SyntaxNode,
-	typeLessParsedVitestFnCall: ParsedHead,
+	head: ParsedHead,
 ) => {
-	const matcherIndex = typeLessParsedVitestFnCall.members.findIndex(
-		(member: SyntaxNode) => getCallExpression(member),
-	);
-	const modifierMembers =
-		matcherIndex === -1
-			? typeLessParsedVitestFnCall.members
-			: typeLessParsedVitestFnCall.members.slice(0, matcherIndex);
-	const modifierNames = modifierMembers.map(getAccessorValue);
-	if (
-		node.parent?.type === AST_NODE_TYPES.MemberExpression &&
-		topMostCallExpression !== node
-	)
-		return null;
-	if (
-		modifierMembers.some(
-			(member: SyntaxNode) =>
-				!expectTypeOfModifiers.has(getAccessorValue(member)),
-		) ||
-		modifierNames.filter((name: string) => name === ModifierName.not).length >
-			1 ||
-		(matcherIndex !== -1 &&
-			expectTypeOfModifiers.has(
-				getAccessorValue(typeLessParsedVitestFnCall.members[matcherIndex]),
-			))
-	) {
+	if (isInteriorAssertionCall(node, topMostCallExpression)) return null;
+	const { modifiers, matcher } = splitTypeAssertionMembers(head.members);
+	if (hasInvalidTypeModifiers(modifiers, matcher?.member))
 		return "modifier-unknown";
-	}
-	if (matcherIndex === -1) {
-		if (node.parent?.type === AST_NODE_TYPES.MemberExpression)
-			return "matcher-not-called";
-		return "matcher-not-found";
-	}
-	const matcher = typeLessParsedVitestFnCall.members[matcherIndex];
-	const callExpression = getCallExpression(matcher);
-	if (!callExpression) return null;
+	if (!matcher) return missingMatcherReason(node);
 	return {
-		...typeLessParsedVitestFnCall,
+		...head,
 		type: "expectTypeOf",
-		matcher,
+		matcher: matcher.member,
 		expectApiName: null,
-		expectCall:
-			typeLessParsedVitestFnCall.head.node.parent?.type ===
-			AST_NODE_TYPES.CallExpression
-				? typeLessParsedVitestFnCall.head.node.parent
-				: null,
-		args: callExpression.arguments,
-		modifiers: modifierMembers,
+		expectCall: assertionHeadCall(head.head),
+		args: matcher.call.arguments,
+		modifiers,
 	};
 };
 export const findTopMostCallExpression = (node: SyntaxNode) => {
@@ -320,75 +318,86 @@ export const findTopMostCallExpression = (node: SyntaxNode) => {
 	}
 	return topMostCallExpression;
 };
+function isValidInvocation(callee: SyntaxNode, lastLink: string) {
+	if (callee.type === AST_NODE_TYPES.TaggedTemplateExpression)
+		return lastLink === "each";
+	return lastLink !== "each" || callee.type === AST_NODE_TYPES.CallExpression;
+}
+
+const unlistedFnNames = new Set(["vi", "vitest", "expect", "expectTypeOf"]);
+
+function isKnownVitestChain(
+	name: string,
+	resolved: ResolvedName,
+	rest: SyntaxNode[],
+) {
+	const links = [name, ...rest.map(getAccessorValue)];
+	return (
+		resolved.type === "testContext" ||
+		unlistedFnNames.has(name) ||
+		ValidVitestFnCallChains.has(links.join("."))
+	);
+}
+
+function parseCallHead(
+	node: SyntaxNode,
+	context: Context,
+	chain: SyntaxNode[],
+): ParsedHead | null {
+	const [first, ...rest] = chain;
+	const lastLink = getAccessorValue(chain[chain.length - 1]);
+	if (!isValidInvocation(node.callee, lastLink)) return null;
+	const resolved = resolveVitestFn(context, node, getAccessorValue(first));
+	if (!resolved) return null;
+	const name = resolved.original ?? resolved.local;
+	if (!isKnownVitestChain(name, resolved, rest)) return null;
+	return { name, head: { ...resolved, node: first }, members: rest };
+}
+
+function isCompleteCallChain(node: SyntaxNode, chain: SyntaxNode[]) {
+	const parentType = node.parent?.type;
+	return (
+		parentType !== AST_NODE_TYPES.CallExpression &&
+		parentType !== AST_NODE_TYPES.MemberExpression &&
+		chain
+			.slice(0, -1)
+			.every((link) => link.parent?.type === AST_NODE_TYPES.MemberExpression)
+	);
+}
+
 const parseVitestFnCallWithReasonInner = (
 	node: SyntaxNode,
 	context: Context,
 ) => {
 	const chain = getNodeChain(node);
 	if (!chain?.length) return null;
-	const [first, ...rest] = chain;
-	const lastLink = getAccessorValue(chain[chain.length - 1]);
-	if (lastLink === "each") {
-		if (
-			node.callee.type !== AST_NODE_TYPES.CallExpression &&
-			node.callee.type !== AST_NODE_TYPES.TaggedTemplateExpression
-		)
-			return null;
-	}
-	if (
-		node.callee.type === AST_NODE_TYPES.TaggedTemplateExpression &&
-		lastLink !== "each"
-	)
-		return null;
-	const resolved = resolveVitestFn(context, node, getAccessorValue(first));
-	if (!resolved) return null;
-	const name = resolved.original ?? resolved.local;
-	const links = [name, ...rest.map(getAccessorValue)];
-	if (
-		resolved.type !== "testContext" &&
-		name !== "vi" &&
-		name !== "vitest" &&
-		name !== "expect" &&
-		name !== "expectTypeOf" &&
-		!ValidVitestFnCallChains.has(links.join("."))
-	)
-		return null;
-	const parsedVitestFnCall = {
-		name,
-		head: { ...resolved, node: first },
-		members: rest,
-	};
-	const type = determineVitestFnType(name);
-	if (type === "expect" || type === "expectTypeOf") {
-		const topMostCallExpression = findTopMostCallExpression(node);
-		return type === "expect"
-			? parseExpectCallExpression(
-					node,
-					topMostCallExpression,
-					parsedVitestFnCall,
-				)
-			: parseExpectTypeOfCallExpression(
-					node,
-					topMostCallExpression,
-					parsedVitestFnCall,
-				);
-	}
-	if (
-		chain
-			.slice(0, chain.length - 1)
-			.some(
-				(node: SyntaxNode) =>
-					node.parent?.type !== AST_NODE_TYPES.MemberExpression,
-			)
-	)
-		return null;
-	if (
-		node.parent?.type === AST_NODE_TYPES.CallExpression ||
-		node.parent?.type === AST_NODE_TYPES.MemberExpression
-	)
-		return null;
-	return { ...parsedVitestFnCall, type };
+	const head = parseCallHead(node, context, chain);
+	if (!head) return null;
+	const type = determineVitestFnType(head.name);
+	return parseCallByType(type, node, head, chain);
 };
+
+function parseCallByType(
+	type: string,
+	node: SyntaxNode,
+	head: ParsedHead,
+	chain: SyntaxNode[],
+) {
+	if (type === "expect")
+		return parseExpectCallExpression(
+			node,
+			findTopMostCallExpression(node),
+			head,
+		);
+	if (type === "expectTypeOf")
+		return parseExpectTypeOfCallExpression(
+			node,
+			findTopMostCallExpression(node),
+			head,
+		);
+	return isCompleteCallChain(node, chain) ? { ...head, type } : null;
+}
+
 const joinChains = (a: SyntaxNode[] | null, b: SyntaxNode[] | null) =>
 	a && b ? [...a, ...b] : null;
 export function getNodeChain(node: SyntaxNode): SyntaxNode[] | null {
@@ -403,6 +412,16 @@ export function getNodeChain(node: SyntaxNode): SyntaxNode[] | null {
 	}
 	return null;
 }
+function matchesVitestImport(context: Context, source: string) {
+	const vitestImports = context.settings.vitest?.vitestImports ?? [];
+	return (
+		source === "vitest" ||
+		vitestImports.some((name) =>
+			name instanceof RegExp ? name.test(source) : source === name,
+		)
+	);
+}
+
 const resolveVitestFn = (
 	context: Context,
 	node: SyntaxNode,
@@ -418,15 +437,7 @@ const resolveVitestFn = (
 			type: "testContext",
 		};
 	if (maybeImport) {
-		const vitestImports = context.settings.vitest?.vitestImports ?? [];
-		const isVitestImport =
-			maybeImport.source === "vitest" ||
-			vitestImports.some((importName) =>
-				importName instanceof RegExp
-					? importName.test(maybeImport.source)
-					: maybeImport.source === importName,
-			);
-		if (isVitestImport) {
+		if (matchesVitestImport(context, maybeImport.source)) {
 			return {
 				original: maybeImport.imported,
 				local: maybeImport.local,

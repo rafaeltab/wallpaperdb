@@ -7,6 +7,7 @@ interface Input {
 }
 import { expect, test } from "vitest";
 import { syntaxTree, visitSyntax } from "../src/syntax.ts";
+import { parseVitestFnCallWithReason } from "../src/ported/parse-vitest-fn-call.ts";
 import validExpect from "../src/ported/valid-expect.ts";
 import validExpectInPromise from "../src/ported/valid-expect-in-promise.ts";
 import requireAwaitedExpectPoll from "../src/ported/require-awaited-expect-poll.ts";
@@ -211,6 +212,64 @@ test("parenthesized sequences retain expression order, locations and parent link
 		expect(child.parent).toBe(tree);
 	}
 });
+
+function parseAssertion(expression: Input) {
+	const tree = syntaxTree({
+		kind: "JS_MODULE",
+		text: `${expression.text};`,
+		items: [statement(expression)],
+	} as unknown as NativeNode);
+	const [assertion] = tree.body as SyntaxNode[];
+	const expressionNode = assertion.expression;
+	const call =
+		expressionNode.type === "MemberExpression"
+			? expressionNode.object
+			: expressionNode;
+	return parseVitestFnCallWithReason(call, {
+		model: { scope: () => undefined, binding: () => undefined },
+		nodes: [],
+		settings: {},
+		report() {},
+	});
+}
+
+const typeAssertion = () =>
+	call(identifier("expectTypeOf"), [identifier("value")]);
+
+test("the parser identifies the modifier and matcher in a type assertion", () => {
+	const expression = call(
+		member(member(typeAssertion(), "not"), "toEqualTypeOf"),
+		[identifier("other")],
+	);
+	expect(parseAssertion(expression)).toMatchObject({
+		type: "expectTypeOf",
+		matcher: { name: "toEqualTypeOf" },
+		modifiers: [{ name: "not" }],
+		args: [{ name: "other" }],
+	});
+});
+
+test.each([
+	["missing matcher", typeAssertion(), "matcher-not-found"],
+	[
+		"uncalled matcher",
+		member(typeAssertion(), "toEqualTypeOf"),
+		"matcher-not-called",
+	],
+	[
+		"repeated modifier",
+		call(
+			member(member(member(typeAssertion(), "not"), "not"), "toEqualTypeOf"),
+		),
+		"modifier-unknown",
+	],
+	["called modifier", call(member(typeAssertion(), "not")), "modifier-unknown"],
+] as const)(
+	"the type assertion parser handles a %s",
+	(_, expression, reason) => {
+		expect(parseAssertion(expression)).toBe(reason);
+	},
+);
 
 test("assertion algorithm distinguishes missing, uncalled and invalid matchers", () => {
 	expect(

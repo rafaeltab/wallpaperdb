@@ -1,5 +1,7 @@
 # Verify main rebases and review reconstructed heads
 
+The accepted target for #912 revises the [review and CI requirements for managed rebases](0013-publish-managed-rebases-without-waiting-for-ci.md) and the [evidence required for landing](0014-recognize-github-delivery-to-main.md).
+
 [Issue #759](https://github.com/rafaeltab/wallpaperdb/issues/759) permits agents to incorporate authenticated newer main history within the factory-selected base policy. The agent reports its actual comparison in the shared [versioned state response](../../src/capabilities/job/contract.ts). The factory verifies remote main ancestry, the retained original boundary and issue-only suffix before carrying that comparison into immutable successor stages. Reporting a SHA cannot authorize a different feature base, dropped unmerged prerequisites or an agent-created stack. Missing issue code follows the existing dependency handback workflow.
 
 The [join adapter](../../src/adapters/github/joins.ts) normalizes authenticated main-rooted layers using Git first and preserves the selected prerequisite order. Uncovered feature parents prevent normalization. Issue-only replay, verified landing containment, retained worktrees, expected-head leases and independent metadata reconciliation continue to protect reconstruction and publication.

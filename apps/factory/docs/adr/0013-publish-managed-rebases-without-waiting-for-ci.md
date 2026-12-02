@@ -1,0 +1,11 @@
+# Publish managed rebases without waiting for CI
+
+Accepted target for [#912](https://github.com/rafaeltab/wallpaperdb/issues/912).
+
+Requiring new validation and review for every rewritten head repeats checks on unchanged implementations and delays the rest of the stack. A managed rebase moves one PR onto a branch or PR destination. It pins the old replay boundary, destination, and expected head through publication. It tries Git in an isolated worktree, aborts on conflict and uses an agent to resolve it. It pushes with an explicit expected-head lease and reconciles the requested PR target before completing. A rejected lease calls for re-observation.
+
+A clean rebase skips fresh local validation and review. The agent reports whether a conflict resolution is simple or complex. Clean rebases and simple resolutions can carry forward an earlier passing CI result for the unchanged implementation while current CI runs. A complex resolution receives focused review and requires fresh passing applicable CI before new work starts on it. A known applicable failure on the current head blocks new starts and enters Factory repair. Applicability follows [#911](https://github.com/rafaeltab/wallpaperdb/issues/911).
+
+Existing PRs can rebase as soon as the preceding rebase publishes. Native GitHub stack registration follows publication, and a registration-only failure can be reported while work continues on a valid base.
+
+This replaces the managed-rebase review and CI rules in [ADR 0003](0003-linearize-verified-unmerged-prerequisites.md) and [ADR 0009](0009-verify-main-rebases-and-review-reconstructed-heads.md). The decision in ADR 0009 about an implementation agent incorporating newer main history remains separate.

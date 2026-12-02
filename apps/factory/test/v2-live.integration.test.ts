@@ -61,6 +61,38 @@ it.each([
   }
 });
 
+it('returns a fresh read failure when the saved CI policy becomes unavailable', async () => {
+  const data = await liveBoard({ scopeId: 'ci-policy-http', initial });
+  let unavailable = false;
+  const app = factoryServer({
+    ...data,
+    ciPolicy: {
+      run: Effect.runPromise,
+      ignoredCiChecks: Effect.suspend(() =>
+        unavailable
+          ? Effect.fail(new Unavailable({ operation: 'ci-policy', cause: 'private cause' }))
+          : Effect.succeed(['Advisory mutation'])
+      ),
+    },
+  });
+  try {
+    const saved = await app.inject('/api/v2/ci-policy');
+    expect(saved.statusCode).toBe(200);
+    expect(saved.headers['cache-control']).toBe('no-store');
+    expect(saved.json()).toEqual({ ignoredCiChecks: ['Advisory mutation'] });
+
+    unavailable = true;
+    const failed = await app.inject('/api/v2/ci-policy');
+    expect(failed.statusCode).toBe(503);
+    expect(failed.headers['cache-control']).toBe('no-store');
+    expect(failed.headers['content-type']).toContain('application/problem+json');
+    expect(failed.json()).toMatchObject({ status: 503, code: 'unavailable' });
+    expect(failed.body).not.toContain('private cause');
+  } finally {
+    await app.close();
+  }
+});
+
 it.each(['implementation', 'review', 'publication', 'babysitting', 'ci'] as const)(
   'reports manual worker activity without rewinding $stage or accepting old-head checks: %s',
   async (stage) => {

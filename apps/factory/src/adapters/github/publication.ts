@@ -77,7 +77,7 @@ export function publication(
           ci: {
             failed: failingNames.length > 0,
             failingNames,
-            progress: checkProgress(checks, workflow),
+            progress: await checkProgress(checks, workflow, signal),
           },
           ready: ready(pr, passed) && !manual,
           ...landing,
@@ -161,12 +161,14 @@ async function observeWorkflowJobs(
   return jobs;
 }
 
-function checkProgress(
+async function checkProgress(
   checks: z.infer<typeof schema>[number]['statusCheckRollup'],
-  jobs: Awaited<ReturnType<typeof observeWorkflowJobs>>
+  jobs: Awaited<ReturnType<typeof observeWorkflowJobs>>,
+  signal: AbortSignal
 ) {
   const progress = checks.map((check) => JSON.stringify(check));
-  for (const [run, { ids, requiresProgress }] of workflowJobs(checks)) {
+  const runs = workflowJobs(checks);
+  for (const [run, { ids, requiresProgress }] of runs) {
     if (!requiresProgress) continue;
     const observed = jobs.get(run);
     // A settings change can expose a required run after the provider read started.
@@ -174,6 +176,16 @@ function checkProgress(
     if ('error' in observed) throw observed.error;
     const eligible = observed.jobs.filter((job) => ids.has(String(job.id)));
     if (eligible.length) progress.push(JSON.stringify(eligible.sort((a, b) => a.id - b.id)));
+  }
+  for (const [run, observed] of jobs) {
+    if ('error' in observed && !runs.get(run)?.requiresProgress)
+      await runInContext(
+        Effect.logWarning('CI job progress was unavailable before its required checks were excluded', {
+          run,
+          cause: observed.error,
+        }),
+        signal
+      );
   }
   return JSON.stringify(progress.sort());
 }

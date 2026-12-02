@@ -308,6 +308,7 @@ it('reports current CI step progress and rejects unrelated run or head observati
 
 it('uses the saved exclusions when they change during an in-flight workflow observation', async () => {
   const { host, intent, read, pr, close } = await publicationScenario();
+  const required = 'Build, Lint, and Test';
   const name = 'Report diagnostics';
   let ignored: string[] = [];
   const adapter = githubIssues({
@@ -327,9 +328,9 @@ it('uses the saved exclusions when they change during an in-flight workflow obse
         {
           ...pr,
           statusCheckRollup: [
-            ...pr.statusCheckRollup,
+            ...pr.statusCheckRollup.filter((check) => check.name !== required),
             {
-              name: 'Verify package',
+              name: required,
               status: 'COMPLETED',
               conclusion: 'SUCCESS',
               detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/457',
@@ -368,7 +369,7 @@ it('uses the saved exclusions when they change during an in-flight workflow obse
     const result = await Effect.runPromise(adapter.pullRequest(intent));
     expect(result).toMatchObject({ ready: true, ci: { failed: false } });
     if (result.kind !== 'found') throw new Error('Expected the current PR');
-    expect(result.ci?.progress).toContain('Verify package');
+    expect(result.ci?.progress).toContain(required);
     expect(result.ci?.progress).not.toContain(name);
     expect(result.ci?.progress).not.toContain('\\"id\\":456');
     expect(result.ci?.progress).toContain('\\"id\\":457');
@@ -380,7 +381,6 @@ it('uses the saved exclusions when they change during an in-flight workflow obse
 it.each([
   { name: 'Report diagnostics', conclusion: 'SUCCESS', exclude: false, ready: true },
   { name: 'Report diagnostics', conclusion: 'FAILURE', exclude: false, ready: false },
-  { name: 'Report diagnostics', conclusion: 'FAILURE', exclude: true, ready: true },
   { name: 'Build, Lint, and Test', conclusion: 'FAILURE', exclude: true, ready: true },
 ])(
   'uses the current rollup when $name job details are unavailable ($conclusion, excluded: $exclude)',
@@ -424,29 +424,99 @@ it.each([
         ready,
         ci: { failed: !ready, failingNames: ready ? [] : [name] },
       });
-      expect(requestedJobs).toBe(true);
+      expect(requestedJobs).toBe(exclude);
     } finally {
       await close();
     }
   }
 );
 
-it('preserves readiness when optional workflow jobs span multiple pages', async () => {
-  const { host, intent, adapter, pr, close } = await publicationScenario();
+it('keeps progress stable when optional job details disappear and return', async () => {
+  const { host, intent, read, pr, close } = await publicationScenario();
+  let detailsUnavailable = false;
+  const adapter = githubIssues({
+    project: host.repository,
+    base: host.base,
+    prerequisites: [],
+    read: (args, signal) => {
+      if (detailsUnavailable && args[1]?.includes('/actions/runs/123/jobs'))
+        return Promise.reject(new Error('HTTP 404'));
+      return read(args, signal);
+    },
+  });
   try {
     await host.save({
       prs: [
         {
           ...pr,
           statusCheckRollup: [
-            ...pr.statusCheckRollup,
+            ...pr.statusCheckRollup.map((check) =>
+              check.name === 'Build, Lint, and Test'
+                ? { ...check, status: 'IN_PROGRESS', conclusion: null }
+                : check
+            ),
             {
-              name: 'Verify packages',
+              name: 'Report diagnostics',
               status: 'COMPLETED',
               conclusion: 'SUCCESS',
               detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
             },
           ],
+        },
+      ],
+      jobs: {
+        total_count: 1,
+        jobs: [
+          {
+            id: 456,
+            run_id: 123,
+            head_sha: host.base,
+            status: 'completed',
+            conclusion: 'success',
+            steps: [],
+          },
+        ],
+      },
+    });
+    const before = await Effect.runPromise(adapter.pullRequest(intent));
+    expect(before).toMatchObject({ kind: 'found', ready: false, ci: { failed: false } });
+    detailsUnavailable = true;
+    expect(await Effect.runPromise(adapter.pullRequest(intent))).toEqual(before);
+    detailsUnavailable = false;
+    expect(await Effect.runPromise(adapter.pullRequest(intent))).toEqual(before);
+  } finally {
+    await close();
+  }
+});
+
+it('verifies a newly applicable required run on the next observation', async () => {
+  const { host, intent, read, pr, close } = await publicationScenario();
+  const required = 'Build, Lint, and Test';
+  let ignored: string[] = [required];
+  const adapter = githubIssues({
+    project: host.repository,
+    base: host.base,
+    prerequisites: [],
+    read,
+    ignoredCiChecks: Effect.sync(() => {
+      const current = ignored;
+      ignored = [];
+      return current;
+    }),
+  });
+  try {
+    await host.save({
+      prs: [
+        {
+          ...pr,
+          statusCheckRollup: pr.statusCheckRollup.map((check) =>
+            check.name === required
+              ? {
+                  ...check,
+                  detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
+                }
+              : check
+          ),
         },
       ],
       jobs: {
@@ -461,9 +531,12 @@ it('preserves readiness when optional workflow jobs span multiple pages', async 
         })),
       },
     });
+    await expect(Effect.runPromise(adapter.pullRequest(intent))).rejects.toMatchObject({
+      _tag: 'Unavailable',
+    });
     expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
       ready: true,
-      ci: { failed: false },
+      ci: { failed: false, progress: expect.stringContaining('\\"id\\":456') },
     });
   } finally {
     await close();

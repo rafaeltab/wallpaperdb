@@ -134,7 +134,8 @@ async function observeWorkflowJobs(
   signal: AbortSignal
 ) {
   const jobs = new Map<string, { jobs: WorkflowJobs } | { error: unknown }>();
-  for (const run of workflowJobs(checks).keys()) {
+  for (const [run, { requiresProgress }] of workflowJobs(checks)) {
+    if (!requiresProgress) continue;
     try {
       const result = jobsSchema.parse(
         await gh(
@@ -166,13 +167,11 @@ function checkProgress(
 ) {
   const progress = checks.map((check) => JSON.stringify(check));
   for (const [run, { ids, requiresProgress }] of workflowJobs(checks)) {
+    if (!requiresProgress) continue;
     const observed = jobs.get(run);
-    if (!observed) continue;
-    if ('error' in observed) {
-      // Only the checks that still require verified progress can make the observation unavailable.
-      if (requiresProgress) throw observed.error;
-      continue;
-    }
+    // A settings change can expose a required run after the provider read started.
+    if (!observed) throw new Error('Applicable CI job progress was not observed');
+    if ('error' in observed) throw observed.error;
     const eligible = observed.jobs.filter((job) => ids.has(String(job.id)));
     if (eligible.length) progress.push(JSON.stringify(eligible.sort((a, b) => a.id - b.id)));
   }

@@ -611,3 +611,243 @@ function required<T>(value: T): NonNullable<T> {
 		throw new Error("Expected a required test value");
 	return value;
 }
+test.each([
+	[
+		"named function declaration",
+		"JS_FUNCTION_DECLARATION",
+		"FunctionDeclaration",
+		"function run(value) {}",
+	],
+	[
+		"anonymous function",
+		"JS_FUNCTION_EXPRESSION",
+		"FunctionExpression",
+		"function(value) {}",
+	],
+	[
+		"bare arrow parameter",
+		"JS_ARROW_FUNCTION_EXPRESSION",
+		"ArrowFunctionExpression",
+		"value => {}",
+	],
+	[
+		"parenthesized arrow parameter",
+		"JS_ARROW_FUNCTION_EXPRESSION",
+		"ArrowFunctionExpression",
+		"(value) => {}",
+	],
+] as const)("projects a %s", (_, kind, type, text) => {
+	const binding = { kind: "JS_IDENTIFIER_BINDING", text: "value" };
+	const parameters =
+		text === "value => {}"
+			? binding
+			: {
+					kind: "JS_PARAMETERS",
+					items: [{ kind: "JS_FORMAL_PARAMETER", text: "value", binding }],
+				};
+	const body = block([]);
+	const tree = syntaxTree({
+		kind,
+		text,
+		id:
+			kind === "JS_FUNCTION_DECLARATION"
+				? { kind: "JS_IDENTIFIER_BINDING", text: "run" }
+				: undefined,
+		parameters,
+		body,
+	} as unknown as NativeNode);
+	expect(tree.type).toBe(type);
+	expect(tree.params).toHaveLength(1);
+	expect(tree.params[0]).toMatchObject({ name: "value" });
+	expect(tree.params[0].parent).toBe(tree);
+});
+
+test.each([
+	[
+		"JS_CONSTRUCTOR_CLASS_MEMBER",
+		"MethodDefinition",
+		"constructor",
+		"constructor(value) {}",
+	],
+	["JS_METHOD_OBJECT_MEMBER", "Property", "ordinary", "[key](value) {}"],
+	[
+		"JS_SETTER_CLASS_MEMBER",
+		"MethodDefinition",
+		"setter",
+		"set [key](value) {}",
+	],
+	["JS_GETTER_OBJECT_MEMBER", "Property", "getter", "get [key]() {}"],
+] as const)(
+	"projects a %s with its own function boundary",
+	(kind, type, form, text) => {
+		const binding = { kind: "JS_IDENTIFIER_BINDING", text: "value" };
+		const parameter = { kind: "JS_FORMAL_PARAMETER", text: "value", binding };
+		const body = block([]);
+		const parameters =
+			form === "constructor"
+				? { kind: "JS_CONSTRUCTOR_PARAMETERS", parameters: [parameter] }
+				: form === "ordinary"
+					? { kind: "JS_PARAMETERS", items: [parameter] }
+					: undefined;
+		const name =
+			form === "constructor"
+				? undefined
+				: {
+						kind: "JS_COMPUTED_MEMBER_NAME",
+						text: "[key]",
+						expression: identifier("key"),
+					};
+		const tree = syntaxTree({
+			kind,
+			text,
+			name,
+			body,
+			parameters,
+			parameter: form === "setter" ? parameter : undefined,
+		} as unknown as NativeNode);
+		expect(tree.type).toBe(type);
+		expect(tree.computed).toBe(form !== "constructor");
+		const fn = tree.children.at(-1);
+		expect(fn).toMatchObject({ type: "FunctionExpression" });
+		expect(fn?.parent).toBe(tree);
+		expect(fn?.params.map((arg) => arg.name)).toEqual(
+			form === "getter" ? [] : ["value"],
+		);
+		for (const child of fn?.children ?? []) expect(child.parent).toBe(fn);
+	},
+);
+
+test.each([
+	["JS_ASSIGNMENT_EXPRESSION", "AssignmentExpression", "="],
+	["JS_LOGICAL_EXPRESSION", "LogicalExpression", "&&"],
+	["JS_BINARY_EXPRESSION", "BinaryExpression", "+"],
+] as const)(
+	"preserves operands and operator for %s",
+	(kind, type, operator) => {
+		const tree = syntaxTree({
+			kind,
+			text: `left ${operator} right`,
+			operatorToken: operator,
+			left:
+				kind === "JS_ASSIGNMENT_EXPRESSION"
+					? { kind: "JS_IDENTIFIER_ASSIGNMENT", text: "left" }
+					: identifier("left"),
+			right: identifier("right"),
+		} as unknown as NativeNode);
+		expect(tree).toMatchObject({ type, operator });
+		expect(tree.children.map((node) => node.name)).toEqual(["left", "right"]);
+	},
+);
+
+test.each([
+	["TS_AS_EXPRESSION", "TSAsExpression", "value as number"],
+	["TS_TYPE_ASSERTION_EXPRESSION", "TSTypeAssertion", "<number>value"],
+	["TS_NON_NULL_ASSERTION_EXPRESSION", "TSNonNullExpression", "value!"],
+	["TS_SATISFIES_EXPRESSION", "TSNonNullExpression", "value satisfies number"],
+] as const)("keeps the operand of %s traversable", (kind, type, text) => {
+	const tree = syntaxTree({
+		kind,
+		text,
+		expression: identifier("value"),
+	} as unknown as NativeNode);
+	expect(tree.type).toBe(type);
+	expect(tree.children).toEqual([tree.expression]);
+	expect(tree.expression.name).toBe("value");
+});
+
+test.each([undefined, identifier("tag")])(
+	"retains raw and empty template chunks with tag %s",
+	(tag) => {
+		const expression = identifier("value");
+		const tree = syntaxTree({
+			kind: "JS_TEMPLATE_EXPRESSION",
+			text: tag ? "tag`raw${value}`" : "`raw${value}`",
+			tag,
+			elements: [
+				{ kind: "JS_TEMPLATE_CHUNK_ELEMENT", text: "raw" },
+				{ kind: "JS_TEMPLATE_ELEMENT", text: "${value}", expression },
+			],
+		} as unknown as NativeNode);
+		expect(tree.type).toBe(
+			tag ? "TaggedTemplateExpression" : "TemplateLiteral",
+		);
+		expect(tree.quasis.map((quasi) => quasi.value.raw)).toEqual(["raw", ""]);
+		expect(tree.expressions.map((node) => node.name)).toEqual(["value"]);
+		expect(tree.children.map((node) => node.name)).toEqual(
+			tag ? ["tag", "value"] : ["value"],
+		);
+	},
+);
+
+test.each([
+	["JS_PROPERTY_OBJECT_MEMBER", "name", "value", false],
+	["JS_OBJECT_BINDING_PATTERN_PROPERTY", "member", "pattern", false],
+	["JS_PROPERTY_OBJECT_MEMBER", "name", "value", true],
+] as const)(
+	"projects the key and value of %s",
+	(kind, keyField, valueField, computed) => {
+		const key = { kind: "JS_LITERAL_MEMBER_NAME", text: "field" };
+		const name = computed
+			? {
+					kind: "JS_COMPUTED_MEMBER_NAME",
+					text: "[field]",
+					expression: identifier("field"),
+				}
+			: key;
+		const tree = syntaxTree({
+			kind,
+			text: computed ? "[field]: value" : "field: value",
+			[keyField]: name,
+			[valueField]:
+				valueField === "pattern"
+					? { kind: "JS_IDENTIFIER_BINDING", text: "value" }
+					: identifier("value"),
+		} as unknown as NativeNode);
+		expect(tree).toMatchObject({
+			type: "Property",
+			computed,
+			key: { name: "field" },
+			value: { name: "value" },
+		});
+	},
+);
+
+test.each([
+	["JS_SHORTHAND_PROPERTY_OBJECT_MEMBER", "name"],
+	["JS_OBJECT_BINDING_PATTERN_SHORTHAND_PROPERTY", "identifier"],
+] as const)("projects shorthand key and value for %s", (kind, field) => {
+	const name = {
+		kind:
+			field === "identifier"
+				? "JS_IDENTIFIER_BINDING"
+				: "JS_REFERENCE_IDENTIFIER",
+		text: "value",
+	};
+	const tree = syntaxTree({
+		kind,
+		text: "value",
+		[field]: name,
+	} as unknown as NativeNode);
+	expect(tree.key.name).toBe("value");
+	expect(tree.value).toMatchObject({ name: "value" });
+	expect(tree.children).toHaveLength(2);
+});
+
+test("visits parent entry, children, and parent exit in source order", () => {
+	const tree = syntaxTree({
+		kind: "JS_MODULE",
+		text: "first; second;",
+		items: [statement(identifier("first")), statement(identifier("second"))],
+	} as unknown as NativeNode);
+	const visited: string[] = [];
+	const visitor = {
+		Program() {
+			expect(this).toBe(visitor);
+			visited.push("enter");
+		},
+		Identifier: (node: SyntaxNode) => visited.push(node.name),
+		"Program:exit": () => visited.push("exit"),
+	};
+	visitSyntax(tree, visitor);
+	expect(visited).toEqual(["enter", "first", "second", "exit"]);
+});

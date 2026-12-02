@@ -11,17 +11,19 @@ export function identifierValue(text: string) {
 	return decodeEscapes(text);
 }
 
+function decodeCodePoint(value: string) {
+	const digits = value.startsWith("u{") ? value.slice(2, -1) : value.slice(1);
+	const code = Number.parseInt(digits, 16);
+	return code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
+}
+
 function decodeEscapes(text: string) {
 	return text.replace(
 		/\\(?:u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|\r\n|[\s\S])/g,
 		(sequence) => {
 			const value = sequence.slice(1);
 			if (value.startsWith("u") || value.startsWith("x")) {
-				const digits = value.startsWith("u{")
-					? value.slice(2, -1)
-					: value.slice(1);
-				const code = Number.parseInt(digits, 16);
-				return code <= 0x10ffff ? String.fromCodePoint(code) : sequence;
+				return decodeCodePoint(value) ?? sequence;
 			}
 			if (["\n", "\r", "\r\n"].includes(value)) return "";
 			return (
@@ -247,6 +249,12 @@ function projectUnary(
 	return node;
 }
 
+const functionTypes = {
+	JS_ARROW_FUNCTION_EXPRESSION: "ArrowFunctionExpression",
+	JS_FUNCTION_EXPRESSION: "FunctionExpression",
+	JS_FUNCTION_DECLARATION: "FunctionDeclaration",
+} as const;
+
 function projectFunction(
 	native: NativeByKind[
 		| "JS_ARROW_FUNCTION_EXPRESSION"
@@ -254,12 +262,7 @@ function projectFunction(
 		| "JS_FUNCTION_DECLARATION"],
 	{ node, child, list }: Projection,
 ) {
-	node.type =
-		native.kind === "JS_ARROW_FUNCTION_EXPRESSION"
-			? "ArrowFunctionExpression"
-			: native.kind === "JS_FUNCTION_EXPRESSION"
-				? "FunctionExpression"
-				: "FunctionDeclaration";
+	node.type = functionTypes[native.kind];
 	node.id = child(native.id);
 	node.params = list(
 		native.parameters?.kind === "JS_PARAMETERS"
@@ -300,9 +303,9 @@ function projectProperty(
 	{ node, child, withDefault }: Projection,
 ) {
 	node.type = "Property";
-	node.computed =
-		(native.name ?? native.member)?.kind === "JS_COMPUTED_MEMBER_NAME";
-	node.key = child(native.name ?? native.member);
+	const key = native.name ?? native.member;
+	node.computed = key?.kind === "JS_COMPUTED_MEMBER_NAME";
+	node.key = child(key);
 	node.value = withDefault(child(native.value ?? native.pattern), native.init);
 	return node;
 }
@@ -358,13 +361,17 @@ function projectShorthand(
 	{ node, child, withDefault }: Projection,
 ) {
 	node.type = "Property";
-	node.key = child(native.name ?? native.identifier);
-	node.value = withDefault(
-		child(native.name ?? native.identifier),
-		native.init,
-	);
+	const identifier = native.name ?? native.identifier;
+	node.key = child(identifier);
+	node.value = withDefault(child(identifier), native.init);
 	return node;
 }
+
+const binaryTypes = {
+	JS_ASSIGNMENT_EXPRESSION: "AssignmentExpression",
+	JS_LOGICAL_EXPRESSION: "LogicalExpression",
+	JS_BINARY_EXPRESSION: "BinaryExpression",
+} as const;
 
 function projectBinary(
 	native: NativeByKind[
@@ -373,17 +380,19 @@ function projectBinary(
 		| "JS_BINARY_EXPRESSION"],
 	{ node, child }: Projection,
 ) {
-	node.type =
-		native.kind === "JS_ASSIGNMENT_EXPRESSION"
-			? "AssignmentExpression"
-			: native.kind === "JS_LOGICAL_EXPRESSION"
-				? "LogicalExpression"
-				: "BinaryExpression";
+	node.type = binaryTypes[native.kind];
 	node.operator = native.operatorToken;
 	node.left = child(native.left);
 	node.right = child(native.right);
 	return node;
 }
+
+const typeAssertionTypes = {
+	TS_AS_EXPRESSION: "TSAsExpression",
+	TS_TYPE_ASSERTION_EXPRESSION: "TSTypeAssertion",
+	TS_NON_NULL_ASSERTION_EXPRESSION: "TSNonNullExpression",
+	TS_SATISFIES_EXPRESSION: "TSNonNullExpression",
+} as const;
 
 function projectTypeAssertion(
 	native: NativeByKind[
@@ -393,12 +402,7 @@ function projectTypeAssertion(
 		| "TS_SATISFIES_EXPRESSION"],
 	{ node, child }: Projection,
 ) {
-	node.type =
-		native.kind === "TS_AS_EXPRESSION"
-			? "TSAsExpression"
-			: native.kind === "TS_TYPE_ASSERTION_EXPRESSION"
-				? "TSTypeAssertion"
-				: "TSNonNullExpression";
+	node.type = typeAssertionTypes[native.kind];
 	node.expression = child(native.expression);
 	return node;
 }
@@ -539,8 +543,13 @@ const projections: Projections = {
 	TS_SATISFIES_EXPRESSION: projectTypeAssertion,
 };
 
+function dispatchVisit(visitor: Visitor, event: string, node: SyntaxNode) {
+	const handler = visitor[event];
+	if (handler) Reflect.apply(handler, visitor, [node]);
+}
+
 export function visitSyntax(node: SyntaxNode, visitor: Visitor): void {
-	visitor[node.type]?.(node);
+	dispatchVisit(visitor, node.type, node);
 	for (const child of node.children) visitSyntax(child, visitor);
-	visitor[`${node.type}:exit`]?.(node);
+	dispatchVisit(visitor, `${node.type}:exit`, node);
 }

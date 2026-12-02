@@ -28,14 +28,23 @@ describe('browse filters', () => {
   });
 
   it('keeps only supported format values from route search', () => {
-    expect(parseBrowseSearch({ after: 'cursor_123', color: '#ff0000', format: 'png', aspectRatio: '16-9' })).toEqual({
+    expect(
+      parseBrowseSearch({
+        after: 'cursor_123',
+        color: '#ff0000',
+        format: 'png',
+        aspectRatio: '16-9',
+      })
+    ).toEqual({
       after: 'cursor_123',
       color: '#FF0000',
       format: 'png',
       aspectRatio: '16-9',
     });
 
-    expect(parseBrowseSearch({ after: 'cursor_123', color: 'red', format: 'gif', aspectRatio: '3-1' })).toEqual({
+    expect(
+      parseBrowseSearch({ after: 'cursor_123', color: 'red', format: 'gif', aspectRatio: '3-1' })
+    ).toEqual({
       after: 'cursor_123',
       color: undefined,
       format: undefined,
@@ -53,7 +62,9 @@ describe('browse filters', () => {
   it('maps preset and device aspect ratios to the wallpaper query filter', () => {
     expect(buildAspectRatioFilter(undefined, '16-9')).toBeUndefined();
     expect(buildAspectRatioFilter('21-9', '16-9')).toEqual({ variants: { aspectRatio: 21 / 9 } });
-    expect(buildAspectRatioFilter('device', '16-10')).toEqual({ variants: { aspectRatio: 16 / 10 } });
+    expect(buildAspectRatioFilter('device', '16-10')).toEqual({
+      variants: { aspectRatio: 16 / 10 },
+    });
   });
 
   it('resolves the nearest supported aspect-ratio preset for a device ratio', () => {
@@ -91,28 +102,45 @@ describe('browse filters', () => {
 
 describe('advanced browse color preferences', () => {
   it('restores a mixed color search from the URL and sends complete per-target utilities', () => {
-    const state = parseBrowseSearch({ colors: [
-      { color: '#004aff', quality: 'RELAXED' },
-      { name: 'DARK', percent: 0, quality: 'STRICT' },
-      { name: 'MONOCHROMATIC', percent: 40 },
-    ], profileId: 'artist', format: 'png', after: 'cursor' });
+    const state = parseBrowseSearch({
+      colors: [
+        { color: '#004aff', quality: 'RELAXED' },
+        { name: 'DARK', percent: 0, quality: 'STRICT' },
+        { name: 'MONOCHROMATIC', percent: 40 },
+      ],
+      profileId: 'artist',
+      format: 'png',
+      after: 'cursor',
+    });
     expect(state.colors).toEqual([
       { color: '#004AFF', quality: 'RELAXED' },
       { name: 'DARK', percent: 0, quality: 'STRICT' },
       { name: 'MONOCHROMATIC', percent: 40, quality: 'FAVORITE' },
     ]);
-    expect(buildWallpaperSort(state.colors)).toEqual({ color: { targets: [
-      { color: '#004AFF', mode: 'VIBE', quality: 'RELAXED' },
-      { name: 'DARK', mode: 'PROPORTIONS', percent: 0, quality: 'STRICT' },
-      { name: 'MONOCHROMATIC', mode: 'PROPORTIONS', percent: 40, quality: 'FAVORITE' },
-    ] } });
+    expect(buildWallpaperSort(state.colors)).toEqual({
+      color: {
+        targets: [
+          { color: '#004AFF', mode: 'VIBE', quality: 'RELAXED' },
+          { name: 'DARK', mode: 'PROPORTIONS', percent: 0, quality: 'STRICT' },
+          { name: 'MONOCHROMATIC', mode: 'PROPORTIONS', percent: 40, quality: 'FAVORITE' },
+        ],
+      },
+    });
   });
-  it.each([
-    [{ color: '#bad' }], [{ name: 'UNKNOWN' }], [{ color: '#004AFF', name: 'BLUE' }],
-    [{ name: 'DARK', percent: 15 }], [{ name: 'DARK', quality: 'BAD' }],
-    [{ name: 'DARK', percent: 70 }, { name: 'LIGHT', percent: 70 }],
-    Array.from({length:11},()=>({name:'DARK'})),
-  ].map(colors => ({ colors })))('does not admit malformed or over-budget URL preferences %j', ({ colors }) => {
+  it.each(
+    [
+      [{ color: '#bad' }],
+      [{ name: 'UNKNOWN' }],
+      [{ color: '#004AFF', name: 'BLUE' }],
+      [{ name: 'DARK', percent: 15 }],
+      [{ name: 'DARK', quality: 'BAD' }],
+      [
+        { name: 'DARK', percent: 70 },
+        { name: 'LIGHT', percent: 70 },
+      ],
+      Array.from({ length: 11 }, () => ({ name: 'DARK' })),
+    ].map((colors) => ({ colors }))
+  )('does not admit malformed or over-budget URL preferences %j', ({ colors }) => {
     expect(parseBrowseSearch({ colors }).colors).toBeUndefined();
   });
 });

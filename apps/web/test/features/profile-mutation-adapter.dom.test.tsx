@@ -149,43 +149,43 @@ it('coordinates refreshes with writes and rejects consecutive refreshes synchron
   await expect(refresh).resolves.toMatchObject({ version: 2 });
 });
 
-it.each([
-  false,
-  true,
-])('captures request execution and cache ownership across a changed context, owner change=%s', async (changeOwner) => {
-  const client = new QueryClient();
-  const other = { ...initial, id: 'other' };
-  client.setQueryData(profileQueryKey(initial.id), initial);
-  client.setQueryData(profileQueryKey(other.id), other);
-  const owners: string[] = [];
-  let complete!: (profile: Profile) => void;
-  const { result, rerender } = renderHook(
-    ({ owner, environment }) =>
-      useOwnerProfileMutation(owner.id, () => {
-        owners.push(environment);
-        return new Promise<Profile>((resolve) => {
-          complete = resolve;
-        });
-      }),
-    {
-      initialProps: { owner: initial, environment: 'original' },
-      wrapper: ({ children }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-      ),
-    }
-  );
-  let request!: Promise<Profile>;
-  act(() => {
-    request = result.current.mutation.mutateAsync('accepted');
-  });
-  rerender({ owner: changeOwner ? other : initial, environment: 'replacement' });
-  await waitFor(() => expect(complete).toBeDefined());
-  expect(owners).toEqual(['original']);
-  complete({ ...initial, version: 2 });
-  await request;
-  expect(client.getQueryData<Profile>(profileQueryKey(initial.id))?.version).toBe(2);
-  expect(client.getQueryData<Profile>(profileQueryKey(other.id))?.version).toBe(1);
-});
+it.each([false, true])(
+  'captures request execution and cache ownership across a changed context, owner change=%s',
+  async (changeOwner) => {
+    const client = new QueryClient();
+    const other = { ...initial, id: 'other' };
+    client.setQueryData(profileQueryKey(initial.id), initial);
+    client.setQueryData(profileQueryKey(other.id), other);
+    const owners: string[] = [];
+    let complete!: (profile: Profile) => void;
+    const { result, rerender } = renderHook(
+      ({ owner, environment }) =>
+        useOwnerProfileMutation(owner.id, () => {
+          owners.push(environment);
+          return new Promise<Profile>((resolve) => {
+            complete = resolve;
+          });
+        }),
+      {
+        initialProps: { owner: initial, environment: 'original' },
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      }
+    );
+    let request!: Promise<Profile>;
+    act(() => {
+      request = result.current.mutation.mutateAsync('accepted');
+    });
+    rerender({ owner: changeOwner ? other : initial, environment: 'replacement' });
+    await waitFor(() => expect(complete).toBeDefined());
+    expect(owners).toEqual(['original']);
+    complete({ ...initial, version: 2 });
+    await request;
+    expect(client.getQueryData<Profile>(profileQueryKey(initial.id))?.version).toBe(2);
+    expect(client.getQueryData<Profile>(profileQueryKey(other.id))?.version).toBe(1);
+  }
+);
 
 it('publishes accepted responses after StrictMode cleanup without late component feedback', async () => {
   const client = new QueryClient();

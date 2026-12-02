@@ -21,7 +21,9 @@ beforeEach(() => {
   // JSDOM has no layout engine. Supply intrinsic measurements while the real
   // Muuri instance computes item positions and the container height.
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(2560);
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
     return new DOMRect(0, 0, intrinsicSize(this, 'width'), intrinsicSize(this, 'height'));
   });
 });
@@ -45,7 +47,9 @@ describe('WallpaperGridSkeleton', () => {
       const positioned = container.querySelectorAll<HTMLElement>('[style*="translateX"]');
       expect(positioned).toHaveLength(12);
       for (const element of positioned) {
-        const coordinates = element.style.transform.match(/translateX\(([-\d.]+)px\) translateY\(([-\d.]+)px\)/);
+        const coordinates = element.style.transform.match(
+          /translateX\(([-\d.]+)px\) translateY\(([-\d.]+)px\)/
+        );
         if (!coordinates) throw new Error('Placeholder has no final position');
         const left = Number(coordinates[1]);
         expect(left).toBeGreaterThanOrEqual(0);
@@ -64,7 +68,9 @@ describe('WallpaperGridSkeleton', () => {
       const positioned = container.querySelectorAll<HTMLElement>('[style*="translateX"]');
       expect(positioned).toHaveLength(12);
       const bounds = Array.from(positioned, (element) => {
-        const coordinates = element.style.transform.match(/translateX\(([-\d.]+)px\) translateY\(([-\d.]+)px\)/);
+        const coordinates = element.style.transform.match(
+          /translateX\(([-\d.]+)px\) translateY\(([-\d.]+)px\)/
+        );
         if (!coordinates) throw new Error('Placeholder has no final position');
         return {
           x: Number(coordinates[1]),
@@ -76,8 +82,10 @@ describe('WallpaperGridSkeleton', () => {
       for (const [index, a] of bounds.entries()) {
         for (const b of bounds.slice(index + 1)) {
           expect(
-            a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5 ||
-            a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5
+            a.x + a.width <= b.x + 0.5 ||
+              b.x + b.width <= a.x + 0.5 ||
+              a.y + a.height <= b.y + 0.5 ||
+              b.y + b.height <= a.y + 0.5
           ).toBe(true);
         }
       }

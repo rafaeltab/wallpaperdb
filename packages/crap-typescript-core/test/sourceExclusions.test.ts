@@ -44,25 +44,29 @@ describe("source exclusions", () => {
       "src/proto/user.pb.ts",
       "src/angular/app.ngfactory.ts",
       "src/angular/app.ngsummary.ts",
-      "src/angular/app.ngtypecheck.ts"
+      "src/angular/app.ngtypecheck.ts",
     ];
     const projectRoot = await createFiles(
-      Object.fromEntries(relativePaths.map((file) => [file, "export const value = 1;\n"]))
+      Object.fromEntries(relativePaths.map((file) => [file, "export const value = 1;\n"])),
     );
 
-    const result = await filterSourceFiles(projectRoot, absoluteFiles(projectRoot, relativePaths), {});
+    const result = await filterSourceFiles(
+      projectRoot,
+      absoluteFiles(projectRoot, relativePaths),
+      {},
+    );
 
     expect(relativeFiles(projectRoot, result.files)).toEqual(["src/handwritten/app.ts"]);
     expect(result.audit).toMatchObject({
       candidateFiles: relativePaths.length,
       includedFiles: 1,
-      excludedFiles: relativePaths.length - 1
+      excludedFiles: relativePaths.length - 1,
     });
     expect(result.audit.reasons).toContainEqual({
       source: "default",
       kind: "path",
       rule: "**/*_grpc_pb.ts",
-      count: 1
+      count: 1,
     });
   });
 
@@ -74,13 +78,17 @@ describe("source exclusions", () => {
       "src/build/output.ts",
       "src/story.stories.ts",
       "src/api/clientgenerated.ts",
-      "src/models/user.schema.ts"
+      "src/models/user.schema.ts",
     ];
     const projectRoot = await createFiles(
-      Object.fromEntries(relativePaths.map((file) => [file, "export const value = 1;\n"]))
+      Object.fromEntries(relativePaths.map((file) => [file, "export const value = 1;\n"])),
     );
 
-    const result = await filterSourceFiles(projectRoot, absoluteFiles(projectRoot, relativePaths), {});
+    const result = await filterSourceFiles(
+      projectRoot,
+      absoluteFiles(projectRoot, relativePaths),
+      {},
+    );
 
     expect(relativeFiles(projectRoot, result.files)).toEqual(relativePaths);
     expect(result.audit.excludedFiles).toBe(0);
@@ -94,43 +102,43 @@ describe("source exclusions", () => {
       "src/api/nested/client2.ts",
       "src/manual.ts",
       "packages/api/src/internal.ts",
-      "src/generatedByRegex.ts"
+      "src/generatedByRegex.ts",
     ];
     const projectRoot = await createFiles(
-      Object.fromEntries(relativePaths.map((file) => [file, "export const value = 1;\n"]))
+      Object.fromEntries(relativePaths.map((file) => [file, "export const value = 1;\n"])),
     );
 
     const result = await filterSourceFiles(projectRoot, absoluteFiles(projectRoot, relativePaths), {
       excludes: ["packages/api/**", "src/*/client?.ts"],
       excludePathRegexes: ["^src/generatedByRegex\\.ts$"],
-      useDefaultExclusions: false
+      useDefaultExclusions: false,
     });
 
     expect(relativeFiles(projectRoot, result.files)).toEqual([
       "src/generated/model.ts",
       "src/gen/model.ts",
       "src/api/nested/client2.ts",
-      "src/manual.ts"
+      "src/manual.ts",
     ]);
     expect(result.audit.reasons).toEqual([
       {
         source: "user",
         kind: "path",
         rule: "packages/api/**",
-        count: 1
+        count: 1,
       },
       {
         source: "user",
         kind: "path",
         rule: "src/*/client?.ts",
-        count: 1
+        count: 1,
       },
       {
         source: "user",
         kind: "pathRegex",
         rule: "^src/generatedByRegex\\.ts$",
-        count: 1
-      }
+        count: 1,
+      },
     ]);
   });
 
@@ -140,15 +148,15 @@ describe("source exclusions", () => {
       "src/nested/top-level.ts",
       "src/nested/client1.ts",
       "src/nested/deeper/client2.ts",
-      "src/literal+name.ts"
+      "src/literal+name.ts",
     ];
     const projectRoot = await createFiles(
-      Object.fromEntries(relativePaths.map((file) => [file, "export const value = 1;\n"]))
+      Object.fromEntries(relativePaths.map((file) => [file, "export const value = 1;\n"])),
     );
 
     const result = await filterSourceFiles(projectRoot, absoluteFiles(projectRoot, relativePaths), {
       excludes: ["top-level.ts", "src/*/client?.ts", "src/literal+name.ts"],
-      useDefaultExclusions: false
+      useDefaultExclusions: false,
     });
 
     expect(relativeFiles(projectRoot, result.files)).toEqual(["src/nested/deeper/client2.ts"]);
@@ -161,38 +169,42 @@ describe("source exclusions", () => {
       "src/custom-marker.ts": "// custom generated\nexport const value = 1;\n",
       "src/later-comment.ts": "export const value = 1;\n// @generated\n",
       "src/string-literal.ts": 'export const value = "DO NOT EDIT";\n',
-      "src/eslint.ts": "/* eslint-disable */\nexport const value = 1;\n"
+      "src/eslint.ts": "/* eslint-disable */\nexport const value = 1;\n",
     };
     const projectRoot = await createFiles(files);
 
-    const result = await filterSourceFiles(projectRoot, absoluteFiles(projectRoot, Object.keys(files)), {
-      excludeGeneratedMarkers: ["custom generated"]
-    });
+    const result = await filterSourceFiles(
+      projectRoot,
+      absoluteFiles(projectRoot, Object.keys(files)),
+      {
+        excludeGeneratedMarkers: ["custom generated"],
+      },
+    );
 
     expect(relativeFiles(projectRoot, result.files)).toEqual([
       "src/later-comment.ts",
       "src/string-literal.ts",
-      "src/eslint.ts"
+      "src/eslint.ts",
     ]);
     expect(result.audit.reasons).toEqual([
       {
         source: "default",
         kind: "generatedMarker",
         rule: "@generated",
-        count: 1
+        count: 1,
       },
       {
         source: "default",
         kind: "generatedMarker",
         rule: "This file was generated",
-        count: 1
+        count: 1,
       },
       {
         source: "user",
         kind: "generatedMarker",
         rule: "custom generated",
-        count: 1
-      }
+        count: 1,
+      },
     ]);
   });
 });

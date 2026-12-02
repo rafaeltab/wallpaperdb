@@ -193,7 +193,10 @@ export async function startFactory(
   const requests = new AbortController();
   const startupCleanup: Array<() => Promise<unknown>> = [];
   try {
-    const observability = telemetry(configuration.FACTORY_OTEL_ENDPOINT, options.metricsExportIntervalMs);
+    const observability = telemetry(
+      configuration.FACTORY_OTEL_ENDPOINT,
+      options.metricsExportIntervalMs
+    );
     const observerRuntime = ManagedRuntime.make(
       Layer.mergeAll(
         observability,

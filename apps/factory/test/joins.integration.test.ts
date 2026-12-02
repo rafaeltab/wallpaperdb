@@ -13,11 +13,12 @@ import { githubIssues } from '../src/adapters/github/index.js';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 
-const fixture = async (
-  { reuseAncestry = true, ...options }: Parameters<typeof joinFixture>[0] & {
-    reuseAncestry?: boolean;
-  } = {}
-) => {
+const fixture = async ({
+  reuseAncestry = true,
+  ...options
+}: Parameters<typeof joinFixture>[0] & {
+  reuseAncestry?: boolean;
+} = {}) => {
   const f = await joinFixture({
     inProcess: true,
     persistentT3Reads: true,
@@ -86,7 +87,9 @@ it('uses saved CI rules to verify replayed prerequisites and reserve repairs', a
     const repairOwners = async () =>
       (await readdir(journal)).filter((name) => name.startsWith('repair-owner-'));
     const repairRequests = async () =>
-      (await readdir(join(journal, operation))).filter((name) => name.startsWith('repair-request-'));
+      (await readdir(join(journal, operation))).filter((name) =>
+        name.startsWith('repair-request-')
+      );
     const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
     await f.host.save({ ...config, joinWriter: true });
     expect(await reserve()).toBe(false);
@@ -98,11 +101,7 @@ it('uses saved CI rules to verify replayed prerequisites and reserve repairs', a
     expect(await repairOwners()).toEqual([]);
     ignored = [];
     const writerClaims = (branch: string) =>
-      join(
-        journal,
-        'writers',
-        createHash('sha256').update(`branch:${branch}`).digest('hex')
-      );
+      join(journal, 'writers', createHash('sha256').update(`branch:${branch}`).digest('hex'));
     const existingClaims = await readdir(writerClaims('C'));
     const competingDirectory = writerClaims('D');
     const competingName = `writer-${(await readdir(competingDirectory)).length}.json`;

@@ -159,55 +159,55 @@ describe('Initial Profile picture download', () => {
     ).resolves.toEqual(Buffer.from([1, 2, 3, 4, 5]));
   });
 
-  it.each([
-    'headers',
-    'body',
-    'redirects',
-  ])('bounds hanging %s with one shared download deadline', async (stage) => {
-    vi.useFakeTimers();
-    try {
-      const cancel = vi.fn();
-      const fetcher = vi.fn<typeof fetch>();
-      if (stage === 'headers') fetcher.mockImplementation(() => new Promise(() => {}));
-      else if (stage === 'body')
-        fetcher.mockResolvedValue(new Response(new ReadableStream({ cancel })));
-      else {
-        fetcher.mockImplementationOnce(
-          () =>
-            new Promise((resolve) =>
-              setTimeout(
-                () =>
-                  resolve(
-                    new Response(null, {
-                      status: 302,
-                      headers: { Location: '/next' },
-                    })
-                  ),
-                60
+  it.each(['headers', 'body', 'redirects'])(
+    'bounds hanging %s with one shared download deadline',
+    async (stage) => {
+      vi.useFakeTimers();
+      try {
+        const cancel = vi.fn();
+        const fetcher = vi.fn<typeof fetch>();
+        if (stage === 'headers') fetcher.mockImplementation(() => new Promise(() => {}));
+        else if (stage === 'body')
+          fetcher.mockResolvedValue(new Response(new ReadableStream({ cancel })));
+        else {
+          fetcher.mockImplementationOnce(
+            () =>
+              new Promise((resolve) =>
+                setTimeout(
+                  () =>
+                    resolve(
+                      new Response(null, {
+                        status: 302,
+                        headers: { Location: '/next' },
+                      })
+                    ),
+                  60
+                )
               )
-            )
-        );
-        fetcher.mockImplementationOnce(
-          () => new Promise((resolve) => setTimeout(() => resolve(new Response('late bytes')), 60))
-        );
+          );
+          fetcher.mockImplementationOnce(
+            () =>
+              new Promise((resolve) => setTimeout(() => resolve(new Response('late bytes')), 60))
+          );
+        }
+        let failure: unknown;
+        void downloadInitialPicture(
+          'https://img.clerk.com/picture',
+          { ...options, timeoutMs: 100 },
+          fetcher
+        ).catch((error: unknown) => {
+          failure = error;
+        });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(failure).toBeInstanceOf(Error);
+        expect(failure).not.toBeInstanceOf(PermanentPictureImportError);
+        expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+        if (stage === 'body') expect(cancel).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
       }
-      let failure: unknown;
-      void downloadInitialPicture(
-        'https://img.clerk.com/picture',
-        { ...options, timeoutMs: 100 },
-        fetcher
-      ).catch((error: unknown) => {
-        failure = error;
-      });
-      await vi.advanceTimersByTimeAsync(100);
-      expect(failure).toBeInstanceOf(Error);
-      expect(failure).not.toBeInstanceOf(PermanentPictureImportError);
-      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-      if (stage === 'body') expect(cancel).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
     }
-  });
+  );
 
   it('distinguishes permanent HTTP rejection from retryable service failures', async () => {
     for (const status of [400, 401, 403, 404, 410, 422, 408, 429, 500, 502, 503]) {

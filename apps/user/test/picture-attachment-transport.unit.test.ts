@@ -106,14 +106,14 @@ describe('Protected User Asset confirmation translation', () => {
     { ...source, data: { ...source.data, assetType: 'wallpaper' } },
     { ...source, data: { ...source.data, storageBucket: 'private-bucket' } },
     { ...source, data: { ...source.data, sourceSetRevision: 1 } },
-  ])('rejects malformed, misrouted or private external fields before any capability call', (input) =>
-    expect(decode(input)).toEqual({ kind: 'invalid' }));
-  it.each([
-    Buffer.from('{'),
-    Buffer.from([0xff]),
-    Buffer.alloc(16385),
-  ])('rejects invalid or oversized encoded confirmation input', (input) =>
-    expect(decodeConfirmation(input)).toEqual({ kind: 'invalid' }));
+  ])(
+    'rejects malformed, misrouted or private external fields before any capability call',
+    (input) => expect(decode(input)).toEqual({ kind: 'invalid' })
+  );
+  it.each([Buffer.from('{'), Buffer.from([0xff]), Buffer.alloc(16385)])(
+    'rejects invalid or oversized encoded confirmation input',
+    (input) => expect(decodeConfirmation(input)).toEqual({ kind: 'invalid' })
+  );
 });
 it('parses the private workflow configuration with finite transport bounds and rejects missing or unknown controls', () => {
   const valid = {

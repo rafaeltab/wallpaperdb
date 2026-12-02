@@ -54,7 +54,11 @@ vi.mock('@/components/WallpaperGrid', () => ({
 
 vi.mock('@/components/LoadMoreTrigger', () => ({
   LoadMoreTrigger: ({ hasMore, onLoadMore }: { hasMore: boolean; onLoadMore: () => void }) =>
-    hasMore ? <button type="button" onClick={onLoadMore}>Automatic load more</button> : null,
+    hasMore ? (
+      <button type="button" onClick={onLoadMore}>
+        Automatic load more
+      </button>
+    ) : null,
 }));
 
 vi.mock('@/components/grid', () => ({
@@ -71,7 +75,12 @@ describe('HomePage browse filters', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setScreenSize(1920, 1080);
-    mockUseSearch.mockReturnValue({ after: undefined, color: undefined, format: undefined, aspectRatio: undefined });
+    mockUseSearch.mockReturnValue({
+      after: undefined,
+      color: undefined,
+      format: undefined,
+      aspectRatio: undefined,
+    });
     (useBrowseFilterPanel as Mock).mockReturnValue({
       isOpen: false,
       setIsOpen: vi.fn(),
@@ -114,7 +123,12 @@ describe('HomePage browse filters', () => {
   });
 
   it('passes the selected URL-backed format into wallpaper search', () => {
-    mockUseSearch.mockReturnValue({ after: undefined, color: undefined, format: 'png', aspectRatio: undefined });
+    mockUseSearch.mockReturnValue({
+      after: undefined,
+      color: undefined,
+      format: 'png',
+      aspectRatio: undefined,
+    });
 
     render(<HomePage />);
 
@@ -126,7 +140,12 @@ describe('HomePage browse filters', () => {
   });
 
   it('passes the selected URL-backed aspect ratio into wallpaper search', () => {
-    mockUseSearch.mockReturnValue({ after: undefined, color: undefined, format: undefined, aspectRatio: '21-9' });
+    mockUseSearch.mockReturnValue({
+      after: undefined,
+      color: undefined,
+      format: undefined,
+      aspectRatio: '21-9',
+    });
 
     render(<HomePage />);
 
@@ -138,7 +157,12 @@ describe('HomePage browse filters', () => {
   });
 
   it('passes the selected URL-backed color into wallpaper search sort', () => {
-    mockUseSearch.mockReturnValue({ after: undefined, color: '#ff0000', format: undefined, aspectRatio: undefined });
+    mockUseSearch.mockReturnValue({
+      after: undefined,
+      color: '#ff0000',
+      format: undefined,
+      aspectRatio: undefined,
+    });
 
     render(<HomePage />);
 
@@ -156,7 +180,12 @@ describe('HomePage browse filters', () => {
   });
 
   it('resolves the device aspect ratio before querying wallpapers', () => {
-    mockUseSearch.mockReturnValue({ after: undefined, color: undefined, format: undefined, aspectRatio: 'device' });
+    mockUseSearch.mockReturnValue({
+      after: undefined,
+      color: undefined,
+      format: undefined,
+      aspectRatio: 'device',
+    });
 
     render(<HomePage />);
 
@@ -168,7 +197,12 @@ describe('HomePage browse filters', () => {
   });
 
   it('shows the active format as a neutral badge when the panel is collapsed', () => {
-    mockUseSearch.mockReturnValue({ after: undefined, color: undefined, format: 'png', aspectRatio: undefined });
+    mockUseSearch.mockReturnValue({
+      after: undefined,
+      color: undefined,
+      format: 'png',
+      aspectRatio: undefined,
+    });
 
     render(<HomePage />);
 
@@ -177,7 +211,12 @@ describe('HomePage browse filters', () => {
   });
 
   it('shows the resolved device aspect ratio as a neutral badge when the panel is collapsed', () => {
-    mockUseSearch.mockReturnValue({ after: undefined, color: undefined, format: undefined, aspectRatio: 'device' });
+    mockUseSearch.mockReturnValue({
+      after: undefined,
+      color: undefined,
+      format: undefined,
+      aspectRatio: 'device',
+    });
 
     render(<HomePage />);
 
@@ -185,7 +224,12 @@ describe('HomePage browse filters', () => {
   });
 
   it('shows the active color as a neutral badge with a colored dot when the panel is collapsed', () => {
-    mockUseSearch.mockReturnValue({ after: undefined, color: '#ff0000', format: undefined, aspectRatio: undefined });
+    mockUseSearch.mockReturnValue({
+      after: undefined,
+      color: '#ff0000',
+      format: undefined,
+      aspectRatio: undefined,
+    });
 
     render(<HomePage />);
 
@@ -194,7 +238,12 @@ describe('HomePage browse filters', () => {
   });
 
   it('does not show black as a fake selected color when the color filter is unset', () => {
-    mockUseSearch.mockReturnValue({ after: undefined, color: undefined, format: undefined, aspectRatio: undefined });
+    mockUseSearch.mockReturnValue({
+      after: undefined,
+      color: undefined,
+      format: undefined,
+      aspectRatio: undefined,
+    });
     (useBrowseFilterPanel as Mock).mockReturnValue({
       isOpen: true,
       setIsOpen: vi.fn(),
@@ -203,13 +252,18 @@ describe('HomePage browse filters', () => {
 
     render(<HomePage />);
 
-    expect(screen.getByRole('button', {name:'Add color or feature'})).toBeInTheDocument();
-    expect(screen.queryByRole('button', {name:/^Edit #/})).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add color or feature' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Edit #/ })).not.toBeInTheDocument();
     expect(screen.queryByText('#000000')).not.toBeInTheDocument();
   });
 
   it('updates the route search state when a format is selected', () => {
-    mockUseSearch.mockReturnValue({ after: 'cursor_123', color: undefined, format: undefined, aspectRatio: undefined });
+    mockUseSearch.mockReturnValue({
+      after: 'cursor_123',
+      color: undefined,
+      format: undefined,
+      aspectRatio: undefined,
+    });
     (useBrowseFilterPanel as Mock).mockReturnValue({
       isOpen: true,
       setIsOpen: vi.fn(),
@@ -226,7 +280,14 @@ describe('HomePage browse filters', () => {
     });
 
     const navigateCall = mockNavigate.mock.calls[0][0];
-    expect(navigateCall.search({ after: 'cursor_123', color: undefined, format: undefined, aspectRatio: undefined })).toEqual({
+    expect(
+      navigateCall.search({
+        after: 'cursor_123',
+        color: undefined,
+        format: undefined,
+        aspectRatio: undefined,
+      })
+    ).toEqual({
       after: undefined,
       color: undefined,
       format: 'png',
@@ -238,14 +299,20 @@ describe('HomePage browse filters', () => {
     mockUseSearch.mockReturnValue({ after: 'cursor_123', format: 'png', profileId: 'artist' });
     (useBrowseFilterPanel as Mock).mockReturnValue({ isOpen: true });
     render(<HomePage />);
-    fireEvent.click(screen.getByRole('button', {name:'Add color or feature'}));
-    fireEvent.change(screen.getByRole('textbox', {name:'Hex color'}), {target:{value:'#00FF00'}});
+    fireEvent.click(screen.getByRole('button', { name: 'Add color or feature' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), {
+      target: { value: '#00FF00' },
+    });
     expect(mockNavigate).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button',{name:'Save'}));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(mockNavigate).toHaveBeenCalledTimes(1);
-    const search=mockNavigate.mock.calls[0][0].search;
-    expect(search({after:'cursor_123',format:'png',profileId:'artist'})).toEqual({
-      after:undefined, color:undefined, colors:[{color:'#00FF00',quality:'FAVORITE'}], format:'png', profileId:'artist',
+    const search = mockNavigate.mock.calls[0][0].search;
+    expect(search({ after: 'cursor_123', format: 'png', profileId: 'artist' })).toEqual({
+      after: undefined,
+      color: undefined,
+      colors: [{ color: '#00FF00', quality: 'FAVORITE' }],
+      format: 'png',
+      profileId: 'artist',
     });
   });
 
@@ -271,7 +338,9 @@ describe('HomePage browse filters', () => {
     (useBrowseFilterPanel as Mock).mockReturnValue({ isOpen: true });
     render(<HomePage />);
     fireEvent.click(screen.getByRole('button', { name: 'Add color or feature' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), { target: { value: '#00ff00' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), {
+      target: { value: '#00ff00' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     vi.advanceTimersByTime(300);
     expect(mockNavigate).toHaveBeenCalledTimes(1);
@@ -287,7 +356,9 @@ describe('HomePage browse filters', () => {
     (useBrowseFilterPanel as Mock).mockReturnValue({ isOpen: true });
     const view = render(<HomePage />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit #FF0000' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), { target: { value: '#00ff00' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), {
+      target: { value: '#00ff00' },
+    });
     mockUseSearch.mockReturnValue({ color: '#123456' });
     view.rerender(<HomePage />);
     expect(mockNavigate).not.toHaveBeenCalled();
@@ -300,7 +371,9 @@ describe('HomePage browse filters', () => {
     (useBrowseFilterPanel as Mock).mockReturnValue({ isOpen: true });
     const view = render(<HomePage />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit #FF0000' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), { target: { value: '#00ff00' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), {
+      target: { value: '#00ff00' },
+    });
     fireEvent(window, new PopStateEvent('popstate'));
     mockUseSearch.mockReturnValue({ color: '#FF0000', format: 'png' });
     view.rerender(<HomePage />);
@@ -314,7 +387,9 @@ describe('HomePage browse filters', () => {
     (useBrowseFilterPanel as Mock).mockReturnValue({ isOpen: true });
     const view = render(<HomePage />);
     fireEvent.click(screen.getByRole('button', { name: 'Add color or feature' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), { target: { value: '#00ff00' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Hex color' }), {
+      target: { value: '#00ff00' },
+    });
     mockUseSearch.mockReturnValue({ format: 'png' });
     view.rerender(<HomePage />);
     expect(screen.getByRole('textbox', { name: 'Hex color' })).toHaveValue('#00FF00');
@@ -328,7 +403,12 @@ describe('HomePage browse filters', () => {
   });
 
   it('updates the route search state when an aspect ratio is selected', () => {
-    mockUseSearch.mockReturnValue({ after: 'cursor_123', color: undefined, format: 'png', aspectRatio: undefined });
+    mockUseSearch.mockReturnValue({
+      after: 'cursor_123',
+      color: undefined,
+      format: 'png',
+      aspectRatio: undefined,
+    });
     (useBrowseFilterPanel as Mock).mockReturnValue({
       isOpen: true,
       setIsOpen: vi.fn(),
@@ -340,7 +420,14 @@ describe('HomePage browse filters', () => {
     fireEvent.click(screen.getByRole('button', { name: '16:10' }));
 
     const navigateCall = mockNavigate.mock.calls[0][0];
-    expect(navigateCall.search({ after: 'cursor_123', color: undefined, format: 'png', aspectRatio: undefined })).toEqual({
+    expect(
+      navigateCall.search({
+        after: 'cursor_123',
+        color: undefined,
+        format: 'png',
+        aspectRatio: undefined,
+      })
+    ).toEqual({
       after: undefined,
       color: undefined,
       format: 'png',
@@ -349,7 +436,12 @@ describe('HomePage browse filters', () => {
   });
 
   it('updates the device label when the active display context changes', async () => {
-    mockUseSearch.mockReturnValue({ after: undefined, color: undefined, format: undefined, aspectRatio: 'device' });
+    mockUseSearch.mockReturnValue({
+      after: undefined,
+      color: undefined,
+      format: undefined,
+      aspectRatio: 'device',
+    });
     (useBrowseFilterPanel as Mock).mockReturnValue({
       isOpen: true,
       setIsOpen: vi.fn(),
@@ -367,18 +459,35 @@ describe('HomePage browse filters', () => {
   });
 
   it('removes a color immediately while keeping metadata and Profile filters', () => {
-    mockUseSearch.mockReturnValue({after:'cursor',color:'#FF0000',format:'png',profileId:'artist'});
-    (useBrowseFilterPanel as Mock).mockReturnValue({isOpen:true});
+    mockUseSearch.mockReturnValue({
+      after: 'cursor',
+      color: '#FF0000',
+      format: 'png',
+      profileId: 'artist',
+    });
+    (useBrowseFilterPanel as Mock).mockReturnValue({ isOpen: true });
     render(<HomePage />);
-    fireEvent.click(screen.getByRole('button',{name:'Remove #FF0000'}));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove #FF0000' }));
     expect(mockNavigate).toHaveBeenCalledTimes(1);
-    expect(mockNavigate.mock.calls[0][0].search({after:'cursor',color:'#FF0000',format:'png',profileId:'artist'})).toEqual({
-      after:undefined, color:undefined, colors:undefined, format:'png',profileId:'artist',
+    expect(
+      mockNavigate.mock.calls[0][0].search({
+        after: 'cursor',
+        color: '#FF0000',
+        format: 'png',
+        profileId: 'artist',
+      })
+    ).toEqual({
+      after: undefined,
+      color: undefined,
+      colors: undefined,
+      format: 'png',
+      profileId: 'artist',
     });
   });
 
   it.each(['loading', 'empty', 'failed'] as const)(
-    'keeps a color-only filter available to clear while results are %s', (state) => {
+    'keeps a color-only filter available to clear while results are %s',
+    (state) => {
       mockUseSearch.mockReturnValue({ color: '#FF0000' });
       (useBrowseFilterPanel as Mock).mockReturnValue({ isOpen: true });
       (useWallpaperInfiniteQuery as Mock).mockReturnValue({
@@ -389,38 +498,47 @@ describe('HomePage browse filters', () => {
       render(<HomePage />);
 
       expect(screen.getByRole('button', { name: 'Remove #FF0000' })).toBeEnabled();
-      if (state === 'loading') expect(screen.getByTestId('wallpaper-grid-skeleton')).toBeInTheDocument();
+      if (state === 'loading')
+        expect(screen.getByTestId('wallpaper-grid-skeleton')).toBeInTheDocument();
       if (state === 'empty') {
         expect(screen.getByText('No wallpapers match these filters.')).toBeInTheDocument();
         expect(screen.queryByRole('link', { name: 'Upload wallpaper' })).not.toBeInTheDocument();
       }
-      if (state === 'failed') expect(screen.getByText('Failed to load wallpapers')).toBeInTheDocument();
+      if (state === 'failed')
+        expect(screen.getByText('Failed to load wallpapers')).toBeInTheDocument();
     }
   );
 });
 
 describe('HomePage admission failures', () => {
-  it.each([429, 503] as const)('keeps the grid before an HTTP %s error and pauses automatic loading until manual retry', (status) => {
-    const fetchNextPage = vi.fn();
-    vi.mocked(useWallpaperInfiniteQuery).mockReturnValue({
-      data: { pages: [{ edges: [{ node: { wallpaperId: 'loaded' } }] }] },
-      error: new GatewayAdmissionError(status, 2000),
-      hasNextPage: true, isFetchNextPageError: true, fetchNextPage,
-    } as unknown as ReturnType<typeof useWallpaperInfiniteQuery>);
-    render(<HomePage />);
-    const grid = screen.getByTestId('wallpaper-grid');
-    const alert = screen.getByRole('alert');
-    expect(grid.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(alert).toHaveTextContent(status === 429 ? 'network' : 'busy');
-    expect(screen.queryByRole('button', { name: 'Automatic load more' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(fetchNextPage).toHaveBeenCalledOnce();
-  });
+  it.each([429, 503] as const)(
+    'keeps the grid before an HTTP %s error and pauses automatic loading until manual retry',
+    (status) => {
+      const fetchNextPage = vi.fn();
+      vi.mocked(useWallpaperInfiniteQuery).mockReturnValue({
+        data: { pages: [{ edges: [{ node: { wallpaperId: 'loaded' } }] }] },
+        error: new GatewayAdmissionError(status, 2000),
+        hasNextPage: true,
+        isFetchNextPageError: true,
+        fetchNextPage,
+      } as unknown as ReturnType<typeof useWallpaperInfiniteQuery>);
+      render(<HomePage />);
+      const grid = screen.getByTestId('wallpaper-grid');
+      const alert = screen.getByRole('alert');
+      expect(grid.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(alert).toHaveTextContent(status === 429 ? 'network' : 'busy');
+      expect(screen.queryByRole('button', { name: 'Automatic load more' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(fetchNextPage).toHaveBeenCalledOnce();
+    }
+  );
 
   it('shows the first quota denial while waiting and disables manual retry', () => {
     vi.mocked(useWallpaperInfiniteQuery).mockReturnValue({
       failureReason: new GatewayAdmissionError(429, 2000),
-      isLoading: true, isFetching: true, error: null,
+      isLoading: true,
+      isFetching: true,
+      error: null,
     } as unknown as ReturnType<typeof useWallpaperInfiniteQuery>);
     render(<HomePage />);
     expect(screen.getByRole('alert')).toHaveTextContent('network');
@@ -431,7 +549,8 @@ describe('HomePage admission failures', () => {
   it('retries an initial overload in place without reloading the page', () => {
     const refetch = vi.fn();
     vi.mocked(useWallpaperInfiniteQuery).mockReturnValue({
-      error: new GatewayAdmissionError(503, 1000), refetch,
+      error: new GatewayAdmissionError(503, 1000),
+      refetch,
     } as unknown as ReturnType<typeof useWallpaperInfiniteQuery>);
     render(<HomePage />);
     expect(screen.getByRole('alert')).toHaveTextContent('busy');
@@ -445,7 +564,8 @@ it('shows the new quota denial while retrying a previously overloaded cached pag
     data: { pages: [{ edges: [{ node: { wallpaperId: 'loaded' } }] }] },
     error: new GatewayAdmissionError(503, 1000),
     failureReason: new GatewayAdmissionError(429, 2000),
-    isFetching: true, isFetchingNextPage: true,
+    isFetching: true,
+    isFetchingNextPage: true,
   } as unknown as ReturnType<typeof useWallpaperInfiniteQuery>);
   render(<HomePage />);
   expect(screen.getByRole('alert')).toHaveTextContent('network');

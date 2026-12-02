@@ -10,7 +10,8 @@ describe('Field error messages', () => {
   });
 
   it.each([undefined, [], [undefined], [{ message: '' }], [undefined, {}]])(
-    'renders no alert for errors without messages: %j', (errors) => {
+    'renders no alert for errors without messages: %j',
+    (errors) => {
       render(<FieldError errors={errors} />);
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     }
@@ -23,11 +24,21 @@ describe('Field error messages', () => {
   });
 
   it('lists distinct messages in their original order and updates when errors change', () => {
-    const { rerender } = render(<FieldError errors={[
-      { message: 'Required' }, undefined, { message: 'Too short' }, { message: 'Required' },
-    ]} />);
-    expect(within(screen.getByRole('alert')).getAllByRole('listitem').map((item) => item.textContent))
-      .toEqual(['Required', 'Too short']);
+    const { rerender } = render(
+      <FieldError
+        errors={[
+          { message: 'Required' },
+          undefined,
+          { message: 'Too short' },
+          { message: 'Required' },
+        ]}
+      />
+    );
+    expect(
+      within(screen.getByRole('alert'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Required', 'Too short']);
     rerender(<FieldError errors={[]} />);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });

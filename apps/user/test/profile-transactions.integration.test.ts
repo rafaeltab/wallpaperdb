@@ -12,7 +12,11 @@ import {
   type ExternalIdentity,
   type AliasClaimReference,
 } from '../src/capabilities/profile/index.js';
-import { Maintenance, ProfileEvents, maintenanceLayer } from '../src/capabilities/maintenance/index.js';
+import {
+  Maintenance,
+  ProfileEvents,
+  maintenanceLayer,
+} from '../src/capabilities/maintenance/index.js';
 import { databaseLayer } from '../src/adapters/database/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
 import { eventStoreLayer } from '../src/adapters/events/index.js';
@@ -555,47 +559,47 @@ describe('PostgreSQL Profile command contracts', () => {
     }
   });
 
-  it.each([
-    false,
-    true,
-  ])('rolls back reactivation claims and state when its event fails (released=%s)', async (released) => {
-    const original = accepted(await request('user_1'));
-    const changed = accepted(await changeHandle('user_1', 'current-handle', original.version));
-    const scheduled = accepted(await scheduleAlias('user_1', original.handle, changed.version));
-    const before = released
-      ? accepted(await expireAlias('user_1', original.handle, scheduled.version))
-      : scheduled;
-    const claimsBefore =
-      await sql`select * from handle_claims where profile_id = 'user_1' order by handle`;
-    await sql.unsafe(
-      `create function reject_reactivation_event() returns trigger language plpgsql as $$ begin if new.payload->'change'->>'type' = 'alias-reactivated' then raise exception 'reactivation event rejected'; end if; return new; end $$`
-    );
-    await sql.unsafe(
-      'create trigger reject_reactivation_event before insert on outbox_events for each row execute function reject_reactivation_event()'
-    );
-    try {
-      expect((await reactivateAlias('user_1', original.handle, before.version))._tag).toBe(
-        'ProfileUnavailable'
+  it.each([false, true])(
+    'rolls back reactivation claims and state when its event fails (released=%s)',
+    async (released) => {
+      const original = accepted(await request('user_1'));
+      const changed = accepted(await changeHandle('user_1', 'current-handle', original.version));
+      const scheduled = accepted(await scheduleAlias('user_1', original.handle, changed.version));
+      const before = released
+        ? accepted(await expireAlias('user_1', original.handle, scheduled.version))
+        : scheduled;
+      const claimsBefore =
+        await sql`select * from handle_claims where profile_id = 'user_1' order by handle`;
+      await sql.unsafe(
+        `create function reject_reactivation_event() returns trigger language plpgsql as $$ begin if new.payload->'change'->>'type' = 'alias-reactivated' then raise exception 'reactivation event rejected'; end if; return new; end $$`
       );
-      expect(accepted(await request('user_1'))).toEqual(before);
-      expect(
-        await sql`select * from handle_claims where profile_id = 'user_1' order by handle`
-      ).toEqual(claimsBefore);
+      await sql.unsafe(
+        'create trigger reject_reactivation_event before insert on outbox_events for each row execute function reject_reactivation_event()'
+      );
+      try {
+        expect((await reactivateAlias('user_1', original.handle, before.version))._tag).toBe(
+          'ProfileUnavailable'
+        );
+        expect(accepted(await request('user_1'))).toEqual(before);
+        expect(
+          await sql`select * from handle_claims where profile_id = 'user_1' order by handle`
+        ).toEqual(claimsBefore);
+        expect(
+          await sql`select id from outbox_events where payload->'change'->>'type' = 'alias-reactivated'`
+        ).toHaveLength(0);
+      } finally {
+        await sql.unsafe(
+          'drop trigger reject_reactivation_event on outbox_events; drop function reject_reactivation_event()'
+        );
+      }
+      const retried = await reactivateAlias('user_1', original.handle, before.version);
+      expect(retried._tag).toBe('Success');
+      expect(accepted(retried).version).toBe(before.version + 1);
       expect(
         await sql`select id from outbox_events where payload->'change'->>'type' = 'alias-reactivated'`
-      ).toHaveLength(0);
-    } finally {
-      await sql.unsafe(
-        'drop trigger reject_reactivation_event on outbox_events; drop function reject_reactivation_event()'
-      );
+      ).toHaveLength(1);
     }
-    const retried = await reactivateAlias('user_1', original.handle, before.version);
-    expect(retried._tag).toBe('Success');
-    expect(accepted(retried).version).toBe(before.version + 1);
-    expect(
-      await sql`select id from outbox_events where payload->'change'->>'type' = 'alias-reactivated'`
-    ).toHaveLength(1);
-  });
+  );
 
   it('returns recent typed Handle history after scheduling and expiry events commit', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });

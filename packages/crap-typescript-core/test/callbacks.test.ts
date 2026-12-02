@@ -35,8 +35,8 @@ describe("callback discovery", () => {
         functionSpan: { startLine: 1, startColumn: 11, endLine: 1, endColumn: 55 },
         bodySpan: { startLine: 1, startColumn: 30, endLine: 1, endColumn: 55 },
         expectsStatementCoverage: true,
-        expectsBranchCoverage: true
-      })
+        expectsBranchCoverage: true,
+      }),
     ]);
   });
 
@@ -52,17 +52,19 @@ run(<T>(value: T) => value);`);
       ["run argument 1@2:5", 2],
       ["run argument 1@3:5", 2],
       ["Effect.fn argument 1@4:19", 2],
-      ["run argument 1@5:5", 1]
+      ["run argument 1@5:5", 1],
     ]);
     expect(methods[0]?.displayName).toBe("named@1:5");
   });
 
   it("assigns decisions in a returned arrow only to that arrow", async () => {
-    const methods = await parseSource(`export const create = () => (flag: boolean) => flag ? 1 : 0;`);
+    const methods = await parseSource(
+      `export const create = () => (flag: boolean) => flag ? 1 : 0;`,
+    );
 
     expect(methods).toMatchObject([
       { functionName: "create", complexity: 1, expectsBranchCoverage: false },
-      { functionName: "<anonymous>@1:29", complexity: 2, expectsBranchCoverage: true }
+      { functionName: "<anonymous>@1:29", complexity: 2, expectsBranchCoverage: true },
     ]);
   });
 
@@ -90,7 +92,7 @@ run((() => 3) satisfies () => number);`);
       [1, false],
       [2, true],
       [1, false],
-      [2, true]
+      [2, true],
     ]);
     expect(methods[1]?.startLine).toBe(2);
     expect(methods[2]?.startLine).toBe(2);
@@ -108,7 +110,7 @@ const holder = { inline: function* () { yield 3; }, *method() { yield 4; } };`);
       ["declared", 1],
       ["assigned", 1],
       ["holder.inline", 1],
-      ["holder.method", 1]
+      ["holder.method", 1],
     ]);
     expect(methods.every((method) => method.functionSpan !== undefined)).toBe(true);
   });

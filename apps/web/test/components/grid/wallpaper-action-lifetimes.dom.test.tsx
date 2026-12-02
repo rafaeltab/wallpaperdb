@@ -75,25 +75,25 @@ describe('Wallpaper action feedback lifetime', () => {
     vi.unstubAllGlobals();
   });
 
-  it.each([
-    'copied',
-    'failed',
-  ] as const)('suppresses late %s feedback after unmount', async (outcome) => {
-    const copy = deferred<void>();
-    vi.mocked(navigator.clipboard.writeText).mockReturnValueOnce(copy.promise);
-    const view = render(card());
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-      expect.stringContaining('/wallpapers/a')
-    );
-    view.unmount();
-    await act(async () => {
-      if (outcome === 'copied') copy.resolve();
-      else copy.reject(new Error('Clipboard denied'));
-    });
-    expect(toast.success).not.toHaveBeenCalled();
-    expect(toast.error).not.toHaveBeenCalled();
-  });
+  it.each(['copied', 'failed'] as const)(
+    'suppresses late %s feedback after unmount',
+    async (outcome) => {
+      const copy = deferred<void>();
+      vi.mocked(navigator.clipboard.writeText).mockReturnValueOnce(copy.promise);
+      const view = render(card());
+      fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+        expect.stringContaining('/wallpapers/a')
+      );
+      view.unmount();
+      await act(async () => {
+        if (outcome === 'copied') copy.resolve();
+        else copy.reject(new Error('Clipboard denied'));
+      });
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+    }
+  );
 
   it('does not revive old feedback when a card changes from A to B to A', async () => {
     const copy = deferred<void>();
@@ -123,29 +123,28 @@ describe('Wallpaper action feedback lifetime', () => {
     expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to copy link');
   });
 
-  it.each([
-    'mounted',
-    'unmounted',
-    'replaced',
-  ] as const)('reports a download failure only to its mounted owner: %s', async (state) => {
-    const response = deferred<Response>();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => response.promise)
-    );
-    const view = render(card());
-    fireEvent.click(screen.getByRole('button', { name: 'Download original' }));
-    await act(async () => {});
-    expect(fetch).toHaveBeenCalledWith(wallpaper.variants[0].url);
-    if (state === 'unmounted') view.unmount();
-    if (state === 'replaced') view.rerender(card('b'));
-    await act(async () => {
-      response.reject(new Error('Network failure'));
-    });
-    if (state === 'mounted')
-      expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to download wallpaper');
-    else expect(toast.error).not.toHaveBeenCalled();
-  });
+  it.each(['mounted', 'unmounted', 'replaced'] as const)(
+    'reports a download failure only to its mounted owner: %s',
+    async (state) => {
+      const response = deferred<Response>();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => response.promise)
+      );
+      const view = render(card());
+      fireEvent.click(screen.getByRole('button', { name: 'Download original' }));
+      await act(async () => {});
+      expect(fetch).toHaveBeenCalledWith(wallpaper.variants[0].url);
+      if (state === 'unmounted') view.unmount();
+      if (state === 'replaced') view.rerender(card('b'));
+      await act(async () => {
+        response.reject(new Error('Network failure'));
+      });
+      if (state === 'mounted')
+        expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to download wallpaper');
+      else expect(toast.error).not.toHaveBeenCalled();
+    }
+  );
 
   it('finishes an accepted download after unmount', async () => {
     const response = deferred<Response>();

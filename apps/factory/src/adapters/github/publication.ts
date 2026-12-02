@@ -180,10 +180,13 @@ async function checkProgress(
   for (const [run, observed] of jobs) {
     if ('error' in observed && !runs.get(run)?.requiresProgress)
       await runInContext(
-        Effect.logWarning('CI job progress was unavailable before its required checks were excluded', {
-          run,
-          cause: observed.error,
-        }),
+        Effect.logWarning(
+          'CI job progress was unavailable before its required checks were excluded',
+          {
+            run,
+            cause: observed.error,
+          }
+        ),
         signal
       );
   }

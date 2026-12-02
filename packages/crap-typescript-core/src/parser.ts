@@ -13,7 +13,9 @@ export class ParseError extends Error {
   readonly diagnostics: readonly ts.Diagnostic[];
 
   constructor(filePath: string, diagnostics: readonly ts.Diagnostic[]) {
-    super(`Unable to parse TypeScript source ${filePath}: ${diagnostics.map(formatDiagnostic).join("; ")}`);
+    super(
+      `Unable to parse TypeScript source ${filePath}: ${diagnostics.map(formatDiagnostic).join("; ")}`,
+    );
     this.name = "ParseError";
     this.diagnostics = diagnostics;
   }
@@ -29,17 +31,17 @@ const COMPLEXITY_INCREMENT_KINDS = new Set([
   ts.SyntaxKind.CatchClause,
   ts.SyntaxKind.ConditionalExpression,
   // Match ESLint classic complexity: case labels add paths; default is the existing fallthrough path.
-  ts.SyntaxKind.CaseClause
+  ts.SyntaxKind.CaseClause,
 ]);
 const SHORT_CIRCUIT_KINDS = new Set([
   ts.SyntaxKind.AmpersandAmpersandToken,
   ts.SyntaxKind.BarBarToken,
-  ts.SyntaxKind.QuestionQuestionToken
+  ts.SyntaxKind.QuestionQuestionToken,
 ]);
 const BRANCH_SYNTAX_KINDS = new Set([
   ts.SyntaxKind.IfStatement,
   ts.SyntaxKind.ConditionalExpression,
-  ts.SyntaxKind.SwitchStatement
+  ts.SyntaxKind.SwitchStatement,
 ]);
 const NESTED_BOUNDARY_KINDS = new Set([
   ts.SyntaxKind.FunctionDeclaration,
@@ -50,13 +52,21 @@ const NESTED_BOUNDARY_KINDS = new Set([
   ts.SyntaxKind.GetAccessor,
   ts.SyntaxKind.SetAccessor,
   ts.SyntaxKind.ClassDeclaration,
-  ts.SyntaxKind.ClassExpression
+  ts.SyntaxKind.ClassExpression,
 ]);
 
 export async function parseFileMethods(filePath: string): Promise<MethodDescriptor[]> {
   const sourceText = await readFile(filePath, "utf8");
-  const scriptKind = { ts: ts.ScriptKind.TS, tsx: ts.ScriptKind.TSX, js: ts.ScriptKind.JS }[resolveScriptKind(filePath)];
-  const sourceFile = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, scriptKind);
+  const scriptKind = { ts: ts.ScriptKind.TS, tsx: ts.ScriptKind.TSX, js: ts.ScriptKind.JS }[
+    resolveScriptKind(filePath)
+  ];
+  const sourceFile = ts.createSourceFile(
+    filePath,
+    sourceText,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKind,
+  );
   throwIfParseDiagnostics(sourceFile);
   const methods: MethodDescriptor[] = [];
 
@@ -109,10 +119,13 @@ const DESCRIPTOR_BUILDERS: DescriptorBuilder[] = [
   descriptorFromMethodDeclaration,
   descriptorFromConstructorDeclaration,
   descriptorFromAccessorDeclaration,
-  descriptorFromFunctionExpression
+  descriptorFromFunctionExpression,
 ];
 
-function descriptorFromFunctionDeclaration(node: ts.Node, sourceFile: ts.SourceFile): MethodDescriptor | null {
+function descriptorFromFunctionDeclaration(
+  node: ts.Node,
+  sourceFile: ts.SourceFile,
+): MethodDescriptor | null {
   if (!ts.isFunctionDeclaration(node)) {
     return null;
   }
@@ -130,44 +143,77 @@ function functionDeclarationName(node: ts.FunctionDeclaration): string | null {
   return node.name?.text ?? inferFunctionDeclarationName(node);
 }
 
-function descriptorFromMethodDeclaration(node: ts.Node, sourceFile: ts.SourceFile): MethodDescriptor | null {
+function descriptorFromMethodDeclaration(
+  node: ts.Node,
+  sourceFile: ts.SourceFile,
+): MethodDescriptor | null {
   if (!ts.isMethodDeclaration(node) || !node.body) {
     return null;
   }
-  return buildMethodDescriptor(propertyName(node.name), findContainerName(node), node, node.body, sourceFile);
+  return buildMethodDescriptor(
+    propertyName(node.name),
+    findContainerName(node),
+    node,
+    node.body,
+    sourceFile,
+  );
 }
 
-function descriptorFromConstructorDeclaration(node: ts.Node, sourceFile: ts.SourceFile): MethodDescriptor | null {
+function descriptorFromConstructorDeclaration(
+  node: ts.Node,
+  sourceFile: ts.SourceFile,
+): MethodDescriptor | null {
   if (!ts.isConstructorDeclaration(node) || !node.body) {
     return null;
   }
   return buildMethodDescriptor("constructor", findContainerName(node), node, node.body, sourceFile);
 }
 
-function descriptorFromAccessorDeclaration(node: ts.Node, sourceFile: ts.SourceFile): MethodDescriptor | null {
+function descriptorFromAccessorDeclaration(
+  node: ts.Node,
+  sourceFile: ts.SourceFile,
+): MethodDescriptor | null {
   if (!(ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) || !node.body) {
     return null;
   }
-  return buildMethodDescriptor(accessorName(node), findContainerName(node), node, node.body, sourceFile);
+  return buildMethodDescriptor(
+    accessorName(node),
+    findContainerName(node),
+    node,
+    node.body,
+    sourceFile,
+  );
 }
 
-function descriptorFromFunctionExpression(node: ts.Node, sourceFile: ts.SourceFile): MethodDescriptor | null {
+function descriptorFromFunctionExpression(
+  node: ts.Node,
+  sourceFile: ts.SourceFile,
+): MethodDescriptor | null {
   if (!(ts.isFunctionExpression(node) || ts.isArrowFunction(node))) {
     return null;
   }
   const assignedName = findAssignedFunctionName(node);
   const resolvedName = assignedName ?? {
     name: fallbackFunctionName(node, sourceFile),
-    containerName: findContainerName(node)
+    containerName: findContainerName(node),
   };
-  const descriptor = buildMethodDescriptor(resolvedName.name, resolvedName.containerName, node, node.body, sourceFile);
+  const descriptor = buildMethodDescriptor(
+    resolvedName.name,
+    resolvedName.containerName,
+    node,
+    node.body,
+    sourceFile,
+  );
   if (!assignedName && ts.isFunctionExpression(node) && node.name) {
     descriptor.functionName = node.name.text;
   }
   return descriptor;
 }
 
-function fallbackFunctionName(node: ts.FunctionExpression | ts.ArrowFunction, sourceFile: ts.SourceFile): string {
+function fallbackFunctionName(
+  node: ts.FunctionExpression | ts.ArrowFunction,
+  sourceFile: ts.SourceFile,
+): string {
   const start = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
   const location = `${start.line + 1}:${start.character + 1}`;
   if (ts.isFunctionExpression(node) && node.name) {
@@ -197,11 +243,13 @@ function buildMethodDescriptor(
   containerName: string | null,
   node: ts.FunctionLikeDeclaration,
   bodyNode: ts.ConciseBody,
-  sourceFile: ts.SourceFile
+  sourceFile: ts.SourceFile,
 ): MethodDescriptor {
   const startLine = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
   const endLine =
-    sourceFile.getLineAndCharacterOfPosition(Math.max(bodyNode.end - 1, bodyNode.getStart(sourceFile))).line + 1;
+    sourceFile.getLineAndCharacterOfPosition(
+      Math.max(bodyNode.end - 1, bodyNode.getStart(sourceFile)),
+    ).line + 1;
   return {
     functionName,
     containerName,
@@ -212,12 +260,12 @@ function buildMethodDescriptor(
     bodySpan: toSourceSpan(bodyNode, sourceFile),
     functionSpan: toSourceSpan(node, sourceFile),
     expectsStatementCoverage: hasAttributableStatements(bodyNode),
-    expectsBranchCoverage: hasAttributableBranches(bodyNode)
+    expectsBranchCoverage: hasAttributableBranches(bodyNode),
   };
 }
 
 function findAssignedFunctionName(
-  node: ts.FunctionExpression | ts.ArrowFunction
+  node: ts.FunctionExpression | ts.ArrowFunction,
 ): { name: string; containerName: string | null } | null {
   const parent = node.parent;
   for (const resolver of ASSIGNED_FUNCTION_NAME_RESOLVERS) {
@@ -231,41 +279,47 @@ function findAssignedFunctionName(
 
 type AssignedFunctionNameResolver = (
   parent: ts.Node,
-  node: ts.FunctionExpression | ts.ArrowFunction
+  node: ts.FunctionExpression | ts.ArrowFunction,
 ) => { name: string; containerName: string | null } | null;
 
 const ASSIGNED_FUNCTION_NAME_RESOLVERS: AssignedFunctionNameResolver[] = [
   assignedNameFromVariableDeclaration,
   assignedNameFromPropertyAssignment,
   assignedNameFromPropertyDeclaration,
-  assignedNameFromBinaryExpression
+  assignedNameFromBinaryExpression,
 ];
 
-function assignedNameFromVariableDeclaration(parent: ts.Node): { name: string; containerName: string | null } | null {
+function assignedNameFromVariableDeclaration(
+  parent: ts.Node,
+): { name: string; containerName: string | null } | null {
   if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
     return {
       name: parent.name.text,
-      containerName: findContainerName(parent)
+      containerName: findContainerName(parent),
     };
   }
   return null;
 }
 
-function assignedNameFromPropertyAssignment(parent: ts.Node): { name: string; containerName: string | null } | null {
+function assignedNameFromPropertyAssignment(
+  parent: ts.Node,
+): { name: string; containerName: string | null } | null {
   if (ts.isPropertyAssignment(parent)) {
     return {
       name: propertyName(parent.name),
-      containerName: inferObjectContainerName(parent.parent)
+      containerName: inferObjectContainerName(parent.parent),
     };
   }
   return null;
 }
 
-function assignedNameFromPropertyDeclaration(parent: ts.Node): { name: string; containerName: string | null } | null {
+function assignedNameFromPropertyDeclaration(
+  parent: ts.Node,
+): { name: string; containerName: string | null } | null {
   if (ts.isPropertyDeclaration(parent)) {
     return {
       name: propertyName(parent.name),
-      containerName: findContainerName(parent)
+      containerName: findContainerName(parent),
     };
   }
   return null;
@@ -273,7 +327,7 @@ function assignedNameFromPropertyDeclaration(parent: ts.Node): { name: string; c
 
 function assignedNameFromBinaryExpression(
   parent: ts.Node,
-  node: ts.FunctionExpression | ts.ArrowFunction
+  node: ts.FunctionExpression | ts.ArrowFunction,
 ): { name: string; containerName: string | null } | null {
   if (
     ts.isBinaryExpression(parent) &&
@@ -343,7 +397,7 @@ function assignmentTarget(node: ts.Expression): { name: string; containerName: s
   }
   return {
     name: "<assigned>",
-    containerName: null
+    containerName: null,
   };
 }
 
@@ -353,7 +407,7 @@ const OBJECT_CONTAINER_RESOLVERS: ObjectContainerResolver[] = [
   containerFromVariableDeclaration,
   containerFromPropertyAssignment,
   containerFromPropertyDeclaration,
-  containerFromBinaryAssignment
+  containerFromBinaryAssignment,
 ];
 
 function containerFromVariableDeclaration(parent: ts.Node): ContainerSegment | null {
@@ -393,25 +447,31 @@ function anchoredContainerSegment(name: string): ContainerSegment {
   return { name, anchored: true };
 }
 
-type AssignmentTargetResolver = (node: ts.Expression) => { name: string; containerName: string | null } | null;
+type AssignmentTargetResolver = (
+  node: ts.Expression,
+) => { name: string; containerName: string | null } | null;
 
 const ASSIGNMENT_TARGET_RESOLVERS: AssignmentTargetResolver[] = [
   assignmentFromIdentifier,
   assignmentFromPropertyAccess,
-  assignmentFromElementAccess
+  assignmentFromElementAccess,
 ];
 
-function assignmentFromIdentifier(node: ts.Expression): { name: string; containerName: string | null } | null {
+function assignmentFromIdentifier(
+  node: ts.Expression,
+): { name: string; containerName: string | null } | null {
   if (ts.isIdentifier(node)) {
     return {
       name: node.text,
-      containerName: null
+      containerName: null,
     };
   }
   return null;
 }
 
-function assignmentFromPropertyAccess(node: ts.Expression): { name: string; containerName: string | null } | null {
+function assignmentFromPropertyAccess(
+  node: ts.Expression,
+): { name: string; containerName: string | null } | null {
   if (ts.isPropertyAccessExpression(node)) {
     const containerName = dottedAccessName(node.expression);
     if (!containerName) {
@@ -419,7 +479,7 @@ function assignmentFromPropertyAccess(node: ts.Expression): { name: string; cont
     }
     return {
       name: node.name.text,
-      containerName
+      containerName,
     };
   }
   return null;
@@ -454,7 +514,9 @@ function dottedAccessRootName(node: ts.Expression): string | null {
   }
 }
 
-function assignmentFromElementAccess(node: ts.Expression): { name: string; containerName: string | null } | null {
+function assignmentFromElementAccess(
+  node: ts.Expression,
+): { name: string; containerName: string | null } | null {
   if (ts.isElementAccessExpression(node)) {
     const containerName = dottedAccessName(node.expression);
     if (!containerName) {
@@ -462,7 +524,7 @@ function assignmentFromElementAccess(node: ts.Expression): { name: string; conta
     }
     return {
       name: `[${node.argumentExpression.getText()}]`,
-      containerName
+      containerName,
     };
   }
   return null;
@@ -476,7 +538,9 @@ function toDisplayName(containerName: string | null, functionName: string): stri
   if (!containerName) {
     return functionName;
   }
-  return functionName.startsWith("[") ? `${containerName}${functionName}` : `${containerName}.${functionName}`;
+  return functionName.startsWith("[")
+    ? `${containerName}${functionName}`
+    : `${containerName}.${functionName}`;
 }
 
 function propertyName(name: ts.PropertyName): string {
@@ -513,7 +577,7 @@ function toSourceSpan(node: ts.Node, sourceFile: ts.SourceFile): SourceSpan {
     startLine: start.line + 1,
     startColumn: start.character,
     endLine: end.line + 1,
-    endColumn: end.character
+    endColumn: end.character,
   };
 }
 

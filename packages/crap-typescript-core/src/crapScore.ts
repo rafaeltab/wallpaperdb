@@ -1,6 +1,6 @@
 export function calculateCrapScore(
   complexity: number,
-  coveragePercent: number | null
+  coveragePercent: number | null,
 ): number | null {
   if (coveragePercent === null) {
     return null;

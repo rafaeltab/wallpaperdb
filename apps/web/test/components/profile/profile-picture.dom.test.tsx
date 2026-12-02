@@ -38,14 +38,20 @@ describe('ProfilePicture', () => {
     expect(image).toHaveAttribute('aria-hidden', 'true');
     await act(async () => fireEvent.load(image));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute('src', profile.picture.url);
+    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
+      'src',
+      profile.picture.url
+    );
   });
 
   it('keeps the saved picture hidden until decoding finishes after load', async () => {
     render(<ProfilePicture profile={profile} />);
     const image = screen.getByAltText<HTMLImageElement>("Ada Lovelace's profile picture");
     let finishDecoding = () => {};
-    image.decode = () => new Promise<void>((resolve) => { finishDecoding = resolve; });
+    image.decode = () =>
+      new Promise<void>((resolve) => {
+        finishDecoding = resolve;
+      });
     fireEvent.load(image);
     expect(screen.getByRole('status')).toHaveTextContent('Loading profile picture');
     expect(image).toHaveClass('opacity-0');
@@ -57,7 +63,9 @@ describe('ProfilePicture', () => {
 
   it('keeps the placeholder through bounded retries when decoding rejects', async () => {
     vi.useFakeTimers();
-    vi.spyOn(HTMLImageElement.prototype, 'decode').mockRejectedValue(new DOMException('Invalid image', 'EncodingError'));
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockRejectedValue(
+      new DOMException('Invalid image', 'EncodingError')
+    );
     render(<ProfilePicture profile={profile} />);
     await act(async () => fireEvent.load(screen.getByAltText("Ada Lovelace's profile picture")));
     for (const delay of [1000, 2000, 4000]) {
@@ -71,28 +79,35 @@ describe('ProfilePicture', () => {
     expect(screen.getByRole('img')).toHaveAccessibleDescription('Profile picture unavailable');
   });
 
-  it.each(['resolve', 'reject'])('bounds stalled decoding and ignores its late %s after recovery', async (outcome) => {
-    vi.useFakeTimers();
-    render(<ProfilePicture profile={profile} />);
-    const image = screen.getByAltText<HTMLImageElement>("Ada Lovelace's profile picture");
-    let finishDecoding = () => {};
-    let failDecoding = (_reason: Error) => {};
-    image.decode = () => new Promise<void>((resolve, reject) => { finishDecoding = resolve; failDecoding = reject; });
-    fireEvent.load(image);
-    await act(async () => vi.advanceTimersByTimeAsync(15000));
-    expect(screen.getByRole('img')).toHaveAccessibleDescription('Profile picture unavailable');
-    fireEvent.focus(window);
-    const recovered = screen.getByAltText("Ada Lovelace's profile picture");
-    await act(async () => {
-      if (outcome === 'resolve') finishDecoding();
-      else failDecoding(new Error('Stale decode failed'));
-    });
-    expect(screen.getByRole('status')).toBeInTheDocument();
-    expect(recovered).toHaveClass('opacity-0');
-    await act(async () => fireEvent.load(recovered));
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(recovered).not.toHaveClass('opacity-0');
-  });
+  it.each(['resolve', 'reject'])(
+    'bounds stalled decoding and ignores its late %s after recovery',
+    async (outcome) => {
+      vi.useFakeTimers();
+      render(<ProfilePicture profile={profile} />);
+      const image = screen.getByAltText<HTMLImageElement>("Ada Lovelace's profile picture");
+      let finishDecoding = () => {};
+      let failDecoding = (_reason: Error) => {};
+      image.decode = () =>
+        new Promise<void>((resolve, reject) => {
+          finishDecoding = resolve;
+          failDecoding = reject;
+        });
+      fireEvent.load(image);
+      await act(async () => vi.advanceTimersByTimeAsync(15000));
+      expect(screen.getByRole('img')).toHaveAccessibleDescription('Profile picture unavailable');
+      fireEvent.focus(window);
+      const recovered = screen.getByAltText("Ada Lovelace's profile picture");
+      await act(async () => {
+        if (outcome === 'resolve') finishDecoding();
+        else failDecoding(new Error('Stale decode failed'));
+      });
+      expect(screen.getByRole('status')).toBeInTheDocument();
+      expect(recovered).toHaveClass('opacity-0');
+      await act(async () => fireEvent.load(recovered));
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(recovered).not.toHaveClass('opacity-0');
+    }
+  );
 
   it('recovers a signed-out same-version picture when the window regains focus after an outage', async () => {
     vi.useFakeTimers();
@@ -180,7 +195,10 @@ describe('ProfilePicture', () => {
       </QueryClientProvider>
     );
     const rendered = render(view(1));
-    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute('src', '/asset/profile-pictures/owner_picture');
+    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
+      'src',
+      '/asset/profile-pictures/owner_picture'
+    );
     await act(() =>
       client.setQueryData(profileQueryKey(profile.id), {
         ...owner,
@@ -190,9 +208,15 @@ describe('ProfilePicture', () => {
     );
     expect(screen.getByRole('img')).toHaveTextContent('AL');
     rendered.rerender(view(4));
-    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute('src', profile.picture.url);
+    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
+      'src',
+      profile.picture.url
+    );
     rendered.rerender(view(1, 'another_user'));
-    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute('src', profile.picture.url);
+    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
+      'src',
+      profile.picture.url
+    );
     for (const query of [GET_PROFILE, GET_PROFILE_BY_HANDLE, GET_WALLPAPER])
       expect(query).toMatch(/\bversion\b/);
   });
@@ -240,23 +264,29 @@ describe('ProfilePicture', () => {
     );
   });
 
-  it.each(['focus', 'online', 'visibilitychange'])('bounds stalled loads and gives %s recovery a fresh loading budget', async (event) => {
-    vi.useFakeTimers();
-    render(<ProfilePicture profile={profile} />);
-    await act(async () => vi.advanceTimersByTimeAsync(14999));
-    expect(screen.getByRole('status')).toBeInTheDocument();
-    await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(screen.getByRole('img')).toHaveAccessibleDescription('Profile picture unavailable');
-    const target = event === 'visibilitychange' ? document : window;
-    fireEvent(target, new Event(event));
-    expect(screen.getByRole('status')).toHaveTextContent('Loading profile picture');
-    await act(async () => vi.advanceTimersByTimeAsync(14999));
-    expect(screen.getByRole('status')).toBeInTheDocument();
-    await act(async () => fireEvent.load(screen.getByAltText("Ada Lovelace's profile picture")));
-    await act(async () => vi.advanceTimersByTimeAsync(60000));
-    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute('src', profile.picture.url);
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  });
+  it.each(['focus', 'online', 'visibilitychange'])(
+    'bounds stalled loads and gives %s recovery a fresh loading budget',
+    async (event) => {
+      vi.useFakeTimers();
+      render(<ProfilePicture profile={profile} />);
+      await act(async () => vi.advanceTimersByTimeAsync(14999));
+      expect(screen.getByRole('status')).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByRole('img')).toHaveAccessibleDescription('Profile picture unavailable');
+      const target = event === 'visibilitychange' ? document : window;
+      fireEvent(target, new Event(event));
+      expect(screen.getByRole('status')).toHaveTextContent('Loading profile picture');
+      await act(async () => vi.advanceTimersByTimeAsync(14999));
+      expect(screen.getByRole('status')).toBeInTheDocument();
+      await act(async () => fireEvent.load(screen.getByAltText("Ada Lovelace's profile picture")));
+      await act(async () => vi.advanceTimersByTimeAsync(60000));
+      expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
+        'src',
+        profile.picture.url
+      );
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    }
+  );
 
   it('counts retry waits in the overall loading budget and ignores a late success', async () => {
     vi.useFakeTimers();
@@ -274,12 +304,20 @@ describe('ProfilePicture', () => {
     vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
     vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(512);
     let finishDecoding = () => {};
-    vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(() => new Promise<void>((resolve) => { finishDecoding = resolve; }));
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishDecoding = resolve;
+        })
+    );
     render(<ProfilePicture profile={profile} />);
     expect(screen.getByRole('status')).toBeInTheDocument();
     await act(async () => finishDecoding());
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute('src', profile.picture.url);
+    expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
+      'src',
+      profile.picture.url
+    );
   });
 
   it('abandons replaced pictures, Profiles, Reset, and unmounted loading lifetimes', async () => {
@@ -287,7 +325,12 @@ describe('ProfilePicture', () => {
     const view = render(<ProfilePicture profile={profile} />);
     const original = screen.getByAltText("Ada Lovelace's profile picture");
     let finishDecoding = () => {};
-    Object.defineProperty(original, 'decode', { value: () => new Promise<void>((resolve) => { finishDecoding = resolve; }) });
+    Object.defineProperty(original, 'decode', {
+      value: () =>
+        new Promise<void>((resolve) => {
+          finishDecoding = resolve;
+        }),
+    });
     fireEvent.load(original);
     await act(async () => vi.advanceTimersByTimeAsync(10000));
     const replacement = { ...profile, picture: { id: 'new', url: '/new-picture' } };
@@ -298,7 +341,11 @@ describe('ProfilePicture', () => {
     await act(async () => vi.advanceTimersByTimeAsync(5000));
     expect(screen.getByRole('status')).toBeInTheDocument();
     const previousProfile = screen.getByAltText("Ada Lovelace's profile picture");
-    view.rerender(<ProfilePicture profile={{ ...replacement, id: 'another-profile', displayName: 'Grace Hopper' }} />);
+    view.rerender(
+      <ProfilePicture
+        profile={{ ...replacement, id: 'another-profile', displayName: 'Grace Hopper' }}
+      />
+    );
     fireEvent.load(previousProfile);
     expect(screen.getByRole('status')).toBeInTheDocument();
     const pending = screen.getByAltText("Grace Hopper's profile picture");

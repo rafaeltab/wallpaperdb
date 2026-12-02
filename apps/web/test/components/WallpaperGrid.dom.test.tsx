@@ -8,11 +8,17 @@ const wallpaper: Wallpaper = {
   profileId: 'owner',
   uploadedAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-01T00:00:00Z',
-  variants: [{
-    width: 1920, height: 1080, aspectRatio: 1920 / 1080,
-    format: 'image/jpeg', fileSizeBytes: 100, createdAt: '2026-01-01T00:00:00Z',
-    url: 'https://example.com/landscape.jpg',
-  }],
+  variants: [
+    {
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1920 / 1080,
+      format: 'image/jpeg',
+      fileSizeBytes: 100,
+      createdAt: '2026-01-01T00:00:00Z',
+      url: 'https://example.com/landscape.jpg',
+    },
+  ],
 };
 
 afterEach(cleanup);

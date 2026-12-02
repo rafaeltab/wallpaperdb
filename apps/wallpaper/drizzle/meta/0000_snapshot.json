@@ -180,12 +180,8 @@
           "name": "wallpaper_workflow_outbox_wallpaper_id_wallpaper_intents_id_fk",
           "tableFrom": "wallpaper_workflow_outbox",
           "tableTo": "wallpaper_intents",
-          "columnsFrom": [
-            "wallpaper_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["wallpaper_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }

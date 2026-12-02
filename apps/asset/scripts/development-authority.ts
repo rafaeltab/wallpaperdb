@@ -135,7 +135,9 @@ export async function configureDevelopment(
   }
   let originsChanged = false;
   if (provider) {
-    const origins = [...new Set([...provider.authorizedParties, zerotwo.origin, ...additionalOrigins])];
+    const origins = [
+      ...new Set([...provider.authorizedParties, zerotwo.origin, ...additionalOrigins]),
+    ];
     originsChanged =
       origins.length !== provider.authorizedParties.length ||
       origins.some((origin, index) => origin !== provider.authorizedParties[index]);

@@ -366,313 +366,323 @@ it('durably quarantines an invalid body at the broker payload limit without losi
   }
 });
 
-it.each([
-  false,
-  true,
-])('resumes a rejected chunk handoff after capacity recovery (purge partial records: %s)', async (purgePartial) => {
-  let attempts = 0;
-  let verifiedChunk = 0;
-  let releaseRead = () => {};
-  const readReleased = new Promise<void>((resolve) => {
-    releaseRead = resolve;
-  });
-  const options = {
-    url: tester.nats.config.endpoints.fromHost,
-    stream: 'WALLPAPER',
-    serviceName: 'quarantine-partial-contract',
-    retryDelayMs: 20,
-    shutdownTimeoutMs: 30,
-  };
-  const makeRuntime = () =>
-    ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provideMerge(natsEventsLayer(options)),
-        Layer.provide(
-          Layer.succeed(CatalogProjection, {
-            accept: () =>
-              Effect.suspend(() => {
-                attempts++;
-                return Effect.fail(
-                  new CatalogFailure({ operation: 'controlled', cause: 'offline' })
-                );
-              }),
-          })
+it.each([false, true])(
+  'resumes a rejected chunk handoff after capacity recovery (purge partial records: %s)',
+  async (purgePartial) => {
+    let attempts = 0;
+    let verifiedChunk = 0;
+    let releaseRead = () => {};
+    const readReleased = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    const options = {
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'quarantine-partial-contract',
+      retryDelayMs: 20,
+      shutdownTimeoutMs: 30,
+    };
+    const makeRuntime = () =>
+      ManagedRuntime.make(
+        natsConsumerLayer(options).pipe(
+          Layer.provideMerge(natsEventsLayer(options)),
+          Layer.provide(
+            Layer.succeed(CatalogProjection, {
+              accept: () =>
+                Effect.suspend(() => {
+                  attempts++;
+                  return Effect.fail(
+                    new CatalogFailure({ operation: 'controlled', cause: 'offline' })
+                  );
+                }),
+            })
+          )
         )
-      )
-    );
-  let runtime = makeRuntime();
-  const manager = await (await tester.nats.getConnection()).jetstreamManager();
-  try {
-    await runtime.runPromise(ConsumerHealth);
-    if (purgePartial) {
-      const { manager: consumerManager } = await runtime.runPromise(NatsBroker);
-      const read = consumerManager.streams.getMessage.bind(consumerManager.streams);
-      consumerManager.streams.getMessage = async (...args) => {
-        const stored = await read(...args);
-        if (args[0] === 'MEDIA_QUARANTINE' && verifiedChunk === 0) {
-          // Hold a real duplicate lookup after it observes the retained first chunk.
-          // Purging now would invalidate that observation before the manifest is stored.
-          verifiedChunk = stored.seq;
-          await readReleased;
-        }
-        return stored;
-      };
-    }
-    await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: 2048, max_msgs: 1 });
-    const event = upload('partial-quarantine');
-    event.wallpaper.originalFilename = 'x'.repeat(8192);
-    const payload = new TextEncoder().encode(JSON.stringify(event));
-    const inputAck = await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
-    await expect
-      .poll(
-        async () =>
-          (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer')).delivered
-            .consumer_seq,
-        { timeout: 5000 }
-      )
-      .toBeGreaterThanOrEqual(4);
-    expect(attempts).toBe(3);
-    expect((await manager.streams.info('MEDIA_QUARANTINE')).state.messages).toBe(1);
-    expect(
-      (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-        .num_ack_pending
-    ).toBe(1);
-    if (purgePartial) {
-      await expect.poll(() => verifiedChunk, { timeout: 5000 }).toBeGreaterThan(0);
-      // Stop every writer before destructive maintenance, including an in-flight
-      // retry which has already verified a chunk that the purge will remove.
-      await runtime.dispose();
-      const stopped = await manager.consumers.info(
-        'WALLPAPER',
-        'media-wallpaper-uploaded-consumer'
       );
-      expect(stopped.num_ack_pending).toBe(1);
-      expect(stopped.ack_floor.stream_seq).toBeLessThan(inputAck.seq);
-      await manager.streams.purge('MEDIA_QUARANTINE');
-    }
-    await manager.streams.update('MEDIA_QUARANTINE', { max_msgs: -1 });
-    releaseRead();
-    if (purgePartial) {
-      runtime = makeRuntime();
+    let runtime = makeRuntime();
+    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    try {
       await runtime.runPromise(ConsumerHealth);
-    }
-    await expect
-      .poll(
-        async () =>
-          (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-            .num_ack_pending,
-        { timeout: 5000 }
-      )
-      .toBe(0);
-    expect(
-      (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer')).ack_floor
-        .stream_seq
-    ).toBe(inputAck.seq);
-    expect(attempts).toBe(3);
-    const manifest = decodeManifest(
-      (
-        await manager.streams
-          .getMessage('MEDIA_QUARANTINE', {
-            last_by_subj: 'media.quarantine',
-          })
-          .catch((cause: unknown) => {
-            throw new Error('Missing quarantine manifest after acknowledgement', { cause });
-          })
-      ).json()
-    );
-    const chunks = await Promise.all(
-      manifest.sequences.map(
-        async (seq: number) =>
-          (
-            await manager.streams
-              .getMessage('MEDIA_QUARANTINE', { seq })
-              .catch((cause: unknown) => {
-                throw new Error(
-                  `Missing quarantine chunk at sequence ${seq} after acknowledgement`,
-                  { cause }
-                );
-              })
-          ).data
-      )
-    );
-    expect(Buffer.concat(chunks)).toEqual(Buffer.from(payload));
-    expect((await manager.streams.info('MEDIA_QUARANTINE')).state.messages).toBe(
-      manifest.chunkCount + 1
-    );
-  } finally {
-    releaseRead();
-    await runtime.dispose();
-    await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: -1, max_msgs: -1 });
-  }
-});
-
-it.each([
-  { max_bytes: -1 },
-  { max_age: 300 * 1_000_000_000 },
-  { max_msgs_per_subject: 1 },
-])('refuses incompatible quarantine policy %j without overwriting it', async (override) => {
-  const options = {
-    url: tester.nats.config.endpoints.fromHost,
-    stream: 'WALLPAPER',
-    serviceName: 'quarantine-config-contract',
-  };
-  const makeRuntime = () =>
-    ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
-        Layer.provide(Layer.succeed(CatalogProjection, { accept: () => Effect.die('no input') }))
-      )
-    );
-  const initial = makeRuntime();
-  const manager = await (await tester.nats.getConnection()).jetstreamManager();
-  await initial.runPromise(ConsumerHealth);
-  await initial.dispose();
-  const config = (await manager.streams.info('MEDIA_QUARANTINE')).config;
-  expect(config).toMatchObject({
-    retention: 'limits',
-    storage: 'file',
-    discard: 'new',
-    max_bytes: 1024 * 1024 * 1024,
-    max_age: 30 * 24 * 60 * 60 * 1_000_000_000,
-  });
-  await manager.streams.update('MEDIA_QUARANTINE', override);
-  const incompatible = makeRuntime();
-  try {
-    await expect(incompatible.runPromise(ConsumerHealth)).rejects.toMatchObject({
-      _tag: 'BrokerFailure',
-      operation: 'configure-quarantine',
-    });
-    expect((await manager.streams.info('MEDIA_QUARANTINE')).config).toMatchObject(override);
-  } finally {
-    await incompatible.dispose();
-    await manager.streams.update('MEDIA_QUARANTINE', {
-      max_bytes: 1024 * 1024 * 1024,
-      max_age: 30 * 24 * 60 * 60 * 1_000_000_000,
-      max_msgs_per_subject: -1,
-    });
-  }
-});
-
-it.each([
-  128, 1024,
-])('keeps input pending when a %i-byte limit cannot hold its durable envelope', async (maxMessageSize) => {
-  const options = {
-    url: tester.nats.config.endpoints.fromHost,
-    stream: 'WALLPAPER',
-    serviceName: 'quarantine-envelope-contract',
-    retryDelayMs: 20,
-  };
-  const runtime = ManagedRuntime.make(
-    natsConsumerLayer(options).pipe(
-      Layer.provide(natsEventsLayer(options)),
-      Layer.provide(
-        Layer.succeed(CatalogProjection, {
-          accept: () => Effect.die('invalid input must never generate'),
-        })
-      )
-    )
-  );
-  const manager = await (await tester.nats.getConnection()).jetstreamManager();
-  try {
-    await runtime.runPromise(ConsumerHealth);
-    await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: maxMessageSize });
-    await (await tester.nats.getJsClient()).publish(
-      'wallpaper.uploaded',
-      new Uint8Array(64 * 1024).fill(255)
-    );
-    await expect
-      .poll(
-        async () =>
-          (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer')).delivered
-            .consumer_seq
-      )
-      .toBeGreaterThanOrEqual(2);
-    expect((await manager.streams.info('MEDIA_QUARANTINE')).state.messages).toBe(0);
-    expect(
-      (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-        .num_ack_pending
-    ).toBe(1);
-    await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: -1 });
-    await expect
-      .poll(
-        async () =>
-          (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-            .num_ack_pending
-      )
-      .toBe(0);
-  } finally {
-    await runtime.dispose();
-    await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: -1 });
-  }
-});
-
-it.each([
-  'single',
-  'manifest',
-  'chunk',
-] as const)('repairs deleted %s records even while their publication IDs remain deduplicated', async (deletedRecord) => {
-  const options = {
-    url: tester.nats.config.endpoints.fromHost,
-    stream: 'WALLPAPER',
-    serviceName: 'quarantine-repair-contract',
-  };
-  const makeRuntime = () =>
-    ManagedRuntime.make(
-      natsConsumerLayer(options).pipe(
-        Layer.provide(natsEventsLayer(options)),
-        Layer.provide(
-          Layer.succeed(CatalogProjection, {
-            accept: () => Effect.die('Invalid input must not generate'),
-          })
+      if (purgePartial) {
+        const { manager: consumerManager } = await runtime.runPromise(NatsBroker);
+        const read = consumerManager.streams.getMessage.bind(consumerManager.streams);
+        consumerManager.streams.getMessage = async (...args) => {
+          const stored = await read(...args);
+          if (args[0] === 'MEDIA_QUARANTINE' && verifiedChunk === 0) {
+            // Hold a real duplicate lookup after it observes the retained first chunk.
+            // Purging now would invalidate that observation before the manifest is stored.
+            verifiedChunk = stored.seq;
+            await readReleased;
+          }
+          return stored;
+        };
+      }
+      await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: 2048, max_msgs: 1 });
+      const event = upload('partial-quarantine');
+      event.wallpaper.originalFilename = 'x'.repeat(8192);
+      const payload = new TextEncoder().encode(JSON.stringify(event));
+      const inputAck = await (await tester.nats.getJsClient()).publish(
+        'wallpaper.uploaded',
+        payload
+      );
+      await expect
+        .poll(
+          async () =>
+            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+              .delivered.consumer_seq,
+          { timeout: 5000 }
         )
-      )
-    );
-  const manager = await (await tester.nats.getConnection()).jetstreamManager();
-  const stream = 'MEDIA_QUARANTINE';
-  const durable = 'media-wallpaper-uploaded-consumer';
-  const first = makeRuntime();
-  const replay = makeRuntime();
-  try {
-    await first.runPromise(ConsumerHealth);
-    await manager.streams.update(stream, { max_msg_size: deletedRecord === 'single' ? -1 : 2048 });
-    const payload = new Uint8Array(deletedRecord === 'single' ? 32 : 8192).fill(255);
-    await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
-    await expect
-      .poll(async () => (await manager.consumers.info('WALLPAPER', durable)).ack_floor.consumer_seq)
-      .toBe(1);
-    await first.dispose();
-    const stored = await manager.streams.getMessage(stream, { last_by_subj: 'media.quarantine' });
-    if (deletedRecord === 'single') await manager.streams.purge(stream);
-    else {
-      const manifest = decodeManifest(stored.json());
-      const sequence = deletedRecord === 'manifest' ? stored.seq : manifest.sequences[0];
-      if (sequence === undefined) throw new Error('Expected a chunk sequence');
-      await manager.streams.deleteMessage(stream, sequence);
-    }
-    // Recreate the durable consumer to replay the retained input with its original identity.
-    await manager.consumers.delete('WALLPAPER', durable);
-    await replay.runPromise(ConsumerHealth);
-    await expect
-      .poll(async () => (await manager.consumers.info('WALLPAPER', durable)).ack_floor.consumer_seq)
-      .toBe(1);
-    const repaired = await manager.streams.getMessage(stream, { last_by_subj: 'media.quarantine' });
-    expect(repaired.header.get('ce-id')).toBe(stored.header.get('ce-id'));
-    if (deletedRecord === 'single') expect(repaired.data).toEqual(payload);
-    else {
-      const manifest = decodeManifest(repaired.json());
+        .toBeGreaterThanOrEqual(4);
+      expect(attempts).toBe(3);
+      expect((await manager.streams.info('MEDIA_QUARANTINE')).state.messages).toBe(1);
+      expect(
+        (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+          .num_ack_pending
+      ).toBe(1);
+      if (purgePartial) {
+        await expect.poll(() => verifiedChunk, { timeout: 5000 }).toBeGreaterThan(0);
+        // Stop every writer before destructive maintenance, including an in-flight
+        // retry which has already verified a chunk that the purge will remove.
+        await runtime.dispose();
+        const stopped = await manager.consumers.info(
+          'WALLPAPER',
+          'media-wallpaper-uploaded-consumer'
+        );
+        expect(stopped.num_ack_pending).toBe(1);
+        expect(stopped.ack_floor.stream_seq).toBeLessThan(inputAck.seq);
+        await manager.streams.purge('MEDIA_QUARANTINE');
+      }
+      await manager.streams.update('MEDIA_QUARANTINE', { max_msgs: -1 });
+      releaseRead();
+      if (purgePartial) {
+        runtime = makeRuntime();
+        await runtime.runPromise(ConsumerHealth);
+      }
+      await expect
+        .poll(
+          async () =>
+            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+              .num_ack_pending,
+          { timeout: 5000 }
+        )
+        .toBe(0);
+      expect(
+        (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer')).ack_floor
+          .stream_seq
+      ).toBe(inputAck.seq);
+      expect(attempts).toBe(3);
+      const manifest = decodeManifest(
+        (
+          await manager.streams
+            .getMessage('MEDIA_QUARANTINE', {
+              last_by_subj: 'media.quarantine',
+            })
+            .catch((cause: unknown) => {
+              throw new Error('Missing quarantine manifest after acknowledgement', { cause });
+            })
+        ).json()
+      );
       const chunks = await Promise.all(
         manifest.sequences.map(
-          async (seq) => (await manager.streams.getMessage(stream, { seq })).data
+          async (seq: number) =>
+            (
+              await manager.streams
+                .getMessage('MEDIA_QUARANTINE', { seq })
+                .catch((cause: unknown) => {
+                  throw new Error(
+                    `Missing quarantine chunk at sequence ${seq} after acknowledgement`,
+                    { cause }
+                  );
+                })
+            ).data
         )
       );
       expect(Buffer.concat(chunks)).toEqual(Buffer.from(payload));
+      expect((await manager.streams.info('MEDIA_QUARANTINE')).state.messages).toBe(
+        manifest.chunkCount + 1
+      );
+    } finally {
+      releaseRead();
+      await runtime.dispose();
+      await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: -1, max_msgs: -1 });
     }
-  } finally {
-    await first.dispose();
-    await replay.dispose();
-    await manager.streams.update(stream, { max_msg_size: -1 });
   }
-});
+);
+
+it.each([{ max_bytes: -1 }, { max_age: 300 * 1_000_000_000 }, { max_msgs_per_subject: 1 }])(
+  'refuses incompatible quarantine policy %j without overwriting it',
+  async (override) => {
+    const options = {
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'quarantine-config-contract',
+    };
+    const makeRuntime = () =>
+      ManagedRuntime.make(
+        natsConsumerLayer(options).pipe(
+          Layer.provide(natsEventsLayer(options)),
+          Layer.provide(Layer.succeed(CatalogProjection, { accept: () => Effect.die('no input') }))
+        )
+      );
+    const initial = makeRuntime();
+    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    await initial.runPromise(ConsumerHealth);
+    await initial.dispose();
+    const config = (await manager.streams.info('MEDIA_QUARANTINE')).config;
+    expect(config).toMatchObject({
+      retention: 'limits',
+      storage: 'file',
+      discard: 'new',
+      max_bytes: 1024 * 1024 * 1024,
+      max_age: 30 * 24 * 60 * 60 * 1_000_000_000,
+    });
+    await manager.streams.update('MEDIA_QUARANTINE', override);
+    const incompatible = makeRuntime();
+    try {
+      await expect(incompatible.runPromise(ConsumerHealth)).rejects.toMatchObject({
+        _tag: 'BrokerFailure',
+        operation: 'configure-quarantine',
+      });
+      expect((await manager.streams.info('MEDIA_QUARANTINE')).config).toMatchObject(override);
+    } finally {
+      await incompatible.dispose();
+      await manager.streams.update('MEDIA_QUARANTINE', {
+        max_bytes: 1024 * 1024 * 1024,
+        max_age: 30 * 24 * 60 * 60 * 1_000_000_000,
+        max_msgs_per_subject: -1,
+      });
+    }
+  }
+);
+
+it.each([128, 1024])(
+  'keeps input pending when a %i-byte limit cannot hold its durable envelope',
+  async (maxMessageSize) => {
+    const options = {
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'quarantine-envelope-contract',
+      retryDelayMs: 20,
+    };
+    const runtime = ManagedRuntime.make(
+      natsConsumerLayer(options).pipe(
+        Layer.provide(natsEventsLayer(options)),
+        Layer.provide(
+          Layer.succeed(CatalogProjection, {
+            accept: () => Effect.die('invalid input must never generate'),
+          })
+        )
+      )
+    );
+    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    try {
+      await runtime.runPromise(ConsumerHealth);
+      await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: maxMessageSize });
+      await (await tester.nats.getJsClient()).publish(
+        'wallpaper.uploaded',
+        new Uint8Array(64 * 1024).fill(255)
+      );
+      await expect
+        .poll(
+          async () =>
+            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+              .delivered.consumer_seq
+        )
+        .toBeGreaterThanOrEqual(2);
+      expect((await manager.streams.info('MEDIA_QUARANTINE')).state.messages).toBe(0);
+      expect(
+        (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+          .num_ack_pending
+      ).toBe(1);
+      await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: -1 });
+      await expect
+        .poll(
+          async () =>
+            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+              .num_ack_pending
+        )
+        .toBe(0);
+    } finally {
+      await runtime.dispose();
+      await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: -1 });
+    }
+  }
+);
+
+it.each(['single', 'manifest', 'chunk'] as const)(
+  'repairs deleted %s records even while their publication IDs remain deduplicated',
+  async (deletedRecord) => {
+    const options = {
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'quarantine-repair-contract',
+    };
+    const makeRuntime = () =>
+      ManagedRuntime.make(
+        natsConsumerLayer(options).pipe(
+          Layer.provide(natsEventsLayer(options)),
+          Layer.provide(
+            Layer.succeed(CatalogProjection, {
+              accept: () => Effect.die('Invalid input must not generate'),
+            })
+          )
+        )
+      );
+    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    const stream = 'MEDIA_QUARANTINE';
+    const durable = 'media-wallpaper-uploaded-consumer';
+    const first = makeRuntime();
+    const replay = makeRuntime();
+    try {
+      await first.runPromise(ConsumerHealth);
+      await manager.streams.update(stream, {
+        max_msg_size: deletedRecord === 'single' ? -1 : 2048,
+      });
+      const payload = new Uint8Array(deletedRecord === 'single' ? 32 : 8192).fill(255);
+      await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload);
+      await expect
+        .poll(
+          async () => (await manager.consumers.info('WALLPAPER', durable)).ack_floor.consumer_seq
+        )
+        .toBe(1);
+      await first.dispose();
+      const stored = await manager.streams.getMessage(stream, { last_by_subj: 'media.quarantine' });
+      if (deletedRecord === 'single') await manager.streams.purge(stream);
+      else {
+        const manifest = decodeManifest(stored.json());
+        const sequence = deletedRecord === 'manifest' ? stored.seq : manifest.sequences[0];
+        if (sequence === undefined) throw new Error('Expected a chunk sequence');
+        await manager.streams.deleteMessage(stream, sequence);
+      }
+      // Recreate the durable consumer to replay the retained input with its original identity.
+      await manager.consumers.delete('WALLPAPER', durable);
+      await replay.runPromise(ConsumerHealth);
+      await expect
+        .poll(
+          async () => (await manager.consumers.info('WALLPAPER', durable)).ack_floor.consumer_seq
+        )
+        .toBe(1);
+      const repaired = await manager.streams.getMessage(stream, {
+        last_by_subj: 'media.quarantine',
+      });
+      expect(repaired.header.get('ce-id')).toBe(stored.header.get('ce-id'));
+      if (deletedRecord === 'single') expect(repaired.data).toEqual(payload);
+      else {
+        const manifest = decodeManifest(repaired.json());
+        const chunks = await Promise.all(
+          manifest.sequences.map(
+            async (seq) => (await manager.streams.getMessage(stream, { seq })).data
+          )
+        );
+        expect(Buffer.concat(chunks)).toEqual(Buffer.from(payload));
+      }
+    } finally {
+      await first.dispose();
+      await replay.dispose();
+      await manager.streams.update(stream, { max_msg_size: -1 });
+    }
+  }
+);
 it('allows an in-flight projection to commit and acknowledge before closing its connection', async () => {
   const release = Effect.runSync(Deferred.make<void>());
   let started = false;
@@ -932,90 +942,91 @@ it('upgrades a legacy consumer with no retained redeliveries without replacing i
   }
 });
 
-it.each([
-  'single',
-  'chunked',
-])('preserves repeated CloudEvent values through %s quarantine and replay', async (mode) => {
-  const fixture = uploadEnvelopeConformance().find(
-    (entry) => entry.name === 'repeated binary source'
-  );
-  if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
-  fixture.metadata.set('ce-customextension', 'retained-extension');
-  const originalHeaders = fixture.metadata;
-  const options = {
-    url: tester.nats.config.endpoints.fromHost,
-    stream: 'WALLPAPER',
-    serviceName: 'repeated-header-replay',
-  };
-  let calls = 0;
-  const runtime = ManagedRuntime.make(
-    natsConsumerLayer(options).pipe(
-      Layer.provide(natsEventsLayer(options)),
-      Layer.provide(
-        Layer.succeed(CatalogProjection, {
-          accept: () =>
-            Effect.sync(() => {
-              calls++;
-              throw new Error('Ambiguous input reached capability');
-            }),
-        })
-      )
-    )
-  );
-  const manager = await (await tester.nats.getConnection()).jetstreamManager();
-  try {
-    await runtime.runPromise(ConsumerHealth);
-    if (mode === 'chunked')
-      await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: 4096 });
-    let payload =
-      mode === 'single'
-        ? fixture.payload
-        : new TextEncoder().encode(
-            JSON.stringify({
-              ...JSON.parse(new TextDecoder().decode(fixture.payload)),
-              padding: 'x'.repeat(16000),
-            })
-          );
-    const originalBytes = payload;
-    let metadata = originalHeaders;
-    for (let replay = 0; replay < 2; replay++) {
-      const ack = await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload, {
-        headers: metadata,
-      });
-      await expect
-        .poll(
-          async () =>
-            (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-              .ack_floor.stream_seq
+it.each(['single', 'chunked'])(
+  'preserves repeated CloudEvent values through %s quarantine and replay',
+  async (mode) => {
+    const fixture = uploadEnvelopeConformance().find(
+      (entry) => entry.name === 'repeated binary source'
+    );
+    if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
+    fixture.metadata.set('ce-customextension', 'retained-extension');
+    const originalHeaders = fixture.metadata;
+    const options = {
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'repeated-header-replay',
+    };
+    let calls = 0;
+    const runtime = ManagedRuntime.make(
+      natsConsumerLayer(options).pipe(
+        Layer.provide(natsEventsLayer(options)),
+        Layer.provide(
+          Layer.succeed(CatalogProjection, {
+            accept: () =>
+              Effect.sync(() => {
+                calls++;
+                throw new Error('Ambiguous input reached capability');
+              }),
+          })
         )
-        .toBe(ack.seq);
-      const stored = await manager.streams.getMessage('MEDIA_QUARANTINE', {
-        last_by_subj: 'media.quarantine',
-      });
-      const chunks =
+      )
+    );
+    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    try {
+      await runtime.runPromise(ConsumerHealth);
+      if (mode === 'chunked')
+        await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: 4096 });
+      let payload =
         mode === 'single'
-          ? []
-          : await Promise.all(
-              decodeManifest(stored.json()).sequences.map(
-                async (seq) => (await manager.streams.getMessage('MEDIA_QUARANTINE', { seq })).data
-              )
+          ? fixture.payload
+          : new TextEncoder().encode(
+              JSON.stringify({
+                ...JSON.parse(new TextDecoder().decode(fixture.payload)),
+                padding: 'x'.repeat(16000),
+              })
             );
-      const restored = decodeQuarantineReplay(
-        { data: stored.data, headers: stored.header },
-        chunks
-      );
-      for (const key of originalHeaders.keys())
-        expect(restored.headers.values(key)).toEqual(originalHeaders.values(key));
-      payload = restored.data;
-      expect(Buffer.from(payload)).toEqual(Buffer.from(originalBytes));
-      metadata = restored.headers;
-      expect(calls).toBe(0);
+      const originalBytes = payload;
+      let metadata = originalHeaders;
+      for (let replay = 0; replay < 2; replay++) {
+        const ack = await (await tester.nats.getJsClient()).publish('wallpaper.uploaded', payload, {
+          headers: metadata,
+        });
+        await expect
+          .poll(
+            async () =>
+              (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
+                .ack_floor.stream_seq
+          )
+          .toBe(ack.seq);
+        const stored = await manager.streams.getMessage('MEDIA_QUARANTINE', {
+          last_by_subj: 'media.quarantine',
+        });
+        const chunks =
+          mode === 'single'
+            ? []
+            : await Promise.all(
+                decodeManifest(stored.json()).sequences.map(
+                  async (seq) =>
+                    (await manager.streams.getMessage('MEDIA_QUARANTINE', { seq })).data
+                )
+              );
+        const restored = decodeQuarantineReplay(
+          { data: stored.data, headers: stored.header },
+          chunks
+        );
+        for (const key of originalHeaders.keys())
+          expect(restored.headers.values(key)).toEqual(originalHeaders.values(key));
+        payload = restored.data;
+        expect(Buffer.from(payload)).toEqual(Buffer.from(originalBytes));
+        metadata = restored.headers;
+        expect(calls).toBe(0);
+      }
+    } finally {
+      await runtime.dispose();
+      await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: -1 });
     }
-  } finally {
-    await runtime.dispose();
-    await manager.streams.update('MEDIA_QUARANTINE', { max_msg_size: -1 });
   }
-});
+);
 
 it('repairs a deduplicated legacy quarantine receipt that lost repeated headers', async () => {
   const fixture = uploadEnvelopeConformance().find(

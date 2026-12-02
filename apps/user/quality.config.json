@@ -8,8 +8,6 @@
     "adapters/observations"
   ],
   "allowedCapabilityDependencies": {
-    "profile": [
-      "@wallpaperdb/profile-markdown"
-    ]
+    "profile": ["@wallpaperdb/profile-markdown"]
   }
 }

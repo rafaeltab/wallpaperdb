@@ -1,7 +1,3 @@
 {
-  "publicModules": [
-    "http",
-    "adapters/image",
-    "adapters/events"
-  ]
+  "publicModules": ["http", "adapters/image", "adapters/events"]
 }

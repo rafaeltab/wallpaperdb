@@ -143,51 +143,47 @@ describe('resize HTTP validation', () => {
       await app.close();
     }
   });
-  it.each([
-    'w=0',
-    'w=7681',
-    'h=0',
-    'h=4321',
-    'fit=stretch',
-  ])('rejects %s with invalid-dimensions before storage', async (query) => {
-    const f = fixture();
-    const app = await f.app();
-    try {
-      const response = await app.inject(`/wallpapers/wallpaper?${query}`);
-      expect(response.statusCode).toBe(400);
-      expect(response.json().type).toContain('/invalid-dimensions.md');
-      expect(f.reads).toEqual([]);
-      expect(f.resizes).toEqual([]);
-    } finally {
-      await app.close();
+  it.each(['w=0', 'w=7681', 'h=0', 'h=4321', 'fit=stretch'])(
+    'rejects %s with invalid-dimensions before storage',
+    async (query) => {
+      const f = fixture();
+      const app = await f.app();
+      try {
+        const response = await app.inject(`/wallpapers/wallpaper?${query}`);
+        expect(response.statusCode).toBe(400);
+        expect(response.json().type).toContain('/invalid-dimensions.md');
+        expect(f.reads).toEqual([]);
+        expect(f.resizes).toEqual([]);
+      } finally {
+        await app.close();
+      }
     }
-  });
-  it.each([
-    'image/jpeg',
-    'image/png',
-    'image/webp',
-  ])('streams %s resized bytes with immutable caching and no Content-Length', async (mimeType) => {
-    const f = fixture();
-    f.wallpapers.set(f.source.id, { ...f.source, mimeType });
-    const app = await f.app();
-    try {
-      const resized = await app.inject('/wallpapers/wallpaper?w=960');
-      expect(resized.statusCode).toBe(200);
-      expect(resized.body).toBe('resized original');
-      expect(resized.headers['content-type']).toBe(mimeType);
-      expect(resized.headers['cache-control']).toBe('public, max-age=31536000, immutable');
-      expect(resized.headers['content-length']).toBeUndefined();
-      expect(f.resizes).toMatchObject([
-        { width: 960, fit: 'contain', mimeType, input: 'original' },
-      ]);
-      const original = await app.inject('/wallpapers/wallpaper');
-      expect(original.statusCode).toBe(200);
-      expect(original.body).toBe('original');
-      expect(original.headers['content-length']).toBe('8');
-    } finally {
-      await app.close();
+  );
+  it.each(['image/jpeg', 'image/png', 'image/webp'])(
+    'streams %s resized bytes with immutable caching and no Content-Length',
+    async (mimeType) => {
+      const f = fixture();
+      f.wallpapers.set(f.source.id, { ...f.source, mimeType });
+      const app = await f.app();
+      try {
+        const resized = await app.inject('/wallpapers/wallpaper?w=960');
+        expect(resized.statusCode).toBe(200);
+        expect(resized.body).toBe('resized original');
+        expect(resized.headers['content-type']).toBe(mimeType);
+        expect(resized.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(resized.headers['content-length']).toBeUndefined();
+        expect(f.resizes).toMatchObject([
+          { width: 960, fit: 'contain', mimeType, input: 'original' },
+        ]);
+        const original = await app.inject('/wallpapers/wallpaper');
+        expect(original.statusCode).toBe(200);
+        expect(original.body).toBe('original');
+        expect(original.headers['content-length']).toBe('8');
+      } finally {
+        await app.close();
+      }
     }
-  });
+  );
 });
 
 describe('rendition source selection', () => {
@@ -195,35 +191,39 @@ describe('rendition source selection', () => {
     { name: 'exact', width: 1920, height: 1080, key: 'medium', resized: false },
     { name: 'between sizes', width: 1600, height: 900, key: 'medium', resized: true },
     { name: 'above all renditions', width: 2560, height: 1440, key: 'original', resized: true },
-  ])('uses the smallest suitable materialized rendition for $name', async ({
-    width,
-    height,
-    key,
-    resized,
-  }) => {
-    const f = fixture();
-    // Deliberately insert out of order, with decoys that satisfy only one dimension.
-    if (key !== 'original') f.addRendition(2560, 1440, 'large');
-    f.addRendition(1280, 720, 'small');
-    f.addRendition(1920, 1080, 'medium');
-    f.addRendition(4000, 100, 'too-short');
-    f.addRendition(100, 4000, 'too-narrow');
-    f.renditions.set('other-wallpaper', [
-      { id: 'other', storageBucket: 'renditions', storageKey: 'other', width: 1920, height: 1080 },
-    ]);
-    const result = await f.request({ width, height, fit: 'contain' });
-    expect(result._tag).toBe('Found');
-    if (result._tag !== 'Found') throw new Error('expected rendition');
-    expect(await text(result.body)).toBe(resized ? `resized ${key}` : key);
-    expect(f.reads).toEqual(
-      key === 'original'
-        ? ['sources/original', 'sources/original']
-        : ['sources/original', `renditions/${key}`, `renditions/${key}`]
-    );
-    expect(f.resizes).toEqual(
-      resized ? [{ width, height, fit: 'contain', mimeType: 'image/jpeg', input: key }] : []
-    );
-  });
+  ])(
+    'uses the smallest suitable materialized rendition for $name',
+    async ({ width, height, key, resized }) => {
+      const f = fixture();
+      // Deliberately insert out of order, with decoys that satisfy only one dimension.
+      if (key !== 'original') f.addRendition(2560, 1440, 'large');
+      f.addRendition(1280, 720, 'small');
+      f.addRendition(1920, 1080, 'medium');
+      f.addRendition(4000, 100, 'too-short');
+      f.addRendition(100, 4000, 'too-narrow');
+      f.renditions.set('other-wallpaper', [
+        {
+          id: 'other',
+          storageBucket: 'renditions',
+          storageKey: 'other',
+          width: 1920,
+          height: 1080,
+        },
+      ]);
+      const result = await f.request({ width, height, fit: 'contain' });
+      expect(result._tag).toBe('Found');
+      if (result._tag !== 'Found') throw new Error('expected rendition');
+      expect(await text(result.body)).toBe(resized ? `resized ${key}` : key);
+      expect(f.reads).toEqual(
+        key === 'original'
+          ? ['sources/original', 'sources/original']
+          : ['sources/original', `renditions/${key}`, `renditions/${key}`]
+      );
+      expect(f.resizes).toEqual(
+        resized ? [{ width, height, fit: 'contain', mimeType: 'image/jpeg', input: key }] : []
+      );
+    }
+  );
   it('resizes the source when no materialized renditions exist', async () => {
     const f = fixture();
     const result = await f.request({ width: 1920, fit: 'contain' });
@@ -252,13 +252,16 @@ describe('rendition source selection', () => {
     { width: 5000, height: 3000, fit: 'contain' },
     { width: 5000, fit: 'contain' },
     { width: 5000, height: 3000, fit: 'cover' },
-  ] as const)('uses the source rather than a smaller rendition when upscaling is prohibited: %j', async (options) => {
-    const f = fixture();
-    f.addRendition(1920, 1080, 'medium');
-    expect((await f.request(options))._tag).toBe('Found');
-    expect(f.reads).toEqual(['sources/original', 'sources/original']);
-    expect(f.resizes).toEqual([{ ...options, mimeType: 'image/jpeg', input: 'original' }]);
-  });
+  ] as const)(
+    'uses the source rather than a smaller rendition when upscaling is prohibited: %j',
+    async (options) => {
+      const f = fixture();
+      f.addRendition(1920, 1080, 'medium');
+      expect((await f.request(options))._tag).toBe('Found');
+      expect(f.reads).toEqual(['sources/original', 'sources/original']);
+      expect(f.resizes).toEqual([{ ...options, mimeType: 'image/jpeg', input: 'original' }]);
+    }
+  );
   it('passes fill upscaling through to the image adapter', async () => {
     const f = fixture();
     expect((await f.request({ width: 5000, height: 3000, fit: 'fill' }))._tag).toBe('Found');

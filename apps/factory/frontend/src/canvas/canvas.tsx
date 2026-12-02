@@ -13,7 +13,10 @@ import type { Board } from './model.js';
 import { createProjectCanvasScene } from './project-canvas-scene.js';
 import { createItemDependencyLinkInput, type ItemDependencyLink } from './item-dependency-links.js';
 import { useItemDependencyLinks } from './use-item-dependency-links.js';
-import { ProjectCanvasViewport, type ProjectCanvasViewportHandle } from './project-canvas-viewport.js';
+import {
+  ProjectCanvasViewport,
+  type ProjectCanvasViewportHandle,
+} from './project-canvas-viewport.js';
 import { ProjectCanvasTooltip, type ProjectCanvasTooltipHandle } from './project-canvas-tooltip.js';
 import { useProjectCanvasMotion } from './project-canvas-motion.js';
 import { ProjectItemPresentation } from './project-item-presentation.js';

@@ -42,14 +42,14 @@ describe('UploadAuthGate', () => {
     render(
       <UploadAuthGate>
         <div>Upload UI</div>
-      </UploadAuthGate>,
+      </UploadAuthGate>
     );
 
     expect(screen.getByTestId('upload-auth-gate')).toBeInTheDocument();
     expect(screen.getByTestId('upload-auth-gate-sign-in-link')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /sign in to upload/i })).toHaveAttribute(
       'href',
-      '/sign-in?redirect=%2Fupload',
+      '/sign-in?redirect=%2Fupload'
     );
     expect(screen.queryByText('Upload UI')).not.toBeInTheDocument();
   });
@@ -60,7 +60,7 @@ describe('UploadAuthGate', () => {
     render(
       <UploadAuthGate>
         <div>Upload UI</div>
-      </UploadAuthGate>,
+      </UploadAuthGate>
     );
 
     expect(screen.getByText('Upload UI')).toBeInTheDocument();
@@ -73,7 +73,7 @@ describe('UploadAuthGate', () => {
     const { container } = render(
       <UploadAuthGate>
         <div>Upload UI</div>
-      </UploadAuthGate>,
+      </UploadAuthGate>
     );
 
     expect(container.innerHTML).toBe('');
@@ -85,7 +85,7 @@ describe('UploadAuthGate', () => {
     render(
       <UploadAuthGate>
         <div>Upload UI</div>
-      </UploadAuthGate>,
+      </UploadAuthGate>
     );
 
     expect(screen.getByText(/sign in to upload wallpapers/i)).toBeInTheDocument();

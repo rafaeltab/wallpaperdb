@@ -8,8 +8,5 @@
     "inlineSources": true,
     "rewriteRelativeImportExtensions": true
   },
-  "include": [
-    "src/**/*",
-    "test/**/*"
-  ]
+  "include": ["src/**/*", "test/**/*"]
 }

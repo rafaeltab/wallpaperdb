@@ -32,11 +32,19 @@ export async function findAllTypeScriptFilesUnderSourceRoots(
   readDirectory: ReadDirectory = readdir,
 ): Promise<string[]> {
   const files = new Set<string>();
-  await walkForSourceRoots(projectRoot, async (sourceRoot) => {
-    await walkSourceTree(sourceRoot, async (filePath) => {
-      files.add(path.resolve(filePath));
-    }, readDirectory);
-  }, readDirectory);
+  await walkForSourceRoots(
+    projectRoot,
+    async (sourceRoot) => {
+      await walkSourceTree(
+        sourceRoot,
+        async (filePath) => {
+          files.add(path.resolve(filePath));
+        },
+        readDirectory,
+      );
+    },
+    readDirectory,
+  );
   return Array.from(files).sort();
 }
 

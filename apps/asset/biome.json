@@ -49,7 +49,15 @@
     }
   },
   "files": {
-    "includes": ["**/vitest*.config*.{ts,mts,cts,js,mjs,cjs}", "src/**/*.ts", "src/**/*.mts", "test/**/*.ts", "scripts/**/*.ts", "*.ts", "*.json"]
+    "includes": [
+      "**/vitest*.config*.{ts,mts,cts,js,mjs,cjs}",
+      "src/**/*.ts",
+      "src/**/*.mts",
+      "test/**/*.ts",
+      "scripts/**/*.ts",
+      "*.ts",
+      "*.json"
+    ]
   },
   "root": false,
   "extends": "//"

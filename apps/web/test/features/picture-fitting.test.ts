@@ -9,13 +9,58 @@ it('combines excessive frame intervals without rounding or dropping elapsed time
 });
 
 it.each([
-  [[20, 20, 20], 0, [{ index: 0, duration: 20 }, { index: 1, duration: 20 }, { index: 2, duration: 20 }]],
-  [[100, 200, 300], 50, [{ index: 0, duration: 100 }, { index: 1, duration: 200 }, { index: 2, duration: 300 }]],
-  [[20, 30, 20, 30, 20], 40, [{ index: 0, duration: 50 }, { index: 2, duration: 70 }]],
-  [[20, 20, 20, 100, 20, 20], 40, [{ index: 0, duration: 60 }, { index: 3, duration: 100 }, { index: 4, duration: 40 }]],
+  [
+    [20, 20, 20],
+    0,
+    [
+      { index: 0, duration: 20 },
+      { index: 1, duration: 20 },
+      { index: 2, duration: 20 },
+    ],
+  ],
+  [
+    [100, 200, 300],
+    50,
+    [
+      { index: 0, duration: 100 },
+      { index: 1, duration: 200 },
+      { index: 2, duration: 300 },
+    ],
+  ],
+  [
+    [20, 30, 20, 30, 20],
+    40,
+    [
+      { index: 0, duration: 50 },
+      { index: 2, duration: 70 },
+    ],
+  ],
+  [
+    [20, 20, 20, 100, 20, 20],
+    40,
+    [
+      { index: 0, duration: 60 },
+      { index: 3, duration: 100 },
+      { index: 4, duration: 40 },
+    ],
+  ],
   [[20], 50, [{ index: 0, duration: 20 }]],
-  [[20, 20], 50, [{ index: 0, duration: 20 }, { index: 1, duration: 20 }]],
-  [[16777205, 20], 16777215, [{ index: 0, duration: 16777205 }, { index: 1, duration: 20 }]],
+  [
+    [20, 20],
+    50,
+    [
+      { index: 0, duration: 20 },
+      { index: 1, duration: 20 },
+    ],
+  ],
+  [
+    [16777205, 20],
+    16777215,
+    [
+      { index: 0, duration: 16777205 },
+      { index: 1, duration: 20 },
+    ],
+  ],
 ] as const)('preserves intervals %j at minimum %i', (durations, minimum, expected) => {
   expect(pictureAnimationFramePlan(durations, minimum)).toEqual(expected);
 });

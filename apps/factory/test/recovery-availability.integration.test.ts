@@ -115,18 +115,21 @@ it.each(['absent', 'ambiguous'] as const)(
         .mockImplementation((handler, ms, ...args) =>
           setInterval(handler, ms === 1000 ? 250 : ms, ...args)
         );
-      const running = await startFactory({
-        ...f.host.mcpEnvironment,
-        FACTORY_PROJECT: f.host.repository,
-        FACTORY_T3_PROJECT_ID: 'project-id',
-        FACTORY_BASE: f.host.base,
-        FACTORY_T3_BINARY: f.host.binary,
-        FACTORY_STATE: f.host.directory,
-        FACTORY_PORT: '0',
-        FACTORY_OTEL_ENDPOINT: collector.endpoint,
-        FACTORY_T3_MCP_ENDPOINT: 'http://controlled.invalid/mcp',
-        FACTORY_T3_MCP_AUTHORIZATION_FILE: `${f.host.directory}/mcp-auth`,
-      }, { metricsExportIntervalMs: 250 }).finally(() => {
+      const running = await startFactory(
+        {
+          ...f.host.mcpEnvironment,
+          FACTORY_PROJECT: f.host.repository,
+          FACTORY_T3_PROJECT_ID: 'project-id',
+          FACTORY_BASE: f.host.base,
+          FACTORY_T3_BINARY: f.host.binary,
+          FACTORY_STATE: f.host.directory,
+          FACTORY_PORT: '0',
+          FACTORY_OTEL_ENDPOINT: collector.endpoint,
+          FACTORY_T3_MCP_ENDPOINT: 'http://controlled.invalid/mcp',
+          FACTORY_T3_MCP_AUTHORIZATION_FILE: `${f.host.directory}/mcp-auth`,
+        },
+        { metricsExportIntervalMs: 250 }
+      ).finally(() => {
         intervals.mockRestore();
       });
       try {

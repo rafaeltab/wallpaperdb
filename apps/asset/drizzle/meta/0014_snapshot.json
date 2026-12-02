@@ -38,10 +38,7 @@
       "compositePrimaryKeys": {
         "asset_commands_application_id_command_id_pk": {
           "name": "asset_commands_application_id_command_id_pk",
-          "columns": [
-            "application_id",
-            "command_id"
-          ]
+          "columns": ["application_id", "command_id"]
         }
       },
       "uniqueConstraints": {},
@@ -360,10 +357,7 @@
       "compositePrimaryKeys": {
         "catalog_processed_source_occurrence_id_pk": {
           "name": "catalog_processed_source_occurrence_id_pk",
-          "columns": [
-            "source",
-            "occurrence_id"
-          ]
+          "columns": ["source", "occurrence_id"]
         }
       },
       "uniqueConstraints": {},

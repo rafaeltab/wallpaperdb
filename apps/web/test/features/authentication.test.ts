@@ -1,14 +1,22 @@
 import { expect, it } from 'vitest';
-import { buildAuthUrl, postAuthDestination, signInNextAction, signUpNextAction } from '@/features/authentication';
+import {
+  buildAuthUrl,
+  postAuthDestination,
+  signInNextAction,
+  signUpNextAction,
+} from '@/features/authentication';
 it('resolves post-auth navigation and waits for outstanding session tasks', () => {
-  expect(postAuthDestination('/upload',false)).toEqual({kind:'route',url:'/upload'});
-  expect(postAuthDestination('https://example.test/web/',false)).toEqual({kind:'document',url:'https://example.test/web/'});
-  expect(postAuthDestination('/upload',true)).toEqual({kind:'wait'});
+  expect(postAuthDestination('/upload', false)).toEqual({ kind: 'route', url: '/upload' });
+  expect(postAuthDestination('https://example.test/web/', false)).toEqual({
+    kind: 'document',
+    url: 'https://example.test/web/',
+  });
+  expect(postAuthDestination('/upload', true)).toEqual({ kind: 'wait' });
 });
 it('builds callback and destination paths for subpath deployments', () => {
-  expect(buildAuthUrl('/web/','/sso-callback')).toBe('/web/sso-callback');
-  expect(buildAuthUrl('','/')).toBe('/');
-  expect(buildAuthUrl('/web','upload')).toBe('/web/upload');
+  expect(buildAuthUrl('/web/', '/sso-callback')).toBe('/web/sso-callback');
+  expect(buildAuthUrl('', '/')).toBe('/');
+  expect(buildAuthUrl('/web', 'upload')).toBe('/web/upload');
 });
 it('interprets SDK stages without owning authentication state', () => {
   expect(signInNextAction('complete')).toBe('finalize');

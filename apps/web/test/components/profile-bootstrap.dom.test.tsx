@@ -30,7 +30,12 @@ function auth(
   const getToken = vi.fn().mockResolvedValue('token');
   const mockedAuth = vi.mocked(useAuth, { partial: true });
   if (overrides.isLoaded === false) {
-    mockedAuth.mockReturnValue({ getToken, isLoaded: false, isSignedIn: undefined, userId: undefined });
+    mockedAuth.mockReturnValue({
+      getToken,
+      isLoaded: false,
+      isSignedIn: undefined,
+      userId: undefined,
+    });
     return;
   }
   if (overrides.isSignedIn === false) {
@@ -79,18 +84,25 @@ describe('ProfileBootstrap', () => {
 
   it('adopts an owner picture after authentication becomes ready without updating its subscriber during bootstrap render', async () => {
     auth({ isLoaded: false, isSignedIn: false, userId: null });
-    vi.mocked(userApi.ensureProfile).mockResolvedValue({ ...profile, pictureAssetId: 'owner_picture' });
+    vi.mocked(userApi.ensureProfile).mockResolvedValue({
+      ...profile,
+      pictureAssetId: 'owner_picture',
+    });
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = () => (
       <QueryClientProvider client={queryClient}>
         <ProfileBootstrap />
-        <ProfilePicture profile={{ id: profile.id, displayName: 'Public profile', picture: null }} />
+        <ProfilePicture
+          profile={{ id: profile.id, displayName: 'Public profile', picture: null }}
+        />
       </QueryClientProvider>
     );
     const rendered = render(view());
     try {
-      expect(screen.getByRole('img', { name: "Public profile's profile picture" })).not.toHaveAttribute('src');
+      expect(
+        screen.getByRole('img', { name: "Public profile's profile picture" })
+      ).not.toHaveAttribute('src');
       auth();
       rendered.rerender(view());
       expect(await screen.findByAltText("Wallpaper Fan's profile picture")).toHaveAttribute(
@@ -109,13 +121,18 @@ describe('ProfileBootstrap', () => {
     ['sign-out', { isSignedIn: false, userId: null }],
     ['owner switch', { userId: 'user_456' }],
   ])('removes the previous owner picture synchronously on %s', async (_label, overrides) => {
-    vi.mocked(userApi.ensureProfile).mockResolvedValueOnce({ ...profile, pictureAssetId: 'private_owner_picture' });
+    vi.mocked(userApi.ensureProfile).mockResolvedValueOnce({
+      ...profile,
+      pictureAssetId: 'private_owner_picture',
+    });
     vi.mocked(userApi.ensureProfile).mockImplementation(() => new Promise(() => {}));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = () => (
       <QueryClientProvider client={queryClient}>
         <ProfileBootstrap />
-        <ProfilePicture profile={{ id: profile.id, displayName: 'Public profile', picture: null }} />
+        <ProfilePicture
+          profile={{ id: profile.id, displayName: 'Public profile', picture: null }}
+        />
       </QueryClientProvider>
     );
     const rendered = render(view());
@@ -127,8 +144,12 @@ describe('ProfileBootstrap', () => {
       auth(overrides);
       rendered.rerender(view());
 
-      expect(screen.queryByRole('img', { name: "Wallpaper Fan's profile picture" })).not.toBeInTheDocument();
-      expect(screen.getByRole('img', { name: "Public profile's profile picture" })).not.toHaveAttribute('src');
+      expect(
+        screen.queryByRole('img', { name: "Wallpaper Fan's profile picture" })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('img', { name: "Public profile's profile picture" })
+      ).not.toHaveAttribute('src');
     } finally {
       rendered.unmount();
       queryClient.clear();

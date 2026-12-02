@@ -6,7 +6,9 @@ import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { expect, it, vi } from 'vitest';
 import { TelemetryExportTransport, telemetryBatchOptions } from '@wallpaperdb/core/telemetry';
 
-type WriteDiagnostic = NonNullable<NonNullable<ConstructorParameters<typeof TelemetryExportTransport>[0]>['writeDiagnostic']>;
+type WriteDiagnostic = NonNullable<
+  NonNullable<ConstructorParameters<typeof TelemetryExportTransport>[0]>['writeDiagnostic']
+>;
 
 it('bounds streaming collector sockets and preserves a local diagnostic without exporting it', async () => {
   const sockets = new Set<Socket>();

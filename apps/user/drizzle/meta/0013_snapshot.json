@@ -101,12 +101,8 @@
           "name": "picture_attachment_outbox_attachment_id_picture_attachment_intents_id_fk",
           "tableFrom": "picture_attachment_outbox",
           "tableTo": "picture_attachment_intents",
-          "columnsFrom": [
-            "attachment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["attachment_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -201,12 +197,8 @@
           "name": "picture_attachment_source_intents_attachment_id_picture_attachment_intents_id_fk",
           "tableFrom": "picture_attachment_source_intents",
           "tableTo": "picture_attachment_intents",
-          "columnsFrom": [
-            "attachment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["attachment_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -214,11 +206,7 @@
       "compositePrimaryKeys": {
         "picture_attachment_source_intents_attachment_id_candidate_id_intent_id_pk": {
           "name": "picture_attachment_source_intents_attachment_id_candidate_id_intent_id_pk",
-          "columns": [
-            "attachment_id",
-            "candidate_id",
-            "intent_id"
-          ]
+          "columns": ["attachment_id", "candidate_id", "intent_id"]
         }
       },
       "uniqueConstraints": {},
@@ -336,12 +324,8 @@
           "name": "handle_claims_profile_id_profiles_id_fk",
           "tableFrom": "handle_claims",
           "tableTo": "profiles",
-          "columnsFrom": [
-            "profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["profile_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -551,12 +535,8 @@
           "name": "picture_attachment_intents_profile_id_profiles_id_fk",
           "tableFrom": "picture_attachment_intents",
           "tableTo": "profiles",
-          "columnsFrom": [
-            "profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["profile_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -590,12 +570,8 @@
           "name": "picture_attachment_slots_profile_id_profiles_id_fk",
           "tableFrom": "picture_attachment_slots",
           "tableTo": "profiles",
-          "columnsFrom": [
-            "profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["profile_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -603,12 +579,8 @@
           "name": "picture_attachment_slots_intent_id_picture_attachment_intents_id_fk",
           "tableFrom": "picture_attachment_slots",
           "tableTo": "picture_attachment_intents",
-          "columnsFrom": [
-            "intent_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["intent_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -732,12 +704,8 @@
           "name": "profile_picture_assets_profile_id_profiles_id_fk",
           "tableFrom": "profile_picture_assets",
           "tableTo": "profiles",
-          "columnsFrom": [
-            "profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["profile_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -835,12 +803,8 @@
           "name": "profile_picture_imports_profile_id_profiles_id_fk",
           "tableFrom": "profile_picture_imports",
           "tableTo": "profiles",
-          "columnsFrom": [
-            "profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["profile_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -968,22 +932,12 @@
     "public.picture_asset_state": {
       "name": "picture_asset_state",
       "schema": "public",
-      "values": [
-        "staged",
-        "active",
-        "retired",
-        "uploading",
-        "deleting"
-      ]
+      "values": ["staged", "active", "retired", "uploading", "deleting"]
     },
     "public.picture_import_status": {
       "name": "picture_import_status",
       "schema": "public",
-      "values": [
-        "pending",
-        "retrying",
-        "complete"
-      ]
+      "values": ["pending", "retrying", "complete"]
     }
   },
   "schemas": {},

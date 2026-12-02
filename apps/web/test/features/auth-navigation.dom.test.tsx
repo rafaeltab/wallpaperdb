@@ -22,7 +22,12 @@ it('decorates a saved return destination and passes relative URLs to the router'
 it('waits for a session task without decorating or navigating', async () => {
   const { result } = renderHook(() => useAuthNavigation('/'));
   const decorateUrl = vi.fn((url: string) => url);
-  await act(() => result.current.finalizeNavigation({ session: { currentTask: { key: 'choose-organization' } }, decorateUrl }));
+  await act(() =>
+    result.current.finalizeNavigation({
+      session: { currentTask: { key: 'choose-organization' } },
+      decorateUrl,
+    })
+  );
   expect(decorateUrl).not.toHaveBeenCalled();
   expect(navigate).not.toHaveBeenCalled();
 });
@@ -32,7 +37,11 @@ it('sends an absolute decorated URL to document navigation', async () => {
   const location = { href: '' };
   // Control the browser navigation boundary, leaving the hook and its policy real.
   vi.stubGlobal('window', { location });
-  await act(() => result.current.finalizeNavigation({ decorateUrl: () => 'https://example.test/web/?session=ready' }));
+  await act(() =>
+    result.current.finalizeNavigation({
+      decorateUrl: () => 'https://example.test/web/?session=ready',
+    })
+  );
   expect(location.href).toBe('https://example.test/web/?session=ready');
   expect(navigate).not.toHaveBeenCalled();
 });

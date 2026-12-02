@@ -27,9 +27,7 @@ describe('graphqlClient auth middleware', () => {
   it('includes Authorization header when token is available', async () => {
     setTokenProvider(async () => 'test-jwt-token');
 
-    mockFetch.mockResolvedValueOnce(
-      createGraphQLResponse({ wallpapers: { edges: [] } })
-    );
+    mockFetch.mockResolvedValueOnce(createGraphQLResponse({ wallpapers: { edges: [] } }));
 
     await graphqlClient.request('{ wallpapers { edges { node { wallpaperId } } } }');
 
@@ -43,25 +41,19 @@ describe('graphqlClient auth middleware', () => {
   it('uses same-origin gateway URL from generated web config', async () => {
     clearTokenProvider();
 
-    mockFetch.mockResolvedValueOnce(
-      createGraphQLResponse({ wallpapers: { edges: [] } })
-    );
+    mockFetch.mockResolvedValueOnce(createGraphQLResponse({ wallpapers: { edges: [] } }));
 
     await graphqlClient.request('{ wallpapers { edges { node { wallpaperId } } } }');
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [url] = mockFetch.mock.calls[0];
-    expect(url.toString()).toBe(
-      new URL('/gateway/graphql', window.location.origin).toString()
-    );
+    expect(url.toString()).toBe(new URL('/gateway/graphql', window.location.origin).toString());
   });
 
   it('does not include Authorization header when no token provider is set', async () => {
     clearTokenProvider();
 
-    mockFetch.mockResolvedValueOnce(
-      createGraphQLResponse({ wallpapers: { edges: [] } })
-    );
+    mockFetch.mockResolvedValueOnce(createGraphQLResponse({ wallpapers: { edges: [] } }));
 
     await graphqlClient.request('{ wallpapers { edges { node { wallpaperId } } } }');
 
@@ -74,9 +66,7 @@ describe('graphqlClient auth middleware', () => {
   it('does not include Authorization header when token provider returns null', async () => {
     setTokenProvider(async () => null);
 
-    mockFetch.mockResolvedValueOnce(
-      createGraphQLResponse({ wallpapers: { edges: [] } })
-    );
+    mockFetch.mockResolvedValueOnce(createGraphQLResponse({ wallpapers: { edges: [] } }));
 
     await graphqlClient.request('{ wallpapers { edges { node { wallpaperId } } } }');
 
@@ -93,18 +83,18 @@ describe('graphqlClient auth middleware', () => {
       return callCount === 1 ? 'first-token' : 'second-token';
     });
 
-    mockFetch.mockResolvedValueOnce(
-      createGraphQLResponse({ wallpapers: { edges: [] } })
-    );
+    mockFetch.mockResolvedValueOnce(createGraphQLResponse({ wallpapers: { edges: [] } }));
     await graphqlClient.request('{ wallpapers { edges { node { wallpaperId } } } }');
     const [, init1] = mockFetch.mock.calls[0];
-    expect(new Headers((init1 as RequestInit).headers).get('authorization')).toBe('Bearer first-token');
-
-    mockFetch.mockResolvedValueOnce(
-      createGraphQLResponse({ wallpapers: { edges: [] } })
+    expect(new Headers((init1 as RequestInit).headers).get('authorization')).toBe(
+      'Bearer first-token'
     );
+
+    mockFetch.mockResolvedValueOnce(createGraphQLResponse({ wallpapers: { edges: [] } }));
     await graphqlClient.request('{ wallpapers { edges { node { wallpaperId } } } }');
     const [, init2] = mockFetch.mock.calls[1];
-    expect(new Headers((init2 as RequestInit).headers).get('authorization')).toBe('Bearer second-token');
+    expect(new Headers((init2 as RequestInit).headers).get('authorization')).toBe(
+      'Bearer second-token'
+    );
   });
 });

@@ -476,44 +476,47 @@ describe('Profiles capability', () => {
       await test.run((p) => p.expireAliasImmediately(principal, original.handle, 4))
     ).toMatchObject({ _tag: 'Rejected', reason: 'alias-not-found' });
   });
-  it.each([
-    0, 1,
-  ])('rejects scheduled and released reactivation with no slot at limit %i', async (limit) => {
-    at('2030-01-01T00:00:00.000Z');
-    const test = controlledProfiles();
-    const original = await test.ensure();
-    const changed = accepted(await test.run((p) => p.changeHandle(principal, 'second-handle', 1)));
-    const scheduled = accepted(
-      await test.run((p) => p.scheduleAliasExpiry(principal, original.handle, changed.version))
-    );
-    at('2030-01-08T00:00:00.000Z');
-    if (limit === 1)
-      accepted(
-        await test.run((p) => p.changeHandle(principal, 'current-handle', scheduled.version))
+  it.each([0, 1])(
+    'rejects scheduled and released reactivation with no slot at limit %i',
+    async (limit) => {
+      at('2030-01-01T00:00:00.000Z');
+      const test = controlledProfiles();
+      const original = await test.ensure();
+      const changed = accepted(
+        await test.run((p) => p.changeHandle(principal, 'second-handle', 1))
       );
-    test.setPolicy({ profileRetainedAliasLimit: limit });
-    const before = await test.ensure();
-    expect(before.historicalHandles).toContainEqual({
-      handle: original.handle,
-      eligibleUntil: '2030-01-31T00:00:00.000Z',
-      unavailableReason: 'alias-limit',
-    });
-    expect(
-      await test.run((p) => p.reactivateAlias(principal, original.handle, before.version))
-    ).toMatchObject({ _tag: 'Rejected', reason: 'alias-limit' });
-    expect(await test.ensure()).toEqual(before);
-    const released = accepted(
-      await test.run((p) => p.expireAliasImmediately(principal, original.handle, before.version))
-    );
-    expect(
-      await test.run((p) => p.reactivateAlias(principal, original.handle, released.version))
-    ).toMatchObject({ _tag: 'Rejected', reason: 'alias-limit' });
-    expect(await test.ensure()).toEqual(released);
-    expect(released.aliases).toEqual(
-      before.aliases.filter((alias) => alias.handle !== original.handle)
-    );
-    expect(test.transitions.filter((t) => t.mutation.type === 'reactivate')).toHaveLength(0);
-  });
+      const scheduled = accepted(
+        await test.run((p) => p.scheduleAliasExpiry(principal, original.handle, changed.version))
+      );
+      at('2030-01-08T00:00:00.000Z');
+      if (limit === 1)
+        accepted(
+          await test.run((p) => p.changeHandle(principal, 'current-handle', scheduled.version))
+        );
+      test.setPolicy({ profileRetainedAliasLimit: limit });
+      const before = await test.ensure();
+      expect(before.historicalHandles).toContainEqual({
+        handle: original.handle,
+        eligibleUntil: '2030-01-31T00:00:00.000Z',
+        unavailableReason: 'alias-limit',
+      });
+      expect(
+        await test.run((p) => p.reactivateAlias(principal, original.handle, before.version))
+      ).toMatchObject({ _tag: 'Rejected', reason: 'alias-limit' });
+      expect(await test.ensure()).toEqual(before);
+      const released = accepted(
+        await test.run((p) => p.expireAliasImmediately(principal, original.handle, before.version))
+      );
+      expect(
+        await test.run((p) => p.reactivateAlias(principal, original.handle, released.version))
+      ).toMatchObject({ _tag: 'Rejected', reason: 'alias-limit' });
+      expect(await test.ensure()).toEqual(released);
+      expect(released.aliases).toEqual(
+        before.aliases.filter((alias) => alias.handle !== original.handle)
+      );
+      expect(test.transitions.filter((t) => t.mutation.type === 'reactivate')).toHaveLength(0);
+    }
+  );
   it('reports another owner claim as unavailable and rejects reactivation', async () => {
     const test = controlledProfiles();
     const original = await test.ensure();

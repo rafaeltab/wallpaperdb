@@ -1,6 +1,10 @@
 import { Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
-import { Availability, AvailabilityProbe, availabilityLayer } from '../src/capabilities/availability/index.js';
+import {
+  Availability,
+  AvailabilityProbe,
+  availabilityLayer,
+} from '../src/capabilities/availability/index.js';
 import { createHttpApp } from '../src/http/index.js';
 const services = availabilityLayer.pipe(
   Layer.provide(
@@ -82,17 +86,26 @@ it('serves health, readiness, OpenAPI, CORS and safe errors', async () => {
 const privateRequestData = 'private request data';
 it.each([
   { contentType: 'application/json', payload: `{"secret":"${privateRequestData}"`, status: 400 },
-  { contentType: 'application/json', payload: privateRequestData + 'x'.repeat(1024 * 1024 + 1), status: 413 },
+  {
+    contentType: 'application/json',
+    payload: privateRequestData + 'x'.repeat(1024 * 1024 + 1),
+    status: 413,
+  },
 ])('preserves safe HTTP client error status $status', async ({ contentType, payload, status }) => {
   const app = await createHttpApp({ nodeEnv: 'test', port: 3006 }, services);
   try {
     const response = await app.inject({
-      method: 'POST', url: '/health', headers: { 'content-type': contentType }, payload,
+      method: 'POST',
+      url: '/health',
+      headers: { 'content-type': contentType },
+      payload,
     });
     expect(response.statusCode).toBe(status);
     expect(response.headers['content-type']).toContain('application/problem+json');
     expect(response.json()).toEqual({
-      status, title: expect.any(String), type: expect.stringContaining('/invalid-request.md'),
+      status,
+      title: expect.any(String),
+      type: expect.stringContaining('/invalid-request.md'),
     });
     expect(response.body).not.toContain(privateRequestData);
     expect(response.body).not.toContain('FST_ERR');

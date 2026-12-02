@@ -171,31 +171,31 @@ it('publishes retained picture outboxes with a stable logical reference and no s
     await runtime.dispose();
   }
 });
-it.each([
-  'bucket',
-  'key',
-])('leaves picture events unpublished when the recorded %s would be remapped', async (field) => {
-  const payload = pictureEvent(`picture-path-failure-${field}`);
-  if (field === 'key') payload.change.asset.storageKey = 'historical/private-path.webp';
-  await sql`insert into outbox_events (id, subject, aggregate_id, payload, created_at)
+it.each(['bucket', 'key'])(
+  'leaves picture events unpublished when the recorded %s would be remapped',
+  async (field) => {
+    const payload = pictureEvent(`picture-path-failure-${field}`);
+    if (field === 'key') payload.change.asset.storageKey = 'historical/private-path.webp';
+    await sql`insert into outbox_events (id, subject, aggregate_id, payload, created_at)
     values (${payload.eventId}, 'profile.updated', 'user_1', ${sql.json(payload)}, ${occurred})`;
-  const runtime = ManagedRuntime.make(
-    adapters(field === 'bucket' ? 'different-picture-bucket' : 'profile-pictures')
-  );
-  try {
-    expect(
-      await runtime.runPromise(
-        ProfileEvents.use((events) => events.publish(payload.eventId)).pipe(Effect.flip)
-      )
-    ).toMatchObject({ _tag: 'MaintenanceFailure', operation: 'validate-picture-asset' });
-    expect(
-      (await (await connection.jetstreamManager()).streams.info('PROFILE')).state.messages
-    ).toBe(0);
-    expect(await sql`select published_at from outbox_events`).toEqual([{ published_at: null }]);
-  } finally {
-    await runtime.dispose();
+    const runtime = ManagedRuntime.make(
+      adapters(field === 'bucket' ? 'different-picture-bucket' : 'profile-pictures')
+    );
+    try {
+      expect(
+        await runtime.runPromise(
+          ProfileEvents.use((events) => events.publish(payload.eventId)).pipe(Effect.flip)
+        )
+      ).toMatchObject({ _tag: 'MaintenanceFailure', operation: 'validate-picture-asset' });
+      expect(
+        (await (await connection.jetstreamManager()).streams.info('PROFILE')).state.messages
+      ).toBe(0);
+      expect(await sql`select published_at from outbox_events`).toEqual([{ published_at: null }]);
+    } finally {
+      await runtime.dispose();
+    }
   }
-});
+);
 it('publishes an already logical picture outbox without resolving storage externally', async () => {
   const privateEvent = pictureEvent('logical-picture-publication');
   const storedAsset = privateEvent.change.asset;
@@ -623,122 +623,125 @@ it('recovers replica health when another replica acknowledges its failed deliver
   }
 });
 
-it.each([
-  20, 200,
-])('keeps quarantine failures unacknowledged and repairs purged partial chunks before accepting responsibility (retry delay: %i ms)', async (retryDelayMs) => {
-  const options = {
-    url: nats.getConnectionUrl(),
-    stream: 'WALLPAPER',
-    serviceName: 'user-quarantine-contract',
-    retryDelayMs,
-    shutdownTimeoutMs: 200,
-  };
-  const unused = () => Effect.die('Invalid input must not enter the capability');
-  const startConsumer = () =>
-    ManagedRuntime.make(
-      ownershipConsumerLayer(options).pipe(
-        Layer.provide(brokerLayer(options)),
-        Layer.provide(
-          Layer.succeed(Maintenance, {
-            publishPending: unused,
-            cleanupEvents: unused,
-            expireAliases: unused,
-            recordWallpaperOwnership: unused,
-          })
+it.each([20, 200])(
+  'keeps quarantine failures unacknowledged and repairs purged partial chunks before accepting responsibility (retry delay: %i ms)',
+  async (retryDelayMs) => {
+    const options = {
+      url: nats.getConnectionUrl(),
+      stream: 'WALLPAPER',
+      serviceName: 'user-quarantine-contract',
+      retryDelayMs,
+      shutdownTimeoutMs: 200,
+    };
+    const unused = () => Effect.die('Invalid input must not enter the capability');
+    const startConsumer = () =>
+      ManagedRuntime.make(
+        ownershipConsumerLayer(options).pipe(
+          Layer.provide(brokerLayer(options)),
+          Layer.provide(
+            Layer.succeed(Maintenance, {
+              publishPending: unused,
+              cleanupEvents: unused,
+              expireAliases: unused,
+              recordWallpaperOwnership: unused,
+            })
+          )
         )
-      )
-    );
-  let runtime = startConsumer();
-  const manager = await connection.jetstreamManager();
-  try {
-    await runtime.runPromise(ConsumerHealth);
-    await manager.streams.update('USER_QUARANTINE', {
-      max_msgs: 1,
-      max_msg_size: 1024,
-      discard: DiscardPolicy.New,
-    });
-    const original = 'invalid'.repeat(500);
-    const metadata = headers();
-    metadata.set('ce-id', 'original-occurrence');
-    metadata.set('ce-source', 'https://original.example');
-    const input = await connection
-      .jetstream()
-      .publish('wallpaper.uploaded', original, { headers: metadata });
-    await expect
-      .poll(async () => (await manager.streams.info('USER_QUARANTINE')).state.messages)
-      .toBe(1);
-    await expect
-      .poll(() => runtime.runPromise(Effect.flatMap(ConsumerHealth, (health) => health.check())))
-      .toBe(false);
-    expect(
-      (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).num_ack_pending
-    ).toBe(1);
-    // Stop in-flight retries before purging, or a retry can verify a chunk that the purge then deletes.
-    await runtime.dispose();
-    const stopped = await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership');
-    expect(stopped.ack_floor.stream_seq).toBeLessThan(input.seq);
-    // Force a fetched, unacknowledged delivery independently of the old worker's shutdown timing.
-    await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
-    await manager.consumers.add('WALLPAPER', stopped.config);
-    const stoppedConsumer = await connection
-      .jetstream()
-      .consumers.get('WALLPAPER', 'user-wallpaper-ownership');
-    const strandedRetry = await stoppedConsumer.next({ expires: 5000 });
-    expect(strandedRetry?.info.streamSequence).toBe(input.seq);
-    // Recreate the stopped durable so a fetched retry cannot hold recovery until its ACK deadline.
-    await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
-    // Purge leaves deduplication IDs alive. A repeated PubAck must be verified against actual evidence.
-    await manager.streams.purge('USER_QUARANTINE');
-    await manager.streams.update('USER_QUARANTINE', { max_msgs: -1 });
-    runtime = startConsumer();
-    await runtime.runPromise(ConsumerHealth);
-    await expect
-      .poll(
-        async () =>
-          (
-            await manager.streams.getMessage('USER_QUARANTINE', { last_by_subj: 'user.quarantine' })
-          ).header.get('ce-type'),
-        { timeout: 5000, message: 'Waiting for the repaired User quarantine manifest' }
-      )
-      .toBe('user.ownership.quarantine-manifest');
-    const manifest = JSON.parse(
-      new TextDecoder().decode(
-        (await manager.streams.getMessage('USER_QUARANTINE', { last_by_subj: 'user.quarantine' }))
-          .data
-      )
-    );
-    expect(manifest.encoding).toBe('json-base64');
-    const chunks: Uint8Array[] = [];
-    for (const sequence of manifest.sequences) {
-      const chunk = await manager.streams
-        .getMessage('USER_QUARANTINE', { seq: sequence })
-        .catch((cause) => {
-          throw new Error(`Missing repaired User quarantine chunk ${sequence}`, { cause });
-        });
-      chunks.push(chunk.data);
+      );
+    let runtime = startConsumer();
+    const manager = await connection.jetstreamManager();
+    try {
+      await runtime.runPromise(ConsumerHealth);
+      await manager.streams.update('USER_QUARANTINE', {
+        max_msgs: 1,
+        max_msg_size: 1024,
+        discard: DiscardPolicy.New,
+      });
+      const original = 'invalid'.repeat(500);
+      const metadata = headers();
+      metadata.set('ce-id', 'original-occurrence');
+      metadata.set('ce-source', 'https://original.example');
+      const input = await connection
+        .jetstream()
+        .publish('wallpaper.uploaded', original, { headers: metadata });
+      await expect
+        .poll(async () => (await manager.streams.info('USER_QUARANTINE')).state.messages)
+        .toBe(1);
+      await expect
+        .poll(() => runtime.runPromise(Effect.flatMap(ConsumerHealth, (health) => health.check())))
+        .toBe(false);
+      expect(
+        (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).num_ack_pending
+      ).toBe(1);
+      // Stop in-flight retries before purging, or a retry can verify a chunk that the purge then deletes.
+      await runtime.dispose();
+      const stopped = await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership');
+      expect(stopped.ack_floor.stream_seq).toBeLessThan(input.seq);
+      // Force a fetched, unacknowledged delivery independently of the old worker's shutdown timing.
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      await manager.consumers.add('WALLPAPER', stopped.config);
+      const stoppedConsumer = await connection
+        .jetstream()
+        .consumers.get('WALLPAPER', 'user-wallpaper-ownership');
+      const strandedRetry = await stoppedConsumer.next({ expires: 5000 });
+      expect(strandedRetry?.info.streamSequence).toBe(input.seq);
+      // Recreate the stopped durable so a fetched retry cannot hold recovery until its ACK deadline.
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      // Purge leaves deduplication IDs alive. A repeated PubAck must be verified against actual evidence.
+      await manager.streams.purge('USER_QUARANTINE');
+      await manager.streams.update('USER_QUARANTINE', { max_msgs: -1 });
+      runtime = startConsumer();
+      await runtime.runPromise(ConsumerHealth);
+      await expect
+        .poll(
+          async () =>
+            (
+              await manager.streams.getMessage('USER_QUARANTINE', {
+                last_by_subj: 'user.quarantine',
+              })
+            ).header.get('ce-type'),
+          { timeout: 5000, message: 'Waiting for the repaired User quarantine manifest' }
+        )
+        .toBe('user.ownership.quarantine-manifest');
+      const manifest = JSON.parse(
+        new TextDecoder().decode(
+          (await manager.streams.getMessage('USER_QUARANTINE', { last_by_subj: 'user.quarantine' }))
+            .data
+        )
+      );
+      expect(manifest.encoding).toBe('json-base64');
+      const chunks: Uint8Array[] = [];
+      for (const sequence of manifest.sequences) {
+        const chunk = await manager.streams
+          .getMessage('USER_QUARANTINE', { seq: sequence })
+          .catch((cause) => {
+            throw new Error(`Missing repaired User quarantine chunk ${sequence}`, { cause });
+          });
+        chunks.push(chunk.data);
+      }
+      const evidence = JSON.parse(Buffer.concat(chunks).toString());
+      expect(Buffer.from(evidence.data, 'base64').toString()).toBe(original);
+      expect(evidence.headers['ce-id']).toEqual(['original-occurrence']);
+      expect(evidence.headers['ce-source']).toEqual(['https://original.example']);
+      await expect
+        .poll(
+          async () =>
+            (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).ack_floor
+              .stream_seq,
+          { timeout: 5000 }
+        )
+        .toBe(input.seq);
+      expect(
+        await runtime.runPromise(Effect.flatMap(ConsumerHealth, (health) => health.check()))
+      ).toBe(true);
+    } finally {
+      await runtime.dispose();
+      await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
+      await manager.streams.purge('WALLPAPER');
+      await manager.streams.update('USER_QUARANTINE', { max_msgs: -1, max_msg_size: -1 });
     }
-    const evidence = JSON.parse(Buffer.concat(chunks).toString());
-    expect(Buffer.from(evidence.data, 'base64').toString()).toBe(original);
-    expect(evidence.headers['ce-id']).toEqual(['original-occurrence']);
-    expect(evidence.headers['ce-source']).toEqual(['https://original.example']);
-    await expect
-      .poll(
-        async () =>
-          (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).ack_floor
-            .stream_seq,
-        { timeout: 5000 }
-      )
-      .toBe(input.seq);
-    expect(
-      await runtime.runPromise(Effect.flatMap(ConsumerHealth, (health) => health.check()))
-    ).toBe(true);
-  } finally {
-    await runtime.dispose();
-    await manager.consumers.delete('WALLPAPER', 'user-wallpaper-ownership');
-    await manager.streams.purge('WALLPAPER');
-    await manager.streams.update('USER_QUARANTINE', { max_msgs: -1, max_msg_size: -1 });
   }
-});
+);
 
 it('drains an accepted ownership update and acknowledges it before closing the broker', async () => {
   const options = {

@@ -50,33 +50,32 @@ afterAll(async () => {
   await runtime?.dispose();
   await tester.destroy();
 });
-it.each(uploadEnvelopeConformance())('$name', async ({
-  payload,
-  metadata,
-  accepted: valid,
-  expected,
-}) => {
-  const connection = await tester.nats.getConnection();
-  const manager = await connection.jetstreamManager();
-  const prior = accepted.length;
-  const priorQuarantine = (await manager.streams.info('USER_QUARANTINE')).state.messages;
-  const ack = await connection
-    .jetstream()
-    .publish('wallpaper.uploaded', payload, { headers: metadata });
-  await expect
-    .poll(
-      async () =>
-        (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).ack_floor.stream_seq
-    )
-    .toBe(ack.seq);
-  expect(accepted.length - prior).toBe(valid ? 1 : 0);
-  expect((await manager.streams.info('USER_QUARANTINE')).state.messages - priorQuarantine).toBe(
-    valid ? 0 : 1
-  );
-  if (expected) {
-    expect(accepted.at(-1)).toEqual({
-      wallpaperId: 'contract-wallpaper',
-      profileId: 'contract-profile',
-    });
+it.each(uploadEnvelopeConformance())(
+  '$name',
+  async ({ payload, metadata, accepted: valid, expected }) => {
+    const connection = await tester.nats.getConnection();
+    const manager = await connection.jetstreamManager();
+    const prior = accepted.length;
+    const priorQuarantine = (await manager.streams.info('USER_QUARANTINE')).state.messages;
+    const ack = await connection
+      .jetstream()
+      .publish('wallpaper.uploaded', payload, { headers: metadata });
+    await expect
+      .poll(
+        async () =>
+          (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).ack_floor
+            .stream_seq
+      )
+      .toBe(ack.seq);
+    expect(accepted.length - prior).toBe(valid ? 1 : 0);
+    expect((await manager.streams.info('USER_QUARANTINE')).state.messages - priorQuarantine).toBe(
+      valid ? 0 : 1
+    );
+    if (expected) {
+      expect(accepted.at(-1)).toEqual({
+        wallpaperId: 'contract-wallpaper',
+        profileId: 'contract-profile',
+      });
+    }
   }
-});
+);

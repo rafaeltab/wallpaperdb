@@ -33,12 +33,8 @@
           "name": "wallpaper_source_intents_wallpaper_id_wallpaper_intents_id_fk",
           "tableFrom": "wallpaper_source_intents",
           "tableTo": "wallpaper_intents",
-          "columnsFrom": [
-            "wallpaper_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["wallpaper_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -46,11 +42,7 @@
       "compositePrimaryKeys": {
         "wallpaper_source_intents_wallpaper_id_candidate_id_intent_id_pk": {
           "name": "wallpaper_source_intents_wallpaper_id_candidate_id_intent_id_pk",
-          "columns": [
-            "wallpaper_id",
-            "candidate_id",
-            "intent_id"
-          ]
+          "columns": ["wallpaper_id", "candidate_id", "intent_id"]
         }
       },
       "uniqueConstraints": {},
@@ -256,12 +248,8 @@
           "name": "wallpaper_workflow_outbox_wallpaper_id_wallpaper_intents_id_fk",
           "tableFrom": "wallpaper_workflow_outbox",
           "tableTo": "wallpaper_intents",
-          "columnsFrom": [
-            "wallpaper_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["wallpaper_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }

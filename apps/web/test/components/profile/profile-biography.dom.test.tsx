@@ -262,40 +262,39 @@ describe('Biography Markdown', () => {
     expect(screen.getByText(text).tagName).toBe('STRONG');
   });
 
-  it.each([
-    'missing',
-    'foreign',
-    'mismatched',
-  ] as const)('withholds an embed when public Wallpaper data is %s', async (state) => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const wallpaper: Wallpaper = {
-      wallpaperId: state === 'mismatched' ? 'different_wallpaper' : 'wlpr_own',
-      profileId: state === 'foreign' ? 'another_user' : profileId,
-      uploadedAt: '',
-      updatedAt: '',
-      variants: [
-        {
-          width: 800,
-          height: 600,
-          aspectRatio: 4 / 3,
-          format: 'image/webp',
-          fileSizeBytes: 100,
-          createdAt: '',
-          url: '/asset/foreign.webp',
-        },
-      ],
-    };
-    vi.mocked(request).mockResolvedValueOnce({
-      getWallpaper: state === 'missing' ? null : wallpaper,
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <BiographyMarkdown profileId={profileId} markdown="![Forest](wallpaper:wlpr_own)" />
-      </QueryClientProvider>
-    );
-    expect(await screen.findByText('Wallpaper unavailable.')).toBeInTheDocument();
-    expect(screen.queryByRole('img')).not.toBeInTheDocument();
-  });
+  it.each(['missing', 'foreign', 'mismatched'] as const)(
+    'withholds an embed when public Wallpaper data is %s',
+    async (state) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const wallpaper: Wallpaper = {
+        wallpaperId: state === 'mismatched' ? 'different_wallpaper' : 'wlpr_own',
+        profileId: state === 'foreign' ? 'another_user' : profileId,
+        uploadedAt: '',
+        updatedAt: '',
+        variants: [
+          {
+            width: 800,
+            height: 600,
+            aspectRatio: 4 / 3,
+            format: 'image/webp',
+            fileSizeBytes: 100,
+            createdAt: '',
+            url: '/asset/foreign.webp',
+          },
+        ],
+      };
+      vi.mocked(request).mockResolvedValueOnce({
+        getWallpaper: state === 'missing' ? null : wallpaper,
+      });
+      render(
+        <QueryClientProvider client={client}>
+          <BiographyMarkdown profileId={profileId} markdown="![Forest](wallpaper:wlpr_own)" />
+        </QueryClientProvider>
+      );
+      expect(await screen.findByText('Wallpaper unavailable.')).toBeInTheDocument();
+      expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    }
+  );
 
   it('renders a published own-Wallpaper shorthand through the shared plugin and verified Wallpaper data', async () => {
     const wallpaper: Wallpaper = {
@@ -396,18 +395,28 @@ describe('Biography Markdown', () => {
 
 describe('Biography wallpaper admission errors', () => {
   afterEach(() => vi.useRealTimers());
-  it.each([429, 503] as const)('explains HTTP %s and does not run missing-wallpaper retries after denial', async (status) => {
-    vi.useFakeTimers();
-    vi.mocked(request).mockReset().mockRejectedValue(new GatewayAdmissionError(status, 2000));
-    const client = new QueryClient();
-    const view = render(<QueryClientProvider client={client}><BiographyMarkdown profileId={profileId} markdown="![Forest](wallpaper:wlpr_own)" /></QueryClientProvider>);
-    try {
-      await act(async () => vi.advanceTimersByTimeAsync(10));
-      expect(screen.getByRole('alert')).toHaveTextContent(status === 429 ? 'network' : 'busy');
-      await act(async () => vi.advanceTimersByTimeAsync(60_000));
-      expect(request).toHaveBeenCalledTimes(status === 429 ? 2 : 1);
-      expect(screen.getByRole('button', { name: 'Try wallpaper again' })).toBeEnabled();
-      expect(view.container.querySelector('p div, p p')).toBeNull();
-    } finally { view.unmount(); client.clear(); }
-  });
+  it.each([429, 503] as const)(
+    'explains HTTP %s and does not run missing-wallpaper retries after denial',
+    async (status) => {
+      vi.useFakeTimers();
+      vi.mocked(request).mockReset().mockRejectedValue(new GatewayAdmissionError(status, 2000));
+      const client = new QueryClient();
+      const view = render(
+        <QueryClientProvider client={client}>
+          <BiographyMarkdown profileId={profileId} markdown="![Forest](wallpaper:wlpr_own)" />
+        </QueryClientProvider>
+      );
+      try {
+        await act(async () => vi.advanceTimersByTimeAsync(10));
+        expect(screen.getByRole('alert')).toHaveTextContent(status === 429 ? 'network' : 'busy');
+        await act(async () => vi.advanceTimersByTimeAsync(60_000));
+        expect(request).toHaveBeenCalledTimes(status === 429 ? 2 : 1);
+        expect(screen.getByRole('button', { name: 'Try wallpaper again' })).toBeEnabled();
+        expect(view.container.querySelector('p div, p p')).toBeNull();
+      } finally {
+        view.unmount();
+        client.clear();
+      }
+    }
+  );
 });

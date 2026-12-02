@@ -72,13 +72,15 @@ describe('Biography settings', () => {
     vi.mocked(userApi.ensureProfile).mockReset();
     vi.mocked(userApi.updateProfile).mockReset();
     vi.mocked(userApi.removePicture).mockReset();
-    vi.mocked(userApi.picturePolicy).mockReset().mockResolvedValue({
-      output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
-      maxOutputBytes: 5242880,
-      acceptedSourceFormats: ['image/jpeg', 'image/png', 'image/webp'],
-      animation: { available: false },
-      encoding: { staticQuality: 85, animationQuality: 85 },
-    });
+    vi.mocked(userApi.picturePolicy)
+      .mockReset()
+      .mockResolvedValue({
+        output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
+        maxOutputBytes: 5242880,
+        acceptedSourceFormats: ['image/jpeg', 'image/png', 'image/webp'],
+        animation: { available: false },
+        encoding: { staticQuality: 85, animationQuality: 85 },
+      });
   });
 
   it('refreshes an exhausted same-Markdown wallpaper embed when the owner deliberately refreshes Biography', async () => {
@@ -127,7 +129,11 @@ describe('Biography settings', () => {
     );
     vi.mocked(userApi.ensureProfile).mockRejectedValue(new Error('Offline'));
     const initial = { ...profile, pictureAssetId: 'saved-picture' };
-    vi.mocked(userApi.removePicture).mockRejectedValue(new UserApiError('Conflict', 409, { type: 'https://wallpaperdb.test/problems/profile-version-conflict' }));
+    vi.mocked(userApi.removePicture).mockRejectedValue(
+      new UserApiError('Conflict', 409, {
+        type: 'https://wallpaperdb.test/problems/profile-version-conflict',
+      })
+    );
     const { client } = renderPage(initial);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Edit biography' }));
@@ -147,7 +153,9 @@ describe('Biography settings', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Unable to refresh your saved Profile.'
     );
-    expect(userApi.removePicture).toHaveBeenCalledWith(expect.objectContaining({ expectedVersion: 2 }));
+    expect(userApi.removePicture).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedVersion: 2 })
+    );
     expect(screen.getByRole('button', { name: 'Retry Profile refresh' })).toBeEnabled();
     expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(updated);
     expect(editor).toHaveValue('Saved Biography');

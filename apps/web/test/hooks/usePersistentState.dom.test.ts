@@ -11,25 +11,19 @@ describe('usePersistentState', () => {
 
     // Mock localStorage methods
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(
-      (key: string) => mockStorage[key] || null,
+      (key: string) => mockStorage[key] || null
     );
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(
-      (key: string, value: string) => {
-        mockStorage[key] = value;
-      },
-    );
-    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(
-      (key: string) => {
-        delete mockStorage[key];
-      },
-    );
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key: string, value: string) => {
+      mockStorage[key] = value;
+    });
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation((key: string) => {
+      delete mockStorage[key];
+    });
   });
 
   describe('Initial State', () => {
     it('returns defaultValue when localStorage is empty', () => {
-      const { result } = renderHook(() =>
-        usePersistentState('test-key', 'default'),
-      );
+      const { result } = renderHook(() => usePersistentState('test-key', 'default'));
 
       expect(result.current[0]).toBe('default');
     });
@@ -37,9 +31,7 @@ describe('usePersistentState', () => {
     it('returns parsed value from localStorage when present', () => {
       mockStorage['test-key'] = JSON.stringify('stored-value');
 
-      const { result } = renderHook(() =>
-        usePersistentState('test-key', 'default'),
-      );
+      const { result } = renderHook(() => usePersistentState('test-key', 'default'));
 
       expect(result.current[0]).toBe('stored-value');
     });
@@ -47,9 +39,7 @@ describe('usePersistentState', () => {
     it('handles JSON parse errors gracefully (returns defaultValue)', () => {
       mockStorage['test-key'] = 'invalid-json{';
 
-      const { result } = renderHook(() =>
-        usePersistentState('test-key', 'default'),
-      );
+      const { result } = renderHook(() => usePersistentState('test-key', 'default'));
 
       expect(result.current[0]).toBe('default');
     });
@@ -59,7 +49,7 @@ describe('usePersistentState', () => {
       mockStorage['test-key'] = JSON.stringify(complexObj);
 
       const { result } = renderHook(() =>
-        usePersistentState('test-key', { foo: '', nested: { value: 0 } }),
+        usePersistentState('test-key', { foo: '', nested: { value: 0 } })
       );
 
       expect(result.current[0]).toEqual(complexObj);
@@ -85,9 +75,7 @@ describe('usePersistentState', () => {
 
   describe('State Updates', () => {
     it('updates state when setState is called', () => {
-      const { result } = renderHook(() =>
-        usePersistentState('test-key', 'initial'),
-      );
+      const { result } = renderHook(() => usePersistentState('test-key', 'initial'));
 
       act(() => {
         result.current[1]('updated');
@@ -97,9 +85,7 @@ describe('usePersistentState', () => {
     });
 
     it('persists state to localStorage on change', () => {
-      const { result } = renderHook(() =>
-        usePersistentState('test-key', 'initial'),
-      );
+      const { result } = renderHook(() => usePersistentState('test-key', 'initial'));
 
       act(() => {
         result.current[1]('persisted');
@@ -113,7 +99,7 @@ describe('usePersistentState', () => {
         usePersistentState<{ name: string; count: number }>('test-key', {
           name: '',
           count: 0,
-        }),
+        })
       );
 
       const newValue = { name: 'test', count: 42 };
@@ -126,9 +112,7 @@ describe('usePersistentState', () => {
     });
 
     it('serializes arrays correctly', () => {
-      const { result } = renderHook(() =>
-        usePersistentState<number[]>('test-key', []),
-      );
+      const { result } = renderHook(() => usePersistentState<number[]>('test-key', []));
 
       const newArray = [10, 20, 30];
       act(() => {
@@ -140,9 +124,7 @@ describe('usePersistentState', () => {
     });
 
     it('supports functional updates', () => {
-      const { result } = renderHook(() =>
-        usePersistentState('test-key', 5),
-      );
+      const { result } = renderHook(() => usePersistentState('test-key', 5));
 
       act(() => {
         result.current[1]((prev) => prev + 10);
@@ -155,9 +137,7 @@ describe('usePersistentState', () => {
 
   describe('Error Handling', () => {
     it('handles localStorage quota exceeded (falls back to memory-only)', () => {
-      const { result } = renderHook(() =>
-        usePersistentState('test-key', 'initial'),
-      );
+      const { result } = renderHook(() => usePersistentState('test-key', 'initial'));
 
       // Simulate quota exceeded error
       vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -177,18 +157,14 @@ describe('usePersistentState', () => {
         throw new Error('SecurityError');
       });
 
-      const { result } = renderHook(() =>
-        usePersistentState('test-key', 'default'),
-      );
+      const { result } = renderHook(() => usePersistentState('test-key', 'default'));
 
       // Should fall back to default value
       expect(result.current[0]).toBe('default');
     });
 
     it('does not crash on localStorage.setItem errors', () => {
-      const { result } = renderHook(() =>
-        usePersistentState('test-key', 'initial'),
-      );
+      const { result } = renderHook(() => usePersistentState('test-key', 'initial'));
 
       vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
         throw new Error('Unknown storage error');
@@ -207,12 +183,8 @@ describe('usePersistentState', () => {
 
   describe('Multiple Instances', () => {
     it('syncs state across multiple hook instances with same key', () => {
-      const { result: result1 } = renderHook(() =>
-        usePersistentState('shared-key', 'initial'),
-      );
-      const { result: result2 } = renderHook(() =>
-        usePersistentState('shared-key', 'initial'),
-      );
+      const { result: result1 } = renderHook(() => usePersistentState('shared-key', 'initial'));
+      const { result: result2 } = renderHook(() => usePersistentState('shared-key', 'initial'));
 
       // Both should start with the same value
       expect(result1.current[0]).toBe('initial');
@@ -227,19 +199,13 @@ describe('usePersistentState', () => {
       expect(result1.current[0]).toBe('updated');
 
       // Second instance starts with initial but can read from storage on re-mount
-      const { result: result3 } = renderHook(() =>
-        usePersistentState('shared-key', 'initial'),
-      );
+      const { result: result3 } = renderHook(() => usePersistentState('shared-key', 'initial'));
       expect(result3.current[0]).toBe('updated');
     });
 
     it('does not interfere with different keys', () => {
-      const { result: result1 } = renderHook(() =>
-        usePersistentState('key-1', 'value-1'),
-      );
-      const { result: result2 } = renderHook(() =>
-        usePersistentState('key-2', 'value-2'),
-      );
+      const { result: result1 } = renderHook(() => usePersistentState('key-1', 'value-1'));
+      const { result: result2 } = renderHook(() => usePersistentState('key-2', 'value-2'));
 
       expect(result1.current[0]).toBe('value-1');
       expect(result2.current[0]).toBe('value-2');

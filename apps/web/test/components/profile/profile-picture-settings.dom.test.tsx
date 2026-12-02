@@ -31,7 +31,13 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a href="/profiles/@ada">{children}</a>,
 }));
 
-const picturePolicy = { output: { width: 512, height: 512, mimeType: 'image/webp' as const, colorSpace: 'srgb' as const }, maxOutputBytes: 5242880, acceptedSourceFormats: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], animation: { available: true }, encoding: { staticQuality: 85, animationQuality: 85 } };
+const picturePolicy = {
+  output: { width: 512, height: 512, mimeType: 'image/webp' as const, colorSpace: 'srgb' as const },
+  maxOutputBytes: 5242880,
+  acceptedSourceFormats: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
+  animation: { available: true },
+  encoding: { staticQuality: 85, animationQuality: 85 },
+};
 const canonical = new Blob(['canonical-webp'], { type: 'image/webp' });
 const processPicture = vi.fn();
 const disposePicture = vi.fn();
@@ -68,8 +74,18 @@ async function renderPage(initial = profile, openPicture = true) {
 
 describe('Profile picture settings', () => {
   it('warns below Zoom when a crop needs enlargement, clears on reset, and still permits Apply', async () => {
-    vi.mocked(openPictureSource).mockResolvedValue({ width: 1024, height: 1024, preview: new Blob(['preview']), process: processPicture, dispose: disposePicture });
-    vi.mocked(userApi.uploadPicture).mockResolvedValue({ ...profile, version: 2, pictureAssetId: 'saved' });
+    vi.mocked(openPictureSource).mockResolvedValue({
+      width: 1024,
+      height: 1024,
+      preview: new Blob(['preview']),
+      process: processPicture,
+      dispose: disposePicture,
+    });
+    vi.mocked(userApi.uploadPicture).mockResolvedValue({
+      ...profile,
+      version: 2,
+      pictureAssetId: 'saved',
+    });
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -81,7 +97,10 @@ describe('Profile picture settings', () => {
     );
     await userEvent.setup().click(screen.getByRole('button', { name: 'Edit profile picture' }));
     const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['source'], 'picture.png', { type: 'image/png' }));
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['source'], 'picture.png', { type: 'image/png' })
+    );
     const zoom = await screen.findByRole('slider', { name: 'Zoom' });
     const warning = 'This crop will be enlarged and may look pixelated.';
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
@@ -98,7 +117,9 @@ describe('Profile picture settings', () => {
       fireEvent.change(zoom, { target: { value: '4' } });
       await act(async () => {});
       expect(updates).toHaveLength(0);
-    } finally { observer.disconnect(); }
+    } finally {
+      observer.disconnect();
+    }
     await user.click(screen.getByRole('button', { name: 'Reset crop' }));
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
     expect(zoom).not.toHaveAttribute('aria-describedby');
@@ -110,29 +131,66 @@ describe('Profile picture settings', () => {
   });
 
   it('keeps the small-source zoom explanation without announcing pixelation when output needs no enlargement', async () => {
-    vi.mocked(userApi.picturePolicy).mockResolvedValue({ ...picturePolicy, output: { ...picturePolicy.output, width: 32, height: 32 } });
-    vi.mocked(openPictureSource).mockResolvedValue({ width: 32, height: 48, preview: new Blob(['preview']), process: processPicture, dispose: disposePicture });
+    vi.mocked(userApi.picturePolicy).mockResolvedValue({
+      ...picturePolicy,
+      output: { ...picturePolicy.output, width: 32, height: 32 },
+    });
+    vi.mocked(openPictureSource).mockResolvedValue({
+      width: 32,
+      height: 48,
+      preview: new Blob(['preview']),
+      process: processPicture,
+      dispose: disposePicture,
+    });
     await renderPage();
-    await userEvent.setup().upload(screen.getByLabelText('Choose picture'), new File(['source'], 'small.png', { type: 'image/png' }));
+    await userEvent
+      .setup()
+      .upload(
+        screen.getByLabelText('Choose picture'),
+        new File(['source'], 'small.png', { type: 'image/png' })
+      );
     const zoom = await screen.findByRole('slider', { name: 'Zoom' });
     expect(zoom).toBeDisabled();
-    expect(zoom).toHaveAccessibleDescription('The shorter side of this picture is 64 pixels or smaller. Further zoom is disabled, but you can still apply it.');
+    expect(zoom).toHaveAccessibleDescription(
+      'The shorter side of this picture is 64 pixels or smaller. Further zoom is disabled, but you can still apply it.'
+    );
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
     expect(screen.queryByText(/may look pixelated/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
   });
 
-  it.each([64, 512])('explains the zoom lock at exactly 64 source pixels with %i-pixel output', async (outputSize) => {
-    vi.mocked(userApi.picturePolicy).mockResolvedValue({ ...picturePolicy, output: { ...picturePolicy.output, width: outputSize, height: outputSize } });
-    vi.mocked(openPictureSource).mockResolvedValue({ width: 64, height: 96, preview: new Blob(['preview']), process: processPicture, dispose: disposePicture });
-    await renderPage();
-    await userEvent.setup().upload(screen.getByLabelText('Choose picture'), new File(['source'], 'boundary.png', { type: 'image/png' }));
-    const zoom = await screen.findByRole('slider', { name: 'Zoom' });
-    expect(zoom).toBeDisabled();
-    expect(zoom).toHaveAccessibleDescription(/The shorter side of this picture is 64 pixels or smaller\. Further zoom is disabled, but you can still apply it\./);
-    expect(screen.getAllByText(/The shorter side of this picture is 64 pixels or smaller/)).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
-  });
+  it.each([64, 512])(
+    'explains the zoom lock at exactly 64 source pixels with %i-pixel output',
+    async (outputSize) => {
+      vi.mocked(userApi.picturePolicy).mockResolvedValue({
+        ...picturePolicy,
+        output: { ...picturePolicy.output, width: outputSize, height: outputSize },
+      });
+      vi.mocked(openPictureSource).mockResolvedValue({
+        width: 64,
+        height: 96,
+        preview: new Blob(['preview']),
+        process: processPicture,
+        dispose: disposePicture,
+      });
+      await renderPage();
+      await userEvent
+        .setup()
+        .upload(
+          screen.getByLabelText('Choose picture'),
+          new File(['source'], 'boundary.png', { type: 'image/png' })
+        );
+      const zoom = await screen.findByRole('slider', { name: 'Zoom' });
+      expect(zoom).toBeDisabled();
+      expect(zoom).toHaveAccessibleDescription(
+        /The shorter side of this picture is 64 pixels or smaller\. Further zoom is disabled, but you can still apply it\./
+      );
+      expect(
+        screen.getAllByText(/The shorter side of this picture is 64 pixels or smaller/)
+      ).toHaveLength(1);
+      expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+    }
+  );
 
   it('uses refreshed output dimensions and replacement source pixels for quality feedback', async () => {
     const { client } = await renderPage();
@@ -141,10 +199,21 @@ describe('Profile picture settings', () => {
     await user.upload(picker, new File(['source'], 'picture.png', { type: 'image/png' }));
     const warning = 'This crop will be enlarged and may look pixelated.';
     expect(await screen.findByText(warning)).toBeVisible();
-    vi.mocked(userApi.picturePolicy).mockResolvedValue({ ...picturePolicy, output: { ...picturePolicy.output, width: 256, height: 256 } });
-    await act(async () => client.invalidateQueries({ queryKey: [...profileQueryKey(profile.id), 'picture-policy'] }));
+    vi.mocked(userApi.picturePolicy).mockResolvedValue({
+      ...picturePolicy,
+      output: { ...picturePolicy.output, width: 256, height: 256 },
+    });
+    await act(async () =>
+      client.invalidateQueries({ queryKey: [...profileQueryKey(profile.id), 'picture-policy'] })
+    );
     await waitFor(() => expect(screen.queryByText(warning)).not.toBeInTheDocument());
-    vi.mocked(openPictureSource).mockResolvedValue({ width: 128, height: 256, preview: new Blob(['replacement']), process: processPicture, dispose: disposePicture });
+    vi.mocked(openPictureSource).mockResolvedValue({
+      width: 128,
+      height: 256,
+      preview: new Blob(['replacement']),
+      process: processPicture,
+      dispose: disposePicture,
+    });
     await user.upload(picker, new File(['replacement'], 'replacement.png', { type: 'image/png' }));
     expect(await screen.findByText(warning)).toBeVisible();
     expect(screen.getByRole('slider', { name: 'Zoom' })).toHaveValue('1');
@@ -155,17 +224,29 @@ describe('Profile picture settings', () => {
     const saved = { ...profile, pictureAssetId: 'saved-picture' };
     const { client } = await renderPage(saved);
     const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['source'], 'picture.png', { type: 'image/png' }));
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['source'], 'picture.png', { type: 'image/png' })
+    );
     const dialog = screen.getByRole('dialog', { name: 'Profile picture' });
     await within(dialog).findByRole('slider', { name: 'Zoom' });
-    expect(within(dialog).queryByRole('button', { name: 'Choose picture' })).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole('button', { name: 'Choose picture' })
+    ).not.toBeInTheDocument();
     expect(within(dialog).getByLabelText('Choose picture')).toHaveAttribute('aria-hidden', 'true');
     expect(within(dialog).queryByText(/Choose, drop, or paste/)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/512 × 512 WebP/)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/Your picture appears/)).not.toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Reset' })).toHaveAttribute('data-variant', 'destructive');
+    expect(within(dialog).getByRole('button', { name: 'Reset' })).toHaveAttribute(
+      'data-variant',
+      'destructive'
+    );
     expect(within(dialog).queryByText('picture.png')).not.toBeInTheDocument();
-    expect(within(dialog).getByRole('list', { name: 'Picture editing progress' }).querySelector('[aria-current=step]')).toHaveTextContent('2Frame');
+    expect(
+      within(dialog)
+        .getByRole('list', { name: 'Picture editing progress' })
+        .querySelector('[aria-current=step]')
+    ).toHaveTextContent('2Frame');
     await user.click(within(dialog).getByRole('button', { name: 'Back' }));
     expect(dialog).toBeInTheDocument();
     expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(saved);
@@ -174,29 +255,51 @@ describe('Profile picture settings', () => {
     expect(disposePicture).toHaveBeenCalled();
     expect(screen.queryByRole('slider', { name: 'Zoom' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Choose picture' })).toHaveFocus();
-    expect(within(dialog).getByRole('list', { name: 'Picture editing progress' }).querySelector('[aria-current=step]')).toHaveTextContent('1Choose');
+    expect(
+      within(dialog)
+        .getByRole('list', { name: 'Picture editing progress' })
+        .querySelector('[aria-current=step]')
+    ).toHaveTextContent('1Choose');
     expect(screen.getByRole('button', { name: 'Choose picture' })).toBeVisible();
   });
 
   it('fetches and presents effective policy when the dialog opens', async () => {
-    vi.mocked(userApi.picturePolicy).mockResolvedValue({ ...picturePolicy, acceptedSourceFormats: ['image/png', 'image/webp'] });
+    vi.mocked(userApi.picturePolicy).mockResolvedValue({
+      ...picturePolicy,
+      acceptedSourceFormats: ['image/png', 'image/webp'],
+    });
     await renderPage();
     const drop = await screen.findByRole('group', { name: 'Picture source' });
     expect(within(drop).getByText('Drop an image here')).toBeVisible();
     expect(within(drop).getByText('Or paste an image from your clipboard')).toBeVisible();
     expect(within(drop).getByText('PNG or WebP')).toBeVisible();
     expect(screen.queryByText(/512 × 512 WebP/)).not.toBeInTheDocument();
-    expect(userApi.picturePolicy).toHaveBeenCalledWith(expect.objectContaining({ tokenProvider: expect.any(Function) }));
+    expect(userApi.picturePolicy).toHaveBeenCalledWith(
+      expect.objectContaining({ tokenProvider: expect.any(Function) })
+    );
   });
   it('shows compact processing and saving feedback before the actions and returns to Frame on upload failure', async () => {
     let finishProcessing!: (picture: Blob) => void;
     let failUpload!: (cause: Error) => void;
-    processPicture.mockImplementationOnce(() => new Promise((resolve) => { finishProcessing = resolve; }));
-    vi.mocked(userApi.uploadPicture).mockImplementationOnce(() => new Promise((_resolve, reject) => { failUpload = reject; }));
+    processPicture.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishProcessing = resolve;
+        })
+    );
+    vi.mocked(userApi.uploadPicture).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failUpload = reject;
+        })
+    );
     await renderPage();
     const user = userEvent.setup();
     expect(screen.queryByRole('group', { name: 'Picture feedback' })).not.toBeInTheDocument();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['png'], 'portrait.png', { type: 'image/png' }));
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['png'], 'portrait.png', { type: 'image/png' })
+    );
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     const progress = screen.getByRole('list', { name: 'Picture editing progress' });
     expect(progress.querySelector('[aria-current=step]')).toHaveTextContent('3Save');
@@ -205,13 +308,18 @@ describe('Profile picture settings', () => {
     expect(status).toHaveTextContent('Processing picture…');
     expect(status).not.toHaveTextContent('Cancel');
     const actions = screen.getByRole('group', { name: 'Picture actions' });
-    expect(screen.getByRole('group', { name: 'Picture feedback' }).compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      screen.getByRole('group', { name: 'Picture feedback' }).compareDocumentPosition(actions) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel picture processing' })).toBeEnabled();
     await act(async () => finishProcessing(canonical));
     expect(within(feedback).getByRole('status')).toHaveTextContent('Saving picture…');
     expect(within(feedback).getAllByRole('status')).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Cancel picture processing' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Cancel picture processing' })
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
     await act(async () => failUpload(new Error('Upload unavailable')));
@@ -222,7 +330,9 @@ describe('Profile picture settings', () => {
   });
 
   it('keeps initial decode Retry in the alert and allows selecting the same file after failure', async () => {
-    vi.mocked(openPictureSource).mockRejectedValueOnce(new Error('Unable to decode this picture. Retry the selection.'));
+    vi.mocked(openPictureSource).mockRejectedValueOnce(
+      new Error('Unable to decode this picture. Retry the selection.')
+    );
     vi.mocked(userApi.uploadPicture).mockResolvedValue({ ...profile, version: 2 });
     await renderPage();
     const user = userEvent.setup();
@@ -240,13 +350,17 @@ describe('Profile picture settings', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }));
     vi.mocked(openPictureSource).mockRejectedValueOnce(new Error('Decode failed'));
     await user.upload(screen.getByLabelText('Choose picture'), file);
-    await user.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry' }));
+    await user.click(
+      within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry' })
+    );
     await waitFor(() => expect(userApi.uploadPicture).toHaveBeenCalled());
     expect(openPictureSource).toHaveBeenCalledTimes(4);
   });
 
   it('blocks upload and offers retry when effective policy cannot be loaded', async () => {
-    vi.mocked(userApi.picturePolicy).mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce(picturePolicy);
+    vi.mocked(userApi.picturePolicy)
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce(picturePolicy);
     await renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load picture rules');
     expect(screen.getByLabelText('Choose picture')).toBeDisabled();
@@ -255,9 +369,11 @@ describe('Profile picture settings', () => {
   });
   it('allows picture removal while the independent upload-policy request is pending', async () => {
     let resolvePolicy = (_policy: typeof picturePolicy) => {};
-    vi.mocked(userApi.picturePolicy).mockReturnValue(new Promise((resolve) => {
-      resolvePolicy = resolve;
-    }));
+    vi.mocked(userApi.picturePolicy).mockReturnValue(
+      new Promise((resolve) => {
+        resolvePolicy = resolve;
+      })
+    );
     const initial = { ...profile, pictureAssetId: 'existing-picture' };
     const updated = { ...profile, version: 2 };
     vi.mocked(userApi.removePicture).mockResolvedValue(updated);
@@ -269,13 +385,19 @@ describe('Profile picture settings', () => {
       expect(remove).toBeEnabled();
       const user = userEvent.setup();
       await user.click(remove);
-      await user.click(within(screen.getByRole('alertdialog')).getByRole('button', {
-        name: 'Use generated avatar',
-      }));
-      await waitFor(() => expect(userApi.removePicture).toHaveBeenCalledWith(
-        expect.objectContaining({ expectedVersion: 1, expectedProfileId: profile.id })
-      ));
-      await waitFor(() => expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(updated));
+      await user.click(
+        within(screen.getByRole('alertdialog')).getByRole('button', {
+          name: 'Use generated avatar',
+        })
+      );
+      await waitFor(() =>
+        expect(userApi.removePicture).toHaveBeenCalledWith(
+          expect.objectContaining({ expectedVersion: 1, expectedProfileId: profile.id })
+        )
+      );
+      await waitFor(() =>
+        expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(updated)
+      );
       expect(screen.queryByRole('dialog', { name: 'Profile picture' })).not.toBeInTheDocument();
     } finally {
       await act(async () => resolvePolicy(picturePolicy));
@@ -295,7 +417,15 @@ describe('Profile picture settings', () => {
     vi.mocked(userApi.removePicture).mockReset();
     processPicture.mockReset().mockResolvedValue(canonical);
     disposePicture.mockReset();
-    vi.mocked(openPictureSource).mockReset().mockResolvedValue({ width: 800, height: 400, preview: new Blob(['preview']), process: processPicture, dispose: disposePicture });
+    vi.mocked(openPictureSource)
+      .mockReset()
+      .mockResolvedValue({
+        width: 800,
+        height: 400,
+        preview: new Blob(['preview']),
+        process: processPicture,
+        dispose: disposePicture,
+      });
   });
 
   it('edits a large local source and uploads only canonical bytes with its captured Profile version', async () => {
@@ -320,62 +450,131 @@ describe('Profile picture settings', () => {
   });
 
   it('drops a local picture into the editor and submits the processed replacement', async () => {
-    vi.mocked(userApi.uploadPicture).mockResolvedValue({ ...profile, version: 2, pictureAssetId: 'dropped' });
+    vi.mocked(userApi.uploadPicture).mockResolvedValue({
+      ...profile,
+      version: 2,
+      pictureAssetId: 'dropped',
+    });
     await renderPage();
     const picture = new File(['png'], 'dropped.png', { type: 'image/png' });
-    fireEvent.drop(screen.getByRole('dialog', { name: 'Profile picture' }), { dataTransfer: { files: [picture] } });
+    fireEvent.drop(screen.getByRole('dialog', { name: 'Profile picture' }), {
+      dataTransfer: { files: [picture] },
+    });
     expect(await screen.findByRole('slider', { name: 'Zoom' })).toHaveValue('1');
     expect(screen.getByRole('group', { name: 'Picture crop' })).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(userApi.uploadPicture).toHaveBeenCalledWith(expect.objectContaining({ expectedVersion: 1, picture: expect.objectContaining({ type: 'image/webp', size: canonical.size }) })));
+    await waitFor(() =>
+      expect(userApi.uploadPicture).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expectedVersion: 1,
+          picture: expect.objectContaining({ type: 'image/webp', size: canonical.size }),
+        })
+      )
+    );
   });
 
   it('pastes actual image data into the open editor and resets an unsaved crop', async () => {
     await renderPage();
     const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['old'], 'old.png', { type: 'image/png' }));
-    fireEvent.change(await screen.findByRole('slider', { name: 'Zoom' }), { target: { value: '2' } });
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['old'], 'old.png', { type: 'image/png' })
+    );
+    fireEvent.change(await screen.findByRole('slider', { name: 'Zoom' }), {
+      target: { value: '2' },
+    });
     const picture = new File(['new'], 'pasted.png', { type: 'image/png' });
-    fireEvent.paste(document, { clipboardData: { items: [{ kind: 'file', type: picture.type, getAsFile: () => picture }] } });
-    await waitFor(() => expect(openPictureSource).toHaveBeenLastCalledWith(picture, expect.any(AbortSignal), profile.pictureUploadLimits));
+    fireEvent.paste(document, {
+      clipboardData: { items: [{ kind: 'file', type: picture.type, getAsFile: () => picture }] },
+    });
+    await waitFor(() =>
+      expect(openPictureSource).toHaveBeenLastCalledWith(
+        picture,
+        expect.any(AbortSignal),
+        profile.pictureUploadLimits
+      )
+    );
     expect(screen.getByRole('slider', { name: 'Zoom' })).toHaveValue('1');
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(disposePicture).toHaveBeenCalled();
   });
 
-  it.each(['picker', 'drop', 'paste'].flatMap((route) => ['png', 'gif'].map((format) => ({ route, format }))))('fences processing when $route replaces the source with $format and resets the crop', async ({ route, format }) => {
-    let finish: ((value: Blob) => void) | undefined;
-    let signal: AbortSignal | undefined;
-    processPicture.mockImplementationOnce((_crop, _policy, capturedSignal) => { signal = capturedSignal; return new Promise((resolve) => { finish = resolve; }); });
-    await renderPage();
-    const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['old'], 'old.gif', { type: 'image/gif' }));
-    fireEvent.change(await screen.findByRole('slider', { name: 'Zoom' }), { target: { value: '2' } });
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-    const replacement = new File(['new'], `new.${format}`, { type: `image/${format}` });
-    if (route === 'picker') await user.upload(screen.getByLabelText('Choose picture'), replacement);
-    else if (route === 'drop') fireEvent.drop(screen.getByRole('dialog', { name: 'Profile picture' }), { dataTransfer: { files: [replacement] } });
-    else fireEvent.paste(document, { clipboardData: { items: [{ kind: 'file', type: replacement.type, getAsFile: () => replacement }] } });
-    expect(signal?.aborted).toBe(true);
-    expect(await screen.findByRole('slider', { name: 'Zoom' })).toHaveValue('1');
-    await act(async () => finish?.(canonical));
-    expect(userApi.uploadPicture).not.toHaveBeenCalled();
-    expect(screen.getByRole('group', { name: 'Picture crop' })).toBeInTheDocument();
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-  });
+  it.each(
+    ['picker', 'drop', 'paste'].flatMap((route) =>
+      ['png', 'gif'].map((format) => ({ route, format }))
+    )
+  )(
+    'fences processing when $route replaces the source with $format and resets the crop',
+    async ({ route, format }) => {
+      let finish: ((value: Blob) => void) | undefined;
+      let signal: AbortSignal | undefined;
+      processPicture.mockImplementationOnce((_crop, _policy, capturedSignal) => {
+        signal = capturedSignal;
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      });
+      await renderPage();
+      const user = userEvent.setup();
+      await user.upload(
+        screen.getByLabelText('Choose picture'),
+        new File(['old'], 'old.gif', { type: 'image/gif' })
+      );
+      fireEvent.change(await screen.findByRole('slider', { name: 'Zoom' }), {
+        target: { value: '2' },
+      });
+      await user.click(screen.getByRole('button', { name: 'Apply' }));
+      const replacement = new File(['new'], `new.${format}`, { type: `image/${format}` });
+      if (route === 'picker')
+        await user.upload(screen.getByLabelText('Choose picture'), replacement);
+      else if (route === 'drop')
+        fireEvent.drop(screen.getByRole('dialog', { name: 'Profile picture' }), {
+          dataTransfer: { files: [replacement] },
+        });
+      else
+        fireEvent.paste(document, {
+          clipboardData: {
+            items: [{ kind: 'file', type: replacement.type, getAsFile: () => replacement }],
+          },
+        });
+      expect(signal?.aborted).toBe(true);
+      expect(await screen.findByRole('slider', { name: 'Zoom' })).toHaveValue('1');
+      await act(async () => finish?.(canonical));
+      expect(userApi.uploadPicture).not.toHaveBeenCalled();
+      expect(screen.getByRole('group', { name: 'Picture crop' })).toBeInTheDocument();
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    }
+  );
 
-  it.each(['picker', 'drop', 'paste'])('explains unsupported %s sources using the effective policy', async (route) => {
-    vi.mocked(userApi.picturePolicy).mockResolvedValue({ ...picturePolicy, acceptedSourceFormats: ['image/jpeg'] });
-    await renderPage();
-    await waitFor(() => expect(screen.getByLabelText('Choose picture')).toBeEnabled());
-    const unsupported = new File(['png'], 'unsupported.png', { type: 'image/png' });
-    if (route === 'picker') await userEvent.setup({ applyAccept: false }).upload(screen.getByLabelText('Choose picture'), unsupported);
-    else if (route === 'drop') fireEvent.drop(screen.getByRole('dialog', { name: 'Profile picture' }), { dataTransfer: { files: [unsupported] } });
-    else fireEvent.paste(document, { clipboardData: { items: [{ kind: 'file', type: unsupported.type, getAsFile: () => unsupported }] } });
-    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a JPEG picture.');
-    expect(openPictureSource).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
-  });
+  it.each(['picker', 'drop', 'paste'])(
+    'explains unsupported %s sources using the effective policy',
+    async (route) => {
+      vi.mocked(userApi.picturePolicy).mockResolvedValue({
+        ...picturePolicy,
+        acceptedSourceFormats: ['image/jpeg'],
+      });
+      await renderPage();
+      await waitFor(() => expect(screen.getByLabelText('Choose picture')).toBeEnabled());
+      const unsupported = new File(['png'], 'unsupported.png', { type: 'image/png' });
+      if (route === 'picker')
+        await userEvent
+          .setup({ applyAccept: false })
+          .upload(screen.getByLabelText('Choose picture'), unsupported);
+      else if (route === 'drop')
+        fireEvent.drop(screen.getByRole('dialog', { name: 'Profile picture' }), {
+          dataTransfer: { files: [unsupported] },
+        });
+      else
+        fireEvent.paste(document, {
+          clipboardData: {
+            items: [{ kind: 'file', type: unsupported.type, getAsFile: () => unsupported }],
+          },
+        });
+      expect(await screen.findByRole('alert')).toHaveTextContent('Choose a JPEG picture.');
+      expect(openPictureSource).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    }
+  );
 
   it('ignores clipboard markup, text and URLs, and releases image handling on close and unmount', async () => {
     const { unmount } = await renderPage(profile, false);
@@ -386,9 +585,18 @@ describe('Profile picture settings', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Edit profile picture' }));
     for (const type of ['text/html', 'text/plain', 'text/uri-list']) {
-      expect(fireEvent.paste(document, { clipboardData: { items: [{ kind: 'string', type, getAsFile: () => null }], getData: () => '<img src="https://elsewhere.test/image.png">' } })).toBe(true);
+      expect(
+        fireEvent.paste(document, {
+          clipboardData: {
+            items: [{ kind: 'string', type, getAsFile: () => null }],
+            getData: () => '<img src="https://elsewhere.test/image.png">',
+          },
+        })
+      ).toBe(true);
     }
-    fireEvent.drop(screen.getByRole('dialog', { name: 'Profile picture' }), { dataTransfer: { files: [], getData: () => 'https://elsewhere.test/image.png' } });
+    fireEvent.drop(screen.getByRole('dialog', { name: 'Profile picture' }), {
+      dataTransfer: { files: [], getData: () => 'https://elsewhere.test/image.png' },
+    });
     expect(openPictureSource).not.toHaveBeenCalled();
     expect(screen.getByText('Drop an image here')).toBeInTheDocument();
     fireEvent.paste(document, { clipboardData: imageData });
@@ -404,23 +612,32 @@ describe('Profile picture settings', () => {
     expect(openPictureSource).not.toHaveBeenCalled();
   });
 
-  it.each([{ deltaMode: 0, unit: 1 }, { deltaMode: 1, unit: 16 }])('uses $deltaMode wheel units with the accessible slider, Reset, and the minimum source crop', async ({ deltaMode, unit }) => {
-    await renderPage();
-    const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['png'], 'wheel.png', { type: 'image/png' }));
-    const zoom = await screen.findByRole('slider', { name: 'Zoom' });
-    const crop = screen.getByRole('group', { name: 'Picture crop' });
-    const event = new WheelEvent('wheel', { deltaY: -10000 / unit, deltaMode, cancelable: true });
-    fireEvent(crop, event);
-    expect(event.defaultPrevented).toBe(true);
-    expect(zoom).toHaveValue('6.25');
-    await user.click(screen.getByRole('button', { name: 'Reset crop' }));
-    expect(zoom).toHaveValue('1');
-    fireEvent.wheel(crop, { deltaY: -346.57359028 / unit, deltaMode });
-    expect(Number(zoom.getAttribute('value'))).toBeCloseTo(2);
-    fireEvent.wheel(crop, { deltaY: 10000 / unit, deltaMode });
-    expect(zoom).toHaveValue('1');
-  });
+  it.each([
+    { deltaMode: 0, unit: 1 },
+    { deltaMode: 1, unit: 16 },
+  ])(
+    'uses $deltaMode wheel units with the accessible slider, Reset, and the minimum source crop',
+    async ({ deltaMode, unit }) => {
+      await renderPage();
+      const user = userEvent.setup();
+      await user.upload(
+        screen.getByLabelText('Choose picture'),
+        new File(['png'], 'wheel.png', { type: 'image/png' })
+      );
+      const zoom = await screen.findByRole('slider', { name: 'Zoom' });
+      const crop = screen.getByRole('group', { name: 'Picture crop' });
+      const event = new WheelEvent('wheel', { deltaY: -10000 / unit, deltaMode, cancelable: true });
+      fireEvent(crop, event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(zoom).toHaveValue('6.25');
+      await user.click(screen.getByRole('button', { name: 'Reset crop' }));
+      expect(zoom).toHaveValue('1');
+      fireEvent.wheel(crop, { deltaY: -346.57359028 / unit, deltaMode });
+      expect(Number(zoom.getAttribute('value'))).toBeCloseTo(2);
+      fireEvent.wheel(crop, { deltaY: 10000 / unit, deltaMode });
+      expect(zoom).toHaveValue('1');
+    }
+  );
 
   it('opens picture controls from the avatar and returns focus when closed', async () => {
     await renderPage(profile, false);
@@ -445,67 +662,133 @@ describe('Profile picture settings', () => {
     vi.mocked(userApi.uploadPicture).mockResolvedValue({ ...profile, version: 2 });
     await renderPage();
     const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['source'], 'picture.png', { type: 'image/png' }));
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['source'], 'picture.png', { type: 'image/png' })
+    );
     const zoom = await screen.findByRole('slider', { name: 'Zoom' });
     fireEvent.change(zoom, { target: { value: '2' } });
     const crop = screen.getByRole('group', { name: 'Picture crop' });
-    expect(screen.queryByRole('button', { name: /Move picture (left|right|up|down)/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Move picture (left|right|up|down)/ })
+    ).not.toBeInTheDocument();
     crop.focus();
     await user.keyboard(`{${key}}`);
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(userApi.uploadPicture).toHaveBeenCalled());
     expect(processPicture).toHaveBeenCalledWith(
-      expect.objectContaining({ x, y, size: 200 }), picturePolicy, expect.any(AbortSignal)
+      expect.objectContaining({ x, y, size: 200 }),
+      picturePolicy,
+      expect.any(AbortSignal)
     );
   });
 
-  it.each(['minimum', 'maximum', 'low resolution'])('leaves clamped wheel input available for scrolling at %s zoom', async (boundary) => {
-    if (boundary === 'low resolution')
-      vi.mocked(openPictureSource).mockResolvedValue({ width: 32, height: 48, preview: new Blob(), process: processPicture, dispose: disposePicture });
-    await renderPage();
-    await userEvent.setup().upload(screen.getByLabelText('Choose picture'), new File(['source'], 'picture.png', { type: 'image/png' }));
-    const crop = await screen.findByRole('group', { name: 'Picture crop' });
-    if (boundary === 'maximum') fireEvent.wheel(crop, { deltaY: -10000 });
-    const event = new WheelEvent('wheel', { deltaY: boundary === 'minimum' ? 10000 : -10000, cancelable: true });
-    fireEvent(crop, event);
-    expect(event.defaultPrevented).toBe(false);
-  });
+  it.each(['minimum', 'maximum', 'low resolution'])(
+    'leaves clamped wheel input available for scrolling at %s zoom',
+    async (boundary) => {
+      if (boundary === 'low resolution')
+        vi.mocked(openPictureSource).mockResolvedValue({
+          width: 32,
+          height: 48,
+          preview: new Blob(),
+          process: processPicture,
+          dispose: disposePicture,
+        });
+      await renderPage();
+      await userEvent
+        .setup()
+        .upload(
+          screen.getByLabelText('Choose picture'),
+          new File(['source'], 'picture.png', { type: 'image/png' })
+        );
+      const crop = await screen.findByRole('group', { name: 'Picture crop' });
+      if (boundary === 'maximum') fireEvent.wheel(crop, { deltaY: -10000 });
+      const event = new WheelEvent('wheel', {
+        deltaY: boundary === 'minimum' ? 10000 : -10000,
+        cancelable: true,
+      });
+      fireEvent(crop, event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+  );
 
   it('retains its edit and reports that a competing Profile command blocked submission after processing', async () => {
     let finishProcessing: ((value: Blob) => void) | undefined;
-    processPicture.mockImplementation(() => new Promise((resolve) => { finishProcessing = resolve; }));
+    processPicture.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishProcessing = resolve;
+        })
+    );
     const { client } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['png'], 'portrait.png', { type: 'image/png' }));
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['png'], 'portrait.png', { type: 'image/png' })
+    );
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     let finishOtherCommand: (() => void) | undefined;
-    const otherCommand = client.getMutationCache().build(client, { mutationKey: profileQueryKey(profile.id), mutationFn: () => new Promise<void>((resolve) => { finishOtherCommand = resolve; }) });
+    const otherCommand = client.getMutationCache().build(client, {
+      mutationKey: profileQueryKey(profile.id),
+      mutationFn: () =>
+        new Promise<void>((resolve) => {
+          finishOtherCommand = resolve;
+        }),
+    });
     let pending: Promise<void>;
-    act(() => { pending = otherCommand.execute(undefined); });
+    act(() => {
+      pending = otherCommand.execute(undefined);
+    });
     await act(async () => finishProcessing?.(canonical));
     expect(await screen.findByRole('alert')).toHaveTextContent('Your Profile is busy');
     expect(screen.getByRole('group', { name: 'Picture crop' })).toBeInTheDocument();
     expect(userApi.uploadPicture).not.toHaveBeenCalled();
-    await act(async () => { finishOtherCommand?.(); await pending; });
+    await act(async () => {
+      finishOtherCommand?.();
+      await pending;
+    });
   });
 
   it('warns about a small source, disables zoom, and still permits Apply', async () => {
-    vi.mocked(openPictureSource).mockResolvedValue({ width: 32, height: 48, preview: new Blob(), process: processPicture, dispose: disposePicture });
+    vi.mocked(openPictureSource).mockResolvedValue({
+      width: 32,
+      height: 48,
+      preview: new Blob(),
+      process: processPicture,
+      dispose: disposePicture,
+    });
     await renderPage();
-    await userEvent.setup().upload(screen.getByLabelText('Choose picture'), new File(['png'], 'small.png', { type: 'image/png' }));
+    await userEvent
+      .setup()
+      .upload(
+        screen.getByLabelText('Choose picture'),
+        new File(['png'], 'small.png', { type: 'image/png' })
+      );
     expect(await screen.findByRole('slider', { name: 'Zoom' })).toBeDisabled();
-    expect(screen.getByText(/64 pixels or smaller/)).toHaveTextContent('This crop will be enlarged and may look pixelated.');
-    expect(screen.getByRole('slider', { name: 'Zoom' })).toHaveAccessibleDescription(/Further zoom is disabled/);
+    expect(screen.getByText(/64 pixels or smaller/)).toHaveTextContent(
+      'This crop will be enlarged and may look pixelated.'
+    );
+    expect(screen.getByRole('slider', { name: 'Zoom' })).toHaveAccessibleDescription(
+      /Further zoom is disabled/
+    );
     expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
   });
 
   it('aborts UI-owned processing on unmount and prevents its late result from starting an upload', async () => {
     let finish: ((value: Blob) => void) | undefined;
     let signal: AbortSignal | undefined;
-    processPicture.mockImplementationOnce((_crop, _policy, capturedSignal) => { signal = capturedSignal; return new Promise((resolve) => { finish = resolve; }); });
+    processPicture.mockImplementationOnce((_crop, _policy, capturedSignal) => {
+      signal = capturedSignal;
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
     const { unmount } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['png'], 'portrait.png', { type: 'image/png' }));
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['png'], 'portrait.png', { type: 'image/png' })
+    );
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     unmount();
     expect(signal?.aborted).toBe(true);
@@ -515,18 +798,22 @@ describe('Profile picture settings', () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it.each(['cancel', 'escape'])('returns focus to Reset after dismissing its confirmation with %s', async (dismissal) => {
-    await renderPage({ ...profile, pictureAssetId: 'original-picture' });
-    const user = userEvent.setup();
-    const remove = screen.getByRole('button', { name: 'Reset' });
-    await user.click(remove);
-    const confirmation = screen.getByRole('alertdialog');
-    if (dismissal === 'cancel') await user.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
-    else await user.keyboard('{Escape}');
-    await waitFor(() => expect(remove).toHaveFocus());
-    expect(screen.getByRole('dialog', { name: 'Profile picture' })).toBeInTheDocument();
-    expect(userApi.removePicture).not.toHaveBeenCalled();
-  });
+  it.each(['cancel', 'escape'])(
+    'returns focus to Reset after dismissing its confirmation with %s',
+    async (dismissal) => {
+      await renderPage({ ...profile, pictureAssetId: 'original-picture' });
+      const user = userEvent.setup();
+      const remove = screen.getByRole('button', { name: 'Reset' });
+      await user.click(remove);
+      const confirmation = screen.getByRole('alertdialog');
+      if (dismissal === 'cancel')
+        await user.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
+      else await user.keyboard('{Escape}');
+      await waitFor(() => expect(remove).toHaveFocus());
+      expect(screen.getByRole('dialog', { name: 'Profile picture' })).toBeInTheDocument();
+      expect(userApi.removePicture).not.toHaveBeenCalled();
+    }
+  );
 
   it('does not overwrite a recreated owner cache with a picture response from an earlier session', async () => {
     let finish: ((value: Profile) => void) | undefined;
@@ -554,10 +841,18 @@ describe('Profile picture settings', () => {
 
   it('blocks duplicate picture writes and removes the normal Profile refresh action', async () => {
     let finishUpload: ((value: Profile) => void) | undefined;
-    vi.mocked(userApi.uploadPicture).mockImplementation(() => new Promise((resolve) => { finishUpload = resolve; }));
+    vi.mocked(userApi.uploadPicture).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishUpload = resolve;
+        })
+    );
     const { client } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['png'], 'portrait.png', { type: 'image/png' }));
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['png'], 'portrait.png', { type: 'image/png' })
+    );
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     const form = screen.getByRole('button', { name: 'Apply' }).closest('form');
     if (!form) throw new Error('Picture form missing');
@@ -573,7 +868,11 @@ describe('Profile picture settings', () => {
   });
 
   it('refreshes a conflict without losing the edit and waits for Retry with the authoritative version', async () => {
-    vi.mocked(userApi.uploadPicture).mockRejectedValueOnce(new UserApiError('Conflict', 409, { type: 'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/profile-version-conflict.md' }));
+    vi.mocked(userApi.uploadPicture).mockRejectedValueOnce(
+      new UserApiError('Conflict', 409, {
+        type: 'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/profile-version-conflict.md',
+      })
+    );
     const refreshed = { ...profile, version: 7, pictureAssetId: 'remote_picture' };
     const accepted = { ...refreshed, version: 8, pictureAssetId: 'accepted_picture' };
     vi.mocked(userApi.ensureProfile).mockResolvedValue(refreshed);
@@ -582,31 +881,63 @@ describe('Profile picture settings', () => {
     const user = userEvent.setup();
     const source = new File(['png'], 'portrait.png', { type: 'image/png' });
     await user.upload(screen.getByLabelText('Choose picture'), source);
-    fireEvent.change(await screen.findByRole('slider', { name: 'Zoom' }), { target: { value: '2' } });
+    fireEvent.change(await screen.findByRole('slider', { name: 'Zoom' }), {
+      target: { value: '2' },
+    });
     await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(refreshed));
+    await waitFor(() =>
+      expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(refreshed)
+    );
     expect(screen.getByRole('alert')).toHaveTextContent('Your Profile changed elsewhere');
     const latest = screen.getByRole('group', { name: 'Latest saved picture' });
-    expect(within(latest).getByAltText("Ada Lovelace's profile picture")).toHaveAttribute('src', '/asset/profile-pictures/remote_picture');
+    expect(within(latest).getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
+      'src',
+      '/asset/profile-pictures/remote_picture'
+    );
     expect(screen.getByRole('group', { name: 'Picture crop' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Zoom' })).toHaveValue('2');
     expect(userApi.uploadPicture).toHaveBeenCalledTimes(1);
-    expect(userApi.uploadPicture).toHaveBeenNthCalledWith(1, expect.objectContaining({ expectedVersion: 1 }));
+    expect(userApi.uploadPicture).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ expectedVersion: 1 })
+    );
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(accepted));
-    expect(userApi.uploadPicture).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedVersion: 7 }));
-    expect(processPicture.mock.calls.map(([crop]) => crop)).toEqual([expect.objectContaining({ x: 300, y: 100, size: 200, zoom: 2 }), expect.objectContaining({ x: 300, y: 100, size: 200, zoom: 2 })]);
-    expect(openPictureSource).toHaveBeenCalledWith(source, expect.any(AbortSignal), profile.pictureUploadLimits);
+    expect(userApi.uploadPicture).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ expectedVersion: 7 })
+    );
+    expect(processPicture.mock.calls.map(([crop]) => crop)).toEqual([
+      expect.objectContaining({ x: 300, y: 100, size: 200, zoom: 2 }),
+      expect.objectContaining({ x: 300, y: 100, size: 200, zoom: 2 }),
+    ]);
+    expect(openPictureSource).toHaveBeenCalledWith(
+      source,
+      expect.any(AbortSignal),
+      profile.pictureUploadLimits
+    );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('keeps valid cache refresh publication separate from a closed and reopened dialog', async () => {
     let finishRefresh: ((value: Profile) => void) | undefined;
-    vi.mocked(userApi.uploadPicture).mockRejectedValueOnce(new UserApiError('Conflict', 409, { type: 'https://wallpaperdb.test/problems/profile-version-conflict' }));
-    vi.mocked(userApi.ensureProfile).mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+    vi.mocked(userApi.uploadPicture).mockRejectedValueOnce(
+      new UserApiError('Conflict', 409, {
+        type: 'https://wallpaperdb.test/problems/profile-version-conflict',
+      })
+    );
+    vi.mocked(userApi.ensureProfile).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRefresh = resolve;
+        })
+    );
     const { client } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['png'], 'old.png', { type: 'image/png' }));
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['png'], 'old.png', { type: 'image/png' })
+    );
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(finishRefresh).toBeDefined());
     await user.keyboard('{Escape}');
@@ -623,11 +954,23 @@ describe('Profile picture settings', () => {
 
   it('abandons conflict recovery when the owner query is removed and recreated', async () => {
     let finishRefresh: ((value: Profile) => void) | undefined;
-    vi.mocked(userApi.uploadPicture).mockRejectedValueOnce(new UserApiError('Conflict', 409, { type: 'https://wallpaperdb.test/problems/profile-version-conflict' }));
-    vi.mocked(userApi.ensureProfile).mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+    vi.mocked(userApi.uploadPicture).mockRejectedValueOnce(
+      new UserApiError('Conflict', 409, {
+        type: 'https://wallpaperdb.test/problems/profile-version-conflict',
+      })
+    );
+    vi.mocked(userApi.ensureProfile).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRefresh = resolve;
+        })
+    );
     const { client, rerender } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['png'], 'old.png', { type: 'image/png' }));
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['png'], 'old.png', { type: 'image/png' })
+    );
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(finishRefresh).toBeDefined());
     const replacement = { ...profile, version: 20, pictureAssetId: 'replacement_picture' };
@@ -635,8 +978,14 @@ describe('Profile picture settings', () => {
       client.removeQueries({ queryKey: profileQueryKey(profile.id) });
       client.setQueryData(profileQueryKey(profile.id), replacement);
     });
-    rerender(<QueryClientProvider client={client}><ProfileSettingsPage /></QueryClientProvider>);
-    await act(async () => finishRefresh?.({ ...profile, version: 5, pictureAssetId: 'obsolete_picture' }));
+    rerender(
+      <QueryClientProvider client={client}>
+        <ProfileSettingsPage />
+      </QueryClientProvider>
+    );
+    await act(async () =>
+      finishRefresh?.({ ...profile, version: 5, pictureAssetId: 'obsolete_picture' })
+    );
     expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(replacement);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(toast.error).not.toHaveBeenCalled();
@@ -645,39 +994,73 @@ describe('Profile picture settings', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it.each(['navigation', 'sign-out', 'owner switch'])('aborts picture processing across %s without a late upload or feedback', async (transition) => {
-    let finish: ((value: Blob) => void) | undefined;
-    let signal: AbortSignal | undefined;
-    processPicture.mockImplementationOnce((_crop, _policy, capturedSignal) => { signal = capturedSignal; return new Promise((resolve) => { finish = resolve; }); });
-    const { client, rerender, unmount } = await renderPage();
-    const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['png'], 'old.png', { type: 'image/png' }));
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-    const other = { ...profile, id: 'other-owner', displayName: 'Other owner' };
-    if (transition === 'navigation') unmount();
-    else {
-      client.setQueryData(profileQueryKey(other.id), other);
+  it.each(['navigation', 'sign-out', 'owner switch'])(
+    'aborts picture processing across %s without a late upload or feedback',
+    async (transition) => {
+      let finish: ((value: Blob) => void) | undefined;
+      let signal: AbortSignal | undefined;
+      processPicture.mockImplementationOnce((_crop, _policy, capturedSignal) => {
+        signal = capturedSignal;
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      });
+      const { client, rerender, unmount } = await renderPage();
+      const user = userEvent.setup();
+      await user.upload(
+        screen.getByLabelText('Choose picture'),
+        new File(['png'], 'old.png', { type: 'image/png' })
+      );
+      await user.click(screen.getByRole('button', { name: 'Apply' }));
+      const other = { ...profile, id: 'other-owner', displayName: 'Other owner' };
+      if (transition === 'navigation') unmount();
+      else {
+        client.setQueryData(profileQueryKey(other.id), other);
+        if (transition === 'owner switch')
+          vi.mocked(useAuth, { partial: true }).mockReturnValue({
+            getToken: vi.fn().mockResolvedValue('other-token'),
+            isLoaded: true,
+            isSignedIn: true,
+            userId: other.id,
+          });
+        else
+          vi.mocked(useAuth, { partial: true }).mockReturnValue({
+            getToken: vi.fn().mockResolvedValue(null),
+            isLoaded: true,
+            isSignedIn: false,
+            userId: null,
+          });
+        rerender(
+          <QueryClientProvider client={client}>
+            <ProfileSettingsPage />
+          </QueryClientProvider>
+        );
+      }
+      expect(signal?.aborted).toBe(true);
+      expect(disposePicture).toHaveBeenCalled();
+      await act(async () => finish?.(canonical));
+      expect(userApi.uploadPicture).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
       if (transition === 'owner switch')
-        vi.mocked(useAuth, { partial: true }).mockReturnValue({ getToken: vi.fn().mockResolvedValue('other-token'), isLoaded: true, isSignedIn: true, userId: other.id });
-      else
-        vi.mocked(useAuth, { partial: true }).mockReturnValue({ getToken: vi.fn().mockResolvedValue(null), isLoaded: true, isSignedIn: false, userId: null });
-      rerender(<QueryClientProvider client={client}><ProfileSettingsPage /></QueryClientProvider>);
+        expect(client.getQueryData(profileQueryKey(other.id))).toEqual(other);
     }
-    expect(signal?.aborted).toBe(true);
-    expect(disposePicture).toHaveBeenCalled();
-    await act(async () => finish?.(canonical));
-    expect(userApi.uploadPicture).not.toHaveBeenCalled();
-    expect(toast.error).not.toHaveBeenCalled();
-    expect(toast.success).not.toHaveBeenCalled();
-    if (transition === 'owner switch') expect(client.getQueryData(profileQueryKey(other.id))).toEqual(other);
-  });
+  );
 
   it('publishes an accepted picture to its valid owner cache after navigation without obsolete UI feedback', async () => {
     let finish: ((value: Profile) => void) | undefined;
-    vi.mocked(userApi.uploadPicture).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    vi.mocked(userApi.uploadPicture).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
     const { client, unmount } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(screen.getByLabelText('Choose picture'), new File(['png'], 'portrait.png', { type: 'image/png' }));
+    await user.upload(
+      screen.getByLabelText('Choose picture'),
+      new File(['png'], 'portrait.png', { type: 'image/png' })
+    );
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(finish).toBeDefined());
     unmount();
@@ -688,38 +1071,53 @@ describe('Profile picture settings', () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it.each(['png', 'gif'])('presents rules before selection and retains a %s source when processed bytes exceed the limit', async (format) => {
-    vi.mocked(userApi.picturePolicy).mockResolvedValue({ ...picturePolicy, maxOutputBytes: 4 });
-    await renderPage();
-    expect(await screen.findByText('JPEG, PNG, WebP or GIF')).toBeInTheDocument();
-    const user = userEvent.setup();
-    await user.upload(
-      screen.getByLabelText('Choose picture'),
-      new File(['12345'], `large.${format}`, { type: `image/${format}` })
-    );
-    processPicture.mockRejectedValue(new Error('Processed picture exceeds the 4 byte limit. Choose another picture.'));
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Processed picture exceeds the 4 byte limit.');
-    expect(screen.getByRole('group', { name: 'Picture crop' })).toBeInTheDocument();
-    expect(screen.queryByText(/Up to 4 B/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
-    expect(userApi.uploadPicture).not.toHaveBeenCalled();
-  });
+  it.each(['png', 'gif'])(
+    'presents rules before selection and retains a %s source when processed bytes exceed the limit',
+    async (format) => {
+      vi.mocked(userApi.picturePolicy).mockResolvedValue({ ...picturePolicy, maxOutputBytes: 4 });
+      await renderPage();
+      expect(await screen.findByText('JPEG, PNG, WebP or GIF')).toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.upload(
+        screen.getByLabelText('Choose picture'),
+        new File(['12345'], `large.${format}`, { type: `image/${format}` })
+      );
+      processPicture.mockRejectedValue(
+        new Error('Processed picture exceeds the 4 byte limit. Choose another picture.')
+      );
+      await user.click(screen.getByRole('button', { name: 'Apply' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Processed picture exceeds the 4 byte limit.'
+      );
+      expect(screen.getByRole('group', { name: 'Picture crop' })).toBeInTheDocument();
+      expect(screen.queryByText(/Up to 4 B/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+      expect(userApi.uploadPicture).not.toHaveBeenCalled();
+    }
+  );
 
   it('keeps an impossible animation edit and saved Profile intact until an explicit Retry succeeds', async () => {
-    processPicture.mockRejectedValueOnce(new Error('Processed animation cannot fit the 4 byte limit. Choose another picture.'));
+    processPicture.mockRejectedValueOnce(
+      new Error('Processed animation cannot fit the 4 byte limit. Choose another picture.')
+    );
     const { client } = await renderPage();
     const user = userEvent.setup();
     const file = new File(['gif'], 'animation.gif', { type: 'image/gif' });
     await user.upload(screen.getByLabelText('Choose picture'), file);
-    fireEvent.change(await screen.findByRole('slider', { name: 'Zoom' }), { target: { value: '2' } });
+    fireEvent.change(await screen.findByRole('slider', { name: 'Zoom' }), {
+      target: { value: '2' },
+    });
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('animation cannot fit');
     expect(screen.getByRole('group', { name: 'Picture crop' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Zoom' })).toHaveValue('2');
     expect(userApi.uploadPicture).not.toHaveBeenCalled();
     expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(profile);
-    expect(openPictureSource).toHaveBeenCalledWith(file, expect.any(AbortSignal), profile.pictureUploadLimits);
+    expect(openPictureSource).toHaveBeenCalledWith(
+      file,
+      expect.any(AbortSignal),
+      profile.pictureUploadLimits
+    );
     const accepted = { ...profile, version: 2, pictureAssetId: 'fitted_picture' };
     vi.mocked(userApi.uploadPicture).mockResolvedValue(accepted);
     await user.click(screen.getByRole('button', { name: 'Retry' }));
@@ -738,7 +1136,9 @@ describe('Profile picture settings', () => {
       screen.getByLabelText('Choose picture'),
       new File(['<svg/>'], 'picture.svg', { type: 'image/svg+xml' })
     );
-    expect(screen.getByRole('alert')).toHaveTextContent('Choose a JPEG, PNG, WebP, or GIF picture.');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Choose a JPEG, PNG, WebP, or GIF picture.'
+    );
     expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
     expect(userApi.uploadPicture).not.toHaveBeenCalled();
   });

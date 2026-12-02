@@ -56,15 +56,11 @@ describe('Gateway bootstrap and process entrypoint', () => {
 
   async function failedExecutable(overrides: Record<string, string>) {
     const directory = await mkdtemp(join(tmpdir(), 'gateway-startup-failure-'));
-    const child = spawn(
-      process.execPath,
-      [resolve('dist/compiled/src/index.mjs')],
-      {
-        cwd: directory,
-        env: { ...environment(), ...overrides, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }
-    );
+    const child = spawn(process.execPath, [resolve('dist/compiled/src/index.mjs')], {
+      cwd: directory,
+      env: { ...environment(), ...overrides, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     let output = '';
     child.stdout.on('data', (chunk) => {
       output += String(chunk);
@@ -515,18 +511,14 @@ describe('Gateway bootstrap and process entrypoint', () => {
             .join('\n')
         );
       }
-      const child = spawn(
-        process.execPath,
-        [resolve('dist/compiled/src/index.mjs')],
-        {
-          cwd: directory,
-          env: {
+      const child = spawn(process.execPath, [resolve('dist/compiled/src/index.mjs')], {
+        cwd: directory,
+        env: {
           ...(source === 'dotenv' ? {} : config),
           NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
         },
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }
-      );
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
       let output = '';
       child.stdout.on('data', (chunk) => {
         output += String(chunk);

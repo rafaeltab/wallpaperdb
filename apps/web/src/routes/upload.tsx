@@ -131,9 +131,7 @@ export function UploadPage() {
                 {/* Status Summary */}
                 <div data-testid="upload-status-summary" className="flex flex-wrap gap-2">
                   {counts.confirming > 0 && (
-                    <span className="text-sm">
-                      {counts.confirming} awaiting confirmation.
-                    </span>
+                    <span className="text-sm">{counts.confirming} awaiting confirmation.</span>
                   )}
                   {counts.success > 0 && (
                     <span

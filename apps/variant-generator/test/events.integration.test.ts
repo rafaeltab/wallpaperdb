@@ -30,9 +30,15 @@ const input: GenerationInput = {
 
 const variant = {
   target: { width: 854, height: 480 },
-  wallpaperId: input.wallpaperId, width: 853, height: 480, aspectRatio: 853 / 480,
-  format: 'image/png' as const, fileSizeBytes: 10, storageBucket: 'wallpapers',
-  storageKey: 'test/854x480.png', createdAt: new Date(input.timestamp),
+  wallpaperId: input.wallpaperId,
+  width: 853,
+  height: 480,
+  aspectRatio: 853 / 480,
+  format: 'image/png' as const,
+  fileSizeBytes: 10,
+  storageBucket: 'wallpapers',
+  storageKey: 'test/854x480.png',
+  createdAt: new Date(input.timestamp),
 };
 
 it('preserves retained coordinates and occurrence identity on durable replay', async () => {
@@ -44,9 +50,7 @@ it('preserves retained coordinates and occurrence identity on durable replay', a
     })
   );
   try {
-    const publish = Effect.flatMap(VariantEvents, (events) =>
-      events.publish({ input, variant })
-    );
+    const publish = Effect.flatMap(VariantEvents, (events) => events.publish({ input, variant }));
     await runtime.runPromise(publish);
     await runtime.runPromise(publish);
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
@@ -59,22 +63,40 @@ it('preserves retained coordinates and occurrence identity on durable replay', a
       eventType: 'wallpaper.variant.uploaded',
       timestamp: input.timestamp,
       variant: {
-        wallpaperId: input.wallpaperId, width: 853, height: 480, aspectRatio: 853 / 480,
-        storageBucket: variant.storageBucket, storageKey: variant.storageKey,
+        wallpaperId: input.wallpaperId,
+        width: 853,
+        height: 480,
+        aspectRatio: 853 / 480,
+        storageBucket: variant.storageBucket,
+        storageKey: variant.storageKey,
         createdAt: input.timestamp,
       },
     });
     // The v1 occurrence identity remains the recorded preset target, not the encoded width.
-    expect(publication.eventId).toBe('99e4ce16e144a967c03cf544500c52573ca489f058376cccf7e42efcd027de2d');
+    expect(publication.eventId).toBe(
+      '99e4ce16e144a967c03cf544500c52573ca489f058376cccf7e42efcd027de2d'
+    );
     expect(publication.variant).not.toHaveProperty('asset');
     expect(message.header.get('ce-specversion')).toBe('1.0');
     expect(message.header.get('ce-correlationid')).toBe('workflow-test');
     expect(message.header.get('ce-causationid')).toBe(input.occurrence.id);
     expect(message.header.get('ce-causationsource')).toBe(input.occurrence.source);
     expect(message.json()).toMatchObject({ eventId: message.header.get('ce-id') });
-    await runtime.runPromise(Effect.flatMap(VariantEvents, (events) => events.publish({
-      input, variant: { ...variant, target: { width: 640, height: 360 }, width: 640, height: 360, aspectRatio: 640 / 360, storageKey: 'test/640x360.png' },
-    })));
+    await runtime.runPromise(
+      Effect.flatMap(VariantEvents, (events) =>
+        events.publish({
+          input,
+          variant: {
+            ...variant,
+            target: { width: 640, height: 360 },
+            width: 640,
+            height: 360,
+            aspectRatio: 640 / 360,
+            storageKey: 'test/640x360.png',
+          },
+        })
+      )
+    );
     expect((await manager.streams.info('WALLPAPER')).state.messages).toBe(2);
   } finally {
     await runtime.dispose();
@@ -116,15 +138,40 @@ it('reports rejected publication as a typed failure without claiming completion'
 });
 
 it('publishes logical references for current uploads using nominal target identity and actual pixels', async () => {
-  const runtime = ManagedRuntime.make(natsEventsLayer({ url: tester.nats.config.endpoints.fromHost, stream: 'WALLPAPER', serviceName: 'logical-contract' }));
-  const logicalInput: GenerationInput = { ...input, storage: { owner: 'ingestor', id: input.wallpaperId }, occurrence: { ...input.occurrence, id: 'logical-publication' } };
+  const runtime = ManagedRuntime.make(
+    natsEventsLayer({
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'logical-contract',
+    })
+  );
+  const logicalInput: GenerationInput = {
+    ...input,
+    storage: { owner: 'ingestor', id: input.wallpaperId },
+    occurrence: { ...input.occurrence, id: 'logical-publication' },
+  };
   try {
-    await runtime.runPromise(VariantEvents.use((events) => events.publish({ input: logicalInput, variant: { ...variant, storageKey: `${input.wallpaperId}/variant_854x480.png` } })));
+    await runtime.runPromise(
+      VariantEvents.use((events) =>
+        events.publish({
+          input: logicalInput,
+          variant: { ...variant, storageKey: `${input.wallpaperId}/variant_854x480.png` },
+        })
+      )
+    );
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    const message = await manager.streams.getMessage('WALLPAPER', { last_by_subj: 'wallpaper.variant.uploaded' });
+    const message = await manager.streams.getMessage('WALLPAPER', {
+      last_by_subj: 'wallpaper.variant.uploaded',
+    });
     const event = WallpaperVariantUploadedEventSchema.parse(message.json());
-    expect(event.variant).toMatchObject({ width: 853, height: 480, asset: { owner: 'variant-generator', id: 'wallpaper-test:854x480:image/png' } });
+    expect(event.variant).toMatchObject({
+      width: 853,
+      height: 480,
+      asset: { owner: 'variant-generator', id: 'wallpaper-test:854x480:image/png' },
+    });
     expect(event.variant).not.toHaveProperty('storageBucket');
     expect(event.variant).not.toHaveProperty('storageKey');
-  } finally { await runtime.dispose(); }
+  } finally {
+    await runtime.dispose();
+  }
 });

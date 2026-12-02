@@ -92,28 +92,28 @@ describe('Clerk identities adapter', () => {
     await Effect.runPromise(Fiber.interrupt(fiber));
     expect(aborted).toBe(true);
   });
-  it.each([
-    true,
-    false,
-  ])('imports only a custom identity picture when has_image is %s', async (hasImage) => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        Response.json({
-          first_name: null,
-          last_name: null,
-          has_image: hasImage,
-          image_url: 'https://img.clerk.com/initial-picture',
-        })
-      )
-    );
-    expect(await run()).toEqual({
-      displayName: null,
-      firstName: null,
-      lastName: null,
-      imageUrl: hasImage ? 'https://img.clerk.com/initial-picture' : null,
-    });
-  });
+  it.each([true, false])(
+    'imports only a custom identity picture when has_image is %s',
+    async (hasImage) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          Response.json({
+            first_name: null,
+            last_name: null,
+            has_image: hasImage,
+            image_url: 'https://img.clerk.com/initial-picture',
+          })
+        )
+      );
+      expect(await run()).toEqual({
+        displayName: null,
+        firstName: null,
+        lastName: null,
+        imageUrl: hasImage ? 'https://img.clerk.com/initial-picture' : null,
+      });
+    }
+  );
   it('keeps usernames out of display names and encodes the user identifier in the authenticated request', async () => {
     const fetch = vi.fn().mockResolvedValue(
       Response.json({
@@ -142,11 +142,14 @@ describe('Clerk identities adapter', () => {
   it.each([
     Response.json({ first_name: 12 }),
     new Response('private upstream diagnostic', { status: 503 }),
-  ])('translates unavailable or malformed identity responses into a tagged technical failure', async (response) => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
-    await expect(run()).rejects.toMatchObject({
-      _tag: 'ProfileUnavailable',
-      operation: 'identity-lookup',
-    });
-  });
+  ])(
+    'translates unavailable or malformed identity responses into a tagged technical failure',
+    async (response) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+      await expect(run()).rejects.toMatchObject({
+        _tag: 'ProfileUnavailable',
+        operation: 'identity-lookup',
+      });
+    }
+  );
 });

@@ -9,7 +9,11 @@ describe('SearchBar', () => {
     const onToggleFilters = vi.fn();
 
     render(
-      <SearchBar showFilterToggle={true} isFilterPanelOpen={false} onToggleFilters={onToggleFilters} />,
+      <SearchBar
+        showFilterToggle={true}
+        isFilterPanelOpen={false}
+        onToggleFilters={onToggleFilters}
+      />
     );
 
     await user.click(screen.getByRole('button', { name: /toggle filters/i }));

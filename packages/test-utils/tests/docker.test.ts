@@ -100,31 +100,31 @@ describe('DockerTesterBuilder', { concurrent: true }, () => {
     }
   });
 
-  it.each([
-    'setup',
-    'assertion',
-  ])('releases the owned network after a %s failure', async (phase) => {
-    const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).build();
-    const tester = new Tester().withNetwork();
-    const failure = new Error(`deliberate ${phase} failure`);
-    let networkId: string | undefined;
-    if (phase === 'setup') {
-      tester.addSetupHook(async () => {
-        throw failure;
-      });
-    }
-    const exercise = async () => {
-      try {
-        await tester.setup();
-        throw failure;
-      } finally {
-        networkId = tester.docker.network?.getId();
-        await tester.destroy();
+  it.each(['setup', 'assertion'])(
+    'releases the owned network after a %s failure',
+    async (phase) => {
+      const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).build();
+      const tester = new Tester().withNetwork();
+      const failure = new Error(`deliberate ${phase} failure`);
+      let networkId: string | undefined;
+      if (phase === 'setup') {
+        tester.addSetupHook(async () => {
+          throw failure;
+        });
       }
-    };
+      const exercise = async () => {
+        try {
+          await tester.setup();
+          throw failure;
+        } finally {
+          networkId = tester.docker.network?.getId();
+          await tester.destroy();
+        }
+      };
 
-    await expect(exercise()).rejects.toBe(failure);
-    expect(networkId).toEqual(expect.any(String));
-    expect((await docker.listNetworks()).map((network) => network.Id)).not.toContain(networkId);
-  });
+      await expect(exercise()).rejects.toBe(failure);
+      expect(networkId).toEqual(expect.any(String));
+      expect((await docker.listNetworks()).map((network) => network.Id)).not.toContain(networkId);
+    }
+  );
 });

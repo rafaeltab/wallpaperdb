@@ -155,7 +155,20 @@ const expectModifiers = new Set([
 	ModifierName.rejects,
 	ModifierName.resolves,
 ]);
-const expectApiMethods = new Set(["element", "poll", "soft"]);
+const staticCalledMembers = new Map([
+	["element", "expect-api"],
+	["poll", "expect-api"],
+	["soft", "expect-api"],
+	// expect.any is an asymmetric factory. Uncalled .any is a Chai flag.
+	["any", "matcher"],
+]);
+const uncalledMembers = new Map([
+	...Array.from(expectModifiers, (name) => [name, "modifier"] as const),
+	...Array.from(
+		chaiChainableProperties,
+		(name) => [name, "language-chain"] as const,
+	),
+]);
 const promiseExpectModifiers = new Set([
 	ModifierName.rejects,
 	ModifierName.resolves,
@@ -180,10 +193,10 @@ const getCallExpression = (member: SyntaxNode) =>
 		? member.parent.parent
 		: null;
 function calledMemberKind(name: string, isStatic: boolean) {
-	if (isStatic && expectApiMethods.has(name)) return "expect-api";
-	// expect.any is an asymmetric factory. Uncalled .any is a Chai flag.
-	if (isStatic && name === "any") return "matcher";
-	return isCalledLanguageMember(name) ? "language-chain" : "matcher";
+	const staticKind = isStatic ? staticCalledMembers.get(name) : undefined;
+	return (
+		staticKind ?? (isCalledLanguageMember(name) ? "language-chain" : "matcher")
+	);
 }
 
 function isCalledLanguageMember(name: string) {
@@ -196,8 +209,7 @@ function isCalledLanguageMember(name: string) {
 
 function uncalledMemberKind(name: string, isStatic: boolean) {
 	if (isStatic && name === "assert") return "expect-api";
-	if (chaiChainableProperties.has(name)) return "language-chain";
-	return expectModifiers.has(name) ? "modifier" : "unknown";
+	return uncalledMembers.get(name) ?? "unknown";
 }
 
 const classifyExpectChain = (
@@ -274,7 +286,7 @@ function parsedRuntimeAssertion(
 		expectCall:
 			expectApi?.callExpression ??
 			assertionHeadCall(typeLessParsedVitestFnCall.head),
-		args: matcher.callExpression?.arguments ?? [],
+		args: matcher.callExpression ? matcher.callExpression.arguments : [],
 		modifiers: modifierChains
 			.filter((chain) => chain.kind === "modifier")
 			.map((chain) => chain.member),

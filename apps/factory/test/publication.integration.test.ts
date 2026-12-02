@@ -85,6 +85,12 @@ it('requires a unique matching PR and mandatory current checks while applying ex
       { statusCheckRollup: checks.slice(1) },
       { statusCheckRollup: checks.map((check) => ({ ...check, conclusion: 'FAILURE' })) },
       { statusCheckRollup: [...checks, { context: 'codecov/patch', state: 'FAILURE' }] },
+      {
+        statusCheckRollup: [
+          ...checks,
+          { name: 'codecov/patch', status: 'COMPLETED', conclusion: 'NEUTRAL' },
+        ],
+      },
     ]) {
       await host.save({ prs: [{ ...pr, ...patch }] });
       expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
@@ -323,6 +329,12 @@ it('uses the saved exclusions when they change during an in-flight workflow obse
           statusCheckRollup: [
             ...pr.statusCheckRollup,
             {
+              name: 'Verify package',
+              status: 'COMPLETED',
+              conclusion: 'SUCCESS',
+              detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/457',
+            },
+            {
               name,
               status: 'COMPLETED',
               conclusion: 'FAILURE',
@@ -332,7 +344,7 @@ it('uses the saved exclusions when they change during an in-flight workflow obse
         },
       ],
       jobs: {
-        total_count: 1,
+        total_count: 2,
         jobs: [
           {
             id: 456,
@@ -342,13 +354,63 @@ it('uses the saved exclusions when they change during an in-flight workflow obse
             conclusion: 'failure',
             steps: [],
           },
+          {
+            id: 457,
+            run_id: 123,
+            head_sha: host.base,
+            status: 'completed',
+            conclusion: 'success',
+            steps: [],
+          },
         ],
       },
     });
     const result = await Effect.runPromise(adapter.pullRequest(intent));
     expect(result).toMatchObject({ ready: true, ci: { failed: false } });
     if (result.kind !== 'found') throw new Error('Expected the current PR');
+    expect(result.ci?.progress).toContain('Verify package');
     expect(result.ci?.progress).not.toContain(name);
+    expect(result.ci?.progress).not.toContain('\\"id\\":456');
+    expect(result.ci?.progress).toContain('\\"id\\":457');
+  } finally {
+    await close();
+  }
+});
+
+it('preserves readiness when optional workflow jobs span multiple pages', async () => {
+  const { host, intent, adapter, pr, close } = await publicationScenario();
+  try {
+    await host.save({
+      prs: [
+        {
+          ...pr,
+          statusCheckRollup: [
+            ...pr.statusCheckRollup,
+            {
+              name: 'Verify packages',
+              status: 'COMPLETED',
+              conclusion: 'SUCCESS',
+              detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
+            },
+          ],
+        },
+      ],
+      jobs: {
+        total_count: 101,
+        jobs: Array.from({ length: 100 }, (_, index) => ({
+          id: 456 + index,
+          run_id: 123,
+          head_sha: host.base,
+          status: 'completed',
+          conclusion: 'success',
+          steps: [],
+        })),
+      },
+    });
+    expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+      ready: true,
+      ci: { failed: false },
+    });
   } finally {
     await close();
   }

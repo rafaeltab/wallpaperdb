@@ -33,6 +33,53 @@ const fixture = async (
   return f;
 };
 
+it('uses saved CI rules to verify replayed prerequisites and reserve repairs', async () => {
+  let ignored: readonly string[] = [];
+  const name = 'Build, Lint, and Test';
+  const f = await fixture({
+    ciFails: true,
+    replayFailingCheck: name,
+    ignoredCiChecks: Effect.sync(() => ignored),
+  });
+  const { issues } = f;
+  try {
+    if (!issues.prepare) throw new Error('Missing join preparation');
+    await Effect.runPromise(issues.prepare(5));
+    expect(await Effect.runPromise(issues.inspect(5))).toMatchObject({ blockersReady: false });
+
+    ignored = [name];
+    await Effect.runPromise(issues.prepare(5));
+    expect(await Effect.runPromise(issues.inspect(5))).toMatchObject({ blockersReady: true });
+
+    ignored = [];
+    const intent = {
+      id: 'C-job',
+      issue: 4,
+      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/4',
+      base: f.host.base,
+      branch: 'C',
+      context: '',
+      createdAt: 0,
+      expectedStage: 'implementation' as const,
+    };
+    const observed = await Effect.runPromise(issues.pullRequest(intent));
+    const repairReplay = issues.repairReplay;
+    if (observed.kind !== 'found' || !repairReplay)
+      throw new Error('Missing replay CI observation');
+    expect(observed.ci?.failingNames).toEqual([name]);
+    const reserve = () =>
+      Effect.runPromise(
+        repairReplay(intent, observed.commit, undefined, undefined, observed.ci?.failingNames)
+      );
+    ignored = [name];
+    expect(await reserve()).toBe(false);
+    ignored = [];
+    expect(await reserve()).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
 it('replays only C onto A-B-D, verifies CI and retargets C before admitting E', async () => {
   // Retain a complete CLI path alongside the protocol-driven behavioral matrix.
   const f = await fixture({ inProcess: false, persistentT3Reads: false });

@@ -175,6 +175,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
   let interrupts = 0;
   let answeredQuestions: readonly string[] = [];
   let failed = false;
+  let ignoredCiChecks: readonly string[] = [];
   let pending = false;
   let maintenancePending = false;
   let manualRecovery = false;
@@ -208,6 +209,8 @@ async function stagesFixture(admission?: ContinuationAdmission) {
     }),
     Layer.succeed(Time, { now: () => Effect.succeed(now) }),
     Layer.succeed(Issues, {
+      ciRepairApplicable: (names: readonly string[]) =>
+        Effect.sync(() => names.some((name) => !ignoredCiChecks.includes(name))),
       claimPublicationRetry: (_intent, request, evidence) =>
         Effect.sync(() => {
           publicationRetries.push({ request, evidence });
@@ -241,7 +244,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
                 maintenancePending,
                 manualRecovery,
                 ready: !failed && !pending,
-                ci: { failed, progress },
+                ci: { failed, progress, failingNames: failed ? ['Report diagnostics'] : [] },
                 landed: false,
               }
             : { kind: prKind }
@@ -335,6 +338,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
       owningHeads?: readonly string[];
       prKind?: typeof prKind;
       failed?: boolean;
+      ignoredCiChecks?: readonly string[];
       pending?: boolean;
       maintenancePending?: boolean;
       manualRecovery?: boolean;
@@ -365,6 +369,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
       owningHeads = value.owningHeads ?? owningHeads;
       prKind = value.prKind ?? prKind;
       failed = value.failed ?? failed;
+      ignoredCiChecks = value.ignoredCiChecks ?? ignoredCiChecks;
       pending = value.pending ?? pending;
       maintenancePending = value.maintenancePending ?? maintenancePending;
       manualRecovery = value.manualRecovery ?? manualRecovery;
@@ -1311,6 +1316,20 @@ it('binds a retained replay repair to the latest idle owner run', async () => {
     ordinal: 10,
     previousRunId: 'owner-9',
   });
+});
+
+it('rechecks the applicable CI failure before dispatching a repair', async () => {
+  const job = await stagesFixture();
+  await job.start();
+  await job.status();
+  job.change({ failed: true, ignoredCiChecks: ['Report diagnostics'] });
+  expect(await job.status()).toMatchObject({ delivery: { stage: 'ci' } });
+  expect(await Effect.runPromise(job.store.readStage(4))).toBeNull();
+  expect(job.sends()).toBe(2);
+
+  job.change({ ignoredCiChecks: [] });
+  expect(await job.status()).toMatchObject({ delivery: { stage: 'babysitting' } });
+  expect(job.sends()).toBe(3);
 });
 
 it('repairs a failure observed immediately after the original publication receipt', async () => {

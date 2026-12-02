@@ -293,7 +293,12 @@ export function githubIssues(
       ...readiness,
     };
   }
+  const ciRepairApplicable = (failingNames: readonly string[]) =>
+    Effect.map(config.ignoredCiChecks ?? Effect.succeed([]), (ignored) =>
+      failingNames.some((name) => !ignored.includes(name))
+    );
   return {
+    ciRepairApplicable,
     ...dependencyHandback(gh, blockerNumbers),
     claimPublicationRetry: (intent, request, evidence) =>
       contextualPromise({
@@ -345,11 +350,18 @@ export function githubIssues(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.github.joins.reconcile')
       ),
-    repairReplay: (intent, head, repaired, authority) =>
+    repairReplay: (intent, head, repaired, authority, failingNames) =>
       contextualPromise({
         try: (signal) =>
-          joins?.repair(intent.issue, intent.branch, head, repaired, signal, authority) ??
-          Promise.resolve(false),
+          joins?.repair(
+            intent.issue,
+            intent.branch,
+            head,
+            repaired,
+            signal,
+            authority,
+            failingNames ? ciRepairApplicable(failingNames) : undefined
+          ) ?? Promise.resolve(false),
         catch: (cause) => new Unavailable({ operation: 'repair-replay', cause }),
       }).pipe(
         Effect.tapError((error) => Effect.logError(error)),

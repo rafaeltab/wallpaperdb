@@ -982,7 +982,8 @@ export async function runProtocol(
               name,
               status: 'COMPLETED',
               conclusion:
-                head === state.originalHeads?.[String(number)]
+                head === state.originalHeads?.[String(number)] ||
+                (state.failingCheck && state.failingCheck !== name)
                   ? 'SUCCESS'
                   : (state.newCI ?? 'SUCCESS'),
             })

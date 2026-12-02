@@ -8,16 +8,15 @@ import {
 	validateFileCoverage,
 } from "./coverage-validation.js";
 
-const require = createRequire(import.meta.url),
-	provider = createRequire(require.resolve("@vitest/coverage-v8"));
-const istanbul: typeof import("istanbul-lib-coverage") = createRequire(
-	import.meta.url,
-)("istanbul-lib-coverage");
+const require = createRequire(import.meta.url);
+const istanbul: typeof import("istanbul-lib-coverage") = require(
+	"istanbul-lib-coverage",
+);
 const report: {
 	createContext(options: { dir: string; coverageMap: CoverageMap }): object;
-} = provider("@vitest/istanbul-lib-report");
+} = require("@vitest/istanbul-lib-report");
 const reporters: { create(name: string): { execute(context: object): void } } =
-	provider("istanbul-reports");
+	require("istanbul-reports");
 export function coverageMap(data: unknown) {
 	const normalized: CoverageMapData = {};
 	assert(isRecord(data), "Invalid coverage report");

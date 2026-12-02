@@ -377,6 +377,60 @@ it('uses the saved exclusions when they change during an in-flight workflow obse
   }
 });
 
+it.each([
+  { name: 'Report diagnostics', conclusion: 'SUCCESS', exclude: false, ready: true },
+  { name: 'Report diagnostics', conclusion: 'FAILURE', exclude: false, ready: false },
+  { name: 'Report diagnostics', conclusion: 'FAILURE', exclude: true, ready: true },
+  { name: 'Build, Lint, and Test', conclusion: 'FAILURE', exclude: true, ready: true },
+])(
+  'uses the current rollup when $name job details are unavailable ($conclusion, excluded: $exclude)',
+  async ({ name, conclusion, exclude, ready }) => {
+    const { host, intent, read, pr, close } = await publicationScenario();
+    let ignored: string[] = [];
+    let requestedJobs = false;
+    const adapter = githubIssues({
+      project: host.repository,
+      base: host.base,
+      prerequisites: [],
+      ignoredCiChecks: Effect.sync(() => ignored),
+      read: async (args, signal) => {
+        if (args[1]?.includes('/actions/runs/123/jobs')) {
+          requestedJobs = true;
+          if (exclude) ignored = [name];
+          throw new Error('HTTP 404');
+        }
+        return read(args, signal);
+      },
+    });
+    try {
+      await host.save({
+        prs: [
+          {
+            ...pr,
+            statusCheckRollup: [
+              ...pr.statusCheckRollup.filter((check) => check.name !== name),
+              {
+                name,
+                status: 'COMPLETED',
+                conclusion,
+                detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
+              },
+            ],
+          },
+        ],
+      });
+      expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+        kind: 'found',
+        ready,
+        ci: { failed: !ready, failingNames: ready ? [] : [name] },
+      });
+      expect(requestedJobs).toBe(true);
+    } finally {
+      await close();
+    }
+  }
+);
+
 it('preserves readiness when optional workflow jobs span multiple pages', async () => {
   const { host, intent, adapter, pr, close } = await publicationScenario();
   try {

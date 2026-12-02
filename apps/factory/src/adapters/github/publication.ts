@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { observeLanding } from './landing.js';
 import { contextualPromise, runInContext } from './context.js';
-import { eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
+import { checkMustPass, eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
 const schema = z.array(
   z.object({
     url: z.string().url(),
@@ -125,30 +125,37 @@ const jobsSchema = z.object({
     })
   ),
 });
+type WorkflowJobs = z.infer<typeof jobsSchema>['jobs'];
+
 async function observeWorkflowJobs(
   head: string,
   checks: z.infer<typeof schema>[number]['statusCheckRollup'],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   signal: AbortSignal
 ) {
-  const jobs = new Map<string, z.infer<typeof jobsSchema>['jobs']>();
+  const jobs = new Map<string, { jobs: WorkflowJobs } | { error: unknown }>();
   for (const run of workflowJobs(checks).keys()) {
-    const result = jobsSchema.parse(
-      await gh(
-        [
-          'api',
-          `repos/rafaeltab/wallpaperdb/actions/runs/${run}/jobs?per_page=${workflowJobsPageSize}&filter=latest`,
-        ],
-        signal
+    try {
+      const result = jobsSchema.parse(
+        await gh(
+          [
+            'api',
+            `repos/rafaeltab/wallpaperdb/actions/runs/${run}/jobs?per_page=${workflowJobsPageSize}&filter=latest`,
+          ],
+          signal
+        )
+      );
+      // The rollup owns eligibility. A full first page supplies supplementary step progress.
+      if (
+        Math.min(result.total_count, workflowJobsPageSize) !== result.jobs.length ||
+        result.jobs.some((job) => job.head_sha !== head || String(job.run_id) !== run)
       )
-    );
-    // The rollup owns eligibility. A full first page supplies supplementary step progress.
-    if (
-      Math.min(result.total_count, workflowJobsPageSize) !== result.jobs.length ||
-      result.jobs.some((job) => job.head_sha !== head || String(job.run_id) !== run)
-    )
-      throw new Error('Incomplete or stale CI job observation');
-    jobs.set(run, result.jobs);
+        throw new Error('Incomplete or stale CI job observation');
+      jobs.set(run, { jobs: result.jobs });
+    } catch (error) {
+      signal.throwIfAborted();
+      jobs.set(run, { error });
+    }
   }
   return jobs;
 }
@@ -158,15 +165,22 @@ function checkProgress(
   jobs: Awaited<ReturnType<typeof observeWorkflowJobs>>
 ) {
   const progress = checks.map((check) => JSON.stringify(check));
-  for (const [run, jobIds] of workflowJobs(checks)) {
-    const eligible = jobs.get(run)?.filter((job) => jobIds.has(String(job.id)));
-    if (eligible) progress.push(JSON.stringify(eligible.sort((a, b) => a.id - b.id)));
+  for (const [run, { ids, requiresProgress }] of workflowJobs(checks)) {
+    const observed = jobs.get(run);
+    if (!observed) continue;
+    if ('error' in observed) {
+      // Only the checks that still require verified progress can make the observation unavailable.
+      if (requiresProgress) throw observed.error;
+      continue;
+    }
+    const eligible = observed.jobs.filter((job) => ids.has(String(job.id)));
+    if (eligible.length) progress.push(JSON.stringify(eligible.sort((a, b) => a.id - b.id)));
   }
   return JSON.stringify(progress.sort());
 }
 
 function workflowJobs(checks: z.infer<typeof schema>[number]['statusCheckRollup']) {
-  const runs = new Map<string, Set<string>>();
+  const runs = new Map<string, { ids: Set<string>; requiresProgress: boolean }>();
   for (const check of checks) {
     if (!('name' in check)) continue;
     const match = check.detailsUrl?.match(
@@ -175,8 +189,9 @@ function workflowJobs(checks: z.infer<typeof schema>[number]['statusCheckRollup'
     const run = match?.[1];
     const job = match?.[2];
     if (!run || !job) continue;
-    const jobs = runs.get(run) ?? new Set<string>();
-    jobs.add(job);
+    const jobs = runs.get(run) ?? { ids: new Set<string>(), requiresProgress: false };
+    jobs.ids.add(job);
+    jobs.requiresProgress ||= checkMustPass(check.name);
     runs.set(run, jobs);
   }
   return runs;

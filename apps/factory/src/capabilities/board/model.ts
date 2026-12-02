@@ -381,6 +381,7 @@ export interface AutomaticModelDeadlineFailure {
 export interface FactoryControl extends Entity<EntityId<'factory'>> {
   readonly execution?: import('../job/index.js').ExecutionSettings;
   readonly executionCatalog?: import('../job/index.js').ExecutionCatalog;
+  readonly permissions?: import('../plan/index.js').PermissionReport;
   readonly planning: FactoryPlanningState;
   readonly paused: boolean;
   readonly concurrency: { readonly limit: Limit; readonly occupied: number };

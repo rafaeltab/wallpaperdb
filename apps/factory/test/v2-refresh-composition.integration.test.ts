@@ -51,6 +51,7 @@ it('keeps cached reads and durable controls usable while GitHub requests are bac
       message: 'Admissions paused',
     });
     expect(board.meta.activity).not.toHaveProperty('status');
+    const requestsAfterFailure = await host.githubRequests();
     for (let i = 0; i < 5; i++) {
       expect((await running.app.inject('/api/v2/board')).statusCode).toBe(200);
       expect((await running.app.inject('/health')).statusCode).toBe(200);
@@ -93,7 +94,7 @@ it('keeps cached reads and durable controls usable while GitHub requests are bac
       concurrency: 2,
       admissions: [],
     });
-    expect(await host.githubRequests()).toHaveLength(1);
+    expect(await host.githubRequests()).toEqual(requestsAfterFailure);
   } finally {
     await running?.close();
     process.env.PATH = previous.path;
@@ -426,11 +427,13 @@ it('paces whole automatic ticks by cycle cost', async () => {
     expect(await discoveries()).toHaveLength(1);
     // The next collection follows its actual quota cost, without a fixed
     // five-minute scheduler delay. It must not run on every one-second tick.
-    await vi.advanceTimersByTimeAsync(60_000);
-    await vi.waitFor(async () => expect((await discoveries()).length).toBeGreaterThan(1), {
-      timeout: 5000,
-      interval: 20,
-    });
+    // Advance scheduler time between I/O completions so the metadata turn
+    // can finish and the following cycle can see its updated quota window.
+    for (let second = 0; second < 120 && (await discoveries()).length === 1; second++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect((await discoveries()).length).toBeGreaterThan(1);
     expect(
       (await host.calls()).filter(
         (call) => call.binary === 't3' && call.args.includes('--worktree')

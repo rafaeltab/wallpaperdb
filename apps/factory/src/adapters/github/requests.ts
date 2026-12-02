@@ -138,7 +138,11 @@ export function githubRequests(config: {
     }
     // Reserve before dispatch. An interrupted process retains this conservative responsibility.
     const estimate = args.includes('--paginate') ? 1000 : graphql ? 10 : api ? 1 : 2;
-    const reservation = budget.reserve(names, estimate, mutation);
+    // The bounded startup reads share hard quota and backoff. Their samples
+    // update the remaining budget without taking the first scheduler cycle's turn.
+    const reservation = entry.probe
+      ? budget.reserve([], 0)
+      : budget.reserve(names, estimate, mutation);
     const result = await requestProcess(config.project, request, signal);
     let exact = 0,
       exactPages = 0,
@@ -196,7 +200,10 @@ export function githubRequests(config: {
               : response
           )
         : responses;
-    budget.complete(reservation, accounting, costs, success);
+    const charged = entry.probe
+      ? new Map(accounting.flatMap(({ resource }) => (resource ? [[resource, 0]] : [])))
+      : costs;
+    budget.complete(reservation, accounting, charged, success);
     if (!success) throw failure({ ...result, limited: result.limited || secondary }, graphErrors);
     return { value, oauthScopes: result.responses.at(-1)?.oauthScopes };
   };
@@ -230,7 +237,7 @@ export function githubRequests(config: {
   };
   const request = (
     args: readonly string[],
-    caller?: AbortSignal,
+    caller: AbortSignal | undefined,
     priority: 'work' | 'background',
     probe = false
   ): Promise<GitHubProbedResponse> => {

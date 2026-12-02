@@ -228,6 +228,7 @@ export interface ScheduleSnapshot extends ScheduleStatus {
   planningDiscovery?: import('../plan/index.js').PlanningDiscoveryFacts;
   planningActivity?: import('../plan/index.js').PlanningActivity;
   executionCatalog?: import('../job/index.js').ExecutionCatalog;
+  permissions?: import('../plan/index.js').PermissionReport;
   /** Local coordination owners can establish inactivity without instrumenting later categories. */
   coordinationIdle?: boolean;
   planningSafety?: import('../plan/index.js').PlanningSafetyView;

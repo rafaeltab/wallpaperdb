@@ -65,6 +65,8 @@ import {
   ScheduleObservations,
   PlanningSafety,
   PlanningSafetyLive,
+  StartupPermissions,
+  assessPermissions,
   PlanningSafetyStore,
 } from '../capabilities/plan/index.js';
 import {
@@ -72,6 +74,8 @@ import {
   githubPlanning,
   githubObservations,
   githubRequests,
+  githubPermissionObservations,
+  gitPermissionObservations,
   type VerifiedPrerequisite,
 } from '../adapters/github/index.js';
 import {
@@ -217,6 +221,25 @@ export async function startFactory(
       configuration.FACTORY_T3_OBSERVER_ORIGIN ?? configuration.FACTORY_T3_MCP_ENDPOINT;
     if (!observerEndpoint)
       throw new Error('Configure FACTORY_T3_OBSERVER_ORIGIN or FACTORY_T3_MCP_ENDPOINT');
+    const { hosting, sourceControl } = await observerRuntime.runPromise(
+      Effect.all(
+        {
+          hosting: githubPermissionObservations(github.startupRead),
+          sourceControl: gitPermissionObservations({
+            project,
+            base: configuration.FACTORY_BASE,
+            branch: configuration.FACTORY_PR_BASE,
+          }),
+        },
+        { concurrency: 'unbounded' }
+      ),
+      { signal: requests.signal }
+    );
+    const permissions = assessPermissions({ ...hosting, ...sourceControl });
+    const missing = (permission: (typeof permissions.checks)[number]['permission']) =>
+      permissions.checks.some(
+        (check) => check.permission === permission && check.state === 'missing'
+      );
     const observerOrigin = new URL(observerEndpoint).origin;
     const observerReport = (cause: unknown) => {
       void Effect.runPromise(
@@ -403,6 +426,7 @@ export async function startFactory(
     );
     const schedulerDeps = Layer.mergeAll(
       Layer.succeed(ExecutionConfiguration, executionConfiguration),
+      Layer.succeed(StartupPermissions, permissions),
       deps,
       PlanningSafetyLive.pipe(
         Layer.provide(
@@ -505,22 +529,28 @@ export async function startFactory(
               project,
               () =>
                 Effect.map(scheduleStore.read(), (state) => state.admissions.map((a) => a.issue)),
-              Effect.gen(function* () {
-                const prerequisites = yield* Effect.cached(readyPrerequisites());
-                const issues = githubIssues(githubConfig(metadataGithub, () => prerequisites));
-                return (number: number) =>
-                  Effect.gen(function* () {
-                    const observed = yield* issues.inspect(number);
-                    return {
-                      allowed: eligibleToPrepare(observed),
-                      blockersReady: observed.blockersReady,
-                      verifiedAt: yield* systemTime.now(),
-                      evidence: observed.prerequisite?.evidence,
-                    };
-                  });
-              }),
+              permissions.automationBlocked
+                ? undefined
+                : Effect.gen(function* () {
+                    const prerequisites = yield* Effect.cached(readyPrerequisites());
+                    const issues = githubIssues(githubConfig(metadataGithub, () => prerequisites));
+                    return (number: number) =>
+                      Effect.gen(function* () {
+                        const observed = yield* issues.inspect(number);
+                        return {
+                          allowed: eligibleToPrepare(observed),
+                          blockersReady: observed.blockersReady,
+                          verifiedAt: yield* systemTime.now(),
+                          evidence: observed.prerequisite?.evidence,
+                        };
+                      });
+                  }),
               metadataGithub,
-              { directory: configuration.FACTORY_STATE }
+              {
+                directory: configuration.FACTORY_STATE,
+                readIssues: !missing('issues-read'),
+                readPullRequests: !missing('pull-requests-read'),
+              }
             )
           )
         )
@@ -600,7 +630,8 @@ export async function startFactory(
         Effect.all(
           [
             Effect.suspend(() => {
-              if (metadataAfterCycle === automaticCycles) return Effect.void;
+              if (missing('project-read') || metadataAfterCycle === automaticCycles)
+                return Effect.void;
               // One initial collection is allowed. Subsequent metadata must give
               // the automatic scheduler an opportunity before taking quota again.
               metadataAfterCycle = automaticCycles;
@@ -670,6 +701,7 @@ export async function startFactory(
             }) => ({
               planningVerification,
               planningActivity,
+              permissions,
               restackActivities,
               reconciliation,
               executionCatalog,
@@ -708,7 +740,7 @@ export async function startFactory(
     // Owned model deadlines and terminal cleanup continue independently of admissions
     // and quota-paced GitHub discovery. This worker can only reconcile an existing run.
     const plannerTimer = setInterval(() => {
-      if (recoveringPlanner) return;
+      if (permissions.automationBlocked || recoveringPlanner) return;
       recoveringPlanner = runtime
         .runPromise(planner.reconcile(), { signal: requests.signal })
         .finally(() => {
@@ -727,7 +759,9 @@ export async function startFactory(
           scheduler.tick(configuration.FACTORY_BASE).pipe(
             Effect.tap((snapshot) =>
               configuration.FACTORY_OTEL_ENDPOINT
-                ? availabilityObservation(retainedWorkAvailable(snapshot))
+                ? availabilityObservation(
+                    !permissions.automationBlocked && retainedWorkAvailable(snapshot)
+                  )
                 : Effect.void
             ),
             Effect.catch((error) =>

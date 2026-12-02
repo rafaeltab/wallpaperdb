@@ -329,6 +329,20 @@ export function sqliteScheduleObservations(
 ): import('../../capabilities/plan/index.js').ScheduleObservations {
   const store = sqliteObservations(directory);
   return {
+    retained: (state) =>
+      Effect.map(store.read(), ({ jobs, recoveries }) => ({
+        state,
+        jobs: state.admissions.map(
+          (admission) =>
+            jobs?.find(
+              (job) =>
+                job.kind === 'job' &&
+                job.intent.issue === admission.issue &&
+                (job.intent.generation ?? 0) === (admission.generation ?? 0)
+            ) ?? { kind: 'empty' }
+        ),
+        recoveries,
+      })),
     publish: (snapshot) =>
       Effect.flatMap(time.now(), (now) => store.jobs(snapshot.jobs, now, snapshot.recoveries)),
   };

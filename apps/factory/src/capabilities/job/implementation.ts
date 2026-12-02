@@ -627,19 +627,19 @@ export const JobLive = Layer.effect(
             !matchesExplicitBase(command, issue.prerequisite) ||
             !matchesPrerequisite(command, issue.prerequisite)
           ) {
-            if (existing) {
-              const terminal =
-                !eligible({ ...issue, blockersReady: true }) ||
-                issue.joinRequired ||
-                (yield* implementationBaseSuperseded(
-                  issues,
-                  command.basePullRequest,
-                  command.base,
-                  command.prBase
-                ));
-              if (terminal && (yield* store.claimLaunch('rejected')))
-                return yield* observe(existing);
-            }
+            if (!command.actionId) return rejected;
+            const terminal =
+              !eligible({ ...issue, blockersReady: true }) ||
+              issue.joinRequired ||
+              (issue.blockersReady && issue.prerequisite !== undefined) ||
+              (yield* implementationBaseSuperseded(
+                issues,
+                command.basePullRequest,
+                command.base,
+                command.prBase
+              ));
+            if (!terminal) return { kind: 'occupied' as const };
+            if (existing && (yield* store.claimLaunch('rejected'))) return yield* observe(existing);
             return rejected;
           }
           let intent = existing;

@@ -2,7 +2,7 @@ import { prepareExecution, observeExecutionSettings } from './execution-settings
 import type { ExecutionSettings } from '../../capabilities/job/index.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { plannerMessage } from './planner-message.js';
+import { maximumPlannerPromptChars, plannerMessage } from './planner-message.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { Effect } from 'effect';
@@ -452,7 +452,7 @@ export function t3Planner(config: {
               prompt,
               { mode: 0o600 }
             );
-            if (prompt.length > 120000) {
+            if (prompt.length > maximumPlannerPromptChars) {
               await journal.save({
                 revision: (current?.revision ?? -1) + 1,
                 requestId,
@@ -460,9 +460,11 @@ export function t3Planner(config: {
                 inputIdentity: planningInputIdentity(input),
                 retired: true,
                 phase: 'failed',
-                detail: `Planner message has ${prompt.length} characters; T3 maximum is 120000. No launch claimed.`,
+                detail: `Planner message has ${prompt.length} characters; T3 maximum is ${maximumPlannerPromptChars}. No launch claimed.`,
               });
-              throw new Error('Planner message exceeds T3 maximum 120000 characters');
+              throw new Error(
+                `Planner message exceeds T3 maximum ${maximumPlannerPromptChars} characters`
+              );
             }
             const execution = await config.readExecution?.();
             const launch = await prepareExecution(

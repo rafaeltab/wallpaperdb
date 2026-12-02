@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
-import { coverageMap, publishReports } from "./publish-reports.mjs";
+import { createCoverageMap, publishReports } from "./publish-reports.mjs";
 import { coverageWorkspaces } from "./inventory.mjs";
 import { reportInput } from "./report-input.mjs";
 import { workspaceArguments } from "./workspace.mjs";
@@ -24,10 +24,10 @@ if (args.length === 1 && args[0] === "--workspaces") {
 }
 assert(inputs.length, "No coverage reports selected");
 
-const merged = coverageMap({});
+const merged = createCoverageMap();
 for (const input of inputs) {
 	const data: unknown = JSON.parse(await readFile(input, "utf8"));
-	merged.merge(coverageMap(reportInput(data, root)));
+	merged.merge(reportInput(data, root));
 }
 
 const portable = Object.fromEntries(
@@ -36,4 +36,4 @@ const portable = Object.fromEntries(
 		return [path, { ...merged.fileCoverageFor(absolute).toJSON(), path }];
 	}),
 );
-await publishReports(merged.toJSON(), resolve(output), portable);
+await publishReports(merged, resolve(output), portable);

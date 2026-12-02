@@ -1,18 +1,13 @@
-import { fileURLToPath } from "node:url";
-import { expect } from "vitest";
 import assert from "node:assert/strict";
-
 import { spawnSync } from "node:child_process";
-
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-
 import { tmpdir } from "node:os";
-
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "vitest";
+import { reportSchema } from "../dist/json.mjs";
+import { createCoverageMap, publishReports } from "../dist/publish-reports.mjs";
 
-import { coverageMap, publishReports } from "../dist/publish-reports.mjs";
-
-import { test } from "vitest";
 test("publish-reports preserves the coverage contract", async () => {
 	const directory = await mkdtemp(resolve(tmpdir(), "coverage-publication-"));
 	try {
@@ -24,24 +19,22 @@ test("publish-reports preserves the coverage contract", async () => {
 				0: loc,
 				1: { start: { line: 2, column: 0 }, end: { line: 2, column: 10 } },
 			},
-			fnMap: { 0: { name: "run", loc, decl: loc } },
-			branchMap: { 0: { type: "if", loc, locations: [loc, loc] } },
+			fnMap: { 0: { name: "run", loc, decl: loc, line: 1 } },
+			branchMap: { 0: { type: "if", loc, locations: [loc, loc], line: 1 } },
 			s: { 0: 2, 1: 0 },
 			f: { 0: 2 },
 			b: { 0: [2, 0] },
 		};
-		const merged = coverageMap({ [path]: measured });
-		merged.merge(
-			coverageMap({
-				[path]: {
-					...measured,
-					s: { 0: 1, 1: 0 },
-					f: { 0: 1 },
-					b: { 0: [1, 0] },
-				},
-			}),
-		);
-		await publishReports(merged.toJSON(), `${directory}/merged`);
+		const merged = createCoverageMap({ [path]: measured });
+		merged.merge({
+			[path]: {
+				...measured,
+				s: { 0: 1, 1: 0 },
+				f: { 0: 1 },
+				b: { 0: [1, 0] },
+			},
+		});
+		await publishReports(merged, `${directory}/merged`);
 		const output = JSON.parse(
 			await readFile(`${directory}/merged/coverage-final.json`, "utf8"),
 		);
@@ -57,8 +50,14 @@ test("publish-reports preserves the coverage contract", async () => {
 			f: { 0: 0 },
 			b: { 0: [0, 0] },
 		};
-		await publishReports({ [path]: unexecuted }, `${directory}/unexecuted`);
-		const unloaded = await readFile(`${directory}/unexecuted/lcov.info`, "utf8");
+		await publishReports(
+			createCoverageMap({ [path]: unexecuted }),
+			`${directory}/unexecuted`,
+		);
+		const unloaded = await readFile(
+			`${directory}/unexecuted/lcov.info`,
+			"utf8",
+		);
 		assert.match(unloaded, /DA:1,0/);
 		assert.match(unloaded, /DA:2,0/);
 		assert.match(unloaded, /LF:2/);
@@ -66,12 +65,9 @@ test("publish-reports preserves the coverage contract", async () => {
 		assert.match(unloaded, /FNH:0/);
 		assert.match(unloaded, /BRF:2/);
 		assert.match(unloaded, /BRH:0/);
-		await expect(() =>
-			publishReports(
-				{ [path]: { ...measured, s: { 0: NaN, 1: 0 } } },
-				`${directory}/invalid`,
-			),
-		).rejects.toThrow(/Invalid coverage counters/);
+		expect(() =>
+			reportSchema.parse({ [path]: { ...measured, s: { 0: NaN, 1: 0 } } }),
+		).toThrow(/Invalid coverage counters/);
 		await mkdir(`${directory}/coverage`);
 		await writeFile(
 			`${directory}/coverage/coverage-summary.json`,

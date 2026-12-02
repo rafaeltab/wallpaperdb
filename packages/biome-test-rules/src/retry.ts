@@ -4,6 +4,47 @@ import type { SyntaxNode, AdaptedRule } from "./contracts.ts";
 import { definition } from "./scope.ts";
 
 const registrations = new Set(["it", "test", "describe", "suite"]);
+type RegistrationMember = SyntaxNode["value"];
+
+function registrationMember(access: SyntaxNode): RegistrationMember {
+	return access.computed ? access.property.value : access.property.name;
+}
+
+function registrationBase(callee: SyntaxNode, members: RegistrationMember[]) {
+	while (true) {
+		switch (callee.type) {
+			case "CallExpression":
+				callee = callee.callee;
+				break;
+			case "TaggedTemplateExpression":
+				callee = callee.tag;
+				break;
+			case "MemberExpression":
+				members.push(registrationMember(callee));
+				callee = callee.object;
+				break;
+			default:
+				return callee;
+		}
+	}
+}
+
+function isImportedRegistration(
+	binding: NonNullable<ReturnType<typeof definition>>,
+	members: RegistrationMember[],
+) {
+	if (
+		binding.type !== "ImportBinding" ||
+		binding.parent.source.value !== "vitest"
+	)
+		return false;
+	return binding.node.type === "ImportNamespaceSpecifier"
+		? registrations.has(members.at(-1) as string)
+		: registrations.has(
+				binding.node.imported.name ?? binding.node.imported.value,
+			);
+}
+
 export default {
 	name: "test-policy/no-retries",
 	meta: {
@@ -16,43 +57,18 @@ export default {
 		const reported = new WeakSet();
 		function isRegistration(
 			callee: SyntaxNode,
-			seen = new Set(),
-			members: (string | number | boolean | SyntaxNode | null)[] = [],
-		) {
+			seen = new Set<SyntaxNode>(),
+			members: RegistrationMember[] = [],
+		): boolean {
 			if (seen.has(callee)) return false;
 			seen.add(callee);
-			while (
-				[
-					"CallExpression",
-					"MemberExpression",
-					"TaggedTemplateExpression",
-				].includes(callee.type)
-			) {
-				if (callee.type === "CallExpression") callee = callee.callee;
-				else if (callee.type === "TaggedTemplateExpression")
-					callee = callee.tag;
-				else {
-					members.push(
-						callee.computed ? callee.property.value : callee.property.name,
-					);
-					callee = callee.object;
-				}
-			}
-			if (callee.type !== "Identifier") return false;
-			const binding = definition(context, callee);
-			if (!binding) return registrations.has(callee.name);
+			const base = registrationBase(callee, members);
+			if (base.type !== "Identifier") return false;
+			const binding = definition(context, base);
+			if (!binding) return registrations.has(base.name);
 			if (binding.type === "Variable" && binding.node.init)
 				return isRegistration(binding.node.init, seen, members);
-			if (
-				binding.type !== "ImportBinding" ||
-				binding.parent.source.value !== "vitest"
-			)
-				return false;
-			return binding.node.type === "ImportNamespaceSpecifier"
-				? registrations.has(members.at(-1) as string)
-				: registrations.has(
-						binding.node.imported.name ?? binding.node.imported.value,
-					);
+			return isImportedRegistration(binding, members);
 		}
 		function inspectOptions(node: SyntaxNode, seen = new Set()) {
 			if (seen.has(node)) return;

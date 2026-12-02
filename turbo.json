@@ -441,6 +441,8 @@
                 "$TURBO_DEFAULT$",
                 "$TURBO_ROOT$/packages/coverage-tools/src/**",
                 "$TURBO_ROOT$/packages/coverage-tools/bin/**",
+                "$TURBO_ROOT$/packages/crap-typescript-core/src/**",
+                "$TURBO_ROOT$/packages/crap-typescript-core/tsconfig*.json",
                 "$TURBO_ROOT$/scripts/operator-inbox.ts",
                 "$TURBO_ROOT$/infra/docker-compose.yml",
                 "$TURBO_ROOT$/.dockerignore",
@@ -635,12 +637,12 @@
         "@wallpaperdb/test-utils#test:e2e": {
             "cache": false,
             "dependsOn": ["build", "^build"],
-            "outputs": ["coverage/**"]
+            "outputs": ["coverage/**", "playwright-report/**", "test-results/**"]
         },
         "@wallpaperdb/testcontainers#test:e2e": {
             "cache": false,
             "dependsOn": ["build", "^build"],
-            "outputs": ["coverage/**"]
+            "outputs": ["coverage/**", "playwright-report/**", "test-results/**"]
         },
         "@wallpaperdb/coverage-tools#test": {
             "dependsOn": [

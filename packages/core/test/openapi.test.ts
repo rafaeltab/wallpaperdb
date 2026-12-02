@@ -137,6 +137,58 @@ describe("OpenAPI Plugin Registration", () => {
     expect(spec.paths["/test"].get.summary).toBe("Test endpoint");
   });
 
+  it("documents a required multipart upload and its Problem Details response", async () => {
+    await registerOpenAPI(app, {
+      title: "Test API",
+      version: "1.0.0",
+      multipartBodies: [
+        {
+          url: "/upload",
+          schema: {
+            type: "object",
+            required: ["file"],
+            properties: { file: { type: "string", format: "binary" } },
+          },
+          errorResponses: [{ statusCode: 413, description: "File too large" }],
+        },
+      ],
+    });
+    app.post(
+      "/upload",
+      { schema: { response: { 200: { type: "string" } } } },
+      async () => "uploaded"
+    );
+
+    const response = await app.inject({ method: "GET", url: "/documentation/json" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().paths["/upload"].post).toMatchObject({
+      requestBody: {
+        required: true,
+        content: {
+          "multipart/form-data": {
+            schema: {
+              type: "object",
+              required: ["file"],
+              properties: { file: { type: "string", format: "binary" } },
+            },
+          },
+        },
+      },
+      responses: {
+        200: { content: { "application/json": { schema: { type: "string" } } } },
+        413: {
+          description: "File too large",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetails" },
+            },
+          },
+        },
+      },
+    });
+  });
+
   it("should include shared schemas in components", async () => {
     await registerOpenAPI(app, {
       title: "Test API",

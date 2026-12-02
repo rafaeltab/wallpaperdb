@@ -22,7 +22,7 @@ function decodeEscapes(text: string) {
 		/\\(?:u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|\r\n|[\s\S])/g,
 		(sequence) => {
 			const value = sequence.slice(1);
-			if (value.startsWith("u") || value.startsWith("x")) {
+			if (/^[ux]/.test(value)) {
 				return decodeCodePoint(value) ?? sequence;
 			}
 			if (["\n", "\r", "\r\n"].includes(value)) return "";

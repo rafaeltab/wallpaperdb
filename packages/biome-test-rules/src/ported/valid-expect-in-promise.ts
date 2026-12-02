@@ -17,25 +17,26 @@ import {
 	parseVitestFnCall,
 } from "./parse-vitest-fn-call.ts";
 const RULE_NAME = "valid-expect-in-promise";
+const promiseChainArity = new Map([
+	["then", 2],
+	["catch", 1],
+	["finally", 1],
+]);
+
+function promiseChainMethod(node: SyntaxNode) {
+	if (node.type !== AST_NODE_TYPES.CallExpression) return undefined;
+	const { callee } = node;
+	if (callee.type !== AST_NODE_TYPES.MemberExpression) return undefined;
+	return isSupportedAccessor(callee.property)
+		? getAccessorValue(callee.property)
+		: undefined;
+}
+
 const isPromiseChainCall = (node: SyntaxNode) => {
-	if (
-		node.type === AST_NODE_TYPES.CallExpression &&
-		node.callee.type === AST_NODE_TYPES.MemberExpression &&
-		isSupportedAccessor(node.callee.property)
-	) {
-		// promise methods should have at least 1 argument
-		if (node.arguments.length === 0) {
-			return false;
-		}
-		switch (getAccessorValue(node.callee.property)) {
-			case "then":
-				return node.arguments.length < 3;
-			case "catch":
-			case "finally":
-				return node.arguments.length < 2;
-		}
-	}
-	return false;
+	const method = promiseChainMethod(node);
+	if (method === undefined) return false;
+	const maxArgs = promiseChainArity.get(method) ?? 0;
+	return node.arguments.length > 0 && node.arguments.length <= maxArgs;
 };
 const isTestCaseCallWithCallbackArg = (node: SyntaxNode, context: Context) => {
 	const vitestCallFn = parseVitestFnCall(node, context);
@@ -51,45 +52,53 @@ const isTestCaseCallWithCallbackArg = (node: SyntaxNode, context: Context) => {
 	) {
 		return true;
 	}
-	const [, callback] = node.arguments;
-	const callbackArgIndex = Number(isVitestEach);
-	return (
-		callback &&
-		isFunction(callback) &&
-		callback.params.length === 1 + callbackArgIndex
-	);
+	return hasDoneCallback(node.arguments[1], 1 + Number(isVitestEach));
 };
+
+function hasDoneCallback(callback: SyntaxNode | undefined, parameters: number) {
+	return (
+		callback && isFunction(callback) && callback.params.length === parameters
+	);
+}
+
+function aggregateUsesValue(argument: SyntaxNode, name: string) {
+	return (
+		argument.type === AST_NODE_TYPES.ArrayExpression &&
+		argument.elements.some((element) => element && isIdentifier(element, name))
+	);
+}
+
+function promiseCallUsesValue(call: SyntaxNode, name: string) {
+	const [first] = call.arguments;
+	if (!first) return false;
+	const method = getNodeName(call);
+	if (method === null) return false;
+	if (["Promise.all", "Promise.allSettled"].includes(method))
+		return aggregateUsesValue(first, name);
+	return isSingleValuePromiseMethod(method, call.arguments, name);
+}
+
+function isSingleValuePromiseMethod(
+	method: string,
+	args: SyntaxNode[],
+	name: string,
+) {
+	return (
+		["Promise.resolve", "Promise.reject"].includes(method) &&
+		args.length === 1 &&
+		isIdentifier(args[0], name)
+	);
+}
+
 const isPromiseMethodThatUsesValue = (
 	node: SyntaxNode,
 	identifier: SyntaxNode,
 ) => {
-	const { name } = identifier;
-	if (node.argument === null) {
-		return false;
-	}
-	if (
-		node.argument.type === AST_NODE_TYPES.CallExpression &&
-		node.argument.arguments.length > 0
-	) {
-		const nodeName = getNodeName(node.argument);
-		if (nodeName === null) return false;
-		if (["Promise.all", "Promise.allSettled"].includes(nodeName)) {
-			const [firstArg] = node.argument.arguments;
-			if (
-				firstArg.type === AST_NODE_TYPES.ArrayExpression &&
-				firstArg.elements.some((nod) => nod && isIdentifier(nod, name))
-			) {
-				return true;
-			}
-		}
-		if (
-			["Promise.resolve", "Promise.reject"].includes(nodeName) &&
-			node.argument.arguments.length === 1
-		) {
-			return isIdentifier(node.argument.arguments[0], name);
-		}
-	}
-	return isIdentifier(node.argument, name);
+	const argument = node.argument;
+	if (argument === null) return false;
+	return argument.type === AST_NODE_TYPES.CallExpression
+		? promiseCallUsesValue(argument, identifier.name)
+		: isIdentifier(argument, identifier.name);
 };
 /**
  * Attempts to determine if the runtime value represented by the given `identifier`
@@ -183,18 +192,25 @@ function expressionConsumption(
 	identifier: SyntaxNode,
 	context: Context,
 ): boolean | undefined {
-	switch (expression.type) {
-		case AST_NODE_TYPES.CallExpression:
-			if (isCallConsumingPromise(expression, identifier.name, context))
-				return true;
-			break;
-		case AST_NODE_TYPES.AwaitExpression:
-			if (isPromiseMethodThatUsesValue(expression, identifier)) return true;
-			break;
-		case AST_NODE_TYPES.AssignmentExpression:
-			if (!extendsTrackedPromise(expression, identifier.name)) return false;
-	}
+	if (expression.type === AST_NODE_TYPES.AssignmentExpression)
+		return extendsTrackedPromise(expression, identifier.name)
+			? undefined
+			: false;
+	if (isConsumingExpression(expression, identifier, context)) return true;
 	return undefined;
+}
+
+function isConsumingExpression(
+	expression: SyntaxNode,
+	identifier: SyntaxNode,
+	context: Context,
+) {
+	if (expression.type === AST_NODE_TYPES.CallExpression)
+		return isCallConsumingPromise(expression, identifier.name, context);
+	return (
+		expression.type === AST_NODE_TYPES.AwaitExpression &&
+		isPromiseMethodThatUsesValue(expression, identifier)
+	);
 }
 
 function extendsTrackedPromise(assignment: SyntaxNode, name: string) {
@@ -211,14 +227,20 @@ function isCallConsumingPromise(
 	name: string,
 	context: Context,
 ) {
-	if (isValueAwaitedInArguments(name, call)) return true;
-	const leftMostCall = getLeftMostCallExpression(call);
-	const vitestFnCall = parseVitestFnCall(call, context);
 	return (
-		vitestFnCall?.type === "expect" &&
-		leftMostCall.arguments.length > 0 &&
-		isIdentifier(leftMostCall.arguments[0], name) &&
-		vitestFnCall.members.some((member) => {
+		isValueAwaitedInArguments(name, call) ||
+		isPromiseAssertion(call, name, context)
+	);
+}
+
+function isPromiseAssertion(call: SyntaxNode, name: string, context: Context) {
+	const assertion = parseVitestFnCall(call, context);
+	if (assertion?.type !== "expect") return false;
+	const [argument] = getLeftMostCallExpression(call).arguments;
+	return (
+		!!argument &&
+		isIdentifier(argument, name) &&
+		assertion.members.some((member) => {
 			const value = getAccessorValue(member);
 			return value === ModifierName.resolves || value === ModifierName.rejects;
 		})
@@ -264,6 +286,41 @@ const isVariableAwaitedOrReturned = (
 	}
 	return isValueAwaitedOrReturned(variable.id, body, context);
 };
+function isUnconsumedAssignment(assignment: SyntaxNode, context: Context) {
+	return (
+		assignment.left.type !== AST_NODE_TYPES.Identifier ||
+		!isValueAwaitedOrReturned(
+			assignment.left,
+			findFirstBlockBodyUp(assignment),
+			context,
+		)
+	);
+}
+
+function isFloatingParent(parent: SyntaxNode, context: Context) {
+	switch (parent.type) {
+		case AST_NODE_TYPES.VariableDeclarator:
+			return !isVariableAwaitedOrReturned(parent, context);
+		case AST_NODE_TYPES.AssignmentExpression:
+			return isUnconsumedAssignment(parent, context);
+		case AST_NODE_TYPES.ExpressionStatement:
+			return true;
+		default:
+			return false;
+	}
+}
+
+function shouldReportPromise(
+	parent: SyntaxNode | undefined,
+	context: Context,
+): parent is SyntaxNode {
+	return (
+		parent !== undefined &&
+		isDirectlyWithinTestCaseCall(parent, context) &&
+		isFloatingParent(parent, context)
+	);
+}
+
 export default createEslintRule({
 	name: RULE_NAME,
 	meta: {
@@ -312,63 +369,17 @@ export default createEslintRule({
 				}
 			},
 			"CallExpression:exit"(node) {
-				// there are too many ways that the "done" argument could be used to
-				// make promises containing expects safe in a test for us to be able to
-				// accurately check, so we just bail out completely if it's present
+				// Done callbacks can consume promises in ways we cannot track.
 				if (inTestCaseWithDoneCallback) {
-					if (isTypeOfVitestFnCall(node, context, ["test"])) {
-						inTestCaseWithDoneCallback = false;
-					}
+					inTestCaseWithDoneCallback = !isTypeOfVitestFnCall(node, context, [
+						"test",
+					]);
 					return;
 				}
-				if (!isPromiseChainCall(node)) {
-					return;
-				}
-				// since we're exiting this call expression (which is a promise chain)
-				// we remove it from the stack of chains, since we're unwinding
-				const hasExpectCall = chains.shift();
-				// if the promise chain we're exiting doesn't contain an expect,
-				// then we don't need to check it for anything
-				if (!hasExpectCall) {
-					return;
-				}
+				if (!isPromiseChainCall(node) || !chains.shift()) return;
 				const { parent } = findTopMostCallExpression(node);
-				// if we don't have a parent (which is technically impossible at runtime)
-				// or our parent is not directly within the test case, we stop checking
-				// because we're most likely in the body of a function being defined
-				// within the test, which we can't track
-				if (!parent || !isDirectlyWithinTestCaseCall(parent, context)) {
-					return;
-				}
-				switch (parent.type) {
-					case AST_NODE_TYPES.VariableDeclarator: {
-						if (isVariableAwaitedOrReturned(parent, context)) {
-							return;
-						}
-						break;
-					}
-					case AST_NODE_TYPES.AssignmentExpression: {
-						if (
-							parent.left.type === AST_NODE_TYPES.Identifier &&
-							isValueAwaitedOrReturned(
-								parent.left,
-								findFirstBlockBodyUp(parent),
-								context,
-							)
-						) {
-							return;
-						}
-						break;
-					}
-					case AST_NODE_TYPES.ExpressionStatement:
-						break;
-					default:
-						return;
-				}
-				context.report({
-					messageId: "expectInFloatingPromise",
-					node: parent,
-				});
+				if (!shouldReportPromise(parent, context)) return;
+				context.report({ messageId: "expectInFloatingPromise", node: parent });
 			},
 		};
 	},

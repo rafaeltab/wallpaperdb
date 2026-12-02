@@ -1,4 +1,10 @@
-import type { SyntaxNode, AdaptedRule, Context } from "../src/contracts.ts";
+import type { Binding, Scope } from "@biomejs/runtime/plugin";
+import type {
+	SyntaxNode,
+	AdaptedRule,
+	Context,
+	Options,
+} from "../src/contracts.ts";
 import type { NativeNode } from "../src/native-view.ts";
 interface Input {
 	kind: string;
@@ -121,7 +127,11 @@ test("retry keys decode escaped spellings without rejecting unrelated keys", () 
 	}
 });
 
-function diagnose(rule: AdaptedRule, statements: Input[]) {
+function diagnose(
+	rule: AdaptedRule,
+	statements: Input[],
+	config?: { model?: Context["model"]; options?: Options[] },
+) {
 	const tree = syntaxTree({
 		kind: "JS_MODULE",
 		text: statements.map((node) => node.text).join("\n"),
@@ -142,17 +152,19 @@ function diagnose(rule: AdaptedRule, statements: Input[]) {
 	);
 	const reports: string[] = [];
 	const context: Context = {
-		// These contracts use unbound Vitest globals. Binding/import and native
-		// scope correctness remain covered by actual CLI fixtures.
-		model: { scope: () => undefined, binding: () => undefined },
+		model: config?.model ?? {
+			scope: () => undefined,
+			binding: () => undefined,
+		},
 		nodes,
 		settings: { vitest: {} },
 		report: (report) => reports.push(report.messageId),
 	};
 	const options =
-		rule === validExpect
+		config?.options ??
+		(rule === validExpect
 			? [{ ...required(rule.meta.defaultOptions)[0], maxArgs: 2 }]
-			: (rule.meta.defaultOptions ?? []);
+			: (rule.meta.defaultOptions ?? []));
 	visitSyntax(tree, rule.create(context, options));
 	return reports;
 }
@@ -229,7 +241,11 @@ test("parenthesized sequences retain expression order, locations and parent link
 	}
 });
 
-function parseAssertion(expression: Input) {
+function parseAssertion(
+	expression: Input,
+	scope?: Scope,
+	settings: Context["settings"] = {},
+) {
 	const tree = syntaxTree({
 		kind: "JS_MODULE",
 		text: `${expression.text};`,
@@ -242,9 +258,9 @@ function parseAssertion(expression: Input) {
 			? expressionNode.object
 			: expressionNode;
 	return parseVitestFnCallWithReason(call, {
-		model: { scope: () => undefined, binding: () => undefined },
+		model: { scope: () => scope, binding: () => undefined },
 		nodes: [],
-		settings: {},
+		settings,
 		report() {},
 	});
 }
@@ -850,4 +866,240 @@ test("visits parent entry, children, and parent exit in source order", () => {
 	};
 	visitSyntax(tree, visitor);
 	expect(visited).toEqual(["enter", "first", "second", "exit"]);
+});
+
+test.each([
+	["literal alias", "wrapped-vitest", ["wrapped-vitest"], true],
+	["matching expression", "wrapped-vitest", [/^wrapped-/], true],
+	["unmatched import", "elsewhere", [/^wrapped-/, "vitest"], false],
+] as const)(
+	"parses an imported assertion with %s",
+	(_, source, patterns, accepted) => {
+		const expression = call(
+			member(call(identifier("check"), [literal(1)]), "toBe"),
+			[literal(1)],
+		);
+		const clause = {
+			kind: "JS_IMPORT_NAMED_CLAUSE",
+			source: { text: JSON.stringify(source) },
+		};
+		const declaration = {
+			kind: "JS_IDENTIFIER_BINDING",
+			text: "check",
+			parent: {
+				kind: "JS_NAMED_IMPORT_SPECIFIER",
+				name: { kind: "JS_NAME", text: "expect" },
+			},
+			ancestors: () => [clause],
+		};
+		const scope = {
+			parent: () => undefined,
+			getBinding: () => ({ syntax: () => declaration }),
+		} as unknown as Scope;
+		const parsed = parseAssertion(expression, scope, {
+			vitest: { vitestImports: [...patterns] },
+		});
+		if (accepted)
+			expect(parsed).toMatchObject({
+				type: "expect",
+				head: { local: "check", original: "expect" },
+			});
+		else expect(parsed).toBeNull();
+	},
+);
+
+test.each([
+	["message string", literal("because"), []],
+	[
+		"template message",
+		{
+			kind: "JS_TEMPLATE_EXPRESSION",
+			text: "`because`",
+			elements: [{ kind: "JS_TEMPLATE_CHUNK_ELEMENT", text: "because" }],
+		},
+		[],
+	],
+	["numeric argument", literal(2), ["tooManyArgs"]],
+] as const)(
+	"handles a %s with a one-argument limit",
+	(_, argument, expected) => {
+		expect(
+			diagnose(
+				validExpect,
+				[statement(assertion([], [literal(1), argument]))],
+				{
+					options: [{ minArgs: 1, maxArgs: 1 }],
+				},
+			),
+		).toEqual(expected);
+	},
+);
+
+test.each([
+	["string key", literal("poll")],
+	[
+		"static template key",
+		{
+			kind: "JS_TEMPLATE_EXPRESSION",
+			text: "`poll`",
+			elements: [{ kind: "JS_TEMPLATE_CHUNK_ELEMENT", text: "poll" }],
+		},
+	],
+] as const)("recognizes a polling assertion with a %s", (_, key) => {
+	const access: Input = {
+		kind: "JS_COMPUTED_MEMBER_EXPRESSION",
+		text: `expect[${key.text}]`,
+		object: identifier("expect"),
+		member: key,
+	};
+	const matcher = call(member(call(access, [arrow(literal(1))]), "toBe"), [
+		literal(1),
+	]);
+	expect(diagnose(requireAwaitedExpectPoll, [statement(matcher)])).toEqual([
+		"notAwaited",
+	]);
+});
+
+test.each([
+	[
+		"uncalled Chai link",
+		(expression: Input) =>
+			call(member(member(expression, "and"), "toBe"), [literal(1)]),
+	],
+	[
+		"called matcher",
+		(expression: Input) => call(member(expression, "toBe"), [literal(1)]),
+	],
+] as const)("considers an awaited continuation with an %s", (_, link) => {
+	const expression = link(assertion(["resolves"]));
+	expect(diagnose(validExpect, [statement(awaited(expression))])).toEqual([]);
+	expect(diagnose(validExpect, [statement(expression)])).toEqual([
+		"asyncMustBeAwaited",
+	]);
+});
+
+test("reports a missing matcher past multiple member links", () => {
+	const incomplete = member(
+		member(call(identifier("expect"), [literal(1)]), "to"),
+		"not",
+	);
+	expect(diagnose(validExpect, [statement(incomplete)])).toEqual([
+		"matcherNotFound",
+	]);
+});
+
+function retryBindingModel(
+	statements: Input[],
+	declarations: Record<string, object>,
+): Context["model"] {
+	const scope = {
+		syntax: () => ({ text: statements.map((node) => node.text).join("\n") }),
+	};
+	return {
+		scope: () => undefined,
+		binding: (reference) => {
+			const declaration = declarations[reference.text];
+			if (declaration)
+				return {
+					syntax: () => declaration,
+					scope: () => scope,
+				} as unknown as Binding;
+			return undefined;
+		},
+	};
+}
+
+function retryImport(namespace: boolean, source = "vitest") {
+	const parent = namespace
+		? { kind: "JS_NAMESPACE_IMPORT_SPECIFIER" }
+		: {
+				kind: "JS_NAMED_IMPORT_SPECIFIER",
+				name: { kind: "JS_NAME", text: "test" },
+			};
+	return {
+		kind: "JS_IDENTIFIER_BINDING",
+		text: "check",
+		parent,
+		ancestors: () => [
+			{
+				kind: namespace
+					? "JS_IMPORT_NAMESPACE_CLAUSE"
+					: "JS_IMPORT_NAMED_CLAUSE",
+				source: { text: JSON.stringify(source) },
+			},
+		],
+	};
+}
+
+test.each([
+	["named Vitest import", identifier("check"), false, "vitest", ["retry"]],
+	[
+		"namespace method",
+		member(identifier("check"), "test"),
+		true,
+		"vitest",
+		["retry"],
+	],
+	[
+		"namespace unrelated method",
+		member(identifier("check"), "map"),
+		true,
+		"vitest",
+		[],
+	],
+	["other module", identifier("check"), false, "runner", []],
+] as const)(
+	"recognizes retry policy for a %s",
+	(_, callee, namespace, source, expected) => {
+		const options = object([property("retry", literal(2))]);
+		const statements = [
+			statement(call(callee, [literal("case"), options, arrow(block([]))])),
+		];
+		expect(
+			diagnose(noRetries, statements, {
+				model: retryBindingModel(statements, {
+					check: retryImport(namespace, source),
+				}),
+			}),
+		).toEqual(expected);
+	},
+);
+
+test("follows a test alias and reports shared retry options only once", () => {
+	const alias = initializedVariable(
+		"run",
+		call(member(identifier("test"), "each"), [literal(1)]),
+	);
+	const options = initializedVariable(
+		"params",
+		object([property("retry", literal(2))]),
+	);
+	const registration = (title: string) =>
+		statement(
+			call(identifier("run"), [
+				literal(title),
+				identifier("params"),
+				arrow(block([])),
+			]),
+		);
+	const statements = [
+		alias,
+		options,
+		registration("first"),
+		registration("second"),
+	];
+	const register = (parent: Input, name: string) => ({
+		kind: "JS_IDENTIFIER_BINDING",
+		text: name,
+		ancestors: () => [],
+		parent: (parent.declarators as Input[])[0],
+	});
+	expect(
+		diagnose(noRetries, statements, {
+			model: retryBindingModel(statements, {
+				run: register(alias, "run"),
+				params: register(options, "params"),
+			}),
+		}),
+	).toEqual(["retry"]);
 });

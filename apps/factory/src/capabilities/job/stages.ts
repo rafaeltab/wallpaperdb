@@ -860,10 +860,9 @@ function repairAllowed(
   return Effect.gen(function* () {
     if (!requiresRepair(matches, pr)) return false;
     const names = pr.ci?.failingNames;
-    if (pr.reviewedCommit) {
-      const repair = issues.repairReplay?.(intent, pr.commit, undefined, undefined, names);
-      if (!repair || !(yield* repair)) return false;
-    }
+    if (pr.reviewedCommit)
+      return yield* issues.repairReplay?.(intent, pr.commit, undefined, undefined, names) ??
+        Effect.succeed(false);
     return names && issues.ciRepairApplicable ? yield* issues.ciRepairApplicable(names) : true;
   });
 }

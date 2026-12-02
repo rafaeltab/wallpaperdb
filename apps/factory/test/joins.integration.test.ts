@@ -35,11 +35,16 @@ const fixture = async (
 
 it('uses saved CI rules to verify replayed prerequisites and reserve repairs', async () => {
   let ignored: readonly string[] = [];
+  let ignoreAfterAuthorization = false;
   const name = 'Build, Lint, and Test';
   const f = await fixture({
     ciFails: true,
     replayFailingCheck: name,
-    ignoredCiChecks: Effect.sync(() => ignored),
+    ignoredCiChecks: Effect.sync(() => {
+      const current = ignored;
+      if (ignoreAfterAuthorization) ignored = [name];
+      return current;
+    }),
   });
   const { issues } = f;
   try {
@@ -73,8 +78,14 @@ it('uses saved CI rules to verify replayed prerequisites and reserve repairs', a
       );
     ignored = [name];
     expect(await reserve()).toBe(false);
+    const repairOwners = (await readdir(join(f.host.directory, 'joins'))).filter(
+      (name) => name.startsWith('repair-owner-')
+    );
+    expect(repairOwners).toEqual([]);
     ignored = [];
+    ignoreAfterAuthorization = true;
     expect(await reserve()).toBe(true);
+    expect(ignored).toEqual([name]);
   } finally {
     await f.close();
   }

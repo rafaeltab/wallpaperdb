@@ -8,7 +8,7 @@ Coverage retains dependency hits that Vitest recorded. For example, Gateway's te
 
 Node services build unbundled JavaScript with TypeScript and run those files in Vitest and child processes. Browser E2E starts the same build for each Node service. The production images may ship bundles with the same entrypoint names. Browser and tooling suites use their existing Vitest environments.
 
-The [shared JSON reporter](../packages/vitest-config/src/repo-relative-json.ts) writes repository-relative paths. The merger resolves those paths against its current checkout. The [CI shards](../.github/workflows/ci.yml) each upload one portable JSON report. After both shards succeed, the final job downloads their reports and merges them for Codecov.
+The [shared JSON reporter](../packages/vitest-config/src/repo-relative-json.ts) writes repository-relative paths. The merger resolves those paths against its current checkout. The [CI validation job](../.github/workflows/ci.yml) runs `make coverage` and uploads the resulting LCOV report to Codecov.
 
 ## Converter maintenance
 

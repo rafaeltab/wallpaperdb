@@ -92,14 +92,6 @@
 		"//#coverage": {
 			"dependsOn": [
 				"@wallpaperdb/coverage-tools#build",
-				"//#coverage:repository",
-				"//#coverage:factory"
-			],
-			"cache": false
-		},
-		"//#coverage:repository": {
-			"dependsOn": [
-				"@wallpaperdb/coverage-tools#build",
 				"//#test:integration",
 				"@wallpaperdb/infra-local#test:unit",
 				"@wallpaperdb/asset#coverage",
@@ -118,28 +110,11 @@
 				"@wallpaperdb/coverage-tools#coverage",
 				"@wallpaperdb/crap-typescript-core#coverage",
 				"@wallpaperdb/events#coverage",
+				"@wallpaperdb/factory#coverage",
 				"@wallpaperdb/profile-markdown#coverage",
 				"@wallpaperdb/react-muuri#coverage",
 				"@wallpaperdb/url-ipv4-resolver#coverage",
 				"@wallpaperdb/scripts#coverage"
-			],
-			"cache": false,
-			"outputs": [
-				"coverage/shards/repository/**"
-			]
-		},
-		"//#coverage:factory": {
-			"dependsOn": [
-				"@wallpaperdb/coverage-tools#build",
-				"@wallpaperdb/factory#coverage"
-			],
-			"outputs": [
-				"coverage/shards/factory/**"
-			]
-		},
-		"//#coverage:merge": {
-			"dependsOn": [
-				"@wallpaperdb/coverage-tools#build"
 			],
 			"cache": false
 		},

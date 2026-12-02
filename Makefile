@@ -56,7 +56,7 @@ TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
         format lint lint-fix check-types check run docker-status docker-run \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs \
         migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
-        coverage coverage-tasks coverage-merge coverage-summary crap check-crap \
+        coverage coverage-tasks coverage-summary crap check-crap \
         worktree-remove ci clean toolchain
 
 help: ## Show commands and selectors
@@ -219,18 +219,14 @@ nats-stream-info: ## Inspect WALLPAPER stream
 COVERAGE_TASK ?= test:unit test:integration
 COVERAGE_MANIFEST = $(wildcard apps/$(PACKAGE)/package.json packages/$(PACKAGE)/package.json)
 COVERAGE_DOCKER ?= $(if $(and $(COVERAGE_MANIFEST),$(filter-out url-ipv4-resolver,$(PACKAGE))),$(if $(shell rg -l '"test:integration"\s*:' $(COVERAGE_MANIFEST)),1,0),1)
-COVERAGE_TARGET = $(if $(PACKAGE),coverage,$(if $(filter @wallpaperdb/factory,$(CI_WORKSPACE_FILTER)),coverage:factory,$(if $(filter !@wallpaperdb/factory,$(CI_WORKSPACE_FILTER)),coverage:repository,coverage)))
 CRAP_FILTERS = $(if $(PACKAGE),,--filter='!@wallpaperdb/scripts' --filter='!@wallpaperdb/web-e2e') $(TURBO_FLAGS)
 run-coverage-task = $(if $(filter 1,$(COVERAGE_DOCKER)),$(if $(filter --dry%,$(2)),,node scripts/docker-validation.ts --label $(1) --)) $(TURBO) run $(1) $(2) --concurrency=1
 
 coverage: ## Run maintained unit/integration coverage (optional PACKAGE)
-	@$(call run-coverage-task,$(COVERAGE_TARGET),$(if $(PACKAGE),$(TURBO_FLAGS),--filter=// $(TURBO_FLAGS)))
+	@$(call run-coverage-task,coverage,$(if $(PACKAGE),$(TURBO_FLAGS),--filter=// $(TURBO_FLAGS)))
 
 coverage-tasks: ## Run the Turbo tasks used by coverage
 	@$(call run-coverage-task,$(COVERAGE_TASK),$(COVERAGE_FILTERS) $(if $(filter 1,$(FORCE)),--force))
-
-coverage-merge: ## Merge the downloaded CI coverage reports
-	@$(TURBO) run coverage:merge --filter=//
 
 coverage-summary: ## Summarize existing test coverage
 	@node scripts/coverage-summary.ts

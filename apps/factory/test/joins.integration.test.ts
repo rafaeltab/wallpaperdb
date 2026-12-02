@@ -76,12 +76,19 @@ it('uses saved CI rules to verify replayed prerequisites and reserve repairs', a
       Effect.runPromise(
         repairReplay(intent, observed.commit, undefined, undefined, observed.ci?.failingNames)
       );
+    const repairOwners = async () =>
+      (await readdir(join(f.host.directory, 'joins'))).filter((name) =>
+        name.startsWith('repair-owner-')
+      );
+    const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
+    await f.host.save({ ...config, joinWriter: true });
+    expect(await reserve()).toBe(false);
+    expect(await repairOwners()).toEqual([]);
+
+    await f.host.save({ ...config, joinWriter: 'completed' });
     ignored = [name];
     expect(await reserve()).toBe(false);
-    const repairOwners = (await readdir(join(f.host.directory, 'joins'))).filter(
-      (name) => name.startsWith('repair-owner-')
-    );
-    expect(repairOwners).toEqual([]);
+    expect(await repairOwners()).toEqual([]);
     ignored = [];
     ignoreAfterAuthorization = true;
     expect(await reserve()).toBe(true);

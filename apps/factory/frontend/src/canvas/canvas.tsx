@@ -513,106 +513,104 @@ export function Canvas({
             )
           }
           overlay={
-            <>
-              {active && (
-                <div className="cc-selection" role="toolbar" aria-label="Selected item actions">
-                  <div className="cc-selection-content">
-                    <strong className="cc-selection-identity">
-                      {activeRecord ? (
-                        <Identity item={activeRecord} />
-                      ) : issueMetadata[active]?.url ? (
-                        <a href={issueMetadata[active].url} target="_blank" rel="noreferrer">
-                          #{issueMetadata[active].number ?? '?'}
-                        </a>
-                      ) : (
-                        <span data-tip="GitHub destination unavailable">
-                          #{issueMetadata[active].number ?? '?'}
-                        </span>
-                      )}
-                    </strong>
-                    {activeRecord && <CanvasThread item={activeRecord} />}
-                    {activeGroup && (
-                      <span>{stages.find((s) => s.id === activeGroup.stage)?.name}</span>
+            active && (
+              <div className="cc-selection" role="toolbar" aria-label="Selected item actions">
+                <div className="cc-selection-content">
+                  <strong className="cc-selection-identity">
+                    {activeRecord ? (
+                      <Identity item={activeRecord} />
+                    ) : issueMetadata[active]?.url ? (
+                      <a href={issueMetadata[active].url} target="_blank" rel="noreferrer">
+                        #{issueMetadata[active].number ?? '?'}
+                      </a>
+                    ) : (
+                      <span data-tip="GitHub destination unavailable">
+                        #{issueMetadata[active].number ?? '?'}
+                      </span>
                     )}
-                    <button
-                      type="button"
-                      className="cc-relationship-filter"
-                      aria-label="Highlight prerequisites"
-                      aria-pressed={direction === 'prerequisites'}
-                      data-tip="Highlight only prerequisites. Click again to show both directions."
-                      onClick={() => filterRelationships('prerequisites')}
-                    >
-                      {prerequisites.size} prerequisites
-                    </button>
-                    <button
-                      type="button"
-                      className="cc-relationship-filter"
-                      aria-label="Highlight dependants"
-                      aria-pressed={direction === 'dependants'}
-                      data-tip="Highlight only dependants. Click again to show both directions."
-                      onClick={() => filterRelationships('dependants')}
-                    >
-                      {dependants.size} dependants
-                    </button>
-                  </div>
-                  <div className="cc-selection-actions">
-                    <button
-                      type="button"
-                      aria-label="Fit connections"
-                      data-tip="Fit highlighted connections"
-                      onClick={fitActive}
-                    >
-                      <Icon kind="eye" />
-                    </button>
-                    {activeRecord && (
-                      <>
-                        <button type="button" onClick={() => onDetails(activeRecord.item)}>
-                          Details
-                        </button>
-                        {activeRecord.item.actionIds.map((id) => {
-                          const action = board.entities.actions[id];
-                          if (
-                            !action ||
-                            action.kind === 'configure' ||
-                            action.kind === 'preview-plan'
-                          )
-                            return null;
-                          const label = actionLabel(board, activeRecord.item, action);
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              className={`cc-action-${action.kind}`}
-                              aria-label={label}
-                              title={action.kind === 'retry' ? retryExplanation : undefined}
-                              disabled={busy || action.availability.state !== 'available'}
-                              data-tip={
-                                action.availability.state === 'available'
-                                  ? action.kind === 'retry'
-                                    ? retryExplanation
-                                    : label
-                                  : action.availability.reasons.map((r) => r.message).join(' ')
-                              }
-                              onClick={() =>
-                                action.kind === 'start'
-                                  ? onStart(activeRecord.item)
-                                  : onCommand(activeRecord.item, action)
-                              }
-                            >
-                              {action.kind === 'retry' ? (
-                                label
-                              ) : (
-                                <Icon kind={action.kind === 'cancel' ? 'stop' : 'play'} />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </>
-                    )}
-                  </div>
+                  </strong>
+                  {activeRecord && <CanvasThread item={activeRecord} />}
+                  {activeGroup && (
+                    <span>{stages.find((s) => s.id === activeGroup.stage)?.name}</span>
+                  )}
+                  <button
+                    type="button"
+                    className="cc-relationship-filter"
+                    aria-label="Highlight prerequisites"
+                    aria-pressed={direction === 'prerequisites'}
+                    data-tip="Highlight only prerequisites. Click again to show both directions."
+                    onClick={() => filterRelationships('prerequisites')}
+                  >
+                    {prerequisites.size} prerequisites
+                  </button>
+                  <button
+                    type="button"
+                    className="cc-relationship-filter"
+                    aria-label="Highlight dependants"
+                    aria-pressed={direction === 'dependants'}
+                    data-tip="Highlight only dependants. Click again to show both directions."
+                    onClick={() => filterRelationships('dependants')}
+                  >
+                    {dependants.size} dependants
+                  </button>
                 </div>
-              )}
-            </>
+                <div className="cc-selection-actions">
+                  <button
+                    type="button"
+                    aria-label="Fit connections"
+                    data-tip="Fit highlighted connections"
+                    onClick={fitActive}
+                  >
+                    <Icon kind="eye" />
+                  </button>
+                  {activeRecord && (
+                    <>
+                      <button type="button" onClick={() => onDetails(activeRecord.item)}>
+                        Details
+                      </button>
+                      {activeRecord.item.actionIds.map((id) => {
+                        const action = board.entities.actions[id];
+                        if (
+                          !action ||
+                          action.kind === 'configure' ||
+                          action.kind === 'preview-plan'
+                        )
+                          return null;
+                        const label = actionLabel(board, activeRecord.item, action);
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            className={`cc-action-${action.kind}`}
+                            aria-label={label}
+                            title={action.kind === 'retry' ? retryExplanation : undefined}
+                            disabled={busy || action.availability.state !== 'available'}
+                            data-tip={
+                              action.availability.state === 'available'
+                                ? action.kind === 'retry'
+                                  ? retryExplanation
+                                  : label
+                                : action.availability.reasons.map((r) => r.message).join(' ')
+                            }
+                            onClick={() =>
+                              action.kind === 'start'
+                                ? onStart(activeRecord.item)
+                                : onCommand(activeRecord.item, action)
+                            }
+                          >
+                            {action.kind === 'retry' ? (
+                              label
+                            ) : (
+                              <Icon kind={action.kind === 'cancel' ? 'stop' : 'play'} />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
+                </div>
+              </div>
+            )
           }
         >
           {data.areas.map((area) => (

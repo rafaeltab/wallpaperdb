@@ -97,7 +97,7 @@ function fixture(t: TestContext & object) {
 		}
 	}
 
-	function run(script: string, cwd: any, ...args: any[]) {
+	function run(script: string, cwd: string, ...args: string[]) {
 		const result = spawnSync(
 			process.execPath,
 			[join(repoRoot, "scripts", script), ...args],

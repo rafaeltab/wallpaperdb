@@ -693,7 +693,7 @@ export async function startFactory(
       runSync: (effect) => runtime.runSync(effect),
       planner: await runtime.runPromise(IPlanner),
       directory: configuration.FACTORY_STATE,
-      scopeId: 'rafaeltab/wallpaperdb:' + configuration.FACTORY_T3_PROJECT_ID,
+      scopeId: `rafaeltab/wallpaperdb:${configuration.FACTORY_T3_PROJECT_ID}`,
       base: configuration.FACTORY_BASE,
       scheduler,
       planningSafety,

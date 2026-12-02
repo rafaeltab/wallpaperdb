@@ -6,7 +6,7 @@ import { protocol } from './fixtures/setup.js';
 it('classifies permission denials, scoped access and unavailable GitHub evidence without writes', async () => {
   const host = await protocol({ origin: true });
   const lifetime = new AbortController();
-  vi.stubEnv('PATH', host.directory + ':' + process.env.PATH);
+  vi.stubEnv('PATH', `${host.directory}:${process.env.PATH}`);
   vi.stubEnv('FACTORY_FIXTURE', host.configFile);
   try {
     await host.save({

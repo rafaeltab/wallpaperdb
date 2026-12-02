@@ -22,12 +22,15 @@ export class FixtureCleanupError extends AggregateError {
 /** Physical Redis belongs to this stage, not Vitest's repeated module lifetime. */
 export async function redisFixture(
 	cwd: string,
-	image: string,
+	image: string | undefined,
 	deadline = performance.now() + 30_000,
 	cleanupMs = 5000,
 	signal: AbortSignal | undefined,
 ) {
-	if (!/^redis(?::[a-zA-Z0-9_.-]+)?@sha256:[a-f0-9]{64}$/.test(image))
+	if (
+		image === undefined ||
+		!/^redis(?::[a-zA-Z0-9_.-]+)?@sha256:[a-f0-9]{64}$/.test(image)
+	)
 		throw new Error("Mutation Redis requires an immutable fixtureImage digest");
 	const name = `wallpaperdb-mutation-${randomUUID()}`;
 	let closing = false;
@@ -79,14 +82,14 @@ export async function redisFixture(
 	let client: {
 			on: (arg0: string, arg1: () => void) => void;
 			disconnect: () => void;
-			ping: () => any;
-			client: (arg0: string) => any;
-			flushall: (arg0: string) => any;
-			dbsize: () => any;
+			ping: () => Promise<string>;
+			client: (command: "LIST") => Promise<string>;
+			flushall: (mode: "SYNC") => Promise<"OK">;
+			dbsize: () => Promise<number>;
 		},
 		server: import("node:http").Server,
 		failure: Error | undefined;
-	const containerIds = new Set();
+	const containerIds = new Set<string>();
 	const isolated = process.env.MUTATION_REDIS_ISOLATED === "1";
 	const Redis = createRequire(join(cwd, "package.json"))("ioredis");
 	const create = async (fixedPort = "") => {

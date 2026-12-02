@@ -25,10 +25,10 @@ export function parseEnvValues(content: string) {
 	return values;
 }
 
-export function applyOverrides(
+export function applyOverrides<Context extends EnvContext>(
 	exampleContent: string,
-	overrides: Record<string, string | undefined | ((ctx: EnvContext) => string)>,
-	ctx: EnvContext,
+	overrides: Record<string, string | undefined | ((ctx: Context) => string)>,
+	ctx: Context,
 ) {
 	const resolved: Record<string, string | undefined> = {};
 	for (const [key, val] of Object.entries(overrides)) {

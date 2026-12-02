@@ -150,7 +150,7 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
     if (
       response.ok() &&
       response.request().method() === 'GET' &&
-      path.startsWith(commandsPath + '/')
+      path.startsWith(`${commandsPath}/`)
     )
       observedReceipts.set(path, response);
   };
@@ -167,7 +167,7 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
     expect(response.status()).toBe(202);
     const receipt: FactoryV2CommandReceipt = await response.json();
     expect(receipt.state).toBe('accepted');
-    const path = commandsPath + '/' + encodeURIComponent(receipt.commandId);
+    const path = `${commandsPath}/${encodeURIComponent(receipt.commandId)}`;
     // Advance the poll while the browser and fake server exchange the real receipt.
     await browserExpect
       .poll(
@@ -292,6 +292,7 @@ it('uses the canvas and every command flow against the real fake v2 HTTP server'
     if (directory) await page.screenshot({ path: `${directory}/factory-canvas.png` });
     expect(errors).toEqual([]);
   } catch (error) {
+    // biome-ignore lint/performance/useDomNodeTextContent: Playwright reports the visible page text in failure diagnostics.
     console.error({ errors, body: await page.locator('body').innerText() });
     if (directory) await page.screenshot({ path: `${directory}/failure.png` });
     throw error;

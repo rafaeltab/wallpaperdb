@@ -20,10 +20,11 @@ export const recoverConfirmation = (id: string) =>
         'recovery.id': id,
       },
       Effect.gen(function* () {
-        const outcome =
+        const recovery =
           decoded.kind === 'created'
-            ? yield* creation.assetResult(decoded.result)
-            : yield* creation.sourceAccepted(decoded.confirmation);
+            ? creation.assetResult(decoded.result)
+            : creation.sourceAccepted(decoded.confirmation);
+        const outcome = yield* recovery;
         yield* delivery.confirmationRecovered(id);
         return outcome;
       })

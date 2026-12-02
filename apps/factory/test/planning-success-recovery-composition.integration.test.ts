@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import type { FactoryV2Snapshot } from '../src/http/index.js';
 import { protocol } from './fixtures/setup.js';
+import { requireFixture } from './fixtures/required.js';
 
 it.each([false, true])(
   'recovers a planning success write using its retained snapshot, changed=%s',
@@ -43,7 +44,9 @@ it.each([false, true])(
     let database: DatabaseSync | undefined;
     const output = vi.spyOn(console, 'log');
     const board = async () =>
-      (await running!.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+      (
+        await requireFixture(running, 'running').app.inject('/api/v2/board')
+      ).json<FactoryV2Snapshot>();
     const configure = async (paused: boolean) => {
       const current = await board();
       const action = Object.values(current.entities.actions).find(
@@ -53,7 +56,7 @@ it.each([false, true])(
       const commandId = randomUUID();
       expect(
         (
-          await running!.app.inject({
+          await requireFixture(running, 'running').app.inject({
             method: 'POST',
             url: '/api/v2/commands',
             payload: {
@@ -72,9 +75,11 @@ it.each([false, true])(
       ).toBe(202);
       await vi.waitFor(
         async () =>
-          expect((await running!.app.inject(`/api/v2/commands/${commandId}`)).json().state).toBe(
-            'succeeded'
-          ),
+          expect(
+            (
+              await requireFixture(running, 'running').app.inject(`/api/v2/commands/${commandId}`)
+            ).json().state
+          ).toBe('succeeded'),
         { timeout: 6000, interval: 20 }
       );
     };

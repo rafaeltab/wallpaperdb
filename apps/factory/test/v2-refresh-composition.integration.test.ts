@@ -6,11 +6,12 @@ import { startFactory } from '../src/composition/index.js';
 import { fileScheduleStore, fileStore } from '../src/adapters/store/index.js';
 import type { FactoryV2Snapshot } from '../src/http/index.js';
 import { protocol } from './fixtures/setup.js';
+import { requireFixture } from './fixtures/required.js';
 
 it('keeps cached reads and durable controls usable while GitHub requests are backing off', async () => {
   const host = await protocol(),
     previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = host.directory + ':' + previous.path;
+  process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   let running: Awaited<ReturnType<typeof startFactory>> | undefined;
   try {
@@ -19,7 +20,7 @@ it('keeps cached reads and durable controls usable while GitHub requests are bac
       githubRate: { status: 503, retryAfter: '2' },
     });
     await Effect.runPromise(
-      fileScheduleStore(host.directory + '/state').save({
+      fileScheduleStore(`${host.directory}/state`).save({
         revision: 0,
         concurrency: 1,
         allowance: 1,
@@ -33,12 +34,14 @@ it('keeps cached reads and durable controls usable while GitHub requests are bac
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
-      FACTORY_STATE: host.directory + '/state',
+      FACTORY_STATE: `${host.directory}/state`,
       FACTORY_PORT: '0',
     });
     await vi.waitFor(
       async () => {
-        const board = (await running!.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+        const board = (
+          await requireFixture(running, 'running').app.inject('/api/v2/board')
+        ).json<FactoryV2Snapshot>();
         expect(board.entities.sources['source:github'].failure?.code).toBe('provider-unavailable');
       },
       { timeout: 5000, interval: 20 }
@@ -59,7 +62,7 @@ it('keeps cached reads and durable controls usable while GitHub requests are bac
     const configure = Object.values(board.entities.actions).find(
       (action) => action.kind === 'configure'
     );
-    if (!configure || configure.availability.state !== 'available')
+    if (configure?.availability.state !== 'available')
       throw new Error('Expected available controls');
     const commandId = '10000000-0000-4000-8000-000000000697';
     expect(
@@ -83,7 +86,11 @@ it('keeps cached reads and durable controls usable while GitHub requests are bac
     ).toBe(202);
     await vi.waitFor(
       async () => {
-        expect((await running!.app.inject(`/api/v2/commands/${commandId}`)).json()).toMatchObject({
+        expect(
+          (
+            await requireFixture(running, 'running').app.inject(`/api/v2/commands/${commandId}`)
+          ).json()
+        ).toMatchObject({
           state: 'succeeded',
         });
       },
@@ -129,7 +136,7 @@ it('gives automatic work a turn when recurring metadata wins cycle readiness', a
   vi.setSystemTime(startedAt);
   const host = await protocol({ origin: true });
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = host.directory + ':' + previous.path;
+  process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   let running: Awaited<ReturnType<typeof startFactory>> | undefined;
   try {
@@ -170,10 +177,10 @@ it('gives automatic work a turn when recurring metadata wins cycle readiness', a
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
-      FACTORY_STATE: host.directory + '/state',
+      FACTORY_STATE: `${host.directory}/state`,
       FACTORY_PORT: '0',
     });
-    const snapshot = async () => await running!.schedule();
+    const snapshot = async () => await requireFixture(running, 'running').schedule();
     const catalogReads = async () =>
       (await host.calls()).filter(
         (call) =>
@@ -236,11 +243,11 @@ it.each([
     vi.setSystemTime(startedAt);
     const host = await protocol({ origin: true });
     const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-    process.env.PATH = host.directory + ':' + previous.path;
+    process.env.PATH = `${host.directory}:${previous.path}`;
     process.env.FACTORY_FIXTURE = host.configFile;
     let running: Awaited<ReturnType<typeof startFactory>> | undefined;
     try {
-      const state = host.directory + '/state';
+      const state = `${host.directory}/state`;
       const intent = {
         id: 'retained-ci',
         issue: 579,
@@ -275,12 +282,12 @@ it.each([
           admissions: [{ issue: intent.issue, base: intent.base, context: intent.context }],
         })
       );
-      const worktree = host.directory + '/retained-worktree';
+      const worktree = `${host.directory}/retained-worktree`;
       execFileSync('git', ['worktree', 'add', '-b', intent.branch, worktree, host.base], {
         cwd: host.repository,
       });
       await writeFile(
-        host.directory + '/resource.json',
+        `${host.directory}/resource.json`,
         JSON.stringify({
           threadId: 'thread-retained',
           projectId: 'project-id',
@@ -341,7 +348,7 @@ it.each([
       await vi.waitFor(
         async () =>
           expect(
-            JSON.parse(await readFile(host.directory + '/planner.json', 'utf8'))
+            JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8'))
           ).toHaveProperty('prompt'),
         { timeout: 8000, interval: 20 }
       );
@@ -363,7 +370,7 @@ it.each([
             // Drive quota deadlines and board publication while real child I/O settles.
             await vi.advanceTimersByTimeAsync(1000);
             const refreshed = (
-              await running!.app.inject('/api/v2/board')
+              await requireFixture(running, 'running').app.inject('/api/v2/board')
             ).json<FactoryV2Snapshot>();
             expect(refreshed.entities.sources['source:github']).toMatchObject({
               refresh: 'idle',
@@ -389,7 +396,7 @@ it('paces whole automatic ticks by cycle cost', async () => {
   vi.setSystemTime(Date.UTC(2026, 10, 7, 12));
   const host = await protocol(),
     previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = host.directory + ':' + previous.path;
+  process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   let running: Awaited<ReturnType<typeof startFactory>> | undefined;
   try {
@@ -403,7 +410,7 @@ it('paces whole automatic ticks by cycle cost', async () => {
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
-      FACTORY_STATE: host.directory + '/state',
+      FACTORY_STATE: `${host.directory}/state`,
       FACTORY_PORT: '0',
     });
     const discoveries = async () =>
@@ -416,7 +423,9 @@ it('paces whole automatic ticks by cycle cost', async () => {
       interval: 20,
     });
     await vi.waitFor(async () =>
-      expect((await running!.schedule()).observations.jobsObservedAt).toBeDefined()
+      expect(
+        (await requireFixture(running, 'running').schedule()).observations.jobsObservedAt
+      ).toBeDefined()
     );
     const observedAt = (await running.schedule()).observations.jobsObservedAt;
     for (let tick = 0; tick < 3; tick++) {
@@ -455,7 +464,7 @@ it('keeps metadata demand for an open event stream and releases it after disconn
   vi.setSystemTime(Date.UTC(2026, 10, 7, 12, 58));
   const host = await protocol(),
     previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = host.directory + ':' + previous.path;
+  process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   const connection = new AbortController();
   let running: Awaited<ReturnType<typeof startFactory>> | undefined;
@@ -463,7 +472,7 @@ it('keeps metadata demand for an open event stream and releases it after disconn
   try {
     await host.save({ planning: { candidates: [], issues: [], openPulls: [] } });
     await Effect.runPromise(
-      fileScheduleStore(host.directory + '/state').save({
+      fileScheduleStore(`${host.directory}/state`).save({
         revision: 0,
         concurrency: 1,
         allowance: 1,
@@ -480,10 +489,13 @@ it('keeps metadata demand for an open event stream and releases it after disconn
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
-      FACTORY_STATE: host.directory + '/state',
+      FACTORY_STATE: `${host.directory}/state`,
       FACTORY_PORT: '0',
     });
-    const read = async () => (await running!.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+    const read = async () =>
+      (
+        await requireFixture(running, 'running').app.inject('/api/v2/board')
+      ).json<FactoryV2Snapshot>();
     const first = await vi.waitFor(
       async () => {
         const snapshot = await read();
@@ -645,7 +657,7 @@ it('exposes acknowledged delivery through local HTTP while the provider observat
 it('publishes the real routine GitHub refresh lifetime while local reads remain independent', async () => {
   const host = await protocol();
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = host.directory + ':' + previous.path;
+  process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   let running: Awaited<ReturnType<typeof startFactory>> | undefined;
   try {
@@ -654,7 +666,7 @@ it('publishes the real routine GitHub refresh lifetime while local reads remain 
       hold: 'github-observation',
     });
     await Effect.runPromise(
-      fileScheduleStore(host.directory + '/state').save({
+      fileScheduleStore(`${host.directory}/state`).save({
         revision: 0,
         concurrency: 1,
         allowance: 1,
@@ -668,16 +680,18 @@ it('publishes the real routine GitHub refresh lifetime while local reads remain 
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
-      FACTORY_STATE: host.directory + '/state',
+      FACTORY_STATE: `${host.directory}/state`,
       FACTORY_PORT: '0',
     });
     await vi.waitFor(
       async () => {
-        const board = (await running!.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+        const board = (
+          await requireFixture(running, 'running').app.inject('/api/v2/board')
+        ).json<FactoryV2Snapshot>();
         expect(board.meta.activity?.items).toMatchObject([
           { category: 'refreshing-github', lifecycle: 'current' },
         ]);
-        expect(await readFile(host.directory + '/held', 'utf8')).toBe('github-observation');
+        expect(await readFile(`${host.directory}/held`, 'utf8')).toBe('github-observation');
       },
       { timeout: 5000, interval: 20 }
     );
@@ -689,17 +703,19 @@ it('publishes the real routine GitHub refresh lifetime while local reads remain 
     for (let i = 0; i < 5; i++)
       expect((await running.app.inject('/api/v2/board')).statusCode).toBe(200);
     expect(await host.githubRequests()).toEqual(requests);
-    await writeFile(host.directory + '/release', 'release');
+    await writeFile(`${host.directory}/release`, 'release');
     await vi.waitFor(
       async () => {
-        const board = (await running!.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+        const board = (
+          await requireFixture(running, 'running').app.inject('/api/v2/board')
+        ).json<FactoryV2Snapshot>();
         expect(board.entities.sources['source:github'].observedAt).not.toBeNull();
         expect(board.meta.activity?.items).toEqual([]);
       },
       { timeout: 5000, interval: 20 }
     );
   } finally {
-    await writeFile(host.directory + '/release', 'release');
+    await writeFile(`${host.directory}/release`, 'release');
     await running?.close();
     process.env.PATH = previous.path;
     if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;

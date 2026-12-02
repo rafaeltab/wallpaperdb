@@ -171,8 +171,7 @@ it.each(['absent', 'ambiguous'] as const)(
             // Use the scheduler's publication time to tie the exported sample to the question.
             const sample = observations.at(-1);
             if (
-              !sample ||
-              sample.healthy !== 1 ||
+              sample?.healthy !== 1 ||
               sample.observed <= failedAt ||
               sample.observed < questionObservedAt
             )
@@ -236,7 +235,7 @@ it.each(['absent', 'ambiguous'] as const)(
         const unavailableAt = await vi.waitFor(
           () => {
             const sample = observations.at(-1);
-            if (!sample || sample.healthy !== 0 || sample.observed <= questionAt)
+            if (sample?.healthy !== 0 || sample.observed <= questionAt)
               throw new Error(`No unhealthy recovery sample in ${JSON.stringify(observations)}`);
             return sample.observed;
           },

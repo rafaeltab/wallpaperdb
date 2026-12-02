@@ -5,6 +5,7 @@ import { chromium, expect as browserExpect } from '@playwright/test';
 import { createServer } from 'vite';
 import { expect, it } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
+import { requireFixture } from '../../test/fixtures/required.js';
 
 it('provides keyboard and hover details, live switching and approved D layout at desktop and narrow widths', async () => {
   const backend = fakeV2Server({ epoch: 'activity-browser' });
@@ -266,7 +267,7 @@ it('provides keyboard and hover details, live switching and approved D layout at
       meta: {
         ...served.meta,
         activity: {
-          ...served.meta.activity!,
+          ...requireFixture(served.meta.activity, 'served.meta.activity'),
           items: [implementing[0]],
         },
       },

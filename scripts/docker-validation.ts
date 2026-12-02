@@ -20,20 +20,21 @@ for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) {
 	process.on(signal, () => {
 		interrupted = 128 + constants.signals[signal as NodeJS.Signals];
 		abort.abort();
-		if (!child) return;
+		const pid = child?.pid;
+		if (pid === undefined) return;
 		try {
-			process.kill(-child.pid!, signal);
+			process.kill(-pid, signal);
 		} catch {}
 		stopping ??= new Promise<void>((resolve) => {
 			killer = setTimeout(() => {
 				try {
-					process.kill(-child.pid!, "SIGKILL");
+					process.kill(-pid, "SIGKILL");
 				} catch {}
 				resolve();
 			}, 5000);
 			child.once("close", () => {
 				try {
-					process.kill(-child.pid!, 0);
+					process.kill(-pid, 0);
 				} catch (caught) {
 					const error = caught as NodeJS.ErrnoException & { status?: number };
 					if ((error as NodeJS.ErrnoException).code === "ESRCH") {
@@ -70,7 +71,7 @@ try {
 			throw new Error(
 				"Usage: docker-validation.ts [--label name] -- command [args...] | --status",
 			);
-		lease = await acquireDockerLease({
+		const activeLease = await acquireDockerLease({
 			file,
 			timeoutSeconds:
 				process.env.DOCKER_VALIDATION_TIMEOUT ??
@@ -80,16 +81,17 @@ try {
 			signal: abort.signal,
 			report: console.log,
 		});
+		lease = activeLease;
 		const start = Date.now();
 		const [command, ...commandArgs] = args.slice(separator + 1);
 		const result = await new Promise<number>((resolve, reject) => {
 			child = spawn(command, commandArgs, {
 				detached: true,
-				stdio: ["inherit", "inherit", "inherit", lease!.descriptor],
+				stdio: ["inherit", "inherit", "inherit", activeLease.descriptor],
 				env: {
 					...process.env,
 					WALLPAPERDB_DOCKER_LEASE_FD: "3",
-					WALLPAPERDB_DOCKER_LEASE_FILE: lease!.file,
+					WALLPAPERDB_DOCKER_LEASE_FILE: activeLease.file,
 				},
 			});
 			child.on("error", reject);

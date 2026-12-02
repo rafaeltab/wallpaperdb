@@ -12,6 +12,7 @@ import { Time, Unavailable } from '../src/capabilities/job/index.js';
 import { liveV2Data } from '../src/http/index.js';
 import type { ScheduleSnapshot } from '../src/capabilities/observe/index.js';
 import { AttemptStore, IPlanner, type PlanningAttempt } from '../src/capabilities/plan/index.js';
+import { requireFixture } from './fixtures/required.js';
 
 const initial: ScheduleSnapshot = {
   state: { revision: -1, paused: true, concurrency: 1, allowance: 3, admissions: [] },
@@ -1437,7 +1438,10 @@ it.each(['unknown-environment', 'missing-metadata', 'known-metadata'] as const)(
     const app = factoryServer(board);
     try {
       const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
-      const failure = snapshot.meta.factory.planning.notice!.failures[0];
+      const failure = requireFixture(
+        snapshot.meta.factory.planning.notice,
+        'snapshot.meta.factory.planning.notice'
+      ).failures[0];
       expect(failure.threadId).toBe(environment ? 'thread:exact-env/planner-thread' : null);
       expect(failure.runId).toBe('owned-run');
       if (failure.threadId)
@@ -1564,7 +1568,7 @@ it.each(['after-acceptance', 'failed-publication', 'competing-publication'] as c
       const nextInput: ScheduleSnapshot = {
         ...input,
         planningSafety: {
-          ...input.planningSafety!,
+          ...requireFixture(input.planningSafety, 'input.planningSafety'),
           notice: authoritative,
           consecutiveModelDeadlineFailures: 2,
         },
@@ -2597,7 +2601,12 @@ it.each([
           ...input.observations,
           facts: {
             issues: [],
-            pullRequests: [{ ...pr, checkRuns: [{ ...pr.checkRuns![0], ...change }] }],
+            pullRequests: [
+              {
+                ...pr,
+                checkRuns: [{ ...requireFixture(pr.checkRuns, 'pr.checkRuns')[0], ...change }],
+              },
+            ],
           },
         },
       });
@@ -2906,7 +2915,7 @@ it('distinguishes failed CI without an actor from an owned automatic repair', as
           ? {
               ...j,
               delivery: {
-                ...j.delivery!,
+                ...requireFixture(j.delivery, 'j.delivery'),
                 question: undefined,
                 active: true,
                 activity: 'repairing',
@@ -3123,7 +3132,7 @@ it.each([
                   ...observed,
                   [change.field]: change.next,
                   projectDetails: {
-                    ...observed.projectDetails!,
+                    ...requireFixture(observed.projectDetails, 'observed.projectDetails'),
                     [change.projectField]: { id: change.next, name: change.next, rank: 0 },
                   },
                 },
@@ -3800,7 +3809,7 @@ it.each([
       checkRuns: [
         check('Report diagnostics', 'failed'),
         check('Earlier head', 'failed', 'b'.repeat(40)),
-        ...eligible.map((result, index) => check('Report Diagnostics ' + index, result)),
+        ...eligible.map((result, index) => check(`Report Diagnostics ${index}`, result)),
       ],
     });
     const board = await liveBoard({
@@ -4631,7 +4640,7 @@ it.each([
             : { ...source.execution, status: 'running' },
       delivery: {
         stage: 'implementation',
-        active: condition === 'parked' || condition === 'capacity' ? false : true,
+        active: !(condition === 'parked' || condition === 'capacity'),
         activity:
           condition === 'parked'
             ? 'awaiting-answer'

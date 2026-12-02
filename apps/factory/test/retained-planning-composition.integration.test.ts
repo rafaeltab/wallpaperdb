@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileScheduleStore } from '../src/adapters/store/index.js';
 import { protocol } from './fixtures/setup.js';
+import { requireFixture } from './fixtures/required.js';
 
 it('plans and admits eligible work while owning-thread observation is held, retaining the occupied slot', async () => {
   const host = await protocol({ origin: true });
@@ -51,7 +52,9 @@ it('plans and admits eligible work while owning-thread observation is held, reta
     expect(await running.start(576)).toMatchObject({ kind: 'job' });
     await vi.waitFor(
       async () =>
-        expect((await running!.schedule()).jobs[0]).toMatchObject({ execution: { kind: 'found' } }),
+        expect((await requireFixture(running, 'running').schedule()).jobs[0]).toMatchObject({
+          execution: { kind: 'found' },
+        }),
       { timeout: 10000 }
     );
     await host.save({

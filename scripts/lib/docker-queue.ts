@@ -114,7 +114,7 @@ function entries(directory: string | null, prune: boolean) {
 	for (const name of readdirSync(directory)
 		.filter((name) => /^\d{24}-[a-f0-9-]+\.json$/.test(name))
 		.sort()) {
-		const path = join(directory!, name);
+		const path = join(directory, name);
 		let record: {
 			pid: number;
 			identity: string | null;
@@ -142,7 +142,7 @@ function entries(directory: string | null, prune: boolean) {
 			!["waiting", "running"].includes(record.state)
 		)
 			throw new Error(`Invalid Docker queue entry ${path}`);
-		if (identity(record.pid) !== record.identity!) {
+		if (identity(record.pid) !== record.identity) {
 			if (prune) {
 				try {
 					unlinkSync(path);
@@ -217,7 +217,7 @@ async function waitForLock(
 	fd: number,
 	timeoutMs: number,
 	signal: AbortSignal | undefined,
-	reportProgress: (queue?: any[]) => void,
+	reportProgress: (queue?: ReturnType<typeof entries>) => void,
 ) {
 	return await new Promise<boolean>((resolve, reject) => {
 		const child = spawn(
@@ -239,14 +239,14 @@ async function waitForLock(
 				child.kill("SIGTERM");
 			}
 		}, 5000);
-		child.stderr!.on("data", (data: string) => {
+		child.stderr?.on("data", (data: string) => {
 			stderr = (stderr + data).slice(0, 4096);
 		});
-		child.once("error", (error: any) => {
+		child.once("error", (error) => {
 			clearInterval(ticker);
 			reject(error);
 		});
-		child.once("close", (status: number, termination: any) => {
+		child.once("close", (status, termination) => {
 			clearInterval(ticker);
 			if (progressFailure) reject(progressFailure);
 			else if (status === 0) resolve(true);
@@ -331,8 +331,10 @@ export async function acquireDockerLease({
 	}
 	try {
 		const directory = directoryFor(file, true);
+		if (directory === null)
+			throw new Error("Docker queue directory is unavailable");
 		const name = `${process.hrtime.bigint().toString().padStart(24, "0")}-${randomUUID()}.json`;
-		const destination = join(directory!, name);
+		const destination = join(directory, name);
 		const record: {
 			pid: number;
 			identity: string | null;
@@ -349,7 +351,7 @@ export async function acquireDockerLease({
 			state: "waiting",
 			queuedAt: new Date(started).toISOString(),
 		};
-		if (!record.identity!)
+		if (!record.identity)
 			throw new Error(
 				"Docker validation requires Linux procfs to identify queue owners.",
 			);

@@ -13,7 +13,7 @@ import { rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { createRequire } from "node:module";
 import { constants, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseEnv } from "node:util";
 import { acquireDockerLease, defaultDockerLock } from "./lib/docker-queue.ts";
@@ -36,10 +36,9 @@ let activeChild:
 	| (import("node:child_process").ChildProcess & { stopping?: Promise<void> })
 	| undefined;
 let diagnostics: string | undefined;
-let diagnosticsFailure: Error & { status: any; phase: string };
-let lockDescriptor: string | number | null | undefined;
+let diagnosticsFailure: Error & { status: number; phase: string };
 let dockerLease: Awaited<ReturnType<typeof acquireDockerLease>> | undefined;
-let outputFailure: Error & { status: any; phase: string };
+let outputFailure: Error & { status: number; phase: string };
 const failedOutputs = new Set();
 let phase = "selection";
 let owned = false;
@@ -112,22 +111,23 @@ for (const [signal, status] of [
 function stopChild() {
 	if (!activeChild) return;
 	const child = activeChild;
-	if (child.stopping) return;
+	const pid = child.pid;
+	if (child.stopping || pid === undefined) return;
 	try {
-		process.kill(-child.pid!, "SIGTERM");
+		process.kill(-pid, "SIGTERM");
 	} catch {
 		/* Already exited. */
 	}
 	child.stopping = new Promise<void>((resolve) => {
 		const killer = setTimeout(() => {
 			try {
-				process.kill(-child.pid!, "SIGKILL");
+				process.kill(-pid, "SIGKILL");
 			} catch {}
 			resolve();
 		}, 5000);
 		child.once("close", () => {
 			try {
-				process.kill(-child.pid!, 0);
+				process.kill(-pid, 0);
 			} catch (caught) {
 				const error = caught as NodeJS.ErrnoException & { status?: number };
 				if ((error as NodeJS.ErrnoException).code === "ESRCH") {
@@ -166,7 +166,7 @@ function record(message: string, error = false) {
 	const safe = redact(message);
 	if (diagnostics && !diagnosticsFailure) {
 		try {
-			appendFileSync(join(diagnostics!, "run.log"), `${safe}\n`);
+			appendFileSync(join(diagnostics, "run.log"), `${safe}\n`);
 		} catch (caught) {
 			const cause = caught as NodeJS.ErrnoException & { status?: number };
 			diagnosticsFailure = Object.assign(
@@ -193,42 +193,41 @@ function seconds(key: string, fallback: number) {
 
 async function run(
 	command: string,
-	args: any[] | readonly string[] | undefined,
+	args: readonly string[],
 	{ capture = false, timeout = 1_200_000, env = environment } = {},
 ): Promise<string> {
 	if (interrupted && !cleanupRunning)
 		throw Object.assign(new Error("Interrupted."), { status: interrupted });
 	if (diagnosticsFailure && !cleanupRunning) throw diagnosticsFailure;
 	if (outputFailure && !cleanupRunning) throw outputFailure;
+	const lease = dockerLease;
 	return await new Promise<string>((resolveResult, reject) => {
 		const child: import("node:child_process").ChildProcessWithoutNullStreams & {
 			stopping?: Promise<void>;
 		} = spawn(command, args, {
-			env:
-				lockDescriptor === undefined
-					? env
-					: {
-							...env,
-							WALLPAPERDB_DOCKER_LEASE_FD: "9",
-							WALLPAPERDB_DOCKER_LEASE_FILE: dockerLease!.file,
-						},
+			env: !lease
+				? env
+				: {
+						...env,
+						WALLPAPERDB_DOCKER_LEASE_FD: "9",
+						WALLPAPERDB_DOCKER_LEASE_FILE: lease.file,
+					},
 			detached: true,
-			stdio:
-				lockDescriptor !== undefined
-					? [
-							"ignore",
-							"pipe",
-							"pipe",
-							...Array(6).fill("ignore"),
-							lockDescriptor,
-						]
-					: ["ignore", "pipe", "pipe"],
+			stdio: lease
+				? [
+						"ignore",
+						"pipe",
+						"pipe",
+						...Array(6).fill("ignore"),
+						lease.descriptor,
+					]
+				: ["ignore", "pipe", "pipe"],
 		});
 		activeChild = child;
 		let stdout = "";
 		let stderr = "";
 		let capturedBytes = 0;
-		let captureFailure: Error & { status: any; phase: string };
+		let captureFailure: Error & { status: number; phase: string };
 
 		const outputs = [
 			{ stream: child.stdout, pending: "", omitted: false, error: false },
@@ -634,7 +633,7 @@ async function waitForBrowser(deadline: number) {
 	);
 }
 
-async function retainBrowserDiagnostics() {
+async function retainBrowserDiagnostics(directory: string) {
 	let failure: unknown;
 	if (
 		(phase === "application startup" || phase === "infrastructure startup") &&
@@ -659,7 +658,7 @@ async function retainBrowserDiagnostics() {
 				compose(file, "logs", "--no-color", "--tail", "200"),
 				{ capture: true, timeout: 15_000 },
 			);
-			writeFileSync(join(diagnostics!, `${file}.log`), redact(output));
+			writeFileSync(join(directory, `${file}.log`), redact(output));
 		} catch (caught) {
 			const error = caught as NodeJS.ErrnoException & { status?: number };
 			record(`Diagnostic capture failed: ${error.message}`, true);
@@ -674,7 +673,7 @@ async function cleanup() {
 	cleanupRunning = true;
 	let failure: unknown;
 	try {
-		await retainBrowserDiagnostics();
+		if (diagnostics) await retainBrowserDiagnostics(diagnostics);
 	} catch (caught) {
 		const error = caught as NodeJS.ErrnoException & { status?: number };
 		record(`Artifact retention failed: ${error.message}`, true);
@@ -728,14 +727,14 @@ async function cleanup() {
 	}
 }
 
-async function runSuites(packages: any[], env = environment) {
+async function runSuites(packages: string[], env = environment) {
 	await run(
 		turbo,
 		[
 			"run",
 			"test:e2e",
 			...executionFlags,
-			...packages.map((name: any) => `--filter=${name}`),
+			...packages.map((name) => `--filter=${name}`),
 			"--concurrency=1",
 			...(testArguments.length ? ["--", ...testArguments] : []),
 		],
@@ -758,7 +757,6 @@ async function acquireDockerLock() {
 		signal: abort.signal,
 		report: record,
 	});
-	lockDescriptor = dockerLease!.descriptor;
 }
 
 async function main() {
@@ -791,7 +789,7 @@ async function main() {
 					(task: { task: string; command: string }) =>
 						task.task === "test:e2e" && task.command !== "<NONEXISTENT>",
 				)
-				.map((task: { package: any }) => task.package),
+				.map((task) => task.package),
 		),
 	];
 	if (!selected.length)
@@ -800,7 +798,7 @@ async function main() {
 		);
 	rerunPackage = selected.includes("@wallpaperdb/web-e2e")
 		? "web-e2e"
-		: selected[0].split("/").at(-1)!;
+		: basename(selected[0]);
 	phase = "Docker preflight";
 	await run("docker", ["info"], { capture: true, timeout: 15_000 });
 	const containers = selected.filter((name) => name !== "@wallpaperdb/web-e2e");
@@ -884,7 +882,7 @@ async function main() {
 		phase = "container tests";
 		record("Container E2E: using suite-owned test containers.");
 		for (const container of containers) {
-			rerunPackage = container.split("/").at(-1)!;
+			rerunPackage = basename(container);
 			await runSuites([container]);
 		}
 	}
@@ -918,9 +916,9 @@ try {
 	process.exitCode =
 		(error as Error & { status?: number }).status ?? interrupted ?? 1;
 } finally {
-	if (lockDescriptor !== undefined) {
+	if (dockerLease) {
 		try {
-			dockerLease!.release();
+			dockerLease.release();
 		} catch (caught) {
 			const error = caught as NodeJS.ErrnoException & { status?: number };
 			record(`Docker host lock release failed: ${error.message}`, true);

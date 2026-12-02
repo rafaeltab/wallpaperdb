@@ -1,4 +1,4 @@
-import { type ProjectionContext } from './context.js';
+import type { ProjectionContext } from './context.js';
 import { entity, threadId } from './values.js';
 export function populateMaintenance(context: ProjectionContext) {
   const { tables, input, ensureIssue } = context;

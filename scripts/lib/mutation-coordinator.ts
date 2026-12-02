@@ -1,14 +1,19 @@
 import { mkdirSync, mkdtempSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { catalog } from "./mutation-catalog.ts";
-import { git, restoreBaseline } from "./mutation-state.ts";
+import {
+	git,
+	restoreBaseline,
+	type mutationContext,
+} from "./mutation-state.ts";
 import {
 	atomicJson,
 	atomicCopy,
 	importCheckpoint,
 	publishCheckpoint,
 	restoreScheduling,
+	type CheckpointScheduling,
 } from "./mutation-checkpoint.ts";
 import { runStage } from "./mutation-stage.ts";
 import {
@@ -21,31 +26,15 @@ import {
 import { downloadCheckpoint } from "./mutation-remote.ts";
 import { acquireMutationLock } from "./mutation-lock.ts";
 import { runBounded } from "./mutation-process.ts";
+import type { Baseline } from "./mutation-types.ts";
 
-function current(
-	job: {
-		id?: string;
-		workspace?: string;
-		suite?: string;
-		config?: unknown;
-		sourceFiles?: string[];
-		mutate?: string[];
-		context: any;
-		scope?: string;
-	},
-	readBaseline: {
-		(
-			context: ReturnType<typeof import("./mutation-state.ts").mutationContext>,
-		): any;
-		(
-			context: ReturnType<typeof import("./mutation-state.ts").mutationContext>,
-		): any;
-		(
-			context: ReturnType<typeof import("./mutation-state.ts").mutationContext>,
-		): any;
-		(arg0: any): any;
-	},
-) {
+type MutationJob = ReturnType<typeof catalog>["jobs"][number];
+type ReadBaseline = (
+	context: ReturnType<typeof mutationContext>,
+) => Baseline | null;
+type StageSummary = Awaited<ReturnType<typeof runStage>>["summary"];
+
+function current(job: MutationJob | undefined, readBaseline: ReadBaseline) {
 	if (!job) return null;
 	const state = readBaseline(job.context);
 	if (state?.inputDigest !== job.context.inputDigest) return null;
@@ -64,23 +53,13 @@ function current(
 	};
 }
 function summarize(
-	jobs: any[],
+	jobs: MutationJob[],
 	selected: boolean,
-	evidenceJobs: any[],
-	readBaseline: {
-		(
-			context: ReturnType<typeof import("./mutation-state.ts").mutationContext>,
-		): any;
-		(
-			context: ReturnType<typeof import("./mutation-state.ts").mutationContext>,
-		): any;
-		(arg0: any): any;
-	},
+	evidenceJobs: MutationJob[],
+	readBaseline: ReadBaseline,
 ) {
 	const workspaces = [];
-	for (const workspace of [
-		...new Set(jobs.map((job: { workspace: any }) => job.workspace)),
-	]) {
+	for (const workspace of [...new Set(jobs.map((job) => job.workspace))]) {
 		const unit = evidenceJobs.find(
 			(job: { workspace: unknown; suite: string }) =>
 				job.workspace === workspace && job.suite === "unit",
@@ -91,15 +70,13 @@ function summarize(
 		);
 		const u = current(unit, readBaseline),
 			i = current(integration, readBaseline);
-		const applicable = (file: any) =>
+		const applicable = (file: string) =>
 			Boolean(integration?.sourceFiles.includes(file));
 		const targets = [
 			...new Set(
 				jobs
 					.filter((job: { workspace: unknown }) => job.workspace === workspace)
-					.flatMap((job: { mutate: any; sourceFiles: any }) =>
-						selected ? job.mutate : job.sourceFiles,
-					),
+					.flatMap((job) => (selected ? job.mutate : job.sourceFiles)),
 			),
 		];
 		const mutants = combineStages(
@@ -110,15 +87,17 @@ function summarize(
 		).filter((mutant) => targets.includes(mutant.file));
 		// No report is not an empty, complete baseline. Discovery must cover every
 		// eligible file, including files with zero generated mutants.
-		const discovered = [unit ?? integration].filter(Boolean).every((job) => {
-			const state = current(job, readBaseline);
-			const expected = targets;
-			return (
-				!expected.length ||
-				(state?.discovery &&
-					expected.every((file) => state.discovery.selected.includes(file)))
-			);
-		});
+		const discovered = [unit ?? integration]
+			.filter((job) => job !== undefined)
+			.every((job) => {
+				const selectedFiles = current(job, readBaseline)?.discovery?.selected;
+				const expected = targets;
+				return (
+					!expected.length ||
+					(selectedFiles &&
+						expected.every((file) => selectedFiles.includes(file)))
+				);
+			});
 		const counts = resultCounts(mutants);
 		workspaces.push({
 			workspace,
@@ -127,27 +106,33 @@ function summarize(
 			discovered,
 			complete: discovered && counts.pending === 0,
 			inputs: Object.fromEntries(
-				[unit, integration].filter(Boolean).map((job) => [
-					job.suite,
-					{
-						key: job.context.key,
-						inputDigest: job.context.inputDigest,
-						fresh: Boolean(current(job, readBaseline)),
-					},
-				]),
+				[unit, integration]
+					.filter((job) => job !== undefined)
+					.map((job) => [
+						job.suite,
+						{
+							key: job.context.key,
+							inputDigest: job.context.inputDigest,
+							fresh: Boolean(current(job, readBaseline)),
+						},
+					]),
 			),
 			staleFiles: Object.fromEntries(
-				[unit, integration].filter(Boolean).map((job) => {
-					const state = readBaseline(job.context);
-					return [
-						job.suite,
-						Object.keys(state?.report.files ?? {}).filter(
-							(file) =>
-								(state.provenance?.[file] ?? state.inputDigest) !==
-								job.context.inputDigest,
-						),
-					];
-				}),
+				[unit, integration]
+					.filter((job) => job !== undefined)
+					.map((job) => {
+						const state = readBaseline(job.context);
+						return [
+							job.suite,
+							state
+								? Object.keys(state.report.files).filter(
+										(file) =>
+											(state.provenance?.[file] ?? state.inputDigest) !==
+											job.context.inputDigest,
+									)
+								: [],
+						];
+					}),
 			),
 			mutants,
 		});
@@ -191,7 +176,7 @@ export async function coordinate() {
 	if (
 		!process.env.GITHUB_ACTIONS &&
 		!values.inventory &&
-		(!values.package || packages!.length !== 1 || budgetMs > 300_000)
+		(!values.package || packages?.length !== 1 || budgetMs > 300_000)
 	)
 		throw new Error(
 			"Local diagnostics require --package and a budget of at most 300 seconds including shutdown. Build baselines in CI.",
@@ -199,7 +184,7 @@ export async function coordinate() {
 	const root = git(process.cwd(), "rev-parse", "--show-toplevel");
 	const full = catalog(root, {
 		scope: values.inventory ? "all" : values.scope,
-		base: values.base!,
+		base: values.base,
 	});
 	if (values.inventory) {
 		console.log(JSON.stringify(full.inventory, null, 2));
@@ -211,10 +196,7 @@ export async function coordinate() {
 				`No enabled stages for ${name}; see mutation.inventory.json`,
 			);
 	const jobs = full.jobs
-		.filter(
-			(job) =>
-				!packages || packages!.includes(job.workspace.split("/").at(-1)!),
-		)
+		.filter((job) => !packages || packages.includes(basename(job.workspace)))
 		.filter((job) => !values.suite || job.suite === values.suite);
 	if (!jobs.length)
 		throw new Error(
@@ -224,13 +206,43 @@ export async function coordinate() {
 	const output = join(root, "reports/mutation");
 	mkdirSync(output, { recursive: true });
 	const run = mkdtempSync(join(output, "run-"));
-	let scheduling: { cursor: string | null; attempts: Record<string, any> } = {
+	let scheduling: CheckpointScheduling = {
 		cursor: null,
 		attempts: {},
 	};
 	let remote = "offline";
 
-	const summary: Record<string, any> = {
+	const summary: {
+		outcome: string;
+		scope: string;
+		budgetSeconds: number;
+		publicationReserveSeconds: number;
+		workerLimit: number;
+		runtime: MutationJob["context"]["compatibility"]["runtime"] | undefined;
+		runtimeDiagnostics:
+			| MutationJob["context"]["compatibility"]["diagnostics"]
+			| undefined;
+		remote: string;
+		stages: StageSummary[];
+		checkpointSaved: boolean;
+		inventory: unknown;
+		commit: string;
+		inputIdentity: string;
+		preparation?: { outcome: string; elapsedSeconds: number };
+		diagnostic?: string;
+		error?: string;
+		workspaces?: ReturnType<typeof summarize>;
+		selectedWorkspaces?: ReturnType<typeof summarize>;
+		processed?: number;
+		total?: number;
+		fullBaselineComplete?: boolean;
+		fullEligibleTotal?: number | null;
+		selectedScopeComplete?: boolean;
+		scheduling?: CheckpointScheduling;
+		publicationError?: string;
+		publicationSeconds?: number;
+		elapsedSeconds?: number;
+	} = {
 		outcome: "completed",
 		scope: values.files ? "representative" : values.scope,
 		budgetSeconds: budgetMs / 1000,
@@ -248,13 +260,13 @@ export async function coordinate() {
 		),
 	};
 	let start = performance.now();
-	const baselines = new Map();
+	const baselines = new Map<string, Baseline | null>();
 	const readBaseline = (
 		context: ReturnType<typeof import("./mutation-state.ts").mutationContext>,
 	) => {
 		if (!baselines.has(context.key))
 			baselines.set(context.key, restoreBaseline(context));
-		return baselines.get(context.key);
+		return baselines.get(context.key) ?? null;
 	};
 	let cancelled = false;
 	const cancellation = new AbortController();
@@ -294,7 +306,8 @@ export async function coordinate() {
 					? "default-branch-checkpoint"
 					: "unavailable-bounded-cold-fallback";
 			if (imported) {
-				if (imported.importedStages) scheduling = imported.scheduling;
+				if (imported.importedStages && imported.scheduling)
+					scheduling = imported.scheduling;
 				else {
 					remote = "incompatible-default-branch-checkpoint-cold-fallback";
 					console.warn(
@@ -339,6 +352,9 @@ export async function coordinate() {
 			!process.env.GITHUB_ACTIONS &&
 			jobs.some((job) => job.mutate.length)
 		) {
+			const workspace = packages?.[0];
+			if (workspace === undefined)
+				throw new Error("Missing local diagnostic workspace");
 			const preparationStart = performance.now();
 			const remaining = executionDeadline - preparationStart;
 			const graceMs = Math.min(15_000, Math.max(0, Math.floor(remaining / 4)));
@@ -348,8 +364,8 @@ export async function coordinate() {
 							"make",
 							[
 								"build",
-								`PACKAGE=${packages![0]}`,
-								`TURBO_FLAGS=--filter=@wallpaperdb/${packages![0]}^... --concurrency=1`,
+								`PACKAGE=${workspace}`,
+								`TURBO_FLAGS=--filter=@wallpaperdb/${workspace}^... --concurrency=1`,
 							],
 							{ cwd: root, budgetMs: remaining - graceMs, graceMs },
 						)
@@ -373,7 +389,8 @@ export async function coordinate() {
 			performance.now() < executionDeadline &&
 			!cancelled
 		) {
-			const index = pending.shift()!;
+			const index = pending.shift();
+			if (index === undefined) break;
 			const job = jobs[index];
 			const unitJob = full.jobs.find(
 				(other) => other.workspace === job.workspace && other.suite === "unit",
@@ -386,7 +403,7 @@ export async function coordinate() {
 			const unitIncomplete =
 				!unit ||
 				job.mutate.some(
-					(file: any) => !unit.discovery?.selected.includes(file),
+					(file: string) => !unit.discovery?.selected.includes(file),
 				) ||
 				unitMutants.some(
 					(mutant) => job.mutate.includes(mutant.file) && !isProcessed(mutant),
@@ -466,25 +483,24 @@ export async function coordinate() {
 			baselines.delete(job.context.key);
 			const after = current(job, readBaseline);
 			const unitResults = resultIndex(unit?.report);
-			const selectedEvidence = (state: { report: any }) =>
+			const selectedEvidence = (state: Baseline | null) =>
 				[...resultIndex(state?.report)]
 					.filter(
 						([id, mutant]) =>
 							job.mutate.includes(mutant.file) &&
 							(!unit ||
 								["Survived", "NoCoverage"].includes(
-									unitResults.get(id)?.status,
+									unitResults.get(id)?.status ?? "",
 								)),
 					)
 					.map(([, mutant]) => mutant);
-			const processed = (state: any) =>
+			const processed = (state: Baseline | null) =>
 				selectedEvidence(state).filter(isProcessed).length;
 			const prior = scheduling.attempts[job.id];
+			const discoveredFiles = after?.discovery?.selected;
 			const selectedComplete =
-				after?.discovery &&
-				job.mutate.every((file: any) =>
-					after.discovery.selected.includes(file),
-				) &&
+				discoveredFiles &&
+				job.mutate.every((file) => discoveredFiles.includes(file)) &&
 				selectedEvidence(after).every(isProcessed);
 			const noProgress =
 				processed(after) <= processed(before) && !selectedComplete;
@@ -519,15 +535,12 @@ export async function coordinate() {
 			summary.processed = selected.reduce((n, w) => n + w.processed, 0);
 			summary.total = selected.reduce((n, w) => n + w.total, 0);
 			summary.fullBaselineComplete = summary.workspaces.every(
-				(workspace: { complete: any }) => workspace.complete,
+				(workspace) => workspace.complete,
 			);
 			summary.fullEligibleTotal = summary.workspaces.every(
-				(workspace: { discovered: any }) => workspace.discovered,
+				(workspace) => workspace.discovered,
 			)
-				? summary.workspaces.reduce(
-						(n: any, workspace: { total: any }) => n + workspace.total,
-						0,
-					)
+				? summary.workspaces.reduce((n, workspace) => n + workspace.total, 0)
 				: null;
 			summary.selectedScopeComplete = selected.every(
 				(workspace) => workspace.complete,

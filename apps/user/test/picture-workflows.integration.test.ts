@@ -347,10 +347,9 @@ describe('Profile picture transactions and recovery', () => {
       const importing = importer.importPending();
       try {
         await waiting;
-        const response =
-          command === 'upload'
-            ? await upload(image, pending.version)
-            : await remove(pending.version);
+        const response = await (command === 'upload'
+          ? upload(image, pending.version)
+          : remove(pending.version));
         const manual = response;
         release(new Response(new Uint8Array(image)));
         await importing;
@@ -384,8 +383,9 @@ describe('Profile picture transactions and recovery', () => {
       })
         .png()
         .toBuffer();
-      const response =
-        command === 'upload' ? await upload(image, pending.version) : await remove(pending.version);
+      const response = await (command === 'upload'
+        ? upload(image, pending.version)
+        : remove(pending.version));
       const manual = response;
       expect(manual).toMatchObject({
         version: pending.version + 1,

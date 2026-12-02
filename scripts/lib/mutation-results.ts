@@ -33,13 +33,18 @@ export function mergeReports(reports: MutationReport[]) {
 	const mutants: Map<string, Map<string, Mutant>> = new Map();
 	const testVersions: Map<string, Map<string, TestFile>> = new Map();
 	for (const report of reports) {
-		const ids = new Map();
+		const ids = new Map<string, string>();
 		for (const [name, file] of Object.entries(report.testFiles)) {
-			if (!testVersions.has(name)) testVersions.set(name, new Map());
-			const versions = testVersions.get(name)!;
-			if (!versions.has(file.source))
-				versions.set(file.source, { ...file, tests: [] });
-			const metadata = versions.get(file.source)!;
+			let versions = testVersions.get(name);
+			if (!versions) {
+				versions = new Map();
+				testVersions.set(name, versions);
+			}
+			let metadata = versions.get(file.source);
+			if (!metadata) {
+				metadata = { ...file, tests: [] };
+				versions.set(file.source, metadata);
+			}
 			for (const test of file.tests) {
 				const id = hash(
 					JSON.stringify([name, file.source, test.name, test.location]),
@@ -50,42 +55,45 @@ export function mergeReports(reports: MutationReport[]) {
 			}
 		}
 		for (const [name, file] of Object.entries(report.files)) {
-			if (result.files[name]?.source !== file.source) {
+			let entries = mutants.get(name);
+			if (!entries || result.files[name]?.source !== file.source) {
 				result.files[name] = { ...file, mutants: [] };
-				mutants.set(name, new Map());
+				entries = new Map();
+				mutants.set(name, entries);
 			}
 			for (const mutant of file.mutants) {
 				const id = mutationId(name, file.source, mutant);
-				const previous = mutants.get(name)!.get(id);
+				const previous = entries.get(id);
 				const outcomes = [
 					...new Set(
 						[previous, mutant].flatMap(
 							(m) =>
-								m?.conflictingStatuses ?? (isProcessed(m) ? [m!.status] : []),
+								m?.conflictingStatuses ??
+								(m && isProcessed(m) ? [m.status] : []),
 						),
 					),
 				].sort();
 				if (outcomes.length > 1) {
 					// Conflicting evidence stays visible across later partial snapshots.
 					// RuntimeError prevents native reuse and cannot inflate the kill rate.
-					mutants.get(name)!.set(id, {
+					entries.set(id, {
 						...mutant,
 						id,
 						status: "RuntimeError",
 						statusReason: `Conflicting checkpoint outcomes: ${outcomes.join(", ")}`,
 						conflictingStatuses: outcomes,
-						coveredBy: mutant.coveredBy?.map((t: any) => ids.get(t) ?? t),
+						coveredBy: mutant.coveredBy?.map((t) => ids.get(t) ?? t),
 						killedBy: [],
 					});
 					continue;
 				}
 				// A partial writer cannot erase completed progress from another writer.
 				if (!previous || isProcessed(mutant) || !isProcessed(previous))
-					mutants.get(name)!.set(id, {
+					entries.set(id, {
 						...mutant,
 						id,
-						coveredBy: mutant.coveredBy?.map((t: any) => ids.get(t) ?? t),
-						killedBy: mutant.killedBy?.map((t: any) => ids.get(t) ?? t),
+						coveredBy: mutant.coveredBy?.map((t) => ids.get(t) ?? t),
+						killedBy: mutant.killedBy?.map((t) => ids.get(t) ?? t),
 					});
 			}
 		}
@@ -106,14 +114,15 @@ export function mergeReports(reports: MutationReport[]) {
 	for (const [name, versions] of testVersions) {
 		const candidates = [...versions.values()];
 		const evidence = candidates.filter((file) =>
-			file.tests.some((test: { id: any }) => terminalTests.has(test.id)),
+			file.tests.some((test) => terminalTests.has(test.id)),
 		);
 		// A plan-only snapshot cannot replace metadata backing retained results.
-		result.testFiles[name] = evidence.at(-1) ?? candidates.at(-1)!;
+		const metadata = evidence.at(-1) ?? candidates.at(-1);
+		if (metadata) result.testFiles[name] = metadata;
 	}
 	const availableTests = new Set(
 		Object.values(result.testFiles).flatMap((file) =>
-			file.tests.map((test: { id: any }) => test.id),
+			file.tests.map((test) => test.id),
 		),
 	);
 	for (const mutant of retained) {
@@ -137,7 +146,7 @@ export function mergeReports(reports: MutationReport[]) {
 export function resultIndex(report: MutationReport | undefined) {
 	return new Map(
 		Object.entries(report?.files ?? {}).flatMap(([name, file]) =>
-			file.mutants.map((mutant: any) => [
+			file.mutants.map((mutant) => [
 				mutationId(name, file.source, mutant),
 				{ ...mutant, file: name },
 			]),

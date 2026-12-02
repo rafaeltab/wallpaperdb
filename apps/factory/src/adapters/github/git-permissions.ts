@@ -7,7 +7,7 @@ export function gitPermissionObservations(config: {
   base: string;
   branch: string;
 }) {
-  const branch = 'refs/heads/' + config.branch;
+  const branch = `refs/heads/${config.branch}`;
   const observe = (operation: 'git-fetch' | 'git-push', args: string[]) =>
     Effect.gen(function* () {
       const result = yield* Effect.promise(async (signal) => {

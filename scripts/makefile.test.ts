@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
 	copyFileSync,
@@ -252,7 +253,7 @@ test("Ingestor caches distinguish scheduling modes only for instrumentation task
 		expect(result.status, result.stderr).toBe(0);
 		return new Map(
 			JSON.parse(result.stdout).tasks.map(
-				(task: { taskId: any; hash: any }) => [task.taskId, task.hash],
+				(task: { taskId: string; hash: string }) => [task.taskId, task.hash],
 			),
 		);
 	});
@@ -392,7 +393,7 @@ test("E2E task graphs retain shared infrastructure and product/operations browse
 				task.task === "test:e2e" && task.command !== "<NONEXISTENT>",
 		);
 		expect(
-			tasks.map((task: { package: any }) => task.package).sort(),
+			tasks.map((task: { package: string }) => task.package).sort(),
 		).toStrictEqual(expected);
 	}
 });
@@ -417,7 +418,7 @@ test("test task graphs do not build production images", () => {
 		expect(
 			tasks
 				.filter((task: { task: string }) => task.task === "build:docker")
-				.map((task: { taskId: any }) => task.taskId),
+				.map((task: { taskId: string }) => task.taskId),
 		).toStrictEqual([]);
 	}
 });
@@ -595,10 +596,9 @@ test("default goal is help, even with worktree configuration", () => {
 test("all public targets are documented, phony, and advertised", () => {
 	const source = readFileSync("Makefile", "utf8");
 	const targets = [...source.matchAll(/^([a-z][a-z0-9-]*):.*$/gm)];
-	const phony = source
-		.replace(/\\\n/g, " ")
-		.match(/^\.PHONY: (.*)$/m)![1]
-		.split(/\s+/);
+	const declaration = source.replace(/\\\n/g, " ").match(/^\.PHONY: (.*)$/m);
+	assert.ok(declaration, "Expected the Makefile .PHONY declaration");
+	const phony = declaration[1].split(/\s+/);
 	const help = spawnSync("make", ["--no-print-directory", "help"], {
 		encoding: "utf8",
 		env,

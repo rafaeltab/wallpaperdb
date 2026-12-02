@@ -1,4 +1,4 @@
-import { Effect } from 'effect';
+import type { Effect } from 'effect';
 import { z } from 'zod';
 import type { Unavailable } from '../../capabilities/job/index.js';
 import { runInContext } from './context.js';
@@ -132,7 +132,8 @@ async function openPrerequisite(
       signal
     )
   );
-  const ignored = config.ignoredCiChecks ? await runInContext(config.ignoredCiChecks, signal) : [];
+  let ignored: readonly string[] = [];
+  if (config.ignoredCiChecks) ignored = await runInContext(config.ignoredCiChecks, signal);
   if (!valid(assertion, current, evidence, ignored)) return null;
   if (config.fetchIncludedCode)
     await command(

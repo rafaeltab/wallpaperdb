@@ -164,7 +164,7 @@ it('keeps telemetry disabled despite an ambient OTLP endpoint', async () => {
     path: process.env.PATH,
   };
   process.env.FACTORY_FIXTURE = host.configFile;
-  process.env.PATH = host.directory + ':' + previous.path;
+  process.env.PATH = `${host.directory}:${previous.path}`;
   let exports = 0;
   const collector = createServer((request, response) => {
     exports++;

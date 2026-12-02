@@ -5,6 +5,24 @@ import path from "node:path";
 import { expect, test, type TestContext } from "vitest";
 import { fileURLToPath } from "node:url";
 
+// Coverage payloads can omit positions or carry null columns before normalization.
+type FixturePosition = { line?: number; column?: number | null };
+type FixtureSpan = { start: FixturePosition; end: FixturePosition };
+type CorruptibleCoverage = {
+	statementMap: { 0: FixtureSpan };
+	s: { 0: number };
+	fnMap: Record<
+		number,
+		{ name: string; decl: FixtureSpan; loc: FixtureSpan; line: number }
+	>;
+	f: Record<number, number>;
+	branchMap: Record<
+		number,
+		{ type: string; loc: FixtureSpan; locations: FixtureSpan[] }
+	>;
+	b: Record<number, number[]>;
+};
+
 const repository = fileURLToPath(new URL("../", import.meta.url));
 
 function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
@@ -29,7 +47,7 @@ function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
 	const span = { start: { line: 1, column: 0 }, end: { line: 1, column: 40 } };
 	const coverage = (
 		source: string | NodeJS.ArrayBufferView<ArrayBufferLike>,
-		data: Record<string, unknown>,
+		data: object,
 	) => {
 		fs.writeFileSync(path.join(root, sourcePath), source);
 		fs.writeFileSync(
@@ -134,9 +152,19 @@ test("Vitest 5 line-end columns and implicit else locations preserve uncovered d
 		end: { line: end, column: null },
 	});
 	const declaration = line(1, 9);
-	const statementMap: Record<number, any> = { 0: declaration };
+	const statementMap: Record<number, ReturnType<typeof line>> = {
+		0: declaration,
+	};
 	const hits: Record<number, number> = { 0: 1 };
-	const branchMap: Record<number, any> = {};
+	const branchMap: Record<
+		number,
+		{
+			type: string;
+			line: number;
+			loc: ReturnType<typeof line>;
+			locations: FixtureSpan[];
+		}
+	> = {};
 	const branches: Record<number, number[]> = {};
 	for (let index = 1; index <= 7; index++) {
 		statementMap[index] = line(index + 1);
@@ -217,9 +245,19 @@ test("an uncalled wrapped callback fails threshold 30 and passes equality at 56"
 		end: { line: end, column: null },
 	});
 	const declaration = line(1, 9);
-	const statementMap: Record<number, any> = { 0: declaration };
+	const statementMap: Record<number, ReturnType<typeof line>> = {
+		0: declaration,
+	};
 	const s: Record<number, number> = { 0: 1 };
-	const branchMap: Record<number, any> = {};
+	const branchMap: Record<
+		number,
+		{
+			type: string;
+			line: number;
+			loc: ReturnType<typeof line>;
+			locations: FixtureSpan[];
+		}
+	> = {};
 	const b: Record<number, number[]> = {};
 	for (let index = 1; index <= 7; index++) {
 		statementMap[index] = line(index + 1);
@@ -271,31 +309,31 @@ test("an uncalled wrapped callback fails threshold 30 and passes equality at 56"
 for (const [name, corrupt] of [
 	[
 		"negative column",
-		(data: Record<string, any>) => {
+		(data: CorruptibleCoverage) => {
 			data.statementMap[0].end.column = -1;
 		},
 	],
 	[
 		"null start column",
-		(data: Record<string, any>) => {
+		(data: CorruptibleCoverage) => {
 			data.statementMap[0].start.column = null;
 		},
 	],
 	[
 		"missing end column",
-		(data: Record<string, any>) => {
+		(data: CorruptibleCoverage) => {
 			delete data.statementMap[0].end.column;
 		},
 	],
 	[
 		"negative counter",
-		(data: Record<string, any>) => {
+		(data: CorruptibleCoverage) => {
 			data.s[0] = -1;
 		},
 	],
 	[
 		"missing branch locations",
-		(data: Record<string, any>) => {
+		(data: CorruptibleCoverage) => {
 			data.branchMap[0] = {
 				type: "if",
 				loc: data.statementMap[0],
@@ -314,7 +352,7 @@ for (const [name, corrupt] of [
 			start: { line: 1, column: 0 },
 			end: { line: 1, column: 40 },
 		});
-		const data: Record<string, any> = {
+		const data: CorruptibleCoverage = {
 			statementMap: { 0: span() },
 			s: { 0: 1 },
 			fnMap: { 0: { name: "identity", decl: span(), loc: span(), line: 1 } },

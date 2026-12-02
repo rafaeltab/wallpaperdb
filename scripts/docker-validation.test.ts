@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 type Workload = import("node:child_process").ChildProcessWithoutNullStreams & {
 	done: Promise<{
 		status: number | null;
@@ -41,7 +42,7 @@ test("Make automatically coordinates CI and integration, and provides queue stat
 			],
 			{ encoding: "utf8", env: { ...process.env, MAKEFLAGS: "", MFLAGS: "" } },
 		);
-		expect(result!.status, result.stderr).toBe(0);
+		expect(result.status, result.stderr).toBe(0);
 		expect(result.stdout).toMatch(/docker-validation\.ts/);
 	}
 });
@@ -50,7 +51,7 @@ function fixture(t: TestContext & object) {
 	const root = mkdtempSync(join(tmpdir(), "wallpaperdb-docker-queue-test-"));
 	const children: Workload[] = [];
 	function closedWithin(
-		child: { done: Promise<any> },
+		child: Pick<Workload, "done">,
 		milliseconds: number | undefined,
 	) {
 		return new Promise<boolean>((resolve) => {
@@ -98,9 +99,7 @@ function fixture(t: TestContext & object) {
 					).toBeTruthy();
 				}),
 			);
-			const failures = results.filter(
-				(result) => result!.status === "rejected",
-			);
+			const failures = results.filter((result) => result.status === "rejected");
 			if (failures.length)
 				throw new AggregateError(
 					failures.map((result) => result.reason),
@@ -111,12 +110,12 @@ function fixture(t: TestContext & object) {
 		}
 	}
 	t.onTestFinished(cleanup);
-	const env: NodeJS.ProcessEnv = {
+	const env: NodeJS.ProcessEnv & { DOCKER_VALIDATION_LOCK_FILE: string } = {
 		...process.env,
 		DOCKER_VALIDATION_LOCK_FILE: join(root, "host.lock"),
 		DOCKER_VALIDATION_TIMEOUT: "5",
 	};
-	function start(label: string, code: any, options = {}) {
+	function start(label: string, code: string, options = {}) {
 		const workloadFile = join(root, `workload-${children.length}.pid`);
 		const child = spawn(
 			process.execPath,
@@ -162,7 +161,7 @@ function fixture(t: TestContext & object) {
 			env,
 			encoding: "utf8",
 		});
-		expect(result!.status, result.stderr).toBe(0);
+		expect(result.status, result.stderr).toBe(0);
 		return result.stdout;
 	}
 	return { root, env, start, status, cleanup };
@@ -209,38 +208,7 @@ test("fixture teardown kills a coordinator that cannot process SIGTERM", async (
 });
 
 async function until(
-	check: {
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): boolean;
-		(): any;
-	},
+	check: () => boolean,
 	details = () => "",
 	timeoutMs = 5000,
 ) {
@@ -295,7 +263,7 @@ test("Docker validation exposes the owner and executes waiting work in admission
 	owner.stdin.end();
 	for (const child of [owner, second, third] as const) {
 		const result = await child.done;
-		expect(result!.status, result.output).toBe(0);
+		expect(result.status, result.output).toBe(0);
 		expect(result.output).toMatch(/waited .*execution/);
 	}
 	expect(readFileSync(join(f.root, "order"), "utf8")).toBe("second\nthird\n");
@@ -333,7 +301,7 @@ test("validation coordinates with legacy flock users without replacing the lock"
 	const legacy = spawn(
 		"flock",
 		[
-			f.env.DOCKER_VALIDATION_LOCK_FILE!,
+			f.env.DOCKER_VALIDATION_LOCK_FILE,
 			process.execPath,
 			"-e",
 			"require('node:fs').writeFileSync(process.argv[1], ''); process.stdin.resume()",
@@ -349,7 +317,7 @@ test("validation coordinates with legacy flock users without replacing the lock"
 	await until(() => f.status().includes("waiting: new"));
 	legacy.stdin.end();
 	const result = await waiting.done;
-	expect(result!.status, result.output).toBe(0);
+	expect(result.status, result.output).toBe(0);
 });
 
 test("a later blocking flock user cannot repeatedly overtake the queue head", async (t) => {
@@ -357,7 +325,7 @@ test("a later blocking flock user cannot repeatedly overtake the queue head", as
 	const owner = spawn(
 		"flock",
 		[
-			f.env.DOCKER_VALIDATION_LOCK_FILE!,
+			f.env.DOCKER_VALIDATION_LOCK_FILE,
 			process.execPath,
 			"-e",
 			"require('node:fs').writeFileSync(process.argv[1], ''); process.stdin.resume()",
@@ -376,13 +344,13 @@ test("a later blocking flock user cannot repeatedly overtake the queue head", as
 	);
 	await until(() => f.status().includes("waiting: queued"));
 	await until(
-		() => blockedFlockWaiters(f.env.DOCKER_VALIDATION_LOCK_FILE!) === 1,
+		() => blockedFlockWaiters(f.env.DOCKER_VALIDATION_LOCK_FILE) === 1,
 		queued.output,
 	);
 	const legacy = spawn(
 		"flock",
 		[
-			f.env.DOCKER_VALIDATION_LOCK_FILE!,
+			f.env.DOCKER_VALIDATION_LOCK_FILE,
 			process.execPath,
 			"-e",
 			"require('node:fs').appendFileSync(process.argv[1], 'legacy\\n')",
@@ -397,11 +365,11 @@ test("a later blocking flock user cannot repeatedly overtake the queue head", as
 		legacy.once("close", resolve),
 	);
 	await until(
-		() => blockedFlockWaiters(f.env.DOCKER_VALIDATION_LOCK_FILE!) === 2,
+		() => blockedFlockWaiters(f.env.DOCKER_VALIDATION_LOCK_FILE) === 2,
 	);
 	owner.stdin.end();
 	const result = await queued.done;
-	expect(result!.status, result.output).toBe(0);
+	expect(result.status, result.output).toBe(0);
 	expect(await legacyDone).toBe(0);
 	expect(readFileSync(join(f.root, "order"), "utf8")).toBe("queued\nlegacy\n");
 });
@@ -411,7 +379,7 @@ test("a queue head waiting on a legacy lock cancels without waiting for its dead
 	const owner = spawn(
 		"flock",
 		[
-			f.env.DOCKER_VALIDATION_LOCK_FILE!,
+			f.env.DOCKER_VALIDATION_LOCK_FILE,
 			process.execPath,
 			"-e",
 			"require('node:fs').writeFileSync(process.argv[1], ''); process.stdin.resume()",
@@ -431,16 +399,17 @@ test("a queue head waiting on a legacy lock cancels without waiting for its dead
 	);
 	await until(() => f.status().includes("waiting: cancelled"));
 	await until(
-		() => blockedFlockWaiters(f.env.DOCKER_VALIDATION_LOCK_FILE!) === 1,
+		() => blockedFlockWaiters(f.env.DOCKER_VALIDATION_LOCK_FILE) === 1,
 		queued.output,
 	);
-	let result: { status: any; output: string | undefined } | undefined;
-	queued.done.then((value: any) => {
+	let result: Awaited<Workload["done"]> | undefined;
+	queued.done.then((value) => {
 		result = value;
 	});
 	queued.kill("SIGTERM");
 	await until(() => result !== undefined);
-	expect(result!.status, result!.output).toBe(143);
+	assert.ok(result, "Expected interrupted workload to finish");
+	expect(result.status, result.output).toBe(143);
 	expect(existsSync(join(f.root, "wrong"))).toBe(false);
 	owner.stdin.end();
 	expect((await f.start("next", "process.exit(0)").done).status).toBe(0);
@@ -502,7 +471,7 @@ while (!fs.existsSync('reap-child') && Date.now() < deadline) Atomics.wait(barri
 		owner.stdin.end();
 		expect((await owner.done).status).toBe(0);
 		const result = await next.done;
-		expect(result!.status, result.output).toBe(0);
+		expect(result.status, result.output).toBe(0);
 		const zombie = readFileSync(`/proc/${pid}/stat`, "utf8");
 		expect(zombie.slice(zombie.lastIndexOf(")") + 2)).toMatch(/^Z /);
 		expect(existsSync(join(f.root, "wrong"))).toBe(false);
@@ -524,12 +493,12 @@ test("a nested coordinated command borrows its inherited lock instead of waiting
 		`const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, [${JSON.stringify(runner)}, '--label', 'inner', '--', process.execPath, '-e', 'process.exit(19)'], { stdio: ['inherit', 'inherit', 'inherit', 3] }).status)`,
 	);
 	const result = await nested.done;
-	expect(result!.status, result.output).toBe(19);
+	expect(result.status, result.output).toBe(19);
 });
 
 test("an unlocked descriptor for the same inode is rejected without acquiring a lease", (t) => {
 	const f = fixture(t);
-	const fd = openSync(f.env.DOCKER_VALIDATION_LOCK_FILE!, "w", 0o600);
+	const fd = openSync(f.env.DOCKER_VALIDATION_LOCK_FILE, "w", 0o600);
 	t.onTestFinished(() => closeSync(fd));
 	const result = spawnSync(
 		process.execPath,
@@ -547,14 +516,14 @@ test("an unlocked descriptor for the same inode is rejected without acquiring a 
 			env: {
 				...f.env,
 				WALLPAPERDB_DOCKER_LEASE_FD: "3",
-				WALLPAPERDB_DOCKER_LEASE_FILE: f.env.DOCKER_VALIDATION_LOCK_FILE!,
+				WALLPAPERDB_DOCKER_LEASE_FILE: f.env.DOCKER_VALIDATION_LOCK_FILE,
 			},
 		},
 	);
-	expect(result!.status, result.stdout + result.stderr).toBe(1);
+	expect(result.status, result.stdout + result.stderr).toBe(1);
 	expect(result.stderr).toMatch(/Inherited Docker lease does not own/);
 	expect(existsSync(join(f.root, "wrong"))).toBe(false);
-	expect(existsSync(`${f.env.DOCKER_VALIDATION_LOCK_FILE!}.queue`)).toBe(false);
+	expect(existsSync(`${f.env.DOCKER_VALIDATION_LOCK_FILE}.queue`)).toBe(false);
 	expect(readFileSync(`/proc/self/fdinfo/${fd}`, "utf8")).not.toMatch(
 		/^lock:/m,
 	);
@@ -567,7 +536,7 @@ test("a nested launcher that drops the descriptor fails clearly before execution
 		`const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, [${JSON.stringify(runner)}, '--label', 'inner', '--', process.execPath, '-e', "require('node:fs').writeFileSync('wrong', '')"], { stdio: 'inherit' }).status)`,
 	);
 	const result = await nested.done;
-	expect(result!.status, result.output).toBe(1);
+	expect(result.status, result.output).toBe(1);
 	expect(result.output).toMatch(
 		/Cannot reuse inherited Docker lock descriptor/,
 	);
@@ -586,7 +555,7 @@ test("killing a coordinator keeps the host locked until its surviving command ex
 	owner.kill("SIGKILL");
 	await exited;
 	expect(
-		spawnSync("flock", ["-n", f.env.DOCKER_VALIDATION_LOCK_FILE!, "true"])
+		spawnSync("flock", ["-n", f.env.DOCKER_VALIDATION_LOCK_FILE, "true"])
 			.status,
 	).not.toBe(0);
 	const next = f.start("next", "require('node:fs').writeFileSync('next', '')");
@@ -597,7 +566,7 @@ test("killing a coordinator keeps the host locked until its surviving command ex
 	expect(existsSync(join(f.root, "next"))).toBe(false);
 	writeFileSync(join(f.root, "release"), "");
 	const result = await next.done;
-	expect(result!.status, result.output).toBe(0);
+	expect(result.status, result.output).toBe(0);
 });
 
 test("interruption completes promptly when the workload group exits", async (t) => {
@@ -607,15 +576,16 @@ test("interruption completes promptly when the workload group exits", async (t) 
 		"process.on('SIGTERM', () => process.exit(0)); require('node:fs').writeFileSync('started', ''); process.stdin.resume()",
 	);
 	await until(() => existsSync(join(f.root, "started")));
-	let result: { status: any; output: string | undefined } | undefined;
-	child.done.then((value: any) => {
+	let result: Awaited<Workload["done"]> | undefined;
+	child.done.then((value) => {
 		result = value;
 	});
 	child.kill("SIGTERM");
 	await until(() => result !== undefined, child.output, 2000);
-	expect(result!.status, result!.output).toBe(143);
+	assert.ok(result, "Expected interrupted workload to finish");
+	expect(result.status, result.output).toBe(143);
 	expect(
-		spawnSync("flock", ["-n", f.env.DOCKER_VALIDATION_LOCK_FILE!, "true"])
+		spawnSync("flock", ["-n", f.env.DOCKER_VALIDATION_LOCK_FILE, "true"])
 			.status,
 	).toBe(0);
 });
@@ -652,7 +622,7 @@ for (const inherit of [true, false] as const) {
 			}
 		});
 		expect(
-			spawnSync("flock", ["-n", f.env.DOCKER_VALIDATION_LOCK_FILE!, "true"])
+			spawnSync("flock", ["-n", f.env.DOCKER_VALIDATION_LOCK_FILE, "true"])
 				.status,
 		).toBe(0);
 	});

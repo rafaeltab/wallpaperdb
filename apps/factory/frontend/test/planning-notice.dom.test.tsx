@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
 import { FactoryApp } from '../src/canvas/app.js';
 import { FactoryClient } from '../src/canvas/client.js';
+import { requireFixture } from '../../test/fixtures/required.js';
 
 afterEach(() => {
   cleanup();
@@ -69,7 +70,10 @@ it('requires an explicit seen acknowledgement for the displayed failures and kee
     if (init?.method === 'POST') {
       const command = JSON.parse(String(init.body));
       posted.push(command);
-      const notice = board.meta.factory.planning.notice!;
+      const notice = requireFixture(
+        board.meta.factory.planning.notice,
+        'board.meta.factory.planning.notice'
+      );
       const next =
         posted.length === 1
           ? {
@@ -143,7 +147,13 @@ it('requires an explicit seen acknowledgement for the displayed failures and kee
         ...board.meta.factory,
         planning: {
           ...board.meta.factory.planning,
-          notice: { ...board.meta.factory.planning.notice!, version: 'first-v2' },
+          notice: {
+            ...requireFixture(
+              board.meta.factory.planning.notice,
+              'board.meta.factory.planning.notice'
+            ),
+            version: 'first-v2',
+          },
         },
       },
     },

@@ -519,7 +519,7 @@ export function t3Restacker(
           (message) =>
             message.role === 'user' &&
             (message.text.includes(`Factory instruction ${operation.id}:review.`) ||
-              message.text.includes(`\"${operation.id}:review\"`))
+              message.text.includes(`"${operation.id}:review"`))
         )
       )
         return {

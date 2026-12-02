@@ -10,11 +10,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importBaseline } from "./mutation-state.ts";
-import { importCheckpoint } from "./mutation-checkpoint.ts";
+import {
+	importCheckpoint,
+	type CheckpointScheduling,
+} from "./mutation-checkpoint.ts";
 
 const execFileAsync = promisify(execFile);
+type WorkflowRun = { databaseId: number; createdAt: string; event: string };
 const events = ["schedule", "workflow_dispatch", "push"];
-const runListArgs = (branch: any, event: string) => [
+const runListArgs = (branch: string, event: string) => [
 	"run",
 	"list",
 	"--workflow",
@@ -30,20 +34,12 @@ const runListArgs = (branch: any, event: string) => [
 	"--json",
 	"databaseId,event,createdAt",
 ];
-function newestTrustedRuns(runs: any[]) {
+function newestTrustedRuns(runs: WorkflowRun[]) {
 	return [
 		...new Map(
 			runs
-				.filter(
-					(run: { databaseId: number; createdAt: string; event: string }) =>
-						events.includes(run.event),
-				)
-				.map(
-					(run: { databaseId: number; createdAt: string; event: string }) => [
-						run.databaseId,
-						run,
-					],
-				),
+				.filter((run) => events.includes(run.event))
+				.map((run) => [run.databaseId, run]),
 		).values(),
 	]
 		.sort(
@@ -53,10 +49,7 @@ function newestTrustedRuns(runs: any[]) {
 		)
 		.slice(0, 5);
 }
-function trustedRuns(
-	gh: { (...args: any[]): string; (arg0: any): string },
-	branch: any,
-) {
+function trustedRuns(gh: (...args: string[]) => string, branch: string) {
 	return newestTrustedRuns(
 		events.flatMap((event) => JSON.parse(gh(...runListArgs(branch, event)))),
 	);
@@ -65,45 +58,12 @@ function trustedRuns(
 /** One repository artifact transfer, with an aggregate deadline outside execution. */
 export async function downloadCheckpoint(
 	root: string,
-	jobs: {
-		id: string;
-		workspace: string;
-		suite: string;
-		config: unknown;
-		sourceFiles: string[];
-		mutate: string[];
-		context: {
-			root: any;
-			workspace: any;
-			suite: any;
-			config: any;
-			compatibility: {
-				runtime: {
-					node: string;
-					versions: NodeJS.ProcessVersions;
-					platform: NodeJS.Platform;
-					arch: NodeJS.Architecture;
-					os: { [k: string]: string };
-					libc: any;
-				};
-				diagnostics: { kernelRelease: string };
-				tools: any[][];
-				configDigest: string;
-				externalInputsDigest: string;
-				environmentDigest: string;
-			};
-			key: string;
-			inputDigest: string;
-			watchRoots: any[];
-			cacheDirectory: string;
-		};
-		scope: string;
-	}[],
+	jobs: Parameters<typeof importCheckpoint>[1],
 	invocationDeadline = Infinity,
 	signal: AbortSignal | undefined,
 ) {
 	const importedStages = new Set();
-	let scheduling: any;
+	let scheduling: CheckpointScheduling | undefined;
 	let validArtifact = false;
 	await visitCheckpoints(root, invocationDeadline, signal, (file: string) => {
 		const imported = importCheckpoint(root, jobs, file);
@@ -125,14 +85,10 @@ export async function downloadCheckpoint(
 }
 
 async function visitCheckpoints(
-	root: any,
+	root: string,
 	invocationDeadline: number,
 	signal: AbortSignal | undefined,
-	visit: {
-		(file: string): boolean;
-		(file: string): boolean;
-		(arg0: string): any;
-	},
+	visit: (file: string) => boolean,
 ) {
 	const temp = mkdtempSync(join(tmpdir(), "mutation-repository-download-"));
 	const deadline = Math.min(performance.now() + 45_000, invocationDeadline);

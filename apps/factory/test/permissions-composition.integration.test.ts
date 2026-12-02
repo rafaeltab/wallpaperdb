@@ -4,14 +4,15 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import type { FactoryV2Snapshot } from '../src/http/index.js';
 import { protocol } from './fixtures/setup.js';
+import { requireFixture } from './fixtures/required.js';
 
 it('serves permission diagnostics and issue reads while denying automatic and manual starts', async () => {
   const host = await protocol({ origin: true });
-  vi.stubEnv('PATH', host.directory + ':' + process.env.PATH);
+  vi.stubEnv('PATH', `${host.directory}:${process.env.PATH}`);
   vi.stubEnv('FACTORY_FIXTURE', host.configFile);
   let service: Awaited<ReturnType<typeof startFactory>> | undefined;
   try {
-    const state = host.directory + '/state';
+    const state = `${host.directory}/state`;
     const updatedAt = new Date().toISOString();
     const retainedAt = Date.parse(updatedAt) - 60_000;
     const attempts = sqliteAttemptStore(state);
@@ -158,7 +159,9 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
     expect(await service.submitPreview()).toEqual({ kind: 'permissions-blocked' });
     const board = await vi.waitFor(
       async () => {
-        const board = (await service!.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+        const board = (
+          await requireFixture(service, 'service').app.inject('/api/v2/board')
+        ).json<FactoryV2Snapshot>();
         expect(board.entities.issues['issue:rafaeltab/wallpaperdb/580']?.metadata).toMatchObject({
           state: 'known',
           value: { title: 'Readable issue' },
@@ -181,7 +184,7 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
       { number: 50, linkedIssues: [580] },
     ]);
     const cancel = Object.values(board.entities.actions).find((action) => action.kind === 'cancel');
-    if (!cancel || cancel.availability.state !== 'available')
+    if (cancel?.availability.state !== 'available')
       throw new Error('Cancel is unavailable for the retained intent');
     const response = await service.app.inject({
       method: 'POST',
@@ -196,7 +199,9 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
     });
     expect(response.statusCode).toBe(202);
     await vi.waitFor(async () =>
-      expect((await service!.schedule()).localWork[0]?.control.cancelled).toBe(true)
+      expect(
+        (await requireFixture(service, 'service').schedule()).localWork[0]?.control.cancelled
+      ).toBe(true)
     );
     expect(
       (await host.calls()).filter(

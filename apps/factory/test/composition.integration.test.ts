@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from './fixtures/setup.js';
 import { sqliteObservations } from '../src/adapters/store/index.js';
+import { requireFixture } from './fixtures/required.js';
 
 const deliveryObservation = { timeout: 10000, interval: 30 };
 
@@ -51,7 +52,7 @@ it('validates host configuration before serving and composes the real driving an
     ).rejects.toThrow();
     const previous = process.env.FACTORY_FIXTURE;
     const previousPath = process.env.PATH;
-    process.env.PATH = host.directory + ':' + previousPath;
+    process.env.PATH = `${host.directory}:${previousPath}`;
     process.env.FACTORY_FIXTURE = host.configFile;
     try {
       for (const field of ['FACTORY_T3_OBSERVER_ORIGIN', 'FACTORY_T3_MCP_ENDPOINT']) {
@@ -475,7 +476,7 @@ it('refreshes GitHub on API demand while T3 inventory runs independently every f
   const { fileScheduleStore, sqliteThreads } = await import('../src/adapters/store/index.js');
   const { Effect } = await import('effect');
   await Effect.runPromise(
-    fileScheduleStore(host.directory + '/state').save({
+    fileScheduleStore(`${host.directory}/state`).save({
       revision: 0,
       concurrency: 1,
       allowance: 1,
@@ -592,7 +593,7 @@ it('refreshes GitHub on API demand while T3 inventory runs independently every f
 it('serves the live v2 producer and executes durable control commands on the existing origin', async () => {
   const host = await protocol({ origin: true });
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = host.directory + ':' + previous.path;
+  process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   let running: Awaited<ReturnType<typeof startFactory>> | undefined;
   try {
@@ -602,7 +603,7 @@ it('serves the live v2 producer and executes durable control commands on the exi
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
-      FACTORY_STATE: host.directory + '/state',
+      FACTORY_STATE: `${host.directory}/state`,
       FACTORY_PORT: '0',
     });
     const board = (await running.app.inject('/api/v2/board')).json();
@@ -643,7 +644,11 @@ it('serves the live v2 producer and executes durable control commands on the exi
     await vi.waitFor(
       async () =>
         expect(
-          (await running!.app.inject(`/api/v2/commands/${request.commandId}`)).json()
+          (
+            await requireFixture(running, 'running').app.inject(
+              `/api/v2/commands/${request.commandId}`
+            )
+          ).json()
         ).toMatchObject({ state: 'succeeded' }),
       { timeout: 5000, interval: 20 }
     );
@@ -724,7 +729,9 @@ it.each(['accept', 'accept-committed', 'claim', 'claim-committed', 'finish'] as 
       await vi.waitFor(
         () =>
           expect(
-            database!.prepare('SELECT * FROM injected_command_faults').all().length
+            requireFixture(database, 'database')
+              .prepare('SELECT * FROM injected_command_faults')
+              .all().length
           ).toBeGreaterThan(0),
         { timeout: 5000, interval: 20 }
       );
@@ -743,7 +750,11 @@ it.each(['accept', 'accept-committed', 'claim', 'claim-committed', 'finish'] as 
       await vi.waitFor(
         async () =>
           expect(
-            (await running!.app.inject(`/api/v2/commands/${request.commandId}`)).json()
+            (
+              await requireFixture(running, 'running').app.inject(
+                `/api/v2/commands/${request.commandId}`
+              )
+            ).json()
           ).toMatchObject({
             state: boundary === 'claim-committed' ? 'uncertain' : 'succeeded',
           }),

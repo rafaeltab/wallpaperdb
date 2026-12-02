@@ -3,6 +3,7 @@ import { chromium, expect as browserExpect } from '@playwright/test';
 import { createServer } from 'vite';
 import { expect, it } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
+import { requireFixture } from '../../test/fixtures/required.js';
 
 it('shows planning exhaustion on open, reports acknowledgement failure and keeps explicit resume separate', async () => {
   const fake = fakeV2Server({ epoch: 'planning-browser' });
@@ -92,7 +93,10 @@ it('shows planning exhaustion on open, reports acknowledgement failure and keeps
         });
       }
       acknowledged = true;
-      const notice = value.meta.factory.planning.notice!;
+      const notice = requireFixture(
+        value.meta.factory.planning.notice,
+        'value.meta.factory.planning.notice'
+      );
       value = {
         ...value,
         meta: {
@@ -151,7 +155,11 @@ it('shows planning exhaustion on open, reports acknowledgement failure and keeps
     if (thread?.metadata.state === 'known')
       await browserExpect(
         page.getByRole('link', { name: 'Planner in T3' }).first()
-      ).toHaveAttribute('href', thread.metadata.value.webUrl ?? thread.metadata.value.nativeUrl!);
+      ).toHaveAttribute(
+        'href',
+        thread.metadata.value.webUrl ??
+          requireFixture(thread.metadata.value.nativeUrl, 'thread.metadata.value.nativeUrl')
+      );
     if (directory) await page.screenshot({ path: `${directory}/planning-unseen.png` });
     await page.getByRole('button', { name: 'Acknowledge seen' }).click();
     await browserExpect(page.getByRole('alert')).toContainText('Planning notice changed');

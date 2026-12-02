@@ -18,7 +18,7 @@ it('exports telemetry with incoming trace context through the composed runtime a
   const host = await protocol({ origin: true });
   const prior = process.env.FACTORY_FIXTURE;
   const previousPath = process.env.PATH;
-  process.env.PATH = host.directory + ':' + previousPath;
+  process.env.PATH = `${host.directory}:${previousPath}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   const payloads: string[] = [];
   const collector = createServer((request, response) => {
@@ -43,7 +43,7 @@ it('exports telemetry with incoming trace context through the composed runtime a
       FACTORY_T3_PROJECT_ID: 'project-id',
       FACTORY_BASE: host.base,
       FACTORY_T3_BINARY: host.binary,
-      FACTORY_STATE: host.directory + '/state',
+      FACTORY_STATE: `${host.directory}/state`,
       FACTORY_PORT: '0',
       FACTORY_OTEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
     });
@@ -141,7 +141,7 @@ it.each([false, true])(
     const host = await protocol({ origin: true });
     const prior = process.env.FACTORY_FIXTURE;
     const priorPath = process.env.PATH;
-    process.env.PATH = host.directory + ':' + priorPath;
+    process.env.PATH = `${host.directory}:${priorPath}`;
     process.env.FACTORY_FIXTURE = host.configFile;
     const sockets = new Set<import('node:net').Socket>();
     const collector = createServer((request, response) => {
@@ -164,7 +164,7 @@ it.each([false, true])(
         FACTORY_T3_PROJECT_ID: 'project-id',
         FACTORY_BASE: host.base,
         FACTORY_T3_BINARY: host.binary,
-        FACTORY_STATE: host.directory + '/state',
+        FACTORY_STATE: `${host.directory}/state`,
         FACTORY_PORT: '0',
         FACTORY_OTEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
       });

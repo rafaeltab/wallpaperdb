@@ -67,7 +67,7 @@ export const ProjectCanvasViewport = forwardRef<
   >(undefined);
   const frame = useRef<number | undefined>(undefined);
   const pending = useRef<{ x: number; y: number } | undefined>(undefined);
-  const fit = useCallback(
+  const fitAllNodes = useCallback(
     (bounds?: Bounds) => {
       const element = viewport.current;
       if (!element) return;
@@ -86,7 +86,7 @@ export const ProjectCanvasViewport = forwardRef<
     },
     [width, height]
   );
-  useImperativeHandle(ref, () => ({ fit }), [fit]);
+  useImperativeHandle(ref, () => ({ fit: fitAllNodes }), [fitAllNodes]);
   const zoom = useCallback((factor: number, point?: { x: number; y: number }) => {
     const element = viewport.current;
     if (!element) return;
@@ -128,7 +128,7 @@ export const ProjectCanvasViewport = forwardRef<
       if ((event.target as Element).closest('input,textarea,select,button,a')) return;
       if (event.key.toLowerCase() === 'f') {
         event.preventDefault();
-        fit();
+        fitAllNodes();
       }
       if (event.key === '+' || event.key === '=') {
         event.preventDefault();
@@ -141,7 +141,7 @@ export const ProjectCanvasViewport = forwardRef<
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [fit, zoom]);
+  }, [fitAllNodes, zoom]);
   useEffect(
     () => () => {
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
@@ -256,7 +256,7 @@ export const ProjectCanvasViewport = forwardRef<
         <button type="button" aria-label="Zoom in" onClick={() => zoom(1.2)}>
           +
         </button>
-        <button type="button" aria-label="Fit all nodes" onClick={() => fit()}>
+        <button type="button" aria-label="Fit all nodes" onClick={() => fitAllNodes()}>
           <Icon kind="fit" />
         </button>
       </nav>

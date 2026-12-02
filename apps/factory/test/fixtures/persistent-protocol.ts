@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
 export async function persistentT3Reads(directory: string, protocolFile: string) {
-  const worker = new Worker(new URL('./persistent-protocol-server.ts', import.meta.url), {
+  const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
+  const worker = new Worker(new URL(`./persistent-protocol-server.${extension}`, import.meta.url), {
     workerData: pathToFileURL(protocolFile).href,
     env: { ...process.env, NODE_V8_COVERAGE: '' },
   });

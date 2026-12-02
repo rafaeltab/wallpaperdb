@@ -1,72 +1,61 @@
-import type { SyntaxNode, Location, Report, Fix } from "../contracts.ts";
+import type { SyntaxNode, Location, Report, Context } from "../contracts.ts";
 // Adapted from @vitest/eslint-plugin 1.6.27, commit aad57d121647efe764463c37414a8cd67ec9cf92.
 // MIT; see ../../UPSTREAM-LICENSE.txt. Biome supplies syntax/scope and diagnostics.
 import { AST_NODE_TYPES } from "./utils.ts";
 import {
 	createEslintRule,
 	getAccessorValue,
-	isFunction,
 	isSupportedAccessor,
 } from "./utils.ts";
 import { parseVitestFnCallWithReason } from "./parse-vitest-fn-call.ts";
 import { ModifierName } from "./types.ts";
-import { parsePluginSettings } from "./parse-plugin-settings.ts";
 const RULE_NAME = "valid-expect";
 const defaultAsyncMatchers = ["toReject", "toResolve"];
-/**
- * Async assertions might be called in Promise
- * methods like `Promise.x(expect1)` or `Promise.x([expect1, expect2])`.
- * If that's the case, Promise node have to be awaited or returned.
- *
- * @Returns CallExpressionNode
- */
-const getPromiseCallExpressionNode = (node: SyntaxNode) => {
-	if (
-		node.type === AST_NODE_TYPES.ArrayExpression &&
-		node.parent &&
-		node.parent.type === AST_NODE_TYPES.CallExpression
-	)
-		node = node.parent;
-	if (
+function isPromiseCall(node: SyntaxNode) {
+	return (
 		node.type === AST_NODE_TYPES.CallExpression &&
 		node.callee.type === AST_NODE_TYPES.MemberExpression &&
-		isSupportedAccessor(node.callee.object, "Promise") &&
-		node.parent
-	)
-		return node;
-	return null;
-};
+		isSupportedAccessor(node.callee.object, "Promise")
+	);
+}
 const promiseArrayExceptionKey = ({ start, end }: Location) =>
 	`${start.line}:${start.column}-${end.line}:${end.column}`;
-const getNormalizeFunctionExpression = (functionExpression: SyntaxNode) => {
-	if (
-		functionExpression.parent?.type === AST_NODE_TYPES.Property &&
-		functionExpression.type === AST_NODE_TYPES.FunctionExpression
-	)
-		return functionExpression.parent;
-	return functionExpression;
-};
 const promiseChainMethods = new Set(["catch", "finally", "then"]);
+
+function nextMatcherMember(node: SyntaxNode) {
+	const member = node.parent;
+	if (
+		member?.type !== AST_NODE_TYPES.MemberExpression ||
+		member.object !== node
+	)
+		return undefined;
+	if (isMatcherAccessor(member.property)) return member;
+	return undefined;
+}
+
+function isMatcherAccessor(property: SyntaxNode) {
+	return (
+		isSupportedAccessor(property) &&
+		!promiseChainMethods.has(getAccessorValue(property))
+	);
+}
+
+function callOfMatcherMember(member: SyntaxNode) {
+	const call = member.parent;
+	if (call?.type === AST_NODE_TYPES.CallExpression && call.callee === member)
+		return call;
+	return undefined;
+}
+
 const findTopMostMatcherCallExpression = (node: SyntaxNode) => {
-	let currentNode = node;
-	let topMostMatcherCallExpression = node;
-	while (
-		currentNode.parent?.type === AST_NODE_TYPES.MemberExpression &&
-		currentNode.parent.object === currentNode &&
-		isSupportedAccessor(currentNode.parent.property)
-	) {
-		if (promiseChainMethods.has(getAccessorValue(currentNode.parent.property)))
-			break;
-		currentNode = currentNode.parent;
-		if (
-			currentNode.parent?.type === AST_NODE_TYPES.CallExpression &&
-			currentNode.parent.callee === currentNode
-		) {
-			topMostMatcherCallExpression = currentNode.parent;
-			currentNode = currentNode.parent;
-		}
+	let topMost = node;
+	let member = nextMatcherMember(node);
+	while (member) {
+		const call = callOfMatcherMember(member);
+		if (call) topMost = call;
+		member = nextMatcherMember(call ?? member);
 	}
-	return topMostMatcherCallExpression;
+	return topMost;
 };
 function getParentIfThenified(node: SyntaxNode) {
 	const grandParentNode = node.parent?.parent;
@@ -83,19 +72,14 @@ function getParentIfThenified(node: SyntaxNode) {
 		return getParentIfThenified(grandParentNode);
 	return node;
 }
-const findPromiseCallExpressionNode = (node: SyntaxNode) =>
-	node.parent?.parent &&
-	[AST_NODE_TYPES.CallExpression, AST_NODE_TYPES.ArrayExpression].includes(
-		node.parent.type,
-	)
-		? getPromiseCallExpressionNode(node.parent)
-		: null;
-const findFirstFunctionExpression = ({
-	parent,
-}: SyntaxNode): SyntaxNode | null => {
-	if (!parent) return null;
-	return isFunction(parent) ? parent : findFirstFunctionExpression(parent);
-};
+// Promise methods can receive assertions directly or inside an array.
+function findPromiseCallExpressionNode(node: SyntaxNode) {
+	const parent = node.parent;
+	if (!parent?.parent) return null;
+	const call =
+		parent.type === AST_NODE_TYPES.ArrayExpression ? parent.parent : parent;
+	return isPromiseCall(call) && call.parent ? call : null;
+}
 const isAcceptableReturnNode = (node: SyntaxNode, allowReturn: boolean) => {
 	if (allowReturn && node.type === AST_NODE_TYPES.ReturnStatement) return true;
 	if (node.type === AST_NODE_TYPES.ConditionalExpression && node.parent)
@@ -105,6 +89,133 @@ const isAcceptableReturnNode = (node: SyntaxNode, allowReturn: boolean) => {
 		AST_NODE_TYPES.AwaitExpression,
 	].includes(node.type);
 };
+function topMostMemberExpression(node: SyntaxNode) {
+	let member = node;
+	while (member.parent?.type === AST_NODE_TYPES.MemberExpression)
+		member = member.parent;
+	return member;
+}
+
+function isModifier(node: SyntaxNode) {
+	return (
+		isSupportedAccessor(node) &&
+		Object.hasOwn(ModifierName, getAccessorValue(node))
+	);
+}
+
+function reportParseFailure(
+	context: Context,
+	node: SyntaxNode,
+	reason: string,
+) {
+	const target =
+		node.parent?.type === AST_NODE_TYPES.MemberExpression
+			? topMostMemberExpression(node.parent).property
+			: node;
+	switch (reason) {
+		case "matcher-not-found":
+			context.report({ messageId: "matcherNotFound", node: target });
+			break;
+		case "matcher-not-called":
+			context.report({
+				messageId: isModifier(target) ? "matcherNotFound" : "matcherNotCalled",
+				node: target,
+			});
+			break;
+		case "modifier-unknown":
+			context.report({ messageId: "modifierUnknown", node: target });
+	}
+}
+
+function reportMissingArguments(
+	context: Context,
+	expect: SyntaxNode,
+	minArgs: number,
+) {
+	const column = expect.callee.loc.end.column;
+	const line = expect.loc.start.line;
+	context.report({
+		messageId: "notEnoughArgs",
+		data: { amount: minArgs, s: minArgs === 1 ? "" : "s" },
+		node: expect,
+		loc: { start: { column, line }, end: { column: column + 1, line } },
+	});
+}
+
+function reportExcessArguments(
+	context: Context,
+	expect: SyntaxNode,
+	maxArgs: number,
+) {
+	const { start } = expect.arguments[maxArgs].loc;
+	const { end } = expect.arguments[expect.arguments.length - 1].loc;
+	context.report({
+		messageId: "tooManyArgs",
+		data: { amount: maxArgs, s: maxArgs === 1 ? "" : "s" },
+		node: expect,
+		loc: { start, end: { column: end.column + 1, line: end.line } },
+	});
+}
+
+function isMessageArgument(node: SyntaxNode) {
+	return (
+		node.type === AST_NODE_TYPES.TemplateLiteral ||
+		(node.type === AST_NODE_TYPES.Literal && typeof node.value === "string")
+	);
+}
+
+function allowsSecondArgument(
+	args: SyntaxNode[],
+	api: string | null | undefined,
+) {
+	if (args.length !== 2) return false;
+	// poll and element accept options; expect accepts a literal message.
+	return api === "poll" || api === "element" || isMessageArgument(args[1]);
+}
+
+function needsAwait(
+	modifiers: SyntaxNode[] | undefined,
+	matcher: SyntaxNode,
+	asyncMatchers: string[],
+) {
+	return (
+		modifiers?.some((modifier) => {
+			const name = getAccessorValue(modifier);
+			return name === ModifierName.resolves || name === ModifierName.rejects;
+		}) || asyncMatchers.includes(getAccessorValue(matcher))
+	);
+}
+
+function asyncAssertionCall(
+	matcher: SyntaxNode | undefined,
+	modifiers: SyntaxNode[] | undefined,
+	asyncMatchers: string[],
+) {
+	if (!matcher) throw new Error("Expected a parsed assertion matcher");
+	const call = matcher.parent?.parent;
+	if (call?.type !== AST_NODE_TYPES.CallExpression) return undefined;
+	if (needsAwait(modifiers, matcher, asyncMatchers))
+		return findTopMostMatcherCallExpression(call);
+	return undefined;
+}
+
+function asyncAssertionReport(
+	call: SyntaxNode,
+	allowReturn: boolean,
+): Report | undefined {
+	const target = getParentIfThenified(call);
+	const node = findPromiseCallExpressionNode(target) ?? target;
+	if (!node.parent || isAcceptableReturnNode(node.parent, allowReturn))
+		return undefined;
+	return {
+		messageId:
+			node === target
+				? "asyncMustBeAwaited"
+				: "promisesWithAsyncAssertionsMustBeAwaited",
+		node,
+	};
+}
+
 export default createEslintRule({
 	name: RULE_NAME,
 	meta: {
@@ -123,7 +234,6 @@ export default createEslintRule({
 				"Promises which return async assertions must be awaited{{ orReturned }}",
 		},
 		type: "suggestion",
-		fixable: "code",
 		schema: [
 			{
 				type: "object",
@@ -171,207 +281,55 @@ export default createEslintRule({
 			},
 		],
 	) => {
-		const arrayExceptions = new Set();
+		const arrayExceptions = new Set<string>();
 		const descriptors: Report[] = [];
-		const pushPromiseArrayException = (loc: Location) =>
-			arrayExceptions.add(promiseArrayExceptionKey(loc));
-		/**
-		 * Promise method that accepts an array of promises,
-		 * (eg. Promise.all), will throw warnings for the each
-		 * unawaited or non-returned promise. To avoid throwing
-		 * multiple warnings, we check if there is a warning in
-		 * the given location.
-		 */
-		const promiseArrayExceptionExists = (loc: Location) =>
-			arrayExceptions.has(promiseArrayExceptionKey(loc));
-		const findTopMostMemberExpression = (node: SyntaxNode) => {
-			let topMostMemberExpression = node;
-			let { parent } = node;
-			while (parent) {
-				if (parent.type !== AST_NODE_TYPES.MemberExpression) break;
-				topMostMemberExpression = parent;
-				parent = parent.parent;
-			}
-			return topMostMemberExpression;
-		};
+		function collectAsyncReport(call: SyntaxNode) {
+			if (!call.parent) return;
+			const report = asyncAssertionReport(call, !alwaysAwait);
+			if (!report) return;
+
+			// A promise combinator can contain several assertions. Report it once.
+			const key = promiseArrayExceptionKey(report.node.loc);
+			if (arrayExceptions.has(key)) return;
+			descriptors.push(report);
+			if (call.parent.type === AST_NODE_TYPES.ArrayExpression)
+				arrayExceptions.add(key);
+		}
+
 		return {
 			CallExpression(node) {
-				const vitestFnCall = parseVitestFnCallWithReason(node, context);
-				const settings = parsePluginSettings(context.settings);
-				if (typeof vitestFnCall === "string") {
-					const reportingNode =
-						node.parent?.type === AST_NODE_TYPES.MemberExpression
-							? findTopMostMemberExpression(node.parent).property
-							: node;
-					if (vitestFnCall === "matcher-not-found") {
-						context.report({
-							messageId: "matcherNotFound",
-							node: reportingNode,
-						});
-						return;
-					}
-					if (vitestFnCall === "matcher-not-called") {
-						context.report({
-							messageId:
-								isSupportedAccessor(reportingNode) &&
-								Object.hasOwn(ModifierName, getAccessorValue(reportingNode))
-									? "matcherNotFound"
-									: "matcherNotCalled",
-							node: reportingNode,
-						});
-					}
-					if (vitestFnCall === "modifier-unknown") {
-						context.report({
-							messageId: "modifierUnknown",
-							node: reportingNode,
-						});
-						return;
-					}
-					return;
-				} else if (
-					vitestFnCall?.type === "expectTypeOf" &&
-					settings.typecheck
-				) {
-					return;
-				} else if (vitestFnCall?.type !== "expect") {
+				const parsed = parseVitestFnCallWithReason(node, context);
+				if (typeof parsed === "string") {
+					reportParseFailure(context, node, parsed);
 					return;
 				}
-				const expect = vitestFnCall.expectCall;
+				if (parsed?.type !== "expect") return;
+				const expect = parsed.expectCall;
 				if (!expect) return;
-				if (expect.arguments.length < minArgs) {
-					const expectLength =
-						expect.callee.loc.end.column - expect.loc.start.column;
-					const loc = {
-						start: {
-							column: expect.loc.start.column + expectLength,
-							line: expect.loc.start.line,
-						},
-						end: {
-							column: expect.loc.start.column + expectLength + 1,
-							line: expect.loc.start.line,
-						},
-					};
-					context.report({
-						messageId: "notEnoughArgs",
-						data: { amount: minArgs, s: minArgs === 1 ? "" : "s" },
-						node: expect,
-						loc,
-					});
-				}
+				if (expect.arguments.length < minArgs)
+					reportMissingArguments(context, expect, minArgs);
 				if (expect.arguments.length > maxArgs) {
-					// if expect(value, "message") and expect(value, `${message}`), it is valid usage
-					// Note: 2nd argument should be string, not a variable in current implementation
-					if (expect.arguments.length === 2) {
-						//  expect(value, "string literal")
-						const isSecondArgString =
-							expect.arguments[1].type === AST_NODE_TYPES.Literal &&
-							typeof expect.arguments[1].value === "string";
-						// expect(value, `template literal`)
-						const isSecondArgTemplateLiteral =
-							expect.arguments[1].type === AST_NODE_TYPES.TemplateLiteral;
-						// expect.poll(fn, { timeout }) and expect.element(el, { timeout })
-						// accept an options object as their second argument
-						const takesOptionsArg =
-							vitestFnCall.expectApiName === "poll" ||
-							vitestFnCall.expectApiName === "element";
-						if (
-							isSecondArgString ||
-							isSecondArgTemplateLiteral ||
-							takesOptionsArg
-						) {
-							return;
-						}
-					}
-					const { start } = expect.arguments[maxArgs].loc;
-					const { end } = expect.arguments[expect.arguments.length - 1].loc;
-					const loc = {
-						start,
-						end: {
-							column: end.column + 1,
-							line: end.line,
-						},
-					};
-					context.report({
-						messageId: "tooManyArgs",
-						data: { amount: maxArgs, s: maxArgs === 1 ? "" : "s" },
-						node: expect,
-						loc,
-					});
+					if (allowsSecondArgument(expect.arguments, parsed.expectApiName))
+						return;
+					reportExcessArguments(context, expect, maxArgs);
 				}
-				const matcher = vitestFnCall.matcher;
-				if (!matcher) throw new Error("Expected a parsed assertion matcher");
-				const matcherCallExpression = matcher.parent?.parent;
-				if (matcherCallExpression?.type !== AST_NODE_TYPES.CallExpression)
-					return;
-				const parentNode = findTopMostMatcherCallExpression(
-					matcherCallExpression,
+
+				const call = asyncAssertionCall(
+					parsed.matcher,
+					parsed.modifiers,
+					asyncMatchers,
 				);
-				const shouldBeAwaited =
-					vitestFnCall.modifiers?.some((modifier) => {
-						const value = getAccessorValue(modifier);
-						return (
-							value === ModifierName.resolves || value === ModifierName.rejects
-						);
-					}) || asyncMatchers.includes(getAccessorValue(matcher));
-				if (!parentNode?.parent || !shouldBeAwaited) return;
-				const isParentArrayExpression =
-					parentNode.parent.type === AST_NODE_TYPES.ArrayExpression;
-				const targetNode = getParentIfThenified(parentNode);
-				const finalNode =
-					findPromiseCallExpressionNode(targetNode) || targetNode;
-				if (
-					finalNode.parent &&
-					!isAcceptableReturnNode(finalNode.parent, !alwaysAwait) &&
-					!promiseArrayExceptionExists(finalNode.loc)
-				) {
-					descriptors.push({
-						messageId:
-							finalNode === targetNode
-								? "asyncMustBeAwaited"
-								: "promisesWithAsyncAssertionsMustBeAwaited",
-						node: finalNode,
-					});
-					if (isParentArrayExpression) pushPromiseArrayException(finalNode.loc);
-				}
+				if (call) collectAsyncReport(call);
 			},
 			"Program:exit"() {
-				const fixes: Fix[] = [];
-				descriptors.forEach(({ node, messageId }, index) => {
-					const orReturned = alwaysAwait ? "" : " or returned";
+				const orReturned = alwaysAwait ? "" : " or returned";
+				for (const { node, messageId } of descriptors)
 					context.report({
 						loc: node.loc,
 						data: { orReturned },
 						messageId,
 						node,
-						fix(fixer) {
-							const functionExpression = findFirstFunctionExpression(node);
-							if (!functionExpression) return null;
-							const foundAsyncFixer = fixes.some(
-								(fix) => fix.text === "async ",
-							);
-							if (!functionExpression.async && !foundAsyncFixer) {
-								const targetFunction =
-									getNormalizeFunctionExpression(functionExpression);
-								fixes.push(fixer.insertTextBefore(targetFunction, "async "));
-							}
-							const returnStatement =
-								node.parent?.type === AST_NODE_TYPES.ReturnStatement
-									? node.parent
-									: null;
-							if (alwaysAwait && returnStatement) {
-								if (!context.sourceCode)
-									throw new Error("Expected source code for an assertion fix");
-								const sourceCodeText =
-									context.sourceCode.getText(returnStatement);
-								const replacedText = sourceCodeText.replace("return", "await");
-								fixes.push(fixer.replaceText(returnStatement, replacedText));
-							} else {
-								fixes.push(fixer.insertTextBefore(node, "await "));
-							}
-							return index === descriptors.length - 1 ? fixes : null;
-						},
 					});
-				});
 			},
 		};
 	},

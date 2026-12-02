@@ -22,7 +22,6 @@ export interface SyntaxNode {
 	name: string;
 	value: string | number | boolean | null | SyntaxNode;
 	computed: boolean;
-	async: boolean;
 	operator?: string;
 	quasis: { value: { raw: string } }[];
 	arguments: SyntaxNode[];
@@ -52,31 +51,21 @@ export interface SyntaxNode {
 export type Visitor = Record<string, ((node: SyntaxNode) => void) | undefined>;
 export interface Settings {
 	vitest?: {
-		typecheck?: boolean;
 		vitestImports?: (string | RegExp)[];
 		globalAliases?: Record<string, string[]>;
 	};
-}
-export interface Fix {
-	text: string;
-}
-export interface Fixer {
-	insertTextBefore(node: SyntaxNode, text: string): Fix;
-	replaceText(node: SyntaxNode, text: string): Fix;
 }
 export interface Report {
 	node: SyntaxNode;
 	messageId: string;
 	data?: Record<string, string | number>;
 	loc?: Location;
-	fix?: (fixer: Fixer) => Fix[] | null;
 }
 export interface Context {
 	model: Pick<SemanticModel, "scope" | "binding">;
 	nodes: SyntaxNode[];
 	settings: Settings;
 	report(report: Report): void;
-	sourceCode?: { getText(node: SyntaxNode): string };
 }
 export interface Options {
 	minArgs?: number;
@@ -92,7 +81,6 @@ export interface AdaptedRule {
 		docs?: Record<string, unknown>;
 		type?: string;
 		schema?: unknown[];
-		fixable?: string;
 	};
 	defaultOptions?: Options[];
 	create(context: Context, options: Options[]): Visitor;

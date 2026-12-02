@@ -337,6 +337,33 @@ test("async assertion algorithm preserves await and return handling", () => {
 	expect(diagnose(validExpect, [statement(assertion())])).toStrictEqual([]);
 });
 
+test("grouped async assertions report a single floating promise", () => {
+	const expressions = [assertion(["resolves"]), assertion(["rejects"])];
+	const aggregate = call(member(identifier("Promise"), "all"), [
+		{
+			kind: "JS_ARRAY_EXPRESSION",
+			text: `[${expressions.map((node) => node.text).join(",")}]`,
+			elements: expressions,
+		},
+	]);
+	expect(diagnose(validExpect, [statement(aggregate)])).toStrictEqual([
+		"promisesWithAsyncAssertionsMustBeAwaited",
+	]);
+	expect(diagnose(validExpect, [statement(awaited(aggregate))])).toStrictEqual(
+		[],
+	);
+});
+
+test("async assertions must account for promise continuations after the matcher", () => {
+	const chain = call(member(assertion(["resolves"]), "then"), [
+		arrow(literal(1)),
+	]);
+	expect(diagnose(validExpect, [statement(chain)])).toStrictEqual([
+		"asyncMustBeAwaited",
+	]);
+	expect(diagnose(validExpect, [statement(awaited(chain))])).toStrictEqual([]);
+});
+
 test("poll algorithm rejects floating poll and element assertions, accepting await and return", () => {
 	const poll = () =>
 		call(

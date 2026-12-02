@@ -260,7 +260,6 @@ function projectFunction(
 			: native.kind === "JS_FUNCTION_EXPRESSION"
 				? "FunctionExpression"
 				: "FunctionDeclaration";
-	node.async = !!native.asyncToken;
 	node.id = child(native.id);
 	node.params = list(
 		native.parameters?.kind === "JS_PARAMETERS"
@@ -343,7 +342,6 @@ function projectMethod(
 		parent: node,
 		children: [],
 	} as unknown as SyntaxNode;
-	fn.async = !!native.asyncToken;
 	fn.params = list(methodParameters(native.parameters, native.parameter));
 	fn.body = child(native.body);
 	fn.children = [...fn.params, fn.body].filter(Boolean);

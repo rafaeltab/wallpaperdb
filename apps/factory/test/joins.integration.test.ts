@@ -80,10 +80,13 @@ it('uses saved CI rules to verify replayed prerequisites and reserve repairs', a
       Effect.runPromise(
         repairReplay(intent, observed.commit, undefined, undefined, observed.ci?.failingNames)
       );
+    const journal = join(f.host.directory, 'joins');
+    const operation = (await readdir(journal)).find((name) => /^[a-f0-9]{64}$/.test(name));
+    if (!operation) throw new Error('Missing replay journal');
     const repairOwners = async () =>
-      (await readdir(join(f.host.directory, 'joins'))).filter((name) =>
-        name.startsWith('repair-owner-')
-      );
+      (await readdir(journal)).filter((name) => name.startsWith('repair-owner-'));
+    const repairRequests = async () =>
+      (await readdir(join(journal, operation))).filter((name) => name.startsWith('repair-request-'));
     const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
     await f.host.save({ ...config, joinWriter: true });
     expect(await reserve()).toBe(false);
@@ -96,8 +99,7 @@ it('uses saved CI rules to verify replayed prerequisites and reserve repairs', a
     ignored = [];
     const writerClaims = (branch: string) =>
       join(
-        f.host.directory,
-        'joins',
+        journal,
         'writers',
         createHash('sha256').update(`branch:${branch}`).digest('hex')
       );
@@ -112,11 +114,13 @@ it('uses saved CI rules to verify replayed prerequisites and reserve repairs', a
     expect(await reserve()).toBe(false);
     expect(await repairOwners()).toEqual([]);
     expect(await readdir(writerClaims('C'))).toEqual(existingClaims);
+    expect(await repairRequests()).toEqual([]);
     onPolicyRead = undefined;
     await unlink(join(competingDirectory, competingName));
 
     ignoreAfterAuthorization = true;
     expect(await reserve()).toBe(true);
+    expect(await repairRequests()).toEqual([`repair-request-initial-${observed.commit}.json`]);
     expect(ignored).toEqual([name]);
   } finally {
     await f.close();

@@ -4,7 +4,6 @@ import type { CoverageMap, CoverageMapData } from "istanbul-lib-coverage";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import {
-	isEmptyCoverage,
 	normalizeVitestCoverage,
 	validateFileCoverage,
 } from "./coverage-validation.js";
@@ -30,9 +29,7 @@ export function coverageMap(data: unknown) {
 		);
 		normalizeVitestCoverage(file);
 		validateFileCoverage(file);
-		normalized[path] = isEmptyCoverage(file)
-			? { ...file, fnMap: {}, branchMap: {}, f: {}, b: {} }
-			: file;
+		normalized[path] = file;
 	}
 	return istanbul.createCoverageMap(normalized);
 }

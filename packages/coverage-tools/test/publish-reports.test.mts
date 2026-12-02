@@ -51,21 +51,21 @@ test("publish-reports preserves the coverage contract", async () => {
 		assert.match(lcov, /DA:1,3/);
 		assert.match(lcov, /DA:2,0/);
 		assert.match(lcov, /BRDA:1,0,1,0/);
-		const empty = {
+		const unexecuted = {
 			...measured,
-			all: true,
-			fnMap: { 0: { name: "(empty-report)", loc, decl: loc } },
 			s: { 0: 0, 1: 0 },
 			f: { 0: 0 },
 			b: { 0: [0, 0] },
 		};
-		await publishReports({ [path]: empty }, `${directory}/empty`);
-		const unloaded = await readFile(`${directory}/empty/lcov.info`, "utf8");
+		await publishReports({ [path]: unexecuted }, `${directory}/unexecuted`);
+		const unloaded = await readFile(`${directory}/unexecuted/lcov.info`, "utf8");
 		assert.match(unloaded, /DA:1,0/);
 		assert.match(unloaded, /DA:2,0/);
 		assert.match(unloaded, /LF:2/);
-		assert.match(unloaded, /FNF:0/);
-		assert.match(unloaded, /BRF:0/);
+		assert.match(unloaded, /FNF:1/);
+		assert.match(unloaded, /FNH:0/);
+		assert.match(unloaded, /BRF:2/);
+		assert.match(unloaded, /BRH:0/);
 		await expect(() =>
 			publishReports(
 				{ [path]: { ...measured, s: { 0: NaN, 1: 0 } } },

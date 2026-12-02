@@ -86,16 +86,6 @@ function validateSpan(span: unknown): asserts span is Range {
 	);
 }
 
-export function isEmptyCoverage(file: Record<string, unknown>): boolean {
-	const functions = isRecord(file.fnMap) ? Object.values(file.fnMap) : [];
-	return (
-		file.all === true &&
-		functions.length === 1 &&
-		isRecord(functions[0]) &&
-		functions[0].name === "(empty-report)"
-	);
-}
-
 export function validateFileCoverage(
 	file: unknown,
 ): asserts file is FileCoverageData & Record<string, unknown> {
@@ -103,7 +93,6 @@ export function validateFileCoverage(
 		isRecord(file) && typeof file.path === "string" && file.path.length > 0,
 		"Invalid coverage file",
 	);
-	const emptyReport = isEmptyCoverage(file);
 	for (const [map, counts] of [
 		["statementMap", "s"],
 		["fnMap", "f"],
@@ -132,11 +121,6 @@ export function validateFileCoverage(
 			);
 			if (map === "statementMap") validateSpan(entry);
 			else {
-				// Vitest 3's v8-to-istanbul emits synthetic whole-file function/branch
-				// spans for unloaded modules, sometimes with negative remapped columns.
-				// These are not function measurements; retain the source in the inventory
-				// with missing coverage, as Istanbul also does when merging `all` reports.
-				if (emptyReport) continue;
 				assert(isRecord(entry), `Invalid ${map} entry`);
 				validateSpan(entry.loc);
 				if (map === "fnMap") validateSpan(entry?.decl);
@@ -150,11 +134,5 @@ export function validateFileCoverage(
 				}
 			}
 		}
-	}
-	if (emptyReport) {
-		assert(
-			isRecord(file.s) && Object.values(file.s).every((hits) => hits === 0),
-			"Empty coverage report contains statement hits",
-		);
 	}
 }

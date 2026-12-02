@@ -1996,3 +1996,131 @@ it('rejects action ownership fields on manual starts', async () => {
     await factory.runtime.dispose();
   }
 });
+
+it.each(['retired slot', 'eligible managed PR'] as const)(
+  'uses responsive admission facts despite an unrelated stalled observation, %s',
+  async (kind) => {
+    const factory = fixture();
+    const onPr = kind === 'eligible managed PR';
+    const head = 'c'.repeat(40);
+    factory.proposeActions([
+      implementationAction('stalled', 1),
+      implementationAction('responsive', 3),
+    ]);
+    try {
+      await factory.run((scheduler) =>
+        scheduler.configure({
+          revision: -1,
+          concurrency: 3,
+          allowance: 3,
+          paused: false,
+        })
+      );
+      await factory.run((scheduler) => scheduler.tick(base));
+      const responsive = factory.statuses.get(3);
+      if (responsive?.kind !== 'job') throw new Error('Missing responsive job');
+      factory.statuses.set(3, {
+        ...responsive,
+        publication: {
+          pr: 42,
+          url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+          commit: head,
+        },
+        delivery: { stage: 'ci', commit: head, active: false, ready: onPr, landed: !onPr },
+      });
+      const candidate = onPr
+        ? {
+            ...issue(2),
+            blockers: [3],
+            prerequisite: {
+              base: head,
+              prBase: 'factory/issue-3',
+              evidence: 'Verified passing checks',
+            },
+          }
+        : issue(2);
+      factory.setIssues([issue(1), candidate, issue(3)]);
+      if (onPr) {
+        factory.setAvailableCode([{ issue: 3, pr: 42, commit: head }], 42);
+        factory.setObservedBase({ open: true, head });
+      }
+      const next = implementationAction('next', 2);
+      factory.proposeActions([
+        onPr ? { ...next, base: { kind: 'pr', issue: 3, pr: 42, head } } : next,
+      ]);
+      factory.duringPlan(() =>
+        factory.setIssues([issue(1), { ...candidate, blockersReady: false }, issue(3)])
+      );
+      const accepted = await factory.run((scheduler) => scheduler.tick(base));
+      expect(accepted.state.actions).toContainEqual({
+        action: expect.objectContaining({ id: 'next' }),
+        state: 'queued',
+      });
+      await factory.run((scheduler) =>
+        scheduler.configure({
+          revision: factory.snapshot().revision,
+          concurrency: 2,
+          allowance: 3,
+          paused: false,
+        })
+      );
+      const started = Effect.runSync(Deferred.make<void>());
+      factory.setIssues([issue(1), candidate, issue(3)]);
+      factory.gateStatus((issue) => (issue === 1 ? Deferred.await(started) : Effect.void));
+      factory.gateLaunch((issue) =>
+        issue === 2 ? Deferred.succeed(started, undefined).pipe(Effect.asVoid) : Effect.void
+      );
+      await factory.run((scheduler) =>
+        scheduler.tick(base).pipe(Effect.timeout('2 seconds'), Effect.orDie)
+      );
+      expect([...factory.launches].sort((a, b) => a - b)).toEqual([1, 2, 3]);
+      expect(factory.statuses.get(2)).toMatchObject({ intent: { base: onPr ? head : base } });
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it('bounds base preflight when a retained queue competes for one slot', async () => {
+  const factory = fixture();
+  const candidates = [1, 2, 3, 4, 5, 6].map(issue);
+  factory.setIssues(candidates);
+  factory.proposeActions(
+    candidates.map(({ number }) => implementationAction(`work-${number}`, number))
+  );
+  factory.duringPlan(() =>
+    factory.setIssues(candidates.map((candidate) => ({ ...candidate, blockersReady: false })))
+  );
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 6,
+        allowance: 6,
+        paused: false,
+      })
+    );
+    const queued = await factory.run((scheduler) => scheduler.tick(base));
+    expect(queued.state.actions?.filter(({ state }) => state === 'queued')).toHaveLength(6);
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: factory.snapshot().revision,
+        concurrency: 1,
+        allowance: 6,
+        paused: false,
+      })
+    );
+    let inspected = 0;
+    factory.setIssues(candidates);
+    factory.gateInspection(() =>
+      Effect.sync(() => {
+        inspected += 1;
+      })
+    );
+    await factory.run((scheduler) => scheduler.tick(base));
+    expect(factory.launches).toHaveLength(1);
+    expect(inspected).toBeLessThanOrEqual(4);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});

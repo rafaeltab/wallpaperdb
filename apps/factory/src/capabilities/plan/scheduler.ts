@@ -271,6 +271,7 @@ export const SchedulerLive = Layer.effect(
     const advanceActions = actionScheduler({
       store,
       runner,
+      observeJob: (admission) => Effect.flatMap(pool.job(admission.issue), (job) => job.status()),
       reserve,
       hasCapacity: available,
     });
@@ -456,13 +457,6 @@ export const SchedulerLive = Layer.effect(
         yield* reconcile();
         let snapshot = yield* status();
         if (snapshot.state.paused) return snapshot;
-        if (
-          available(snapshot) &&
-          snapshot.state.actions?.some((record) => record.state === 'queued')
-        ) {
-          yield* advanceActions(snapshot, false);
-          snapshot = yield* status();
-        }
         let cycle = snapshot.state.cycle;
         if (cycle?.selected !== undefined) {
           if (cycle.modelAttemptId) yield* planningSafety.accepted(cycle.modelAttemptId);

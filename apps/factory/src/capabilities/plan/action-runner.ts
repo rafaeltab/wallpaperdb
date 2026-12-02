@@ -32,7 +32,8 @@ export interface ActionRunner {
   run(
     action: ProposedAction,
     admission: Start,
-    allowStart: boolean
+    allowStart: boolean,
+    observedJob?: Status
   ): Effect.Effect<ActionOutcome, Unavailable>;
 }
 
@@ -76,10 +77,10 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
           },
         } as const;
       }),
-    run: (action: ProposedAction, admission: Start, allowStart: boolean) =>
+    run: (action: ProposedAction, admission: Start, allowStart: boolean, observedJob?: Status) =>
       Effect.gen(function* () {
         const job = yield* jobs.job(action.issue);
-        const observed = yield* job.status();
+        const observed = observedJob ?? (yield* job.status());
         const outcome = implementationOutcome(action, observed);
         if (outcome.kind !== 'pending' || !allowStart) return outcome;
         if (observed.kind === 'job' && observed.execution.kind !== 'absent') return outcome;
@@ -99,8 +100,8 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
   const strategies = { implement: implementation };
   return {
     resolve: (action) => strategies[action.kind].resolve(action),
-    run: (action, admission, allowStart) =>
-      strategies[action.kind].run(action, admission, allowStart),
+    run: (action, admission, allowStart, observedJob) =>
+      strategies[action.kind].run(action, admission, allowStart, observedJob),
   };
 }
 

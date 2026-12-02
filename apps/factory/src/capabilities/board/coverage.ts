@@ -1,10 +1,12 @@
+import type { Facts } from '../observe/index.js';
 import type { PermissionReport } from '../plan/index.js';
 import type { Coverage, Tables } from './model.js';
 export function coverageFor(
   issues: Tables['issues'],
-  providerAvailable: boolean,
+  facts?: Facts,
   permissions?: PermissionReport
 ): Coverage {
+  const providerAvailable = facts !== undefined;
   const unresolvedIssueIds = Object.values(issues)
     .filter((issue) => issue.metadata.state === 'unknown')
     .map((issue) => issue.id);
@@ -21,9 +23,13 @@ export function coverageFor(
       .filter((check) => check.state === 'missing')
       .map((check) => check.permission)
   );
-  if (denied.has('issues-read') || denied.has('project-read'))
+  if (facts?.unobserved === 'issues' || denied.has('issues-read') || denied.has('project-read'))
     reasons.push({ code: 'issues-unavailable', message: 'Issue data is unavailable.' });
-  if (denied.has('pull-requests-read') || denied.has('project-read'))
+  if (
+    facts?.unobserved === 'pullRequests' ||
+    denied.has('pull-requests-read') ||
+    denied.has('project-read')
+  )
     reasons.push({
       code: 'pull-requests-unavailable',
       message: 'Pull request data is unavailable.',

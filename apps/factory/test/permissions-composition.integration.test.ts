@@ -118,7 +118,7 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
         ],
       },
     });
-    service = await startFactory({
+    const configuration = {
       ...host.mcpEnvironment,
       FACTORY_PROJECT: host.repository,
       FACTORY_T3_PROJECT_ID: 'project-id',
@@ -126,7 +126,8 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
       FACTORY_T3_BINARY: host.binary,
       FACTORY_STATE: state,
       FACTORY_PORT: '0',
-    });
+    };
+    service = await startFactory(configuration);
     const first = (await service.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
     expect(first.meta.factory.permissions).toMatchObject({
       automationBlocked: true,
@@ -188,6 +189,15 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
           !call.args.includes('--help')
       )
     ).toEqual([]);
+    await service.close();
+    await host.save({ permissions: { issues: { body: [] }, pulls: { body: [] } } });
+    service = await startFactory(configuration);
+    const restored = (await service.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+    expect(restored.meta.factory.permissions?.automationBlocked).toBe(false);
+    expect(restored.meta.coverage.reasons).toContainEqual({
+      code: 'pull-requests-unavailable',
+      message: 'Pull request data is unavailable.',
+    });
   } finally {
     await service?.close();
     vi.unstubAllEnvs();

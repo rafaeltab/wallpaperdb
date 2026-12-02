@@ -13,7 +13,15 @@ export const implementationActionSchema = z
     dependsOn: z.array(actionId).max(1000),
     base: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('main') }).strict(),
-      z.object({ kind: z.literal('pr'), issue: number, pr: number, head }).strict(),
+      z
+        .object({
+          kind: z.literal('pr'),
+          issue: number,
+          pr: number,
+          head,
+          includes: z.array(number).max(99).optional(),
+        })
+        .strict(),
     ]),
   })
   .strict();

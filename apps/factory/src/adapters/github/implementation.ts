@@ -298,6 +298,43 @@ export function githubIssues(
       failingNames.some((name) => !ignored.includes(name))
     );
   return {
+    observeImplementationBase: (pr) =>
+      contextualPromise({
+        try: async (signal) => {
+          const observed = z
+            .object({
+              url: z.string().url(),
+              headRefName: z.string().min(1),
+              state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+              headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
+            })
+            .parse(
+              await gh(
+                [
+                  'pr',
+                  'view',
+                  String(pr),
+                  '--repo',
+                  'rafaeltab/wallpaperdb',
+                  '--json',
+                  'url,state,headRefOid,headRefName',
+                ],
+                signal
+              )
+            );
+          if (observed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
+            throw new Error('Mismatched implementation base PR');
+          return {
+            head: observed.headRefOid,
+            branch: observed.headRefName,
+            open: observed.state === 'OPEN',
+          };
+        },
+        catch: (cause) => new Unavailable({ operation: 'observe-implementation-base', cause }),
+      }).pipe(
+        Effect.tapError((error) => Effect.logError(error)),
+        Effect.withSpan('factory.github.implementation-base')
+      ),
     ciRepairApplicable,
     ...dependencyHandback(gh, blockerNumbers),
     claimPublicationRetry: (intent, request, evidence) =>

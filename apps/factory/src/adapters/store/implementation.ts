@@ -138,17 +138,20 @@ export function fileStore(directory: string): JobStore {
       }),
     reserve: (intent: Intent) =>
       effect('reserve', () => publish('intent.json', intentSchema.parse(intent))),
-    launchClaimed: () =>
+    launchClaim: () =>
       effect('read-launch-claim', async () => {
         try {
-          await requiredRecord(directory, 'launch-claimed.json');
-          return true;
+          const claim = z
+            .object({ version: z.literal(1), disposition: z.literal('rejected').optional() })
+            .parse(await requiredRecord(directory, 'launch-claimed.json'));
+          return claim.disposition ?? 'claimed';
         } catch (cause) {
-          if (code(cause, 'ENOENT')) return false;
+          if (code(cause, 'ENOENT')) return 'unclaimed';
           throw cause;
         }
       }),
-    claimLaunch: () => effect('claimLaunch', () => publish('launch-claimed.json', { version: 1 })),
+    claimLaunch: (disposition) =>
+      effect('claim-launch', () => publish('launch-claimed.json', { version: 1, disposition })),
   };
 }
 

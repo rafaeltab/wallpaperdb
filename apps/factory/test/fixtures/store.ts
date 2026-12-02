@@ -2,7 +2,7 @@ import { Effect } from 'effect';
 import type { Intent, JobStore } from '../../src/capabilities/job/index.js';
 export function controlledStore(): JobStore {
   let intent: Intent | null = null;
-  let launched = false;
+  let launch: 'unclaimed' | 'claimed' | 'rejected' = 'unclaimed';
   let control: import('../../src/capabilities/job/index.js').Control = {
     revision: -1,
     cancelled: false,
@@ -74,11 +74,11 @@ export function controlledStore(): JobStore {
         intent = value;
         return true;
       }),
-    launchClaimed: () => Effect.sync(() => launched),
-    claimLaunch: () =>
+    launchClaim: () => Effect.sync(() => launch),
+    claimLaunch: (disposition) =>
       Effect.sync(() => {
-        if (launched) return false;
-        launched = true;
+        if (launch !== 'unclaimed') return false;
+        launch = disposition ?? 'claimed';
         return true;
       }),
   };

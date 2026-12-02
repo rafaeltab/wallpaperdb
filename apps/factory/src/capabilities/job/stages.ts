@@ -307,6 +307,8 @@ function retainPublication(
   pr: Extract<PullRequestObservation, { kind: 'found' }>
 ) {
   return Effect.gen(function* () {
+    const number = pr.number;
+    if (!number) return;
     for (;;) {
       const state = yield* store.readControl();
       if (state.publication || state.released || state.cancelled) return;
@@ -314,7 +316,7 @@ function retainPublication(
         yield* store.saveControl({
           ...state,
           revision: state.revision + 1,
-          publication: { url: pr.url, commit: pr.commit, base: pr.base },
+          publication: { pr: number, url: pr.url, commit: pr.commit },
         })
       )
         return;

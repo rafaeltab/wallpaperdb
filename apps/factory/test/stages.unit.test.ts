@@ -49,6 +49,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
           ? Effect.succeed({ kind: 'ambiguous' as const })
           : Effect.succeed({
               kind: 'found' as const,
+              number: 999,
               url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
               commit: publishedCommit,
               ready: ci,
@@ -138,6 +139,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
   expect(published.publication).toEqual(
     actionId
       ? {
+          pr: 999,
           url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
           commit: 'b'.repeat(40),
         }

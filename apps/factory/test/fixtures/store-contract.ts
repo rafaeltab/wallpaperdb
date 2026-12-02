@@ -5,6 +5,53 @@ export function storeContract(
   name: string,
   setup: () => Promise<{ store: JobStore; reopen: () => JobStore; close: () => Promise<void> }>
 ) {
+  it.each(['claimed', 'rejected'] as const)(
+    `${name}: retains an exclusive launch disposition after reopen: %s`,
+    async (disposition) => {
+      const fixture = await setup();
+      try {
+        expect(await Effect.runPromise(fixture.store.launchClaim())).toBe('unclaimed');
+        expect(
+          await Effect.runPromise(
+            fixture.store.claimLaunch(disposition === 'rejected' ? 'rejected' : undefined)
+          )
+        ).toBe(true);
+        const reopened = fixture.reopen();
+        expect(await Effect.runPromise(reopened.launchClaim())).toBe(disposition);
+        expect(await Effect.runPromise(reopened.claimLaunch())).toBe(false);
+        expect(await Effect.runPromise(reopened.claimLaunch('rejected'))).toBe(false);
+      } finally {
+        await fixture.close();
+      }
+    }
+  );
+
+  it(`${name}: retains the implementation publication independently of CI prerequisites`, async () => {
+    const fixture = await setup();
+    try {
+      const publication = {
+        pr: 102,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/102',
+        commit: 'a'.repeat(40),
+      };
+      const control = await Effect.runPromise(fixture.store.readControl());
+      expect(
+        await Effect.runPromise(
+          fixture.store.saveControl({
+            ...control,
+            revision: control.revision + 1,
+            publication,
+          })
+        )
+      ).toBe(true);
+      const reopened = await Effect.runPromise(fixture.reopen().readControl());
+      expect(reopened.publication).toEqual(publication);
+      expect(reopened.prerequisite).toBeUndefined();
+    } finally {
+      await fixture.close();
+    }
+  });
+
   it(`${name}: preserves optional CI lifecycle timestamps across reopening`, async () => {
     const fixture = await setup();
     try {

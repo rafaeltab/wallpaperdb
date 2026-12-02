@@ -194,7 +194,7 @@ export interface ScheduleState {
   readonly actions?: readonly ActionRecord[];
   readonly ignoredCiChecks?: readonly string[];
   readonly execution?: import('../job/index.js').ExecutionSettings;
-  /** Abandoned dependency attempts remain audit records, outside current allowance. */
+  /** Released attempts remain audit records, outside current allowance. */
   readonly released?: readonly {
     readonly admission: import('../job/index.js').Start;
     readonly jobId: string;

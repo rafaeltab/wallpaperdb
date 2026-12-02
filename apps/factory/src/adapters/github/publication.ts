@@ -63,6 +63,16 @@ export function publication(
         const manual = publicationManual(pr, base, landing.landed);
         return {
           kind: 'found' as const,
+          ...(intent.actionId
+            ? {
+                number: z
+                  .number()
+                  .int()
+                  .positive()
+                  .safe()
+                  .parse(Number(pr.url.split('/').at(-1))),
+              }
+            : {}),
           url: pr.url,
           commit: pr.headRefOid,
           base: pr.baseRefName,

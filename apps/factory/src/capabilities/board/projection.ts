@@ -27,6 +27,7 @@ export function project(input: ScheduleSnapshot, at: string, scopeId: string, cu
   const factory = entity({
     id: 'factory:local' as const,
     execution: input.state.execution ?? legacyExecutionSettings,
+    ignoredCiChecks: input.state.ignoredCiChecks ?? [],
     executionCatalog: input.executionCatalog,
     permissions: input.permissions,
     paused: input.state.paused,

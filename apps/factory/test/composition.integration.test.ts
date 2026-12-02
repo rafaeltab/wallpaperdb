@@ -239,6 +239,17 @@ it('continues admitted work through publication without an operations-page obser
     intervals.mockRestore();
   });
   try {
+    const ignored = 'Report diagnostics';
+    const { state } = await running.schedule();
+    expect(
+      await running.configure({
+        revision: state.revision,
+        paused: state.paused,
+        concurrency: state.concurrency,
+        allowance: state.allowance,
+        ignoredCiChecks: [ignored],
+      })
+    ).toBe('saved');
     const started = await running.start(577);
     if (started.kind !== 'job') throw new Error('Job did not start');
     const { branch } = started.intent;
@@ -286,6 +297,12 @@ it('continues admitted work through publication without an operations-page obser
       )
     ).toBe(true);
     const pr = JSON.parse(await readFile(join(host.directory, 'pr.json'), 'utf8'));
+    pr.statusCheckRollup.push({ name: ignored, status: 'COMPLETED', conclusion: 'FAILURE' });
+    await host.save({ complete: true, base: host.base, prs: [pr] });
+    expect((await running.schedule()).jobs[0]).toMatchObject({
+      delivery: { stage: 'ci', ready: true, pr: { ci: { failed: false } } },
+    });
+    expect(await fixtureThread(host.directory)).toMatchObject({ stage: 'publication' });
     pr.statusCheckRollup[0].conclusion = 'FAILURE';
     await host.save({
       complete: true,
@@ -302,6 +319,11 @@ it('continues admitted work through publication without an operations-page obser
       },
       { timeout: 10000, interval: 30 }
     );
+    const repair = (await host.calls()).find(
+      (call) =>
+        call.binary === 't3' && call.args.some((arg: string) => arg.includes('Use $babysit-pr'))
+    );
+    expect(repair?.args.join(' ')).toContain(ignored);
     // A normal watcher wake is a new run for the same persisted delivery.
     pr.statusCheckRollup[0].conclusion = 'SUCCESS';
     const watcherRunCount = 14;

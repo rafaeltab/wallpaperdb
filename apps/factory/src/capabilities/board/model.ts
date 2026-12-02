@@ -379,6 +379,7 @@ export interface AutomaticModelDeadlineFailure {
   readonly runId: string | null;
 }
 export interface FactoryControl extends Entity<EntityId<'factory'>> {
+  readonly ignoredCiChecks?: readonly string[];
   readonly execution?: import('../job/index.js').ExecutionSettings;
   readonly executionCatalog?: import('../job/index.js').ExecutionCatalog;
   readonly permissions?: import('../plan/index.js').PermissionReport;
@@ -546,6 +547,7 @@ export type BoardCommand = {
   | {
       readonly kind: 'configure';
       readonly payload: {
+        readonly ignoredCiChecks?: readonly string[];
         readonly execution?: import('../job/index.js').ExecutionSettings;
         readonly paused: boolean;
         readonly concurrency: Limit;

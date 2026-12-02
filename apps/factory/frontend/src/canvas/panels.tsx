@@ -13,6 +13,7 @@ import { CommandFeedback } from './feedback.js';
 import { planningResumeBlocked } from './planning-notice.js';
 import { ExecutionControls, ExecutionSummary, inheritedExecution } from './execution-controls.js';
 import { type Board, type Issue, subject, title, metadataIssue, issueIds } from './model.js';
+import { IgnoredCiChecks } from './ignored-ci-checks.js';
 import {
   Checks,
   External,
@@ -110,6 +111,18 @@ export function Controls({
   const [base] = useState(board.meta.factory);
   const [baseScope] = useState(board.scopeId);
   const [execution, setExecution] = useState(base.execution ?? inheritedExecution);
+  const [ignoredCiChecks, setIgnoredCiChecks] = useState(base.ignoredCiChecks ?? []);
+  const observedChecks = useMemo(
+    () =>
+      [
+        ...new Set(
+          Object.values(board.entities.pullRequests).flatMap((pr) =>
+            pr.checks.state === 'known' ? pr.checks.value.groups.map((group) => group.name) : []
+          )
+        ),
+      ].sort(),
+    [board.entities.pullRequests]
+  );
   const [paused, setPaused] = useState(base.paused);
   const [concurrency, setConcurrency] = useState(
     base.concurrency.limit.kind === 'limited' ? String(base.concurrency.limit.maximum) : ''
@@ -148,6 +161,7 @@ export function Controls({
                   paused,
                   concurrency: limit(concurrency),
                   admissionAllowance: limit(allowance),
+                  ignoredCiChecks,
                   ...(JSON.stringify(execution) ===
                   JSON.stringify(base.execution ?? inheritedExecution)
                     ? {}
@@ -195,6 +209,11 @@ export function Controls({
           settings={execution}
           catalog={base.executionCatalog}
           change={setExecution}
+        />
+        <IgnoredCiChecks
+          names={observedChecks}
+          rules={ignoredCiChecks}
+          change={setIgnoredCiChecks}
         />
         {stale && (
           <p role="alert">
@@ -543,6 +562,7 @@ export function Details({
               {details.checkRuns.value.map((run) => (
                 <li key={run.id}>
                   <External href={run.url}>{run.name}</External> · {run.state} ·{' '}
+                  {board.meta.factory.ignoredCiChecks?.includes(run.name) && 'Ignored for CI · '}
                   {pr
                     ? checkHeadLabel(pr, run.comparison)
                     : `Head ${run.comparison.headOid.slice(0, 7)} · base ${run.comparison.baseOid?.slice(0, 7) ?? 'unknown'}`}

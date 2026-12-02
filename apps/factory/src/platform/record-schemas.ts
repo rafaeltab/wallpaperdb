@@ -210,6 +210,7 @@ const controlSchema = z
   .strict();
 const scheduleSchema = z
   .object({
+    ignoredCiChecks: z.array(z.string().min(1)).optional(),
     execution: executionSettingsSchema.optional(),
     revision: z.number().int().nonnegative(),
     concurrency: z

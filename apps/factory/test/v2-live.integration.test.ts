@@ -3735,6 +3735,67 @@ it('dates incremental issue facts independently and exposes retained item failur
 });
 
 it.each([
+  { eligible: [], state: 'unknown' },
+  { eligible: ['passed'], state: 'passed' },
+  { eligible: ['passed', 'failed'], state: 'failed' },
+  { eligible: ['passed', 'queued'], state: 'pending' },
+] as const)(
+  'projects current-head CI from $eligible alongside an ignored failure',
+  async ({ eligible, state }) => {
+    const { pullObservation } = await import('./fixtures/v2.js');
+    const check = (
+      name: string,
+      result: 'passed' | 'failed' | 'queued',
+      head = 'a'.repeat(40)
+    ) => ({
+      id: name,
+      name,
+      state: result,
+      head,
+      url: null,
+      startedAt: null,
+      completedAt: null,
+    });
+    const pr = pullObservation(42, {
+      ci: 'FAILURE',
+      checkRuns: [
+        check('Report diagnostics', 'failed'),
+        check('Earlier head', 'failed', 'b'.repeat(40)),
+        ...eligible.map((result, index) => check('Report Diagnostics ' + index, result)),
+      ],
+    });
+    const board = await liveBoard({
+      scopeId: 'filtered-checks',
+      initial: {
+        ...initial,
+        state: { ...initial.state, ignoredCiChecks: ['Report diagnostics'] },
+        observations: {
+          state: 'current',
+          stale: false,
+          observedAt: 2000,
+          facts: { issues: [], pullRequests: [pr] },
+        },
+      },
+    });
+    const app = factoryServer(board);
+    try {
+      const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+      expect(snapshot.entities.pullRequests['pr:rafaeltab/wallpaperdb/42'].checks).toMatchObject({
+        state: 'known',
+        value: {
+          state,
+          groups: expect.arrayContaining([
+            expect.objectContaining({ name: 'Report diagnostics', state: 'failed' }),
+          ]),
+        },
+      });
+    } finally {
+      await app.close();
+    }
+  }
+);
+
+it.each([
   { itemAt: 2000, collectionAt: undefined },
   { itemAt: 2000, collectionAt: 1000 },
   { itemAt: undefined, collectionAt: 2000 },

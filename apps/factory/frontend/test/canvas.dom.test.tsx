@@ -328,6 +328,65 @@ it('edits supported factory execution controls and submits them with the capture
     },
   });
 });
+it('saves an observed CI check and removes the rule after the check disappears', async () => {
+  const app = fakeV2Server({ epoch: 'ignored-check-settings' });
+  let showChecks = true;
+  const client = () =>
+    new FactoryClient(async (path, init) => {
+      const response = await app.inject({
+        url: String(path),
+        method: init?.method === 'POST' ? 'POST' : 'GET',
+        headers: Object.fromEntries(new Headers(init?.headers)),
+        payload: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      if (!showChecks && String(path) === '/api/v2/board' && response.statusCode === 200) {
+        const board = response.json<FactoryV2Snapshot>();
+        return json({
+          ...board,
+          entities: { ...board.entities, pullRequests: {} },
+        });
+      }
+      return new Response(response.body || null, {
+        status: response.statusCode,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+  const user = userEvent.setup();
+  const open = async () => {
+    await user.click(await screen.findByRole('button', { name: 'Factory settings' }));
+    return within(screen.getByRole('group', { name: 'Ignored CI checks' }));
+  };
+  try {
+    const seed = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+    const pull = Object.values(seed.entities.pullRequests).find(
+      (pr) => pr.checks.state === 'known' && pr.checks.value.groups.length > 0
+    );
+    if (pull?.checks.state !== 'known') throw new Error('Expected an observed check');
+    const name = pull.checks.value.groups[0].name;
+    const first = render(<FactoryApp client={client()} />);
+    const initial = await open();
+    await user.selectOptions(initial.getByLabelText('Observed check'), name);
+    await user.click(initial.getByRole('button', { name: 'Add rule' }));
+    await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+    await screen.findByText('Command succeeded', {}, { timeout: 5000 });
+    first.unmount();
+
+    showChecks = false;
+    const second = render(<FactoryApp client={client()} />);
+    const retained = await open();
+    await user.click(retained.getByRole('button', { name: `Remove ${name}` }));
+    await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+    await screen.findByText('Command succeeded', {}, { timeout: 5000 });
+    second.unmount();
+
+    render(<FactoryApp client={client()} />);
+    const cleared = await open();
+    expect(cleared.queryByRole('button', { name: `Remove ${name}` })).toBeNull();
+  } finally {
+    await app.close();
+  }
+});
+
 it('allows a fresh command after a definitive stale-action rejection', async () => {
   const board = await sample(),
     bodies: string[] = [];

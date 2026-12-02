@@ -219,6 +219,9 @@ export function CanvasEvidence({ item }: { item: Item }) {
       : undefined;
   if (!pr) return null;
   const checks = pr.checks.state === 'known' ? pr.checks.value : undefined;
+  const groups = checks?.groups.filter(
+    (group) => !board.meta.factory.ignoredCiChecks?.includes(group.name)
+  );
   const reviews = pr.reviews.state === 'known' ? pr.reviews.value : undefined;
   return (
     <span className="cc-evidence">
@@ -230,8 +233,8 @@ export function CanvasEvidence({ item }: { item: Item }) {
             : 'Checks unknown'
         }
       >
-        {checks ? (
-          checks.groups.map((group) => {
+        {checks && groups ? (
+          groups.map((group) => {
             const qualifier = checkHeadLabel(pr, checks.comparison),
               current = qualifier === 'Current head';
             const detail = `${group.name} · ${group.state} · ${group.completed}/${group.total} · ${group.requirement} · ${qualifier}${checks.complete ? '' : ' · Partial checks'}`;
@@ -270,7 +273,7 @@ export function CanvasEvidence({ item }: { item: Item }) {
             ?
           </span>
         )}
-        {checks && !checks.groups.length && (
+        {checks && !groups?.length && (
           <span
             role="img"
             className="cc-muted"

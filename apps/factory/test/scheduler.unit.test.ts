@@ -56,9 +56,14 @@ function fixture(
       : undefined;
   });
   let failSelection = false;
+  let scheduleReads = 0;
   let beforeRelease: (() => Effect.Effect<void>) | undefined;
   const store = {
     ...persisted,
+    read: () =>
+      Effect.sync(() => {
+        scheduleReads += 1;
+      }).pipe(Effect.andThen(persisted.read())),
     save: (
       next: import('../src/capabilities/plan/index.js').ScheduleState,
       guards?: Parameters<import('../src/capabilities/plan/index.js').ScheduleStore['save']>[1]
@@ -399,6 +404,7 @@ function fixture(
       f: (s: Scheduler) => Effect.Effect<A, import('../src/capabilities/job/index.js').Unavailable>
     ) => runtime.runPromise(Effect.flatMap(Scheduler, f)),
     snapshot,
+    scheduleReads: () => scheduleReads,
     store,
     duringPlan: (callback: () => void) => {
       duringPlan = callback;
@@ -2098,9 +2104,9 @@ it.each(['retired slot', 'eligible managed PR'] as const)(
   }
 );
 
-it('bounds base preflight when a retained queue competes for one slot', async () => {
+it('bounds base preflight and journal reads when a retained queue competes for one slot', async () => {
   const factory = fixture();
-  const candidates = [1, 2, 3, 4, 5, 6].map(issue);
+  const candidates = Array.from({ length: 48 }, (_, index) => issue(index + 1));
   factory.setIssues(candidates);
   factory.proposeActions(
     candidates.map(({ number }) => implementationAction(`work-${number}`, number))
@@ -2112,18 +2118,20 @@ it('bounds base preflight when a retained queue competes for one slot', async ()
     await factory.run((scheduler) =>
       scheduler.configure({
         revision: -1,
-        concurrency: 6,
-        allowance: 6,
+        concurrency: candidates.length,
+        allowance: candidates.length,
         paused: false,
       })
     );
     const queued = await factory.run((scheduler) => scheduler.tick(base));
-    expect(queued.state.actions?.filter(({ state }) => state === 'queued')).toHaveLength(6);
+    expect(queued.state.actions?.filter(({ state }) => state === 'queued')).toHaveLength(
+      candidates.length
+    );
     await factory.run((scheduler) =>
       scheduler.configure({
         revision: factory.snapshot().revision,
         concurrency: 1,
-        allowance: 6,
+        allowance: candidates.length,
         paused: false,
       })
     );
@@ -2134,9 +2142,11 @@ it('bounds base preflight when a retained queue competes for one slot', async ()
         inspected += 1;
       })
     );
+    const readsBeforeTick = factory.scheduleReads();
     await factory.run((scheduler) => scheduler.tick(base));
     expect(factory.launches).toHaveLength(1);
     expect(inspected).toBeLessThanOrEqual(4);
+    expect(factory.scheduleReads() - readsBeforeTick).toBeLessThan(32);
   } finally {
     await factory.runtime.dispose();
   }

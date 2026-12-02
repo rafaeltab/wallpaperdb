@@ -297,11 +297,20 @@ it('continues admitted work through publication without an operations-page obser
       )
     ).toBe(true);
     const pr = JSON.parse(await readFile(join(host.directory, 'pr.json'), 'utf8'));
-    pr.statusCheckRollup.push({ name: ignored, status: 'COMPLETED', conclusion: 'FAILURE' });
+    pr.statusCheckRollup.push(
+      { name: ignored, status: 'COMPLETED', conclusion: 'FAILURE' },
+      { name: 'Verify package', status: 'COMPLETED', conclusion: 'SUCCESS' }
+    );
     await host.save({ complete: true, base: host.base, prs: [pr] });
-    expect((await running.schedule()).jobs[0]).toMatchObject({
-      delivery: { stage: 'ci', ready: true, pr: { ci: { failed: false } } },
-    });
+    await vi.waitFor(async () => {
+      expect((await running.schedule()).jobs[0]).toMatchObject({
+        delivery: {
+          stage: 'ci',
+          ready: true,
+          pr: { ci: { failed: false, progress: expect.stringContaining('Verify package') } },
+        },
+      });
+    }, deliveryObservation);
     expect(await fixtureThread(host.directory)).toMatchObject({ stage: 'publication' });
     pr.statusCheckRollup[0].conclusion = 'FAILURE';
     await host.save({
@@ -324,6 +333,7 @@ it('continues admitted work through publication without an operations-page obser
         call.binary === 't3' && call.args.some((arg: string) => arg.includes('Use $babysit-pr'))
     );
     expect(repair?.args.join(' ')).toContain(ignored);
+    expect(repair?.args.join(' ')).toContain('/api/v2/ci-policy');
     // A normal watcher wake is a new run for the same persisted delivery.
     pr.statusCheckRollup[0].conclusion = 'SUCCESS';
     const watcherRunCount = 14;

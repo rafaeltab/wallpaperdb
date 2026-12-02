@@ -280,16 +280,18 @@ export async function startFactory(
     let recoveryAdmission: RecoveryAdmission = () => Effect.succeed(false);
     const metadataGithub = (args: readonly string[], signal?: AbortSignal) =>
       github(args, signal, 'background');
-    let factoryBoardUrl: string | undefined;
-    const readIgnoredCiChecks = async () =>
-      (await Effect.runPromise(scheduleStore.read())).ignoredCiChecks ?? [];
+    let ciPolicyUrl: string | undefined;
+    const scheduleStore = fileScheduleStore(configuration.FACTORY_STATE);
+    const ignoredCiChecks = scheduleStore
+      .read()
+      .pipe(Effect.map((state) => state.ignoredCiChecks ?? []));
     const githubConfig = (
       read: Parameters<typeof githubIssues>[0]['read'] = github,
       prerequisites = readyPrerequisites
     ): Parameters<typeof githubIssues>[0] => ({
       project,
       read,
-      readIgnoredCiChecks,
+      ignoredCiChecks,
       prBase: configuration.FACTORY_PR_BASE,
       base: configuration.FACTORY_BASE,
       prerequisites: configuration.FACTORY_PREREQUISITES,
@@ -330,8 +332,8 @@ export async function startFactory(
         Layer.succeed(
           Execution,
           t3Execution({
-            readIgnoredCiChecks,
-            factoryBoardUrl: () => factoryBoardUrl,
+            ignoredCiChecks,
+            ciPolicyUrl: () => ciPolicyUrl,
             observations: executionObservations,
             project,
             prBase: configuration.FACTORY_PR_BASE,
@@ -351,7 +353,6 @@ export async function startFactory(
       ),
       Layer.provide(deps)
     );
-    const scheduleStore = fileScheduleStore(configuration.FACTORY_STATE);
     const workers = new Map<string, ManagedRuntime.ManagedRuntime<Job, never>>();
     startupCleanup.push(async () => {
       const outcomes = await Promise.allSettled(
@@ -747,7 +748,11 @@ export async function startFactory(
       runtime.runPromise(effect, { signal: requests.signal });
     const recovery = await runtime.runPromise(ReconciliationReset);
     const app = factoryServer(
-      { ...v2.data, reconciliationReset: { ...recovery, run } },
+      {
+        ...v2.data,
+        ciPolicy: { ignoredCiChecks, run },
+        reconciliationReset: { ...recovery, run },
+      },
       refreshes.client
     );
     startupCleanup.push(() => app.close());
@@ -756,7 +761,7 @@ export async function startFactory(
         app.listen({ host: configuration.FACTORY_HOST, port: configuration.FACTORY_PORT })
       ).pipe(Effect.withSpan('factory.startup'))
     );
-    factoryBoardUrl = new URL('/api/v2/board', origin).href;
+    ciPolicyUrl = new URL('/api/v2/ci-policy', origin).href;
 
     // Owned model deadlines and terminal cleanup continue independently of admissions
     // and quota-paced GitHub discovery. This worker can only reconcile an existing run.

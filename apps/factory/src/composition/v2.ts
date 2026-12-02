@@ -179,7 +179,9 @@ function commandAdapter(config: {
                   ? 'Execution settings are unsupported or unavailable. Refresh Factory settings and choose a supported model, effort, mode and permission level.'
                   : result === 'acknowledgement-required'
                     ? 'Acknowledge the planning failures before resuming the factory.'
-                    : 'Controls changed or limits were rejected. Refresh the board.'
+                    : result === 'invalid-ci-rules'
+                      ? 'The list of ignored CI check names is too large.'
+                      : 'Controls changed or limits were rejected. Refresh the board.'
               );
         }
         if (command.kind === 'preview-plan') {

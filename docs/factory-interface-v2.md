@@ -160,11 +160,13 @@ The live paths are relative to the existing maintainer-only factory origin. The 
 | `POST /api/v2/commands` | `FactoryV2Command` | `202 FactoryV2CommandReceipt` after durable acceptance; replay may return the retained terminal receipt with `200` |
 | `GET /api/v2/commands/{commandId}` | Client command UUID | `200 FactoryV2CommandReceipt`, or `404` when no retained receipt exists |
 
+For Factory babysitting, the live service provides [`GET /api/v2/ci-policy`](../apps/factory/src/http/v2/server.ts). It returns the saved `ignoredCiChecks` list directly from Settings with `Cache-Control: no-store`. This lets an agent read a saved rule while the next board snapshot is still pending.
+
 The live service also provides [explicit reconciliation reset](../apps/factory/OPERATIONS.md#upgrade-and-recovery) for operators. It guards the reset with the observed job, stage, run and control revision.
 
 Opaque IDs and query tokens are URL-encoded. JSON is required for commands. Unknown keys or invalid limits are rejected. Start context remains bounded to 16000 characters; preview accepts no planning overrides. A configured finite concurrency/allowance is a positive safe integer; `unlimited` replaces the v1 `-1` transport sentinel. Lowering an allowance below consumption prevents further admission rather than restoring prior admissions. Commands do not accept arbitrary branches, operator pins or prerequisite evidence from the UI.
 
-Read handlers inspect locally published state only. They never query GitHub/T3, run a scheduler tick, reconcile a stage, launch a worker or perform a restack. Search reads a locally refreshed index, so typing does not invoke remote discovery. Its result describes current candidate eligibility and start availability, including disabled non-ready issues. Pagination tokens bind the query and index generation; expired tokens require restarting the search. Search results do not mutate the board cache.
+Read handlers inspect local state only. They never query GitHub/T3, run a scheduler tick, reconcile a stage, launch a worker or perform a restack. Search reads a locally refreshed index, so typing does not invoke remote discovery. Its result describes current candidate eligibility and start availability, including disabled non-ready issues. Pagination tokens bind the query and index generation; expired tokens require restarting the search. Search results do not mutate the board cache.
 
 Detail responses keep long question text and individual check histories outside the initial board. `If-Match` binds them to the selected item version. Stale detail must be discarded/refetched, not merged into a newer card. The plan response includes normalized referenced issues and threads so old proposal references remain readable without decoding IDs. Only active/latest plans belong in the compact board; older retained plans use the detail route.
 

@@ -276,7 +276,12 @@ export interface Scheduler {
     allowance: number;
     paused: boolean;
   }): Effect.Effect<
-    'saved' | 'conflict' | 'rejected' | 'acknowledgement-required' | 'unsupported-execution',
+    | 'saved'
+    | 'conflict'
+    | 'rejected'
+    | 'acknowledgement-required'
+    | 'unsupported-execution'
+    | 'invalid-ci-rules',
     Unavailable
   >;
   tick(base: string): Effect.Effect<ScheduleStatus, Unavailable>;

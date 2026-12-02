@@ -1,10 +1,11 @@
+import type { Effect } from 'effect';
 import { Unavailable } from '../../capabilities/job/index.js';
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { FactoryV2Changes, FactoryV2Delta, FactoryV2Problem } from './contract.js';
 import { fakeState } from './fake-state.js';
-import type { RequestHeaders } from '../tracing.js';
+import { requestOperation, type RequestHeaders } from '../tracing.js';
 import {
   registerReconciliationReset,
   type ReconciliationResetHttp,
@@ -53,6 +54,10 @@ export type V2Data = Omit<
   ReturnType<typeof fakeState>,
   'submit' | 'plan' | 'receipt' | 'snapshot' | 'changes' | 'details' | 'search' | 'subscribe'
 > & {
+  ciPolicy?: {
+    ignoredCiChecks: Effect.Effect<readonly string[], Unavailable>;
+    run<A>(operation: Effect.Effect<A, Unavailable>): Promise<A>;
+  };
   reconciliationReset?: ReconciliationResetHttp;
   snapshot(headers?: RequestHeaders): import('./contract.js').FactoryV2Snapshot;
   changes(after: string, headers?: RequestHeaders): FactoryV2Changes | FactoryV2Problem;
@@ -148,6 +153,15 @@ export function registerV2Routes(
     data.close();
   });
   if (data.reconciliationReset) registerReconciliationReset(app, data.reconciliationReset);
+  const ciPolicy = data.ciPolicy;
+  if (ciPolicy)
+    app.get('/api/v2/ci-policy', async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      const ignoredCiChecks = await ciPolicy.run(
+        requestOperation(request.headers, 'factory.http.v2.ci-policy', ciPolicy.ignoredCiChecks)
+      );
+      return { ignoredCiChecks };
+    });
   app.get('/api/v2/board', (request, reply) => {
     const snapshot = data.snapshot(request.headers);
     const etag = `"${snapshot.cursor}"`;

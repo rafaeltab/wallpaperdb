@@ -23,7 +23,7 @@ it('requires a unique matching PR and mandatory current checks while applying ex
     project: host.repository,
     base: host.base,
     prerequisites: [],
-    readIgnoredCiChecks: async () => ignoredCiChecks,
+    ignoredCiChecks: Effect.sync(() => ignoredCiChecks),
   });
   const checks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'].map((name) => ({
     name,
@@ -49,6 +49,21 @@ it('requires a unique matching PR and mandatory current checks while applying ex
       ready: true,
       landed: false,
       mergeability: 'clean',
+    });
+    await host.save({
+      prs: [
+        {
+          ...pr,
+          statusCheckRollup: [
+            ...checks,
+            { name: 'Documentation lint', status: 'COMPLETED', conclusion: 'SKIPPED' },
+          ],
+        },
+      ],
+    });
+    expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+      ready: true,
+      ci: { failed: false },
     });
     await host.save({ prs: [{ ...pr, mergeable: 'CONFLICTING' }] });
     expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
@@ -167,6 +182,7 @@ async function publicationScenario() {
   };
   return {
     host,
+    read,
     intent,
     adapter,
     pr,
@@ -279,6 +295,60 @@ it('reports current CI step progress and rejects unrelated run or head observati
         _tag: 'Unavailable',
       });
     }
+  } finally {
+    await close();
+  }
+});
+
+it('uses the saved exclusions when they change during an in-flight workflow observation', async () => {
+  const { host, intent, read, pr, close } = await publicationScenario();
+  const name = 'Report diagnostics';
+  let ignored: string[] = [];
+  const adapter = githubIssues({
+    project: host.repository,
+    base: host.base,
+    prerequisites: [],
+    ignoredCiChecks: Effect.sync(() => ignored),
+    read: async (args, signal) => {
+      const result = await read(args, signal);
+      if (args[1]?.includes('/actions/runs/123/jobs')) ignored = [name];
+      return result;
+    },
+  });
+  try {
+    await host.save({
+      prs: [
+        {
+          ...pr,
+          statusCheckRollup: [
+            ...pr.statusCheckRollup,
+            {
+              name,
+              status: 'COMPLETED',
+              conclusion: 'FAILURE',
+              detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/123/job/456',
+            },
+          ],
+        },
+      ],
+      jobs: {
+        total_count: 1,
+        jobs: [
+          {
+            id: 456,
+            run_id: 123,
+            head_sha: host.base,
+            status: 'completed',
+            conclusion: 'failure',
+            steps: [],
+          },
+        ],
+      },
+    });
+    const result = await Effect.runPromise(adapter.pullRequest(intent));
+    expect(result).toMatchObject({ ready: true, ci: { failed: false } });
+    if (result.kind !== 'found') throw new Error('Expected the current PR');
+    expect(result.ci?.progress).not.toContain(name);
   } finally {
     await close();
   }

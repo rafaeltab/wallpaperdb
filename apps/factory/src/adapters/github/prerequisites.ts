@@ -1,4 +1,7 @@
+import { Effect } from 'effect';
 import { z } from 'zod';
+import type { Unavailable } from '../../capabilities/job/index.js';
+import { runInContext } from './context.js';
 import { command } from '../../platform/index.js';
 import { eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
 import { ancestor } from './ancestry.js';
@@ -59,7 +62,7 @@ export async function prerequisiteReadiness(
     fetchIncludedCode?: boolean;
     base: string;
     prBase?: string;
-    readIgnoredCiChecks?: () => Promise<readonly string[]>;
+    ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
   },
   numbers: readonly number[],
@@ -103,7 +106,7 @@ async function openPrerequisite(
   config: {
     project: string;
     fetchIncludedCode?: boolean;
-    readIgnoredCiChecks?: () => Promise<readonly string[]>;
+    ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
   },
   number: number,
@@ -129,8 +132,8 @@ async function openPrerequisite(
       signal
     )
   );
-  if (!valid(assertion, current, evidence, (await config.readIgnoredCiChecks?.()) ?? []))
-    return null;
+  const ignored = config.ignoredCiChecks ? await runInContext(config.ignoredCiChecks, signal) : [];
+  if (!valid(assertion, current, evidence, ignored)) return null;
   if (config.fetchIncludedCode)
     await command(
       'git',

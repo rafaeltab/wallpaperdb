@@ -180,6 +180,38 @@ test("syntax locations retain UTF-16 columns and LF-only line boundaries", () =>
 	}
 });
 
+test("parenthesized sequences retain expression order, locations and parent links", () => {
+	const sequence = (left: Input, right: Input): Input => ({
+		kind: "JS_SEQUENCE_EXPRESSION",
+		text: `${left.text}, ${right.text}`,
+		left,
+		right,
+	});
+	const expression = sequence(
+		sequence(identifier("one"), identifier("two")),
+		identifier("one"),
+	);
+	const tree = syntaxTree({
+		kind: "JS_PARENTHESIZED_EXPRESSION",
+		text: `(${expression.text})`,
+		expression,
+	} as unknown as NativeNode);
+
+	expect(tree.type).toBe("SequenceExpression");
+	expect(tree.parent).toBeUndefined();
+	expect(tree.range).toStrictEqual([1, 14]);
+	expect(tree.children.map((node) => [node.name, node.range])).toStrictEqual([
+		["one", [1, 4]],
+		["two", [6, 9]],
+		["one", [11, 14]],
+	]);
+	expect(tree.expressions).toHaveLength(tree.children.length);
+	for (const [index, child] of tree.children.entries()) {
+		expect(tree.expressions[index]).toBe(child);
+		expect(child.parent).toBe(tree);
+	}
+});
+
 test("assertion algorithm distinguishes missing, uncalled and invalid matchers", () => {
 	expect(
 		diagnose(validExpect, [

@@ -3,11 +3,13 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 /** Both the bundled release and source-run backend serve the same Vite build. */
-export function serveAssets(app: FastifyInstance) {
-  const root = new URL(
+export function serveAssets(
+  app: FastifyInstance,
+  root = new URL(
     import.meta.url.endsWith('/main.js') ? './frontend/' : '../../dist/frontend/',
     import.meta.url
-  );
+  )
+) {
   app.get('/', async (_request, reply) => {
     try {
       const shell = await readFile(new URL('index.html', root));

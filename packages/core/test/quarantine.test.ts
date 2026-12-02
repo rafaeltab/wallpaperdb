@@ -208,6 +208,20 @@ it("rejects wrong chunk lengths and missing manifests", () => {
   );
 });
 
+it("rejects a manifest that points to the same durable sequence twice", () => {
+  const frame = { headers: {}, data: "YQ==" };
+  const fixture = replayFixture(frame, {
+    chunkCount: 2,
+    chunkSize: 20,
+    sequences: [1, 1],
+  });
+  const [body] = fixture.chunks;
+
+  expect(() =>
+    decodeQuarantineReplay(fixture.record, [body.subarray(0, 20), body.subarray(20)])
+  ).toThrow("Invalid quarantine chunk count");
+});
+
 it("archives publication controls but excludes them from replay headers", () => {
   const fixture = replayFixture({
     headers: {

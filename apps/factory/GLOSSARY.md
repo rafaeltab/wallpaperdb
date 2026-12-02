@@ -4,6 +4,8 @@ The Software Factory coordinates trusted implementation issues through verified 
 
 ## Language
 
+Action planning, managed rebases, and landing below describe the accepted target for [#912](https://github.com/rafaeltab/wallpaperdb/issues/912).
+
 **Factory agnostic**:
 Applicable independently of the particular Software Factory's project and workflow policies.
 
@@ -43,18 +45,28 @@ _Avoid_: Parent spec
 The ready issues whose prerequisites are satisfied and whose required code can be made available for execution. Membership does not reserve capacity or authorize a planner to bypass admission checks.
 
 **Plan proposal**:
-A planner's bounded selection of issues that can proceed together, with the required existing issue code identified for each. A proposal remains advisory until the factory accepts it for execution; previewing it does not create an admission.
+A planner's recommendation for work to add to the action plan. A proposal remains advisory until Factory accepts it.
 _Avoid_: Execution authorization
+
+**Action plan**:
+The accepted actions and their dependencies. Later plan proposals can extend it by referencing actions Factory already knows about.
+
+**Action dependency**:
+A requirement that one action complete before another can proceed. A dependent action can use the completed action's result, such as a published PR.
+
+**Waiting**:
+The state of an action with an incomplete action dependency.
+_Avoid_: Waiting for capacity, awaiting a maintainer answer
 
 **Included issue code**:
 Verified changes from an existing issue that a selected issue requires in its execution base. Inclusion identifies required code, not unfinished work to be scheduled.
 _Avoid_: Conflict, future prerequisite
 
 **Execution cycle**:
-The factory-owned process of gathering current information, planning a batch, preparing its execution bases and starting its implementers. Only one such cycle can own execution at a time.
+One Factory scheduling pass that observes current work, considers additions to the action plan, and dispatches eligible actions.
 
 **Admission**:
-The durable reservation of a distinct issue for factory execution. Continuing, repairing or restacking that issue does not create another admission.
+The durable reservation of a distinct issue for factory execution. Continuing, repairing or rebasing that issue does not create another admission.
 _Avoid_: Thread launch, stage start
 
 **Admission allowance**:
@@ -105,18 +117,21 @@ _Avoid_: Landed, merged, Done
 A Project item for which all work it currently intends to perform is complete. This does not mean its PR has merged or received GitHub review approval, and is distinct from the GitHub Project status named Done.
 
 **Landed**:
-A Project item whose delivery satisfies the factory's landing policy. In the WDB rewrite, an associated PR reported as merged is sufficient, without independently established inclusion in the default branch; see [the accepted landing decision](./docs/adr/0011-use-reported-pr-merges-as-wdb-landing-evidence.md).
+A Project item whose changes have reached `main`, directly or through a stack. See the [landing decision](./docs/adr/0014-recognize-github-delivery-to-main.md).
 _Avoid_: Ready for merge, closed issue
 
 **Stack**:
 A linear sequence of dependent PR layers in which later work includes earlier layers' changes. It can contain changes that have not yet landed.
 
+**Managed rebase**:
+Factory's operation to move one PR onto a new base and publish the result. It includes conflict resolution when Git cannot complete the rebase on its own.
+
 **Restack**:
-A change to the ordering or base of issue-specific PR layers that preserves their intended changes. It can join parallel prerequisite branches or maintain descendants after a layer lands.
+A change to the ordering or base of a stack, carried out by rebasing its affected PRs.
 
 **Simple resolution**:
 A conflict resolution that preserves functionality without substantial changes.
-_Avoid_: Conflict-free restack
+_Avoid_: Clean rebase
 
 **Complex resolution**:
 A conflict resolution requiring substantial changes to reconcile the intended behaviors of the affected issues.

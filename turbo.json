@@ -225,6 +225,7 @@
             "inputs": [
                 "src/**",
                 "test/**",
+                "tests/**",
                 "vitest.*.ts",
                 "package.json",
                 "package-lock.json"
@@ -423,6 +424,7 @@
         "//#lint": {
             "inputs": [
                 "test/**",
+                "vitest*.config*",
                 "biome.json",
                 "packages/biome-test-rules/test-correctness.json",
                 "packages/biome-test-rules/src/**",
@@ -619,19 +621,26 @@
             "cache": false
         },
         "@wallpaperdb/web#test:unit": {
-            "dependsOn": ["build", "^build"]
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/unit/**"]
         },
         "@wallpaperdb/react-muuri#test:unit": {
-            "dependsOn": ["build", "^build"]
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/unit/**"]
         },
         "@wallpaperdb/crap-typescript-core#test:unit": {
-            "dependsOn": ["build", "^build"]
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/unit/**"]
         },
         "@wallpaperdb/test-utils#test:e2e": {
-            "dependsOn": ["build", "^build"]
+            "cache": false,
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/**"]
         },
         "@wallpaperdb/testcontainers#test:e2e": {
-            "dependsOn": ["build", "^build"]
+            "cache": false,
+            "dependsOn": ["build", "^build"],
+            "outputs": ["coverage/**"]
         },
         "@wallpaperdb/coverage-tools#test": {
             "dependsOn": [

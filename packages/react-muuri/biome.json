@@ -55,6 +55,7 @@
   },
   "files": {
     "includes": [
+      "**/vitest*.config*.{ts,mts,cts,js,mjs,cjs}",
       "src/**/*.ts",
       "src/**/*.tsx",
       "test/**/*.ts",

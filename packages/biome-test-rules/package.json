@@ -11,6 +11,7 @@
 		"crap": "wallpaperdb-crap report",
 		"check-crap": "wallpaperdb-crap check",
 		"format": "biome format --write .",
+		"format:check": "biome format .",
 		"lint": "biome lint .",
 		"test:unit": "vitest run",
 		"check-types": "tsc --noEmit"

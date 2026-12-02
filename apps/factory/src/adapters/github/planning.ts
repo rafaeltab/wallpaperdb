@@ -38,7 +38,7 @@ export function githubPlanning(
       Effect.map(
         githubIssues(config).inspect(selection.issue, {
           includeCodeFromIssues: selection.includeCodeFromIssues,
-          explicit: Boolean(action),
+          ...(action ? { explicit: true } : {}),
         }),
         (issue) => {
           if (action) {

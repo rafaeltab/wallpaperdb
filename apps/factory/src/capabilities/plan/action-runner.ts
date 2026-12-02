@@ -63,8 +63,10 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
       Effect.gen(function* () {
         const job = yield* jobs.job(action.issue);
         const observed = yield* job.status();
-        if (observed.kind === 'job') return implementationOutcome(action, observed);
-        if (!allowStart) return { kind: 'pending' } as const;
+        const outcome = implementationOutcome(action, observed);
+        if (outcome.kind !== 'pending' || !allowStart) return outcome;
+        if (observed.kind === 'job' && observed.execution.kind !== 'absent') return outcome;
+        // Only the owning job can resume an unclaimed intent or reconcile a claimed launch.
         const started = yield* job.start(admission);
         if (started.kind === 'rejected')
           return {
@@ -100,7 +102,12 @@ function implementationOutcome(action: ProposedAction, status: Status): ActionOu
         head: publication.commit,
       };
   }
-  if (status.delivery?.activity === 'cancelled')
+  if (status.cancelled || status.delivery?.activity === 'cancelled')
     return { kind: 'failed', reason: 'Implementation cancelled' };
+  if (status.delivery?.landed)
+    return {
+      kind: 'failed',
+      reason: 'Issue landed before implementation publication was verified',
+    };
   return { kind: 'pending' };
 }

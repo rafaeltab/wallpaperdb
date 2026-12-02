@@ -22,7 +22,8 @@ async function motionPage(browserName: 'chromium' | 'firefox', run: (page: Page)
     await page.route('**/__motion_test', (route) =>
       route.fulfill({
         contentType: 'text/html',
-        body: `<link rel="stylesheet" href="${origin}src/canvas/canvas.css">
+        body: `<link rel="stylesheet" href="${origin}src/canvas/project-canvas-motion.css">
+          <link rel="stylesheet" href="${origin}src/canvas/canvas.css">
           <div class="cc-app cc-highlight-status-glow">
             <span id="initial" class="cc-status cc-status-active">Working<i></i></span>
             <span id="later" class="cc-status">Reviewing<i></i></span>

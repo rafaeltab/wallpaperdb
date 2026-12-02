@@ -1,6 +1,6 @@
 # Execute explicit action plans
 
-Accepted target for [#912](https://github.com/rafaeltab/wallpaperdb/issues/912).
+Accepted target design.
 
 Implicit base preparation makes Factory infer rewrites from an issue list and couples those rewrites to one scheduling cycle. The planner will propose additions to an explicit action plan. Factory accepts and persists actions, dependencies and results across cycles. Independent actions can run concurrently, and a later proposal can refer to work already underway. For example, two sibling implementations can publish independently and a rebase can wait for both PRs before putting one on top of the other.
 

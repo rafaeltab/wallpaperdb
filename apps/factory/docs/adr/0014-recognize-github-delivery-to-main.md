@@ -1,6 +1,6 @@
 # Recognize GitHub delivery to main
 
-Accepted target for [#912](https://github.com/rafaeltab/wallpaperdb/issues/912).
+Accepted target design.
 
 Factory uses GitHub merge evidence that the change reached `main`. A PR merged into an open feature branch does not qualify. A native stack merge into `main` can establish delivery for layers whose individual PRs targeted other layers. Git ancestry proof is unnecessary, including when a squash merge changes commit identities.
 

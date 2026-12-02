@@ -337,7 +337,7 @@ export async function runProtocol(
         }
         log(...values);
       };
-      if (permissionProbe) {
+      if (permission || (permissionProbe && permissionProbe !== 'repository')) {
         console.log(JSON.stringify(permission?.body ?? null));
         process.exit(0);
       }

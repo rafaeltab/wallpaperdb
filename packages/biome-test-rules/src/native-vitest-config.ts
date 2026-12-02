@@ -1,49 +1,95 @@
-import { ast, defineRule, registerDiagnostic } from "@biomejs/runtime/plugin";
+import {
+	type AnyJsAstNode,
+	type AnyJsNamedImportSpecifier,
+	type JsImportNamedClause,
+	type JsModuleItemList,
+	ast,
+	defineRule,
+	registerDiagnostic,
+} from "@biomejs/runtime/plugin";
+
+const sharedHelpers = new Set(["defineNativeConfig", "defineBrowserConfig"]);
+const webHelpers = new Set([...sharedHelpers, "defineWebConfig"]);
+
+function allowedHelpers(filePath: string) {
+	return /(?:^|\/)apps\/web\/[^/]+$/.test(filePath.replaceAll("\\", "/"))
+		? webHelpers
+		: sharedHelpers;
+}
+
+function isSharedConfigImport(clause: JsImportNamedClause) {
+	return (
+		!clause.typeToken &&
+		clause.source?.valueToken?.slice(1, -1) === "@wallpaperdb/vitest-config"
+	);
+}
+
+function sharedConfigImport(item: AnyJsAstNode) {
+	if (item.kind !== "JS_IMPORT") return undefined;
+	const clause = item.importClause;
+	if (clause?.kind === "JS_IMPORT_NAMED_CLAUSE" && isSharedConfigImport(clause))
+		return clause;
+	return undefined;
+}
+
+function sharedConfigSpecifiers(
+	item: AnyJsAstNode,
+): readonly AnyJsNamedImportSpecifier[] {
+	return sharedConfigImport(item)?.namedSpecifiers?.specifiers ?? [];
+}
+
+function valueImportName(specifier: AnyJsNamedImportSpecifier) {
+	if (
+		specifier.kind !== "JS_SHORTHAND_NAMED_IMPORT_SPECIFIER" ||
+		specifier.typeToken
+	)
+		return undefined;
+	const name = specifier.localName;
+	return name?.kind === "JS_IDENTIFIER_BINDING" ? name.nameToken : undefined;
+}
+
+function importedHelpers(
+	items: JsModuleItemList,
+	allowed: ReadonlySet<string>,
+) {
+	const helpers = new Set<string>();
+	for (const item of items) {
+		for (const specifier of sharedConfigSpecifiers(item)) {
+			const name = valueImportName(specifier);
+			if (name && allowed.has(name)) helpers.add(name);
+		}
+	}
+	return helpers;
+}
+
+function defaultExportExpression(item: AnyJsAstNode) {
+	if (item.kind !== "JS_EXPORT") return undefined;
+	const clause = item.exportClause;
+	return clause?.kind === "JS_EXPORT_DEFAULT_EXPRESSION_CLAUSE"
+		? clause.expression
+		: undefined;
+}
+
+function identifierName(node: AnyJsAstNode | undefined) {
+	return node?.kind === "JS_IDENTIFIER_EXPRESSION"
+		? node.name?.valueToken
+		: undefined;
+}
+
+function calledIdentifier(expression: AnyJsAstNode | undefined) {
+	return expression?.kind === "JS_CALL_EXPRESSION"
+		? identifierName(expression.callee)
+		: undefined;
+}
 
 export const requireNativeVitestConfig = defineRule({
 	query: ast("JS_MODULE"),
 	run(module, context) {
 		const items = module.items;
-		const helpers = new Set<string>();
-		const isWeb = /(?:^|\/)apps\/web\/[^/]+$/.test(
-			context.filePath.replaceAll("\\", "/"),
+		const helpers = importedHelpers(items, allowedHelpers(context.filePath));
+		const exportsSharedConfig = items.some((item) =>
+			helpers.has(calledIdentifier(defaultExportExpression(item)) ?? ""),
 		);
-		for (const item of items) {
-			if (item.kind !== "JS_IMPORT") continue;
-			const clause = item.importClause;
-			if (clause?.kind !== "JS_IMPORT_NAMED_CLAUSE" || clause.typeToken)
-				continue;
-			if (
-				clause.source?.valueToken?.slice(1, -1) !== "@wallpaperdb/vitest-config"
-			)
-				continue;
-			for (const specifier of clause.namedSpecifiers?.specifiers ?? []) {
-				if (
-					specifier.kind !== "JS_SHORTHAND_NAMED_IMPORT_SPECIFIER" ||
-					specifier.typeToken ||
-					specifier.localName?.kind !== "JS_IDENTIFIER_BINDING"
-				)
-					continue;
-				const name = specifier.localName.nameToken;
-				if (
-					name === "defineNativeConfig" ||
-					name === "defineBrowserConfig" ||
-					(isWeb && name === "defineWebConfig")
-				)
-					helpers.add(name);
-			}
-		}
-		const exportsSharedConfig = items.some((item) => {
-			if (item.kind !== "JS_EXPORT") return false;
-			const clause = item.exportClause;
-			if (clause?.kind !== "JS_EXPORT_DEFAULT_EXPRESSION_CLAUSE") return false;
-			const call = clause.expression;
-			return (
-				call?.kind === "JS_CALL_EXPRESSION" &&
-				call.callee?.kind === "JS_IDENTIFIER_EXPRESSION" &&
-				helpers.has(call.callee.name?.valueToken ?? "")
-			);
-		});
 		if (!exportsSharedConfig)
 			registerDiagnostic(
 				module,
@@ -53,23 +99,31 @@ export const requireNativeVitestConfig = defineRule({
 	},
 });
 
+function staticStringToken(node: AnyJsAstNode | undefined) {
+	return node?.kind === "JS_STRING_LITERAL_EXPRESSION"
+		? node.valueToken
+		: undefined;
+}
+
+function propertyNameToken(name: AnyJsAstNode | undefined) {
+	switch (name?.kind) {
+		case "JS_COMPUTED_MEMBER_NAME":
+			return staticStringToken(name.expression);
+		case "JS_LITERAL_MEMBER_NAME":
+			return name.value;
+		case "JS_REFERENCE_IDENTIFIER":
+			return name.valueToken;
+	}
+	return undefined;
+}
+
 export const noVitestRunnerOverride = defineRule({
 	query: ast(
 		"JS_PROPERTY_OBJECT_MEMBER",
 		"JS_SHORTHAND_PROPERTY_OBJECT_MEMBER",
 	),
 	run(member) {
-		const name = member.name;
-		const token =
-			name?.kind === "JS_COMPUTED_MEMBER_NAME" &&
-			name.expression?.kind === "JS_STRING_LITERAL_EXPRESSION"
-				? name.expression.valueToken
-				: name?.kind === "JS_LITERAL_MEMBER_NAME"
-					? name.value
-					: name?.kind === "JS_REFERENCE_IDENTIFIER"
-						? name.valueToken
-						: undefined;
-		const key = token?.replace(/^['"]|['"]$/g, "");
+		const key = propertyNameToken(member.name)?.replace(/^['"]|['"]$/g, "");
 		if (key !== "viteModuleRunner" && key !== "nodeLoader") return;
 		registerDiagnostic(
 			member,

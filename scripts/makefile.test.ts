@@ -210,6 +210,27 @@ test("Biome rule tests build their shared Vitest policy before execution", () =>
 	expect(task.dependencies).toContain("@wallpaperdb/vitest-config#build");
 });
 
+test.each([
+	["test", "test"],
+	["test-integration", "test:integration"],
+])(
+	"Ingestor %s builds telemetry fixtures before Vitest starts",
+	(target, taskName) => {
+		const task = plannedTask(target, "ingestor", taskName);
+		expect(task.dependencies).toEqual(
+			expect.arrayContaining([
+				"@wallpaperdb/ingestor#build",
+				"@wallpaperdb/gateway#build",
+				"@wallpaperdb/asset#build",
+				"@wallpaperdb/user#build",
+				"@wallpaperdb/tags#build",
+				"@wallpaperdb/color-extractor#build",
+				"@wallpaperdb/variant-generator#build",
+			]),
+		);
+	},
+);
+
 test("Ingestor caches distinguish scheduling modes only for instrumentation tasks", () => {
 	const plans = [undefined, "true"].map((hosted) => {
 		const childEnv = { ...env };

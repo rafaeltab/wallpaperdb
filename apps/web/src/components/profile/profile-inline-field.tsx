@@ -10,16 +10,15 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import type { ProfileEditorSnapshot, ProfileField } from '@/features/profile-editor';
-import { useProfileEditor } from '@/features/profile-editor/adapters/react';
-import type { Profile } from '@/lib/api/user';
-import { ProfileActionButton } from './profile-action-button';
-import { BiographyMarkdown } from './profile-biography';
-import './profile-edit-feedback.css';
+} from '#src/components/ui/alert-dialog.js';
+import { Button } from '#src/components/ui/button.js';
+import { Textarea } from '#src/components/ui/textarea.js';
+import { Tooltip, TooltipContent, TooltipTrigger } from '#src/components/ui/tooltip.js';
+import type { ProfileEditorSnapshot, ProfileField } from '#src/features/profile-editor/index.js';
+import { useProfileEditor } from '#src/features/profile-editor/adapters/react.js';
+import type { Profile } from '#src/lib/api/user.js';
+import { ProfileActionButton } from './profile-action-button.js';
+import { BiographyMarkdown } from './profile-biography.js';
 
 type Field = ProfileField;
 type Props = { field: Field; profile: Profile; tokenProvider: () => Promise<string | null> };

@@ -1,4 +1,4 @@
-import type { PictureDimensions } from '../index';
+import type { PictureDimensions } from '../index.js';
 
 function checkDimensions({ width, height }: PictureDimensions) {
   if (!width || !height) throw new Error('Choose a picture with valid dimensions.');

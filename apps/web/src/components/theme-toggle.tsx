@@ -1,7 +1,7 @@
 import { Monitor, Moon, Sun } from 'lucide-react';
-import { parseTheme } from '@/features/preferences';
-import { useTheme } from '@/components/theme-provider';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { parseTheme } from '#src/features/preferences/index.js';
+import { useTheme } from '#src/components/theme-provider.js';
+import { ToggleGroup, ToggleGroupItem } from '#src/components/ui/toggle-group.js';
 
 export function ThemeToggle() {
   const { theme, setTheme } = useTheme();
@@ -39,3 +39,5 @@ export function ThemeToggle() {
     </ToggleGroup>
   );
 }
+
+export const themeToggleDependencies = { ThemeToggle };

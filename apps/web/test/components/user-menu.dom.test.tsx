@@ -1,56 +1,58 @@
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { userMenuDependencies } from '#src/components/user-menu.js';
+import { replaceDependencies } from '../replace-dependencies.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-vi.mock('@clerk/react', () => ({
+replaceDependencies(clerkDependencies, {
   useAuth: vi.fn(),
   useUser: vi.fn(),
   useClerk: vi.fn(),
-}));
+});
 
-vi.mock('@tanstack/react-router', () => ({
+replaceDependencies(routerDependencies, {
   Link: ({ children, to, params, ...props }: { children: React.ReactNode; to: string; params?: Record<string, string> }) => (
     <a href={Object.entries(params ?? {}).reduce((href, [key, value]) => href.replace(`$${key}`, value), to)} {...props}>
       {children}
     </a>
   ),
-}));
+});
 
-import { useAuth, useClerk, useUser } from '@clerk/react';
-import { UserMenu } from '@/components/user-menu';
-import { profileQueryKey } from '@/components/profile-bootstrap';
+import { profileQueryKey } from '#src/components/profile-bootstrap.js';
 
 describe('UserMenu', () => {
   const mockSignOut = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
-    (useClerk as Mock).mockReturnValue({ signOut: mockSignOut });
+    (clerkDependencies.useClerk as Mock).mockReturnValue({ signOut: mockSignOut });
   });
 
   it('shows Sign in button when user is signed out', () => {
-    (useAuth as Mock).mockReturnValue({ isSignedIn: false, isLoaded: true });
-    (useUser as Mock).mockReturnValue({ user: null, isLoaded: true });
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: false, isLoaded: true });
+    (clerkDependencies.useUser as Mock).mockReturnValue({ user: null, isLoaded: true });
 
-    render(<UserMenu />);
+    render(<userMenuDependencies.UserMenu />);
 
     expect(screen.getByTestId('user-menu-sign-in-link')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /sign in/i })).toHaveAttribute('href', '/sign-in');
   });
 
   it('returns null when auth is not loaded', () => {
-    (useAuth as Mock).mockReturnValue({ isSignedIn: false, isLoaded: false });
-    (useUser as Mock).mockReturnValue({ user: null, isLoaded: false });
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: false, isLoaded: false });
+    (clerkDependencies.useUser as Mock).mockReturnValue({ user: null, isLoaded: false });
 
-    const { container } = render(<UserMenu />);
+    const { container } = render(<userMenuDependencies.UserMenu />);
 
     expect(container.innerHTML).toBe('');
   });
 
   it('shows user name when signed in', () => {
-    (useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true });
-    (useUser as Mock).mockReturnValue({
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true });
+    (clerkDependencies.useUser as Mock).mockReturnValue({
       isLoaded: true,
       user: {
         fullName: 'John Doe',
@@ -59,7 +61,7 @@ describe('UserMenu', () => {
       },
     });
 
-    render(<UserMenu />);
+    render(<userMenuDependencies.UserMenu />);
 
     expect(screen.getByTestId('user-menu-trigger')).toBeInTheDocument();
     expect(screen.getByTestId('user-menu-user-name')).toHaveTextContent('John Doe');
@@ -67,14 +69,14 @@ describe('UserMenu', () => {
   });
 
   it('uses WallpaperDB owner pictures and generated avatars without returning to the Clerk image', async () => {
-    (useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true, userId: 'user_123' });
-    (useUser as Mock).mockReturnValue({
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true, userId: 'user_123' });
+    (clerkDependencies.useUser as Mock).mockReturnValue({
       user: { fullName: 'Ada Lovelace', imageUrl: 'https://clerk.example/avatar.png' },
     });
     const client = new QueryClient();
     const { container } = render(
       <QueryClientProvider client={client}>
-        <UserMenu />
+        <userMenuDependencies.UserMenu />
       </QueryClientProvider>
     );
     expect(screen.getByRole('img')).toHaveTextContent('AL');
@@ -102,8 +104,8 @@ describe('UserMenu', () => {
   });
 
   it('shows sign out option in dropdown when signed in', async () => {
-    (useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true });
-    (useUser as Mock).mockReturnValue({
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true });
+    (clerkDependencies.useUser as Mock).mockReturnValue({
       isLoaded: true,
       user: {
         fullName: 'Jane Smith',
@@ -113,7 +115,7 @@ describe('UserMenu', () => {
     });
 
     const user = userEvent.setup();
-    render(<UserMenu />);
+    render(<userMenuDependencies.UserMenu />);
 
     const trigger = screen.getByRole('button', { name: /jane smith/i });
     await user.click(trigger);
@@ -122,8 +124,8 @@ describe('UserMenu', () => {
   });
 
   it('links to the signed-in user profile instead of settings', async () => {
-    (useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true, userId: 'user_jane' });
-    (useUser as Mock).mockReturnValue({
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true, userId: 'user_jane' });
+    (clerkDependencies.useUser as Mock).mockReturnValue({
       isLoaded: true,
       user: {
         fullName: 'Jane Smith',
@@ -133,7 +135,7 @@ describe('UserMenu', () => {
     });
 
     const user = userEvent.setup();
-    render(<UserMenu />);
+    render(<userMenuDependencies.UserMenu />);
 
     const trigger = screen.getByRole('button', { name: /jane smith/i });
     await user.click(trigger);
@@ -145,8 +147,8 @@ describe('UserMenu', () => {
 
   it('calls signOut when sign out is clicked', async () => {
     mockSignOut.mockResolvedValue(undefined);
-    (useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true });
-    (useUser as Mock).mockReturnValue({
+    (clerkDependencies.useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true });
+    (clerkDependencies.useUser as Mock).mockReturnValue({
       isLoaded: true,
       user: {
         fullName: 'Jane Smith',
@@ -156,7 +158,7 @@ describe('UserMenu', () => {
     });
 
     const user = userEvent.setup();
-    render(<UserMenu />);
+    render(<userMenuDependencies.UserMenu />);
 
     const trigger = screen.getByRole('button', { name: /jane smith/i });
     await user.click(trigger);

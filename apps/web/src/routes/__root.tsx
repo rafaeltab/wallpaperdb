@@ -1,18 +1,18 @@
+import { routerDependencies } from '#src/dependencies/router.js';
+import { routerDevtoolsDependencies } from '#src/dependencies/routerDevtools.js';
+import { browseFilterPanelContextDependencies } from '#src/components/browse-filter-panel-context.js';
+import { userMenuDependencies } from '#src/components/user-menu.js';
+import { uploadQueueToastManagerDependencies } from '#src/components/upload/upload-queue-toast-manager.js';
 import type { QueryClient } from '@tanstack/react-query';
-import { createRootRouteWithContext, Link, Outlet, useRouterState } from '@tanstack/react-router';
-import { TanStackRouterDevtools } from '@tanstack/router-devtools';
+import { createRootRouteWithContext, Outlet, useRouterState } from '@tanstack/react-router';
+
 import { Image, X } from 'lucide-react';
-import { AppSidebar } from '@/components/app-sidebar';
-import {
-  BrowseFilterPanelProvider,
-  useBrowseFilterPanel,
-} from '@/components/browse-filter-panel-context';
-import { HeaderLayout } from '@/components/header-layout';
-import { SearchBar } from '@/components/search-bar';
-import { Button } from '@/components/ui/button';
-import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
-import { UserMenu } from '@/components/user-menu';
-import { UploadQueueToastManager } from '@/components/upload/upload-queue-toast-manager';
+import { AppSidebar } from '#src/components/app-sidebar.js';
+import { BrowseFilterPanelProvider } from '#src/components/browse-filter-panel-context.js';
+import { HeaderLayout } from '#src/components/header-layout.js';
+import { SearchBar } from '#src/components/search-bar.js';
+import { Button } from '#src/components/ui/button.js';
+import { SidebarInset, SidebarProvider, SidebarTrigger } from '#src/components/ui/sidebar.js';
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -34,7 +34,7 @@ function RootLayout() {
 
   return (
     <BrowseFilterPanelProvider>
-      <UploadQueueToastManager />
+      <uploadQueueToastManagerDependencies.UploadQueueToastManager />
       <RootLayoutContent
         isBrowsePage={isBrowsePage}
         isWallpaperDetailsPage={isWallpaperDetailsPage}
@@ -50,7 +50,7 @@ function RootLayoutContent({
   isBrowsePage: boolean;
   isWallpaperDetailsPage: boolean;
 }) {
-  const { isOpen, toggle, onBrowseLinkClick } = useBrowseFilterPanel();
+  const { isOpen, toggle, onBrowseLinkClick } = browseFilterPanelContextDependencies.useBrowseFilterPanel();
 
   const handleClose = () => {
     // Close the current tab/window
@@ -66,7 +66,7 @@ function RootLayoutContent({
             left={
               <>
                 <SidebarTrigger className="-ml-1" />
-                <Link
+                <routerDependencies.Link
                   to="/"
                   className="flex items-center gap-2 shrink-0"
                   onClick={onBrowseLinkClick}
@@ -75,7 +75,7 @@ function RootLayoutContent({
                   <span className="text-xl font-bold text-foreground hidden sm:inline">
                     WallpaperDB
                   </span>
-                </Link>
+                </routerDependencies.Link>
               </>
             }
             center={
@@ -94,7 +94,7 @@ function RootLayoutContent({
                   </Button>
                 </>
               ) : (
-                <UserMenu />
+                <userMenuDependencies.UserMenu />
               )
             }
           />
@@ -108,7 +108,7 @@ function RootLayoutContent({
             </main>
           </SidebarInset>
         </div>
-        <TanStackRouterDevtools position="bottom-right" />
+        <routerDevtoolsDependencies.TanStackRouterDevtools position="bottom-right" />
       </SidebarProvider>
     </div>
   );

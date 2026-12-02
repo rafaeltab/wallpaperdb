@@ -1,16 +1,14 @@
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router';
+import { createRouter } from '@tanstack/react-router';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+import { replaceDependencies } from '../replace-dependencies.js';
+import { createMemoryHistory, createRootRoute, createRoute } from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Route as SignInRoute } from '@/routes/sign-in';
-import { Route as SignUpRoute } from '@/routes/sign-up';
+import { Route as SignInRoute } from '#src/routes/sign-in.js';
+import { Route as SignUpRoute } from '#src/routes/sign-up.js';
 
-const auth = vi.hoisted(() => {
+const auth = (() => {
   const password = vi.fn();
   const reset = vi.fn();
   const sso = vi.fn();
@@ -44,12 +42,12 @@ const auth = vi.hoisted(() => {
       verifications: { sendEmailCode: vi.fn(), verifyEmailCode: vi.fn() },
     },
   };
-});
-vi.mock('@clerk/react', () => ({
+})();
+replaceDependencies(clerkDependencies, {
   useAuth: () => ({ isLoaded: true, isSignedIn: false }),
   useSignIn: () => ({ signIn: auth.signIn, errors: null, fetchStatus: 'idle' }),
   useSignUp: () => ({ signUp: auth.signUp, errors: null, fetchStatus: 'idle' }),
-}));
+});
 
 function setup(path: '/sign-in' | '/sign-up') {
   window.history.replaceState(null, '', `${path}?redirect=%2Fupload`);
@@ -80,7 +78,7 @@ function setup(path: '/sign-in' | '/sign-up') {
     routeTree: root.addChildren([login, register, upload, profile]),
     history: createMemoryHistory({ initialEntries: [`${path}?redirect=%2Fupload`] }),
   });
-  render(<RouterProvider router={router} />);
+  render(<routerDependencies.RouterProvider router={router} />);
   return router;
 }
 function credentials() {

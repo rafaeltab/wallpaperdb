@@ -1,15 +1,18 @@
+import { notificationsDependencies } from '#src/dependencies/notifications.js';
+import { userProfileDependencies } from '#src/lib/api/user.js';
+import { env } from '#src/env.js';
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { toast } from 'sonner';
-import { useOwnerProfileMutation } from '@/features/profile-management/adapters/query';
-import { type Profile, UserApiError, userApi } from '@/lib/api/user';
-import { positiveIntegerEnv } from '@/lib/runtime-config';
+
+import { useOwnerProfileMutation } from '#src/features/profile-management/adapters/query.js';
+import { type Profile, UserApiError } from '#src/lib/api/user.js';
+import { positiveIntegerEnv } from '#src/lib/runtime-config.js';
 import {
   createProfileEditor,
   type EditableProfile,
   type ProfileDraft,
   type ProfileField,
   type SaveResult,
-} from '../index';
+} from '../index.js';
 
 function editableProfile(profile: Profile): EditableProfile {
   return {
@@ -34,8 +37,8 @@ export function useProfileEditor(
         tokenProvider,
       };
       return field === 'handle'
-        ? userApi.updateHandle({ ...options, handle: command.value })
-        : userApi.updateProfile({ ...options, [field]: command.value });
+        ? userProfileDependencies.userApi.updateHandle({ ...options, handle: command.value })
+        : userProfileDependencies.userApi.updateProfile({ ...options, [field]: command.value });
     }
   );
   const initial = useMemo(() => editableProfile(profile), [profile]);
@@ -48,7 +51,7 @@ export function useProfileEditor(
           field,
           profile: latest.current.initial,
           displayNameMaxLength: positiveIntegerEnv(
-            import.meta.env.VITE_PROFILE_DISPLAY_NAME_MAX_LENGTH,
+            env.VITE_PROFILE_DISPLAY_NAME_MAX_LENGTH,
             80
           ),
         },
@@ -82,9 +85,9 @@ export function useProfileEditor(
             return editableProfile(await latest.current.refresh());
           },
           notify: ({ kind, message, description }) => {
-            if (kind === 'success') toast.success(message);
-            else if (description) toast.error(message, { description });
-            else toast.error(message);
+            if (kind === 'success') notificationsDependencies.toast.success(message);
+            else if (description) notificationsDependencies.toast.error(message, { description });
+            else notificationsDependencies.toast.error(message);
           },
           clock: {
             now: () => Date.now(),

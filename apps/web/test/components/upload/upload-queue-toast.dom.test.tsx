@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { UploadQueueToast } from '@/components/upload/upload-queue-toast';
-import type { QueuedFile } from '@/contexts/upload-queue-context';
+import { UploadQueueToast } from '#src/components/upload/upload-queue-toast.js';
+import type { QueuedFile } from '#src/contexts/upload-queue-context.js';
 
 function createMockFile(name = 'test.jpg'): File {
   return new File(['test'], name, { type: 'image/jpeg' });

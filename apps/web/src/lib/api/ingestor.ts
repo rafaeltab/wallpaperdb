@@ -1,14 +1,15 @@
-import type { UploadResponse, UploadResult } from '@/features/upload-queue';
-import { getAuthToken } from '@/lib/auth/token-provider';
+import { authTokenDependencies } from '#src/lib/auth/token-provider.js';
+import { env } from '#src/env.js';
+import type { UploadResponse, UploadResult } from '#src/features/upload-queue/index.js';
 
-const INGESTOR_URL = import.meta.env.VITE_INGESTOR_URL || '/ingestor';
+const INGESTOR_URL = env.VITE_INGESTOR_URL || '/ingestor';
 
 export type {
   UploadError,
   UploadErrorType,
   UploadResponse,
   UploadResult,
-} from '@/features/upload-queue';
+} from '#src/features/upload-queue/index.js';
 
 // Default retry-after for rate limits when header is missing
 const DEFAULT_RETRY_AFTER = 60;
@@ -27,7 +28,7 @@ export async function uploadWallpaperWithDetails(
   formData.append('userId', userId);
 
   try {
-    const token = await getAuthToken();
+    const token = await authTokenDependencies.getAuthToken();
     const headers: Record<string, string> = {};
     if (token) {
       headers.Authorization = `Bearer ${token}`;
@@ -121,7 +122,7 @@ export async function uploadWallpaper(file: File, userId: string): Promise<Uploa
   formData.append('file', file);
   formData.append('userId', userId);
 
-  const token = await getAuthToken();
+  const token = await authTokenDependencies.getAuthToken();
   const headers: Record<string, string> = {};
   if (token) {
     headers.Authorization = `Bearer ${token}`;

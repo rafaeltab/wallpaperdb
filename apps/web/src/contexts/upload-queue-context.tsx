@@ -1,3 +1,4 @@
+import { MAX_FILES_PER_BATCH } from '#src/features/upload-queue/index.js';
 import {
   createContext,
   type ReactNode,
@@ -9,16 +10,16 @@ import {
 import type {
   QueuedFile as QueueFile,
   UploadQueueState as QueueState,
-} from '@/features/upload-queue';
-import { createBrowserUploadQueue } from '@/features/upload-queue/adapters/browser';
+} from '#src/features/upload-queue/index.js';
+import { createBrowserUploadQueue } from '#src/features/upload-queue/adapters/browser.js';
 
 export type {
   FileStatus,
   UploadError,
   UploadErrorType,
   UploadResponse,
-} from '@/features/upload-queue';
-export { MAX_FILES_PER_BATCH } from '@/features/upload-queue';
+} from '#src/features/upload-queue/index.js';
+export { MAX_FILES_PER_BATCH } from '#src/features/upload-queue/index.js';
 export type QueuedFile = QueueFile<File>;
 export type UploadQueueState = QueueState<File>;
 
@@ -71,3 +72,5 @@ export function useUploadQueue() {
   if (!context) throw new Error('useUploadQueue must be used within an UploadQueueProvider');
   return context;
 }
+
+export const uploadQueueContextDependencies = { MAX_FILES_PER_BATCH, UploadQueueProvider, useUploadQueue };

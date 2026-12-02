@@ -8,4 +8,4 @@ declare module 'vitest' {
 }
 
 // Register on this workspace's Vitest instance; the jest-dom entry point can resolve another copy.
-expect.extend(matchers);
+expect.extend(Object.fromEntries(Object.entries(matchers).filter(([name]) => name !== "default")));

@@ -1,8 +1,8 @@
-export type { AliasCommand, ProfileCommandAvailability, ProfileQueryOwnership } from './contract';
+export type { AliasCommand, ProfileCommandAvailability, ProfileQueryOwnership } from './contract.js';
 export {
   classifyAliases,
   aliasChangeDialog,
   historicalHandleAvailability,
   aliasConflictMessage,
-} from './aliases';
-export { pictureSelection, pictureImportPollInterval, shouldClearOwnerProfile } from './pictures';
+} from './aliases.js';
+export { pictureSelection, pictureImportPollInterval, shouldClearOwnerProfile } from './pictures.js';

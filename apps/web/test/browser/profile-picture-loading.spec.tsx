@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cdp, page } from 'vitest/browser';
 import type {} from '@vitest/browser-playwright';
-import { ProfilePictureImage } from '../../src/components/profile/profile-picture';
+import { ProfilePictureImage } from '../../src/components/profile/profile-picture.js';
 import '../../src/index.css';
 
 afterEach(async () => {

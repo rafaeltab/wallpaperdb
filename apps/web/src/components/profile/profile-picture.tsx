@@ -1,16 +1,17 @@
+import { env } from '#src/env.js';
 import {
   profileInitials,
   profileFallbackColor,
   projectionRetryDelay,
   resolveProfilePicture,
-} from '@/features/public-profile';
-import { cn } from '@/lib/utils';
+} from '#src/features/public-profile/index.js';
+import { cn } from '#src/lib/utils.js';
 import { useEffect, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { useOwnerProfile } from '@/hooks/use-owner-profile';
-import type { Profile as OwnerProfile } from '@/lib/api/user';
-import type { Profile } from '@/lib/graphql/types';
+import { useOwnerProfile } from '#src/hooks/use-owner-profile.js';
+import type { Profile as OwnerProfile } from '#src/lib/api/user.js';
+import type { Profile } from '#src/lib/graphql/types.js';
 
 interface ProfilePictureProps {
   profile:
@@ -24,7 +25,7 @@ export function ProfilePicture({ profile, className }: ProfilePictureProps) {
   const resolved = resolveProfilePicture(
     profile,
     cachedOwner,
-    import.meta.env.VITE_ASSET_URL || '/asset'
+    env.VITE_ASSET_URL || '/asset'
   );
   const picture = resolved.picture;
   const publicVersion = 'version' in profile ? profile.version : 0;

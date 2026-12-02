@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 
-import { parseTheme, resolvedTheme, type Theme } from '@/features/preferences';
+import { parseTheme, resolvedTheme, type Theme } from '#src/features/preferences/index.js';
 
 type ThemeProviderProps = {
   children: React.ReactNode;
@@ -51,3 +51,5 @@ export const useTheme = () => {
   }
   return context;
 };
+
+export const themeProviderDependencies = { ThemeProvider };

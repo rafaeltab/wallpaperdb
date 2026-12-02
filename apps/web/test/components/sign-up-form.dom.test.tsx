@@ -1,22 +1,24 @@
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { replaceDependencies } from '../replace-dependencies.js';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-vi.mock('@clerk/react', () => ({
+replaceDependencies(clerkDependencies, {
   useSignUp: vi.fn(),
-}));
+});
 
-vi.mock('@tanstack/react-router', () => ({
+replaceDependencies(routerDependencies, {
   Link: ({ children, to, ...props }: { children: React.ReactNode; to: string }) => (
     <a href={to} {...props}>
       {children}
     </a>
   ),
   useNavigate: () => vi.fn(),
-}));
+});
 
-import { useSignUp } from '@clerk/react';
-import { SignUpForm } from '@/components/sign-up-form';
+import { SignUpForm } from '#src/components/sign-up-form.js';
 
 describe('SignUpForm', () => {
   const mockPassword = vi.fn();
@@ -54,7 +56,7 @@ describe('SignUpForm', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    (useSignUp as Mock).mockReturnValue(mockSignUpReturn());
+    (clerkDependencies.useSignUp as Mock).mockReturnValue(mockSignUpReturn());
   });
 
   it('renders the sign-up form with email and password fields', () => {
@@ -79,7 +81,7 @@ describe('SignUpForm', () => {
   });
 
   it('shows loading state when sign-up is in progress', () => {
-    (useSignUp as Mock).mockReturnValue(mockSignUpReturn({ fetchStatus: 'fetching' }));
+    (clerkDependencies.useSignUp as Mock).mockReturnValue(mockSignUpReturn({ fetchStatus: 'fetching' }));
 
     render(<SignUpForm />);
 
@@ -87,7 +89,7 @@ describe('SignUpForm', () => {
   });
 
   it('displays error message when sign-up fails', () => {
-    (useSignUp as Mock).mockReturnValue(
+    (clerkDependencies.useSignUp as Mock).mockReturnValue(
       mockSignUpReturn({
         errors: {
           global: [{ code: 'signup_rate_limit_exceeded', message: 'Too many sign up attempts' }],
@@ -102,7 +104,7 @@ describe('SignUpForm', () => {
   });
 
   it('displays field-level error message', () => {
-    (useSignUp as Mock).mockReturnValue(
+    (clerkDependencies.useSignUp as Mock).mockReturnValue(
       mockSignUpReturn({
         errors: {
           global: null,
@@ -117,7 +119,7 @@ describe('SignUpForm', () => {
   });
 
   it('shows field and global errors together, preferring the email error', () => {
-    (useSignUp as Mock).mockReturnValue(mockSignUpReturn({
+    (clerkDependencies.useSignUp as Mock).mockReturnValue(mockSignUpReturn({
       errors: {
         fields: { emailAddress: { message: 'Email is taken' }, password: { message: 'Weak password' } },
         global: [{ code: 'unknown', message: 'Try again later', longMessage: 'Try again later' }],
@@ -200,7 +202,7 @@ describe('SignUpForm', () => {
     mockPassword.mockResolvedValue({ error: null });
     mockSendEmailCode.mockResolvedValue(undefined);
 
-    (useSignUp as Mock).mockReturnValue(
+    (clerkDependencies.useSignUp as Mock).mockReturnValue(
       mockSignUpReturn({
         signUp: {
           password: mockPassword,
@@ -237,7 +239,7 @@ describe('SignUpForm', () => {
         status: 'missing_requirements',
       },
     });
-    (useSignUp as Mock).mockReturnValue(signUpState);
+    (clerkDependencies.useSignUp as Mock).mockReturnValue(signUpState);
 
     const { rerender } = render(<SignUpForm />);
 
@@ -254,7 +256,7 @@ describe('SignUpForm', () => {
     });
 
     // Clerk publishes errors through the hook after verification settles.
-    (useSignUp as Mock).mockReturnValue({
+    (clerkDependencies.useSignUp as Mock).mockReturnValue({
       ...signUpState,
       errors: {
         global: null,

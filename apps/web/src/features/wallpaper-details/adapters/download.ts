@@ -1,5 +1,5 @@
-import { downloadWallpaper } from '..';
-import type { Variant } from '@/lib/graphql/types';
+import { downloadWallpaper } from '../index.js';
+import type { Variant } from '#src/lib/graphql/types.js';
 export function downloadVariant(variant: Variant): Promise<void> {
   return downloadWallpaper<Blob>(variant, {
     async openCache() {
@@ -32,3 +32,5 @@ export function downloadVariant(variant: Variant): Promise<void> {
     },
   });
 }
+
+export const wallpaperDownloadDependencies = { downloadVariant };

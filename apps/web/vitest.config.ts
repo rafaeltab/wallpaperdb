@@ -1,61 +1,47 @@
-import tailwindcss from '@tailwindcss/vite';
-import { TanStackRouterVite } from '@tanstack/router-plugin/vite';
-import react from '@vitejs/plugin-react';
-import path from 'node:path';
-import { defaults } from '@wallpaperdb/vitest-config/defaults';
-import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
+import { loadEnv } from 'vite';
+import { defineNativeConfig } from '@wallpaperdb/vitest-config';
+import { configDefaults } from 'vitest/config';
 
 // Tests run in Node by default; .dom.test.ts(x) opts into browser setup.
-const domTests = ['test/**/*.dom.test.ts', 'test/**/*.dom.test.tsx'];
+const domTests = ['dist/compiled/test/**/*.dom.test.js'];
 
-export default mergeConfig(
-  defaults,
-  defineConfig({
-    // Unit coverage must also work in a fresh checkout without a dev-server run.
-    plugins: [TanStackRouterVite(), react(), tailwindcss()],
-    resolve: {
-      alias: {
-        '@': path.resolve(__dirname, './src'),
+export default defineNativeConfig({
+  test: {
+    name: 'web',
+    globals: true,
+    env: loadEnv('test', process.cwd(), 'VITE_'),
+    testTimeout: 10000,
+    hookTimeout: 10000,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'web-node',
+          environment: 'node',
+          include: ['dist/compiled/test/**/*.test.js', 'dist/compiled/src/**/*.test.js'],
+          exclude: [...configDefaults.exclude, ...domTests],
+        },
       },
-    },
-    test: {
-      name: 'web',
-      globals: true,
-      testTimeout: 10000,
-      hookTimeout: 10000,
-      projects: [
-        {
-          extends: true,
-          test: {
-            name: 'web-node',
-            environment: 'node',
-            include: ['test/**/*.test.ts', 'test/**/*.test.tsx', 'src/**/*.test.ts'],
-            exclude: [...configDefaults.exclude, ...domTests],
-          },
+      {
+        extends: true,
+        test: {
+          name: 'web-dom',
+          environment: 'jsdom',
+          include: domTests,
+          setupFiles: ['./dist/compiled/test/setup.js'],
         },
-        {
-          extends: true,
-          test: {
-            name: 'web-dom',
-            environment: 'jsdom',
-            include: domTests,
-            setupFiles: ['./test/setup.ts'],
-          },
-        },
+      },
+    ],
+    coverage: {
+      provider: 'v8',
+      allowExternal: true,
+      include: [
+        'dist/compiled/src/**/*.js',
+        '**/packages/react-muuri/dist/src/**/*.js',
+        '**/packages/profile-markdown/dist/src/**/*.js',
       ],
-      coverage: {
-        provider: 'v8',
-        allowExternal: true,
-        include: ['src/**/*.ts', 'src/**/*.tsx', '**/packages/react-muuri/src/**/*.{ts,tsx}', '**/packages/profile-markdown/{src,dist/src}/**/*.{ts,js}'],
-        exclude: [
-          'src/**/*.test.ts',
-          'src/**/*.test.tsx',
-          'src/**/*.d.ts',
-          'test/**/*.ts',
-          'src/routeTree.gen.ts',
-        ],
-        reportsDirectory: './coverage/unit',
-      },
+      exclude: ['**/*.test.js', '**/routeTree.gen.js'],
+      reportsDirectory: './coverage/unit',
     },
-  })
-);
+  },
+});

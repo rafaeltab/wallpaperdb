@@ -8,5 +8,5 @@ export type {
   ProfileField,
   SavePhase,
   SaveResult,
-} from './contract';
-export { createProfileEditor } from './workflow';
+} from './contract.js';
+export { createProfileEditor } from './workflow.js';

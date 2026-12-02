@@ -5,7 +5,7 @@ import {
   type PictureCommand,
   type PictureSaveResult,
   type PictureCrop,
-} from '@/features/picture-editor';
+} from '#src/features/picture-editor/index.js';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

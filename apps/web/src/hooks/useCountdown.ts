@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { formatTimeRemaining } from '@/features/upload-queue';
+import { formatTimeRemaining } from '#src/features/upload-queue/index.js';
 
 export function useCountdown(pausedUntil: number | null): string | null {
   const [timeRemaining, setTimeRemaining] = useState<string | null>(null);
@@ -27,3 +27,5 @@ export function useCountdown(pausedUntil: number | null): string | null {
 
   return timeRemaining;
 }
+
+export const useCountdownDependencies = { useCountdown };

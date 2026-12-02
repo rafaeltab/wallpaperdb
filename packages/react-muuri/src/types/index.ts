@@ -75,6 +75,9 @@ export interface MuuriGridProps
   /** Grid content (MuuriItem components) */
   children?: ReactNode;
 
+  /** Loads the grid constructor when the container mounts. */
+  loadGrid?: () => Promise<typeof Grid>;
+
   // Event callbacks - using Muuri's event types
   /** Called when layout starts */
   onLayoutStart?: GridEvents['layoutStart'];

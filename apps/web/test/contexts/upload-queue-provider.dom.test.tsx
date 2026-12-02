@@ -1,20 +1,26 @@
-vi.mock('@/components/upload/wallpaper-sources',()=>({WallpaperSources:()=>null}));
-import {UploadDropZone} from '@/components/upload/upload-drop-zone';
+import { wallpaperSourcesDependencies } from '#src/components/upload/wallpaper-sources.js';
+import { uploadQueueContextDependencies } from '#src/contexts/upload-queue-context.js';
+import { wallpaperApiDependencies } from '#src/lib/api/wallpaper.js';
+import { uploadAdmissionDependencies } from '#src/components/upload/upload-admission.js';
+import { uploadAuthGateDependencies } from '#src/components/upload-auth-gate.js';
+import { replaceDependencies } from '../replace-dependencies.js';
+replaceDependencies(wallpaperSourcesDependencies, {WallpaperSources:()=>null});
+import {UploadDropZone} from '#src/components/upload/upload-drop-zone.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { userEvent } from '@testing-library/user-event';
 import { type ReactNode, StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UploadQueueProvider } from '@/contexts/upload-queue-context';
-import { UploadPage } from '@/routes/upload';
-import {uploadWallpaperWithDetails,type UploadResult} from '@/lib/api/wallpaper';
-vi.mock('@/lib/api/wallpaper',()=>({uploadWallpaperWithDetails:vi.fn()}));
 
-vi.mock('@/components/upload/upload-admission',()=>({WallpaperUploadSelection:(props:React.ComponentProps<typeof UploadDropZone>)=><UploadDropZone {...props}/>}));
+import { UploadPage } from '#src/routes/upload.js';
+import type { UploadResult } from '#src/lib/api/wallpaper.js';
+replaceDependencies(wallpaperApiDependencies, {uploadWallpaperWithDetails:vi.fn()});
 
-vi.mock('@/components/upload-auth-gate', () => ({
+replaceDependencies(uploadAdmissionDependencies, {WallpaperUploadSelection:(props:React.ComponentProps<typeof UploadDropZone>)=><UploadDropZone {...props}/>});
+
+replaceDependencies(uploadAuthGateDependencies, {
   UploadAuthGate: ({ children }: { children: ReactNode }) => children,
-}));
+});
 
 const response = {
   wallpaperId: 'wp-1',
@@ -34,14 +40,14 @@ function setup() {
     resolve: (response: UploadResult) => void;
     signal: AbortSignal | null | undefined;
   }[] = [];
-  vi.mocked(uploadWallpaperWithDetails).mockImplementation((_file,_key,signal)=>new Promise<UploadResult>(resolve=>{requests.push({resolve,signal});}));
+  vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails).mockImplementation((_file,_key,signal)=>new Promise<UploadResult>(resolve=>{requests.push({resolve,signal});}));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const rendered = render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
-        <UploadQueueProvider>
+        <uploadQueueContextDependencies.UploadQueueProvider>
           <UploadPage />
-        </UploadQueueProvider>
+        </uploadQueueContextDependencies.UploadQueueProvider>
       </QueryClientProvider>
     </StrictMode>
   );

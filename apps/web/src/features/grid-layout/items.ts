@@ -1,4 +1,4 @@
-import type { Wallpaper } from '@/lib/graphql/types';
+import type { Wallpaper } from '#src/lib/graphql/types.js';
 
 /**
  * Represents an item that can be displayed in the grid.

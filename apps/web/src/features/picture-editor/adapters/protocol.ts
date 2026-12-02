@@ -1,4 +1,4 @@
-import type { PictureCrop, PictureDecodedLimits, PictureEncodingPolicy } from '../index';
+import type { PictureCrop, PictureDecodedLimits, PictureEncodingPolicy } from '../index.js';
 
 export type PictureJob =
   | { action: 'preview'; file: Blob; limits?: PictureDecodedLimits }

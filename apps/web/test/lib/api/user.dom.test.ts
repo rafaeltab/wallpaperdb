@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createUserApiClient, UserApiError } from '@/lib/api/user';
+import { createUserApiClient, UserApiError } from '#src/lib/api/user.js';
 
 const profile = {
   id: 'user_123',

@@ -1,6 +1,6 @@
-import type { PictureJob, PictureJobResult } from './protocol';
-import { gifPictureJob } from './gif';
-import { staticPictureJob } from './static';
+import type { PictureJob, PictureJobResult } from './protocol.js';
+import { gifPictureJob } from './gif.js';
+import { staticPictureJob } from './static.js';
 
 // Each worker owns one job. Termination cancels native decode/encode and frees its bitmap.
 self.addEventListener('message', async (event: MessageEvent<PictureJob>) => {

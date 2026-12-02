@@ -1,4 +1,4 @@
-import type { ProfileCommandAvailability } from '@/features/profile-management';
+import type { ProfileCommandAvailability } from '#src/features/profile-management/index.js';
 
 export type ProfileField = 'displayName' | 'handle' | 'biographyMarkdown';
 export type SavePhase = 'idle' | 'saving' | 'success' | 'error';

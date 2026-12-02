@@ -1,4 +1,4 @@
-import { resolveProfileContent } from '@/features/public-profile';
+import { resolveProfileContent } from '#src/features/public-profile/index.js';
 import {
   profileMarkdownSanitizeSchema,
   remarkProfileMarkdown,
@@ -8,10 +8,10 @@ import { createContext, useContext, type ComponentProps } from 'react';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
-import { useOwnerProfile } from '@/hooks/use-owner-profile';
-import type { Profile } from '@/lib/graphql/types';
-import { BiographyExternalLink } from './biography-external-link';
-import { BiographyWallpaper } from './biography-wallpaper';
+import { useOwnerProfile } from '#src/hooks/use-owner-profile.js';
+import type { Profile } from '#src/lib/graphql/types.js';
+import { BiographyExternalLink } from './biography-external-link.js';
+import { BiographyWallpaper } from './biography-wallpaper.js';
 
 export function ProfileBiography({
   profile,

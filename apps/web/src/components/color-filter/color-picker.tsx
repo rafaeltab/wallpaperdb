@@ -8,7 +8,7 @@ import {
   hsvToHex,
   spectrumPoint,
   colorPickerTab,
-} from '@/features/browse';
+} from '#src/features/browse/index.js';
 
 export function ColorPicker({
   initial,

@@ -1,4 +1,4 @@
-import type { Variant } from '@/lib/graphql/types';
+import type { Variant } from '#src/lib/graphql/types.js';
 
 /**
  * Format bytes to human-readable file size (e.g., "2.5 MB")

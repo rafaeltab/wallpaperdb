@@ -14,6 +14,8 @@ import type Muuri from 'muuri';
 import type { Item, GridOptions } from 'muuri';
 import type { MuuriContextValue, MuuriGridProps } from './types/index.js';
 
+const loadMuuri = async () => (await import('muuri')).default;
+
 /**
  * MuuriGrid component - the main container for Muuri layout.
  *
@@ -34,6 +36,7 @@ import type { MuuriContextValue, MuuriGridProps } from './types/index.js';
 export const MuuriGrid = forwardRef<Muuri | null, MuuriGridProps>(function MuuriGrid(
   {
     children,
+    loadGrid = loadMuuri,
     className,
     style,
     // Layout options
@@ -167,8 +170,7 @@ export const MuuriGrid = forwardRef<Muuri | null, MuuriGridProps>(function Muuri
 
     const initMuuri = async () => {
       // Dynamic import to avoid SSR issues
-      const MuuriModule = await import('muuri');
-      const MuuriClass = MuuriModule.default;
+      const MuuriClass = await loadGrid();
 
       if (isCancelled || !containerRef.current) return;
 

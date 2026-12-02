@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { resolveVariantIndex, detailShortcut, shareWallpaperLink } from '@/features/wallpaper-details';
+import { resolveVariantIndex, detailShortcut, shareWallpaperLink } from '#src/features/wallpaper-details/index.js';
 it('resets selection on navigation and bounds selection after variants disappear', () => {
   expect(resolveVariantIndex({wallpaperId:'a',index:2},'b',4)).toBe(0);
   expect(resolveVariantIndex({wallpaperId:'a',index:2},'a',2)).toBe(1);

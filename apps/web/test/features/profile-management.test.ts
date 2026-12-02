@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { classifyAliases, aliasChangeDialog, pictureSelection, historicalHandleAvailability, pictureImportPollInterval, shouldClearOwnerProfile } from '@/features/profile-management';
+import { classifyAliases, aliasChangeDialog, pictureSelection, historicalHandleAvailability, pictureImportPollInterval, shouldClearOwnerProfile } from '#src/features/profile-management/index.js';
 it('classifies aliases without showing active aliases again in history', () => {
   const profile={aliases:[{handle:'old'},{handle:'expiring',expiresAt:'soon'}],historicalHandles:[{handle:'old'},{handle:'recent'}]};
   const result=classifyAliases(profile);

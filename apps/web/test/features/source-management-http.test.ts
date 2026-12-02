@@ -1,6 +1,9 @@
+import { creationHttpDependencies } from '#src/features/wallpaper-creation/adapters/http.js';
+import { authTokenDependencies } from '#src/lib/auth/token-provider.js';
+import { replaceDependencies } from '../replace-dependencies.js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { selectSourceDefault, withdrawSource } from '@/features/wallpaper-creation/adapters/http';
-vi.mock('@/lib/auth/token-provider', () => ({ getAuthToken: async () => 'test-owner-token' }));
+
+replaceDependencies(authTokenDependencies, { getAuthToken: async () => 'test-owner-token' });
 afterEach(() => vi.unstubAllGlobals());
 it('sends protected Default and withdrawal commands with exact decimal revisions, route identity and cancellation', async () => {
   const fetcher = vi.fn(
@@ -8,8 +11,8 @@ it('sends protected Default and withdrawal commands with exact decimal revisions
   );
   vi.stubGlobal('fetch', fetcher);
   const signal = new AbortController().signal;
-  await selectSourceDefault('asset/one', 'source/next', '9007199254740993', signal);
-  await withdrawSource('asset/one', 'source/old', '9007199254740994', signal);
+  await creationHttpDependencies.selectSourceDefault('asset/one', 'source/next', '9007199254740993', signal);
+  await creationHttpDependencies.withdrawSource('asset/one', 'source/old', '9007199254740994', signal);
   const first = fetcher.mock.calls[0];
   const second = fetcher.mock.calls[1];
   expect(first).toEqual([
@@ -46,7 +49,7 @@ it.each([
   );
   vi.stubGlobal('fetch', fetcher);
   await expect(
-    withdrawSource('asset', 'source', '3', new AbortController().signal)
+    creationHttpDependencies.withdrawSource('asset', 'source', '3', new AbortController().signal)
   ).rejects.toThrow(
     'Sources changed or this Source cannot be changed. Review the current Sources and try again.'
   );

@@ -1,55 +1,56 @@
-import { UploadDropZone } from '@/components/upload/upload-drop-zone';
+import { queryDependencies } from '#src/dependencies/query.js';
+import { notificationsDependencies } from '#src/dependencies/notifications.js';
+import { uploadAdmissionDependencies } from '#src/components/upload/upload-admission.js';
+import { uploadAuthGateDependencies } from '#src/components/upload-auth-gate.js';
+import { useCountdownDependencies } from '#src/hooks/useCountdown.js';
+import { uploadQueueContextDependencies } from '#src/contexts/upload-queue-context.js';
+import { replaceDependencies } from '../replace-dependencies.js';
+import { UploadDropZone } from '#src/components/upload/upload-drop-zone.js';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-vi.mock('@tanstack/react-query', () => ({
+replaceDependencies(queryDependencies, {
   useQueryClient: vi.fn(),
-}));
+});
 
-vi.mock('@tanstack/react-router', () => ({
-  createFileRoute: () => (config: Record<string, unknown>) => config,
-}));
-
-vi.mock('sonner', () => ({
+replaceDependencies(notificationsDependencies, {
   toast: {
     warning: vi.fn(),
     error: vi.fn(),
   },
-}));
+});
 
-vi.mock('@/components/upload/upload-admission', () => ({
+replaceDependencies(uploadAdmissionDependencies, {
   WallpaperUploadSelection: (props: React.ComponentProps<typeof UploadDropZone>) => (
     <UploadDropZone {...props} />
   ),
-}));
+});
 
-vi.mock('@/components/upload-auth-gate', () => ({
+replaceDependencies(uploadAuthGateDependencies, {
   UploadAuthGate: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
+});
 
-vi.mock('@/hooks/useCountdown', () => ({
+replaceDependencies(useCountdownDependencies, {
   useCountdown: vi.fn(() => null),
-}));
+});
 
-vi.mock('@/contexts/upload-queue-context', () => ({
+replaceDependencies(uploadQueueContextDependencies, {
   MAX_FILES_PER_BATCH: 200,
   useUploadQueue: vi.fn(),
-}));
+});
 
-import { useQueryClient } from '@tanstack/react-query';
-import { useUploadQueue } from '@/contexts/upload-queue-context';
-import { UploadPage } from '@/routes/upload';
+import { UploadPage } from '#src/routes/upload.js';
 
 describe('UploadPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (useQueryClient as Mock).mockReturnValue({
+    (queryDependencies.useQueryClient as Mock).mockReturnValue({
       invalidateQueries: vi.fn(),
     });
   });
 
   it('exposes stable E2E selectors for the initial authenticated upload flow', () => {
-    (useUploadQueue as Mock).mockReturnValue({
+    (uploadQueueContextDependencies.useUploadQueue as Mock).mockReturnValue({
       state: {
         files: [
           {
@@ -97,7 +98,7 @@ describe('UploadPage', () => {
   });
 
   it('exposes the failed-status selector when upload failures are present', () => {
-    (useUploadQueue as Mock).mockReturnValue({
+    (uploadQueueContextDependencies.useUploadQueue as Mock).mockReturnValue({
       state: {
         files: [
           {

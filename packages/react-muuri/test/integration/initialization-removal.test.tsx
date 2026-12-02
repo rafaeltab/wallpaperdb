@@ -5,25 +5,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { MuuriGrid } from '../../src/MuuriGrid.js';
 import { MuuriItem } from '../../src/MuuriItem.js';
 
-const initialization = vi.hoisted(() => {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { gate, release: () => release() };
-});
-
-vi.mock('muuri', async (importOriginal) => {
-  // Keep the real module; only control its existing asynchronous publication.
-  const actual = await importOriginal();
-  await initialization.gate;
-  return actual;
-});
-
 describe('removal around initial grid context publication', () => {
   it.each(['batched', 'settled'])(
     'should trigger layout animation after removing an item (%s)',
     async (publication) => {
+      let release!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const loadGrid = async () => {
+        const { default: Grid } = await import('muuri');
+        await ready;
+        return Grid;
+      };
       const gridRef = createRef<Muuri>();
       const onRemove = vi.fn();
       const onLayoutStart = vi.fn();
@@ -40,6 +34,7 @@ describe('removal around initial grid context publication', () => {
           <div>
             <MuuriGrid
               ref={gridRef}
+              loadGrid={loadGrid}
               onRemove={onRemove}
               layoutDuration={300}
               onLayoutStart={onLayoutStart}
@@ -77,7 +72,7 @@ describe('removal around initial grid context publication', () => {
 
       await act(async () => {
         // Let native initialization finish without committing React's queued context yet.
-        initialization.release();
+        release();
         await initialLayout;
         if (publication === 'batched') {
           onLayoutStart.mockClear();

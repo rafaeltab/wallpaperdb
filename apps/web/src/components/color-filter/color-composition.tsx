@@ -9,7 +9,7 @@ import {
   colorPreferenceKey,
   colorPreferenceLabel,
   MATCH_LABELS,
-} from '@/features/browse';
+} from '#src/features/browse/index.js';
 
 export function ColorComposition({
   value,

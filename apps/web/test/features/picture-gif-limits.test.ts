@@ -1,8 +1,8 @@
+import { pictureBrowserDependencies } from '#src/features/picture-editor/adapters/browser.js';
 import { Blob as NativeBlob } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { initialPictureCrop, type PictureEncodingPolicy } from '@/features/picture-editor';
-import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import { initialPictureCrop, type PictureEncodingPolicy } from '#src/features/picture-editor/index.js';
 
 const resolvedLimits = { maxPixels: 20_000_000, maxDecodedBytes: 80_000_000 };
 
@@ -22,7 +22,7 @@ it.each([
     getContext: () => ({ putImageData() {}, clearRect() {}, drawImage() {} }),
     toBlob: (callback: (blob: Blob) => void) => callback(encoded),
   }) });
-  const source = await openPictureSource(new Blob([Buffer.from(hex, 'hex')]), new AbortController().signal,
+  const source = await pictureBrowserDependencies.openPictureSource(new Blob([Buffer.from(hex, 'hex')]), new AbortController().signal,
     { maxPixels: 2, maxDecodedBytes: budget });
   try {
     const processed = source.process(initialPictureCrop(source), {
@@ -40,7 +40,7 @@ it('rejects combined canvas backing stores before allocating native canvases', a
   const allocate = vi.fn(() => { throw new Error('Allocated a native canvas.'); });
   vi.stubGlobal('document', { createElement: allocate });
   const bytes = Buffer.from('47494638396102000100800000000000ffffff2c00000000010001000002024401003b', 'hex');
-  const source = await openPictureSource(new Blob([bytes]), new AbortController().signal,
+  const source = await pictureBrowserDependencies.openPictureSource(new Blob([bytes]), new AbortController().signal,
     { maxPixels: 2, maxDecodedBytes: 1048591 });
   try {
     await expect(source.process(initialPictureCrop(source), {
@@ -64,7 +64,7 @@ it('requires resolved GIF limits before copying source bytes or allocating a can
     arrayBuffer() { copy(); return super.arrayBuffer(); }
   }
   const bytes = Buffer.from('47494638396101000100800000000000ffffff2c00000000010001000002024401003b', 'hex');
-  await expect(openPictureSource(new Source([bytes]), new AbortController().signal)).rejects.toThrow('resource limits');
+  await expect(pictureBrowserDependencies.openPictureSource(new Source([bytes]), new AbortController().signal)).rejects.toThrow('resource limits');
   expect(copy).not.toHaveBeenCalled();
   expect(allocate).not.toHaveBeenCalled();
 });
@@ -79,7 +79,7 @@ it('rejects GIF sources above 50 MiB before copying their compressed bytes', asy
     arrayBuffer() { return copy(); }
   }
   const file = new OversizedGif(['GIF89a']);
-  await expect(openPictureSource(file, new AbortController().signal, resolvedLimits))
+  await expect(pictureBrowserDependencies.openPictureSource(file, new AbortController().signal, resolvedLimits))
     .rejects.toThrow('50 MiB');
   expect(copy).not.toHaveBeenCalled();
   expect(allocate).not.toHaveBeenCalled();
@@ -95,7 +95,7 @@ it('accepts a GIF source at 50 MiB before processing instead of applying the 5 M
     get size() { return 50 * 1024 * 1024; }
     arrayBuffer() { return copy(); }
   }
-  const source = await openPictureSource(new LargeGif([bytes]), new AbortController().signal, resolvedLimits);
+  const source = await pictureBrowserDependencies.openPictureSource(new LargeGif([bytes]), new AbortController().signal, resolvedLimits);
   expect(source.preview.type).toBe('image/gif');
   source.dispose();
   expect(copy).toHaveBeenCalledOnce();
@@ -120,7 +120,7 @@ it.each([false, true])('uses the quality of the final GIF classification, loopin
     ...(looping ? [Buffer.from('21ff0b4e45545343415045322e300301000000', 'hex')] : []),
     Buffer.from('2c00000000010001000002024401003b', 'hex'),
   ]);
-  const picture = await openPictureSource(new Blob([bytes]), new AbortController().signal, resolvedLimits);
+  const picture = await pictureBrowserDependencies.openPictureSource(new Blob([bytes]), new AbortController().signal, resolvedLimits);
   const policy: PictureEncodingPolicy = {
     output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
     maxOutputBytes: 5242880, animation: { available: true },
@@ -137,7 +137,7 @@ it('rejects excessive GIF logical dimensions before the fallback creates a canva
   vi.stubGlobal('Worker', undefined);
   vi.stubGlobal('document', { createElement: allocate });
   const bytes = Buffer.from('47494638396102000200800000000000ffffff2c00000000010001000002024401003b', 'hex');
-  await expect(openPictureSource(new Blob([bytes]), new AbortController().signal,
+  await expect(pictureBrowserDependencies.openPictureSource(new Blob([bytes]), new AbortController().signal,
     { maxPixels: 3, maxDecodedBytes: 100 })).rejects.toThrow('pixel limit');
   expect(allocate).not.toHaveBeenCalled();
 });
@@ -156,7 +156,7 @@ it('bounds output-frame work before the fallback encodes another frame', async (
     },
   }) });
   const bytes = Buffer.from('47494638396101000100800000000000ffffff2c00000000010001000002024401002c00000000010001000002024401003b', 'hex');
-  const picture = await openPictureSource(new Blob([bytes]), new AbortController().signal,
+  const picture = await pictureBrowserDependencies.openPictureSource(new Blob([bytes]), new AbortController().signal,
     { maxPixels: 1, maxDecodedBytes: 512 * 512 * 4 + 9 });
   const policy: PictureEncodingPolicy = {
     output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
@@ -185,7 +185,7 @@ it('passes the advertised GIF limits to worker preview and processing', async ()
   });
   const bytes = Buffer.from('47494638396101000100800000000000ffffff2c00000000010001000002024401003b', 'hex');
   const limits = { maxPixels: 9, maxDecodedBytes: 36 };
-  const picture = await openPictureSource(new Blob([bytes]), new AbortController().signal, limits);
+  const picture = await pictureBrowserDependencies.openPictureSource(new Blob([bytes]), new AbortController().signal, limits);
   const policy: PictureEncodingPolicy = {
     output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
     maxOutputBytes: 5242880, animation: { available: true },

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useIntersectionObserver } from '@/hooks/useIntersectionObserver';
+import { useIntersectionObserver } from '#src/hooks/useIntersectionObserver.js';
 
 interface LoadMoreTriggerProps {
   onLoadMore: () => void;
@@ -24,3 +24,5 @@ export function LoadMoreTrigger({ onLoadMore, hasMore, isLoading }: LoadMoreTrig
   // The gallery displays its loading status above this trigger.
   return <div ref={ref} className="h-4" />;
 }
+
+export const loadMoreTriggerDependencies = { LoadMoreTrigger };

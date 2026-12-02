@@ -5,7 +5,7 @@ import {
   loadCanonicalProfile,
   redirectHandleToCanonical,
   redirectProfileIdToCanonical,
-} from '@/features/public-profile/adapters/routes';
+} from '#src/features/public-profile/adapters/routes.js';
 
 const profile = {
   id: 'user_ada',

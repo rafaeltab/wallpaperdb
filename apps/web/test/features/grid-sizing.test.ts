@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { generateSkeletonItems, getDefaultSpan, gridCellSize, gridItemDimensions } from '@/features/grid-layout';
+import { generateSkeletonItems, getDefaultSpan, gridCellSize, gridItemDimensions } from '#src/features/grid-layout/index.js';
 
 it('distributes columns across the available width including gaps', () => {
   expect(gridCellSize(1000, 200, 10)).toBe(237.5);

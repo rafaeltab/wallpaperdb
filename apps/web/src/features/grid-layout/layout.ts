@@ -1,5 +1,5 @@
-import type { GridLayout, GridLayoutOptions } from './contract';
-import { binPackLayout } from './packing';
+import type { GridLayout, GridLayoutOptions } from './contract.js';
+import { binPackLayout } from './packing.js';
 
 export function layoutGrid({
   items,

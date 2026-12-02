@@ -1,13 +1,15 @@
+import { notificationsDependencies } from '#src/dependencies/notifications.js';
+import { userProfileDependencies } from '#src/lib/api/user.js';
+import { pictureBrowserDependencies } from '#src/features/picture-editor/adapters/browser.js';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { toast } from 'sonner';
+
 import {
   profileQueryKey,
   useOwnerProfileMutation,
-} from '@/features/profile-management/adapters/query';
-import { type Profile, UserApiError, userApi } from '@/lib/api/user';
-import { createPictureEditor, type PictureCommand, type PictureSaveResult } from '../index';
-import { openPictureSource } from './browser';
+} from '#src/features/profile-management/adapters/query.js';
+import { type Profile, UserApiError } from '#src/lib/api/user.js';
+import { createPictureEditor, type PictureCommand, type PictureSaveResult } from '../index.js';
 
 /** Public React adapter for the Profile picture editing workflow and browser resources. */
 export function usePictureEditor(profile: Profile, tokenProvider: () => Promise<string | null>) {
@@ -19,11 +21,11 @@ export function usePictureEditor(profile: Profile, tokenProvider: () => Promise<
         tokenProvider,
       };
       return command.action === 'upload'
-        ? userApi.uploadPicture({
+        ? userProfileDependencies.userApi.uploadPicture({
             ...options,
             picture: new File([command.picture], 'profile-picture.webp', { type: 'image/webp' }),
           })
-        : userApi.removePicture(options);
+        : userProfileDependencies.userApi.removePicture(options);
     });
   const latest = useRef({ mutation, refresh, profile });
   latest.current = { mutation, refresh, profile };
@@ -61,8 +63,8 @@ export function usePictureEditor(profile: Profile, tokenProvider: () => Promise<
             }
           },
           refresh: () => latest.current.refresh(),
-          notify: (message) => toast.success(message),
-          openSource: openPictureSource,
+          notify: (message) => notificationsDependencies.toast.success(message),
+          openSource: pictureBrowserDependencies.openPictureSource,
           previews: {
             create: (preview) => URL.createObjectURL(preview),
             release: (url) => URL.revokeObjectURL(url),
@@ -79,7 +81,7 @@ export function usePictureEditor(profile: Profile, tokenProvider: () => Promise<
   );
   const policyQuery = useQuery({
     queryKey: [...profileQueryKey(profile.id), 'picture-policy'],
-    queryFn: ({ signal }) => userApi.picturePolicy({ signal, tokenProvider }),
+    queryFn: ({ signal }) => userProfileDependencies.userApi.picturePolicy({ signal, tokenProvider }),
     enabled: state.open,
     retry: false,
   });

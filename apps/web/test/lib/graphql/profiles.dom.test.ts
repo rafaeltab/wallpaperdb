@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchProfileByHandle, fetchProfileById } from '@/lib/graphql/profiles';
+import { fetchProfileByHandle, fetchProfileById } from '#src/lib/graphql/profiles.js';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);

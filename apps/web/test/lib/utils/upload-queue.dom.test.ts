@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatTimeRemaining, getQueueStatusText } from '@/features/upload-queue';
+import { formatTimeRemaining, getQueueStatusText } from '#src/features/upload-queue/index.js';
 
 describe('formatTimeRemaining', () => {
   it('formats seconds less than 60', () => {

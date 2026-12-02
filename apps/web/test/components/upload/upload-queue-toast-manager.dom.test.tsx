@@ -1,3 +1,11 @@
+import { notificationsDependencies } from '#src/dependencies/notifications.js';
+import { themeProviderDependencies } from '#src/components/theme-provider.js';
+import { sonnerDependencies } from '#src/components/ui/sonner.js';
+import { uploadQueueToastManagerDependencies } from '#src/components/upload/upload-queue-toast-manager.js';
+import { uploadQueueContextDependencies } from '#src/contexts/upload-queue-context.js';
+import { wallpaperApiDependencies } from '#src/lib/api/wallpaper.js';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { replaceDependencies } from '../../replace-dependencies.js';
 import {
   act,
   cleanup,
@@ -8,29 +16,26 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { toast } from 'sonner';
+import { userEvent } from '@testing-library/user-event';
+
 import { isValidElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ThemeProvider } from '@/components/theme-provider';
-import { Toaster } from '@/components/ui/sonner';
-import { UploadQueueToastManager } from '@/components/upload/upload-queue-toast-manager';
-import { UploadQueueProvider, useUploadQueue } from '@/contexts/upload-queue-context';
-import { type UploadResult, uploadWallpaperWithDetails } from '@/lib/api/wallpaper';
+
+import type { UploadResult } from '#src/lib/api/wallpaper.js';
 
 const navigate = vi.fn();
 const originalAsyncWrapper = getConfig().asyncWrapper;
-vi.mock('@tanstack/react-router', () => ({ useRouter: () => ({ navigate }) }));
-vi.mock('@/lib/api/wallpaper', () => ({ uploadWallpaperWithDetails: vi.fn() }));
+replaceDependencies(routerDependencies, { useRouter: () => ({ navigate }) });
+replaceDependencies(wallpaperApiDependencies, { uploadWallpaperWithDetails: vi.fn() });
 
 function QueueControls() {
-  const { addFiles, state, retryFailed } = useUploadQueue();
+  const { addFiles, state, retryFailed } = uploadQueueContextDependencies.useUploadQueue();
   return (
     <>
       <button type="button" onClick={() => addFiles([new File(['picture'], 'wallpaper.jpg')])}>
         Add upload
       </button>
-      <button type="button" onClick={() => toast.success('Profile updated')}>
+      <button type="button" onClick={() => notificationsDependencies.toast.success('Profile updated')}>
         Save profile
       </button>
       <button type="button" onClick={() => retryFailed()}>
@@ -43,13 +48,13 @@ function QueueControls() {
 
 function QueueApp({ showManager = true }: { showManager?: boolean }) {
   return (
-    <ThemeProvider>
-      <UploadQueueProvider>
+    <themeProviderDependencies.ThemeProvider>
+      <uploadQueueContextDependencies.UploadQueueProvider>
         <QueueControls />
-        {showManager && <UploadQueueToastManager />}
-        <Toaster />
-      </UploadQueueProvider>
-    </ThemeProvider>
+        {showManager && <uploadQueueToastManagerDependencies.UploadQueueToastManager />}
+        <sonnerDependencies.Toaster />
+      </uploadQueueContextDependencies.UploadQueueProvider>
+    </themeProviderDependencies.ThemeProvider>
   );
 }
 
@@ -103,12 +108,12 @@ const uploaded: UploadResult = {
 describe('UploadQueueToastManager', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(uploadWallpaperWithDetails).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails).mockImplementation(() => new Promise(() => {}));
   });
 
   afterEach(async () => {
     try {
-      await act(() => toast.dismiss());
+      await act(() => notificationsDependencies.toast.dismiss());
       cleanup();
       if (vi.isFakeTimers()) {
         // Drain Sonner's deferred publication and exit callbacks after unmounting.
@@ -124,12 +129,12 @@ describe('UploadQueueToastManager', () => {
 
   it('uses the selected application theme for the shared notification stack', async () => {
     render(
-      <ThemeProvider defaultTheme="dark" storageKey="toast-theme-test">
-        <Toaster />
-      </ThemeProvider>
+      <themeProviderDependencies.ThemeProvider defaultTheme="dark" storageKey="toast-theme-test">
+        <sonnerDependencies.Toaster />
+      </themeProviderDependencies.ThemeProvider>
     );
     act(() => {
-      toast.success('Themed profile update');
+      notificationsDependencies.toast.success('Themed profile update');
     });
     const message = await screen.findByText('Themed profile update');
     expect(message.closest('[data-sonner-toaster]')).toHaveAttribute('data-sonner-theme', 'dark');
@@ -157,7 +162,7 @@ describe('UploadQueueToastManager', () => {
     controlToastTimers();
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
     let completeUpload: ((result: UploadResult) => void) | undefined;
-    vi.mocked(uploadWallpaperWithDetails).mockImplementationOnce(
+    vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           completeUpload = resolve;
@@ -190,9 +195,9 @@ describe('UploadQueueToastManager', () => {
   });
 
   it('keeps the current completion toast visible when an old dismissal runs', async () => {
-    const custom = vi.spyOn(toast, 'custom');
+    const custom = vi.spyOn(notificationsDependencies.toast, 'custom');
     const user = userEvent.setup();
-    vi.mocked(uploadWallpaperWithDetails).mockResolvedValue(uploaded);
+    vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails).mockResolvedValue(uploaded);
     renderQueue();
     await user.click(screen.getByRole('button', { name: 'Add upload' }));
     await screen.findByText('Upload complete');
@@ -215,7 +220,7 @@ describe('UploadQueueToastManager', () => {
   });
 
   it('retains dismissed failed entries for retry through the page controls', async () => {
-    vi.mocked(uploadWallpaperWithDetails).mockResolvedValue({
+    vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails).mockResolvedValue({
       success: false,
       isDuplicate: false,
       error: { type: 'network', message: 'Upload failed' },
@@ -225,7 +230,7 @@ describe('UploadQueueToastManager', () => {
     await user.click(screen.getByRole('button', { name: 'Add upload' }));
     await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
     expect(screen.getByRole('status', { name: 'Queue size' })).toHaveTextContent('1');
-    vi.mocked(uploadWallpaperWithDetails).mockResolvedValue(uploaded);
+    vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails).mockResolvedValue(uploaded);
     await user.click(screen.getByRole('button', { name: 'Retry uploads' }));
     await screen.findByText('1 uploaded');
     expect(screen.getByRole('status', { name: 'Queue size' })).toHaveTextContent('1');
@@ -234,7 +239,7 @@ describe('UploadQueueToastManager', () => {
   it('preserves expanded progress and controls while sharing and leaving the stack', async () => {
     const user = userEvent.setup();
     let completeUpload: ((result: UploadResult) => void) | undefined;
-    vi.mocked(uploadWallpaperWithDetails).mockImplementationOnce(
+    vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           completeUpload = resolve;
@@ -269,7 +274,7 @@ describe('UploadQueueToastManager', () => {
     it('automatically clears successful uploads after five seconds', async () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
       let completeUpload: ((result: UploadResult) => void) | undefined;
-      vi.mocked(uploadWallpaperWithDetails).mockImplementationOnce(
+      vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails).mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             completeUpload = resolve;
@@ -295,7 +300,7 @@ describe('UploadQueueToastManager', () => {
     it('cancels the previous expiry when a new upload arrives and restarts on completion', async () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
       let completeSecondUpload: ((result: UploadResult) => void) | undefined;
-      vi.mocked(uploadWallpaperWithDetails)
+      vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails)
         .mockResolvedValueOnce(uploaded)
         .mockImplementationOnce(
           () =>
@@ -339,7 +344,7 @@ describe('UploadQueueToastManager', () => {
       result,
     }) => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
-      vi.mocked(uploadWallpaperWithDetails)
+      vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails)
         .mockResolvedValueOnce(result)
         .mockResolvedValueOnce(uploaded);
       renderQueue();
@@ -361,7 +366,7 @@ describe('UploadQueueToastManager', () => {
 
     it('cancels completion expiry when the manager unmounts', async () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
-      vi.mocked(uploadWallpaperWithDetails).mockResolvedValue(uploaded);
+      vi.mocked(wallpaperApiDependencies.uploadWallpaperWithDetails).mockResolvedValue(uploaded);
       const view = renderQueue();
       await user.click(screen.getByRole('button', { name: 'Add upload' }));
       await act(async () => vi.advanceTimersByTimeAsync(0));

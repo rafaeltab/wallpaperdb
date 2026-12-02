@@ -1,12 +1,14 @@
-import { useWallpaperActions } from '@/features/wallpaper-details/adapters/react';
-import { createFileRoute, Link, useParams } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { useWallpaperActions } from '#src/features/wallpaper-details/adapters/react.js';
+import { useParams } from '@tanstack/react-router';
 import { ChevronDown, Download, PanelRight, Share } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { GraphQLError } from '@/components/graphql-error';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { GraphQLError } from '#src/components/graphql-error.js';
+import { Alert, AlertDescription, AlertTitle } from '#src/components/ui/alert.js';
+import { Badge } from '#src/components/ui/badge.js';
+import { Button } from '#src/components/ui/button.js';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,18 +16,18 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
+} from '#src/components/ui/dropdown-menu.js';
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '#src/components/ui/sheet.js';
 import {
   WallpaperDetailSkeleton,
   WallpaperDisplay,
   WallpaperMetadata,
-} from '@/components/wallpaper-detail';
-import { detailShortcut, resolveVariantIndex } from '@/features/wallpaper-details';
-import { useMediaQuery } from '@/hooks/use-media-query';
-import { usePersistentState } from '@/hooks/usePersistentState';
-import { useWallpaperQuery } from '@/hooks/useWallpaperQuery';
-import { formatFileSize } from '@/lib/utils/wallpaper';
+} from '#src/components/wallpaper-detail/index.js';
+import { detailShortcut, resolveVariantIndex } from '#src/features/wallpaper-details/index.js';
+import { useMediaQuery } from '#src/hooks/use-media-query.js';
+import { usePersistentState } from '#src/hooks/usePersistentState.js';
+import { useWallpaperQuery } from '#src/hooks/useWallpaperQuery.js';
+import { formatFileSize } from '#src/lib/utils/wallpaper.js';
 
 export function WallpaperDetailPage() {
   const { wallpaperId } = useParams({ strict: false }) as { wallpaperId: string };
@@ -165,9 +167,9 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
             The wallpaper you're looking for doesn't exist or has been removed.
           </AlertDescription>
         </Alert>
-        <Link to="/" className="mt-4">
+        <routerDependencies.Link to="/" className="mt-4">
           <Button variant="outline">Back to Gallery</Button>
-        </Link>
+        </routerDependencies.Link>
       </div>
     );
   }

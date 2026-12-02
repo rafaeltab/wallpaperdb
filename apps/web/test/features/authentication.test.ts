@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { buildAuthUrl, postAuthDestination, signInNextAction, signUpNextAction } from '@/features/authentication';
+import { buildAuthUrl, postAuthDestination, signInNextAction, signUpNextAction } from '#src/features/authentication/index.js';
 it('resolves post-auth navigation and waits for outstanding session tasks', () => {
   expect(postAuthDestination('/upload',false)).toEqual({kind:'route',url:'/upload'});
   expect(postAuthDestination('https://example.test/web/',false)).toEqual({kind:'document',url:'https://example.test/web/'});

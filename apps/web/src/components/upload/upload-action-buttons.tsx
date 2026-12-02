@@ -1,5 +1,5 @@
 import { Check, Play, RefreshCw, Square, Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button } from '#src/components/ui/button.js';
 
 interface UploadActionButtonsProps {
   hasConfirming?: boolean;

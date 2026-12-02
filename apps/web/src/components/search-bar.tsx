@@ -1,8 +1,8 @@
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import { Kbd } from '@/components/ui/kbd';
+import { Button } from '#src/components/ui/button.js';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '#src/components/ui/input-group.js';
+import { Kbd } from '#src/components/ui/kbd.js';
 
 function useIsMac() {
   const [isMac, setIsMac] = useState(false);

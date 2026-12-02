@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type LayoutItem, layoutGrid } from '@/features/grid-layout';
+import { type LayoutItem, layoutGrid } from '#src/features/grid-layout/index.js';
 
 function assertPacking(
   items: LayoutItem[],

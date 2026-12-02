@@ -1,26 +1,29 @@
-import { ClerkProvider, useAuth } from '@clerk/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
-import { createRouter, RouterProvider } from '@tanstack/react-router';
-import { AuthBridge } from '@/components/auth-bridge';
-import { ProfileBootstrap } from '@/components/profile-bootstrap';
-import { ThemeProvider } from '@/components/theme-provider';
-import { Toaster } from '@/components/ui/sonner';
-import { UploadQueueProvider } from '@/contexts/upload-queue-context';
-import { routeTree } from './routeTree.gen';
+import { createRouter } from '@tanstack/react-router';
+import { clerkDependencies } from '#src/dependencies/clerk.js';
+import { queryDevtoolsDependencies } from '#src/dependencies/queryDevtools.js';
+import { routerDependencies } from '#src/dependencies/router.js';
+import { authBridgeDependencies } from '#src/components/auth-bridge.js';
+import { profileBootstrapDependencies } from '#src/components/profile-bootstrap.js';
+import { themeProviderDependencies } from '#src/components/theme-provider.js';
+import { sonnerDependencies } from '#src/components/ui/sonner.js';
+import { uploadQueueContextDependencies } from '#src/contexts/upload-queue-context.js';
+import { routeTree } from './routeTree.gen.js';
+import { env } from '#src/env.js';
 
-const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
-const CLERK_DOMAIN = import.meta.env.VITE_CLERK_DOMAIN?.trim();
-const CLERK_IS_SATELLITE = import.meta.env.VITE_CLERK_IS_SATELLITE === 'true';
-const CLERK_SIGN_IN_URL = import.meta.env.VITE_CLERK_SIGN_IN_URL?.trim();
-const CLERK_SIGN_UP_URL = import.meta.env.VITE_CLERK_SIGN_UP_URL?.trim();
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+const PUBLISHABLE_KEY = env.VITE_CLERK_PUBLISHABLE_KEY;
+const CLERK_DOMAIN = env.VITE_CLERK_DOMAIN?.trim();
+const CLERK_IS_SATELLITE = env.VITE_CLERK_IS_SATELLITE === 'true';
+const CLERK_SIGN_IN_URL = env.VITE_CLERK_SIGN_IN_URL?.trim();
+const CLERK_SIGN_UP_URL = env.VITE_CLERK_SIGN_UP_URL?.trim();
 const CLERK_SIGN_IN_FALLBACK_REDIRECT_URL =
-  import.meta.env.VITE_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL?.trim();
+  env.VITE_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL?.trim();
 const CLERK_SIGN_UP_FALLBACK_REDIRECT_URL =
-  import.meta.env.VITE_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL?.trim();
+  env.VITE_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL?.trim();
 
 function buildAppPath(path: string): string {
-  const basePath = import.meta.env.VITE_BASE_PATH || '';
+  const basePath = env.VITE_BASE_PATH || '';
   const normalizedBasePath = basePath === '/' ? '' : basePath.replace(/\/+$/, '');
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
 
@@ -50,8 +53,8 @@ const queryClient = new QueryClient({
 });
 
 const router = createRouter({
-  routeTree,
-  basepath: import.meta.env.VITE_BASE_PATH || '/',
+  routeTree: routeTree,
+  basepath: env.VITE_BASE_PATH || '/',
   context: {
     queryClient,
   },
@@ -65,8 +68,8 @@ declare module '@tanstack/react-router' {
 }
 
 function SessionUploadQueue({ children }: { children: React.ReactNode }) {
-  const { userId } = useAuth();
-  return <UploadQueueProvider ownerId={userId}>{children}</UploadQueueProvider>;
+  const { userId } = clerkDependencies.useAuth();
+  return <uploadQueueContextDependencies.UploadQueueProvider ownerId={userId}>{children}</uploadQueueContextDependencies.UploadQueueProvider>;
 }
 
 function App() {
@@ -84,20 +87,20 @@ function App() {
   }
 
   return (
-    <ClerkProvider {...clerkProviderProps}>
+    <clerkDependencies.ClerkProvider {...clerkProviderProps}>
       <QueryClientProvider client={queryClient}>
-        <AuthBridge>
-          <ProfileBootstrap />
-          <ThemeProvider defaultTheme="system" storageKey="wallpaperdb-theme">
+        <authBridgeDependencies.AuthBridge>
+          <profileBootstrapDependencies.ProfileBootstrap />
+          <themeProviderDependencies.ThemeProvider defaultTheme="system" storageKey="wallpaperdb-theme">
             <SessionUploadQueue>
-              <RouterProvider router={router} />
-              <Toaster />
-              <ReactQueryDevtools initialIsOpen={false} />
+              <routerDependencies.RouterProvider router={router} />
+              <sonnerDependencies.Toaster />
+              <queryDevtoolsDependencies.ReactQueryDevtools initialIsOpen={false} />
             </SessionUploadQueue>
-          </ThemeProvider>
-        </AuthBridge>
+          </themeProviderDependencies.ThemeProvider>
+        </authBridgeDependencies.AuthBridge>
       </QueryClientProvider>
-    </ClerkProvider>
+    </clerkDependencies.ClerkProvider>
   );
 }
 

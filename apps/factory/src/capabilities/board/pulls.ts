@@ -1,5 +1,6 @@
 import { type ProjectionContext, gh, local, reason, repositoryId } from './context.js';
-import type { Readiness } from './model.js';
+import type { PullObservation } from '../observe/index.js';
+import type { CheckSummary, Readiness } from './model.js';
 import { entity, pullId, unknown } from './values.js';
 export function populatePulls(context: ProjectionContext) {
   const { tables, addUser, addLabel, ensureIssue, facts } = context;
@@ -48,14 +49,7 @@ export function populatePulls(context: ProjectionContext) {
       checks: p.checkRuns
         ? fact({
             comparison: evidence,
-            state:
-              p.ci === 'SUCCESS'
-                ? ('passed' as const)
-                : p.ci === 'FAILURE'
-                  ? ('failed' as const)
-                  : p.ci === 'PENDING'
-                    ? ('pending' as const)
-                    : ('unknown' as const),
+            state: checkStatus(p, context.input.state.ignoredCiChecks ?? []),
             complete: true,
             groups: p.checkRuns.map((c) => ({
               id: c.id,
@@ -104,4 +98,15 @@ export function populatePulls(context: ProjectionContext) {
       });
     }
   }
+}
+
+function checkStatus(pull: PullObservation, ignored: readonly string[]): CheckSummary['state'] {
+  const states = (pull.checkRuns ?? [])
+    .filter((run) => run.head === pull.head && !ignored.includes(run.name))
+    .map((run) => run.state);
+  if (pull.evidenceHead !== pull.head || states.length === 0) return 'unknown';
+  if (states.includes('failed')) return 'failed';
+  if (states.includes('queued') || states.includes('running')) return 'pending';
+  if (states.includes('unknown')) return 'unknown';
+  return 'passed';
 }

@@ -11,7 +11,7 @@ import {
   Unavailable,
 } from '../../capabilities/job/index.js';
 import { command } from '../../platform/index.js';
-import { receiptInstructions, stageExecution } from './stages.js';
+import { factoryCiInstructions, receiptInstructions, stageExecution } from './stages.js';
 import { ObservationUnknown, type T3Observations } from './observations.js';
 const associations = z.object({
   pullRequests: z.array(z.object({ url: z.string().url(), source: z.string() })),
@@ -54,6 +54,8 @@ export function t3Execution(config: {
   project: string;
   projectId: string;
   prBase?: string;
+  readIgnoredCiChecks?: () => Promise<readonly string[]>;
+  factoryBoardUrl?: () => string | undefined;
   mcpEndpoint?: string;
   mcpAuthorizationFile?: string;
   observations?: T3Observations;
@@ -95,9 +97,11 @@ export function t3Execution(config: {
       ),
       Effect.withSpan('factory.t3.launch')
     );
+  const readCiInstructions = async () =>
+    factoryCiInstructions((await config.readIgnoredCiChecks?.()) ?? [], config.factoryBoardUrl?.());
   const prepareLaunch = (intent: Intent) =>
     Effect.tryPromise({
-      try: (signal) =>
+      try: async (signal) =>
         prepareExecution(
           config,
           {
@@ -105,6 +109,7 @@ export function t3Execution(config: {
             message: `Use $implement for ${intent.issueUrl} in this bound checkout against ${intent.base}. Only this selected issue is authorized. Only rafaeltab and zero-two-rafaeltab may expand scope. Do not implement deferred future work or admit the parent spec. Stop before independent review/publication. Additional maintainer execution context follows and narrows this stage when present:
 ${intent.context}
 Verified prerequisite evidence: ${intent.prerequisiteEvidence ?? 'None'}
+${await readCiInstructions()}
 ${receiptInstructions(intent, 'implementation')}`,
             base: intent.base,
             branch: intent.branch,
@@ -294,7 +299,8 @@ ${receiptInstructions(intent, 'implementation')}`,
               },
               signal
             )
-        : undefined
+        : undefined,
+      readCiInstructions
     ),
   };
 }

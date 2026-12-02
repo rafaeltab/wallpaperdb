@@ -809,6 +809,7 @@ function checkState(
     case 'TIMED_OUT':
     case 'CANCELLED':
     case 'ACTION_REQUIRED':
+    case 'STARTUP_FAILURE':
       return 'failed';
     case 'IN_PROGRESS':
     case 'PENDING':

@@ -28,6 +28,7 @@ export const commandSchema = z.discriminatedUnion('kind', [
           concurrency: limit,
           admissionAllowance: limit,
           execution: executionSettingsSchema.optional(),
+          ignoredCiChecks: z.array(z.string().min(1)).optional(),
         })
         .strict(),
     })

@@ -425,6 +425,7 @@ interface StartupPermissionReport {
   }[];
 }
 export interface FactoryControl extends Entity<EntityId<'factory'>> {
+  readonly ignoredCiChecks?: readonly string[];
   readonly execution?: ExecutionSettings;
   readonly executionCatalog?: ExecutionCatalog;
   readonly permissions?: StartupPermissionReport;
@@ -616,6 +617,7 @@ export type FactoryV2Command = {
   | {
       readonly kind: 'configure';
       readonly payload: {
+        readonly ignoredCiChecks?: readonly string[];
         readonly execution?: ExecutionSettings;
         readonly paused: boolean;
         readonly concurrency: Limit;

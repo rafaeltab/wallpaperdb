@@ -625,6 +625,9 @@ export const SchedulerLive = Layer.effect(
           return yield* planningSafety.configure({
             ...command,
             execution: command.execution ?? state.execution,
+            ignoredCiChecks: command.ignoredCiChecks
+              ? [...new Set(command.ignoredCiChecks)].sort()
+              : state.ignoredCiChecks,
             revision: state.revision,
           });
         }).pipe(Effect.withSpan('factory.scheduler.configure')),

@@ -161,6 +161,7 @@ function commandAdapter(config: {
             revision: input.state.controlsRevision ?? input.state.revision,
             paused: command.payload.paused,
             execution: command.payload.execution,
+            ignoredCiChecks: command.payload.ignoredCiChecks,
             concurrency:
               command.payload.concurrency.kind === 'unlimited'
                 ? -1

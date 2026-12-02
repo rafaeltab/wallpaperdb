@@ -280,12 +280,16 @@ export async function startFactory(
     let recoveryAdmission: RecoveryAdmission = () => Effect.succeed(false);
     const metadataGithub = (args: readonly string[], signal?: AbortSignal) =>
       github(args, signal, 'background');
+    let factoryBoardUrl: string | undefined;
+    const readIgnoredCiChecks = async () =>
+      (await Effect.runPromise(scheduleStore.read())).ignoredCiChecks ?? [];
     const githubConfig = (
       read: Parameters<typeof githubIssues>[0]['read'] = github,
       prerequisites = readyPrerequisites
     ): Parameters<typeof githubIssues>[0] => ({
       project,
       read,
+      readIgnoredCiChecks,
       prBase: configuration.FACTORY_PR_BASE,
       base: configuration.FACTORY_BASE,
       prerequisites: configuration.FACTORY_PREREQUISITES,
@@ -326,6 +330,8 @@ export async function startFactory(
         Layer.succeed(
           Execution,
           t3Execution({
+            readIgnoredCiChecks,
+            factoryBoardUrl: () => factoryBoardUrl,
             observations: executionObservations,
             project,
             prBase: configuration.FACTORY_PR_BASE,
@@ -745,11 +751,12 @@ export async function startFactory(
       refreshes.client
     );
     startupCleanup.push(() => app.close());
-    await runtime.runPromise(
+    const origin = await runtime.runPromise(
       Effect.tryPromise(() =>
         app.listen({ host: configuration.FACTORY_HOST, port: configuration.FACTORY_PORT })
       ).pipe(Effect.withSpan('factory.startup'))
     );
+    factoryBoardUrl = new URL('/api/v2/board', origin).href;
 
     // Owned model deadlines and terminal cleanup continue independently of admissions
     // and quota-paced GitHub discovery. This worker can only reconcile an existing run.

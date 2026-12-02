@@ -184,6 +184,7 @@ export interface ExecutionCycle {
   readonly allowance: number;
 }
 export interface ScheduleState {
+  readonly ignoredCiChecks?: readonly string[];
   readonly execution?: import('../job/index.js').ExecutionSettings;
   /** Abandoned dependency attempts remain audit records, outside current allowance. */
   readonly released?: readonly {
@@ -268,6 +269,7 @@ export interface Scheduler {
   ): Effect.Effect<boolean, Unavailable>;
   status(): Effect.Effect<ScheduleStatus, Unavailable>;
   configure(command: {
+    ignoredCiChecks?: readonly string[];
     execution?: import('../job/index.js').ExecutionSettings;
     revision: number;
     concurrency: number;

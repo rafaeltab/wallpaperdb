@@ -622,10 +622,6 @@
             ],
             "cache": false
         },
-        "@wallpaperdb/web#test:unit": {
-            "dependsOn": ["build", "^build"],
-            "outputs": ["coverage/unit/**"]
-        },
         "@wallpaperdb/react-muuri#test:unit": {
             "dependsOn": ["build", "^build"],
             "outputs": ["coverage/unit/**"]

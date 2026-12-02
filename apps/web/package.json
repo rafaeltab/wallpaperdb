@@ -3,15 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "imports": {
-    "#src/*": "./build/compiled/src/*"
-  },
   "scripts": {
     "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
     "crap": "wallpaperdb-crap report",
     "check-crap": "wallpaperdb-crap check",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch web",
-    "build": "node scripts/generate-routes.ts && tsc -b && vite build && rm -rf build/compiled && tsc -p tsconfig.coverage.json && cp -R test/fixtures build/compiled/test/",
+    "build": "node scripts/generate-routes.ts && tsc -b && vite build",
     "preview": "vite preview --port 3005",
     "format": "biome format --write .",
     "lint": "biome lint .",
@@ -20,7 +17,7 @@
     "test": "vitest run",
     "test:unit": "vitest run --coverage",
     "test:integration": "vitest run --config vitest.browser.config.ts",
-    "test:watch": "turbo watch test --filter=@wallpaperdb/web",
+    "test:watch": "vitest",
     "test:browser": "vitest run --config vitest.browser.config.ts",
     "test:browser:install": "playwright install --with-deps chromium"
   },

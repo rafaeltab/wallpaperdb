@@ -25,7 +25,6 @@ api/environments/local.bru
 
 # Build outputs
 dist
-/apps/web/build/
 *.tsbuildinfo
 coverage
 .nyc_output

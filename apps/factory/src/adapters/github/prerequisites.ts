@@ -45,7 +45,7 @@ const pr = z.object({
  * operator configuration. Revalidate their exact PR, CI and linear ancestry here. */
 interface Readiness {
   blockersReady: boolean;
-  prerequisite?: { base: string; prBase: string; evidence: string };
+  prerequisite?: { base: string; prBase: string; evidence: string; pullRequest?: number };
   joinRequired?: boolean;
   joinBoundary?: JoinBoundary;
   blockedReason?: string;
@@ -172,6 +172,7 @@ async function selectBase(
         prerequisite: {
           base: candidate.commit,
           prBase: candidate.branch,
+          ...('pr' in candidate ? { pullRequest: candidate.pr } : {}),
           evidence: JSON.stringify(required),
         },
       };

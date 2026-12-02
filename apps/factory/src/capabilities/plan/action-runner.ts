@@ -1,0 +1,106 @@
+import { Effect } from 'effect';
+import { eligible, type Issues, type Start, type Status, type Unavailable } from '../job/index.js';
+import {
+  includedIssues,
+  matchesImplementationBase,
+  type ProposedAction,
+  type PublishedActionResult,
+} from './action-contract.js';
+import type { JobPool } from './contract.js';
+
+type Resolution =
+  | { readonly kind: 'resolved'; readonly command: Start }
+  | { readonly kind: 'blocked' }
+  | { readonly kind: 'failed'; readonly reason: string };
+
+type ActionOutcome =
+  | PublishedActionResult
+  | { readonly kind: 'pending' }
+  | { readonly kind: 'failed'; readonly reason: string; readonly release?: boolean };
+
+export interface ActionRunner {
+  resolve(action: ProposedAction): Effect.Effect<Resolution, Unavailable>;
+  /** A reservation is durable before execution. An existing job is observed, never relaunched. */
+  run(
+    action: ProposedAction,
+    admission: Start,
+    allowStart: boolean
+  ): Effect.Effect<ActionOutcome, Unavailable>;
+}
+
+export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
+  const implementation = {
+    resolve: (action: ProposedAction) =>
+      Effect.gen(function* () {
+        const includeCodeFromIssues = includedIssues(action);
+        const facts = yield* issues.inspect(action.issue, { includeCodeFromIssues });
+        if (!eligible({ ...facts, blockersReady: true }))
+          return { kind: 'failed', reason: 'Issue is no longer authorized' } as const;
+        const { prerequisite, selectionBase } = facts;
+        if (facts.joinRequired)
+          return { kind: 'failed', reason: 'Proposed base requires a legacy join' } as const;
+        if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase)
+          return { kind: 'blocked' } as const;
+        const { base, prBase, evidence, pullRequest } = prerequisite;
+        if (!matchesImplementationBase(action.base, prerequisite, selectionBase))
+          return { kind: 'failed', reason: 'Resolved base differs from proposed base' } as const;
+        return {
+          kind: 'resolved',
+          command: {
+            actionId: action.id,
+            issue: action.issue,
+            base,
+            basePullRequest: pullRequest,
+            prBase,
+            prerequisiteEvidence: evidence,
+            includeCodeFromIssues,
+            selectionBase,
+            context: '',
+          },
+        } as const;
+      }),
+    run: (action: ProposedAction, admission: Start, allowStart: boolean) =>
+      Effect.gen(function* () {
+        const job = yield* jobs.job(action.issue);
+        const observed = yield* job.status();
+        if (observed.kind === 'job') return implementationOutcome(action, observed);
+        if (!allowStart) return { kind: 'pending' } as const;
+        const started = yield* job.start(admission);
+        if (started.kind === 'rejected')
+          return {
+            kind: 'failed',
+            reason: 'Job rejected the reserved comparison',
+            release: true,
+          } as const;
+        return started.kind === 'occupied'
+          ? ({ kind: 'pending' } as const)
+          : implementationOutcome(action, started);
+      }),
+  } satisfies ActionRunner;
+  const strategies = { implement: implementation };
+  return {
+    resolve: (action) => strategies[action.kind].resolve(action),
+    run: (action, admission, allowStart) =>
+      strategies[action.kind].run(action, admission, allowStart),
+  };
+}
+
+function implementationOutcome(action: ProposedAction, status: Status): ActionOutcome {
+  if (status.kind !== 'job' || status.intent.actionId !== action.id) return { kind: 'pending' };
+  const publication = status.publication;
+  if (publication) {
+    const number = /^https:\/\/github\.com\/rafaeltab\/wallpaperdb\/pull\/([1-9]\d*)$/.exec(
+      publication.url
+    )?.[1];
+    if (number)
+      return {
+        kind: 'published-pr',
+        pr: Number(number),
+        url: publication.url,
+        head: publication.commit,
+      };
+  }
+  if (status.delivery?.activity === 'cancelled')
+    return { kind: 'failed', reason: 'Implementation cancelled' };
+  return { kind: 'pending' };
+}

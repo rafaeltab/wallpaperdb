@@ -18,6 +18,7 @@ import {
   ScheduleObservations,
   JobPool,
   type PlanningIssue,
+  type ProposedAction,
   type ScheduleStatus,
 } from '../src/capabilities/plan/index.js';
 import { Unavailable, Issues, type Job, type Status } from '../src/capabilities/job/index.js';
@@ -71,6 +72,13 @@ function fixture(
             return yield* persisted.save(next, guards);
           }),
   };
+  let explicit: readonly ProposedAction[] | undefined;
+  let availableCode: import('../src/capabilities/plan/index.js').PlanningInput['availableCode'];
+  let basePullRequest: number | undefined;
+  let launchGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
+  let observePlan:
+    | ((input: import('../src/capabilities/plan/index.js').PlanningInput) => void)
+    | undefined;
   let planGate: Effect.Effect<void> = Effect.void;
   const proposals = new Map<string, import('../src/capabilities/plan/index.js').Proposal>();
   const preparationDecisions: boolean[] = [];
@@ -117,7 +125,7 @@ function fixture(
                 };
                 statuses.set(number, status);
                 return status;
-              }),
+              }).pipe(Effect.tap(() => launchGate(number))),
             resume: () =>
               Effect.sync(() => {
                 resumed.push(number);
@@ -173,6 +181,7 @@ function fixture(
             hooks?.read();
             return {
               issues,
+              availableCode,
               job: { kind: 'empty' as const },
               jobs: [...statuses.values()],
               scheduleRevision: snapshot().revision,
@@ -241,7 +250,9 @@ function fixture(
             joinRequired: candidate?.joinRequired,
             url: issue(number).url,
             prerequisite:
-              candidate?.prerequisite ??
+              (candidate?.prerequisite
+                ? { ...candidate.prerequisite, pullRequest: basePullRequest }
+                : undefined) ??
               (candidate?.blockersReady ? { base, prBase: 'main', evidence: '[]' } : undefined),
           };
         }),
@@ -260,6 +271,8 @@ function fixture(
           hooks?.propose(attempt?.deadline);
           duringPlan?.();
           yield* planGate;
+          observePlan?.(_input);
+          if (explicit) return { selected: [], deferred: [], additions: explicit };
           const proposal = {
             selected: issues
               .filter(
@@ -310,6 +323,19 @@ function fixture(
     },
     beforeRelease: (work: () => Effect.Effect<void>) => {
       beforeRelease = work;
+    },
+    proposeActions: (value: readonly ProposedAction[]) => {
+      explicit = value;
+    },
+    setAvailableCode: (code: typeof availableCode, selectedPr: number) => {
+      availableCode = code;
+      basePullRequest = selectedPr;
+    },
+    gateLaunch: (gate: typeof launchGate) => {
+      launchGate = gate;
+    },
+    observePlan: (observe: typeof observePlan) => {
+      observePlan = observe;
     },
     statuses,
     published,
@@ -1672,3 +1698,156 @@ it('exposes automatic gathering during acquisition and ends it at model handoff'
     await f.runtime.dispose();
   }
 });
+
+const implementationAction = (
+  id: string,
+  issue: number,
+  dependsOn: readonly string[] = []
+): ProposedAction => ({
+  id,
+  issue,
+  kind: 'implement',
+  reason: 'Independent implementation',
+  base: { kind: 'main' },
+  dependsOn,
+});
+
+it.each([
+  {
+    name: 'unknown reference',
+    additions: [implementationAction('a', 1, ['missing'])],
+    reason: 'Unknown action dependency',
+  },
+  {
+    name: 'cycle',
+    additions: [implementationAction('a', 1, ['b']), implementationAction('b', 2, ['a'])],
+    reason: 'Cyclic action dependencies',
+  },
+  {
+    name: 'direct dependency',
+    additions: [implementationAction('a', 1), implementationAction('b', 2, ['a'])],
+    reason: 'Direct implementation dependencies are forbidden',
+  },
+])('rejects explicit proposals with $name without dispatch', async ({ additions, reason }) => {
+  const factory = fixture();
+  factory.proposeActions(additions);
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 2,
+        allowance: 3,
+        paused: false,
+      })
+    );
+    const preview = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
+    expect(preview.rejected).toContainEqual({ issue: 0, reason });
+    expect(factory.snapshot().actions).toBeUndefined();
+    await factory.run((scheduler) => scheduler.tick(base));
+    expect(factory.launches).toEqual([]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('recovers parallel explicit implementations and retains publication before CI passes', async () => {
+  const factory = fixture();
+  const secondStarted = Effect.runSync(Deferred.make<void>());
+  factory.gateLaunch((issue) =>
+    issue === 1
+      ? Deferred.await(secondStarted).pipe(
+          Effect.andThen(
+            Effect.fail(new Unavailable({ operation: 'uncertain-launch', cause: null }))
+          )
+        )
+      : Deferred.succeed(secondStarted, undefined).pipe(Effect.asVoid)
+  );
+  factory.proposeActions([implementationAction('first', 1), implementationAction('second', 2)]);
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 3,
+        allowance: 3,
+        paused: false,
+      })
+    );
+    const preview = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
+    expect(preview.additions?.map(({ id }) => id)).toEqual(['first', 'second']);
+    expect(factory.launches).toEqual([]);
+    await factory.run((scheduler) => scheduler.tick(base));
+    expect([...factory.launches].sort((a, b) => a - b)).toEqual([1, 2]);
+    const first = factory.statuses.get(1);
+    if (first?.kind !== 'job') throw new Error('Missing owning job');
+    factory.statuses.set(1, {
+      ...first,
+      publication: { url: 'https://github.com/rafaeltab/wallpaperdb/pull/42', commit: base },
+    });
+    let seen: readonly string[] | undefined;
+    factory.observePlan((input) => {
+      seen = input.actionPlan?.map(({ action }) => action.id);
+    });
+    factory.proposeActions([implementationAction('third', 3, ['first'])]);
+    await factory.reopen();
+    const snapshot = await factory.run((scheduler) => scheduler.tick(base));
+    expect(seen).toEqual(['first', 'second']);
+    expect([...factory.launches].sort((a, b) => a - b)).toEqual([1, 2]);
+    expect(snapshot.state).toMatchObject({
+      actions: [
+        { action: { id: 'first' }, state: 'published', result: { pr: 42, head: base } },
+        { action: { id: 'second' }, state: 'running' },
+      ],
+    });
+    const second = factory.statuses.get(2);
+    if (second?.kind !== 'job') throw new Error('Missing owning job');
+    await factory.run((scheduler) => scheduler.cancel(second.intent.id));
+    const failed = await factory.run((scheduler) => scheduler.tick(base));
+    expect(failed.state.actions).toMatchObject([
+      { action: { id: 'first' }, state: 'published', result: { pr: 42, head: base } },
+      { action: { id: 'second' }, state: 'failed' },
+    ]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each([42, 43])(
+  'starts on the exact eligible PR, observed pull request %s',
+  async (observedPr) => {
+    const factory = fixture();
+    const head = 'c'.repeat(40);
+    factory.setIssues([
+      {
+        ...issue(1),
+        blockers: [4],
+        prerequisite: { base: head, prBase: 'factory/issue-4', evidence: 'Verified CI' },
+      },
+      issue(4),
+    ]);
+    factory.setAvailableCode([{ issue: 4, pr: 42, commit: head }], observedPr);
+    factory.proposeActions([
+      { ...implementationAction('first', 1), base: { kind: 'pr', issue: 4, pr: 42, head } },
+    ]);
+    try {
+      const snapshot = await factory.run((scheduler) => scheduler.tick(base));
+      if (observedPr === 42) {
+        expect(snapshot.jobs).toMatchObject([
+          { intent: { base: head, prBase: 'factory/issue-4', basePullRequest: 42 } },
+        ]);
+        expect(factory.launches).toEqual([1]);
+      } else {
+        expect(snapshot.state.actions).toMatchObject([
+          { action: { id: 'first' }, state: 'failed' },
+        ]);
+        expect(factory.launches).toEqual([]);
+      }
+      expect(factory.preparations).toEqual([]);
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);

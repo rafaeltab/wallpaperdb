@@ -1,3 +1,5 @@
+import { includedIssues } from './action-contract.js';
+import { validateAdditions } from './action-plan.js';
 import { Clock, Effect, Layer, Option, Schedule } from 'effect';
 import { Time, Unavailable, type Status } from '../job/index.js';
 import {
@@ -85,6 +87,12 @@ function semanticReason(item: Proposal['selected'][number], input: PlanningInput
   if (knownJobs(input).some((job) => job.kind === 'job' && job.intent.issue === item.issue))
     return 'Already active or parked';
   if (input.admissions?.includes(item.issue)) return 'Already admitted';
+  if (
+    input.actionPlan?.some(
+      (record) => record.state !== 'failed' && record.action.issue === item.issue
+    )
+  )
+    return 'Issue already has an accepted action';
   return undefined;
 }
 function repeated(issue: number, proposal: Proposal) {
@@ -144,6 +152,23 @@ export function validate(proposal: Proposal, input: PlanningInput) {
     ),
   };
 }
+function validateActionProposal(proposal: Proposal, input: PlanningInput) {
+  const additions = proposal.additions ?? [];
+  const invalid = validateAdditions(proposal, input);
+  const selected = additions.map((action) => ({
+    issue: action.issue,
+    reason: action.reason,
+    includeCodeFromIssues: includedIssues(action),
+  }));
+  const rejected = invalid
+    ? [{ issue: 0, reason: invalid }]
+    : validate({ selected, deferred: proposal.deferred }, input).rejected.filter((item) =>
+        selected.some((selection) => selection.issue === item.issue)
+      );
+  if (rejected.length) return { additions: [], selected: [], rejected };
+  return { additions, selected, rejected: proposal.deferred };
+}
+
 export const PlanLive = Layer.effect(
   Plan,
   Effect.gen(function* () {
@@ -185,8 +210,10 @@ export const PlanLive = Layer.effect(
           return yield* Effect.gen(function* () {
             if (attempt) yield* attempt.progress('discovery');
             const observed = attempt?.input ?? (yield* (discovery ?? source).read());
+            const retained = store ? yield* store.read() : undefined;
             const input = boundedInput({
               ...observed,
+              actionPlan: retained ? (retained.actions ?? []) : observed.actionPlan,
               maximumSelections: attempt?.maximumSelections ?? observed.maximumSelections,
             });
             if (!input.maximumSelections || (input.paused && attempt?.automatic))
@@ -244,15 +271,17 @@ export const PlanLive = Layer.effect(
               ownership?.automatic && ownership.phase === 'succeeded' && ownership.run
                 ? ownership.requestId
                 : undefined;
-            const validated = validate(proposal, input);
+            const validated = proposal.additions
+              ? validateActionProposal(proposal, input)
+              : validate(proposal, input);
             const verify = source.verify;
             if (validated.selected.length) {
               verification = { startedAt: yield* Clock.currentTimeMillis };
               if (attempt) yield* attempt.progress('freshness');
             }
             const unavailable = validated.selected.length
-              ? yield* Effect.forEach(validated.selected, (selection) =>
-                  Effect.map(verify(selection), (reason) =>
+              ? yield* Effect.forEach(validated.selected, (selection, index) =>
+                  Effect.map(verify(selection, proposal.additions?.[index]), (reason) =>
                     reason ? { issue: selection.issue, reason } : undefined
                   )
                 )
@@ -270,7 +299,9 @@ export const PlanLive = Layer.effect(
               };
             // An empty validated selection is not evidence of an empty proposal.
             // Invalid or unverifiable selected work must remain unknown.
-            if (validated.selected.length === proposal.selected.length)
+            if (
+              validated.selected.length === (proposal.additions?.length ?? proposal.selected.length)
+            )
               activity = {
                 assessment: {
                   outcome: validated.selected.length ? 'eligible' : 'no-eligible',
@@ -331,7 +362,12 @@ export const PlanLive = Layer.effect(
 export function comparable(input: PlanningInput) {
   const normalize = (job: PlanningInput['job']) =>
     job.kind === 'job' ? { ...job, elapsedMs: 0 } : job;
-  return { ...input, job: normalize(input.job), jobs: input.jobs?.map(normalize) };
+  return {
+    ...input,
+    actionPlan: input.actionPlan?.length ? input.actionPlan : undefined,
+    job: normalize(input.job),
+    jobs: input.jobs?.map(normalize),
+  };
 }
 
 function knownJobs(input: PlanningInput) {
@@ -362,6 +398,9 @@ function boundedInput(input: PlanningInput): PlanningInput {
     (issue) =>
       !exclusion(issue) &&
       !input.admissions?.includes(issue.number) &&
+      !input.actionPlan?.some(
+        (record) => record.state !== 'failed' && record.action.issue === issue.number
+      ) &&
       !knownJobs(input).some((job) => job.kind === 'job' && job.intent.issue === issue.number)
   ).length;
   const bounded = (value: number) => (value === -1 ? candidates : Math.max(0, value));

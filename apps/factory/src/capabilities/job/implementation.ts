@@ -282,6 +282,7 @@ export const JobLive = Layer.effect(
               : undefined,
             intent: { ...intent, branch: activeIntent.branch },
             publication: control.publication,
+            cancelled: intent.actionId && control.cancelled ? true : undefined,
             prerequisite: control.cancelled ? undefined : control.prerequisite,
             resume,
             retry: publicationLanded
@@ -545,42 +546,68 @@ export const JobLive = Layer.effect(
           }
           return yield* observe(intent);
         }).pipe(Effect.withSpan('factory.job.cancel')),
-      start: (command: Start) =>
+      start: (requested: Start) =>
         Effect.gen(function* () {
-          if (yield* store.read()) return { kind: 'occupied' as const };
-          if (!validCommand(command)) return { kind: 'rejected' as const };
+          const existing = yield* store.read();
+          if (existing) {
+            if (
+              !requested.actionId ||
+              existing.actionId !== requested.actionId ||
+              !store.launchClaimed ||
+              (yield* store.launchClaimed())
+            )
+              return { kind: 'occupied' as const };
+            const control = yield* store.readControl();
+            if (
+              control.cancelled ||
+              control.released ||
+              control.retirement ||
+              control.restart ||
+              control.ownership
+            )
+              return { kind: 'occupied' as const };
+          }
+          // Revalidate the durable comparison, even if a repeated caller supplied different inputs.
+          const command = existing ?? requested;
+          const rejected = existing ? { kind: 'occupied' as const } : { kind: 'rejected' as const };
+          if (!validCommand(command)) return rejected;
           const issue = yield* issues.inspect(command.issue, {
             base: command.base,
             includeCodeFromIssues: command.includeCodeFromIssues,
             selectionBase: command.selectionBase,
             prBase: command.prBase,
           });
-          if (!eligible(issue)) return { kind: 'rejected' as const };
+          if (!eligible(issue)) return rejected;
           if (
             command.actionId &&
             (!issue.prerequisite ||
               issue.prerequisite.prBase !== command.prBase ||
               issue.prerequisite.pullRequest !== command.basePullRequest)
           )
-            return { kind: 'rejected' as const };
-          if (!matchesPrerequisite(command, issue.prerequisite))
-            return { kind: 'rejected' as const };
-          const createdAt = yield* time.now();
-          const id = `${createdAt}-${yield* Random.nextInt}-${yield* Random.nextInt}`;
-          const intent: Intent = {
-            ...command,
-            ...prerequisiteBinding(command, issue.prerequisite),
-            id,
-            createdAt,
-            issueUrl: issue.url,
-            issueTitle: issue.title,
-            branch: `factory/job-${id}`,
-            expectedStage: 'implementation',
-            receiptProtocol: 'delivery-v1',
-          };
+            return rejected;
+          if (!matchesPrerequisite(command, issue.prerequisite)) return rejected;
+          let intent = existing;
+          if (!intent) {
+            const createdAt = yield* time.now();
+            const id = `${createdAt}-${yield* Random.nextInt}-${yield* Random.nextInt}`;
+            intent = {
+              ...command,
+              ...prerequisiteBinding(command, issue.prerequisite),
+              id,
+              createdAt,
+              issueUrl: issue.url,
+              issueTitle: issue.title,
+              branch: `factory/job-${id}`,
+              expectedStage: 'implementation',
+              receiptProtocol: 'delivery-v1',
+            };
+          }
           const prepared = yield* prepareLaunch(intent);
-          if (!(yield* store.reserve(intent))) return { kind: 'occupied' as const };
+          if (!existing && !(yield* store.reserve(intent))) return { kind: 'occupied' as const };
           if (yield* store.claimLaunch()) {
+            const control = yield* store.readControl();
+            if (control.cancelled || control.released || control.retirement || control.ownership)
+              return yield* observe(intent);
             const launch = yield* launchOwned(intent, 0, prepared);
             if (launch.kind === 'submitted' && reporting)
               yield* reporting.accepted(intent, 'implementation', 0);

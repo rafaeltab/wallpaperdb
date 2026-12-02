@@ -153,6 +153,8 @@ export interface JobStore {
   readStage(index: number): Effect.Effect<StageRequest | null, Unavailable>;
   saveStage(request: StageRequest): Effect.Effect<boolean, Unavailable>;
   claimStage(index: number): Effect.Effect<boolean, Unavailable>;
+  /** Absence proves the initial launch was never sent. */
+  launchClaimed?(): Effect.Effect<boolean, Unavailable>;
   claimLaunch(): Effect.Effect<boolean, Unavailable>;
 }
 export interface AcceptedPublication {
@@ -429,6 +431,7 @@ export type Status =
       intent: Intent;
       prerequisite?: AcceptedPublication;
       publication?: AcceptedPublication;
+      cancelled?: boolean;
       execution: Observation;
       elapsedMs: number;
       resume?: ResumeAction;

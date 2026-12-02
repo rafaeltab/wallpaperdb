@@ -826,3 +826,61 @@ it.each([false, true])(
     }
   }
 );
+
+it('resumes an explicit intent interrupted before claiming launch', async () => {
+  const store = controlledStore();
+  const base = 'a'.repeat(40);
+  const command = { actionId: 'first', issue: 577, base, prBase: 'main', context: '' };
+  let loseClaim = true;
+  let launches = 0;
+  const dependencies = Layer.mergeAll(
+    Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
+    Layer.succeed(JobStore, {
+      ...store,
+      claimLaunch: () =>
+        loseClaim
+          ? Effect.fail(new Unavailable({ operation: 'injected-claim-failure', cause: null }))
+          : store.claimLaunch(),
+    }),
+    Layer.succeed(Issues, {
+      pullRequest: () => Effect.succeed({ kind: 'absent' }),
+      inspect: () =>
+        Effect.succeed({
+          open: true,
+          author: 'rafaeltab',
+          labels: ['ready-for-agent'],
+          blockers: [],
+          blockersReady: true,
+          url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+          prerequisite: { base, prBase: 'main', evidence: '[]' },
+        }),
+    }),
+    Layer.succeed(Execution, {
+      interrupt: () => Effect.void,
+      inspectStage: () => Effect.succeed(null),
+      sendStage: () => Effect.void,
+      observe: () => Effect.succeed({ kind: 'absent' }),
+      launch: () =>
+        Effect.sync(() => {
+          launches++;
+          return { kind: 'uncertain' as const };
+        }),
+    })
+  );
+  const start = () =>
+    Effect.runPromise(
+      Effect.flatMap(Job, (job) => job.start(command)).pipe(
+        Effect.provide(JobLive.pipe(Layer.provide(dependencies)))
+      )
+    );
+  await expect(start()).rejects.toMatchObject({ operation: 'injected-claim-failure' });
+  expect(launches).toBe(0);
+  await expect(Effect.runPromise(store.read())).resolves.toMatchObject({ actionId: 'first' });
+  loseClaim = false;
+  await expect(start()).resolves.toMatchObject({
+    kind: 'job',
+    intent: { actionId: 'first', base },
+  });
+  await expect(start()).resolves.toEqual({ kind: 'occupied' });
+  expect(launches).toBe(1);
+});

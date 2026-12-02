@@ -138,6 +138,16 @@ export function fileStore(directory: string): JobStore {
       }),
     reserve: (intent: Intent) =>
       effect('reserve', () => publish('intent.json', intentSchema.parse(intent))),
+    launchClaimed: () =>
+      effect('read-launch-claim', async () => {
+        try {
+          await requiredRecord(directory, 'launch-claimed.json');
+          return true;
+        } catch (cause) {
+          if (code(cause, 'ENOENT')) return false;
+          throw cause;
+        }
+      }),
     claimLaunch: () => effect('claimLaunch', () => publish('launch-claimed.json', { version: 1 })),
   };
 }

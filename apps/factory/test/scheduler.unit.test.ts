@@ -2124,3 +2124,47 @@ it('bounds base preflight when a retained queue competes for one slot', async ()
     await factory.runtime.dispose();
   }
 });
+
+it.each([
+  { concurrency: 2, allowance: 2, duringJoin: [2] },
+  { concurrency: 1, allowance: 2, duringJoin: [] },
+  { concurrency: 2, allowance: 1, duringJoin: [] },
+])(
+  'honors retained join reservations with concurrency $concurrency and allowance $allowance',
+  async ({ concurrency, allowance, duringJoin }) => {
+    const factory = fixture();
+    factory.setIssues([
+      issue(2),
+      { ...issue(5), blockers: [3, 4], blockersReady: false, joinRequired: true },
+    ]);
+    try {
+      await Effect.runPromise(
+        factory.store.save({
+          ...factory.snapshot(),
+          revision: 0,
+          concurrency,
+          allowance,
+          cycle: {
+            requestId: 'retained-join',
+            startedAt: 1,
+            concurrency,
+            allowance,
+            selected: [{ issue: 5, reason: 'Existing selection', includeCodeFromIssues: [3, 4] }],
+          },
+          actions: [{ action: implementationAction('independent', 2), state: 'queued' }],
+        })
+      );
+      await factory.run((scheduler) => scheduler.tick(base));
+      expect(factory.preparations).toEqual([5]);
+      expect(factory.launches).toEqual(duringJoin);
+      expect(factory.snapshot().cycle?.requestId).toBe('retained-join');
+
+      factory.prepareSucceeds();
+      await factory.run((scheduler) => scheduler.tick(base));
+      expect(factory.launches).toEqual([...duringJoin, 5]);
+      expect(factory.snapshot().cycle).toBeUndefined();
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);

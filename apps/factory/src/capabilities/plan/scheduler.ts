@@ -56,12 +56,13 @@ const batchSlots = (state: ScheduleState) =>
   (state.cycle?.selected ?? []).filter(
     (selection) => !state.admissions.some((admission) => admission.issue === selection.issue)
   ).length;
-const available = (snapshot: ScheduleStatus) => {
+const available = (snapshot: ScheduleStatus, reservedSelections = 0) => {
   const { state, jobs } = snapshot;
   return (
     !state.paused &&
-    (state.allowance === -1 || state.admissions.length < state.allowance) &&
-    (state.concurrency === -1 || slots(state, jobs) + recoverySlots(snapshot) < state.concurrency)
+    (state.allowance === -1 || state.admissions.length + reservedSelections < state.allowance) &&
+    (state.concurrency === -1 ||
+      slots(state, jobs) + recoverySlots(snapshot) + reservedSelections < state.concurrency)
   );
 };
 export const SchedulerLive = Layer.effect(
@@ -170,7 +171,7 @@ export const SchedulerLive = Layer.effect(
           : undefined;
         if (command.actionId && action?.state !== 'queued') return false;
         // Empty reserved jobs still occupy capacity until reconciled. Never release an uncertain launch.
-        if (!available(snapshot)) return false;
+        if (!available(snapshot, action ? batchSlots(state) : 0)) return false;
         return yield* store.save({
           ...state,
           revision: state.revision + 1,
@@ -273,7 +274,7 @@ export const SchedulerLive = Layer.effect(
       runner,
       observeJob: (admission) => Effect.flatMap(pool.job(admission.issue), (job) => job.status()),
       reserve,
-      hasCapacity: available,
+      hasCapacity: (snapshot) => available(snapshot, batchSlots(snapshot.state)),
     });
     const commandJob = (id: string) =>
       Effect.gen(function* () {

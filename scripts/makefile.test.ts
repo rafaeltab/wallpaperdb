@@ -563,8 +563,14 @@ test("one-off scripts require a package and script", () => {
 	);
 });
 
-test("force applies to ordinary CI checks and type checks", () => {
+test("CI runs formatting checks alongside build, lint, and type checks before coverage", () => {
 	const ci = output("ci", "FORCE=1");
+	const turboRuns = ci
+		.split("\n")
+		.filter((line) => line.includes("/.bin/turbo"));
+	expect(turboRuns).toHaveLength(2);
+	expect(turboRuns[0]).toMatch(/run build lint check-types format:check /);
+	expect(turboRuns[1]).toMatch(/run coverage --filter=\/\//);
 	expect(ci).toMatch(/run coverage --filter=\/\/ --force/);
 	expect(ci).not.toMatch(/run coverage --filter=@wallpaperdb/);
 	expect(ci).toMatch(/run build lint check-types .*--force/);
@@ -575,7 +581,7 @@ test("force applies to ordinary CI checks and type checks", () => {
 	);
 	const scopedCi = output("ci", "PACKAGE=web");
 	expect(scopedCi).not.toMatch(
-		/run (build lint check-types|test:e2e)[^\n]*--filter=/,
+		/run (build lint check-types format:check|test:e2e)[^\n]*--filter=/,
 	);
 	expect(scopedCi).not.toMatch(
 		/run build --filter=@wallpaperdb\/vitest-config/,

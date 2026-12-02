@@ -242,11 +242,11 @@ worktree-remove: ## Tear down this worktree and release its slot
 	@node scripts/teardown-worktree.ts
 
 ci: ## Run local checks excluding E2E (FORCE=1 bypasses cache; always all packages)
-	@echo "Running local build, lint, type, unit, and integration checks..."
+	@echo "Running local build, lint, type, formatting, unit, and integration checks..."
 	@echo "E2E excluded (browser and container). GitHub Actions enforces E2E; opt in locally with make test-e2e."
 	@set -e; \
 	start_time=$$(date +%s); \
-	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force); \
+	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types format:check --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force); \
 	node scripts/docker-validation.ts --label coverage -- $(TURBO) run coverage --filter=// $(if $(filter 1,$(FORCE)),--force) --concurrency=1; \
 	end_time=$$(date +%s); \
 	duration=$$((end_time - start_time)); \

@@ -129,6 +129,9 @@
         "//#format": {
             "cache": false
         },
+        "//#format:check": {
+            "cache": false
+        },
         "start": {
             "cache": false,
             "persistent": true

@@ -5,9 +5,9 @@ import { createServer, get, type Agent } from "node:http";
 import { expect, it, vi } from "vitest";
 import { TelemetryExportTransport } from "../src/telemetry/index.js";
 
-function request(agent: Agent, url: string): Promise<number> {
+function request(agent: Agent, url: string, family?: 4 | 6): Promise<number> {
   return new Promise((resolve, reject) => {
-    get(url, { agent }, (response) => {
+    get(url, { agent, family }, (response) => {
       response.resume();
       response.once("end", () => resolve(response.statusCode ?? 0));
       response.once("error", reject);
@@ -20,6 +20,7 @@ it("bounds DNS work, uses a resolved family when its peer stalls and recovers wi
   let healthy = false;
   let dropIpv6 = false;
   let queries = 0;
+  let ipv6Queries = 0;
   dns.on("message", (query, peer) => {
     queries++;
     if (!healthy) return;
@@ -28,6 +29,7 @@ it("bounds DNS work, uses a resolved family when its peer stalls and recovers wi
     end += 5;
     const header = Buffer.from(query.subarray(0, 12));
     const ipv4 = query.readUInt16BE(end - 4) === 1;
+    if (!ipv4) ipv6Queries++;
     if (!ipv4 && dropIpv6) return;
     header.writeUInt16BE(0x8180, 2);
     header.writeUInt16BE(ipv4 ? 1 : 0, 6);
@@ -69,6 +71,9 @@ it("bounds DNS work, uses a resolved family when its peer stalls and recovers wi
     expect(queries).toBeGreaterThan(0);
     healthy = true;
     await expect(request(agent, endpoint)).resolves.toBe(200);
+    const beforeSingleFamily = ipv6Queries;
+    await expect(request(agent, endpoint, 4)).resolves.toBe(200);
+    expect(ipv6Queries).toBe(beforeSingleFamily);
     const beforeHosts = queries;
     await expect(request(agent, `http://localhost:${address.port}`)).resolves.toBe(200);
     expect(queries).toBe(beforeHosts);

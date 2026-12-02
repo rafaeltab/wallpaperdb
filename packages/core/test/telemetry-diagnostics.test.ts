@@ -1,7 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { TelemetryExportTransport } from "../src/telemetry/index.js";
 
-type DiagnosticWriter = NonNullable<NonNullable<ConstructorParameters<typeof TelemetryExportTransport>[0]>["writeDiagnostic"]>;
+type DiagnosticWriter = NonNullable<
+  NonNullable<ConstructorParameters<typeof TelemetryExportTransport>[0]>["writeDiagnostic"]
+>;
 
 it("reports recovery only after every failing exporter recovers", async () => {
   const write = vi.fn<DiagnosticWriter>((_fd, message, callback) => {
@@ -75,6 +77,32 @@ it("preserves export completion when the local diagnostic output throws", async 
   }
 });
 
+it("reports recovery after the diagnostic rate limit expires", async ({ onTestFinished }) => {
+  const write = vi.fn<DiagnosticWriter>((_fd, message, done) => {
+    done(null, Buffer.byteLength(message), message);
+  });
+  const transport = new TelemetryExportTransport({ writeDiagnostic: write });
+  onTestFinished(() => transport.close());
+  const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  onTestFinished(() => now.mockRestore());
+  let code = 1;
+  const exporter = transport.monitor({
+    export(_items: readonly unknown[], callback: (result: { code: number }) => void) {
+      callback({ code });
+    },
+  });
+
+  exporter.export([], () => undefined);
+  code = 0;
+  exporter.export([], () => undefined);
+  expect(write).toHaveBeenCalledTimes(1);
+
+  now.mockReturnValue(130_000);
+  exporter.export([], () => undefined);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(write.mock.lastCall?.[1]).toBe("telemetry export recovered; bounded best-effort export\n");
+});
+
 it("does not add diagnostic output while stderr is backpressured", async () => {
   const write = vi.fn<DiagnosticWriter>(() => undefined);
   const transport = new TelemetryExportTransport({ writeDiagnostic: write });
@@ -95,7 +123,10 @@ it("does not add diagnostic output while stderr is backpressured", async () => {
 
 it("bounds pending diagnostics across transports without delaying export completion or close", async () => {
   const write = vi.fn<DiagnosticWriter>(() => undefined);
-  const transports = [new TelemetryExportTransport({ writeDiagnostic: write }), new TelemetryExportTransport({ writeDiagnostic: write })];
+  const transports = [
+    new TelemetryExportTransport({ writeDiagnostic: write }),
+    new TelemetryExportTransport({ writeDiagnostic: write }),
+  ];
   const exporters = transports.map((transport) =>
     transport.monitor({
       export(_items: readonly unknown[], callback: (result: { code: number }) => void) {

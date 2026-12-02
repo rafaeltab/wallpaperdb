@@ -47,22 +47,57 @@ function writeDiagnostic(message: string, writeToStderr: DiagnosticWriter): void
 }
 
 function hostsFile(): Map<string, LookupAddress[]> {
-  const hosts = new Map<string, LookupAddress[]>();
   try {
     // Read once during startup, never on an export or application request.
-    for (const line of readFileSync("/etc/hosts", "utf8").split("\n")) {
-      const [address, ...names] = line.split("#")[0]?.trim().split(/\s+/) ?? [];
-      if (!address || !isIP(address)) continue;
-      for (const name of names) {
-        const entries = hosts.get(name.toLowerCase()) ?? [];
-        entries.push({ address, family: isIP(address) });
-        hosts.set(name.toLowerCase(), entries);
-      }
-    }
+    return parseHosts(readFileSync("/etc/hosts", "utf8"));
   } catch {
     // DNS and IP endpoints still work when the hosts file is unavailable.
+    return new Map();
+  }
+}
+
+function parseHosts(contents: string): Map<string, LookupAddress[]> {
+  const hosts = new Map<string, LookupAddress[]>();
+  for (const line of contents.split("\n")) {
+    const [address, ...names] = line.replace(/#.*/s, "").trim().split(/\s+/);
+    const family = isIP(address);
+    if (family) indexAliases(hosts, names, { address, family });
   }
   return hosts;
+}
+
+function indexAliases(
+  hosts: Map<string, LookupAddress[]>,
+  names: string[],
+  address: LookupAddress
+): void {
+  for (const name of names) {
+    const key = name.toLowerCase();
+    const entries = hosts.get(key) ?? [];
+    entries.push(address);
+    hosts.set(key, entries);
+  }
+}
+
+type DnsFamily = 0 | 4 | 6;
+type LookupCallback = Parameters<LookupFunction>[2];
+
+function lookupFamily(family: unknown): DnsFamily {
+  return family === 4 || family === 6 ? family : 0;
+}
+
+function finishLookup(
+  callback: LookupCallback,
+  family: DnsFamily,
+  all: boolean | undefined,
+  error: Error | null,
+  addresses: LookupAddress[]
+): void {
+  const matching = addresses.filter((address) => !family || address.family === family);
+  const first = matching[0];
+  if (!first) callback(error ?? new Error("Telemetry DNS returned no addresses"), []);
+  else if (all) callback(null, matching);
+  else callback(null, first.address, first.family);
 }
 
 /** Owns exporter-only DNS, sockets and diagnostics. Does not patch application networking. */
@@ -100,39 +135,64 @@ export class TelemetryExportTransport {
 
   private report(signal: symbol, success: boolean): void {
     if (this.closed) return;
-    if (success) this.failedExporters.delete(signal);
-    else this.failedExporters.add(signal);
-    const recovered = success && this.unavailable && this.failedExporters.size === 0;
-    if (!success) this.unavailable = true;
-    if ((!success || recovered) && Date.now() >= this.nextDiagnostic) {
-      this.nextDiagnostic = Date.now() + 30_000;
-      // Never send exporter failures back through the telemetry logger. No endpoint,
-      // credentials, payload, collector response or vendor error reaches stderr.
-      writeDiagnostic(
-        `telemetry export ${success ? "recovered" : "unavailable"}; bounded best-effort export\n`,
-        this.dependencies.writeDiagnostic ?? write
-      );
-      if (success) this.unavailable = false;
+    if (success) {
+      this.reportRecovery(signal);
+      return;
+    }
+    this.failedExporters.add(signal);
+    this.unavailable = true;
+    this.tryReportDiagnostic("unavailable");
+  }
+
+  private reportRecovery(signal: symbol): void {
+    this.failedExporters.delete(signal);
+    if (
+      this.unavailable &&
+      this.failedExporters.size === 0 &&
+      this.tryReportDiagnostic("recovered")
+    ) {
+      this.unavailable = false;
     }
   }
 
+  /** Returns whether the rate limit allowed a diagnostic attempt. */
+  private tryReportDiagnostic(outcome: "unavailable" | "recovered"): boolean {
+    if (!(Date.now() >= this.nextDiagnostic)) return false;
+    this.nextDiagnostic = Date.now() + 30_000;
+    // Never send exporter failures back through the telemetry logger. No endpoint,
+    // credentials, payload, collector response or vendor error reaches stderr.
+    writeDiagnostic(
+      `telemetry export ${outcome}; bounded best-effort export\n`,
+      this.dependencies.writeDiagnostic ?? write
+    );
+    return true;
+  }
+
   private readonly lookup: LookupFunction = (hostname, options, callback) => {
-    const family = options.family === 4 || options.family === 6 ? options.family : 0;
-    const finish = (error: Error | null, addresses: LookupAddress[]) => {
-      const matching = addresses.filter((address) => !family || address.family === family);
-      const first = matching[0];
-      if (!first) callback(error ?? new Error("Telemetry DNS returned no addresses"), []);
-      else if (options.all) callback(null, matching);
-      else callback(null, first.address, first.family);
-    };
+    const family = lookupFamily(options.family);
+    const finish = (error: Error | null, addresses: LookupAddress[]) =>
+      finishLookup(callback, family, options.all, error, addresses);
     const local = this.hosts.get(hostname.toLowerCase());
     if (local) {
       queueMicrotask(() => finish(null, local));
       return;
     }
-    const resolverOptions = { timeout: dnsTimeoutMillis, tries: 1 };
-    const resolver = this.dependencies.createResolver?.(resolverOptions) ?? new Resolver(resolverOptions);
+    this.resolveHostname(hostname, family, finish);
+  };
+
+  private createResolver(): Resolver {
+    const options = { timeout: dnsTimeoutMillis, tries: 1 };
+    const resolver = this.dependencies.createResolver?.(options) ?? new Resolver(options);
     this.resolvers.add(resolver);
+    return resolver;
+  }
+
+  private resolveHostname(
+    hostname: string,
+    family: DnsFamily,
+    finish: (error: Error | null, addresses: LookupAddress[]) => void
+  ): void {
+    const resolver = this.createResolver();
     const addresses: LookupAddress[] = [];
     let pending = family ? 1 : 2;
     let failure: Error | null = null;
@@ -149,7 +209,7 @@ export class TelemetryExportTransport {
     // Never fall back to dns.lookup, including after a resolver error or deadline.
     if (family !== 6) resolver.resolve4(hostname, resolved(4));
     if (family !== 4) resolver.resolve6(hostname, resolved(6));
-  };
+  }
 
   private agent(protocol: string): Promise<Agent> {
     const existing = this.agents.get(protocol);

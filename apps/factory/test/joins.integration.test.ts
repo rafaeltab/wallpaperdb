@@ -1,6 +1,8 @@
 import { readdir as physicalDirectory } from 'node:fs/promises';
 import { readFile, writeFile, readdir, rename, unlink } from './fixtures/durable-state.js';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { publisher } from '../src/platform/index.js';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { Job, JobLive, JobStore, Issues, Execution, Time } from '../src/capabilities/job/index.js';
 import { controlledStore } from './fixtures/store.js';
@@ -36,12 +38,14 @@ const fixture = async (
 it('uses saved CI rules to verify replayed prerequisites and reserve repairs', async () => {
   let ignored: readonly string[] = [];
   let ignoreAfterAuthorization = false;
+  let onPolicyRead: (() => Promise<void>) | undefined;
   const name = 'Build, Lint, and Test';
   const f = await fixture({
     ciFails: true,
     replayFailingCheck: name,
-    ignoredCiChecks: Effect.sync(() => {
+    ignoredCiChecks: Effect.promise(async () => {
       const current = ignored;
+      await onPolicyRead?.();
       if (ignoreAfterAuthorization) ignored = [name];
       return current;
     }),
@@ -90,6 +94,27 @@ it('uses saved CI rules to verify replayed prerequisites and reserve repairs', a
     expect(await reserve()).toBe(false);
     expect(await repairOwners()).toEqual([]);
     ignored = [];
+    const writerClaims = (branch: string) =>
+      join(
+        f.host.directory,
+        'joins',
+        'writers',
+        createHash('sha256').update(`branch:${branch}`).digest('hex')
+      );
+    const existingClaims = await readdir(writerClaims('C'));
+    const competingDirectory = writerClaims('D');
+    const competingName = `writer-${(await readdir(competingDirectory)).length}.json`;
+    onPolicyRead = async () => {
+      expect(await publisher(competingDirectory)(competingName, { key: 'competing-writer' })).toBe(
+        true
+      );
+    };
+    expect(await reserve()).toBe(false);
+    expect(await repairOwners()).toEqual([]);
+    expect(await readdir(writerClaims('C'))).toEqual(existingClaims);
+    onPolicyRead = undefined;
+    await unlink(join(competingDirectory, competingName));
+
     ignoreAfterAuthorization = true;
     expect(await reserve()).toBe(true);
     expect(ignored).toEqual([name]);

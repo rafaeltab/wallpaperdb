@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { access, mkdtemp, readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { Effect, Layer as EffectLayer } from 'effect';
 import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';
@@ -58,6 +58,12 @@ type Layer = z.infer<typeof layer>;
 type Intent = z.infer<typeof intent>;
 type RepairAuthority = { request: StageRequest; evidence: StageEvidence };
 type RepairPolicy = Effect.Effect<boolean, Unavailable>;
+type RepairReservationRow = {
+  directory: string;
+  name: string;
+  /** Without a value, only confirm the slot is still empty. */
+  value?: object;
+};
 export interface JoinConfiguration {
   readonly ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
   readonly readExecution?: () => Promise<
@@ -303,15 +309,19 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
   };
   const writerClaims = (resource: string) =>
     join(config.directory, 'writers', createHash('sha256').update(resource).digest('hex'));
+  const claimDisposition = async (previous: unknown, key: string, predecessor?: string) => {
+    if (!previous) return 'available';
+    const ownership = await ownerState(previous, key);
+    if (ownership === 'owned') return 'owned';
+    return ownership === 'busy' && z.object({ key: z.string() }).parse(previous).key !== predecessor
+      ? 'busy'
+      : 'available';
+  };
   const claimResource = async (key: string, resource: string, predecessor?: string) => {
     const claims = writerClaims(resource);
     const { name, previous } = await latestClaim(claims);
-    if (previous) {
-      const ownership = await ownerState(previous, key);
-      if (ownership === 'owned') return true;
-      if (ownership === 'busy' && z.object({ key: z.string() }).parse(previous).key !== predecessor)
-        return false;
-    }
+    const disposition = await claimDisposition(previous, key, predecessor);
+    if (disposition !== 'available') return disposition === 'owned';
     await publish(claims, name, { key });
     const winner = z.object({ key: z.string() }).parse(await read(claims, name));
     return winner.key === key;
@@ -2814,49 +2824,80 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const selected = z.object({ key: z.string(), head: sha }).parse(await read(dir, name));
     return selected.head === head ? selected.key : null;
   };
-  const repairClaimsAvailable = async (
-    operation: Intent,
-    head: string,
-    resources: readonly string[],
-    predecessor: string
-  ) => {
-    const owner = await read(directory(operation.numbers), repairWriterName(operation));
-    if (owner && !z.object({ head: z.literal(head) }).safeParse(owner).success) return false;
-    const key = repairOwnerKey(operation, head);
-    for (const resource of resources) {
-      const { previous } = await latestClaim(writerClaims(resource));
-      if (
-        previous &&
-        z.object({ key: z.string() }).parse(previous).key !== predecessor &&
-        (await ownerState(previous, key)) === 'busy'
-      )
-        return false;
-    }
-    return true;
-  };
-  const claimRepair = async (
-    operation: Intent,
-    head: string,
-    signal?: AbortSignal,
-    canRequestRepair?: RepairPolicy
-  ) => {
+  const repairResources = async (operation: Intent, signal?: AbortSignal) => {
     const currentGroups = await groupsFor(operation.members, signal);
     const keys = [
       ...operation.layers.map((value) => `branch:${value.branch}`),
       ...operation.groups.map((value) => `group:${value.number}`),
       ...currentGroups.map((value) => `group:${value.number}`),
     ];
-    if (!(await operationFactsValid(operation, signal))) return false;
-    if (!(await requestFactsValid(operation, signal))) return false;
-    const predecessor = operation.writerKey ?? id(operation.numbers);
-    if (canRequestRepair) {
-      if (!(await repairClaimsAvailable(operation, head, keys, predecessor))) return false;
-      // Ownership is the start of the repair. Apply the saved policy before pinning this head.
-      if (!(await runInContext(canRequestRepair, signal))) return false;
-    }
-    const key = await repairOwner(operation, head);
-    return key ? acquire(key, keys, predecessor) : false;
+    if (!(await operationFactsValid(operation, signal))) return null;
+    if (!(await requestFactsValid(operation, signal))) return null;
+    return keys;
   };
+  const claimRepair = async (operation: Intent, head: string, signal?: AbortSignal) => {
+    const keys = await repairResources(operation, signal);
+    if (!keys) return false;
+    const key = await repairOwner(operation, head);
+    return key ? acquire(key, keys, operation.writerKey ?? id(operation.numbers)) : false;
+  };
+  const planRepairClaimRows = async (
+    record: ReplayRecord,
+    operation: Intent,
+    head: string,
+    resources: readonly string[]
+  ): Promise<RepairReservationRow[] | null> => {
+    const generation = operation.generation ?? 'initial';
+    const successorName = `repair-${generation}.json`;
+    const writerName = repairWriterName(operation);
+    const writer = await read(record.directory, writerName);
+    const retained = z.object({ key: z.string(), head: z.literal(head) }).safeParse(writer);
+    if (writer && !retained.success) return null;
+    const key = retained.success ? retained.data.key : repairOwnerKey(operation, head);
+    const ownerDirectory = join(config.directory, key);
+    const rows: RepairReservationRow[] = [{ directory: record.directory, name: successorName }];
+    if (!writer) rows.push({ directory: record.directory, name: writerName, value: { key, head } });
+    if (!(await read(ownerDirectory, 'owner.json')))
+      rows.push({
+        directory: ownerDirectory,
+        name: 'owner.json',
+        value: { parent: id(operation.numbers), generation },
+      });
+    const predecessor = operation.writerKey ?? id(operation.numbers);
+    for (const resource of [...new Set(resources)].sort()) {
+      const directory = writerClaims(resource);
+      const { name, previous } = await latestClaim(directory);
+      const disposition = await claimDisposition(previous, key, predecessor);
+      if (disposition === 'busy') return null;
+      rows.push({ directory, name, value: disposition === 'available' ? { key } : undefined });
+    }
+    return rows;
+  };
+  const saveRepairReservation = (rows: readonly RepairReservationRow[]) =>
+    stateConnection(config.directory, (db, namespace) =>
+      db.transaction(
+        (tx) => {
+          const targets = rows.map((row) => ({
+            namespace: join(namespace, relative(config.directory, row.directory)),
+            name: row.name,
+            value: row.value,
+          }));
+          for (const target of targets) {
+            const existing = tx
+              .select()
+              .from(records)
+              .where(and(eq(records.namespace, target.namespace), eq(records.name, target.name)))
+              .get();
+            if (existing) return false;
+          }
+          for (const target of targets) {
+            if (target.value !== undefined) tx.insert(records).values(target).run();
+          }
+          return true;
+        },
+        { behavior: 'immediate' }
+      )
+    );
   const repairWritersReady = async (
     operation: Intent,
     issue: number,
@@ -3094,10 +3135,29 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (!current) return false;
     const boundary = await repairRequestBoundary(comparison, selected, head, current, signal);
     if (!boundary || !(await repairWritersReady(operation, item.issue, signal))) return false;
-    // Finish checks that can defer the request before reserving durable writer authority.
-    if (!(await claimRepair(operation, head, signal, canRequestRepair))) return false;
-    const retained = await retainRepairComparison(record, operation);
-    return retained ? saveRepairRequest(retained, selected, head, boundary) : false;
+    const resources = await repairResources(operation, signal);
+    if (!resources) return false;
+    const rows = await planRepairClaimRows(record, operation, head, resources);
+    if (!rows) return false;
+    if (operation !== record.operation)
+      rows.push({
+        directory: record.directory,
+        name: comparisonName(record.operation),
+        value: { original: record.operation, current: operation },
+      });
+    if (!(await read(record.directory, 'boundary.json')))
+      rows.push({ directory: record.directory, name: 'boundary.json', value: boundary });
+    const name = repairRequestName(operation, head);
+    if (!(await read(record.directory, name)))
+      rows.push({
+        directory: record.directory,
+        name,
+        value: { issue: selected.issue, branch: selected.branch, head },
+      });
+    // Competing writers can consume a planned slot while the current rules are read.
+    // Grant ownership and record the request together only if all slots are still available.
+    if (!(await runInContext(canRequestRepair, signal))) return false;
+    return saveRepairReservation(rows);
   };
   const promoteRepair = async (
     record: ReplayRecord,

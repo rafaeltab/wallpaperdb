@@ -858,7 +858,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     }
     const gitDir = await run(['rev-parse', '--absolute-git-dir']);
     const mergeMetadata = join(gitDir, 'rebase-merge');
-    const inProgress = (await exists(mergeMetadata)) || (await exists(join(gitDir, 'rebase-apply')));
+    const inProgress =
+      (await exists(mergeMetadata)) || (await exists(join(gitDir, 'rebase-apply')));
     const dirty = !!(await run(['status', '--porcelain']));
     if (
       dirty ||
@@ -1649,8 +1650,6 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       );
       if (!result.ready) return false;
     }
-    if (!(await writers(operation.layers, signal))) return false;
-    if (!(await verifyHeads(operation, dir, signal))) return false;
     return true;
   };
   const containsLayers = async (operation: Intent, tip: string, signal?: AbortSignal) => {

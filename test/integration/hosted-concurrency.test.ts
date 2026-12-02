@@ -15,12 +15,9 @@ const { createVitest, parseCLI }: typeof import('vitest/node') = await import(
 );
 const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
 const { options } = parseCLI(manifest.scripts['test:integration']);
-if (typeof options.config !== 'string') {
-  throw new Error('Expected the Ingestor integration task to select a Vitest config');
-}
 const instrumentation = {
   ...options,
-  config: path.resolve(workspace, options.config),
+  config: path.resolve(workspace, options.config || 'vitest.config.ts'),
   coverage: { enabled: false },
   watch: false,
 };

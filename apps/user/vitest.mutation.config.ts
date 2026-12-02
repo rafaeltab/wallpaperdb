@@ -1,10 +1,14 @@
 import { defineNativeConfig } from '@wallpaperdb/vitest-config';
-import { mergeConfig } from 'vitest/config';
-import unit from './vitest.unit.config.ts';
+import { configuration } from './vitest.config.ts';
 
 export default defineNativeConfig(
-  mergeConfig(unit, {
+  {
+    ...configuration,
     test: {
+      ...configuration.test,
+      name: 'user-unit',
+      include: ['test/**/*.unit.test.ts'],
+      coverage: { enabled: false },
       env: {
         // Every input consumed by loadConfig is present before dotenv runs.
         // Ambient values and the ignored .env file cannot override these values.
@@ -37,6 +41,6 @@ export default defineNativeConfig(
         USER_MEDIA_SERVICE_TOKEN: 'mutation',
       },
     },
-  }),
+  },
   { source: true }
 );

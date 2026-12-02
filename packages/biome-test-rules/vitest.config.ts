@@ -7,6 +7,7 @@ export default defineNativeConfig({
 		maxWorkers: 1,
 		testTimeout: 120_000,
 		coverage: {
+			enabled: true,
 			provider: "v8",
 			include: ["src/**/*.ts"],
 			reportsDirectory: "coverage/unit",

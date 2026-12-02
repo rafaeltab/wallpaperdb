@@ -8,6 +8,7 @@ export default defineNativeConfig({
     fileParallelism: false,
     maxWorkers: 1,
     coverage: {
+      enabled: true,
       provider: "v8",
       include: ["dist/compiled/src/**/*.js"],
       reportsDirectory: "./coverage/unit",

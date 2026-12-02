@@ -23,6 +23,7 @@ export default defineNativeConfig({
       },
     ],
     coverage: {
+      enabled: true,
       provider: 'v8',
       reporter: [
         ['lcov', { projectRoot: fileURLToPath(new URL('../../../', import.meta.url)) }],

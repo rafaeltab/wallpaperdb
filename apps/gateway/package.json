@@ -19,11 +19,11 @@
     "lint:fix": "biome lint --write .",
     "check-types": "tsc --noEmit",
     "check": "biome check --write .",
-    "test": "vitest run",
+    "test": "vitest run --project='!gateway-coverage-probe'",
     "test:mutation": "node ../../scripts/mutation.ts --package gateway",
-    "test:unit": "vitest run --config vitest.build.config.ts --project=gateway-unit --coverage --coverage.reportsDirectory=coverage/unit",
-    "test:integration": "vitest run --config vitest.build.config.ts --project=gateway-integration --project=gateway-search --project=gateway-instrumentation --coverage",
-    "test:watch": "vitest",
+    "test:unit": "vitest run --project=gateway-unit --coverage.reportsDirectory=coverage/unit",
+    "test:integration": "vitest run --project=gateway-integration --project=gateway-search --project=gateway-instrumentation --coverage.reportsDirectory=coverage/integration",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/gateway",
     "load:admission": "node scripts/load-admission.ts"
   },
   "dependencies": {

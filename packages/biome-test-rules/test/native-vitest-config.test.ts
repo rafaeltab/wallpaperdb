@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { lint } from "./lint.ts";
 
-const factoryConfig = "apps/factory/vitest.integration.config.coverage.ts";
+const factoryConfig = "apps/factory/vitest.integration.config.ts";
 
 const webConfig = `import { defineWebConfig } from "@wallpaperdb/vitest-config";
 	export default defineWebConfig({ test: {} });`;

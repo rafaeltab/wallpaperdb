@@ -1,22 +1,24 @@
 import type { ViteUserConfig } from 'vitest/config';
-import { defineNativeConfig } from '@wallpaperdb/vitest-config';
+import { compiledDependencySources, defineNativeConfig } from '@wallpaperdb/vitest-config';
 
 export const configuration = {
   test: {
     name: 'user',
     globals: true,
     environment: 'node',
-    include: ['test/**/*.test.ts'],
+    include: ['dist/compiled/test/**/*.test.js'],
     testTimeout: 60000,
     hookTimeout: 60000,
     maxConcurrency: 5,
     maxWorkers: 5,
     coverage: {
+      enabled: true,
       provider: 'v8',
+      allowExternal: true,
       autoAttachSubprocess: true,
-      include: ['src/**/*.ts', 'src/**/*.mts'],
-      exclude: ['src/**/*.test.ts', 'src/**/*.d.ts', 'src/**/*.d.mts'],
-      reportsDirectory: './coverage/integration',
+      include: ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources],
+      exclude: ['dist/compiled/src/**/*.test.js'],
+      reportsDirectory: './coverage/all',
     },
   },
 } satisfies ViteUserConfig;

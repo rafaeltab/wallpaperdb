@@ -8,6 +8,7 @@ export default defineNativeConfig({
 		// The merge CLI and Vitest must execute the same compiled modules.
 
 		coverage: {
+			enabled: true,
 			autoAttachSubprocess: true,
 			include: ["dist/**/*.{mjs,js}"],
 			reportsDirectory: "coverage/unit",

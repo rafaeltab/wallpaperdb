@@ -10,12 +10,13 @@ export default defineNativeConfig({
     hookTimeout: 60000,
     maxConcurrency: 5,
     coverage: {
+      enabled: true,
       provider: 'v8',
       allowExternal: true,
       autoAttachSubprocess: true,
       include: ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources],
       exclude: ['src/**/*.test.ts', 'src/**/*.d.ts'],
-      reportsDirectory: './coverage',
+      reportsDirectory: './coverage/all',
     },
   },
 });

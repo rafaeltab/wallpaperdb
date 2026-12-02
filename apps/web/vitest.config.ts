@@ -41,6 +41,7 @@ export const configuration = {
       },
     ],
     coverage: {
+      enabled: true,
       provider: 'v8',
       // Vitest's Vite runner remaps external packages using transformed code.
       include: ['src/**/*.{ts,tsx}'],

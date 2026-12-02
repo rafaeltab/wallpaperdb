@@ -21,7 +21,9 @@ export function IgnoredCiChecks({
         <select value={canAdd ? selected : ''} onChange={(event) => select(event.target.value)}>
           <option value="">Select a check</option>
           {available.map((name) => (
-            <option key={name}>{name}</option>
+            <option key={name} value={name}>
+              {name}
+            </option>
           ))}
         </select>
       </label>

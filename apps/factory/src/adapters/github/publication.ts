@@ -117,9 +117,9 @@ async function workflowProgress(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   signal: AbortSignal
 ) {
-  const runs = workflowRuns(checks);
+  const runs = workflowJobs(checks);
   const progress = checks.map((check) => JSON.stringify(check));
-  for (const run of runs) {
+  for (const [run, jobIds] of runs) {
     const result = jobsSchema.parse(
       await gh(
         ['api', `repos/rafaeltab/wallpaperdb/actions/runs/${run}/jobs?per_page=100&filter=latest`],
@@ -131,24 +131,25 @@ async function workflowProgress(
       result.jobs.some((job) => job.head_sha !== head || String(job.run_id) !== run)
     )
       throw new Error('Incomplete or stale CI job observation');
-    const eligibleJobs = result.jobs.filter((job) =>
-      checks.some(
-        (check) => 'name' in check && check.detailsUrl?.endsWith(`/runs/${run}/job/${job.id}`)
-      )
-    );
+    const eligibleJobs = result.jobs.filter((job) => jobIds.has(String(job.id)));
     progress.push(JSON.stringify(eligibleJobs.sort((a, b) => a.id - b.id)));
   }
   return JSON.stringify(progress.sort());
 }
 
-function workflowRuns(checks: z.infer<typeof schema>[number]['statusCheckRollup']) {
-  const runs = new Set<string>();
+function workflowJobs(checks: z.infer<typeof schema>[number]['statusCheckRollup']) {
+  const runs = new Map<string, Set<string>>();
   for (const check of checks) {
     if (!('name' in check)) continue;
     const match = check.detailsUrl?.match(
-      /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/actions\/runs\/(\d+)\/job\/\d+/
+      /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/actions\/runs\/(\d+)\/job\/(\d+)(?:[?#]|$)/
     );
-    if (match?.[1]) runs.add(match[1]);
+    const run = match?.[1];
+    const job = match?.[2];
+    if (!run || !job) continue;
+    const jobs = runs.get(run) ?? new Set<string>();
+    jobs.add(job);
+    runs.set(run, jobs);
   }
   return runs;
 }

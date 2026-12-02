@@ -37,6 +37,13 @@ export function issueObservation(
     ...overrides,
   };
 }
+const checkStates = {
+  PENDING: 'running',
+  SUCCESS: 'passed',
+  FAILURE: 'failed',
+  UNKNOWN: 'unknown',
+} as const;
+
 export function pullObservation(
   number: number,
   overrides: Partial<PullObservation> = {}
@@ -58,7 +65,20 @@ export function pullObservation(
     ci: 'UNKNOWN',
     evidenceHead: 'a'.repeat(40),
     labelDetails: [],
-    checkRuns: [],
+    checkRuns:
+      overrides.ci && overrides.ci !== 'UNKNOWN'
+        ? [
+            {
+              id: 'check:build',
+              name: 'Build',
+              state: checkStates[overrides.ci],
+              head: overrides.evidenceHead ?? 'a'.repeat(40),
+              url: null,
+              startedAt: null,
+              completedAt: null,
+            },
+          ]
+        : [],
     reviewers: [],
     mergeability: 'UNKNOWN',
     ...overrides,

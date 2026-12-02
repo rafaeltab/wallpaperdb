@@ -126,7 +126,13 @@ it.each(['implementation', 'review', 'publication', 'babysitting', 'ci'] as cons
         observedAt: 4000,
         facts: {
           issues: input.observations.facts?.issues ?? [],
-          pullRequests: [{ ...pull, evidenceHead: pull.head }],
+          pullRequests: [
+            pullObservation(2, {
+              ...pull,
+              evidenceHead: pull.head,
+              checkRuns: pull.checkRuns?.map((check) => ({ ...check, head: pull.head })),
+            }),
+          ],
         },
       },
     };

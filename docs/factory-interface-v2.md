@@ -43,7 +43,7 @@ The server defaults to 64 retained change batches, returns at most 32 batches pe
 [The HTTP contract tests](../apps/factory/test/v2-http.unit.test.ts) cover validators, version preconditions, commands, receipts, search and replay. [The loopback HTTP tests](../apps/factory/test/v2-http.integration.test.ts) cover actual SSE framing/replay, live updates, long polls and stream cleanup. Run them with:
 
 ```sh
-make test-focused PACKAGE=factory ARGS='test/v2-http.unit.test.ts test/v2-http.integration.test.ts'
+make test-focused PACKAGE=factory ARGS='test/v2-http.unit.test test/v2-http.integration.test'
 ```
 
 ## What the UI needs and what exists

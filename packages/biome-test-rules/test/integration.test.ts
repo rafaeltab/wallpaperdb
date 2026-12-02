@@ -201,6 +201,7 @@ test("unit coverage combines with the CRAP TypeScript rule inventory", () => {
 			"packages/coverage-tools/bin/crap.mjs",
 			"packages/crap-typescript-core/tsconfig.json",
 			"packages/crap-typescript-core/tsconfig.build.json",
+			"packages/crap-typescript-core/tsconfig.coverage.json",
 			"scripts/tsconfig.coverage.json",
 			"scripts/operator-inbox.ts",
 			"infra/docker-compose.yml",
@@ -396,6 +397,36 @@ test("root lint cache changes when the shared rules or configuration changes", (
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}
+	}
+});
+
+test("ordinary lint rejects a runner override in root and workspace Vitest configs", () => {
+	const directory = isolatedRepository();
+	try {
+		mkdirSync(join(directory, "test"));
+		const rootConfig = join(directory, "vitest.config.mts");
+		const coreConfig = join(directory, "packages/core/vitest.config.cts");
+		const nativeConfig =
+			'import { defineNativeConfig } from "@wallpaperdb/vitest-config"; ' +
+			"export default defineNativeConfig({});";
+		writeFileSync(rootConfig, nativeConfig);
+		writeFileSync(coreConfig, nativeConfig);
+		expect(makeLint(directory, "root", false).status).toBe(0);
+		expect(makeLint(directory, "root", false).output).toMatch(/cache hit/);
+
+		const override = nativeConfig.replace(
+			"({})",
+			"({ test: { experimental: { viteModuleRunner: true } } })",
+		);
+		writeFileSync(rootConfig, override);
+		writeFileSync(coreConfig, override);
+		for (const workspace of ["root", "core"]) {
+			const result = makeLint(directory, workspace, false);
+			expect(result.status, result.output).not.toBe(0);
+			expect(result.output).toContain("noVitestRunnerOverride");
+		}
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
 	}
 });
 

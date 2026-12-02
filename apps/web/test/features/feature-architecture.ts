@@ -1,7 +1,7 @@
 import path from 'node:path';
 import ts from 'typescript';
 
-const approvedSharedModules = new Set(['@wallpaperdb/profile-markdown', '@/lib/graphql/types']);
+const approvedSharedModules = new Set(['@wallpaperdb/profile-markdown', '#src/lib/graphql/types.js']);
 // These are deliberately public effectful entries. New adapter helpers remain private.
 const publicAdapters = new Set([
   'authentication/adapters/navigation.ts',
@@ -43,15 +43,16 @@ export function featureArchitectureErrors(src: string, sources: Map<string, stri
     return path.relative(root, filename).split('/')[1] === 'adapters';
   }
   function resolve(filename: string, specifier: string) {
-    const target = specifier.startsWith('@/')
-      ? path.join(src, specifier.slice(2))
+    const target = specifier.startsWith('#src/')
+      ? path.join(src, specifier.slice('#src/'.length))
       : specifier.startsWith('.')
         ? path.resolve(path.dirname(filename), specifier)
         : undefined;
     if (!target) return undefined;
+    const sourcePath = target.replace(/\.js$/, '');
     return (
-      [target, `${target}.ts`, `${target}.tsx`, path.join(target, 'index.ts')].find((file) =>
-        sources.has(file)
+      [target, `${sourcePath}.ts`, `${sourcePath}.tsx`, path.join(target, 'index.ts')].find(
+        (file) => sources.has(file)
       ) ?? target
     );
   }

@@ -28,6 +28,7 @@ import {
 } from './contract.js';
 import { locallyBlocked, planningInputIdentity, requirementsIdentity } from './implementation.js';
 import { PlanningSafety } from './safety-contract.js';
+const maxIgnoredCiChecksBytes = 16 * 1024;
 const limit = (value: number) => Number.isSafeInteger(value) && (value === -1 || value > 0);
 const active = (job: Status) => holdsSlot(job, false) && job.kind === 'job';
 export function holdsSlot(job: Status, resuming: boolean): boolean {
@@ -613,6 +614,15 @@ export const SchedulerLive = Layer.effect(
           const state = yield* store.read();
           if (command.revision !== state.revision && command.revision !== state.controlsRevision)
             return 'conflict' as const;
+          const ignoredCiChecks = command.ignoredCiChecks
+            ? [...new Set(command.ignoredCiChecks)].sort()
+            : state.ignoredCiChecks;
+          // The configured names are included in Factory agent prompts.
+          if (
+            ignoredCiChecks &&
+            Buffer.byteLength(JSON.stringify(ignoredCiChecks)) > maxIgnoredCiChecksBytes
+          )
+            return 'invalid-ci-rules' as const;
           if (
             command.execution &&
             (!executionConfiguration ||
@@ -625,9 +635,7 @@ export const SchedulerLive = Layer.effect(
           return yield* planningSafety.configure({
             ...command,
             execution: command.execution ?? state.execution,
-            ignoredCiChecks: command.ignoredCiChecks
-              ? [...new Set(command.ignoredCiChecks)].sort()
-              : state.ignoredCiChecks,
+            ignoredCiChecks,
             revision: state.revision,
           });
         }).pipe(Effect.withSpan('factory.scheduler.configure')),

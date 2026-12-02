@@ -58,7 +58,7 @@ type Layer = z.infer<typeof layer>;
 type Intent = z.infer<typeof intent>;
 type RepairAuthority = { request: StageRequest; evidence: StageEvidence };
 export interface JoinConfiguration {
-  readonly readIgnoredCiChecks?: () => Promise<readonly string[]>;
+  readonly ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
   readonly readExecution?: () => Promise<
     import('../../capabilities/job/index.js').ExecutionSettings | undefined
   >;
@@ -1365,7 +1365,9 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
         )
       );
     if (observed.headRefOid !== item.next) return false;
-    const ignored = (await config.readIgnoredCiChecks?.()) ?? [];
+    const ignored = config.ignoredCiChecks
+      ? await runInContext(config.ignoredCiChecks, signal)
+      : [];
     const checks = eligibleChecks(observed.statusCheckRollup, ignored);
     if (!passingChecks(normalizeChecks(checks), ignored)) return false;
     await publish(dir, `ci-${item.next}.json`, { commit: item.next, tree: item.tree });

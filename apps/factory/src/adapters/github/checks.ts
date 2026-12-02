@@ -1,4 +1,4 @@
-export const requiredChecks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
+const requiredChecks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
 export function eligibleChecks<T extends { name: string } | { context: string }>(
   checks: readonly T[],
   ignored: readonly string[]
@@ -9,12 +9,14 @@ export function eligibleChecks<T extends { name: string } | { context: string }>
 
 /** The same current-head CI policy gates publication and prerequisite reuse. */
 export function passingChecks(
-  checks: readonly { name: string; success: boolean }[],
+  checks: readonly { name: string; success: boolean; skipped: boolean }[],
   ignored: readonly string[]
 ) {
   return (
-    checks.length > 0 &&
-    checks.every((check) => check.success) &&
+    checks.some((check) => check.success) &&
+    checks.every(
+      (check) => check.success || (check.skipped && !requiredChecks.includes(check.name))
+    ) &&
     requiredChecks.every(
       (name) => ignored.includes(name) || checks.some((check) => check.name === name)
     )
@@ -32,7 +34,10 @@ export function normalizeChecks(
       ? {
           name: check.name,
           success: check.status === 'COMPLETED' && check.conclusion === 'SUCCESS',
+          skipped:
+            check.status === 'COMPLETED' &&
+            (check.conclusion === 'SKIPPED' || check.conclusion === 'NEUTRAL'),
         }
-      : { name: check.context, success: check.state === 'SUCCESS' }
+      : { name: check.context, success: check.state === 'SUCCESS', skipped: false }
   );
 }

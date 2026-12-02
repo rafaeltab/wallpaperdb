@@ -364,6 +364,43 @@ it('retains fresh retry availability when capability preflight fails before send
     }
   );
 });
+it('reads saved ignored CI checks immediately and after a Factory restart', () =>
+  composed(
+    async ({ running, reopen }) => {
+      const policy = async (server: Running) => {
+        const response = await server.app.inject('/api/v2/ci-policy');
+        expect(response.statusCode).toBe(200);
+        expect(response.headers['cache-control']).toBe('no-store');
+        return response.json();
+      };
+      expect(await policy(running)).toEqual({ ignoredCiChecks: [] });
+      const configure = {
+        ...(await action(running, 'configure')),
+        commandId: '00000000-0000-4000-8000-000000000033',
+        kind: 'configure',
+        payload: {
+          paused: true,
+          concurrency: { kind: 'unlimited' },
+          admissionAllowance: { kind: 'unlimited' },
+          ignoredCiChecks: ['Report diagnostics'],
+        },
+      };
+      expect(
+        (await running.app.inject({ method: 'POST', url: '/api/v2/commands', payload: configure }))
+          .statusCode
+      ).toBe(202);
+      await receipt(running, configure.commandId);
+      expect(await policy(running)).toEqual({ ignoredCiChecks: ['Report diagnostics'] });
+      const restarted = await reopen();
+      expect(await policy(restarted)).toEqual({ ignoredCiChecks: ['Report diagnostics'] });
+      expect(
+        (await restarted.app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.factory
+      ).toMatchObject({ ignoredCiChecks: ['Report diagnostics'] });
+    },
+    {},
+    { paused: true }
+  ));
+
 it('saves execution controls through HTTP, reloads them after restart and launches the selected worker', () =>
   composed(
     async ({ running, host, reopen }) => {

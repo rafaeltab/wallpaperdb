@@ -24,7 +24,7 @@ export function githubIssues(
     project: string;
     read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
     base: string;
-    readIgnoredCiChecks?: () => Promise<readonly string[]>;
+    ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     selection?: { readonly included: readonly number[] };
     joins?: JoinConfiguration;
     prBase?: string;
@@ -47,7 +47,7 @@ export function githubIssues(
     ? prerequisiteJoin(
         config.project,
         config.base,
-        { ...config.joins, readIgnoredCiChecks: config.readIgnoredCiChecks },
+        { ...config.joins, ignoredCiChecks: config.ignoredCiChecks },
         gh
       )
     : undefined;
@@ -368,7 +368,7 @@ export function githubIssues(
           gh,
           replay?.comparison ?? targetBase(intent.prBase, config.prBase),
           replay ?? undefined,
-          config.readIgnoredCiChecks
+          config.ignoredCiChecks
         )(intent);
         const blocked = yield* contextualPromise({
           try: (signal) =>

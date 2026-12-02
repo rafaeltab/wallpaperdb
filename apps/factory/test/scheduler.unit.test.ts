@@ -590,6 +590,26 @@ it.each([0, -2, 1.5, Number.NaN])('rejects invalid limits %s', async (value) => 
   }
 });
 
+it('rejects ignored CI names that exceed the Factory prompt budget', async () => {
+  const f = fixture();
+  try {
+    expect(
+      await f.run((s) =>
+        s.configure({
+          revision: -1,
+          concurrency: 1,
+          allowance: 1,
+          paused: true,
+          ignoredCiChecks: ['α'.repeat(9000)],
+        })
+      )
+    ).toBe('invalid-ci-rules');
+    expect((await f.run((s) => s.status())).state.ignoredCiChecks).toBeUndefined();
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it('recovers a reservation made before launch and does not charge another admission', async () => {
   const f = fixture();
   try {

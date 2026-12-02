@@ -2,6 +2,7 @@ import { Effect } from 'effect';
 import { z } from 'zod';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { observeLanding } from './landing.js';
+import { contextualPromise, runInContext } from './context.js';
 import { eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
 const schema = z.array(
   z.object({
@@ -32,10 +33,10 @@ export function publication(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   base: string,
   known?: { readonly url: string },
-  readIgnoredCiChecks?: () => Promise<readonly string[]>
+  ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([])
 ): Issues['pullRequest'] {
   return (intent) =>
-    Effect.tryPromise({
+    contextualPromise({
       try: async (signal) => {
         const prs = await findPublications(gh, intent.branch, base, known, signal);
         if (prs.length === 0) return { kind: 'absent' as const };
@@ -43,11 +44,18 @@ export function publication(
         if (prs.length !== 1 || !pr || !matches(pr, intent.branch))
           return { kind: 'ambiguous' as const };
         if (unexpectedTarget(pr, base, known)) return { kind: 'ambiguous' as const };
-        const ignored = (await readIgnoredCiChecks?.()) ?? [];
+        const ignoredAtStart = await runInContext(ignoredCiChecks, signal);
+        const workflow = await observeWorkflowJobs(
+          pr.headRefOid,
+          eligibleChecks(pr.statusCheckRollup, ignoredAtStart),
+          gh,
+          signal
+        );
+        const landing = await observeLanding(gh, pr, intent.issue, signal);
+        // Provider reads may outlive a settings save. Decide readiness and repair using the saved rules.
+        const ignored = await runInContext(ignoredCiChecks, signal);
         const checks = eligibleChecks(pr.statusCheckRollup, ignored);
         const passed = passingChecks(normalizeChecks(checks), ignored);
-        const progress = await workflowProgress(pr.headRefOid, checks, gh, signal);
-        const landing = await observeLanding(gh, pr, intent.issue, signal);
         const manual = publicationManual(pr, base, landing.landed);
         return {
           kind: 'found' as const,
@@ -64,7 +72,7 @@ export function publication(
                   : ('unknown' as const),
           ci: {
             failed: pr.state === 'OPEN' && checks.some(ciFailed),
-            progress,
+            progress: checkProgress(checks, workflow),
           },
           ready: ready(pr, passed) && !manual,
           ...landing,
@@ -111,15 +119,14 @@ const jobsSchema = z.object({
     })
   ),
 });
-async function workflowProgress(
+async function observeWorkflowJobs(
   head: string,
   checks: z.infer<typeof schema>[number]['statusCheckRollup'],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   signal: AbortSignal
 ) {
-  const runs = workflowJobs(checks);
-  const progress = checks.map((check) => JSON.stringify(check));
-  for (const [run, jobIds] of runs) {
+  const jobs = new Map<string, z.infer<typeof jobsSchema>['jobs']>();
+  for (const run of workflowJobs(checks).keys()) {
     const result = jobsSchema.parse(
       await gh(
         ['api', `repos/rafaeltab/wallpaperdb/actions/runs/${run}/jobs?per_page=100&filter=latest`],
@@ -131,8 +138,19 @@ async function workflowProgress(
       result.jobs.some((job) => job.head_sha !== head || String(job.run_id) !== run)
     )
       throw new Error('Incomplete or stale CI job observation');
-    const eligibleJobs = result.jobs.filter((job) => jobIds.has(String(job.id)));
-    progress.push(JSON.stringify(eligibleJobs.sort((a, b) => a.id - b.id)));
+    jobs.set(run, result.jobs);
+  }
+  return jobs;
+}
+
+function checkProgress(
+  checks: z.infer<typeof schema>[number]['statusCheckRollup'],
+  jobs: Awaited<ReturnType<typeof observeWorkflowJobs>>
+) {
+  const progress = checks.map((check) => JSON.stringify(check));
+  for (const [run, jobIds] of workflowJobs(checks)) {
+    const eligible = jobs.get(run)?.filter((job) => jobIds.has(String(job.id)));
+    if (eligible) progress.push(JSON.stringify(eligible.sort((a, b) => a.id - b.id)));
   }
   return JSON.stringify(progress.sort());
 }

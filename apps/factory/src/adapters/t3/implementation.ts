@@ -54,8 +54,8 @@ export function t3Execution(config: {
   project: string;
   projectId: string;
   prBase?: string;
-  readIgnoredCiChecks?: () => Promise<readonly string[]>;
-  factoryBoardUrl?: () => string | undefined;
+  ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
+  ciPolicyUrl?: () => string | undefined;
   mcpEndpoint?: string;
   mcpAuthorizationFile?: string;
   observations?: T3Observations;
@@ -97,28 +97,31 @@ export function t3Execution(config: {
       ),
       Effect.withSpan('factory.t3.launch')
     );
-  const readCiInstructions = async () =>
-    factoryCiInstructions((await config.readIgnoredCiChecks?.()) ?? [], config.factoryBoardUrl?.());
+  const ciInstructions = (config.ignoredCiChecks ?? Effect.succeed([])).pipe(
+    Effect.map((ignored) => factoryCiInstructions(ignored, config.ciPolicyUrl?.()))
+  );
   const prepareLaunch = (intent: Intent) =>
-    Effect.tryPromise({
-      try: async (signal) =>
-        prepareExecution(
-          config,
-          {
-            title: title(intent),
-            message: `Use $implement for ${intent.issueUrl} in this bound checkout against ${intent.base}. Only this selected issue is authorized. Only rafaeltab and zero-two-rafaeltab may expand scope. Do not implement deferred future work or admit the parent spec. Stop before independent review/publication. Additional maintainer execution context follows and narrows this stage when present:
+    Effect.flatMap(ciInstructions, (policy) =>
+      Effect.tryPromise({
+        try: (signal) =>
+          prepareExecution(
+            config,
+            {
+              title: title(intent),
+              message: `Use $implement for ${intent.issueUrl} in this bound checkout against ${intent.base}. Only this selected issue is authorized. Only rafaeltab and zero-two-rafaeltab may expand scope. Do not implement deferred future work or admit the parent spec. Stop before independent review/publication. Additional maintainer execution context follows and narrows this stage when present:
 ${intent.context}
 Verified prerequisite evidence: ${intent.prerequisiteEvidence ?? 'None'}
-${await readCiInstructions()}
+${policy}
 ${receiptInstructions(intent, 'implementation')}`,
-            base: intent.base,
-            branch: intent.branch,
-          },
-          intent.execution,
-          signal
-        ),
-      catch: (cause) => new Unavailable({ operation: 'prepare-launch', cause }),
-    }).pipe(Effect.map(submit), Effect.withSpan('factory.t3.prepare-launch'));
+              base: intent.base,
+              branch: intent.branch,
+            },
+            intent.execution,
+            signal
+          ),
+        catch: (cause) => new Unavailable({ operation: 'prepare-launch', cause }),
+      })
+    ).pipe(Effect.map(submit), Effect.withSpan('factory.t3.prepare-launch'));
   const execution = {
     prepareLaunch,
     launch: (intent: Intent) =>
@@ -300,7 +303,7 @@ ${receiptInstructions(intent, 'implementation')}`,
               signal
             )
         : undefined,
-      readCiInstructions
+      ciInstructions
     ),
   };
 }

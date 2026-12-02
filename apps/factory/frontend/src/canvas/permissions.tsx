@@ -13,7 +13,7 @@ const operations: Record<Check['permission'], string> = {
   'git-fetch': 'Read the base branch on origin',
   'git-push': 'Connect to origin for pushes',
   'actions-read': 'Read GitHub Actions runs',
-  't3-orchestration': 'Access T3 orchestration',
+  't3-orchestration': 'Launch and manage T3 threads',
 };
 
 const results: Record<Check['state'], string> = {

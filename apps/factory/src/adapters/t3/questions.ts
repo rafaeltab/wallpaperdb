@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { z } from 'zod';
 import { command } from '../../platform/index.js';
 import type { T3Observations } from './observations.js';
@@ -24,7 +25,7 @@ export async function mcpCall(
     if (tool === 't3_thread_configure') return config.observations.configuration(threadId);
     return config.observations.links(threadId);
   }
-  const { endpoint, authorization } = await mcpAuthorization(config);
+  const { endpoint, authorization } = await mcpAuthorization(config, signal);
   const raw = await command(
     config.binary,
     ['acp-mcp-call', tool, JSON.stringify(args)],
@@ -39,14 +40,23 @@ export async function mcpCall(
 }
 export class MissingMcpAuthorization extends Error {}
 
-async function mcpAuthorization(config: Configuration) {
+async function mcpAuthorization(config: Configuration, signal?: AbortSignal) {
   if (!config.mcpEndpoint || !config.mcpAuthorizationFile)
     throw new MissingMcpAuthorization(
       'Structured T3 MCP requires an endpoint and authorization file'
     );
-  const authorization = (await readFile(config.mcpAuthorizationFile, 'utf8')).trim();
-  if (!authorization) throw new MissingMcpAuthorization('T3 MCP authorization file is empty');
-  return { endpoint: config.mcpEndpoint, authorization };
+  signal?.throwIfAborted();
+  // Check the opened handle. A pipe at this path must not wait for a writer.
+  const file = await open(config.mcpAuthorizationFile, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile())
+      throw new MissingMcpAuthorization('T3 MCP authorization must be a regular file');
+    const authorization = (await file.readFile({ encoding: 'utf8', signal })).trim();
+    if (!authorization) throw new MissingMcpAuthorization('T3 MCP authorization file is empty');
+    return { endpoint: config.mcpEndpoint, authorization };
+  } finally {
+    await file.close();
+  }
 }
 function mcpResult(raw: string) {
   const envelope = z

@@ -1,5 +1,9 @@
 import { Effect } from 'effect';
-import { retainedWaitDelivery } from '../../src/capabilities/observe/index.js';
+import {
+  retainedWaitDelivery,
+  retainIssuePullRequests,
+  retainUnobservedFacts,
+} from '../../src/capabilities/observe/index.js';
 import type {
   ObservationState,
   ObservationStore,
@@ -107,7 +111,13 @@ export function controlledObservations(
               ? { observedAt: previous?.observedAt, failedAt: item.at, error: item.error }
               : { observedAt: item.at }),
           };
-          if (item.kind === 'issue') issues.set(item.value.number, item.value);
+          if (item.kind === 'issue')
+            issues.set(
+              item.value.number,
+              item.pullRequestsUnobserved
+                ? retainIssuePullRequests(item.value, issues.get(item.value.number))
+                : item.value
+            );
           if (item.kind === 'pull') {
             const previousPull = pulls.get(item.value.number);
             pulls.set(item.value.number, {
@@ -156,7 +166,21 @@ export function controlledObservations(
     refresh: (update) =>
       Effect.sync(() => {
         if (update.generation !== undefined && update.generation < completedGeneration) return;
-        let facts = update.facts;
+        let facts = update.facts && retainUnobservedFacts(update.facts, value.facts);
+        if (facts?.unobserved && value.observedAt !== undefined) {
+          const items = { ...value.items };
+          const kind = facts.unobserved === 'issues' ? 'issue' : 'pull';
+          for (const item of facts[facts.unobserved]) {
+            items[`${kind}:${item.number}`] ??= {
+              generation: completedGeneration,
+              sequence: 0,
+              attemptedAt: value.observedAt,
+              observedAt: value.observedAt,
+            };
+          }
+          value = { ...value, items };
+        }
+
         if (facts && update.generation !== undefined) {
           const incoming = facts;
           const current = update.generation;
@@ -170,18 +194,24 @@ export function controlledObservations(
             ) ?? [];
           facts = {
             ...incoming,
-            issues: [
-              ...incoming.issues.filter(
-                (item) => !newerIssues.some((old) => old.number === item.number)
-              ),
-              ...newerIssues,
-            ],
-            pullRequests: [
-              ...incoming.pullRequests.filter(
-                (item) => !newerPulls.some((old) => old.number === item.number)
-              ),
-              ...newerPulls,
-            ],
+            issues:
+              incoming.unobserved === 'issues'
+                ? incoming.issues
+                : [
+                    ...incoming.issues.filter(
+                      (item) => !newerIssues.some((old) => old.number === item.number)
+                    ),
+                    ...newerIssues,
+                  ],
+            pullRequests:
+              incoming.unobserved === 'pullRequests'
+                ? incoming.pullRequests
+                : [
+                    ...incoming.pullRequests.filter(
+                      (item) => !newerPulls.some((old) => old.number === item.number)
+                    ),
+                    ...newerPulls,
+                  ],
           };
           const acceptedPulls = facts.pullRequests;
           facts = {
@@ -196,8 +226,8 @@ export function controlledObservations(
           };
           const items = { ...value.items };
           for (const [kind, observations] of [
-            ['issue', facts.issues],
-            ['pull', facts.pullRequests],
+            ['issue', facts.unobserved === 'issues' ? [] : facts.issues],
+            ['pull', facts.unobserved === 'pullRequests' ? [] : facts.pullRequests],
           ] as const) {
             for (const item of observations) {
               const key = `${kind}:${item.number}`;

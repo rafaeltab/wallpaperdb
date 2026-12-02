@@ -70,6 +70,38 @@ export function observationStoreContract(
       await close();
     }
   });
+  it(`${name} retains pull membership, associations and dates when a refresh only reads issues`, async () => {
+    const { store, close } = await open();
+    const pull = pullObservation(42);
+    const issue = { ...facts.issues[0], pullRequests: [42] };
+    try {
+      await Effect.runPromise(
+        store.refresh({
+          startedAt: 10,
+          observedAt: 20,
+          facts: { issues: [issue], pullRequests: [pull] },
+        })
+      );
+      await Effect.runPromise(
+        store.refresh({
+          startedAt: 30,
+          observedAt: 40,
+          facts: {
+            unobserved: 'pullRequests',
+            issues: [{ ...issue, title: 'Updated issue', pullRequests: [] }],
+            pullRequests: [],
+          },
+        })
+      );
+      expect(await Effect.runPromise(store.read())).toMatchObject({
+        observedAt: 40,
+        items: { 'pull:42': { observedAt: 20 } },
+        facts: { issues: [{ title: 'Updated issue', pullRequests: [42] }], pullRequests: [pull] },
+      });
+    } finally {
+      await close();
+    }
+  });
   it(`${name} dates worker observations independently of GitHub facts`, async () => {
     const { store, close } = await open();
     try {

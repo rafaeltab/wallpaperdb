@@ -189,6 +189,31 @@ describe("OpenAPI Plugin Registration", () => {
     });
   });
 
+  it("does not advertise a multipart POST for an absent or GET-only route", async () => {
+    const schema = { type: "object" };
+    await registerOpenAPI(app, {
+      title: "Test API",
+      version: "1.0.0",
+      multipartBodies: [
+        { url: "/missing", schema },
+        { url: "/uploads", schema },
+      ],
+    });
+    app.get(
+      "/uploads",
+      { schema: { response: { 200: { type: "string" } } } },
+      async () => "uploads"
+    );
+
+    const response = await app.inject({ method: "GET", url: "/documentation/json" });
+
+    expect(response.statusCode).toBe(200);
+    const { paths } = response.json();
+    expect(paths["/missing"]).toBeUndefined();
+    expect(paths["/uploads"].get).toBeDefined();
+    expect(paths["/uploads"].post).toBeUndefined();
+  });
+
   it("should include shared schemas in components", async () => {
     await registerOpenAPI(app, {
       title: "Test API",
@@ -442,6 +467,24 @@ describe("Shared OpenAPI Schemas", () => {
 });
 
 describe("Zod to JSON Schema Conversion", () => {
+  it("returns the named definition for an explicit JSON Schema target", () => {
+    const schema = z.object({ name: z.string() });
+
+    expect(zodToJsonSchema(schema, { name: "Person", target: "jsonSchema7" })).toEqual({
+      type: "object",
+      properties: { name: { type: "string" } },
+      required: ["name"],
+      additionalProperties: false,
+    });
+  });
+
+  it("treats an empty schema name as an unnamed conversion", () => {
+    expect(zodToJsonSchema(z.string(), { name: "", target: "jsonSchema7" })).toEqual({
+      type: "string",
+      $schema: "http://json-schema.org/draft-07/schema#",
+    });
+  });
+
   it("should convert simple object schema", () => {
     const schema = z.object({
       name: z.string(),

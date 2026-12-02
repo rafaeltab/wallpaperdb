@@ -815,11 +815,11 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     onto: string,
     parent: string,
     path: string,
+    metadata: string,
     signal?: AbortSignal
   ) => {
     const run = (args: string[]) =>
       command('git', args, path, signal).then((value) => value.trim());
-    const metadata = await run(['rev-parse', '--git-path', 'rebase-merge']);
     if (!(await exists(metadata))) return false;
     if (!(await completedReplayBoundary(metadata, item.commit, onto))) return false;
     if (!(await equivalentReplay(item, parent, onto, await run(['rev-parse', 'HEAD']), signal)))
@@ -856,11 +856,14 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       });
       return false;
     }
-    const inProgress =
-      (await exists(await run(['rev-parse', '--git-path', 'rebase-merge']))) ||
-      (await exists(await run(['rev-parse', '--git-path', 'rebase-apply'])));
+    const gitDir = await run(['rev-parse', '--absolute-git-dir']);
+    const mergeMetadata = join(gitDir, 'rebase-merge');
+    const inProgress = (await exists(mergeMetadata)) || (await exists(join(gitDir, 'rebase-apply')));
     const dirty = !!(await run(['status', '--porcelain']));
-    if (dirty || (inProgress && !(await finishReplay(item, onto, parent, path, signal)))) {
+    if (
+      dirty ||
+      (inProgress && !(await finishReplay(item, onto, parent, path, mergeMetadata, signal)))
+    ) {
       await publish(dir, 'recovery-progress.json', {
         issue: item.issue,
         active: false,

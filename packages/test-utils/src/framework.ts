@@ -8,7 +8,7 @@ import type {
   ReturnTypeOf,
   RightMinusLeft,
   TupleToIntersectionOfConstructors,
-} from './types';
+} from './types.js';
 
 type AnyTester = BaseTesterBuilder<string, AnyTester[]>;
 type TupleOfTesters = AnyTester[];

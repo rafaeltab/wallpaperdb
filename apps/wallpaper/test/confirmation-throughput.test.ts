@@ -9,11 +9,6 @@ import {
   type WorkflowPublication,
 } from '../src/capabilities/creation/index.js';
 
-const transport = vi.hoisted(() => ({ connect: vi.fn() }));
-vi.mock('nats', async (original) => ({
-  ...(await original<typeof import('nats')>()),
-  connect: transport.connect,
-}));
 afterEach(() => vi.useRealTimers());
 
 it.each(['confirmation-success', 'confirmation-retry', 'outbox-success', 'outbox-retry'] as const)(
@@ -69,7 +64,7 @@ it.each(['confirmation-success', 'confirmation-retry', 'outbox-success', 'outbox
     const next = vi.fn(async () => (outbox ? null : (ready[cursor] ?? null)));
     const requests = outbox ? claimed : next;
     const acknowledgements = outbox ? published : acknowledged;
-    transport.connect.mockResolvedValue({
+    const connectToBroker = vi.fn().mockResolvedValue({
       jetstream: () => ({
         consumers: { get: async () => ({ next }) },
         publish: async (_subject: string, _body: string, options: { msgID: string }) => {
@@ -88,17 +83,20 @@ it.each(['confirmation-success', 'confirmation-retry', 'outbox-success', 'outbox
     const unexpected = () =>
       Effect.die('Unexpected failure/recovery path in successful confirmation fixture');
     const runtime = ManagedRuntime.make(
-      assetWorkflowLayer({
-        natsUrl: 'nats://controlled.test:4222',
-        ownerNamespace: 'authors',
-        credential: { user: 'test', password: 'test' },
-        identityProviders: [],
-        operatorNotification: { url: 'https://controlled.test/events', token: 'test' },
-        maxAttempts: 3,
-        retryDelayMs: 100,
-        pollMs,
-        shutdownTimeoutMs: 2000,
-      }).pipe(
+      assetWorkflowLayer(
+        {
+          natsUrl: 'nats://controlled.test:4222',
+          ownerNamespace: 'authors',
+          credential: { user: 'test', password: 'test' },
+          identityProviders: [],
+          operatorNotification: { url: 'https://controlled.test/events', token: 'test' },
+          maxAttempts: 3,
+          retryDelayMs: 100,
+          pollMs,
+          shutdownTimeoutMs: 2000,
+        },
+        connectToBroker
+      ).pipe(
         Layer.provide(
           Layer.merge(
             Layer.succeed(Creation, {

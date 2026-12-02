@@ -5,10 +5,10 @@ async function runDiagnosticProcess(
   mode: 'closed-reader' | 'healthy-reader' | 'application-write'
 ) {
   const child = fork(
-    new URL('./fixtures/telemetry-diagnostic-process.ts', import.meta.url),
+    new URL('./fixtures/telemetry-diagnostic-process.js', import.meta.url),
     [mode],
     {
-      execArgv: ['--import', import.meta.resolve('tsx')],
+      execArgv: [],
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     }
   );

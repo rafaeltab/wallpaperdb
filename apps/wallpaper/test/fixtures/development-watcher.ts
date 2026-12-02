@@ -8,7 +8,8 @@ export function startDevelopmentWatcher(
   directory: string,
   environment: Record<string, string>
 ) {
-  const instruction = dockerfile.match(/^CMD (\[.*\])$/m)?.[1];
+  const development = dockerfile.split(/^FROM .* AS development$/m).at(1);
+  const instruction = development?.match(/^CMD (\[.*\])$/m)?.[1];
   if (!instruction) throw new Error('Missing development image command');
   const command: unknown = JSON.parse(instruction);
   if (
@@ -32,6 +33,7 @@ export function startDevelopmentWatcher(
         )
       ),
       NODE_ENV: 'development',
+      NODE_OPTIONS: '--conditions=workspace-source',
       ...environment,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

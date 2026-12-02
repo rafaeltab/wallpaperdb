@@ -40,7 +40,7 @@ it('retains a parked job across process loss and never repeats an uncertain resu
   };
   const children: ChildProcess[] = [];
   const launch = (...nodeOptions: string[]) => {
-    const child = spawn(process.execPath, [...nodeOptions, resolve('dist/main.js')], {
+    const child = spawn(process.execPath, [...nodeOptions, resolve('dist/compiled/src/main.js')], {
       env,
       stdio: 'ignore',
       detached: true,

@@ -4,21 +4,26 @@
   "type": "module",
   "private": true,
   "description": "Authentication abstractions and Clerk JWT verification for WallpaperDB services",
-  "main": "./src/index.ts",
+  "main": "./dist/src/index.js",
   "types": "./src/index.ts",
   "exports": {
     ".": {
-      "import": "./src/index.ts",
-      "types": "./src/index.ts"
+      "types": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/src/index.js"
     }
   },
   "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
-    "test:unit": "vitest run --coverage",
+    "test:unit": "vitest run --config vitest.config.coverage.ts --coverage",
     "test:watch": "vitest",
     "check-types": "tsc --noEmit"
   },
@@ -33,6 +38,7 @@
     "fastify": "^5.0.0"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@biomejs/biome": "2.6.2",
     "@types/node": "^22.10.2",
     "@wallpaperdb/vitest-config": "workspace:*",

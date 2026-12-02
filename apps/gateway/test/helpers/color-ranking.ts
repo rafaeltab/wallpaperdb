@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import reference from '../fixtures/prototype/ranking.json';
+import reference from '../fixtures/prototype/ranking.json' with { type: 'json' };
 
 /** Numerical inputs and outputs produced by the frozen executor, never by production code. */
 export const rankingCases = Schema.decodeUnknownSync(

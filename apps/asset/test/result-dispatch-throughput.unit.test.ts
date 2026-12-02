@@ -7,11 +7,6 @@ import {
   type ResultPublication,
 } from '../src/capabilities/lifecycle/index.js';
 
-const transport = vi.hoisted(() => ({ connect: vi.fn() }));
-vi.mock('nats', async (original) => ({
-  ...(await original<typeof import('nats')>()),
-  connect: transport.connect,
-}));
 afterEach(() => vi.useRealTimers());
 
 it.each(['success', 'retry'] as const)(
@@ -62,7 +57,7 @@ it.each(['success', 'retry'] as const)(
       published.push(options.msgID);
       return { stream: 'ASSET_RESULTS', seq: published.length, duplicate: false };
     });
-    transport.connect.mockResolvedValue({
+    const connectToBroker = vi.fn().mockResolvedValue({
       jetstreamManager: async () => ({
         streams: {
           info: async () => ({
@@ -88,24 +83,27 @@ it.each(['success', 'retry'] as const)(
     const unexpected = () =>
       Effect.die('Unexpected failure/recovery path in successful result fixture');
     const runtime = ManagedRuntime.make(
-      protectedCommandsLayer({
-        url: 'nats://controlled.test:4222',
-        credential: { user: 'test', password: 'test' },
-        applications: {
-          wallpaper: {
-            id: 'wallpaper',
-            createSubject: 'asset.commands.wallpaper.create',
-            deleteSubject: 'asset.commands.wallpaper.delete',
-            resultSubject: 'asset.results.wallpaper',
-            serviceUser: 'test',
+      protectedCommandsLayer(
+        {
+          url: 'nats://controlled.test:4222',
+          credential: { user: 'test', password: 'test' },
+          applications: {
+            wallpaper: {
+              id: 'wallpaper',
+              createSubject: 'asset.commands.wallpaper.create',
+              deleteSubject: 'asset.commands.wallpaper.delete',
+              resultSubject: 'asset.results.wallpaper',
+              serviceUser: 'test',
+            },
           },
+          maxAttempts: 3,
+          retryDelayMs: 100,
+          pollMs,
+          shutdownTimeoutMs: 2000,
+          maxAckPending: 1,
         },
-        maxAttempts: 3,
-        retryDelayMs: 100,
-        pollMs,
-        shutdownTimeoutMs: 2000,
-        maxAckPending: 1,
-      }).pipe(
+        connectToBroker
+      ).pipe(
         Layer.provide(
           Layer.merge(
             Layer.succeed(Lifecycle, { command: unexpected, inspect: unexpected }),

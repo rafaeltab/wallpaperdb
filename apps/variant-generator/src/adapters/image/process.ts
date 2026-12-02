@@ -43,7 +43,7 @@ function runImage(
   const stage = inspection ? 'Image inspection' : 'Image encoder';
   return Effect.callback<EncodedImage, GenerationUnavailable>((resume) => {
     const worker = new URL(
-      import.meta.url.endsWith('.ts') ? './encoder.ts' : './encoder.mjs',
+      import.meta.url.endsWith('.ts') ? './encoder.mts' : './encoder.mjs',
       import.meta.url
     );
     const child = spawn(

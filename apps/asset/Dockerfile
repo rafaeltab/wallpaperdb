@@ -42,7 +42,7 @@ WORKDIR /app/apps/asset
 
 # Copy built application and dependencies from builder
 # Preserve pnpm workspace structure for proper module resolution
-COPY --from=builder --chown=asset:nodejs /app/apps/asset/dist ./dist
+COPY --from=builder --chown=asset:nodejs /app/apps/asset/dist/*.mjs /app/apps/asset/dist/*.mjs.map ./dist/
 COPY --from=builder --chown=asset:nodejs /app/apps/asset/node_modules ./node_modules
 COPY --from=builder --chown=asset:nodejs /app/node_modules /app/node_modules
 

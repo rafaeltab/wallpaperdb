@@ -3,12 +3,25 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./fixtures": "./src/fixtures/index.ts",
-    "./helpers": "./src/helpers/index.ts",
-    "./event-contracts": "./src/event-contracts/index.ts"
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./dist/index.js"
+    },
+    "./fixtures": {
+      "types": "./src/fixtures/index.ts",
+      "import": "./dist/fixtures/index.js"
+    },
+    "./helpers": {
+      "types": "./src/helpers/index.ts",
+      "import": "./dist/helpers/index.js"
+    },
+    "./event-contracts": {
+      "types": "./src/event-contracts/index.ts",
+      "import": "./dist/event-contracts/index.js"
+    }
   },
   "scripts": {
+    "build": "tsc --build tsconfig.build.json && cp -R src/fixtures/orientation dist/fixtures/",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",

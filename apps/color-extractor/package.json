@@ -4,8 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json && cp -R test/fixtures/prototype dist/compiled/test/fixtures/",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch color-extractor",
-    "build": "node --experimental-strip-types esbuild.config.ts",
+    "build": "node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
     "build:docker": "docker build -t wallpaperdb-color-extractor:latest -f Dockerfile ../..",
     "start": "node dist/index.mjs",
     "format": "biome format --write .",
@@ -16,8 +20,8 @@
     "check-types": "tsc --noEmit",
     "check": "biome check --write .",
     "test": "vitest run",
-    "test:unit": "vitest run --coverage",
-    "test:integration": "vitest run --coverage --config vitest.integration.config.ts",
+    "test:unit": "vitest run --config vitest.config.coverage.ts --coverage",
+    "test:integration": "vitest run --coverage --config vitest.integration.config.coverage.ts",
     "test:all": "vitest run --coverage --config vitest.all.config.ts",
     "test:watch": "vitest",
     "format:files": "biome format --write"
@@ -52,6 +56,7 @@
     "@opentelemetry/exporter-logs-otlp-http": "0.222.0"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@wallpaperdb/scripts": "workspace:*",
     "@biomejs/biome": "2.6.2",
     "@types/node": "^22.10.2",

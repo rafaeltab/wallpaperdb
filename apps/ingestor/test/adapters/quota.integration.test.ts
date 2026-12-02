@@ -1,5 +1,5 @@
 import { Effect, ManagedRuntime } from 'effect';
-import Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { redisQuotaLayer } from '../../src/adapters/quota/index.js';

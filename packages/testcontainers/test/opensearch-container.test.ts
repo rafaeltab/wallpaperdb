@@ -1,6 +1,6 @@
 import { Client } from "@opensearch-project/opensearch";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { OpenSearchContainer, type StartedOpenSearchContainer } from "../src/index";
+import { OpenSearchContainer, type StartedOpenSearchContainer } from "../src/index.js";
 
 const image = "opensearchproject/opensearch:2.19.2";
 

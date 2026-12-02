@@ -1,4 +1,4 @@
-import Redis from "ioredis";
+import { Redis } from "ioredis";
 import type { RedisConfig } from "./types.js";
 
 export interface RedisClientOptions {

@@ -10,7 +10,7 @@ async function decoderProcess(): Promise<number> {
       const children = await readFile(`/proc/${process.pid}/task/${process.pid}/children`, 'utf8');
       for (const entry of children.trim().split(/\s+/).filter(Boolean)) {
         const command = await readFile(`/proc/${entry}/cmdline`, 'utf8').catch(() => '');
-        if (command.includes('/decoder.ts') || command.includes('/decoder.mjs'))
+        if (command.includes('/decoder.mts') || command.includes('/decoder.mjs'))
           return Number(entry);
       }
       throw new Error('No owned image decoder process observed');

@@ -4,6 +4,11 @@ import { availableParallelism } from 'node:os';
 export const configuration = {
   test: {
     name: 'factory',
+    tags: [
+      { name: 'flaky', description: 'Temporarily skipped while the linked flake is investigated' },
+      { name: 'status/flaky', description: 'Observed inconsistent outcomes' },
+      { name: 'status/quarantined', description: 'Temporarily excluded pending repair' },
+    ],
     globals: true,
     environment: 'node',
     include: ['test/**/*.test.ts'],

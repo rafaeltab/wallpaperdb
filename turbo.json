@@ -23,6 +23,109 @@
         "packages/test-logger/src/**"
     ],
     "tasks": {
+        "coverage": {
+            "dependsOn": [
+                "test:unit",
+                "test:integration",
+                "@wallpaperdb/coverage-tools#build"
+            ],
+            "outputs": [
+                "coverage/workspace/**"
+            ]
+        },
+        "crap": {
+            "dependsOn": [
+                "coverage"
+            ],
+            "outputs": [
+                "coverage/crap.tsv"
+            ]
+        },
+        "check-crap": {
+            "dependsOn": [
+                "coverage"
+            ],
+            "env": [
+                "CRAP_THRESHOLD"
+            ]
+        },
+        "@wallpaperdb/scripts#coverage": {
+            "dependsOn": [
+                "test:unit",
+                "test:integration",
+                "@wallpaperdb/coverage-tools#build"
+            ],
+            "outputs": [
+                "coverage/workspace/**"
+            ],
+            "cache": false
+        },
+        "@wallpaperdb/coverage-tools#coverage": {
+            "dependsOn": [
+                "test:unit",
+                "test:integration",
+                "@wallpaperdb/coverage-tools#build"
+            ],
+            "outputs": [
+                "coverage/workspace/**"
+            ],
+            "cache": false
+        },
+        "@wallpaperdb/coverage-tools#crap": {
+            "dependsOn": [
+                "coverage"
+            ],
+            "outputs": [
+                "coverage/crap.tsv"
+            ],
+            "cache": false
+        },
+        "@wallpaperdb/coverage-tools#check-crap": {
+            "dependsOn": [
+                "coverage"
+            ],
+            "env": [
+                "CRAP_THRESHOLD"
+            ],
+            "cache": false
+        },
+        "//#coverage": {
+            "dependsOn": [
+                "@wallpaperdb/coverage-tools#build",
+                "//#test:integration",
+                "@wallpaperdb/infra-local#test:unit",
+                "@wallpaperdb/asset#coverage",
+                "@wallpaperdb/color-extractor#coverage",
+                "@wallpaperdb/gateway#coverage",
+                "@wallpaperdb/ingestor#coverage",
+                "@wallpaperdb/tags#coverage",
+                "@wallpaperdb/user#coverage",
+                "@wallpaperdb/variant-generator#coverage",
+                "@wallpaperdb/wallpaper#coverage",
+                "@wallpaperdb/web#coverage",
+                "@wallpaperdb/web-e2e#coverage",
+                "@wallpaperdb/auth#coverage",
+                "@wallpaperdb/biome-test-rules#coverage",
+                "@wallpaperdb/core#coverage",
+                "@wallpaperdb/coverage-tools#coverage",
+                "@wallpaperdb/crap-typescript-core#coverage",
+                "@wallpaperdb/events#coverage",
+                "@wallpaperdb/factory#coverage",
+                "@wallpaperdb/profile-markdown#coverage",
+                "@wallpaperdb/react-muuri#coverage",
+                "@wallpaperdb/url-ipv4-resolver#coverage",
+                "@wallpaperdb/scripts#coverage"
+            ],
+            "cache": false
+        },
+        "//#crap:validate": {
+            "dependsOn": [
+                "@wallpaperdb/coverage-tools#build"
+            ],
+            "env": [
+                "CRAP_THRESHOLD"
+            ]
+        },
         "//#format": {
             "cache": false
         },
@@ -127,6 +230,7 @@
                 "package-lock.json"
             ],
             "dependsOn": [
+                "build",
                 "^build"
             ]
         },
@@ -160,6 +264,7 @@
                 "coverage/integration/**"
             ],
             "dependsOn": [
+                "build",
                 "^build"
             ]
         },
@@ -207,7 +312,12 @@
         },
         "//#test:integration": {
             "dependsOn": [
-                "@wallpaperdb/vitest-config#build"
+                "@wallpaperdb/crap-typescript-core#build",
+                "@wallpaperdb/vitest-config#build",
+                "@wallpaperdb/asset#build",
+                "@wallpaperdb/gateway#build",
+                "@wallpaperdb/ingestor#build",
+                "@wallpaperdb/user#build"
             ],
             "inputs": [
                 "package.json",
@@ -245,7 +355,6 @@
                 "packages/*/vitest*.ts",
                 "apps/*/package.json",
                 "packages/*/package.json",
-                "crap.config.mts",
                 "test/integration/**",
                 "vitest.integration.config.ts",
                 "$TURBO_ROOT$/packages/crap-typescript-core/src/**",
@@ -255,7 +364,8 @@
         },
         "@wallpaperdb/scripts#test:unit": {
             "dependsOn": [
-                "^build"
+                "^build",
+                "build"
             ],
             "cache": false
         },
@@ -265,9 +375,6 @@
             ],
             "inputs": [
                 "$TURBO_DEFAULT$",
-                "$TURBO_ROOT$/crap.config.mts",
-                "$TURBO_ROOT$/packages/crap-typescript-core/src/**",
-                "$TURBO_ROOT$/packages/crap-typescript-core/package.json",
                 "$TURBO_ROOT$/apps/*/scripts/**",
                 "$TURBO_ROOT$/apps/factory/test/fixtures/protocol.ts",
                 "$TURBO_ROOT$/packages/testcontainers/test/fixtures/start-container.ts",
@@ -285,6 +392,7 @@
                 "coverage/integration/**"
             ],
             "dependsOn": [
+                "build",
                 "^build"
             ],
             "passThroughEnv": [
@@ -329,8 +437,11 @@
             ],
             "inputs": [
                 "$TURBO_DEFAULT$",
-                "$TURBO_ROOT$/crap.config.mts",
-                "$TURBO_ROOT$/scripts/crap.mts",
+                "$TURBO_ROOT$/packages/coverage-tools/src/**",
+                "$TURBO_ROOT$/packages/coverage-tools/bin/**",
+                "$TURBO_ROOT$/scripts/operator-inbox.ts",
+                "$TURBO_ROOT$/infra/docker-compose.yml",
+                "$TURBO_ROOT$/.dockerignore",
                 "$TURBO_ROOT$/mutation.inventory.json",
                 "$TURBO_ROOT$/scripts/mutation.ts",
                 "$TURBO_ROOT$/scripts/lib/mutation-*.ts",
@@ -360,7 +471,116 @@
                 "$TURBO_ROOT$/apps/*/{test,tests,specs}/**",
                 "$TURBO_ROOT$/packages/*/{test,tests,specs}/**",
                 "$TURBO_ROOT$/apps/*/src/**/*.{test,spec}.{ts,tsx,js,jsx,mjs}",
-                "$TURBO_ROOT$/packages/*/src/**/*.{test,spec}.{ts,tsx,js,jsx,mjs}"
+                "$TURBO_ROOT$/packages/*/src/**/*.{test,spec}.{ts,tsx,js,jsx,mjs}",
+                "$TURBO_ROOT$/scripts/tsconfig.coverage.json"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/auth#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/events#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/profile-markdown#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/asset#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/color-extractor#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/ingestor#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/tags#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/user#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/variant-generator#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/wallpaper#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/core#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/gateway#test:unit": {
+            "dependsOn": [
+                "build",
+                "^build"
             ],
             "outputs": [
                 "coverage/unit/**"
@@ -397,6 +617,32 @@
                 "build"
             ],
             "cache": false
+        },
+        "@wallpaperdb/coverage-tools#test": {
+            "dependsOn": [
+                "build",
+                "@wallpaperdb/scripts#build"
+            ],
+            "cache": false
+        },
+        "@wallpaperdb/coverage-tools#test:unit": {
+            "dependsOn": [
+                "build",
+                "@wallpaperdb/scripts#build"
+            ],
+            "cache": false,
+            "outputs": [
+                "coverage/unit/**"
+            ]
+        },
+        "@wallpaperdb/coverage-tools#check-types": {
+            "dependsOn": [
+                "build",
+                "^build"
+            ],
+            "inputs": [
+                "$TURBO_DEFAULT$"
+            ]
         }
     }
 }

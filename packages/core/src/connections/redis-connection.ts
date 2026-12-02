@@ -1,4 +1,4 @@
-import Redis from "ioredis";
+import { Redis } from "ioredis";
 import { BaseConnection } from "./base/base-connection.js";
 import type { RedisConfig } from "./types.js";
 

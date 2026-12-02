@@ -53,7 +53,7 @@ function files(directory: string): string[] {
 		const filename = path.join(directory, entry.name);
 		return entry.isDirectory()
 			? files(filename)
-			: filename.endsWith(".ts")
+			: /\.m?ts$/.test(filename)
 				? [filename]
 				: [];
 	});

@@ -42,7 +42,7 @@ WORKDIR /app/apps/gateway
 
 # Copy built application and dependencies from builder
 # Preserve pnpm workspace structure for proper module resolution
-COPY --from=builder --chown=gateway:nodejs /app/apps/gateway/dist ./dist
+COPY --from=builder --chown=gateway:nodejs /app/apps/gateway/dist/*.mjs /app/apps/gateway/dist/*.mjs.map ./dist/
 COPY --from=builder --chown=gateway:nodejs /app/apps/gateway/node_modules ./node_modules
 COPY --from=builder --chown=gateway:nodejs /app/node_modules /app/node_modules
 

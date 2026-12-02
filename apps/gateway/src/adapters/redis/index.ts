@@ -1,6 +1,6 @@
 import { recordCounter } from '@wallpaperdb/core/telemetry';
 import { Clock, Context, Effect, Layer, Queue, Schema, Semaphore, Stream } from 'effect';
-import Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import {
   type AdmissionResult,
   Quota,

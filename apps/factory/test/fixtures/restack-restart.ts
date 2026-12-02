@@ -90,7 +90,7 @@ exec ${quote(originalGit)} "$@"
     };
     const children: ChildProcess[] = [];
     const launch = () => {
-      const child = spawn(process.execPath, [resolve('dist/main.js')], {
+      const child = spawn(process.execPath, [resolve('dist/compiled/src/main.js')], {
         env,
         stdio: 'ignore',
         detached: true,

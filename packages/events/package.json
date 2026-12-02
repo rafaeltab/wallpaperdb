@@ -4,33 +4,41 @@
   "type": "module",
   "private": true,
   "description": "Public event contracts for WallpaperDB services",
-  "main": "./src/index.ts",
+  "main": "./dist/src/index.js",
   "types": "./src/index.ts",
   "exports": {
     ".": {
-      "import": "./src/index.ts",
-      "types": "./src/index.ts"
+      "types": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/src/index.js"
     },
     "./color-vocabulary": {
-      "import": "./src/color-vocabulary.ts",
-      "types": "./src/color-vocabulary.ts"
+      "types": "./src/color-vocabulary.ts",
+      "workspace-source": "./src/color-vocabulary.ts",
+      "import": "./dist/src/color-vocabulary.js"
     },
     "./schemas": {
-      "import": "./src/schemas/index.ts",
-      "types": "./src/schemas/index.ts"
+      "types": "./src/schemas/index.ts",
+      "workspace-source": "./src/schemas/index.ts",
+      "import": "./dist/src/schemas/index.js"
     },
     "./envelope": {
-      "import": "./src/envelope/index.ts",
-      "types": "./src/envelope/index.ts"
+      "types": "./src/envelope/index.ts",
+      "workspace-source": "./src/envelope/index.ts",
+      "import": "./dist/src/envelope/index.js"
     }
   },
   "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
-    "test:unit": "vitest run --coverage",
+    "test:unit": "vitest run --config vitest.config.coverage.ts --coverage",
     "test:watch": "vitest",
     "check-types": "tsc --noEmit"
   },
@@ -44,6 +52,7 @@
     "@wallpaperdb/core": "workspace:*"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@types/node": "^22.10.2",
     "typescript": "^5.7.2",
     "@biomejs/biome": "2.6.2",

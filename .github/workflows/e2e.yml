@@ -20,6 +20,7 @@ jobs:
       USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
       COMPOSE_PROJECT_NAME: wallpaperdb
       COMPOSE_PROFILES: ''
+      NODE_APP_BUILD_TARGET: testing
       CURSOR_SECRET: ${{ secrets.CURSOR_SECRET }}
       CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
       CLERK_DOMAIN: ${{ secrets.CLERK_DOMAIN }}
@@ -83,17 +84,15 @@ jobs:
       - name: Prepare Compose image build plan
         run: make apps-build ARGS=--print > "$RUNNER_TEMP/app-images.json"
 
-      - name: Start infrastructure
-        run: make infra-start
-
-      - name: Build and load application images
+      - name: Build and load the first application images
         uses: docker/bake-action@v7
         with:
           source: .
           files: ${{ runner.temp }}/app-images.json
           load: true
+          targets: ingestor,asset,gateway
           # Each service owns a scope. A cache outage must not fail a correct build.
-          set: |
+          set: &browser-image-cache |
             ingestor.cache-from=type=gha,version=2,scope=browser-e2e-ingestor,timeout=60s
             ingestor.cache-to=type=gha,version=2,scope=browser-e2e-ingestor,mode=max,ignore-error=true,timeout=60s
             asset.cache-from=type=gha,version=2,scope=browser-e2e-asset,timeout=60s
@@ -110,6 +109,27 @@ jobs:
             user.cache-to=type=gha,version=2,scope=browser-e2e-user,mode=max,ignore-error=true,timeout=60s
             web.cache-from=type=gha,version=2,scope=browser-e2e-web,timeout=60s
             web.cache-to=type=gha,version=2,scope=browser-e2e-web,mode=max,ignore-error=true,timeout=60s
+
+      - name: Build and load the processing images
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: ${{ runner.temp }}/app-images.json
+          load: true
+          targets: variant-generator,color-extractor,wallpaper
+          set: *browser-image-cache
+
+      - name: Build and load the user and web images
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: ${{ runner.temp }}/app-images.json
+          load: true
+          targets: user,web
+          set: *browser-image-cache
+
+      - name: Start infrastructure
+        run: make infra-start
 
       - name: Wait for OpenSearch before starting Gateway
         # A cache hit can remove the build time that previously masked this race.

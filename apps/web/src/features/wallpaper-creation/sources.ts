@@ -244,9 +244,9 @@ export function createWallpaperSourceBatch<TFile>(
                 };
                 update(row.id, { receipt, restart: false });
               }
-              let candidate = receipt.candidate
-                ? await api.status(asset, receipt.candidate.candidateId, signal)
-                : await api.create(asset, receipt.key, receipt.revision, signal, receipt.mutation);
+              let candidate = await (receipt.candidate
+                ? api.status(asset, receipt.candidate.candidateId, signal)
+                : api.create(asset, receipt.key, receipt.revision, signal, receipt.mutation));
               receipt.candidate = candidate;
               const currentReceipt = receipt;
               const waitForInspection = async () => {

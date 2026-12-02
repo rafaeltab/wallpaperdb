@@ -4,63 +4,78 @@
   "type": "module",
   "private": true,
   "description": "Shared infrastructure patterns for WallpaperDB services",
-  "main": "./src/index.ts",
+  "main": "./dist/src/index.js",
   "types": "./src/index.ts",
   "exports": {
     ".": {
-      "import": "./src/index.ts",
-      "types": "./src/index.ts"
+      "types": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/src/index.js"
     },
     "./connections": {
-      "import": "./src/connections/index.ts",
-      "types": "./src/connections/index.ts"
+      "types": "./src/connections/index.ts",
+      "workspace-source": "./src/connections/index.ts",
+      "import": "./dist/src/connections/index.js"
     },
     "./connections/base": {
-      "import": "./src/connections/base/index.ts",
-      "types": "./src/connections/base/index.ts"
+      "types": "./src/connections/base/index.ts",
+      "workspace-source": "./src/connections/base/index.ts",
+      "import": "./dist/src/connections/base/index.js"
     },
     "./errors": {
-      "import": "./src/errors/index.ts",
-      "types": "./src/errors/index.ts"
+      "types": "./src/errors/index.ts",
+      "workspace-source": "./src/errors/index.ts",
+      "import": "./dist/src/errors/index.js"
     },
     "./telemetry": {
-      "import": "./src/telemetry/index.ts",
-      "types": "./src/telemetry/index.ts"
+      "types": "./src/telemetry/index.ts",
+      "workspace-source": "./src/telemetry/index.ts",
+      "import": "./dist/src/telemetry/index.js"
     },
     "./config": {
-      "import": "./src/config/index.ts",
-      "types": "./src/config/index.ts"
+      "types": "./src/config/index.ts",
+      "workspace-source": "./src/config/index.ts",
+      "import": "./dist/src/config/index.js"
     },
     "./health": {
-      "import": "./src/health/index.ts",
-      "types": "./src/health/index.ts"
+      "types": "./src/health/index.ts",
+      "workspace-source": "./src/health/index.ts",
+      "import": "./dist/src/health/index.js"
     },
     "./openapi": {
-      "import": "./src/openapi/index.ts",
-      "types": "./src/openapi/index.ts"
+      "types": "./src/openapi/index.ts",
+      "workspace-source": "./src/openapi/index.ts",
+      "import": "./dist/src/openapi/index.js"
     },
     "./timer": {
-      "import": "./src/timer/index.ts",
-      "types": "./src/timer/index.ts"
+      "types": "./src/timer/index.ts",
+      "workspace-source": "./src/timer/index.ts",
+      "import": "./dist/src/timer/index.js"
     },
     "./assets": {
-      "import": "./src/assets/index.ts",
-      "types": "./src/assets/index.ts"
+      "types": "./src/assets/index.ts",
+      "workspace-source": "./src/assets/index.ts",
+      "import": "./dist/src/assets/index.js"
     },
     "./quarantine": {
-      "import": "./src/quarantine/index.ts",
-      "types": "./src/quarantine/index.ts"
+      "types": "./src/quarantine/index.ts",
+      "workspace-source": "./src/quarantine/index.ts",
+      "import": "./dist/src/quarantine/index.js"
     }
   },
   "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
     "format": "biome format --write .",
     "format:files": "biome format --write",
     "format:check": "biome format .",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
-    "test:unit": "vitest run --config vitest.config.ts --coverage",
-    "test:integration": "vitest run --config vitest.config.integration.ts --coverage",
+    "test:unit": "vitest run --config vitest.config.coverage.ts --coverage",
+    "test:integration": "vitest run --config vitest.config.integration.coverage.ts --coverage",
     "test:watch": "vitest",
     "check-types": "tsc --noEmit"
   },
@@ -88,6 +103,7 @@
     "fastify": "^5.0.0"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@biomejs/biome": "2.6.2",
     "@opentelemetry/sdk-trace-base": "^1.29.0",
     "@opentelemetry/sdk-trace-node": "^1.29.0",

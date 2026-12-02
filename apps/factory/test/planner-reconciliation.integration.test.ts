@@ -17,7 +17,7 @@ it('appends an exact operator non-launch attestation without rewriting the legac
     const original = { revision: 0, requestId, input: '{}', deadline: 1793900390302 };
     await journal.save(original);
     const args = [
-      resolve('dist/main.js'),
+      resolve('dist/compiled/src/main.js'),
       '--reconcile-planner-rejection',
       directory,
       requestId,
@@ -49,7 +49,7 @@ it('appends an exact operator non-launch attestation without rewriting the legac
     await journal.save(bound);
     await expect(
       execute(process.execPath, [
-        resolve('dist/main.js'),
+        resolve('dist/compiled/src/main.js'),
         '--reconcile-planner-rejection',
         directory,
         bound.requestId,

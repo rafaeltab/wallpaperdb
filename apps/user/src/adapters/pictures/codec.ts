@@ -39,7 +39,7 @@ function encode(
     });
   return Effect.callback<Buffer, PictureUnavailable>((resume) => {
     const worker = new URL(
-      import.meta.url.endsWith('.ts') ? './encoder.ts' : './picture-encoder.mjs',
+      import.meta.url.endsWith('.ts') ? './picture-encoder.mts' : './picture-encoder.mjs',
       import.meta.url
     );
     const child = spawn(

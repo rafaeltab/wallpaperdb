@@ -56,7 +56,7 @@ TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
         format lint lint-fix check-types check run docker-status docker-run \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs \
         migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
-        coverage-summary crap check-crap \
+        coverage coverage-tasks coverage-summary crap check-crap \
         worktree-remove ci clean toolchain
 
 help: ## Show commands and selectors
@@ -95,9 +95,9 @@ build: ## Build workspaces (optional PACKAGE)
 test: ## Run workspace test scripts (optional PACKAGE)
 	@$(TURBO) run test $(TURBO_FLAGS)
 
-test-focused: ## Build dependencies and run selected tests serially (requires PACKAGE; optional ARGS)
+test-focused: ## Build the workspace and run selected tests serially (requires PACKAGE; optional ARGS)
 	$(if $(PACKAGE),,$(error test-focused requires PACKAGE, e.g. make test-focused PACKAGE=web))
-	@$(TURBO) run build --filter="$(TURBO_PACKAGE)^..." --concurrency=1
+	@$(TURBO) run build --filter="$(TURBO_PACKAGE)..." --concurrency=1
 	@pnpm $(PNPM_PACKAGE) exec vitest run --maxWorkers=1 --no-file-parallelism $(ARGS)
 
 test-unit: ## Run unit tests (no containers; optional PACKAGE)
@@ -216,14 +216,27 @@ nats-stream-list: ## List NATS streams
 nats-stream-info: ## Inspect WALLPAPER stream
 	@nats stream info WALLPAPER --server nats://localhost:$(NATS_HOST_PORT)
 
+COVERAGE_TASK ?= test:unit test:integration
+COVERAGE_MANIFEST = $(wildcard apps/$(PACKAGE)/package.json packages/$(PACKAGE)/package.json)
+COVERAGE_DOCKER ?= $(if $(and $(COVERAGE_MANIFEST),$(filter-out url-ipv4-resolver,$(PACKAGE))),$(if $(shell rg -l '"test:integration"\s*:' $(COVERAGE_MANIFEST)),1,0),1)
+CRAP_FILTERS = $(if $(PACKAGE),,--filter='!@wallpaperdb/scripts' --filter='!@wallpaperdb/web-e2e') $(TURBO_FLAGS)
+run-coverage-task = $(if $(filter 1,$(COVERAGE_DOCKER)),$(if $(filter --dry%,$(2)),,node scripts/docker-validation.ts --label $(1) --)) $(TURBO) run $(1) $(2) --concurrency=1
+
+coverage: ## Run maintained unit/integration coverage (optional PACKAGE)
+	@$(call run-coverage-task,coverage,$(if $(PACKAGE),$(TURBO_FLAGS),--filter=// $(TURBO_FLAGS)))
+
+coverage-tasks: ## Run the Turbo tasks used by coverage
+	@$(call run-coverage-task,$(COVERAGE_TASK),$(COVERAGE_FILTERS) $(if $(filter 1,$(FORCE)),--force))
+
 coverage-summary: ## Summarize existing test coverage
 	@node scripts/coverage-summary.ts
 
-crap: ## Rank functions using fresh test coverage (optional PACKAGE)
-	@PACKAGE="$(PACKAGE)" pnpm exec wallpaperdb-crap report
+crap: ## Rank functions using workspace coverage (optional PACKAGE)
+	@$(call run-coverage-task,crap,$(strip $(CRAP_FILTERS)))
 
 check-crap: ## Check CRAP scores (requires CRAP_THRESHOLD; optional PACKAGE)
-	@PACKAGE="$(PACKAGE)" pnpm exec wallpaperdb-crap check
+	@$(if $(filter --dry%,$(TURBO_FLAGS)),true,$(TURBO) run crap:validate --filter=// --output-logs=errors-only >&2)
+	@$(call run-coverage-task,check-crap,$(strip $(CRAP_FILTERS)))
 
 worktree-remove: ## Tear down this worktree and release its slot
 	@node scripts/teardown-worktree.ts
@@ -233,8 +246,8 @@ ci: ## Run local checks excluding E2E (FORCE=1 bypasses cache; always all packag
 	@echo "E2E excluded (browser and container). GitHub Actions enforces E2E; opt in locally with make test-e2e."
 	@set -e; \
 	start_time=$$(date +%s); \
-	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types test:unit test:integration --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force); \
-	pnpm coverage:merge --local; \
+	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force); \
+	node scripts/docker-validation.ts --label coverage -- $(TURBO) run coverage --filter=// $(if $(filter 1,$(FORCE)),--force) --concurrency=1; \
 	end_time=$$(date +%s); \
 	duration=$$((end_time - start_time)); \
 	echo ""; \
@@ -249,7 +262,7 @@ clean: ## Remove dependencies, build output, caches, and coverage
 	@echo "Cleaning turbo caches..."
 	@rm -rf .turbo apps/*/.turbo packages/*/.turbo
 	@echo "Cleaning coverage reports..."
-	@rm -rf coverage apps/*/coverage packages/*/coverage
+	@rm -rf coverage apps/*/coverage packages/*/coverage scripts/coverage .coverage-runtime
 	@echo "Cleaning TypeScript incremental build cache..."
 	@find . -name "*.tsbuildinfo" -not -path "*/node_modules/*" -delete
 	@echo "Cleaning generated OpenAPI specs..."

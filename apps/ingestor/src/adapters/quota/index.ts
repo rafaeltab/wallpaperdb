@@ -1,6 +1,6 @@
 import { recordCounter } from '@wallpaperdb/core/telemetry';
 import { Clock, Effect, Layer, Queue, Schema, Semaphore, Stream } from 'effect';
-import Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import { type AdmissionResult, Quota } from '../../capabilities/admission/index.js';
 
 class MemoryQuota implements Quota {

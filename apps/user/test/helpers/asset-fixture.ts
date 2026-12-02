@@ -1,7 +1,6 @@
 import { spawn, type StdioOptions } from 'node:child_process';
 import { once } from 'node:events';
 import { readlinkSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 const response = z.object({
   id: z.number().int(),
@@ -26,7 +25,7 @@ export function assetFixture() {
     /* Plain test-focused need not inherit a nested coordinated command lease. */
   }
   const child = spawn('make', ['run', 'PACKAGE=asset', 'SCRIPT=test:attachment-fixture'], {
-    cwd: fileURLToPath(new URL('../../../../', import.meta.url)),
+    cwd: '../..',
     stdio,
     detached: true,
   });

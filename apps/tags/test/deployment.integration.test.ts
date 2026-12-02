@@ -13,7 +13,6 @@ describe('deployed tag service skeleton', () => {
   let directory: string;
 
   beforeAll(async () => {
-    await import('../esbuild.config.js');
     directory = await mkdtemp(join(tmpdir(), 'tags-deployment-'));
     postgres = await new GenericContainer('postgres:16-alpine')
       .withEnvironment({ POSTGRES_PASSWORD: 'test', POSTGRES_DB: 'tags' })
@@ -122,7 +121,7 @@ async function availablePort() {
 function startArtifact(directory: string, environment: Record<string, string>) {
   let output = '';
   let exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null } | undefined;
-  const child = spawn(process.execPath, [resolve('dist/index.mjs')], {
+  const child = spawn(process.execPath, [resolve('dist/compiled/src/index.mjs')], {
     cwd: directory,
     env: {
       ...Object.fromEntries(

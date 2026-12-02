@@ -57,7 +57,7 @@ describe('Wallpaper development watch entry', () => {
         { timeout: 10000 }
       );
       await watcher.recordProcesses('before worker edit');
-      const worker = join(directory, 'src/adapters/dependencies/broker-worker.ts');
+      const worker = join(directory, 'src/adapters/dependencies/broker-worker.mts');
       const original = await readFile(worker, 'utf8');
       const changed = original.replace(
         "port.postMessage('healthy')",

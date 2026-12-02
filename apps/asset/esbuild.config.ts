@@ -22,9 +22,9 @@ function externalizeExceptWorkspaces() {
 
 await build({
   entryPoints: {
-    index: 'src/index.ts',
-    'resize-worker': 'src/adapters/assets/resize-worker.ts',
-    'inspect-worker': 'src/adapters/sources/inspect-worker.ts',
+    index: 'src/index.mts',
+    'resize-worker': 'src/adapters/assets/resize-worker.mts',
+    'inspect-worker': 'src/adapters/sources/inspect-worker.mts',
   },
   platform: 'node',
   target: ['node22'],

@@ -1227,7 +1227,11 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const proposed = retained
       ? z.object({ order: z.array(layer), boundary: joinBoundary }).parse(retained)
       : await replayOrder(layers, boundary, signal);
-    if (proposed) await publish(dir, planName, proposed);
+    if (proposed) {
+      await publish(dir, planName, proposed);
+    } else {
+      // Keep the skip path explicit for V8 coverage.
+    }
     const saved = await read(dir, planName);
     const plan = saved
       ? z.object({ order: z.array(layer), boundary: joinBoundary }).parse(saved)
@@ -2089,9 +2093,9 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     signal?: AbortSignal
   ) => {
     for (const record of matchingReplays(records, item)) {
-      const valid = record.complete
-        ? await completedFactsValid(record.operation, signal)
-        : await operationFactsValid(record.operation, signal);
+      const valid = await (record.complete
+        ? completedFactsValid(record.operation, signal)
+        : operationFactsValid(record.operation, signal));
       if (!valid) return false;
     }
     return true;

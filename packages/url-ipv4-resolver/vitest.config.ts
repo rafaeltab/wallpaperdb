@@ -1,6 +1,6 @@
 import { defineBaseConfig } from "@wallpaperdb/vitest-config";
 
-export default defineBaseConfig({
+export const configuration = {
     test: {
         name: "url-ipv4-resolver",
         globals: true,
@@ -16,4 +16,6 @@ export default defineBaseConfig({
             reportsDirectory: "./coverage/unit",
         },
     },
-});
+} satisfies Parameters<typeof defineBaseConfig>[0];
+
+export default defineBaseConfig(configuration);

@@ -22,16 +22,18 @@ async function caller(mode: string, url: string, directory: string, ca?: string)
   const result = await exec(
     process.execPath,
     [
-      '--import',
-      resolve('node_modules/tsx/dist/loader.mjs'),
-      resolve('test/fixtures/broker-selection.ts'),
+      resolve('dist/compiled/test/fixtures/broker-selection.js'),
       mode,
       url,
       join(directory, 'authority.json'),
     ],
     {
       cwd: directory,
-      env: { ...environment, ...(ca ? { NODE_EXTRA_CA_CERTS: ca } : {}) },
+      env: {
+        ...environment,
+        NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
+        ...(ca ? { NODE_EXTRA_CA_CERTS: ca } : {}),
+      },
       timeout: 15000,
     }
   ).then(

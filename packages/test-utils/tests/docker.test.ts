@@ -1,6 +1,6 @@
 import Docker from 'dockerode';
 import { describe, expect, it } from 'vitest';
-import { createDefaultTesterBuilder, DockerTesterBuilder } from '../src/index';
+import { createDefaultTesterBuilder, DockerTesterBuilder } from '../src/index.js';
 
 const docker = new Docker();
 

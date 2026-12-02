@@ -8,7 +8,7 @@ This private workspace supplies the TypeScript AST analyzer used by WallpaperDB'
 - Attributes statement and branch coverage to the function that owns the source body, keeping incomplete measurements unknown.
 - Calculates CRAP scores from complexity and coverage.
 
-The package owns analysis. The [repository command](../../scripts/crap.mts) owns workspace selection, coverage collection, thresholds, and missing-coverage policy. Consumers use the package's [public entry point](src/index.ts).
+The package owns analysis. The [repository command](../coverage-tools/src/crap.mts) owns workspace selection, thresholds, and missing-coverage policy. Consumers use the package's [public entry point](src/index.ts).
 
 Tests and type checking participate in the standard workspace tasks through Turbo. See the [package scripts](package.json) and [shared Make commands](../../Makefile) for available checks.
 

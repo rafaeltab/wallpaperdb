@@ -1,0 +1,17 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"rootDir": "src",
+		"outDir": "dist",
+		"tsBuildInfoFile": "dist/build.tsbuildinfo",
+		"noEmit": false,
+		"noEmitOnError": true,
+		"rewriteRelativeImportExtensions": true,
+		"inlineSources": true
+	},
+	"include": [
+		"src/**/*"
+	]
+}

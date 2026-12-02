@@ -50,7 +50,7 @@ it('routes each renewed Source quarantine to the durable operator inbox while pr
     const directory = await mkdtemp(join(tmpdir(), 'source-quarantine-receipts-'));
     cleanups.push(() => rm(directory, { recursive: true, force: true }));
     const { createOperatorInbox } = await import(
-      new URL('../../../scripts/operator-inbox.ts', import.meta.url).href
+      import.meta.resolve('@wallpaperdb/scripts/operator-inbox')
     );
     async function startReceiver() {
       const server: Server = await createOperatorInbox({
@@ -140,9 +140,7 @@ it('routes each renewed Source quarantine to the durable operator inbox while pr
       const invocation = exec(
         process.execPath,
         [
-          '--import',
-          resolve('node_modules/tsx/dist/loader.mjs'),
-          resolve('scripts/operator.ts'),
+          resolve('dist/compiled/scripts/operator.js'),
           'recover-source-confirmation',
           '--authority-file',
           authorityPath,
@@ -152,6 +150,7 @@ it('routes each renewed Source quarantine to the durable operator inbox while pr
         {
           cwd: directory,
           env: {
+            NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
             PATH: process.env.PATH,
             HOME: process.env.HOME,
             TMPDIR: process.env.TMPDIR,

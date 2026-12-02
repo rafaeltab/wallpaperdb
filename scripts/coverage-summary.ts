@@ -3,9 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 const coveragePath = path.join(process.cwd(), "coverage/coverage-summary.json");
-
 if (!fs.existsSync(coveragePath)) {
-	console.log("No coverage found. Run: make test-unit test-integration");
+	console.log("No coverage found. Run: make coverage");
 	process.exit(1);
 }
 

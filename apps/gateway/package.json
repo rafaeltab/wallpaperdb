@@ -4,8 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch gateway",
-    "build": "node --experimental-strip-types esbuild.config.ts",
+    "build": "node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
+    "build:test": "rm -rf dist/compiled && tsc --build tsconfig.build.json",
     "build:docker": "docker build -t wallpaperdb-gateway:latest -f Dockerfile ../..",
     "start": "node dist/index.mjs",
     "format": "biome format --write .",
@@ -17,8 +21,8 @@
     "check": "biome check --write .",
     "test": "vitest run",
     "test:mutation": "node ../../scripts/mutation.ts --package gateway",
-    "test:unit": "vitest run --project=gateway-unit --coverage --coverage.reportsDirectory=coverage/unit",
-    "test:integration": "vitest run --project=gateway-integration --project=gateway-search --project=gateway-instrumentation --coverage",
+    "test:unit": "vitest run --config vitest.build.config.ts --project=gateway-unit --coverage --coverage.reportsDirectory=coverage/unit",
+    "test:integration": "vitest run --config vitest.build.config.ts --project=gateway-integration --project=gateway-search --project=gateway-instrumentation --coverage",
     "test:watch": "vitest",
     "load:admission": "node scripts/load-admission.ts"
   },
@@ -57,6 +61,7 @@
     "graphql": "^16.12.0"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@wallpaperdb/scripts": "workspace:*",
     "@effect/vitest": "4.0.0-rc.115",
     "@vitest/coverage-v8": "5.0.2",

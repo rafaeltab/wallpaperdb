@@ -23,10 +23,9 @@ export const recoverConfirmation = (id: string) =>
         'recovery.id': id,
       },
       Effect.gen(function* () {
-        const outcome =
-          decoded.kind === 'result'
-            ? yield* attachments.assetResult(decoded.result)
-            : yield* attachments.sourceAccepted(decoded.confirmation);
+        const outcome = yield* decoded.kind === 'result'
+          ? attachments.assetResult(decoded.result)
+          : attachments.sourceAccepted(decoded.confirmation);
         if (outcome !== 'requires-attention') yield* delivery.confirmationRecovered(id);
         return outcome;
       })

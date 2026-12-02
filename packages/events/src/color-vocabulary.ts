@@ -1,4 +1,4 @@
-import anchors from "./schemas/color-anchors.json";
+import anchors from "./schemas/color-anchors.json" with { type: "json" };
 
 /** Frozen descriptor geometry, in traversal order with the original 1024-bank IDs. */
 export const COLOR_ANCHORS: readonly Readonly<{ index: number; key: string; hex: string }>[] =

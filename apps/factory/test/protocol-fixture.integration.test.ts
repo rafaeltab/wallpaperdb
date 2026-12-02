@@ -162,14 +162,14 @@ it('retains normal coverage collection for a production-code child', async () =>
     await mkdir(collector);
     const child = await run(
       process.execPath,
-      ['--import', 'tsx', 'test/fixtures/sqlite-process.ts', host.directory, 'read'],
+      ['dist/compiled/test/fixtures/sqlite-process.js', host.directory, 'read'],
       { env: { ...process.env, NODE_V8_COVERAGE: collector } }
     );
     expect(child.stdout.trim()).toBe('read complete');
     const sources = (await recordedSources(collector))
       .filter((url) => url.startsWith('file:'))
       .map((url) => fileURLToPath(url));
-    expect(sources).toContain(resolve('src/platform/durable.ts'));
+    expect(sources).toContain(resolve('dist/compiled/src/platform/durable.js'));
   } finally {
     await host.cleanup();
   }

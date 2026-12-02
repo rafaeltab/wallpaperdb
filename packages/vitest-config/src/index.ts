@@ -7,3 +7,5 @@ export function defineBaseConfig(
 ): ReturnType<typeof defineConfig> {
 	return defineConfig(mergeConfig(defaults, overrides));
 }
+
+export { compiledDependencySources } from "./defaults.js";

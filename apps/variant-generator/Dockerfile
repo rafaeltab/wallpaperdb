@@ -42,7 +42,7 @@ WORKDIR /app/apps/variant-generator
 
 # Copy built application and dependencies from builder
 # Preserve pnpm workspace structure for proper module resolution
-COPY --from=builder --chown=variantgen:nodejs /app/apps/variant-generator/dist ./dist
+COPY --from=builder --chown=variantgen:nodejs /app/apps/variant-generator/dist/*.mjs /app/apps/variant-generator/dist/*.mjs.map ./dist/
 COPY --from=builder --chown=variantgen:nodejs /app/apps/variant-generator/node_modules ./node_modules
 COPY --from=builder --chown=variantgen:nodejs /app/node_modules /app/node_modules
 

@@ -11,6 +11,16 @@
 				"!**/{dist,build,coverage,.next,.output}/**",
 				"!**/test/fixtures/crap/**"
 			]
+		},
+		{
+			"path": "./src/coverage-branches.ts",
+			"resolutionKind": "config",
+			"includes": [
+				"**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
+				"!**/node_modules/**",
+				"!**/{dist,build,coverage,.next,.output}/**",
+				"!**/test/fixtures/crap/**"
+			]
 		}
 	],
 	"overrides": [

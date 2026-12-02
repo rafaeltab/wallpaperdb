@@ -974,7 +974,7 @@ it('backfills retained Wallpaper quarantine routing without changing evidence', 
       `INSERT INTO wallpaper_workflow_quarantine(id,payload,reason,notified_at) VALUES ('legacy',$1,'confirmation-exhausted',now()), ('malformed','{','invalid',null)`,
       [payload]
     );
-    await promisify(execFile)(process.execPath, ['--import', 'tsx', 'scripts/migrate.ts'], {
+    await promisify(execFile)(process.execPath, ['dist/compiled/scripts/migrate.js'], {
       env: { ...process.env, DATABASE_URL: databaseUrl() },
     });
     expect(

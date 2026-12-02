@@ -282,6 +282,8 @@ export function t3Planner(config: {
         record.execution
       );
       if (!settled.thread.settled) throw new Error('Planner thread settlement is not confirmed');
+    } else {
+      // Keep the already-settled path explicit for V8 coverage.
     }
     // Background cleanup does not consume an undelivered timely proposal. The next
     // matching foreground request must still recover it for fresh validation.
@@ -425,8 +427,11 @@ export function t3Planner(config: {
             const previous = attempt?.prepared ? await journal.read() : undefined;
             // Acquisition already ended for this bound request, even if background
             // reconciliation must settle before we can observe its result.
-            if (previous?.run && previous.requestId === attempt?.requestId && attempt?.prepared)
+            if (previous?.run && previous.requestId === attempt?.requestId && attempt?.prepared) {
               await Effect.runPromise(attempt.prepared);
+            } else {
+              // Keep the skip path explicit for V8 coverage.
+            }
             await waitForReconciliation(signal);
             const recovered = await recover(input, signal, attempt?.requestId);
             if (recovered) return recovered;

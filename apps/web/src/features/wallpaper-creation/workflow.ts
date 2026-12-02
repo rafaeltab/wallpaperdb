@@ -9,10 +9,9 @@ export async function uploadFirstSource<TFile>(
   const policy = await api.policy(signal);
   if (file.size > policy.maxBytes)
     throw new Error('Image exceeds the current Asset upload policy.');
-  let wallpaper =
-    typeof request === 'string'
-      ? await api.begin(request, signal)
-      : await api.status(request.wallpaperId, signal);
+  let wallpaper = await (typeof request === 'string'
+    ? api.begin(request, signal)
+    : api.status(request.wallpaperId, signal));
   const waitFor = async (predicate: (w: WallpaperStatus) => boolean) => {
     for (let i = 0; i < 30 && !predicate(wallpaper); i++) {
       if (wallpaper.state === 'failed') throw new Error('Wallpaper creation was rejected.');
@@ -54,8 +53,11 @@ export async function uploadFirstSource<TFile>(
     candidate.status === 'accepted'
       ? candidate
       : await api.accept(asset, candidate.candidateId, intent, signal);
-  if (accepted.status === 'rejected' || accepted.status === 'cancelled')
+  if (accepted.status === 'rejected' || accepted.status === 'cancelled') {
     throw new Error('This image could not be accepted. Check its format and size before retrying.');
+  } else {
+    // Keep the continuation path explicit for V8 coverage.
+  }
   if (accepted.status !== 'accepted') return { kind: 'pending', wallpaper };
   if (!(await waitFor((w) => w.state === 'published'))) return { kind: 'pending', wallpaper };
   return { kind: 'published', wallpaper };

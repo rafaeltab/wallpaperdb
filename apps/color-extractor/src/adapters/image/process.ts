@@ -11,7 +11,7 @@ const maxDiagnosticBytes = 64 * 1024;
 export function decodePixels(bytes: Uint8Array): Effect.Effect<Buffer, ExtractionUnavailable> {
   return Effect.callback<Buffer, ExtractionUnavailable>((resume) => {
     const worker = new URL(
-      import.meta.url.endsWith('.ts') ? './decoder.ts' : './decoder.mjs',
+      import.meta.url.endsWith('.ts') ? './decoder.mts' : './decoder.mjs',
       import.meta.url
     );
     const child = spawn(process.execPath, ['--experimental-strip-types', fileURLToPath(worker)], {

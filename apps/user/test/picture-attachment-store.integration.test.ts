@@ -901,7 +901,7 @@ describe('PostgreSQL picture attachment contract', () => {
     const i = await begin();
     const payload = creationConfirmation(i);
     await sql`insert into picture_attachment_quarantine(id,payload,reason,notified_at) values ('legacy',${payload},'confirmation-exhausted',now()), ('malformed','{','invalid',null)`;
-    await promisify(execFile)(process.execPath, ['--import', 'tsx', 'scripts/migrate.ts'], {
+    await promisify(execFile)(process.execPath, ['dist/compiled/scripts/migrate.js'], {
       env: { ...process.env, DATABASE_URL: databaseUrl },
     });
     expect(

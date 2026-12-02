@@ -38,7 +38,6 @@ function isolatedRepository() {
 		"pnpm-lock.yaml",
 		"turbo.json",
 		"biome.json",
-		"crap.config.mts",
 		".gitignore",
 	])
 		copyFileSync(join(repository, name), join(directory, name));
@@ -50,7 +49,8 @@ function isolatedRepository() {
 		".npmrc",
 		"scripts/mise-shell.sh",
 		"scripts/toolchain.ts",
-		"scripts/crap.mts",
+		"packages/coverage-tools/src/crap.config.mts",
+		"packages/coverage-tools/src/crap.mts",
 		"mutation.inventory.json",
 		"scripts/mutation.ts",
 		"scripts/lib/mutation-catalog.ts",
@@ -194,6 +194,31 @@ function makeRuleTests(directory: string) {
 test("unit coverage combines with the CRAP TypeScript rule inventory", () => {
 	const directory = isolatedRepository();
 	try {
+		// Exercise the normal built coverage producer entirely within this fixture.
+		for (const file of [
+			".dockerignore",
+			"packages/coverage-tools/bin/coverage.mjs",
+			"packages/coverage-tools/bin/crap.mjs",
+			"packages/crap-typescript-core/tsconfig.json",
+			"packages/crap-typescript-core/tsconfig.build.json",
+			"scripts/tsconfig.coverage.json",
+			"scripts/operator-inbox.ts",
+			"infra/docker-compose.yml",
+			"packages/coverage-tools/tsconfig.json",
+		]) {
+			mkdirSync(dirname(join(directory, file)), { recursive: true });
+			copyFileSync(join(repository, file), join(directory, file));
+		}
+		cpSync(
+			join(repository, "packages/coverage-tools/src"),
+			join(directory, "packages/coverage-tools/src"),
+			{ recursive: true },
+		);
+		cpSync(
+			join(repository, "packages/crap-typescript-core/src"),
+			join(directory, "packages/crap-typescript-core/src"),
+			{ recursive: true },
+		);
 		const workspace = join(directory, "packages/biome-test-rules");
 		mkdirSync(join(workspace, "src"), { recursive: true });
 		mkdirSync(join(workspace, "test"));
@@ -216,11 +241,12 @@ test('executes measured source', () => expect(measured()).toBe(42));`,
 		).toBeTruthy();
 		const coverage: Record<
 			string,
-			{ f: Record<string, number>; s: Record<string, number> }
+			{ path: string; f: Record<string, number>; s: Record<string, number> }
 		> = JSON.parse(readFileSync(reportPath, "utf8"));
-		const measured = coverage[join(workspace, "src/measurement.ts")];
+		const measured = coverage["packages/biome-test-rules/src/measurement.ts"];
+		expect(measured?.path).toBe("packages/biome-test-rules/src/measurement.ts");
 		expect(Object.values(measured.f).some((hits) => hits > 0)).toBeTruthy();
-		const unmeasured = coverage[join(workspace, "src/syntax.ts")];
+		const unmeasured = coverage["packages/biome-test-rules/src/syntax.ts"];
 		expect(
 			unmeasured,
 			"unloaded maintained rules must remain visible",
@@ -234,8 +260,12 @@ test('executes measured source', () => expect(measured()).toBe(42));`,
 		};
 		const runCollector = (mode: string) =>
 			spawnSync(
-				join(repository, "scripts/node_modules/.bin/tsx"),
-				[join(directory, "scripts/crap.mts"), mode],
+				"make",
+				[
+					mode === "report" ? "crap" : "check-crap",
+					"PACKAGE=biome-test-rules",
+					"CRAP_THRESHOLD=0",
+				],
 				{
 					cwd: directory,
 					encoding: "utf8",
@@ -470,8 +500,8 @@ describe("rule-test cache tracks copied configuration and ignore policy", () => 
 		"scripts/biome.json",
 		"infra/biome.json",
 		".gitignore",
-		"crap.config.mts",
-		"scripts/crap.mts",
+		"packages/coverage-tools/src/crap.config.mts",
+		"packages/coverage-tools/src/crap.mts",
 		"mutation.inventory.json",
 		"scripts/mutation.ts",
 		"scripts/lib/mutation-catalog.ts",
@@ -498,7 +528,7 @@ describe("rule-test cache tracks copied configuration and ignore policy", () => 
 					config,
 					path.endsWith(".mjs") || path.endsWith(".mts") || path.endsWith(".ts")
 						? readFileSync(config, "utf8") +
-								(path === "scripts/crap.mts"
+								(path === "packages/coverage-tools/src/crap.mts"
 									? "\nthrow new Error('Collector changed after caching');\n"
 									: "\n// Collector policy changed.\n")
 						: path === "mutation.inventory.json" ||

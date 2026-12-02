@@ -13,7 +13,7 @@ import { observeWorkflow } from './observation.js';
 interface Options extends WorkflowConfig {
   readonly natsUrl: string;
 }
-export function assetWorkflowLayer(options: Options) {
+export function assetWorkflowLayer(options: Options, connectToBroker = connect) {
   return Layer.effect(
     WorkflowHealth,
     Effect.gen(function* () {
@@ -42,7 +42,7 @@ export function assetWorkflowLayer(options: Options) {
                 : {};
             url.username = '';
             url.password = '';
-            return connect({
+            return connectToBroker({
               servers: url.toString(),
               ...(protectedAccount
                 ? {

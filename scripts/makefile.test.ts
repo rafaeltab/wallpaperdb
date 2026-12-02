@@ -174,6 +174,21 @@ test("workspace actions support optional package scoping", () => {
 	}
 });
 
+test.each([
+	"asset",
+	"color-extractor",
+	"tags",
+	"user",
+	"variant-generator",
+	"wallpaper",
+])(
+	"%s integration tests depend on the deployed build they exercise",
+	(workspace) => {
+		const task = plannedTask("test-integration", workspace, "test:integration");
+		expect(task.dependencies).toContain(`@wallpaperdb/${workspace}#build`);
+	},
+);
+
 test("repository scripts participate in the unit task graph", () => {
 	const task = plannedTask("test-unit", "scripts", "test:unit");
 	expect(task.resolvedTaskDefinition.cache).toBe(false);
@@ -228,7 +243,7 @@ test("Ingestor caches distinguish scheduling modes only for instrumentation task
 test("shared tooling is invoked through the scripts workspace", () => {
 	const scripts = JSON.parse(readFileSync("scripts/package.json", "utf8"));
 	expect(scripts.bin["wallpaperdb-check-architecture"]).toBeTruthy();
-	expect(scripts.bin["wallpaperdb-crap"]).toBeTruthy();
+
 	for (const app of [
 		"ingestor",
 		"asset",
@@ -254,7 +269,7 @@ test("shared tooling is invoked through the scripts workspace", () => {
 			"@wallpaperdb/gateway#lint:architecture",
 		),
 	).toBeTruthy();
-	expect(output("crap")).toMatch(/wallpaperdb-crap report/);
+	expect(output("crap")).toMatch(/run crap .*--concurrency=1/);
 });
 
 test("local infrastructure owns its stream setup test", () => {
@@ -372,6 +387,21 @@ test("test task graphs do not build production images", () => {
 	}
 });
 
+for (const [target, taskName] of [
+	["test", "test"],
+	["test-unit", "test:unit"],
+]) {
+	test(`${target} prepares compiled coverage controls and repository policy`, () => {
+		const task = plannedTask(target, "coverage-tools", taskName);
+		expect(task.dependencies).toEqual(
+			expect.arrayContaining([
+				"@wallpaperdb/coverage-tools#build",
+				"@wallpaperdb/scripts#build",
+			]),
+		);
+	});
+}
+
 test("typecheck cache inputs include test files compiled by the workspace", () => {
 	const task = plannedTask("check-types", "asset", "check-types");
 	const tsconfig = JSON.parse(readFileSync("apps/asset/tsconfig.json", "utf8"));
@@ -382,12 +412,15 @@ test("typecheck cache inputs include test files compiled by the workspace", () =
 	).toBeTruthy();
 });
 
-test("script typecheck cache tracks imported root configuration", () => {
-	const task = plannedTask("check-types", "scripts", "check-types");
-	expect(
-		Object.keys(task.inputs).some((file) => file.endsWith("crap.config.mts")),
-		"changes to imported root configuration must invalidate the script typecheck",
-	).toBeTruthy();
+test("workspace quality tasks use declared coverage-tool binaries", () => {
+	const gateway = JSON.parse(readFileSync("apps/gateway/package.json", "utf8"));
+	expect(gateway.devDependencies["@wallpaperdb/coverage-tools"]).toBe(
+		"workspace:*",
+	);
+	expect(gateway.scripts.coverage).toMatch(/^wallpaperdb-coverage /);
+	expect(gateway.scripts.crap).toBe("wallpaperdb-crap report");
+	const task = plannedTask("coverage", "gateway", "coverage");
+	expect(task.dependencies).toContain("@wallpaperdb/coverage-tools#build");
 });
 
 test("root workspace checks use the shared Turbo commands", () => {
@@ -401,16 +434,18 @@ test("root workspace checks use the shared Turbo commands", () => {
 	expect(ci).not.toMatch(/test-crap|crap-check-types|crap:check-types/);
 });
 
-test("CRAP commands pass the optional workspace selector to the shared analyzer", () => {
+test("CRAP commands select workspace Turbo tasks", () => {
 	for (const target of ["crap", "check-crap"]) {
 		expect(output(target, "PACKAGE=ingestor")).toMatch(
-			/PACKAGE="ingestor".*wallpaperdb-crap/,
+			new RegExp(`run ${target} --filter=@wallpaperdb/ingestor`),
 		);
-		expect(output(target)).toMatch(/PACKAGE="".*wallpaperdb-crap/);
+		expect(output(target)).toMatch(
+			new RegExp(`run ${target} .*--concurrency=1`),
+		);
 	}
 });
 
-test("focused tests select one workspace and serialize dependency builds and tests", () => {
+test("focused tests select one workspace and serialize builds and tests", () => {
 	expect(make("test-focused").status).not.toBe(0);
 	for (const [workspace, file] of [
 		["web", "test/components/profile/public-profile-page.dom.test.tsx"],
@@ -423,7 +458,7 @@ test("focused tests select one workspace and serialize dependency builds and tes
 		);
 		expect(
 			focused.includes(
-				`run build --filter="@wallpaperdb/${workspace}^..." --concurrency=1`,
+				`run build --filter="@wallpaperdb/${workspace}..." --concurrency=1`,
 			),
 		).toBeTruthy();
 		expect(
@@ -494,19 +529,17 @@ test("one-off scripts require a package and script", () => {
 
 test("force applies to ordinary CI checks and type checks", () => {
 	const ci = output("ci", "FORCE=1");
-	expect(ci).toMatch(
-		/run build lint check-types test:unit test:integration .*--force/,
-	);
+	expect(ci).toMatch(/run coverage --filter=\/\/ --force/);
+	expect(ci).not.toMatch(/run coverage --filter=@wallpaperdb/);
+	expect(ci).toMatch(/run build lint check-types .*--force/);
 	expect(ci).not.toMatch(/run test:e2e/);
-	expect(ci).toMatch(
-		/run build lint check-types test:unit test:integration .*--concurrency=4/,
-	);
+	expect(ci).toMatch(/run build lint check-types .*--concurrency=4/);
 	expect(output("ci", "CI_CONCURRENCY=1")).toMatch(
-		/run build lint check-types test:unit test:integration .*--concurrency=1/,
+		/run build lint check-types .*--concurrency=1/,
 	);
 	const scopedCi = output("ci", "PACKAGE=web");
 	expect(scopedCi).not.toMatch(
-		/run (build lint check-types test:unit test:integration|test:e2e)[^\n]*--filter=/,
+		/run (build lint check-types|test:e2e)[^\n]*--filter=/,
 	);
 	expect(scopedCi).not.toMatch(
 		/run build --filter=@wallpaperdb\/vitest-config/,
@@ -541,4 +574,19 @@ test("all public targets are documented, phony, and advertised", () => {
 		expect(phony.includes(name), `${name} must be phony`).toBeTruthy();
 		expect(help.stdout).toMatch(new RegExp(`^  ${name}\\s`, "m"));
 	}
+});
+
+test("normal check-crap reaches threshold validation through the coverage-tools runner", () => {
+	const result = spawnSync(
+		"make",
+		[
+			"--no-print-directory",
+			"check-crap",
+			"PACKAGE=user",
+			"CRAP_THRESHOLD=invalid",
+		],
+		{ encoding: "utf8", env },
+	);
+	expect(result.status).not.toBe(0);
+	expect(result.stderr).toContain("Usage: make check-crap");
 });

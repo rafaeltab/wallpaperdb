@@ -312,7 +312,8 @@ const dispatch = Effect.fn('asset.commands.dispatch-results')(function* (
   return { healthy, handled: publications.length > 0 || alerts.length > 0 };
 });
 export function protectedCommandsLayer(
-  options: ProtectedCommandOptions
+  options: ProtectedCommandOptions,
+  connectToBroker = connect
 ): Layer.Layer<ProtectedCommandHealth, CommandBrokerFailure, Lifecycle | ResultOutbox> {
   return Layer.effect(
     ProtectedCommandHealth,
@@ -328,7 +329,7 @@ export function protectedCommandsLayer(
       for (const application of Object.values(options.applications)) {
         const connection = yield* Effect.acquireRelease(
           broker('connect', () =>
-            connect({
+            connectToBroker({
               ...assetBrokerTransport(options.url),
               user: application.serviceUser,
               pass: options.credential.password,

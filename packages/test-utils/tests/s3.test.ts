@@ -13,7 +13,7 @@ import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
   S3TesterBuilder,
-} from '../src/index';
+} from '../src/index.js';
 
 function createTester() {
   const Tester = createDefaultTesterBuilder()

@@ -42,7 +42,7 @@ it('a fresh process reconciles publication after a lost response without repeati
   const launch = () => {
     const process = spawn(
       globalThis.process.execPath,
-      ['--import', fasterObservationIntervals, resolve('dist/main.js')],
+      ['--import', fasterObservationIntervals, resolve('dist/compiled/src/main.js')],
       { env, stdio: 'pipe', detached: true }
     );
     process.stderr.on('data', (chunk) => {

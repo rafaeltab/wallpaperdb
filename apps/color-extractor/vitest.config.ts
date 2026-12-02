@@ -14,8 +14,8 @@ export default defineBaseConfig({
     isolate: false,
     coverage: {
       provider: 'v8',
-      include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts', 'src/**/*.d.ts'],
+      include: ['src/**/*.ts', 'src/**/*.mts'],
+      exclude: ['src/**/*.test.ts', 'src/**/*.d.ts', 'src/**/*.d.mts'],
       reportsDirectory: './coverage/unit',
     },
   },

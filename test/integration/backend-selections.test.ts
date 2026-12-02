@@ -7,6 +7,10 @@ import { createVitest, parseCLI } from 'vitest/node';
 
 const repository = fileURLToPath(new URL('../../', import.meta.url));
 
+function emitted(file: string) {
+  return path.join('dist/compiled', file.replace(/\.mts$/, '.mjs').replace(/\.ts$/, '.js'));
+}
+
 test.each([
   {
     service: 'gateway',
@@ -35,6 +39,9 @@ test.each([
 }) => {
   const root = path.join(repository, 'apps', service);
   const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+  const sourceFiles = (await readdir(path.join(root, 'src'), { recursive: true }))
+    .filter((file) => /\.m?ts$/.test(file) && !/\.(?:d|test)\.m?ts$/.test(file))
+    .map((file) => path.join('src', file));
   const owned: string[] = [];
   const coveragePolicies = [];
   for (const selection of ['unit', 'integration']) {
@@ -48,32 +55,32 @@ test.each([
       );
       expect(files.length).toBeGreaterThan(0);
       if (selection === 'unit') {
-        expect(files).toContain(unit);
-        expect(files).not.toContain(integration);
-        expect(files.every((file) => file.endsWith('.unit.test.ts'))).toBe(true);
+        expect(files).toContain(emitted(unit));
+        expect(files).not.toContain(emitted(integration));
+        expect(files.every((file) => file.endsWith('.unit.test.js'))).toBe(true);
         for (const project of runner.projects) expect(project.config.globalSetup).toEqual([]);
         expect(path.resolve(root, runner.config.coverage.reportsDirectory)).toBe(
           path.join(root, 'coverage/unit')
         );
       } else {
-        expect(files).toContain(integration);
-        expect(files.every((file) => file.endsWith('.integration.test.ts'))).toBe(true);
+        expect(files).toContain(emitted(integration));
+        expect(files.every((file) => file.endsWith('.integration.test.js'))).toBe(true);
         expect(path.resolve(root, runner.config.coverage.reportsDirectory)).toBe(
           path.join(root, 'coverage/integration')
         );
       }
       const sourceIncludes = [...(runner.config.coverage.include ?? [])];
-      if (service === 'asset' && selection === 'integration') {
-        // Native inspector bundles map back to the same source inventory.
-        const artifactInclude = sourceIncludes.pop();
-        expect(artifactInclude).toMatch(/^coverage\/inspector-build-[\w-]+\/\*\*\/\*\.mjs$/);
-      }
-      expect(sourceIncludes).toEqual(['src/**/*.ts']);
+      expect(
+        sourceFiles.filter(
+          (file) => !sourceIncludes.some((pattern) => path.matchesGlob(emitted(file), pattern))
+        ),
+        'coverage includes every production TypeScript source'
+      ).toEqual([]);
       coveragePolicies.push({
         include: sourceIncludes,
         // Vitest appends test/config paths outside the source inclusion to each selection.
         exclude: runner.config.coverage.exclude.filter(
-          (pattern) => !pattern.startsWith('test/') && !pattern.startsWith('vitest.')
+          (pattern) => !pattern.startsWith('dist/compiled/test/') && !pattern.startsWith('vitest.')
         ),
         thresholds: runner.config.coverage.thresholds,
         reporter: runner.config.coverage.reporter,
@@ -94,7 +101,7 @@ test.each([
       )
     )
   ).flat();
-  expect(owned.sort()).toEqual(files.sort());
+  expect(owned.sort()).toEqual(files.map(emitted).sort());
   expect(coveragePolicies[0]).toEqual(coveragePolicies[1]);
   const full = await createVitest({
     ...parseCLI(manifest.scripts.test).options,
@@ -146,9 +153,9 @@ test.each([
 ])('%s selects new tests by type without a config edit', async (service) => {
   const root = await mkdtemp(path.join(tmpdir(), 'wallpaperdb-test-selection-'));
   try {
-    await mkdir(path.join(root, 'test/new-capability'), { recursive: true });
-    const unit = 'test/new-capability/behavior.unit.test.ts';
-    const integration = 'test/new-capability/adapter.integration.test.ts';
+    await mkdir(path.join(root, 'dist/compiled/test/new-capability'), { recursive: true });
+    const unit = emitted('test/new-capability/behavior.unit.test.ts');
+    const integration = emitted('test/new-capability/adapter.integration.test.ts');
     await writeFile(path.join(root, unit), '');
     await writeFile(path.join(root, integration), '');
     const workspace = path.join(repository, 'apps', service);

@@ -3,32 +3,41 @@
 	"version": "0.0.1",
 	"private": true,
 	"type": "module",
+	"exports": {
+		"./operator-inbox": {
+			"types": "./operator-inbox.ts",
+			"import": "./dist/operator-inbox.js"
+		}
+	},
 	"bin": {
-		"wallpaperdb-check-architecture": "./check-architecture.ts",
-		"wallpaperdb-crap": "./crap.mts"
+		"wallpaperdb-check-architecture": "./check-architecture.ts"
 	},
 	"scripts": {
+		"coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
 		"format": "biome format --write .",
 		"lint": "biome lint .",
 		"test:docker-queue": "cd .. && scripts/node_modules/.bin/vitest run scripts/docker-validation.test.ts",
 		"test:toolchain": "cd .. && scripts/node_modules/.bin/vitest run scripts/toolchain.test.ts",
-		"test:unit": "cd .. && scripts/node_modules/.bin/vitest run",
+		"test:unit": "cd .. && scripts/node_modules/.bin/vitest run --coverage",
 		"test:mutation": "node mutation.ts",
 		"check-types": "tsc --project tsconfig.json && tsc --project tsconfig.external.json",
 		"format:files": "biome format --write",
-		"test:operator-inbox": "cd .. && scripts/node_modules/.bin/vitest run scripts/operator-inbox.test.ts"
+		"test:operator-inbox": "cd .. && scripts/node_modules/.bin/vitest run scripts/operator-inbox.test.ts",
+		"test:coverage-tools": "cd .. && make test-unit PACKAGE=coverage-tools",
+		"build": "tsc --project tsconfig.coverage.json --incremental --tsBuildInfoFile dist/build.tsbuildinfo",
+		"lint:fix": "biome lint --write ."
 	},
 	"dependencies": {
-		"@wallpaperdb/crap-typescript-core": "workspace:*",
-		"istanbul-lib-coverage": "3.2.2",
 		"@stryker-mutator/core": "10.0.0",
-		"@stryker-mutator/vitest-runner": "10.0.0"
+		"@stryker-mutator/vitest-runner": "10.0.0",
+		"ast-v8-to-istanbul": "1.0.6"
 	},
 	"devDependencies": {
+		"@wallpaperdb/coverage-tools": "workspace:*",
 		"@wallpaperdb/vitest-config": "workspace:*",
 		"@biomejs/biome": "2.6.2",
-		"@types/istanbul-lib-coverage": "2.0.6",
 		"@types/node": "^26.0.1",
+		"@vitest/coverage-v8": "5.0.2",
 		"tsx": "^4.22.4",
 		"typescript": "^5.7.2",
 		"vitest": "5.0.2"

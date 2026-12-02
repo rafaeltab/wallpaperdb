@@ -47,8 +47,6 @@ async function importsFrom(
 }
 
 it('keeps production HTTP and storage clients behind the post-SDK dynamic import', async () => {
-  // Exercise the same build configuration as the deployed artifact.
-  await import('../esbuild.config.js');
   const bootstrap = await importsFrom(resolve('dist/index.mjs'));
   const instrumentedClients = ['fastify', '@aws-sdk/client-s3', 'nats', 'pg'];
   for (const client of instrumentedClients) expect(bootstrap.external.has(client)).toBe(false);

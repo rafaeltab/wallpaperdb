@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveUrlIpv4 } from "../src/index.ts";
+import { resolveUrlIpv4 } from "../src/index.js";
 
 const ipv4Regex =
     /^(25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3}$/;

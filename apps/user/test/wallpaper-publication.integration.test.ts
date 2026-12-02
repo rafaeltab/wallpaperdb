@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { AckPolicy, connect } from 'nats';
 import { Pool } from 'pg';
@@ -57,9 +56,9 @@ async function publicationServer(
 ) {
   const child = spawn(
     process.execPath,
-    ['--import', 'tsx', 'test/fixtures/ownership-publication-server.ts'],
+    ['dist/compiled/test/fixtures/ownership-publication-server.js'],
     {
-      cwd: fileURLToPath(new URL('../../wallpaper/', import.meta.url)),
+      cwd: '../wallpaper',
       env: {
         ...process.env,
         PUBLICATION_TEST_DATABASE_URL: databaseUrl,

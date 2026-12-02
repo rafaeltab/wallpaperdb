@@ -25,17 +25,9 @@ function runCi(force: string, failingStage: string) {
 			join(directory, "turbo"),
 			`#!/bin/sh
 stage=workspace
-case "$*" in *test:e2e*) stage=e2e ;; esac
+case "$*" in *test:e2e*) stage=e2e ;; *"run coverage"*) stage=coverage ;; esac
 echo "$stage" >> "$CI_TEST_LOG"
 test "$stage" != "$CI_TEST_FAILURE"
-`,
-			{ mode: 0o700 },
-		);
-		writeFileSync(
-			join(directory, "pnpm"),
-			`#!/bin/sh
-echo coverage >> "$CI_TEST_LOG"
-test coverage != "$CI_TEST_FAILURE"
 `,
 			{ mode: 0o700 },
 		);

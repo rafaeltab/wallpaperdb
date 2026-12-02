@@ -15,6 +15,7 @@ services:
     build:
       context: ..
       dockerfile: apps/ingestor/Dockerfile.dev
+      target: ${NODE_APP_BUILD_TARGET:-development}
     environment:
       RUN_DB_MIGRATE: "true"
     env_file:
@@ -44,6 +45,7 @@ services:
     build:
       context: ..
       dockerfile: apps/asset/Dockerfile.dev
+      target: ${NODE_APP_BUILD_TARGET:-development}
     environment:
       RUN_DB_MIGRATE: "true"
       RUN_ASSET_BOOTSTRAP: "true"
@@ -76,6 +78,7 @@ services:
     build:
       context: ..
       dockerfile: apps/gateway/Dockerfile.dev
+      target: ${NODE_APP_BUILD_TARGET:-development}
     env_file:
       - path: ../apps/gateway/.env
         required: false
@@ -103,6 +106,7 @@ services:
     build:
       context: ..
       dockerfile: apps/variant-generator/Dockerfile.dev
+      target: ${NODE_APP_BUILD_TARGET:-development}
     env_file:
       - path: ../apps/variant-generator/.env
         required: false
@@ -130,6 +134,7 @@ services:
     build:
       context: ..
       dockerfile: apps/color-extractor/Dockerfile.dev
+      target: ${NODE_APP_BUILD_TARGET:-development}
     env_file:
       - path: ../apps/color-extractor/.env
         required: false
@@ -158,6 +163,7 @@ services:
     build:
       context: ..
       dockerfile: apps/tags/Dockerfile.dev
+      target: ${NODE_APP_BUILD_TARGET:-development}
     environment:
       RUN_DB_MIGRATE: "true"
     env_file:
@@ -187,6 +193,7 @@ services:
     build:
       context: ..
       dockerfile: apps/wallpaper/Dockerfile.dev
+      target: ${NODE_APP_BUILD_TARGET:-development}
     env_file:
       - path: ../apps/wallpaper/.env
         required: false
@@ -218,11 +225,15 @@ services:
           path: ../pnpm-lock.yaml
 
   user:
+    depends_on:
+      asset:
+        condition: service_healthy
     volumes:
       - ../apps/user/.workflow.json:/app/apps/user/.workflow.json:ro
     build:
       context: ..
       dockerfile: apps/user/Dockerfile.dev
+      target: ${NODE_APP_BUILD_TARGET:-development}
     environment:
       RUN_DB_MIGRATE: "true"
     env_file:

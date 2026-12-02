@@ -12,7 +12,7 @@ import { connect } from 'nats';
 import { Pool } from 'pg';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
-import { createOperatorInbox } from '../../../scripts/operator-inbox.js';
+import { createOperatorInbox } from '@wallpaperdb/scripts/operator-inbox';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
 import {
   protectedCommandsLayer,
@@ -89,9 +89,7 @@ it('routes distinct retained result-quarantine receipts across two finite exhaus
             const invocation = exec(
               process.execPath,
               [
-                '--import',
-                resolve('node_modules/tsx/dist/loader.mjs'),
-                resolve('scripts/operator.ts'),
+                resolve('dist/compiled/scripts/operator.js'),
                 'recover-result',
                 '--authority-file',
                 authorityPath,
@@ -101,6 +99,7 @@ it('routes distinct retained result-quarantine receipts across two finite exhaus
               {
                 cwd: directory,
                 env: {
+                  NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
                   PATH: process.env.PATH,
                   HOME: process.env.HOME,
                   TMPDIR: process.env.TMPDIR,

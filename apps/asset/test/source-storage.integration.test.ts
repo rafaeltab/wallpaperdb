@@ -497,9 +497,7 @@ it('preserves canonical animated SDR WebP timing and rejects HDR declarations th
       })
     );
     for (const name of ['apple_gainmap_old.jpg', 'apple_gainmap_new.jpg']) {
-      const fixture = await readFile(
-        new URL(`../../user/test/fixtures/profile-picture-hdr/${name}`, import.meta.url)
-      );
+      const fixture = await readFile(`../user/test/fixtures/profile-picture-hdr/${name}`);
       await runtime.runPromise(
         SourceBytes.use((bytes) =>
           bytes.put(name, fixture, createHash('sha256').update(fixture).digest('hex'))

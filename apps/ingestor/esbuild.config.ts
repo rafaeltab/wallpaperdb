@@ -21,7 +21,7 @@ function externalizeExceptWorkspaces() {
 }
 
 await build({
-  entryPoints: ['src/index.ts'], // your Fastify entry
+  entryPoints: ['src/index.mts'], // your Fastify entry
   platform: 'node',
   target: ['node22'], // set to your deployment runtime (node18/node20)
   bundle: true,

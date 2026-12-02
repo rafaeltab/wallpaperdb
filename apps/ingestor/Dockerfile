@@ -42,7 +42,7 @@ WORKDIR /app/apps/ingestor
 
 # Copy built application and dependencies from builder
 # Preserve pnpm workspace structure for proper module resolution
-COPY --from=builder --chown=ingestor:nodejs /app/apps/ingestor/dist ./dist
+COPY --from=builder --chown=ingestor:nodejs /app/apps/ingestor/dist/*.mjs /app/apps/ingestor/dist/*.mjs.map ./dist/
 COPY --from=builder --chown=ingestor:nodejs /app/apps/ingestor/node_modules ./node_modules
 COPY --from=builder --chown=ingestor:nodejs /app/node_modules /app/node_modules
 

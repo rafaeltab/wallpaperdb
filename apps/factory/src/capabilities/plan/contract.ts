@@ -1,5 +1,34 @@
 import { Context, type Effect, type Option } from 'effect';
 import type { Status, Unavailable, RecoveryStatus } from '../job/index.js';
+export const requiredPermissions = [
+  'issues-read',
+  'issues-write',
+  'pull-requests-read',
+  'pull-requests-write',
+  'project-read',
+  'project-write',
+  'git-fetch',
+  'git-push',
+  'actions-read',
+  't3-orchestration',
+] as const;
+
+export type RequiredPermission = (typeof requiredPermissions)[number];
+export type PermissionState = 'granted' | 'missing' | 'unverified';
+export type PermissionObservations = Readonly<Partial<Record<RequiredPermission, PermissionState>>>;
+
+export interface PermissionReport {
+  readonly automationBlocked: boolean;
+  readonly checks: readonly {
+    readonly permission: RequiredPermission;
+    readonly state: PermissionState;
+  }[];
+}
+
+export const StartupPermissions = Context.Service<PermissionReport>(
+  'wallpaperdb.factory.StartupPermissions'
+);
+
 export interface PlanningIssue {
   readonly metadata?: {
     number: number;
@@ -219,7 +248,7 @@ export interface ScheduleStatus {
  * planning/admission; it must not be represented as successfully published facts. */
 export interface ScheduleObservations {
   /** Reads retained facts without reconciling or advancing a job. */
-  retained?(state: ScheduleState): Effect.Effect<ScheduleStatus, Unavailable>;
+  retained?(): Effect.Effect<ScheduleStatus, Unavailable>;
   publish(snapshot: ScheduleStatus): Effect.Effect<void, Unavailable>;
 }
 export const ScheduleObservations = Context.Service<ScheduleObservations>(

@@ -1,11 +1,19 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
 import type { PermissionObservations, PermissionState } from '../../capabilities/plan/index.js';
-import type { GitHubProbedResponse } from './requests.js';
+import type { GitHubProbedResponse, StartupPermissionProbe } from './requests.js';
 
-type StartupRead = (args: readonly string[], signal: AbortSignal) => Promise<GitHubProbedResponse>;
-type Observation<A> = { state: 'granted'; value: A } | { state: 'missing' | 'unverified' };
-const repository = 'repos/rafaeltab/wallpaperdb';
+type StartupRead = (
+  probe: StartupPermissionProbe,
+  signal: AbortSignal
+) => Promise<GitHubProbedResponse>;
+type Observation<A> =
+  | { state: 'granted'; value: A }
+  | { state: 'missing' }
+  | { state: 'unverified'; reason: string };
+const workflowRuns = z.object({
+  workflow_runs: z.array(z.object({ id: z.number().int().positive() })),
+});
 const list = z.array(z.object({ number: z.number().int().positive() }));
 const repositoryAccess = z.object({
   private: z.boolean(),
@@ -36,55 +44,64 @@ const requestFailure = z.object({
   ),
 });
 
-function denied(error: unknown) {
+function unavailable(error: unknown): Observation<never> {
   const result = requestFailure.safeParse(error instanceof Error ? error.cause : undefined);
-  if (!result.success) return false;
+  if (!result.success) return { state: 'unverified', reason: 'deadline-or-quota-unavailable' };
   const { failure, rateLimited, diagnostics, responses } = result.data;
-  if (failure || rateLimited) return false;
+  if (failure) return { state: 'unverified', reason: 'request-process-failed' };
   const response = responses.at(-1);
-  if (response?.status === 429 || response?.retryAfter || response?.remaining === 0) return false;
-  return (
+  if (rateLimited || response?.status === 429 || response?.retryAfter || response?.remaining === 0)
+    return { state: 'unverified', reason: 'rate-limited' };
+  if (
     response?.status === 401 ||
     diagnostics.includes('authentication') ||
     diagnostics.includes('permissions')
-  );
+  )
+    return { state: 'missing' };
+  if (response?.status === 404) return { state: 'unverified', reason: 'target-unavailable' };
+  return { state: 'unverified', reason: 'provider-request-failed' };
 }
 
 /** Use the same CLI credential, repository and project as Factory's operating requests.
  * Positive read evidence is independent of the ability to write. */
 export function githubPermissionObservations(read: StartupRead) {
   return Effect.gen(function* () {
-    const observe = <A>(args: readonly string[], schema: z.ZodType<A, z.ZodTypeDef, unknown>) =>
+    const observe = <A>(
+      probe: StartupPermissionProbe,
+      schema: z.ZodType<A, z.ZodTypeDef, unknown>
+    ) =>
       Effect.promise(
         async (
           signal
         ): Promise<Observation<{ data: A; scopes: GitHubProbedResponse['oauthScopes'] }>> => {
           let response: GitHubProbedResponse;
           try {
-            response = await read(args, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
+            response = await read(probe, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
           } catch (error) {
-            return { state: denied(error) ? 'missing' : 'unverified' };
+            return unavailable(error);
           }
           const parsed = schema.safeParse(response.value);
           return parsed.success
             ? { state: 'granted', value: { data: parsed.data, scopes: response.oauthScopes } }
-            : { state: 'unverified' };
+            : { state: 'unverified', reason: 'unexpected-provider-response' };
         }
+      ).pipe(
+        Effect.tap((result) =>
+          result.state === 'unverified'
+            ? Effect.logWarning('GitHub startup permission unverified', {
+                probe,
+                reason: result.reason,
+              })
+            : Effect.void
+        )
       );
-    const { pulls, issues, access, project } = yield* Effect.all(
+    const { pulls, issues, access, project, actions } = yield* Effect.all(
       {
-        pulls: observe(['api', repository + '/pulls?per_page=1'], list),
-        issues: observe(['api', repository + '/issues?per_page=1'], list),
-        access: observe(['api', repository], repositoryAccess),
-        project: observe(
-          [
-            'api',
-            'graphql',
-            '-f',
-            'query=query FactoryStartupProject { user(login: "rafaeltab") { projectV2(number: 7) { viewerCanUpdate items(first: 1) { totalCount } } } }',
-          ],
-          projectAccess
-        ),
+        pulls: observe('pulls', list),
+        issues: observe('issues', list),
+        access: observe('repository', repositoryAccess),
+        project: observe('project', projectAccess),
+        actions: observe('actions', workflowRuns),
       },
       { concurrency: 'unbounded' }
     );
@@ -99,6 +116,7 @@ export function githubPermissionObservations(read: StartupRead) {
       return scopes.repo || (!data.private && scopes.publicRepo) ? 'granted' : 'missing';
     };
     return {
+      'actions-read': actions.state,
       'issues-read': issues.state,
       'issues-write': repositoryWrite(issues.state),
       'pull-requests-read': pulls.state,

@@ -8,33 +8,49 @@ export function gitPermissionObservations(config: {
   branch: string;
 }) {
   const branch = 'refs/heads/' + config.branch;
-  const observe = (args: string[]) =>
-    Effect.promise(async (signal): Promise<PermissionState> => {
-      try {
-        await command(
-          'git',
-          args,
-          config.project,
-          AbortSignal.any([signal, AbortSignal.timeout(3000)]),
-          { GIT_TERMINAL_PROMPT: '0' }
-        );
-        return 'granted';
-      } catch (error) {
-        const stderr = error instanceof Error && 'stderr' in error ? error.stderr : undefined;
-        return typeof stderr === 'string' &&
-          /write access to repository not granted|permission to [^\s]+ denied to|permission denied \(publickey\)|authentication failed for/i.test(
-            stderr
+  const observe = (operation: 'git-fetch' | 'git-push', args: string[]) =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(async (signal) => {
+        try {
+          await command(
+            'git',
+            args,
+            config.project,
+            AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+            { GIT_TERMINAL_PROMPT: '0' }
+          );
+          return { state: 'granted' } as const;
+        } catch (error) {
+          const stderr = error instanceof Error && 'stderr' in error ? error.stderr : undefined;
+          if (
+            typeof stderr === 'string' &&
+            /write access to repository not granted|permission to [^\s]+ denied to|permission denied \(publickey\)|authentication failed for|could not read (?:username|password).*terminal prompts disabled/i.test(
+              stderr
+            )
           )
-          ? 'missing'
-          : 'unverified';
-      }
+            return { state: 'missing' } as const;
+          return {
+            state: 'unverified',
+            reason:
+              error instanceof Error && error.name === 'AbortError'
+                ? 'deadline-or-interruption'
+                : 'git-command-failed',
+          } as const;
+        }
+      });
+      if (result.state === 'unverified')
+        yield* Effect.logWarning('Git startup permission unverified', {
+          operation,
+          reason: result.reason,
+        });
+      return result.state;
     });
   // Dry-run opens the configured push URL with the actual Git credential but
   // sends no ref updates or objects. It cannot verify branch-specific rules.
   return Effect.all(
     {
-      'git-fetch': observe(['ls-remote', '--exit-code', 'origin', branch]),
-      'git-push': observe([
+      'git-fetch': observe('git-fetch', ['ls-remote', '--exit-code', 'origin', branch]),
+      'git-push': observe('git-push', [
         'push',
         '--dry-run',
         '--no-verify',

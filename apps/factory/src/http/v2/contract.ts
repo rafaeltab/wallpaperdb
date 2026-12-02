@@ -418,7 +418,9 @@ interface StartupPermissionReport {
       | 'project-read'
       | 'project-write'
       | 'git-fetch'
-      | 'git-push';
+      | 'git-push'
+      | 'actions-read'
+      | 't3-orchestration';
     readonly state: 'granted' | 'missing' | 'unverified';
   }[];
 }

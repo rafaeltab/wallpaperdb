@@ -26,7 +26,7 @@ Existing records without execution settings retain the legacy model and inherite
 
 ### Startup permissions
 
-Settings reports what Factory could verify with its configured GitHub CLI credentials for the repository and GitHub Project, and its Git transport credentials for `origin`. The [GitHub probes](src/adapters/github/permissions.ts) read provider data. The [Git probes](src/adapters/github/git-permissions.ts) inspect the base branch and open the push transport in dry-run mode so they send no ref updates or commits. A granted push transport does not establish whether a branch rule will allow a specific update. GitHub may also omit evidence of individual token grants. Settings shows those results as **Could not verify**.
+Settings reports what Factory could verify with its configured GitHub CLI credentials for the repository and GitHub Project, its Git transport credentials for `origin`, and its configured T3 MCP credential. The [T3 probe](src/adapters/t3/execution-settings.ts) reads orchestration capabilities. The [GitHub probes](src/adapters/github/permissions.ts) read provider data. The [Git probes](src/adapters/github/git-permissions.ts) inspect the base branch and open the push transport in dry-run mode so they send no ref updates or commits. A granted push transport does not establish whether a branch rule will allow a specific update. GitHub may also omit evidence of individual token grants. Settings shows those results as **Could not verify**.
 
 A confirmed denial blocks automatic work, including advancement of retained work. Readable board data and local Settings remain available. When Factory cannot read PRs, the board reports unavailable coverage. Correct the credential or repository access and restart Factory to check again.
 

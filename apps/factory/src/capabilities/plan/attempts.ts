@@ -1,6 +1,7 @@
 import { Effect, Layer, Option } from 'effect';
 import { Time, Unavailable } from '../job/index.js';
 import {
+  StartupPermissions,
   Attempts,
   AttemptStore,
   Plan,
@@ -8,7 +9,6 @@ import {
   type PlanningAttempt,
   type PlannerOwnership,
 } from './contract.js';
-import { StartupPermissions } from './permissions.js';
 
 export const AttemptsLive = Layer.effect(
   Attempts,

@@ -182,6 +182,7 @@ it('gives automatic work a turn when recurring metadata wins cycle readiness', a
           call.args[1] === 'orchestrator_capabilities' &&
           call.args[2] === '{}'
       );
+    const startupCatalogReads = (await catalogReads()).length;
     const discoveries = async () =>
       (await host.calls()).filter(
         (call) => call.binary === 'gh' && call.args[0] === 'issue' && call.args[1] === 'list'
@@ -198,7 +199,7 @@ it('gives automatic work a turn when recurring metadata wins cycle readiness', a
     await vi.advanceTimersByTimeAsync(0);
     await settled();
     expect((await snapshot()).observations.observedAt).toBe(startedAt + 500);
-    await waitForIO(async () => expect(await catalogReads()).toHaveLength(1));
+    await waitForIO(async () => expect(await catalogReads()).toHaveLength(startupCatalogReads + 1));
     for (let second = 0; second < 300; second++) {
       await vi.advanceTimersByTimeAsync(500);
       await vi.advanceTimersByTimeAsync(500);
@@ -207,7 +208,7 @@ it('gives automatic work a turn when recurring metadata wins cycle readiness', a
     // The recurring worker reads the catalog even when it yields the GitHub turn.
     await waitForIO(async () => {
       await vi.advanceTimersByTimeAsync(0);
-      expect(await catalogReads()).toHaveLength(2);
+      expect(await catalogReads()).toHaveLength(startupCatalogReads + 2);
     });
     await settled();
     expect(await discoveries()).toHaveLength(0);

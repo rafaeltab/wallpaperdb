@@ -10,3 +10,5 @@ export { t3Subscription, t3ReadRpc } from './subscription.js';
 export { t3Observations, ObservationUnknown } from './observations.js';
 export type { T3Observations } from './observations.js';
 export { t3ObserverCredential } from './observer-credential.js';
+
+export { t3PermissionObservations } from './execution-settings.js';

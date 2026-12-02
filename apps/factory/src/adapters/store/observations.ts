@@ -236,22 +236,78 @@ export function sqliteObservations(directory: string): ObservationStore & Report
                   };
                 return [...accepted, ...newer];
               };
-              const mergedPulls = merge(
-                'pull',
-                value.facts.pullRequests,
-                prior?.facts.pullRequests ?? []
-              );
+              const incoming = value.facts;
+              const oldIssues = prior?.facts.issues ?? tx.select().from(githubIssues).all();
+              const oldPulls = prior?.facts.pullRequests ?? tx.select().from(githubPulls).all();
+              if (incoming.unobserved) {
+                const lastObservedAt =
+                  prior?.observedAt ??
+                  tx.select().from(table).where(eq(table.id, 1)).get()?.observedAt;
+                if (lastObservedAt !== null && lastObservedAt !== undefined) {
+                  const withheld = incoming.unobserved === 'issues' ? oldIssues : oldPulls;
+                  const kind = incoming.unobserved === 'issues' ? 'issue' : 'pull';
+                  for (const item of withheld)
+                    items[`${kind}:${item.number}`] ??= {
+                      generation: prior?.reporting?.completedGeneration ?? 0,
+                      sequence: 0,
+                      attemptedAt: lastObservedAt,
+                      observedAt: lastObservedAt,
+                    };
+                }
+              }
+              const priorIssueByNumber = new Map(oldIssues.map((issue) => [issue.number, issue]));
+              const priorPullByNumber = new Map(oldPulls.map((pr) => [pr.number, pr]));
+              const issues =
+                incoming.unobserved === 'issues'
+                  ? oldIssues
+                  : merge(
+                      'issue',
+                      incoming.issues.map((issue) => ({
+                        ...issue,
+                        pullRequests:
+                          incoming.unobserved === 'pullRequests'
+                            ? (priorIssueByNumber.get(issue.number)?.pullRequests ??
+                              issue.pullRequests)
+                            : issue.pullRequests,
+                      })),
+                      oldIssues
+                    );
+              const pullRequests =
+                incoming.unobserved === 'pullRequests'
+                  ? oldPulls
+                  : merge(
+                      'pull',
+                      incoming.pullRequests.map((pr) => {
+                        const before =
+                          incoming.unobserved === 'issues'
+                            ? priorPullByNumber.get(pr.number)
+                            : undefined;
+                        return before
+                          ? {
+                              ...pr,
+                              linkedIssues: before.linkedIssues,
+                              crossReferencedIssues: before.crossReferencedIssues,
+                            }
+                          : pr;
+                      }),
+                      oldPulls
+                    );
               const facts = {
-                ...value.facts,
-                issues: merge('issue', value.facts.issues, prior?.facts.issues ?? []),
-                pullRequests: mergedPulls,
-                verifiedPrBases: value.facts.verifiedPrBases?.filter((edge) =>
-                  [edge.base, edge.tip].every((n) => {
-                    const collected = value.facts?.pullRequests.find((pr) => pr.number === n);
-                    const accepted = mergedPulls.find((pr) => pr.number === n);
-                    return collected?.head === accepted?.head && collected?.base === accepted?.base;
-                  })
-                ),
+                ...incoming,
+                issues,
+                pullRequests,
+                verifiedPrBases:
+                  incoming.unobserved === 'pullRequests'
+                    ? prior?.facts.verifiedPrBases
+                    : incoming.verifiedPrBases?.filter((edge) =>
+                        [edge.base, edge.tip].every((n) => {
+                          const collected = incoming.pullRequests.find((pr) => pr.number === n);
+                          const accepted = pullRequests.find((pr) => pr.number === n);
+                          return (
+                            collected?.head === accepted?.head && collected?.base === accepted?.base
+                          );
+                        })
+                      ),
               };
               const rich = {
                 ...prior,
@@ -329,20 +385,6 @@ export function sqliteScheduleObservations(
 ): import('../../capabilities/plan/index.js').ScheduleObservations {
   const store = sqliteObservations(directory);
   return {
-    retained: (state) =>
-      Effect.map(store.read(), ({ jobs, recoveries }) => ({
-        state,
-        jobs: state.admissions.map(
-          (admission) =>
-            jobs?.find(
-              (job) =>
-                job.kind === 'job' &&
-                job.intent.issue === admission.issue &&
-                (job.intent.generation ?? 0) === (admission.generation ?? 0)
-            ) ?? { kind: 'empty' }
-        ),
-        recoveries,
-      })),
     publish: (snapshot) =>
       Effect.flatMap(time.now(), (now) => store.jobs(snapshot.jobs, now, snapshot.recoveries)),
   };

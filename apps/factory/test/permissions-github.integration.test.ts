@@ -12,6 +12,7 @@ it('classifies permission denials, scoped access and unavailable GitHub evidence
     await host.save({
       permissions: {
         pulls: { status: 403, error: 'Resource not accessible by personal access token' },
+        actions: { status: 403, error: 'Resource not accessible by integration' },
         issues: { body: [] },
         repository: {
           body: { private: false, permissions: { push: true } },
@@ -31,6 +32,7 @@ it('classifies permission denials, scoped access and unavailable GitHub evidence
     });
     try {
       expect(await Effect.runPromise(githubPermissionObservations(github.startupRead))).toEqual({
+        'actions-read': 'missing',
         'issues-read': 'granted',
         'issues-write': 'granted',
         'pull-requests-read': 'missing',
@@ -42,6 +44,7 @@ it('classifies permission denials, scoped access and unavailable GitHub evidence
       expect(calls.map(({ args }) => args.slice(0, 2))).toEqual(
         expect.arrayContaining([
           ['api', 'repos/rafaeltab/wallpaperdb/pulls?per_page=1'],
+          ['api', 'repos/rafaeltab/wallpaperdb/actions/runs?per_page=1'],
           ['api', 'repos/rafaeltab/wallpaperdb/issues?per_page=1'],
           ['api', 'repos/rafaeltab/wallpaperdb'],
           ['api', 'graphql'],
@@ -62,6 +65,7 @@ it('classifies permission denials, scoped access and unavailable GitHub evidence
         },
       });
       expect(await Effect.runPromise(githubPermissionObservations(github.startupRead))).toEqual({
+        'actions-read': 'unverified',
         'issues-read': 'unverified',
         'issues-write': 'unverified',
         'pull-requests-read': 'unverified',

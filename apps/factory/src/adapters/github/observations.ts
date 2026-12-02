@@ -305,10 +305,19 @@ export function githubObservations(
     read ??
     ((args: string[], signal?: AbortSignal) =>
       command('gh', args, project, signal).then(JSON.parse));
-  const synchronizationCache = projectSynchronization(synchronization);
   const collections = Semaphore.makeUnsafe(1);
   const readIssues = synchronization.readIssues !== false;
   const readPullRequests = synchronization.readPullRequests !== false;
+  const unobserved = !readPullRequests ? 'pullRequests' : !readIssues ? 'issues' : undefined;
+  const synchronizationCache = projectSynchronization({
+    ...synchronization,
+    content:
+      unobserved === 'pullRequests'
+        ? 'issues'
+        : unobserved === 'issues'
+          ? 'pull-requests'
+          : undefined,
+  });
   const emptyConnection = { nodes: [], pageInfo: { hasNextPage: false } };
   return {
     read: (publish) =>
@@ -400,7 +409,9 @@ export function githubObservations(
                         : item;
                   if (complete.kind === 'issue')
                     completed.set(complete.value.number, complete.value);
-                  if (publish) yield* publish(complete);
+                  // A partial collection commits only its readable membership. Preserve
+                  // retained associations until the store can merge the completed sample.
+                  if (publish && !unobserved) yield* publish(complete);
                 }
               })
             ),
@@ -663,7 +674,8 @@ export function githubObservations(
                 );
               }
               await initialPulls;
-              const facts = {
+              const facts: Facts = {
+                unobserved,
                 issues: issues.sort((a, b) => a.number - b.number),
                 pullRequests: [...pulls.values()],
                 verifiedPrBases: await verifiedBases(gh, [...pulls.values()], signal),

@@ -8,7 +8,8 @@ import {
   type ExecutionSettings,
 } from '../../capabilities/job/index.js';
 import { command, executionSettingsSchema } from '../../platform/index.js';
-import { mcpCall } from './questions.js';
+import type { PermissionObservations, PermissionState } from '../../capabilities/plan/index.js';
+import { mcpCall, MissingMcpAuthorization } from './questions.js';
 import type { T3Observations } from './observations.js';
 
 interface Configuration {
@@ -41,6 +42,45 @@ const capabilities = z.object({
     })
   ),
 });
+export function t3PermissionObservations(
+  config: Omit<Configuration, 'projectId' | 'observations'>
+) {
+  return Effect.gen(function* () {
+    // Older CLI-only configurations cannot establish MCP access at startup.
+    if (!config.mcpEndpoint && !config.mcpAuthorizationFile)
+      return { 't3-orchestration': 'unverified' } satisfies PermissionObservations;
+    const state = yield* Effect.promise(async (signal): Promise<PermissionState> => {
+      try {
+        capabilities.parse(
+          await mcpCall(
+            config,
+            'orchestrator_capabilities',
+            {},
+            AbortSignal.any([signal, AbortSignal.timeout(3000)])
+          )
+        );
+        return 'granted';
+      } catch (error) {
+        const code = error instanceof Error && 'code' in error ? error.code : undefined;
+        const stderr = error instanceof Error && 'stderr' in error ? error.stderr : undefined;
+        return error instanceof MissingMcpAuthorization ||
+          code === 'ENOENT' ||
+          code === 'EACCES' ||
+          (typeof stderr === 'string' &&
+            /T3 Code MCP endpoint responded with HTTP (401|403)\./.test(stderr))
+          ? 'missing'
+          : 'unverified';
+      }
+    });
+    if (state === 'unverified')
+      yield* Effect.logWarning('T3 startup permission unverified', {
+        operation: 'orchestrator_capabilities',
+        reason: 'capability-observation-unavailable',
+      });
+    return { 't3-orchestration': state } satisfies PermissionObservations;
+  }).pipe(Effect.withSpan('factory.t3.startup-permissions'));
+}
+
 export function t3ExecutionConfiguration(config: Configuration): ExecutionConfiguration {
   return {
     catalog: (model) =>

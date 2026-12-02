@@ -8,6 +8,21 @@ export interface GitHubProbedResponse {
   oauthScopes?: RateResponse['oauthScopes'];
 }
 
+const repository = 'repos/rafaeltab/wallpaperdb';
+const startupRequests = {
+  repository: ['api', repository],
+  issues: ['api', repository + '/issues?per_page=1'],
+  pulls: ['api', repository + '/pulls?per_page=1'],
+  actions: ['api', repository + '/actions/runs?per_page=1'],
+  project: [
+    'api',
+    'graphql',
+    '-f',
+    'query=query FactoryStartupProject { user(login: "rafaeltab") { projectV2(number: 7) { viewerCanUpdate items(first: 1) { totalCount } } } }',
+  ],
+} as const;
+export type StartupPermissionProbe = keyof typeof startupRequests;
+
 const rate = z.object({
   cost: z.number().int().nonnegative().safe(),
   limit: z.number().int().positive().safe(),
@@ -270,8 +285,8 @@ export function githubRequests(config: {
     priority: 'work' | 'background' = 'work'
   ) => (await request(args, signal, priority)).value;
   return Object.assign(read, {
-    startupRead: (args: readonly string[], signal: AbortSignal) =>
-      request(args, signal, 'work', true),
+    startupRead: (probe: StartupPermissionProbe, signal: AbortSignal) =>
+      request(startupRequests[probe], signal, 'work', true),
     cycleReady: budget.cycleReady,
     waitForCycle: budget.waitForCycle,
     // Composition cancels the owner first, then joins process exit and durable accounting.

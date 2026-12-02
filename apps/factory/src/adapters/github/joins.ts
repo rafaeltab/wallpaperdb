@@ -1062,16 +1062,10 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     return { ...boundary, base: main, prBase: 'main' };
   };
   const replayOrder = async (
-    layers: readonly Layer[],
+    sources: readonly Layer[],
     boundary: JoinBoundary,
     signal?: AbortSignal
   ) => {
-    const sources = await Promise.all(
-      layers.map(async (item) => ({
-        ...item,
-        parent: await openReplayParent(project, item.parent, item.commit, boundary, signal),
-      }))
-    );
     const main = await normalizedMain(boundary, sources, signal);
     if (main) {
       const order = await orderFrom(sources, [main.base], main, signal);
@@ -1105,11 +1099,12 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     }
     return replay;
   };
-  const invalidLayers = async (
+  const replaySourcesForPlan = async (
     layers: readonly Layer[],
     boundary: JoinBoundary,
     signal?: AbortSignal
   ) => {
+    const sources: Layer[] = [];
     for (const item of layers) {
       const common = await openReplayParent(project, item.parent, item.commit, boundary, signal);
       if (item.prBase === 'main' && !(await isAncestor(common, boundary.pin, signal))) {
@@ -1118,12 +1113,13 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
           !(await isAncestor(common, main, signal)) &&
           !(await landedParentCovered(project, common, [main], boundary, signal))
         )
-          return 'unexpected-main-base';
+          return { blocked: 'unexpected-main-base' };
       }
       if (await git(['rev-list', '--merges', `${common}..${item.commit}`], signal))
-        return 'nonlinear-prerequisite';
+        return { blocked: 'nonlinear-prerequisite' };
+      sources.push({ ...item, parent: common });
     }
-    return undefined;
+    return { sources };
   };
   const memberFollows = async (
     previous: { head: string; branch: string; closed: boolean },
@@ -1206,9 +1202,9 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       await publish(dir, 'blocked.json', { kind: 'unverifiable-closed-parent' });
       return;
     }
-    const invalid = await invalidLayers(layers, boundary, signal);
-    if (invalid) {
-      await publish(dir, 'blocked.json', { kind: invalid });
+    const validated = await replaySourcesForPlan(layers, boundary, signal);
+    if (!validated.sources) {
+      await publish(dir, 'blocked.json', { kind: validated.blocked });
       return;
     }
     const planName = `replay-plan-${createHash('sha256')
@@ -1228,7 +1224,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const retained = await read(dir, planName);
     const proposed = retained
       ? z.object({ order: z.array(layer), boundary: joinBoundary }).parse(retained)
-      : await replayOrder(layers, boundary, signal);
+      : await replayOrder(validated.sources, boundary, signal);
     if (proposed) await publish(dir, planName, proposed);
     const saved = await read(dir, planName);
     const plan = saved

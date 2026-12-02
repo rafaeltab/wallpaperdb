@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { command } from '../../platform/index.js';
-import { passingChecks, normalizeChecks } from './checks.js';
+import { eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
 import { ancestor } from './ancestry.js';
 import { containsRequired, type JoinBoundary } from './join-boundary.js';
 import { landedPrerequisite, type LandedPrerequisite } from './landed-prerequisite.js';
@@ -59,6 +59,7 @@ export async function prerequisiteReadiness(
     fetchIncludedCode?: boolean;
     base: string;
     prBase?: string;
+    readIgnoredCiChecks?: () => Promise<readonly string[]>;
     prerequisites: readonly VerifiedPrerequisite[];
   },
   numbers: readonly number[],
@@ -102,6 +103,7 @@ async function openPrerequisite(
   config: {
     project: string;
     fetchIncludedCode?: boolean;
+    readIgnoredCiChecks?: () => Promise<readonly string[]>;
     prerequisites: readonly VerifiedPrerequisite[];
   },
   number: number,
@@ -127,7 +129,8 @@ async function openPrerequisite(
       signal
     )
   );
-  if (!valid(assertion, current, evidence)) return null;
+  if (!valid(assertion, current, evidence, (await config.readIgnoredCiChecks?.()) ?? []))
+    return null;
   if (config.fetchIncludedCode)
     await command(
       'git',
@@ -231,8 +234,13 @@ function configuredReadiness(
       }
     : { blockersReady: true };
 }
-function valid(assertion: VerifiedPrerequisite, current: z.infer<typeof pr>, body: string) {
-  const checks = normalizeChecks(current.statusCheckRollup);
+function valid(
+  assertion: VerifiedPrerequisite,
+  current: z.infer<typeof pr>,
+  body: string,
+  ignored: readonly string[]
+) {
+  const checks = normalizeChecks(eligibleChecks(current.statusCheckRollup, ignored));
   return (
     /^[a-f0-9]{40}$/.test(assertion.commit) &&
     current.headRefOid === assertion.commit &&
@@ -240,18 +248,10 @@ function valid(assertion: VerifiedPrerequisite, current: z.infer<typeof pr>, bod
     current.mergeable === 'MERGEABLE' &&
     current.url === `https://github.com/rafaeltab/wallpaperdb/pull/${assertion.pr}` &&
     /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName) &&
-    evidenceReady(body, current.url, assertion.commit, checks)
+    recordedEvidence(body, current.url, assertion.commit) &&
+    passingChecks(checks, ignored)
   );
 }
-function evidenceReady(
-  body: string,
-  url: string,
-  commit: string,
-  checks: ReturnType<typeof normalizeChecks>
-) {
-  return recordedEvidence(body, url, commit) && passingChecks(checks);
-}
-
 function recordedEvidence(body: string, url: string, commit: string) {
   return body.includes(url) && body.includes(commit);
 }

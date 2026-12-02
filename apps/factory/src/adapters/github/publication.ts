@@ -2,7 +2,7 @@ import { Effect } from 'effect';
 import { z } from 'zod';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { observeLanding } from './landing.js';
-import { requiredChecks, passingChecks, normalizeChecks } from './checks.js';
+import { eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
 const schema = z.array(
   z.object({
     url: z.string().url(),
@@ -31,7 +31,8 @@ const schema = z.array(
 export function publication(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   base: string,
-  known?: { readonly url: string }
+  known?: { readonly url: string },
+  readIgnoredCiChecks?: () => Promise<readonly string[]>
 ): Issues['pullRequest'] {
   return (intent) =>
     Effect.tryPromise({
@@ -42,9 +43,10 @@ export function publication(
         if (prs.length !== 1 || !pr || !matches(pr, intent.branch))
           return { kind: 'ambiguous' as const };
         if (unexpectedTarget(pr, base, known)) return { kind: 'ambiguous' as const };
-        const checks = normalizeChecks(pr.statusCheckRollup);
-        const passed = passingChecks(checks);
-        const progress = await workflowProgress(pr, gh, signal);
+        const ignored = (await readIgnoredCiChecks?.()) ?? [];
+        const checks = eligibleChecks(pr.statusCheckRollup, ignored);
+        const passed = passingChecks(normalizeChecks(checks), ignored);
+        const progress = await workflowProgress(pr.headRefOid, checks, gh, signal);
         const landing = await observeLanding(gh, pr, intent.issue, signal);
         const manual = publicationManual(pr, base, landing.landed);
         return {
@@ -61,7 +63,7 @@ export function publication(
                   ? ('pending' as const)
                   : ('unknown' as const),
           ci: {
-            failed: ciFailed(pr),
+            failed: pr.state === 'OPEN' && checks.some(ciFailed),
             progress,
           },
           ready: ready(pr, passed) && !manual,
@@ -88,10 +90,6 @@ function ready(pr: z.infer<typeof schema>[number], passed: boolean) {
   return pr.state === 'OPEN' && !pr.isDraft && pr.mergeable === 'MERGEABLE' && passed;
 }
 
-function applicable(name: string) {
-  return requiredChecks.includes(name) || name.startsWith('codecov/');
-}
-
 const jobsSchema = z.object({
   total_count: z.number().int(),
   jobs: z.array(
@@ -114,13 +112,11 @@ const jobsSchema = z.object({
   ),
 });
 async function workflowProgress(
-  pr: z.infer<typeof schema>[number],
+  head: string,
+  checks: z.infer<typeof schema>[number]['statusCheckRollup'],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   signal: AbortSignal
 ) {
-  const checks = pr.statusCheckRollup.filter((check) =>
-    applicable('name' in check ? check.name : check.context)
-  );
   const runs = workflowRuns(checks);
   const progress = checks.map((check) => JSON.stringify(check));
   for (const run of runs) {
@@ -132,10 +128,15 @@ async function workflowProgress(
     );
     if (
       result.total_count !== result.jobs.length ||
-      result.jobs.some((job) => job.head_sha !== pr.headRefOid || String(job.run_id) !== run)
+      result.jobs.some((job) => job.head_sha !== head || String(job.run_id) !== run)
     )
       throw new Error('Incomplete or stale CI job observation');
-    progress.push(JSON.stringify(result.jobs.sort((a, b) => a.id - b.id)));
+    const eligibleJobs = result.jobs.filter((job) =>
+      checks.some(
+        (check) => 'name' in check && check.detailsUrl?.endsWith(`/runs/${run}/job/${job.id}`)
+      )
+    );
+    progress.push(JSON.stringify(eligibleJobs.sort((a, b) => a.id - b.id)));
   }
   return JSON.stringify(progress.sort());
 }
@@ -204,20 +205,13 @@ function unexpectedTarget(
   return pr.state === 'OPEN' && pr.baseRefName !== base && known?.url !== pr.url;
 }
 
-function ciFailed(pr: z.infer<typeof schema>[number]) {
-  return (
-    pr.state === 'OPEN' &&
-    pr.statusCheckRollup.some(
-      (check) =>
-        applicable('name' in check ? check.name : check.context) &&
-        ('name' in check
-          ? check.status === 'COMPLETED' &&
-            ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(
-              check.conclusion ?? ''
-            )
-          : ['FAILURE', 'ERROR'].includes(check.state))
-    )
-  );
+function ciFailed(check: z.infer<typeof schema>[number]['statusCheckRollup'][number]) {
+  return 'name' in check
+    ? check.status === 'COMPLETED' &&
+        ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(
+          check.conclusion ?? ''
+        )
+    : ['FAILURE', 'ERROR'].includes(check.state);
 }
 
 function manualPublication(manual: boolean, lifecycle: string | undefined) {

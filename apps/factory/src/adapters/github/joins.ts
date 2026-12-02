@@ -25,7 +25,7 @@ import {
   initializeNamespace,
 } from '../../platform/index.js';
 import { t3Restacker } from '../t3/index.js';
-import { normalizeChecks, passingChecks } from './checks.js';
+import { eligibleChecks, normalizeChecks, passingChecks } from './checks.js';
 import { runInContext, admitRecovery } from './context.js';
 import { landingEvidence } from './landing.js';
 import { refreshBoundary, retainedBoundary } from './maintenance-boundary.js';
@@ -58,6 +58,7 @@ type Layer = z.infer<typeof layer>;
 type Intent = z.infer<typeof intent>;
 type RepairAuthority = { request: StageRequest; evidence: StageEvidence };
 export interface JoinConfiguration {
+  readonly readIgnoredCiChecks?: () => Promise<readonly string[]>;
   readonly readExecution?: () => Promise<
     import('../../capabilities/job/index.js').ExecutionSettings | undefined
   >;
@@ -1364,7 +1365,9 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
         )
       );
     if (observed.headRefOid !== item.next) return false;
-    if (!passingChecks(normalizeChecks(observed.statusCheckRollup))) return false;
+    const ignored = (await config.readIgnoredCiChecks?.()) ?? [];
+    const checks = eligibleChecks(observed.statusCheckRollup, ignored);
+    if (!passingChecks(normalizeChecks(checks), ignored)) return false;
     await publish(dir, `ci-${item.next}.json`, { commit: item.next, tree: item.tree });
     return true;
   };

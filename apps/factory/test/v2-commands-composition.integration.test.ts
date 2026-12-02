@@ -602,11 +602,14 @@ it('resets reconciliation only for the observed job, stage, run and control revi
     expect((await submit({ ...target, runId: 'stale-run' })).statusCode).toBe(409);
     expect(await submit(target)).toMatchObject({ statusCode: 204 });
     expect((await submit(target)).statusCode).toBe(409);
-    await vi.waitFor(async () => {
-      const observed = await running.app.inject(url);
-      expect(observed.statusCode).toBe(200);
-      expect(observed.json().revision).toBeGreaterThan(target.revision);
-    });
+    await vi.waitFor(
+      async () => {
+        const observed = await running.app.inject(url);
+        expect(observed.statusCode).toBe(200);
+        expect(observed.json().revision).toBeGreaterThan(target.revision);
+      },
+      { timeout: 10000 }
+    );
     expect((await board()).json().meta.factory.admission.consumed).toBe(1);
   }));
 

@@ -144,6 +144,18 @@ export function actionScheduler({
         refreshJobs ? admissions : [],
         (admission) =>
           Effect.gen(function* () {
+            const action = admission.actionId ? runningById.get(admission.actionId) : undefined;
+            const publication = action
+              ? yield* runner.readPublication(action).pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning('Accepted publication is unavailable', {
+                      id: action.id,
+                      operation: error.operation,
+                    }).pipe(Effect.as(undefined))
+                  )
+                )
+              : undefined;
+            if (action && publication) yield* updateAction(action.id, publication);
             const job = yield* observeJob(admission).pipe(
               Effect.catch((error) =>
                 Effect.logWarning('Admission observation remains unavailable', {
@@ -153,8 +165,7 @@ export function actionScheduler({
               )
             );
             yield* recordObservation(admission, job);
-            const action = admission.actionId ? runningById.get(admission.actionId) : undefined;
-            if (action && job) yield* run(action, admission, job);
+            if (action && job && !publication) yield* run(action, admission, job);
           }),
         { concurrency: 4, discard: true }
       );

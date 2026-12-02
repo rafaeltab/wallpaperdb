@@ -1,5 +1,5 @@
-import { Effect } from 'effect';
-import type { Start, Unavailable } from '../job/index.js';
+import { Effect, Semaphore } from 'effect';
+import type { Start, Status, Unavailable } from '../job/index.js';
 import type { ActionRecord } from './action-contract.js';
 import { failAction } from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
@@ -23,7 +23,7 @@ export function actionScheduler({
     id: string,
     result:
       | Extract<ActionRecord, { state: 'published' }>['result']
-      | { reason: string; release?: boolean }
+      | { reason: string; release?: boolean; abandonedJobId?: string }
   ) =>
     Effect.gen(function* () {
       for (;;) {
@@ -39,11 +39,17 @@ export function actionScheduler({
                   ? { action: record.action, state: 'published' as const, result }
                   : record
               );
+        const admission = state.admissions.find((candidate) => candidate.actionId === id);
+        const abandoned =
+          'abandonedJobId' in result && result.abandonedJobId && admission
+            ? { admission, jobId: result.abandonedJobId }
+            : undefined;
         if (
           yield* store.save({
             ...state,
             revision: state.revision + 1,
             actions: next,
+            released: abandoned ? [...(state.released ?? []), abandoned] : state.released,
             admissions:
               'release' in result && result.release
                 ? state.admissions.filter((admission) => admission.actionId !== id)
@@ -55,45 +61,72 @@ export function actionScheduler({
     });
   return () =>
     Effect.gen(function* () {
-      let snapshot = yield* status();
-      for (const record of snapshot.state.actions ?? []) {
-        if (
-          record.state !== 'queued' ||
-          !hasCapacity(snapshot) ||
-          snapshot.state.cycle?.selected?.length
-        )
-          continue;
-        if (
-          !record.action.dependsOn.every((id) =>
-            snapshot.state.actions?.some(
-              (dependency) => dependency.action.id === id && dependency.state === 'published'
-            )
-          )
-        )
-          continue;
-        const resolved = yield* runner.resolve(record.action).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning('Action base observation failed', {
-              id: record.action.id,
-              operation: error.operation,
-            }).pipe(Effect.as({ kind: 'blocked' as const }))
-          )
-        );
-        if (resolved.kind === 'failed') yield* updateAction(record.action.id, resolved);
-        if (
-          resolved.kind === 'resolved' &&
-          !locallyBlocked(resolved.command.includeCodeFromIssues ?? [], snapshot.jobs)
-        )
-          yield* reserve(resolved.command, snapshot);
-        snapshot = yield* status();
-      }
-      yield* Effect.forEach(
-        (snapshot.state.actions ?? []).filter((record) => record.state === 'running'),
-        ({ action }) =>
+      const observed = yield* status();
+      const reservations = yield* Semaphore.make(1);
+      const jobsByIssue = new Map(
+        observed.state.admissions.map((admission, index) => [
+          admission.issue,
+          { admission, job: observed.jobs[index] },
+        ])
+      );
+      const claim = (command: Start) =>
+        reservations.withPermits(1)(
           Effect.gen(function* () {
-            const admission = snapshot.state.admissions.find(
+            const state = yield* store.read();
+            const jobs = state.admissions.map((admission): Status => {
+              const previous = jobsByIssue.get(admission.issue);
+              return previous?.admission.actionId === admission.actionId &&
+                previous?.admission.generation === admission.generation &&
+                previous?.job
+                ? previous.job
+                : { kind: 'empty' };
+            });
+            const snapshot = { ...observed, state, jobs };
+            if (
+              state.cycle?.selected?.length ||
+              !state.actions?.some(
+                (record) => record.action.id === command.actionId && record.state === 'queued'
+              ) ||
+              locallyBlocked(command.includeCodeFromIssues ?? [], jobs) ||
+              !(yield* reserve(command, snapshot))
+            )
+              return undefined;
+            return (yield* store.read()).admissions.find(
+              (admission) => admission.actionId === command.actionId
+            );
+          })
+        );
+      yield* Effect.forEach(
+        observed.state.actions ?? [],
+        (record) =>
+          Effect.gen(function* () {
+            const { action } = record;
+            let admission = observed.state.admissions.find(
               (candidate) => candidate.actionId === action.id
             );
+            if (record.state === 'queued') {
+              if (!hasCapacity(observed) || observed.state.cycle?.selected?.length) return;
+              if (
+                !action.dependsOn.every((id) =>
+                  observed.state.actions?.some(
+                    (dependency) => dependency.action.id === id && dependency.state === 'published'
+                  )
+                )
+              )
+                return;
+              const resolved = yield* runner.resolve(action).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning('Action base observation failed', {
+                    id: action.id,
+                    operation: error.operation,
+                  }).pipe(Effect.as({ kind: 'blocked' as const }))
+                )
+              );
+              if (resolved.kind === 'failed') yield* updateAction(action.id, resolved);
+              if (resolved.kind !== 'resolved') return;
+              admission = yield* claim(resolved.command);
+              if (!admission) return;
+            } else if (record.state !== 'running') return;
             if (!admission) {
               yield* updateAction(action.id, { reason: 'Implementation admission was released' });
               return;
@@ -108,7 +141,7 @@ export function actionScheduler({
             );
             if (result.kind !== 'pending') yield* updateAction(action.id, result);
           }),
-        { concurrency: 4, discard: true }
+        { concurrency: 'unbounded', discard: true }
       );
     });
 }

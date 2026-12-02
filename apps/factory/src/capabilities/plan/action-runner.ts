@@ -1,5 +1,12 @@
 import { Effect } from 'effect';
-import { eligible, type Issues, type Start, type Status, type Unavailable } from '../job/index.js';
+import {
+  eligible,
+  implementationBaseSuperseded,
+  type Issues,
+  type Start,
+  type Status,
+  type Unavailable,
+} from '../job/index.js';
 import {
   includedIssues,
   matchesImplementationBase,
@@ -16,7 +23,12 @@ type Resolution =
 type ActionOutcome =
   | PublishedActionResult
   | { readonly kind: 'pending' }
-  | { readonly kind: 'failed'; readonly reason: string; readonly release?: boolean };
+  | {
+      readonly kind: 'failed';
+      readonly reason: string;
+      readonly release?: boolean;
+      readonly abandonedJobId?: string;
+    };
 
 export interface ActionRunner {
   resolve(action: ProposedAction): Effect.Effect<Resolution, Unavailable>;
@@ -39,8 +51,14 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
         const { prerequisite, selectionBase } = facts;
         if (facts.joinRequired)
           return { kind: 'failed', reason: 'Proposed base requires a legacy join' } as const;
-        if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase)
+        if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase) {
+          if (
+            action.base.kind === 'pr' &&
+            (yield* implementationBaseSuperseded(issues, action.base.pr, action.base.head))
+          )
+            return { kind: 'failed', reason: 'Proposed PR base was superseded' } as const;
           return { kind: 'blocked' } as const;
+        }
         const { base, prBase, evidence, pullRequest } = prerequisite;
         if (!matchesImplementationBase(action.base, prerequisite, selectionBase))
           return { kind: 'failed', reason: 'Resolved base differs from proposed base' } as const;
@@ -90,18 +108,20 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
 function implementationOutcome(action: ProposedAction, status: Status): ActionOutcome {
   if (status.kind !== 'job' || status.intent.actionId !== action.id) return { kind: 'pending' };
   const publication = status.publication;
-  if (publication) {
-    const number = /^https:\/\/github\.com\/rafaeltab\/wallpaperdb\/pull\/([1-9]\d*)$/.exec(
-      publication.url
-    )?.[1];
-    if (number)
-      return {
-        kind: 'published-pr',
-        pr: Number(number),
-        url: publication.url,
-        head: publication.commit,
-      };
-  }
+  if (publication)
+    return {
+      kind: 'published-pr',
+      pr: publication.pr,
+      url: publication.url,
+      head: publication.commit,
+    };
+  if (status.launchRejected)
+    return {
+      kind: 'failed',
+      reason: 'Unclaimed implementation lost authorization',
+      release: true,
+      abandonedJobId: status.intent.id,
+    };
   if (status.cancelled || status.delivery?.activity === 'cancelled')
     return { kind: 'failed', reason: 'Implementation cancelled' };
   if (status.delivery?.landed)

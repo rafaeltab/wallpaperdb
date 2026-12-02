@@ -1,7 +1,14 @@
 /** A plan names existing, CI-eligible code by its exact published comparison. */
 export type ImplementationBase =
   | { readonly kind: 'main' }
-  | { readonly kind: 'pr'; readonly issue: number; readonly pr: number; readonly head: string };
+  | {
+      readonly kind: 'pr';
+      readonly issue: number;
+      readonly pr: number;
+      readonly head: string;
+      /** Other issue code that must already be contained in this exact head. */
+      readonly includes?: readonly number[];
+    };
 
 export interface ImplementationAction {
   readonly id: string;
@@ -28,7 +35,7 @@ export type ActionRecord = { readonly action: ProposedAction } & (
 );
 
 export const includedIssues = (action: ImplementationAction): readonly number[] =>
-  action.base.kind === 'pr' ? [action.base.issue] : [];
+  action.base.kind === 'pr' ? [action.base.issue, ...(action.base.includes ?? [])] : [];
 
 export function matchesImplementationBase(
   expected: ImplementationBase,

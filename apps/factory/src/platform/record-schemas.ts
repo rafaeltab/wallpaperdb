@@ -175,9 +175,9 @@ const controlSchema = z
     claimed: z.array(z.number().int().nonnegative()),
     publication: z
       .object({
+        pr: z.number().int().positive().safe(),
         url: z.string().url(),
         commit: z.string().regex(/^[a-f0-9]{40}$/),
-        base: z.string().optional(),
       })
       .strict()
       .optional(),

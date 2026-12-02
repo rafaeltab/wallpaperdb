@@ -1,7 +1,7 @@
 import { Effect, Deferred, Option } from 'effect';
 import { expect } from 'vitest';
 import { Unavailable } from '../../src/capabilities/job/index.js';
-import type { ScheduleStore } from '../../src/capabilities/plan/index.js';
+import type { ScheduleState, ScheduleStore } from '../../src/capabilities/plan/index.js';
 export async function scheduleContract(store: ScheduleStore, reopen: () => ScheduleStore) {
   expect(await Effect.runPromise(store.read())).toEqual({
     revision: -1,
@@ -10,13 +10,34 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
     paused: false,
     admissions: [],
   });
-  const first = {
+  const first: ScheduleState = {
     revision: 0,
     concurrency: -1,
     allowance: 3,
     paused: true,
     resuming: [{ issue: 1, index: 0, questionId: 'q', run: { id: 'run-1', ordinal: 1 } }],
-    admissions: [{ issue: 1, base: 'a'.repeat(40), context: 'Approved scope' }],
+    admissions: [
+      { issue: 1, actionId: 'published-action', base: 'a'.repeat(40), context: 'Approved scope' },
+    ],
+    actions: [
+      {
+        action: {
+          id: 'published-action',
+          kind: 'implement',
+          issue: 1,
+          reason: 'Approved scope',
+          base: { kind: 'main' },
+          dependsOn: [],
+        },
+        state: 'published',
+        result: {
+          kind: 'published-pr',
+          pr: 102,
+          head: 'b'.repeat(40),
+          url: 'https://github.com/rafaeltab/wallpaperdb/pull/102',
+        },
+      },
+    ],
     cycle: {
       requestId: 'retained-cycle',
       startedAt: 1,
@@ -46,6 +67,7 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
     paused: true,
     resuming: [{ issue: 1, index: 0, questionId: 'q', run: { id: 'run-1', ordinal: 1 } }],
     admissions: first.admissions,
+    actions: first.actions,
     cycle: first.cycle,
     recovering: first.recovering,
     released: first.released,

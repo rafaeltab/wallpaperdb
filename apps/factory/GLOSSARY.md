@@ -4,7 +4,7 @@ The Software Factory coordinates trusted implementation issues through verified 
 
 ## Language
 
-Action planning, managed rebases, and landing below describe the accepted target for [#912](https://github.com/rafaeltab/wallpaperdb/issues/912).
+The terms for action planning, managed rebases, and landing describe the accepted target design.
 
 **Factory agnostic**:
 Applicable independently of the particular Software Factory's project and workflow policies.

@@ -284,6 +284,7 @@ test("shared tooling is invoked through the scripts workspace", () => {
 
 test("local infrastructure owns its stream setup test", () => {
 	const task = plannedTask("test-unit", "infra-local", "test:unit");
+	expect(task.dependencies).toContain("@wallpaperdb/vitest-config#build");
 	const manifest = JSON.parse(readFileSync("infra/package.json", "utf8"));
 	expect(manifest.scripts["test:unit"]).toBeTruthy();
 	expect(Object.hasOwn(task.inputs, "nats/init/setup-streams.sh")).toBeTruthy();

@@ -1,3 +1,4 @@
+import type { Facts } from '../observe/index.js';
 import type { BoardPlan } from './contract.js';
 import type { PlanDetails, BoardSnapshot, PlanAttempt, Tables } from './model.js';
 import { entity, issueId, timestamp, unknown } from './values.js';
@@ -5,7 +6,7 @@ import { coverageFor } from './coverage.js';
 export function includePlan(
   snapshot: BoardSnapshot,
   detail: PlanDetails,
-  providerAvailable: boolean
+  facts?: Facts
 ): BoardSnapshot {
   return {
     ...snapshot,
@@ -33,7 +34,7 @@ export function includePlan(
             ],
           }
         : undefined,
-      coverage: coverageFor(detail.entities.issues, providerAvailable),
+      coverage: coverageFor(detail.entities.issues, facts, snapshot.meta.factory.permissions),
     },
     entities: {
       ...snapshot.entities,

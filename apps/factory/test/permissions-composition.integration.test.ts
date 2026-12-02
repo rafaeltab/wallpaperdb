@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import { fileStore, sqliteObservations } from '../src/adapters/store/index.js';
+import { fileStore, sqliteAttemptStore, sqliteObservations } from '../src/adapters/store/index.js';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import type { FactoryV2Snapshot } from '../src/http/index.js';
@@ -14,6 +14,24 @@ it('serves permission diagnostics and issue reads while denying automatic and ma
     const state = host.directory + '/state';
     const updatedAt = new Date().toISOString();
     const retainedAt = Date.parse(updatedAt) - 60_000;
+    const attempts = sqliteAttemptStore(state);
+    const attempt = {
+      id: '8c71edeb-14d1-4899-9bcb-040c4bf0a152',
+      revision: 0,
+      startedAt: retainedAt,
+      deadline: 0,
+      phase: 'discovery' as const,
+    };
+    await Effect.runPromise(attempts.create(attempt));
+    await Effect.runPromise(
+      attempts.save({
+        ...attempt,
+        revision: 1,
+        phase: 'failed',
+        finishedAt: retainedAt,
+        detail: 'Previous plan unavailable',
+      })
+    );
     await Effect.runPromise(
       fileStore(state).reserve({
         id: 'retained-job',

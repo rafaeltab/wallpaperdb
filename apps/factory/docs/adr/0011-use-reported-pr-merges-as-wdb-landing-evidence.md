@@ -1,6 +1,6 @@
 # Use reported PR merges as WDB landing evidence
 
-[GitHub delivery to main](0014-recognize-github-delivery-to-main.md) supersedes this landing policy in the accepted target for #912.
+[GitHub delivery to main](0014-recognize-github-delivery-to-main.md) supersedes this landing policy in the accepted target design.
 
 Accepted for the WDB factory rewrite in the resolution of [Define the factory library and WallpaperDB consumer responsibilities](https://github.com/rafaeltab/wallpaperdb/issues/806#issuecomment-7013886515). WDB considers an associated PR reported as merged by GitHub to be landed, without requiring its individual target to be the default branch or independently verifying its merge result in default-branch history. This keeps landing recognition independent of commit ancestry and merge strategy while accommodating [GitHub stack merges](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-stacked-pull-requests), which can deliver several PRs together.
 

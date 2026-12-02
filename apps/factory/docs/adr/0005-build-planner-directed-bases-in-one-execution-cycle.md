@@ -1,6 +1,6 @@
 # Build planner-directed bases in one execution cycle
 
-[Explicit action plans](0012-execute-explicit-action-plans.md) supersede batch-owned base preparation in the accepted target for #912.
+[Explicit action plans](0012-execute-explicit-action-plans.md) supersede batch-owned base preparation in the accepted target design.
 
 Accepted direction, with implementation tracked in [issue #735](https://github.com/rafaeltab/wallpaperdb/issues/735). The planner selects a mutually executable batch bounded by available concurrency and remaining admissions, and identifies existing issue code to include in each execution base. An empty inclusion list means freshly fetched `origin/main`. The factory verifies and constructs the requested bases, including automatic joins when necessary, rather than inferring additional issue inclusions. This refines the planning boundary in [ADR 0001](0001-keep-execution-authority-in-the-factory.md) while preserving factory execution authority and the verification policy in [ADR 0003](0003-linearize-verified-unmerged-prerequisites.md).
 

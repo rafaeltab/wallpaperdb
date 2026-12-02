@@ -1,6 +1,6 @@
 # Publish managed rebases without waiting for CI
 
-Accepted target for [#912](https://github.com/rafaeltab/wallpaperdb/issues/912).
+Accepted target design.
 
 Requiring new validation and review for every rewritten head repeats checks on unchanged implementations and delays the rest of the stack. A managed rebase moves one PR onto a branch or PR destination. It pins the old replay boundary, destination, and expected head through publication. It tries Git in an isolated worktree, aborts on conflict and uses an agent to resolve it. It pushes with an explicit expected-head lease and reconciles the requested PR target before completing. A rejected lease calls for re-observation.
 

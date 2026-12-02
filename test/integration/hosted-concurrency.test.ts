@@ -1,26 +1,41 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test } from 'vitest';
-import { createVitest, parseCLI } from 'vitest/node';
 
 const repository = fileURLToPath(new URL('../../', import.meta.url));
+const workspace = path.join(repository, 'apps/ingestor');
+const manifestPath = path.join(workspace, 'package.json');
+const requireFromIngestor = createRequire(manifestPath);
+// The native worker and the test file must import the same Vitest installation.
+const { createVitest, parseCLI }: typeof import('vitest/node') = await import(
+  pathToFileURL(requireFromIngestor.resolve('vitest/node')).href
+);
+const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+const { options } = parseCLI(manifest.scripts['test:integration']);
+if (typeof options.config !== 'string') {
+  throw new Error('Expected the Ingestor integration task to select a Vitest config');
+}
+const instrumentation = {
+  ...options,
+  config: path.resolve(workspace, options.config),
+  coverage: { enabled: false },
+  watch: false,
+};
+const outageTest = 'dist/compiled/test/instrumentation/telemetry-availability.integration.test.js';
 
 test('all ten independently containerized outage cases opt into bounded scheduling', async () => {
-  const root = path.join(repository, 'apps/ingestor');
   const runner = await createVitest({
-    root,
-    project: ['ingestor-instrumentation'],
-    watch: false,
+    ...instrumentation,
+    root: workspace,
     reporters: [],
   });
   try {
-    const result = await runner.collect(
-      ['test/instrumentation/telemetry-availability.integration.test.ts'],
-      { staticParse: false }
-    );
+    const result = await runner.collect([outageTest], { staticParse: false });
     expect(result.unhandledErrors).toEqual([]);
+    expect(result.testModules.flatMap((module) => module.errors())).toEqual([]);
     const cases = result.testModules.flatMap((module) => [...module.children.allTests()]);
     expect(cases).toHaveLength(10);
     expect(cases.every((test) => test.options.concurrent)).toBe(true);
@@ -43,11 +58,17 @@ test.each([
   try {
     if (hosted === undefined) delete process.env.GITHUB_ACTIONS;
     else process.env.GITHUB_ACTIONS = hosted;
-    await mkdir(path.join(root, 'test/instrumentation'), { recursive: true });
+    await mkdir(path.join(root, path.dirname(outageTest)), { recursive: true });
+    await mkdir(path.join(root, 'node_modules'));
+    await symlink(
+      path.dirname(requireFromIngestor.resolve('vitest/package.json')),
+      path.join(root, 'node_modules/vitest')
+    );
+    await writeFile(path.join(root, 'package.json'), '{"type":"module"}');
     await writeFile(
-      path.join(root, 'test/instrumentation/telemetry-availability.integration.test.ts'),
+      path.join(root, outageTest),
       `
-      import { afterAll, it } from ${JSON.stringify(path.join(repository, 'node_modules/vitest/dist/index.js'))};
+      import { afterAll, it } from 'vitest';
       import { writeFileSync } from 'node:fs';
       let active = 0;
       let peak = 0;
@@ -64,18 +85,16 @@ test.each([
       afterAll(() => writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify({ active, completed, peak })));
     `
     );
-    const workspace = path.join(repository, 'apps/ingestor');
-    const manifest = JSON.parse(await readFile(path.join(workspace, 'package.json'), 'utf8'));
     const runner = await createVitest({
-      ...parseCLI(manifest.scripts['test:integration']).options,
+      ...instrumentation,
       root,
-      config: path.join(workspace, 'vitest.config.ts'),
-      watch: false,
       reporters: [],
     });
     try {
       await runner.start();
-      expect(runner.state.getFiles().map((file) => file.result?.state)).toEqual(['pass']);
+      const files = runner.state.getFiles();
+      expect(files.flatMap((file) => file.result?.errors ?? [])).toEqual([]);
+      expect(files.map((file) => file.result?.state)).toEqual(['pass']);
       expect(runner.state.getUnhandledErrors()).toEqual([]);
       expect(JSON.parse(await readFile(resultPath, 'utf8'))).toEqual({
         active: 0,

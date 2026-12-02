@@ -84,3 +84,22 @@ test("allows one shared yield* and different suspension forms", () => {
 	);
 	expect(diagnostics).toEqual([]);
 });
+
+test.each([
+	["cached", "condition ? cached : await load()", 1],
+	["condition ? cached : await load()", "cached", 0],
+])(
+	"uses only the final initializer before the guard (%s, %s)",
+	(first, last, expected) => {
+		const diagnostics = lint(
+			`async function run() {
+			const first = ${first}, last = ${last};
+			if (last) publish(last);
+		}`,
+			{},
+			"src/example.ts",
+		);
+		expect(diagnostics).toHaveLength(expected);
+		if (expected > 0) expect(diagnostics[0].message).toContain(warning);
+	},
+);

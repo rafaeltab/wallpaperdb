@@ -74,6 +74,7 @@ export function controlledStore(): JobStore {
         intent = value;
         return true;
       }),
+    launchClaimed: () => Effect.sync(() => launched),
     claimLaunch: () =>
       Effect.sync(() => {
         if (launched) return false;

@@ -775,13 +775,14 @@ test.each([undefined, identifier("tag")])(
 	"retains raw and empty template chunks with tag %s",
 	(tag) => {
 		const expression = identifier("value");
+		const interpolation = `\${${expression.text}}`;
 		const tree = syntaxTree({
 			kind: "JS_TEMPLATE_EXPRESSION",
-			text: tag ? "tag`raw${value}`" : "`raw${value}`",
+			text: `${tag?.text ?? ""}\`raw${interpolation}\``,
 			tag,
 			elements: [
 				{ kind: "JS_TEMPLATE_CHUNK_ELEMENT", text: "raw" },
-				{ kind: "JS_TEMPLATE_ELEMENT", text: "${value}", expression },
+				{ kind: "JS_TEMPLATE_ELEMENT", text: interpolation, expression },
 			],
 		} as unknown as NativeNode);
 		expect(tree.type).toBe(
@@ -894,7 +895,8 @@ test.each([
 		};
 		const scope = {
 			parent: () => undefined,
-			getBinding: () => ({ syntax: () => declaration }),
+			getBinding: (name: string) =>
+				name === "check" ? { syntax: () => declaration } : undefined,
 		} as unknown as Scope;
 		const parsed = parseAssertion(expression, scope, {
 			vitest: { vitestImports: [...patterns] },
@@ -1068,7 +1070,9 @@ test.each([
 test("follows a test alias and reports shared retry options only once", () => {
 	const alias = initializedVariable(
 		"run",
-		call(member(identifier("test"), "each"), [literal(1)]),
+		call(member(identifier("test"), "each"), [
+			{ kind: "JS_ARRAY_EXPRESSION", text: "[1]", elements: [literal(1)] },
+		]),
 	);
 	const options = initializedVariable(
 		"params",
@@ -1102,4 +1106,102 @@ test("follows a test alias and reports shared retry options only once", () => {
 			}),
 		}),
 	).toEqual(["retry"]);
+});
+
+test.each([
+	["ordinary callback", undefined, ["expectInFloatingPromise"]],
+	["done callback", { kind: "JS_IDENTIFIER_BINDING", text: "done" }, []],
+] as const)("tracks assertion promises in an %s", (_, parameters, expected) => {
+	const promise = call(member(identifier("work"), "then"), [
+		arrow(assertion()),
+	]);
+	const body = block([statement(promise)]);
+	const callback = {
+		...arrow(body),
+		text: parameters ? `done=>${body.text}` : `()=>${body.text}`,
+		parameters,
+	};
+	const testCall = call(identifier("test"), [literal("case"), callback]);
+	expect(diagnose(validExpectInPromise, [statement(testCall)])).toEqual(
+		expected,
+	);
+});
+
+test("awaiting a tracked promise in a nested block consumes it", () => {
+	const chain = call(member(identifier("work"), "then"), [arrow(assertion())]);
+	const declaration = initializedVariable("pending", chain);
+	const nested = {
+		...block([statement(awaited(identifier("pending")))]),
+		kind: "JS_BLOCK_STATEMENT",
+	};
+	const body = block([declaration, nested]);
+	const callback = { ...arrow(body), text: `async () => ${body.text}` };
+	expect(
+		diagnose(validExpectInPromise, [
+			statement(call(identifier("test"), [literal("case"), callback])),
+		]),
+	).toEqual([]);
+});
+
+test.each([
+	["matching promise", "pending", []],
+	["unrelated promise", "other", ["expectInFloatingPromise"]],
+] as const)("tracks an async assertion on the %s", (_, name, expected) => {
+	const chain = call(member(identifier("work"), "then"), [arrow(assertion())]);
+	const declaration = initializedVariable("pending", chain);
+	const assertionCall = assertion(["resolves"], [identifier(name)]);
+	expect(
+		diagnose(validExpectInPromise, [
+			statement(registration([declaration, statement(assertionCall)])),
+		]),
+	).toEqual(expected);
+});
+
+test("terminates retry lookup when initializer aliases form a cycle", () => {
+	const first = initializedVariable("first", identifier("second"));
+	const second = initializedVariable("second", identifier("first"));
+	const statements = [
+		first,
+		second,
+		statement(
+			call(identifier("first"), [
+				literal("case"),
+				object([property("retry", literal(1))]),
+				arrow(block([])),
+			]),
+		),
+	];
+	const declarations = Object.fromEntries(
+		[first, second].map((node) => {
+			const [declarator] = node.declarators as Input[];
+			const id = declarator.id as Input;
+			return [id.text, { ...id, parent: declarator, ancestors: () => [] }];
+		}),
+	);
+	expect(
+		diagnose(noRetries, statements, {
+			model: retryBindingModel(statements, declarations),
+		}),
+	).toEqual([]);
+});
+
+test("recognizes a tagged registration chain", () => {
+	const tag = member(identifier("test"), "each");
+	const row = literal(1);
+	const interpolation = `\${${row.text}}`;
+	const table = {
+		kind: "JS_TEMPLATE_EXPRESSION",
+		text: `test.each\`value\n${interpolation}\``,
+		tag,
+		elements: [
+			{ kind: "JS_TEMPLATE_CHUNK_ELEMENT", text: "value\n" },
+			{ kind: "JS_TEMPLATE_ELEMENT", text: interpolation, expression: row },
+		],
+	};
+	const testCall = call(table, [
+		literal("case"),
+		object([property("retry", literal(1))]),
+		arrow(block([])),
+	]);
+	expect(diagnose(noRetries, [statement(testCall)])).toEqual(["retry"]);
 });

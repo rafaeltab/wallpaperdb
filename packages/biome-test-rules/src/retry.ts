@@ -94,7 +94,9 @@ export default {
 				const initializer = variableInitializer(definition(context, node));
 				if (initializer) inspectOptions(initializer, seen);
 			} else if (node.type === "ObjectExpression") {
-				for (const property of node.properties) inspectProperty(property, seen);
+				node.properties.forEach((property) => {
+					inspectProperty(property, seen);
+				});
 			}
 		}
 

@@ -143,16 +143,19 @@ test.each([
 test.each([
 	[
 		"quoted property",
+		"JS_PROPERTY_OBJECT_MEMBER",
 		{ kind: "JS_LITERAL_MEMBER_NAME", value: "'nodeLoader'" },
 		true,
 	],
 	[
 		"shorthand property",
+		"JS_SHORTHAND_PROPERTY_OBJECT_MEMBER",
 		{ kind: "JS_REFERENCE_IDENTIFIER", valueToken: "viteModuleRunner" },
 		true,
 	],
 	[
 		"static computed property",
+		"JS_PROPERTY_OBJECT_MEMBER",
 		{
 			kind: "JS_COMPUTED_MEMBER_NAME",
 			expression: {
@@ -164,6 +167,7 @@ test.each([
 	],
 	[
 		"dynamic computed property",
+		"JS_PROPERTY_OBJECT_MEMBER",
 		{
 			kind: "JS_COMPUTED_MEMBER_NAME",
 			expression: { kind: "JS_IDENTIFIER_EXPRESSION" },
@@ -172,31 +176,23 @@ test.each([
 	],
 	[
 		"ordinary property",
+		"JS_PROPERTY_OBJECT_MEMBER",
 		{ kind: "JS_LITERAL_MEMBER_NAME", value: "pool" },
 		false,
 	],
-	["missing property name", undefined, false],
-] as const)(
-	"checks runner overrides in a %s",
-	(description, name, rejected) => {
-		const kind =
-			description === "shorthand property"
-				? "JS_SHORTHAND_PROPERTY_OBJECT_MEMBER"
-				: "JS_PROPERTY_OBJECT_MEMBER";
-		const member = { kind, name };
-		rules.noVitestRunnerOverride.run(
-			member as unknown as Parameters<
-				typeof rules.noVitestRunnerOverride.run
-			>[0],
-			context("vitest.config.ts"),
-		);
-		expect(diagnostics).toHaveLength(Number(rejected));
-		if (rejected) {
-			expect(diagnostics[0].node).toBe(member);
-			expect(diagnostics[0].severity).toBe("error");
-		}
-	},
-);
+	["missing property name", "JS_PROPERTY_OBJECT_MEMBER", undefined, false],
+] as const)("checks runner overrides in a %s", (_, kind, name, rejected) => {
+	const member = { kind, name };
+	rules.noVitestRunnerOverride.run(
+		member as unknown as Parameters<typeof rules.noVitestRunnerOverride.run>[0],
+		context("vitest.config.ts"),
+	);
+	expect(diagnostics).toHaveLength(Number(rejected));
+	if (rejected) {
+		expect(diagnostics[0].node).toBe(member);
+		expect(diagnostics[0].severity).toBe("error");
+	}
+});
 
 const sync = { kind: "JS_IDENTIFIER_EXPRESSION" };
 const awaited = { kind: "JS_AWAIT_EXPRESSION" };
@@ -215,7 +211,7 @@ const parens = (expression: object) => ({
 });
 
 test.each([
-	["both await", conditional(parens(awaited), awaited), true],
+	["both await", conditional(parens(parens(awaited)), awaited), true],
 	["both delegated yield", conditional(delegated, delegated), true],
 	["different suspension", conditional(awaited, delegated), false],
 	[
@@ -282,7 +278,9 @@ test.each([
 			kind: "JS_VARIABLE_STATEMENT",
 			declaration: { declarators: [{ initializer: { expression } }] },
 		};
-		const list = { children: () => [sync, previous, guard] };
+		const list = {
+			children: () => [{ kind: "JS_EXPRESSION_STATEMENT" }, previous, guard],
+		};
 		rules.noMixedAwaitBeforeImplicitElse.run(
 			list as unknown as Parameters<
 				typeof rules.noMixedAwaitBeforeImplicitElse.run

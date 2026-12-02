@@ -23,17 +23,15 @@ export default createEslintRule({
 		const reported = new Set();
 		return {
 			CallExpression(node) {
-				const vitestFnCall = parseVitestFnCall(node, context);
-				const member = pollMember(vitestFnCall);
-				if (!member || !vitestFnCall) return;
-				const nodeToReport = member.parent;
-				if (!nodeToReport)
-					throw new Error("Expected an assertion member parent");
+				const assertion = pollAssertion(parseVitestFnCall(node, context));
+				if (!assertion) return;
+				const { member, head } = assertion;
+				const nodeToReport = reportTarget(member);
 				if (reported.has(nodeToReport)) {
 					return;
 				}
 				const topMostNode = skipSequenceExpressions(
-					skipMatchersAndModifiers(vitestFnCall.head.node),
+					skipMatchersAndModifiers(head),
 				);
 				if (isHandled(topMostNode)) return;
 				context.report({
@@ -48,10 +46,17 @@ export default createEslintRule({
 		};
 	},
 });
-function pollMember(call: ReturnType<typeof parseVitestFnCall>) {
+function pollAssertion(call: ReturnType<typeof parseVitestFnCall>) {
 	if (call?.type !== "expect") return undefined;
 	const [member] = call.members;
-	return member && memberRequiresAwait(member) ? member : undefined;
+	return member && memberRequiresAwait(member)
+		? { member, head: call.head.node }
+		: undefined;
+}
+
+function reportTarget(member: SyntaxNode) {
+	if (!member.parent) throw new Error("Expected an assertion member parent");
+	return member.parent;
 }
 
 function isHandled(node: SyntaxNode) {

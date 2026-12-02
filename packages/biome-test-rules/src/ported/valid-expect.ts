@@ -316,7 +316,8 @@ export default createEslintRule({
 				arrayExceptions.add(key);
 		}
 
-		function checkArgumentCount(
+		// The return value controls whether to continue with async validation.
+		function shouldCheckAsyncAfterArguments(
 			assertion: Exclude<
 				ReturnType<typeof parseVitestFnCallWithReason>,
 				string | null
@@ -342,7 +343,7 @@ export default createEslintRule({
 					return;
 				}
 				if (parsed?.type !== "expect") return;
-				if (!checkArgumentCount(parsed)) return;
+				if (!shouldCheckAsyncAfterArguments(parsed)) return;
 
 				const call = asyncAssertionCall(
 					parsed.matcher,

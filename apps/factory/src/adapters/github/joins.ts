@@ -301,12 +301,10 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       previous = existing;
     }
   };
+  const writerClaims = (resource: string) =>
+    join(config.directory, 'writers', createHash('sha256').update(resource).digest('hex'));
   const claimResource = async (key: string, resource: string, predecessor?: string) => {
-    const claims = join(
-      config.directory,
-      'writers',
-      createHash('sha256').update(resource).digest('hex')
-    );
+    const claims = writerClaims(resource);
     const { name, previous } = await latestClaim(claims);
     if (previous) {
       const ownership = await ownerState(previous, key);
@@ -2782,12 +2780,13 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       signal
     );
   };
-  const repairBoundary = async (record: ReplayRecord, dir: string, signal?: AbortSignal) => {
+  const verifiedRepairBoundary = async (record: ReplayRecord, signal?: AbortSignal) => {
     if (!(await operationFactsValid(record.operation, signal))) return null;
-    const boundary =
-      record.operation.boundary ?? (await legacyRepairBoundary(record.operation, signal));
-    if (!boundary) return null;
-    await publish(dir, 'boundary.json', boundary);
+    return record.operation.boundary ?? (await legacyRepairBoundary(record.operation, signal));
+  };
+  const repairBoundary = async (record: ReplayRecord, dir: string, signal?: AbortSignal) => {
+    const boundary = await verifiedRepairBoundary(record, signal);
+    if (boundary) await publish(dir, 'boundary.json', boundary);
     return boundary;
   };
   const recoverRepair = async (record: ReplayRecord, head: string, signal?: AbortSignal) => {
@@ -2798,18 +2797,42 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const boundary = await repairBoundary(record, dir, signal);
     if (boundary) await recoverConflict(dir, sources, boundary, signal);
   };
+  const repairOwnerKey = (operation: Intent, head: string) =>
+    `repair-owner-${id(operation.numbers)}-${operation.generation ?? 'initial'}-${head}`;
+  const repairWriterName = (operation: Intent) =>
+    `writer-${operation.generation ?? 'initial'}.json`;
   const repairOwner = async (operation: Intent, head: string) => {
     const parent = id(operation.numbers);
-    const key = `repair-owner-${parent}-${operation.generation ?? 'initial'}-${head}`;
+    const key = repairOwnerKey(operation, head);
     await publish(join(config.directory, key), 'owner.json', {
       parent,
       generation: operation.generation ?? 'initial',
     });
     const dir = directory(operation.numbers);
-    const name = `writer-${operation.generation ?? 'initial'}.json`;
+    const name = repairWriterName(operation);
     await publish(dir, name, { key, head });
     const selected = z.object({ key: z.string(), head: sha }).parse(await read(dir, name));
     return selected.head === head ? selected.key : null;
+  };
+  const repairClaimsAvailable = async (
+    operation: Intent,
+    head: string,
+    resources: readonly string[],
+    predecessor: string
+  ) => {
+    const owner = await read(directory(operation.numbers), repairWriterName(operation));
+    if (owner && !z.object({ head: z.literal(head) }).safeParse(owner).success) return false;
+    const key = repairOwnerKey(operation, head);
+    for (const resource of resources) {
+      const { previous } = await latestClaim(writerClaims(resource));
+      if (
+        previous &&
+        z.object({ key: z.string() }).parse(previous).key !== predecessor &&
+        (await ownerState(previous, key)) === 'busy'
+      )
+        return false;
+    }
+    return true;
   };
   const claimRepair = async (
     operation: Intent,
@@ -2825,27 +2848,37 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     ];
     if (!(await operationFactsValid(operation, signal))) return false;
     if (!(await requestFactsValid(operation, signal))) return false;
-    // Ownership is the start of the repair. Apply the saved policy before pinning this head.
-    if (canRequestRepair && !(await runInContext(canRequestRepair, signal))) return false;
+    const predecessor = operation.writerKey ?? id(operation.numbers);
+    if (canRequestRepair) {
+      if (!(await repairClaimsAvailable(operation, head, keys, predecessor))) return false;
+      // Ownership is the start of the repair. Apply the saved policy before pinning this head.
+      if (!(await runInContext(canRequestRepair, signal))) return false;
+    }
     const key = await repairOwner(operation, head);
-    if (!key) return false;
-    return acquire(key, keys, operation.writerKey ?? id(operation.numbers));
+    return key ? acquire(key, keys, predecessor) : false;
   };
-  const repairWriters = async (
+  const repairWritersReady = async (
     operation: Intent,
     issue: number,
-    head: string,
     signal?: AbortSignal,
-    terminalOwner?: { threadId: string; branch: string },
-    canRequestRepair?: RepairPolicy
+    terminalOwner?: { threadId: string; branch: string }
   ) => {
-    if (!(await claimRepair(operation, head, signal, canRequestRepair))) return false;
     if (!(await writers(operation.layers, signal, undefined, terminalOwner))) return false;
     if (!(await landingStillPresent(operation.landing, signal))) return false;
     return manualWritersReady(
       operation.layers.filter((value) => value.issue !== issue),
       signal
     );
+  };
+  const repairWriters = async (
+    operation: Intent,
+    issue: number,
+    head: string,
+    signal?: AbortSignal,
+    terminalOwner?: { threadId: string; branch: string }
+  ) => {
+    if (!(await claimRepair(operation, head, signal))) return false;
+    return repairWritersReady(operation, issue, signal, terminalOwner);
   };
   const repairHead = async (
     record: ReplayRecord,
@@ -2948,26 +2981,34 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (!(await comparisonTargetsValid(original, operation))) return null;
     return operation;
   };
-  const repairComparison = async (
+  const selectRepairOperation = async (
     record: ReplayRecord,
     item: Intent['replay'][number],
-    head: string,
-    signal?: AbortSignal,
-    canRequestRepair?: RepairPolicy
+    signal?: AbortSignal
   ) => {
-    const original = record.operation;
     const current = await prState(item, signal);
-    if (current.baseRefName === item.target) return record;
+    if (current.baseRefName === item.target) return record.operation;
     if (!(await historicalComparisonValid(record, signal))) return null;
-    const operation = await currentRepairOperation(original, signal);
-    if (!operation) return null;
-
-    if (!(await repairWriters(operation, item.issue, head, signal, undefined, canRequestRepair)))
-      return null;
+    return currentRepairOperation(record.operation, signal);
+  };
+  const retainRepairComparison = async (record: ReplayRecord, operation: Intent) => {
+    if (operation === record.operation) return record;
+    const original = record.operation;
     await publish(record.directory, comparisonName(original), { original, current: operation });
     const selected = await requiredOperation(record.directory);
     if (JSON.stringify(selected) !== JSON.stringify(intent.parse(operation))) return null;
     return { ...record, operation: selected };
+  };
+  const repairComparison = async (
+    record: ReplayRecord,
+    item: Intent['replay'][number],
+    head: string,
+    signal?: AbortSignal
+  ) => {
+    const operation = await selectRepairOperation(record, item, signal);
+    if (!operation || operation === record.operation) return operation ? record : null;
+    if (!(await repairWriters(operation, item.issue, head, signal))) return null;
+    return retainRepairComparison(record, operation);
   };
   const repairObservation = async (
     record: ReplayRecord,
@@ -2989,38 +3030,74 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     item: Intent['replay'][number],
     head: string,
     repaired: string | undefined,
-    signal?: AbortSignal,
-    canRequestRepair?: RepairPolicy
+    signal?: AbortSignal
   ) => {
     const operation = record.operation;
     const current = await repairObservation(record, item, head, repaired, signal);
     if (!current) return false;
-    if (!(await repairWriters(operation, item.issue, head, signal, undefined, canRequestRepair)))
-      return false;
+    if (!(await repairWriters(operation, item.issue, head, signal))) return false;
     if (repaired) await recoverRepair(record, repaired, signal);
-    if (!repaired) return requestRepair(record, item, head, current, signal, canRequestRepair);
+    if (!repaired) return requestRepair(record, item, head, current, signal);
     const fixed = await repairHead(record, item, head, repaired, signal);
     if (!fixed) return false;
     return promoteRepair(record, fixed, signal);
   };
-  const requestRepair = async (
+  const repairRequestBoundary = async (
     record: ReplayRecord,
     item: Intent['replay'][number],
     head: string,
     current: Awaited<ReturnType<typeof prState>>,
-    signal?: AbortSignal,
-    canRequestRepair?: RepairPolicy
+    signal?: AbortSignal
   ) => {
     if (current.headRefOid !== head || (await publicationGuard(item.issue, item.commit, current)))
-      return false;
-    if (!(await repairBoundary(record, record.directory, signal))) return false;
-    if (canRequestRepair && !(await runInContext(canRequestRepair, signal))) return false;
+      return null;
+    return verifiedRepairBoundary(record, signal);
+  };
+  const saveRepairRequest = async (
+    record: ReplayRecord,
+    item: Intent['replay'][number],
+    head: string,
+    boundary: JoinBoundary
+  ) => {
+    await publish(record.directory, 'boundary.json', boundary);
     await publish(record.directory, repairRequestName(record.operation, head), {
       issue: item.issue,
       branch: item.branch,
       head,
     });
     return true;
+  };
+  const requestRepair = async (
+    record: ReplayRecord,
+    item: Intent['replay'][number],
+    head: string,
+    current: Awaited<ReturnType<typeof prState>>,
+    signal?: AbortSignal
+  ) => {
+    const boundary = await repairRequestBoundary(record, item, head, current, signal);
+    return boundary ? saveRepairRequest(record, item, head, boundary) : false;
+  };
+  const reserveCiRepair = async (
+    record: ReplayRecord,
+    item: Intent['replay'][number],
+    head: string,
+    canRequestRepair: RepairPolicy,
+    signal?: AbortSignal
+  ) => {
+    const operation = await selectRepairOperation(record, item, signal);
+    const selected = operation?.replay.find((value) =>
+      sameReplay(value, item.issue, item.branch, head)
+    );
+    if (!operation || !selected) return false;
+    const comparison = { ...record, operation };
+    const current = await repairObservation(comparison, selected, head, undefined, signal);
+    if (!current) return false;
+    const boundary = await repairRequestBoundary(comparison, selected, head, current, signal);
+    if (!boundary || !(await repairWritersReady(operation, item.issue, signal))) return false;
+    // Finish checks that can defer the request before reserving durable writer authority.
+    if (!(await claimRepair(operation, head, signal, canRequestRepair))) return false;
+    const retained = await retainRepairComparison(record, operation);
+    return retained ? saveRepairRequest(retained, selected, head, boundary) : false;
   };
   const promoteRepair = async (
     record: ReplayRecord,
@@ -3393,14 +3470,14 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       if (await acceptedRepair(record, issue, branch, head, repaired)) return true;
       const item = record.operation.replay.find((value) => sameReplay(value, issue, branch, head));
       if (item) {
-        const selected = await repairComparison(record, item, head, signal, canRequestRepair);
+        if (!repaired && canRequestRepair)
+          return reserveCiRepair(record, item, head, canRequestRepair, signal);
+        const selected = await repairComparison(record, item, head, signal);
         if (!selected) return false;
         const current = selected.operation.replay.find((value) =>
           sameReplay(value, issue, branch, head)
         );
-        return current
-          ? repairRecord(selected, current, head, repaired, signal, canRequestRepair)
-          : false;
+        return current ? repairRecord(selected, current, head, repaired, signal) : false;
       }
     }
     if (!repaired) return false;

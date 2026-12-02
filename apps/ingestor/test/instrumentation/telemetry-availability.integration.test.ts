@@ -1,8 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { GenericContainer } from 'testcontainers';
-import { beforeAll, it } from 'vitest';
+import { it } from 'vitest';
 import { runTelemetryContainer } from './telemetry-container.js';
 
 const services = [
@@ -18,17 +17,6 @@ const cases = [
   ...services.map((service) => ({ service, outage: 'unresolved' })),
   ...['refused', 'stalled', 'error'].map((outage) => ({ service: 'ingestor', outage })),
 ];
-
-beforeAll(() => {
-  const filters = services
-    .filter((service) => service !== 'ingestor')
-    .map((service) => `--filter=@wallpaperdb/${service}`)
-    .join(' ');
-  execFileSync('make', ['build', `TURBO_FLAGS=${filters} --concurrency=2`], {
-    cwd: resolve('../..'),
-    stdio: 'inherit',
-  });
-}, 120_000);
 
 it.concurrent.for(cases)(
   'keeps fresh-connection HTTP uploads available during $service exporter $outage failure and recovers',

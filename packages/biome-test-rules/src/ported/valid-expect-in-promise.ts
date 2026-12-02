@@ -95,23 +95,20 @@ const isPromiseMethodThatUsesValue = (
  * Attempts to determine if the runtime value represented by the given `identifier`
  * is `await`ed within the given array of elements
  */
-const isValueAwaitedInElements = (name: string, elements: SyntaxNode[]) => {
-	for (const element of elements) {
-		if (
-			element?.type === AST_NODE_TYPES.AwaitExpression &&
-			isIdentifier(element.argument, name)
-		) {
-			return true;
+const isValueAwaitedInElements = (
+	name: string,
+	elements: SyntaxNode[],
+): boolean =>
+	elements.some((element) => {
+		switch (element?.type) {
+			case AST_NODE_TYPES.AwaitExpression:
+				return isIdentifier(element.argument, name);
+			case AST_NODE_TYPES.ArrayExpression:
+				return isValueAwaitedInElements(name, element.elements);
+			default:
+				return false;
 		}
-		if (
-			element?.type === AST_NODE_TYPES.ArrayExpression &&
-			isValueAwaitedInElements(name, element.elements)
-		) {
-			return true;
-		}
-	}
-	return false;
-};
+	});
 /**
  * Attempts to determine if the runtime value represented by the given `identifier`
  * is `await`ed as an argument along the given call expression
@@ -147,78 +144,87 @@ const getLeftMostCallExpression = (call: SyntaxNode) => {
 	}
 	return leftMostCallExpression;
 };
-/**
- * Attempts to determine if the runtime value represented by the given `identifier`
- * is `await`ed or `return`ed within the given `body` of statements
- */
 const isValueAwaitedOrReturned = (
 	identifier: SyntaxNode,
 	body: SyntaxNode[],
 	context: Context,
-) => {
-	const { name } = identifier;
+): boolean => {
 	for (const node of body) {
-		// skip all nodes that are before this identifier, because they'd probably
-		// be affecting a different runtime value (e.g. due to reassignment)
-		if (node.range[0] <= identifier.range[0]) {
-			continue;
-		}
-		if (node.type === AST_NODE_TYPES.ReturnStatement) {
-			return isPromiseMethodThatUsesValue(node, identifier);
-		}
-		if (node.type === AST_NODE_TYPES.ExpressionStatement) {
-			// it's possible that we're awaiting the value as an argument
-			if (node.expression.type === AST_NODE_TYPES.CallExpression) {
-				if (isValueAwaitedInArguments(name, node.expression)) {
-					return true;
-				}
-				const leftMostCall = getLeftMostCallExpression(node.expression);
-				const vitestFnCall = parseVitestFnCall(node.expression, context);
-				if (
-					vitestFnCall?.type === "expect" &&
-					leftMostCall.arguments.length > 0 &&
-					isIdentifier(leftMostCall.arguments[0], name)
-				) {
-					if (
-						vitestFnCall.members.some((m) => {
-							const v = getAccessorValue(m);
-							return v === ModifierName.resolves || v === ModifierName.rejects;
-						})
-					) {
-						return true;
-					}
-				}
-			}
-			if (
-				node.expression.type === AST_NODE_TYPES.AwaitExpression &&
-				isPromiseMethodThatUsesValue(node.expression, identifier)
-			) {
-				return true;
-			}
-			// (re)assignment changes the runtime value, so if we've not found an
-			// await or return already we act as if we've reached the end of the body
-			if (node.expression.type === AST_NODE_TYPES.AssignmentExpression) {
-				// unless we're assigning to the same identifier, in which case
-				// we might be chaining off the existing promise value
-				if (
-					isIdentifier(node.expression.left, name) &&
-					getNodeName(node.expression.right)?.startsWith(`${name}.`) &&
-					isPromiseChainCall(node.expression.right)
-				) {
-					continue;
-				}
-				break;
-			}
-		}
-		if (
-			node.type === AST_NODE_TYPES.BlockStatement &&
-			isValueAwaitedOrReturned(identifier, node.body as SyntaxNode[], context)
-		) {
-			return true;
-		}
+		// Earlier statements may refer to a different value of this identifier.
+		if (node.range[0] <= identifier.range[0]) continue;
+		const consumption = statementConsumption(node, identifier, context);
+		if (consumption !== undefined) return consumption;
 	}
 	return false;
 };
+
+// A boolean ends the scan of this block. Undefined lets the scanner continue.
+function statementConsumption(
+	node: SyntaxNode,
+	identifier: SyntaxNode,
+	context: Context,
+): boolean | undefined {
+	switch (node.type) {
+		case AST_NODE_TYPES.ReturnStatement:
+			return isPromiseMethodThatUsesValue(node, identifier);
+		case AST_NODE_TYPES.ExpressionStatement:
+			return expressionConsumption(node.expression, identifier, context);
+		case AST_NODE_TYPES.BlockStatement:
+			if (
+				isValueAwaitedOrReturned(identifier, node.body as SyntaxNode[], context)
+			)
+				return true;
+	}
+	return undefined;
+}
+
+function expressionConsumption(
+	expression: SyntaxNode,
+	identifier: SyntaxNode,
+	context: Context,
+): boolean | undefined {
+	switch (expression.type) {
+		case AST_NODE_TYPES.CallExpression:
+			if (isCallConsumingPromise(expression, identifier.name, context))
+				return true;
+			break;
+		case AST_NODE_TYPES.AwaitExpression:
+			if (isPromiseMethodThatUsesValue(expression, identifier)) return true;
+			break;
+		case AST_NODE_TYPES.AssignmentExpression:
+			if (!extendsTrackedPromise(expression, identifier.name)) return false;
+	}
+	return undefined;
+}
+
+function extendsTrackedPromise(assignment: SyntaxNode, name: string) {
+	// Reassigning to a new value ends the scan unless it chains the same promise.
+	return (
+		isIdentifier(assignment.left, name) &&
+		getNodeName(assignment.right)?.startsWith(`${name}.`) &&
+		isPromiseChainCall(assignment.right)
+	);
+}
+
+function isCallConsumingPromise(
+	call: SyntaxNode,
+	name: string,
+	context: Context,
+) {
+	if (isValueAwaitedInArguments(name, call)) return true;
+	const leftMostCall = getLeftMostCallExpression(call);
+	const vitestFnCall = parseVitestFnCall(call, context);
+	return (
+		vitestFnCall?.type === "expect" &&
+		leftMostCall.arguments.length > 0 &&
+		isIdentifier(leftMostCall.arguments[0], name) &&
+		vitestFnCall.members.some((member) => {
+			const value = getAccessorValue(member);
+			return value === ModifierName.resolves || value === ModifierName.rejects;
+		})
+	);
+}
+
 const findFirstBlockBodyUp = (node: SyntaxNode) => {
 	let parent: SyntaxNode | undefined = node;
 	while (parent) {

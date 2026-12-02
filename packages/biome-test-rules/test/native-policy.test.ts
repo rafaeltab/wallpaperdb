@@ -1,0 +1,298 @@
+import type { RuleContext } from "@biomejs/runtime/plugin";
+import { beforeEach, expect, test } from "vitest";
+import { diagnostics, loadRules } from "./biome-boundary.ts";
+
+const rules = await loadRules();
+
+beforeEach(() => {
+	diagnostics.length = 0;
+});
+
+function context(filePath: string): RuleContext {
+	return { filePath } as RuleContext;
+}
+
+const importClause = (
+	name: string,
+	source = '"@wallpaperdb/vitest-config"',
+) => ({
+	kind: "JS_IMPORT_NAMED_CLAUSE",
+	source: { valueToken: source },
+	namedSpecifiers: {
+		specifiers: [
+			{
+				kind: "JS_SHORTHAND_NAMED_IMPORT_SPECIFIER",
+				localName: { kind: "JS_IDENTIFIER_BINDING", nameToken: name },
+			},
+		],
+	},
+});
+const imported = (importClause: object | undefined) => ({
+	kind: "JS_IMPORT",
+	importClause,
+});
+const exported = (expression: object | undefined) => ({
+	kind: "JS_EXPORT",
+	exportClause: { kind: "JS_EXPORT_DEFAULT_EXPRESSION_CLAUSE", expression },
+});
+const called = (name: string) => ({
+	kind: "JS_CALL_EXPRESSION",
+	callee: { kind: "JS_IDENTIFIER_EXPRESSION", name: { valueToken: name } },
+});
+
+test.each([
+	[
+		"workspace native helper",
+		"apps/api/vitest.config.ts",
+		importClause("defineNativeConfig"),
+		called("defineNativeConfig"),
+		true,
+	],
+	[
+		"Web helper in the Web workspace",
+		"apps\\web\\vitest.config.ts",
+		importClause("defineWebConfig"),
+		called("defineWebConfig"),
+		true,
+	],
+	[
+		"Web helper in another workspace",
+		"apps/api/vitest.config.ts",
+		importClause("defineWebConfig"),
+		called("defineWebConfig"),
+		false,
+	],
+	[
+		"helper from another module",
+		"vitest.config.ts",
+		importClause("defineNativeConfig", '"elsewhere"'),
+		called("defineNativeConfig"),
+		false,
+	],
+	[
+		"type-only import",
+		"vitest.config.ts",
+		{ ...importClause("defineNativeConfig"), typeToken: "type" },
+		called("defineNativeConfig"),
+		false,
+	],
+	[
+		"import without specifiers",
+		"vitest.config.ts",
+		{ ...importClause("defineNativeConfig"), namedSpecifiers: undefined },
+		called("defineNativeConfig"),
+		false,
+	],
+	[
+		"missing import clause",
+		"vitest.config.ts",
+		undefined,
+		called("defineNativeConfig"),
+		false,
+	],
+	[
+		"non-call export",
+		"vitest.config.ts",
+		importClause("defineNativeConfig"),
+		{ kind: "JS_OBJECT_EXPRESSION" },
+		false,
+	],
+	[
+		"missing default expression",
+		"vitest.config.ts",
+		importClause("defineNativeConfig"),
+		undefined,
+		false,
+	],
+	[
+		"member call",
+		"vitest.config.ts",
+		importClause("defineNativeConfig"),
+		{
+			kind: "JS_CALL_EXPRESSION",
+			callee: { kind: "JS_STATIC_MEMBER_EXPRESSION" },
+		},
+		false,
+	],
+] as const)(
+	"checks the default config export with %s",
+	(_, filePath, clause, expression, accepted) => {
+		const module = {
+			kind: "JS_MODULE",
+			items: [imported(clause), { kind: "JS_EXPORT" }, exported(expression)],
+		};
+		rules.requireNativeVitestConfig.run(
+			module as unknown as Parameters<
+				typeof rules.requireNativeVitestConfig.run
+			>[0],
+			context(filePath),
+		);
+		if (accepted) expect(diagnostics).toEqual([]);
+		else {
+			expect(diagnostics).toEqual([
+				expect.objectContaining({
+					severity: "error",
+					message: expect.stringContaining("requireNativeVitestConfig:"),
+				}),
+			]);
+			expect(diagnostics[0].node).toBe(module);
+		}
+	},
+);
+
+test.each([
+	[
+		"quoted property",
+		{ kind: "JS_LITERAL_MEMBER_NAME", value: "'nodeLoader'" },
+		true,
+	],
+	[
+		"shorthand property",
+		{ kind: "JS_REFERENCE_IDENTIFIER", valueToken: "viteModuleRunner" },
+		true,
+	],
+	[
+		"static computed property",
+		{
+			kind: "JS_COMPUTED_MEMBER_NAME",
+			expression: {
+				kind: "JS_STRING_LITERAL_EXPRESSION",
+				valueToken: '"nodeLoader"',
+			},
+		},
+		true,
+	],
+	[
+		"dynamic computed property",
+		{
+			kind: "JS_COMPUTED_MEMBER_NAME",
+			expression: { kind: "JS_IDENTIFIER_EXPRESSION" },
+		},
+		false,
+	],
+	[
+		"ordinary property",
+		{ kind: "JS_LITERAL_MEMBER_NAME", value: "pool" },
+		false,
+	],
+	["missing property name", undefined, false],
+] as const)(
+	"checks runner overrides in a %s",
+	(description, name, rejected) => {
+		const kind =
+			description === "shorthand property"
+				? "JS_SHORTHAND_PROPERTY_OBJECT_MEMBER"
+				: "JS_PROPERTY_OBJECT_MEMBER";
+		const member = { kind, name };
+		rules.noVitestRunnerOverride.run(
+			member as unknown as Parameters<
+				typeof rules.noVitestRunnerOverride.run
+			>[0],
+			context("vitest.config.ts"),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(member);
+			expect(diagnostics[0].severity).toBe("error");
+		}
+	},
+);
+
+const sync = { kind: "JS_IDENTIFIER_EXPRESSION" };
+const awaited = { kind: "JS_AWAIT_EXPRESSION" };
+const delegated = { kind: "JS_YIELD_EXPRESSION", argument: { starToken: "*" } };
+const conditional = (
+	consequent: object | undefined,
+	alternate: object | undefined,
+) => ({
+	kind: "JS_CONDITIONAL_EXPRESSION",
+	consequent,
+	alternate,
+});
+const parens = (expression: object) => ({
+	kind: "JS_PARENTHESIZED_EXPRESSION",
+	expression,
+});
+
+test.each([
+	["both await", conditional(parens(awaited), awaited), true],
+	["both delegated yield", conditional(delegated, delegated), true],
+	["different suspension", conditional(awaited, delegated), false],
+	[
+		"ordinary yield",
+		conditional(delegated, { kind: "JS_YIELD_EXPRESSION", argument: {} }),
+		false,
+	],
+	["one arm is synchronous", conditional(sync, awaited), false],
+	["absent initializer", undefined, false],
+	["not a conditional", sync, false],
+] as const)("checks split suspension with %s", (_, expression, rejected) => {
+	const input = {
+		kind: "JS_VARIABLE_DECLARATOR",
+		initializer: expression ? { expression } : undefined,
+	};
+	rules.noSplitSuspensionInInitializer.run(
+		input as unknown as Parameters<
+			typeof rules.noSplitSuspensionInInitializer.run
+		>[0],
+		context("src/example.ts"),
+	);
+	expect(diagnostics).toHaveLength(Number(rejected));
+	if (rejected) {
+		expect(diagnostics[0].node).toBe(expression);
+		expect(diagnostics[0].severity).toBe("warning");
+	}
+});
+
+test.each([
+	[
+		"mixed await",
+		conditional(awaited, sync),
+		{ kind: "JS_IF_STATEMENT" },
+		true,
+	],
+	[
+		"explicit else",
+		conditional(awaited, sync),
+		{ kind: "JS_IF_STATEMENT", elseClause: {} },
+		false,
+	],
+	[
+		"unrelated next statement",
+		conditional(awaited, sync),
+		{ kind: "JS_EXPRESSION_STATEMENT" },
+		false,
+	],
+	[
+		"both await",
+		conditional(awaited, awaited),
+		{ kind: "JS_IF_STATEMENT" },
+		false,
+	],
+	[
+		"missing alternate",
+		conditional(awaited, undefined),
+		{ kind: "JS_IF_STATEMENT" },
+		false,
+	],
+] as const)(
+	"checks the adjacent guard with %s",
+	(_, expression, guard, rejected) => {
+		const previous = {
+			kind: "JS_VARIABLE_STATEMENT",
+			declaration: { declarators: [{ initializer: { expression } }] },
+		};
+		const list = { children: () => [sync, previous, guard] };
+		rules.noMixedAwaitBeforeImplicitElse.run(
+			list as unknown as Parameters<
+				typeof rules.noMixedAwaitBeforeImplicitElse.run
+			>[0],
+			context("src/example.ts"),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(guard);
+			expect(diagnostics[0].severity).toBe("warning");
+		}
+	},
+);

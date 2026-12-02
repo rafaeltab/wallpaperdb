@@ -9,9 +9,11 @@ import {
 } from "@biomejs/runtime/plugin";
 
 function unwrapParentheses(expression: AnyJsExpression | undefined) {
-	while (expression?.kind === "JS_PARENTHESIZED_EXPRESSION")
+	while (expression) {
+		if (expression.kind !== "JS_PARENTHESIZED_EXPRESSION") return expression;
 		expression = expression.expression;
-	return expression;
+	}
+	return undefined;
 }
 
 function conditionalInitializer(declarator: JsVariableDeclarator | undefined) {

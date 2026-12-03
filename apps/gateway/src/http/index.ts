@@ -72,6 +72,31 @@ function requestOperation(request: FastifyRequest) {
         : input.variables,
   };
 }
+function httpErrorStatus(error: unknown): number {
+  return typeof error === 'object' &&
+    error !== null &&
+    'statusCode' in error &&
+    typeof error.statusCode === 'number' &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500
+    ? error.statusCode
+    : 500;
+}
+
+function graphqlResponseStatus(data: unknown, first: Error | undefined): number {
+  const transportStatus =
+    first &&
+    'statusCode' in first &&
+    typeof first.statusCode === 'number' &&
+    first.statusCode >= 400 &&
+    first.statusCode <= 599
+      ? first.statusCode
+      : undefined;
+  const unexpectedTransportFailure =
+    data === undefined && first !== undefined && !(first instanceof GraphQLError);
+  return data ? 200 : (transportStatus ?? (unexpectedTransportFailure ? 500 : 200));
+}
+
 function installErrors(app: FastifyInstance) {
   app.setNotFoundHandler((_request, reply) =>
     reply
@@ -80,15 +105,7 @@ function installErrors(app: FastifyInstance) {
       .send(problem(404, 'not-found', 'Not found'))
   );
   app.setErrorHandler((error, request, reply) => {
-    const status =
-      typeof error === 'object' &&
-      error !== null &&
-      'statusCode' in error &&
-      typeof error.statusCode === 'number' &&
-      error.statusCode >= 400 &&
-      error.statusCode < 500
-        ? error.statusCode
-        : 500;
+    const status = httpErrorStatus(error);
     const title = status === 500 ? 'Internal server error' : 'Invalid request';
     if (status === 500) app.log.error({ code: 'GATEWAY_DEFECT' }, 'Gateway request failed');
     if (isGraphql(request.routeOptions.url ?? request.url))
@@ -288,19 +305,7 @@ export async function createHttpApp<E>(
           : [],
       errorFormatter(execution) {
         const first = execution.errors?.[0]?.originalError ?? execution.errors?.[0];
-        const transportStatus =
-          first &&
-          'statusCode' in first &&
-          typeof first.statusCode === 'number' &&
-          first.statusCode >= 400 &&
-          first.statusCode <= 599
-            ? first.statusCode
-            : undefined;
-        const unexpectedTransportFailure =
-          execution.data === undefined && first !== undefined && !(first instanceof GraphQLError);
-        const statusCode = execution.data
-          ? 200
-          : (transportStatus ?? (unexpectedTransportFailure ? 500 : 200));
+        const statusCode = graphqlResponseStatus(execution.data, first);
         const errors =
           execution.errors?.flatMap((error) => {
             const original = error.originalError;

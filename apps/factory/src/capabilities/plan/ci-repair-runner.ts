@@ -54,12 +54,27 @@ export const CiRepairLive = Layer.effect(
             )
           );
           // Reconcile any earlier claim even when this invocation cannot launch.
-          return yield* worker.run(repair, comparison, {
+          const outcome = yield* worker.run(repair, comparison, {
             allowLaunch: resolved?.allowLaunch ?? false,
             trustedHead: resolved?.trustedHead ?? false,
             failingChecks: resolved?.failingChecks ?? [],
             authorizeLaunch,
           });
+          if (typeof outcome === 'string') return outcome;
+
+          // The worker may have pushed after preflight and stopped before the worker read.
+          const final = yield* observe(comparison, repair).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning('Stopped repair needs another CI observation', {
+                id: repair.id,
+                operation: error.operation,
+              }).pipe(Effect.as(undefined))
+            )
+          );
+          if (final?.kind === 'passing') return final;
+          if (final?.kind !== 'failed') return 'parked';
+          yield* retainFailures(final.head, final.checks);
+          return outcome;
         }),
       canReleaseWorker: (repair, comparison) =>
         worker

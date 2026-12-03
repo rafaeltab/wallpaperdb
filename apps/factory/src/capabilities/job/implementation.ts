@@ -206,10 +206,18 @@ export const JobLive = Layer.effect(
               if (observedOwnership) observedOwnership.prUrl = publication.url;
             }
           }
+          const owningUrl = before.publication?.url ?? before.prerequisite?.url;
+          const reportingIssues: Issues = owningUrl
+            ? {
+                ...issues,
+                pullRequest: (intent, purpose, url) =>
+                  issues.pullRequest(intent, purpose, url ?? owningUrl),
+              }
+            : issues;
           let delivery: Delivery | undefined = yield* reconcileStages(
             store,
             reportingExecution,
-            issues,
+            reportingIssues,
             activeIntent,
             observation,
             time,

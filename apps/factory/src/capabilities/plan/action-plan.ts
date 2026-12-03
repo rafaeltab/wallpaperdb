@@ -191,6 +191,16 @@ export function publishedRebases(plan: readonly ActionRecord[]) {
   });
 }
 
+export function reservedRebaseBranches(plan: readonly ActionRecord[]): ReadonlySet<string> {
+  const branches = new Set<string>();
+  for (const record of plan) {
+    if (record.state !== 'running' || record.action.kind !== 'rebase' || !record.progress) continue;
+    branches.add(record.progress.comparison.branch);
+    branches.add(record.progress.comparison.target);
+  }
+  return branches;
+}
+
 /** A passive wait for the new head's CI is compatible with independently
  * verified prerequisite eligibility. All other owning-job gates still apply. */
 export function filterRebasedCiWait(

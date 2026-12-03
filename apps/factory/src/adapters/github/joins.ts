@@ -66,6 +66,7 @@ type RepairReservationRow = {
 };
 export interface JoinConfiguration {
   readonly ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
+  readonly managedRebaseBranches?: Effect.Effect<ReadonlySet<string>, Unavailable>;
   readonly readExecution?: () => Promise<
     import('../../capabilities/job/index.js').ExecutionSettings | undefined
   >;
@@ -326,7 +327,20 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const winner = z.object({ key: z.string() }).parse(await read(claims, name));
     return winner.key === key;
   };
-  const acquire = async (key: string, resources: readonly string[], predecessor?: string) => {
+  const overlapsManagedRebase = async (resources: readonly string[], signal?: AbortSignal) => {
+    if (!config.managedRebaseBranches) return false;
+    const reserved = await runInContext(config.managedRebaseBranches, signal);
+    return resources.some(
+      (resource) => resource.startsWith('branch:') && reserved.has(resource.slice('branch:'.length))
+    );
+  };
+  const acquire = async (
+    key: string,
+    resources: readonly string[],
+    signal?: AbortSignal,
+    predecessor?: string
+  ) => {
+    if (await overlapsManagedRebase(resources, signal)) return false;
     for (const resource of [...resources].sort())
       if (!(await claimResource(key, resource, predecessor))) return false;
     return true;
@@ -1766,7 +1780,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (
       !(await acquire(
         operation ? await operationOwner(operation) : id(numbers),
-        layers.map((item) => `branch:${item.branch}`)
+        layers.map((item) => `branch:${item.branch}`),
+        signal
       ))
     )
       return null;
@@ -1822,7 +1837,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (
       !(await acquire(
         await operationOwner(operation),
-        operation.groups.map((group) => `group:${group.number}`)
+        operation.groups.map((group) => `group:${group.number}`),
+        signal
       ))
     )
       return;
@@ -2646,7 +2662,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (
       !(await acquire(
         id(numbers),
-        descendants.map((item) => `branch:${item.branch}`)
+        descendants.map((item) => `branch:${item.branch}`),
+        signal
       ))
     )
       return;
@@ -2839,7 +2856,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const keys = await repairResources(operation, signal);
     if (!keys) return false;
     const key = await repairOwner(operation, head);
-    return key ? acquire(key, keys, operation.writerKey ?? id(operation.numbers)) : false;
+    return key ? acquire(key, keys, signal, operation.writerKey ?? id(operation.numbers)) : false;
   };
   const planRepairClaimRows = async (
     record: ReplayRecord,
@@ -3157,6 +3174,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     // Competing writers can consume a planned slot while the current rules are read.
     // Grant ownership and record the request together only if all slots are still available.
     if (!(await runInContext(canRequestRepair, signal))) return false;
+    if (await overlapsManagedRebase(resources, signal)) return false;
     return saveRepairReservation(rows);
   };
   const promoteRepair = async (

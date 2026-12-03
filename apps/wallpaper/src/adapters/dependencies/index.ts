@@ -125,13 +125,14 @@ function brokerOptions(config: DependencyProbeConfig): ConnectionOptions {
 function brokerProbe(options: ConnectionOptions) {
   let current = brokerWorker(options);
   let stopped = false;
+  const stopping = (signal: AbortSignal) => stopped || signal.aborted;
   return {
     start: () => current.ready,
     async inspect(signal: AbortSignal): Promise<boolean> {
-      if (stopped || signal.aborted) return false;
+      if (stopping(signal)) return false;
       if (current.closed) {
         await current.close();
-        if (stopped || signal.aborted) return false;
+        if (stopping(signal)) return false;
         current = brokerWorker(options);
       }
       const active = current;
@@ -141,13 +142,13 @@ function brokerProbe(options: ConnectionOptions) {
         if (signal.aborted) cancel();
         await active.ready;
         await active.inspect();
-        return !stopped && !signal.aborted && !active.closed;
+        return !stopping(signal) && !active.closed;
       } catch (cause) {
         await active.close();
         throw cause;
       } finally {
         signal.removeEventListener('abort', cancel);
-        if (stopped || signal.aborted) await active.close();
+        if (stopping(signal)) await active.close();
       }
     },
     async close() {

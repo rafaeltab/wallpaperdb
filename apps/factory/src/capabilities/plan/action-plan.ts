@@ -3,11 +3,14 @@ import type {
   ProposedAction,
   ImplementationAction,
   ConcreteImplementationBase,
+  PublishedActionResult,
   PullInput,
 } from './action-contract.js';
 import { comparisonChanged, matchesRebasedPull, validBranchName } from '../rebase/index.js';
 import type { Status } from '../job/index.js';
 import type { PlanningInput, Proposal } from './contract.js';
+
+export const unchangedRebaseBaseReason = 'Implementation base requires a changed rebase comparison';
 
 export function hasRebaseInputs(input: PlanningInput) {
   return (
@@ -61,6 +64,26 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
   const graph = new Map(
     [...active.map(({ action }) => action), ...additions].map((a) => [a.id, a])
   );
+  const published = new Map<string, PublishedActionResult>();
+  const linkedPulls = [
+    ...(input.availableCode ?? []),
+    ...input.issues.flatMap(({ number, metadata }) =>
+      (metadata?.pullRequests ?? [])
+        .filter((pull) => pull.state === 'OPEN')
+        .map((pull) => ({ issue: number, pr: pull.number }))
+    ),
+  ];
+  for (const record of active) {
+    if (record.state !== 'published') continue;
+    published.set(record.action.id, record.result);
+    if (isImplementation(record.action))
+      linkedPulls.push({ issue: record.action.issue, pr: record.result.pr });
+  }
+  const unfinished = new Map<number, string>();
+  for (const action of graph.values()) {
+    if (isImplementation(action) && !published.has(action.id))
+      unfinished.set(action.issue, action.id);
+  }
   for (const action of additions) {
     if (new Set(action.dependsOn).size !== action.dependsOn.length)
       return 'Duplicate action dependency';
@@ -78,6 +101,8 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
       const producer = graph.get(id);
       if (!action.dependsOn.includes(id) || producer?.kind !== 'rebase')
         return 'An implementation action base must reference a rebase dependency';
+      const result = published.get(id);
+      if (result && !changedRebase(result)) return unchangedRebaseBaseReason;
       let topic = producer.topic;
       while (topic.kind === 'action') {
         const owner = graph.get(topic.id);
@@ -88,13 +113,29 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
         if (owner?.kind !== 'rebase') return 'Unknown implementation base topic';
         topic = owner.topic;
       }
+      if (topic.kind === 'pr') {
+        const pr = topic.pr;
+        if (
+          linkedPulls.some((link) => link.issue === issue || link.pr === pr) &&
+          !linkedPulls.some((link) => link.issue === issue && link.pr === pr)
+        )
+          return 'Implementation base names the wrong topic issue';
+      }
+      const required = includedIssues(action).flatMap((number) => {
+        const implementation = unfinished.get(number);
+        return implementation ? [implementation] : [];
+      });
+      if (required.length) {
+        const predecessors = new Set(action.dependsOn);
+        for (const predecessor of predecessors) {
+          for (const dependency of graph.get(predecessor)?.dependsOn ?? [])
+            predecessors.add(dependency);
+        }
+        if (required.some((implementation) => !predecessors.has(implementation)))
+          return 'Unfinished included implementation is missing from action dependencies';
+      }
     }
   }
-  if (
-    additions.filter((action) => isImplementation(action) && action.base.kind !== 'action').length >
-    (input.maximumSelections ?? 0)
-  )
-    return 'Too many implementation actions';
   return undefined;
 }
 
@@ -208,15 +249,17 @@ export function publishedRebases(plan: readonly ActionRecord[]) {
   return plan
     .flatMap((record) => {
       if (record.state !== 'published' || record.action.kind !== 'rebase') return [];
-      const { pr, url, head, rebase } = record.result;
-      if (!rebase) return [];
-      const result = { pr, url, head, ...rebase };
-      return comparisonChanged(result)
-        ? [{ revision: record.publishedRevision ?? -1, result }]
-        : [];
+      const result = changedRebase(record.result);
+      return result ? [{ revision: record.publishedRevision ?? -1, result }] : [];
     })
     .sort((a, b) => a.revision - b.revision)
     .map(({ result }) => result);
+}
+
+export function changedRebase({ pr, url, head, rebase }: PublishedActionResult) {
+  if (!rebase) return undefined;
+  const comparison = { pr, url, head, ...rebase };
+  return comparisonChanged(comparison) ? comparison : undefined;
 }
 
 export function reservedRebaseBranches(plan: readonly ActionRecord[]): ReadonlySet<string> {

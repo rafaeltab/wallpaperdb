@@ -16,7 +16,12 @@ import type {
   PullInput,
   RebaseAction,
 } from './action-contract.js';
-import { includedIssues, matchesImplementationBase } from './action-plan.js';
+import {
+  changedRebase,
+  includedIssues,
+  matchesImplementationBase,
+  unchangedRebaseBaseReason,
+} from './action-plan.js';
 import type { ManagedRebase, RebaseProgress } from '../rebase/index.js';
 import type { JobPool } from './contract.js';
 
@@ -71,12 +76,22 @@ export function actionRunner(
       }),
     resolve: (action: ImplementationAction, plan: readonly ActionRecord[]) =>
       Effect.gen(function* () {
-        const expected = concreteBase(action.base, plan);
-        if (!expected)
-          return {
-            kind: 'failed',
-            reason: 'Published implementation base is unavailable',
-          } as const;
+        const reference = action.base;
+        let expected: ConcreteImplementationBase;
+        if (reference.kind !== 'action') {
+          expected = reference;
+        } else {
+          const result = publicationFor(reference.id, plan);
+          if (!result)
+            return {
+              kind: 'failed',
+              reason: 'Published implementation base is unavailable',
+            } as const;
+          if (!changedRebase(result))
+            return { kind: 'failed', reason: unchangedRebaseBaseReason } as const;
+          const { pr, head } = result;
+          expected = { kind: 'pr', pr, head, issue: reference.issue, includes: reference.includes };
+        }
         const includeCodeFromIssues = includedIssues(action);
         const facts = yield* issues.inspect(action.issue, {
           includeCodeFromIssues,
@@ -171,18 +186,13 @@ export function actionRunner(
 
 function pullResult(reference: PullInput, plan: readonly ActionRecord[]) {
   if (reference.kind === 'pr') return reference;
-  const found = plan.find((record) => record.action.id === reference.id);
-  if (found?.state !== 'published') return undefined;
-  return { kind: 'pr' as const, pr: found.result.pr, head: found.result.head };
+  const result = publicationFor(reference.id, plan);
+  return result && { kind: 'pr' as const, pr: result.pr, head: result.head };
 }
 
-function concreteBase(
-  base: ImplementationAction['base'],
-  plan: readonly ActionRecord[]
-): ConcreteImplementationBase | undefined {
-  if (base.kind !== 'action') return base;
-  const pull = pullResult(base, plan);
-  return pull && { ...pull, issue: base.issue, includes: base.includes };
+function publicationFor(id: string, plan: readonly ActionRecord[]) {
+  const record = plan.find(({ action }) => action.id === id);
+  return record?.state === 'published' ? record.result : undefined;
 }
 
 function implementationOutcome(action: ImplementationAction, status: Status): ActionOutcome {

@@ -268,6 +268,15 @@ it('translates a bound assistant proposal and rejects malformed or user messages
             active,
             failed,
             queued,
+            {
+              ...queued,
+              action: {
+                ...queued.action,
+                id: 'ready-queued',
+                issue: 581,
+                dependsOn: ['published-implementation'],
+              },
+            },
             { action: retainedRebase, state: 'running' },
           ],
         })
@@ -279,7 +288,19 @@ it('translates a bound assistant proposal and rejects malformed or user messages
     expect(explicitPrompt).toContain('published-implementation');
     expect(explicitPrompt).toContain(JSON.stringify(active.result));
     expect(explicitPrompt).toContain('queued-action');
-    expect(explicitPrompt).toContain('"state":"waiting"');
+    const [records] = explicitPrompt.split('# Action plan\n\n')[1].split('\n');
+    expect(JSON.parse(records)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: expect.objectContaining({ id: 'queued-action' }),
+          state: 'waiting',
+        }),
+        expect.objectContaining({
+          action: expect.objectContaining({ id: 'ready-queued' }),
+          state: 'queued',
+        }),
+      ])
+    );
     expect(explicitPrompt).toContain('"id":"existing-rebase","kind":"rebase"');
     expect(explicitPrompt).toContain('"topic":{"kind":"action","id":"published-implementation"}');
     expect(explicitPrompt).toContain('"destination":{"kind":"branch","branch":"main"}');

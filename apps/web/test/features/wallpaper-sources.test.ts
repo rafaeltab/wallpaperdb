@@ -5,6 +5,110 @@ import {
   type SourceBatchApi,
 } from '@/features/wallpaper-creation';
 
+it('keeps the saved Wallpaper and retries only selected files after an Asset lookup fails', async () => {
+  const wallpaper = {
+    wallpaperId: 'saved-wallpaper',
+    assetId: 'saved-asset',
+    sourceId: 'existing-source',
+    state: 'published' as const,
+    createdAt: 'now',
+  };
+  const creationKeys: string[] = [];
+  const uploaded: Array<{ asset: string; file: string }> = [];
+  const created: string[] = [];
+  const sources = [{ sourceId: 'existing-source' }];
+  let nextId = 0;
+  let lookupFailed = false;
+  const api: SourceBatchApi<string> = {
+    identifier: () => String(++nextId),
+    begin: async (key) => {
+      creationKeys.push(key);
+      if (creationKeys.length === 1)
+        return { ...wallpaper, assetId: null, sourceId: null, state: 'creating-asset' };
+      return wallpaper;
+    },
+    wallpaper: async (id) => {
+      expect(id).toBe(wallpaper.wallpaperId);
+      if (lookupFailed) return wallpaper;
+      lookupFailed = true;
+      throw new Error('Asset lookup unavailable');
+    },
+    list: async () => ({
+      sourceSetRevision: String(sources.length),
+      hasPendingCandidates: false,
+      sources,
+      candidates: [],
+    }),
+    create: async (_asset, key, revision) => {
+      created.push(key);
+      return { candidateId: key, expectedSourceSetRevision: revision, status: 'awaiting-bytes' };
+    },
+    status: async () => {
+      throw new Error('Unexpected candidate status lookup');
+    },
+    upload: async (asset, id, file) => {
+      uploaded.push({ asset, file });
+      return {
+        candidateId: id,
+        expectedSourceSetRevision: String(sources.length),
+        status: 'ready',
+      };
+    },
+    accept: async (_asset, id, revision) => {
+      const source = { sourceId: `source-${id}` };
+      sources.push(source);
+      return {
+        ...source,
+        candidateId: id,
+        expectedSourceSetRevision: revision,
+        status: 'accepted',
+      };
+    },
+    expectSource: async () => {},
+    cancel: async () => {},
+    wait: async () => {},
+  };
+  const batch = createWallpaperSourceBatch(api, { creationKey: 'saved-creation' });
+  batch.addFiles([
+    { value: 'first', name: 'first.png' },
+    { value: 'second', name: 'second.png' },
+  ]);
+  const [first, second] = batch.getSnapshot().rows;
+  if (!first || !second) throw new Error('Expected two Source rows');
+  const signal = new AbortController().signal;
+  await batch.run(signal);
+
+  expect(batch.getSnapshot()).toMatchObject({
+    wallpaperId: 'saved-wallpaper',
+    busy: false,
+    rows: [
+      { id: first.id, status: 'failed', message: 'Asset lookup unavailable' },
+      { id: second.id, status: 'failed', message: 'Asset lookup unavailable' },
+    ],
+  });
+  expect(created).toEqual([]);
+  expect(uploaded).toEqual([]);
+  batch.retry(first.id);
+  await batch.run(signal);
+  expect(batch.getSnapshot().rows).toMatchObject([
+    { id: first.id, status: 'accepted' },
+    { id: second.id, status: 'failed', message: 'Asset lookup unavailable' },
+  ]);
+
+  batch.retry(second.id);
+  await batch.run(signal);
+  expect(batch.getSnapshot().rows).toMatchObject([
+    { id: first.id, status: 'accepted', sourceId: `source-${created[0]}` },
+    { id: second.id, status: 'accepted', sourceId: `source-${created[1]}` },
+  ]);
+  expect(new Set(created).size).toBe(2);
+  expect([...new Set(creationKeys)]).toEqual(['saved-creation']);
+  expect(uploaded).toEqual([
+    { asset: 'saved-asset', file: 'first' },
+    { asset: 'saved-asset', file: 'second' },
+  ]);
+});
+
 it('keeps later files pending when the failed initial candidate could not be cancelled', async () => {
   const wallpaper = {
     wallpaperId: 'wallpaper',

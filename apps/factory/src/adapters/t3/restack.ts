@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import {
   prepareExecution,
   retainedExecution,
@@ -102,6 +103,25 @@ export function t3Restacker(
       .array(z.object({ threadId: z.string(), title: z.string() }))
       .parse(await call(['list', '--project', config.projectId], signal))
       .filter((item) => item.title === title);
+  const hasManagedReplay = async (path: string, signal?: AbortSignal) => {
+    for (const backend of ['rebase-merge', 'rebase-apply']) {
+      const file = (
+        await command(
+          'git',
+          ['rev-parse', '--path-format=absolute', '--git-path', `${backend}/head-name`],
+          path,
+          signal
+        )
+      ).trim();
+      try {
+        if ((await readFile(file, { encoding: 'utf8', signal })).trim() === `refs/heads/${branch}`)
+          return true;
+      } catch (cause) {
+        if (!(cause instanceof Error && 'code' in cause && cause.code === 'ENOENT')) throw cause;
+      }
+    }
+    return false;
+  };
   const observe = async (signal?: AbortSignal) => {
     const matches = await discover(signal);
     if (matches.length !== 1 || !matches[0]) return null;
@@ -132,7 +152,11 @@ export function t3Restacker(
     const actualBranch = (
       await command('git', ['branch', '--show-current'], thread.worktreePath, signal)
     ).trim();
-    if (actualBranch !== branch) return null;
+    if (
+      actualBranch !== branch &&
+      !(managed && actualBranch === '' && (await hasManagedReplay(thread.worktreePath, signal)))
+    )
+      return null;
     if (!(await journal.read('worker.json'))) {
       const retained = await Promise.all(
         ['resolution.json', 'review-delivery.json', 'reconciliation-1.json'].map((name) =>
@@ -163,6 +187,7 @@ export function t3Restacker(
     const path = observed.thread.worktreePath;
     if (!path) return null;
     const git = async (args: string[]) => (await command('git', args, path, signal)).trim();
+    if (managed && (await git(['branch', '--show-current'])) !== branch) return null;
     if (await git(['status', '--porcelain'])) return null;
     const head = sha.parse(await git(['rev-parse', 'HEAD']));
     if (!(await containsOnto(git, head))) return null;

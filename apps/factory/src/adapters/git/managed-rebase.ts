@@ -70,12 +70,7 @@ export function gitRebaseSource(project: string): RebaseSource {
         const candidates = new Set<string>();
         for (const head of new Set(oldBaseHeads)) {
           await fetch(head, signal);
-          try {
-            const output = await git(['merge-base', '--all', topic, head], signal);
-            for (const boundary of output.trim().split('\n')) candidates.add(boundary);
-          } catch (cause) {
-            if (!status(cause, 1)) throw cause;
-          }
+          for (const boundary of await mergeBases(topic, head, signal)) candidates.add(boundary);
         }
         let best: string | undefined;
         for (const candidate of candidates) {
@@ -144,11 +139,10 @@ export function gitRebaseSource(project: string): RebaseSource {
         if (![head, boundary, onto, expectedHead].every((value) => sha.test(value)))
           throw new Error('Invalid resolution comparison SHA');
         if (head === expectedHead || !(await isAncestor(onto, head, signal))) return false;
-        if (
-          !(await isAncestor(boundary, onto, signal)) &&
-          (await isAncestor(boundary, head, signal))
-        )
-          return false;
+        if (!(await isAncestor(boundary, onto, signal))) {
+          for (const shared of await mergeBases(head, boundary, signal))
+            if (!(await isAncestor(shared, onto, signal))) return false;
+        }
         await retain(head, signal);
         return true;
       }).pipe(Effect.tapError((error) => Effect.logError(error))),
@@ -194,6 +188,14 @@ export function gitRebaseSource(project: string): RebaseSource {
       if (registered.split('\n').includes(`worktree ${worktree}`)) throw cause;
     }
     await rm(directory, { recursive: true, force: true });
+  }
+  async function mergeBases(first: string, second: string, signal: AbortSignal) {
+    try {
+      return (await git(['merge-base', '--all', first, second], signal)).trim().split('\n');
+    } catch (cause) {
+      if (status(cause, 1)) return [];
+      throw cause;
+    }
   }
   async function isAncestor(parent: string, child: string, signal: AbortSignal) {
     if (parent === child) return true;

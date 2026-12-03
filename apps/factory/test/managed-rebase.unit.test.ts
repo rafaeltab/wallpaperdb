@@ -1,4 +1,8 @@
-import { rebaseHostingContract, rebaseSourceContract } from './fixtures/rebase-contract.js';
+import {
+  assertResolvedComparison,
+  rebaseHostingContract,
+  rebaseSourceContract,
+} from './fixtures/rebase-contract.js';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import type {
@@ -139,7 +143,18 @@ function fixture(replayHead = replayed, sameTarget = false) {
       }),
   };
   const source: RebaseSource = {
-    retainResolution: ({ expectedHead }, head) => Effect.succeed(head !== expectedHead),
+    retainResolution: ({ expectedHead, onto, boundary }, head) =>
+      Effect.sync(() => {
+        const candidateHistory = ancestors(head);
+        const destinationHistory = new Set(ancestors(onto));
+        return (
+          head !== expectedHead &&
+          candidateHistory.includes(onto) &&
+          ancestors(boundary).every(
+            (commit) => !candidateHistory.includes(commit) || destinationHistory.has(commit)
+          )
+        );
+      }),
     remoteHead: (branch) =>
       Effect.sync(() => {
         if (branch === 'main' && onDestinationRead) {
@@ -191,6 +206,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
   return {
     host,
     source,
+    setParent: (head: string, parent: string) => parents.set(head, parent),
     service: () => managedRebase(host, source),
     updateTopic: (head: string) => {
       remote.set(topic.branch, head);
@@ -265,12 +281,31 @@ it('recovers publication after losing the retarget response and returns the obse
   expect(f.get()).toMatchObject({ pushes: 1, edits: 1 });
 });
 
+it('retains a verified resolution in the controlled rebase source', () => {
+  const f = fixture();
+  const olderTarget = commit('4');
+  const droppedHistory = commit('5');
+  const resolved = commit('8');
+  f.setParent(olderTarget, root);
+  f.setParent(oldBase, olderTarget);
+  f.setParent(droppedHistory, olderTarget);
+  f.setParent(resolved, root);
+  return assertResolvedComparison({
+    source: f.source,
+    comparison: { expectedHead: old, onto: root, boundary: oldBase },
+    droppedHistory,
+    otherHistory: commit('e'),
+    resolved,
+  });
+});
+
 it.each(['simple', 'complex'] as const)(
   'reconciles an uncertain %s resolution and publishes the pinned comparison',
   async (classification) => {
     const f = fixture();
     f.moveDestination(conflictBase);
     const resolvedHead = commit('8');
+    f.setParent(resolvedHead, conflictBase);
     let accepted = false;
     let reviewed = false;
     const ids = new Set<string>();

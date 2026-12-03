@@ -63,14 +63,16 @@ function fixture(replayHead = replayed, sameTarget = false) {
   let previousTargetHeads: string[] = [];
   let pushes = 0;
   let edits = 0;
+  const observeTopic = Effect.sync(() => {
+    const change = onTopicRead;
+    onTopicRead = undefined;
+    change?.();
+    return topic;
+  });
   const host: RebaseHosting = {
-    observe: () =>
-      Effect.sync(() => {
-        const change = onTopicRead;
-        onTopicRead = undefined;
-        change?.();
-        return topic;
-      }),
+    observe: () => observeTopic,
+    observeForWrite: (_pr, target) =>
+      Effect.map(observeTopic, (topic) => ({ topic, destinationHead: remote.get(target) })),
     targetHistory: (observed) =>
       Effect.sync(() => {
         if (
@@ -337,15 +339,50 @@ it('preserves a retarget during the final topic head read', async () => {
   });
 });
 
-it('holds the original topic when its fresh comparison shows a moved destination before push', async () => {
-  const f = fixture(replayed, true);
-  const staged = await prepare(f.service());
-  f.duringDestinationRead(() => f.duringTopicRead(() => f.moveDestination(conflictBase)));
-  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
-    kind: 'failed',
-  });
-  expect(f.get()).toMatchObject({ topic: { head: old, target: 'main' }, pushes: 0, edits: 0 });
-});
+it.each([false, true])(
+  'holds the topic when the write comparison shows a moved destination (same target: %s)',
+  async (sameTarget) => {
+    const f = fixture(replayed, sameTarget);
+    const staged = await prepare(f.service());
+    f.duringDestinationRead(() => f.duringTopicRead(() => f.moveDestination(conflictBase)));
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+      kind: 'failed',
+    });
+    expect(f.get()).toMatchObject({
+      topic: { head: old, target: sameTarget ? 'main' : 'old-base' },
+      pushes: 0,
+      edits: 0,
+    });
+  }
+);
+
+it.each(['retarget', 'push', 'destination'])(
+  'preserves changes during the final pre-edit reads (%s)',
+  async (movement) => {
+    const f = fixture();
+    const staged = await prepare(f.service());
+    f.duringDestinationRead(() =>
+      f.duringDestinationRead(() =>
+        f.duringDestinationRead(() => {
+          if (movement === 'retarget') f.retargetTopic('external-target');
+          if (movement === 'push') f.updateTopic(conflictBase);
+          if (movement === 'destination') f.moveDestination(conflictBase);
+        })
+      )
+    );
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toEqual({
+      kind: 'pending',
+    });
+    expect(f.get()).toMatchObject({
+      topic: {
+        head: movement === 'push' ? conflictBase : replayed,
+        target: movement === 'retarget' ? 'external-target' : 'old-base',
+      },
+      pushes: 1,
+      edits: 0,
+    });
+  }
+);
 
 it.each([
   { advances: true, movement: 'none', expected: 'published' },

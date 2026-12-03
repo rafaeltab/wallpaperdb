@@ -541,16 +541,14 @@ function replayAssertions(
  * so it does not mistake a managed rebase for an untracked target change. */
 function projectedAssertion(assertion: VerifiedPrerequisite, rebases: readonly CleanRebase[]) {
   let current = assertion;
-  const candidates = rebases.filter((rebase) => rebase.pr === assertion.pr);
-  for (;;) {
-    const index = candidates.findIndex(
-      (rebase) =>
-        rebase.previousHead === current.commit &&
-        (!current.branch || rebase.branch === current.branch) &&
-        (!current.prBase || rebase.previousTarget === current.prBase)
-    );
-    if (index < 0) return current;
-    const [rebase] = candidates.splice(index, 1);
+  for (const rebase of rebases) {
+    if (
+      rebase.pr !== assertion.pr ||
+      rebase.previousHead !== current.commit ||
+      (current.branch && rebase.branch !== current.branch) ||
+      (current.prBase && rebase.previousTarget !== current.prBase)
+    )
+      continue;
     current = {
       ...current,
       commit: rebase.head,
@@ -560,6 +558,7 @@ function projectedAssertion(assertion: VerifiedPrerequisite, rebases: readonly C
       reviewedCommit: current.reviewedCommit ?? current.commit,
     };
   }
+  return current;
 }
 
 type Replay = Awaited<ReturnType<ReturnType<typeof prerequisiteJoin>['replayFor']>>;

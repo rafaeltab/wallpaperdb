@@ -68,6 +68,10 @@ export async function rebaseHostingContract(
     open: true,
     sameRepository: true,
   });
+  expect(await Effect.runPromise(host.observeForWrite(pr, originalTarget))).toEqual({
+    topic: expect.objectContaining({ branch: topic.branch, head, target: originalTarget }),
+    destinationHead: topic.targetHead,
+  });
   expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({
     kind: 'observed',
     previousHeads: [previousHead],

@@ -744,6 +744,56 @@ it.each(['lost reply', 'unconfirmed edit'] as const)(
     }
   }
 );
+
+it('keeps retained maintenance on the latest published target after repeated retargets', async () => {
+  const f = await fixture();
+  try {
+    const onto = f.git('rev-parse', 'A');
+    f.git('branch', 'alternate', onto);
+    f.git('branch', 'third-base', onto);
+    f.git('push', 'origin', 'alternate', 'third-base');
+    const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
+    await f.host.save({
+      ...config,
+      join: {
+        ...config.join,
+        prs: { ...config.join.prs, 104: { branch: 'C', base: 'alternate' } },
+      },
+    });
+    const directory = join(f.host.directory, 'joins');
+    const history = [
+      ['A', 'alternate'],
+      ['alternate', 'third-base'],
+      ['third-base', 'alternate'],
+    ].map(([previousTarget, target]) => ({
+      pr: 104,
+      url: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
+      branch: 'C',
+      previousHead: f.c,
+      head: f.c,
+      previousTarget,
+      target,
+      onto,
+      previousChecks: [],
+    }));
+    const issues = githubIssues(
+      {
+        project: f.host.repository,
+        base: f.host.base,
+        prerequisites: [],
+        readyPrerequisites: () =>
+          Effect.succeed([{ issue: 4, pr: 104, commit: f.c, branch: 'C', prBase: 'third-base' }]),
+        managedRebases: Effect.succeed(history),
+        joins: { directory, binary: f.host.binary, projectId: 'project-id', ...f.host.mcp },
+      },
+      f.readGitHub
+    );
+    await Effect.runPromise(required(issues.reconcile)());
+    await expect(readdir(join(directory, 'manual'))).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await f.close();
+  }
+});
 it.each([false, true])(
   'retains issue boundaries and original review through successive default landings with pending CI %s',
   async (pendingCI) => {

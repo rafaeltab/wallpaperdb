@@ -22,6 +22,27 @@ const comparison = z.object({
   baseRefOid: head,
   statusCheckRollup: checkRollup,
 });
+const writeTopic = comparison.omit({ url: true, baseRefOid: true, statusCheckRollup: true });
+const writeComparison = z.object({
+  data: z.object({
+    repository: z.object({
+      topic: writeTopic.nullable(),
+      target: z.object({ target: z.object({ oid: head }).nullable() }).nullable(),
+      destination: writeTopic.omit({ baseRefName: true }).nullable().optional(),
+    }),
+  }),
+});
+const writeQuery = `query FactoryRebaseWrite($topic: Int!, $destination: Int!, $qualified: String!, $withDestination: Boolean!) {
+  repository(owner: "rafaeltab", name: "wallpaperdb") {
+    topic: pullRequest(number: $topic) {
+      number state isCrossRepository headRefName headRefOid baseRefName
+    }
+    target: ref(qualifiedName: $qualified) { target { oid } }
+    destination: pullRequest(number: $destination) @include(if: $withDestination) {
+      number state isCrossRepository headRefName headRefOid
+    }
+  }
+}`;
 
 const changeEvents = z.discriminatedUnion('__typename', [
   z.object({ __typename: z.literal('BaseRefChangedEvent') }),
@@ -107,6 +128,51 @@ export function githubRebaseHosting(
         },
         catch: (cause) => new Unavailable({ operation: 'observe-rebase-pull', cause }),
       }).pipe(Effect.withSpan('factory.github.observe-rebase-pull')),
+    observeForWrite: (pr, target, destinationPr) =>
+      contextualPromise({
+        try: async (signal) => {
+          const observed = writeComparison.parse(
+            await gh(
+              [
+                'api',
+                'graphql',
+                '-f',
+                `query=${writeQuery}`,
+                '-F',
+                `topic=${pr}`,
+                '-F',
+                `destination=${destinationPr ?? pr}`,
+                '-f',
+                `qualified=refs/heads/${target}`,
+                '-F',
+                `withDestination=${destinationPr !== undefined}`,
+              ],
+              signal
+            )
+          ).data.repository;
+          if (!observed.topic || observed.topic.number !== pr) return undefined;
+          const refHead = observed.target?.target?.oid;
+          const destination = observed.destination;
+          const validDestination =
+            destinationPr === undefined ||
+            (destination?.number === destinationPr &&
+              destination.state === 'OPEN' &&
+              !destination.isCrossRepository &&
+              destination.headRefName === target &&
+              destination.headRefOid === refHead);
+          return {
+            topic: {
+              open: observed.topic.state === 'OPEN',
+              sameRepository: !observed.topic.isCrossRepository,
+              branch: observed.topic.headRefName,
+              head: observed.topic.headRefOid,
+              target: observed.topic.baseRefName,
+            },
+            destinationHead: validDestination ? refHead : undefined,
+          };
+        },
+        catch: (cause) => new Unavailable({ operation: 'observe-rebase-write', cause }),
+      }).pipe(Effect.withSpan('factory.github.observe-rebase-write')),
     targetHistory: (topic) =>
       contextualPromise({
         try: async (signal): Promise<TargetHistory> => {

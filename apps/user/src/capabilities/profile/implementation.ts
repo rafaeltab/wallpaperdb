@@ -2,6 +2,8 @@ import { validateProfileMarkdown } from '@wallpaperdb/profile-markdown';
 import { Clock, Effect, Layer, Random } from 'effect';
 import type {
   OwnerProfile,
+  ExternalIdentity,
+  PictureAsset,
   Profile,
   ProfileDecision,
   ProfilePolicy,
@@ -86,6 +88,74 @@ function collisionHandle(
   return `${stem}-${random}`;
 }
 
+type PictureAuthorization =
+  | { type: 'owner'; expectedVersion: number }
+  | { type: 'import'; leaseToken: string };
+
+function authorizePictureAdoption(
+  profile: OwnerProfile,
+  importJob: ProfileSnapshot['importJob'],
+  authorization: PictureAuthorization
+): ProfileDecision | undefined {
+  if (authorization.type === 'import') {
+    if (
+      !authorization.leaseToken ||
+      !importJob ||
+      importJob.leaseToken !== authorization.leaseToken ||
+      importJob.status === 'complete' ||
+      profile.pictureAssetId !== null
+    )
+      return { _tag: 'Unchanged' };
+  } else if (profile.version !== authorization.expectedVersion) return versionConflict();
+  return undefined;
+}
+
+function isUnavailableStagedPicture(
+  asset: PictureAsset | null,
+  profileId: string,
+  now: Date
+): boolean {
+  return (
+    !asset ||
+    asset.profileId !== profileId ||
+    asset.state !== 'staged' ||
+    !asset.expiresAt ||
+    asset.expiresAt <= now
+  );
+}
+
+function displayNameRejection(
+  displayName: string | undefined,
+  limit: number
+): ProfileRejection | undefined {
+  if (displayName !== undefined) {
+    if (!displayName) return reject('invalid-display-name', 'Display name must not be blank');
+    if ([...displayName].length > limit)
+      return reject('invalid-display-name', `Display name must be at most ${limit} characters`);
+  }
+  return undefined;
+}
+
+function initialProfileNaming(
+  identity: ExternalIdentity,
+  profileId: string,
+  policy: ProfilePolicy
+) {
+  const fullName = normalizeName([identity.firstName, identity.lastName].filter(Boolean).join(' '));
+  const seed = hash(profileId);
+  const fallback = `${['quiet', 'bright', 'silver', 'wild'][seed % 4]} ${['aurora', 'canvas', 'horizon', 'pixel'][Math.floor(seed / 4) % 4]}`;
+  const displayName = [...(normalizeName(identity.displayName ?? '') || fullName || fallback)]
+    .slice(0, policy.profileDisplayNameMaxLength)
+    .join('')
+    .trim();
+  const slug = (slugify(displayName) || `profile-${seed}`).padEnd(
+    policy.profileHandleMinLength,
+    '0'
+  );
+  const base = reserved.has(slug) ? `${slug}-profile` : slug;
+  return { displayName, base };
+}
+
 export const profilesLayer = (policy: ProfilePolicy) =>
   Layer.effect(
     Profiles,
@@ -95,39 +165,26 @@ export const profilesLayer = (policy: ProfilePolicy) =>
       const adopt = Effect.fn('profiles.adopt-picture')(function* (
         principal: ProfilePrincipal,
         assetId: string | null,
-        authorization:
-          | { type: 'owner'; expectedVersion: number }
-          | { type: 'import'; leaseToken: string }
+        authorization: PictureAuthorization
       ) {
         if (!principal.profileId) return reject('unauthorized', 'Authentication is required');
         const now = new Date(yield* Clock.currentTimeMillis);
         const result = yield* store.transact(
           { profileId: principal.profileId, assetId, now },
           ({ profile, importJob, asset, pendingAttachment, observedAt: now }) => {
-            if (authorization.type === 'import') {
-              if (
-                !authorization.leaseToken ||
-                !importJob ||
-                importJob.leaseToken !== authorization.leaseToken ||
-                importJob.status === 'complete' ||
-                profile.pictureAssetId !== null
-              )
-                return { _tag: 'Unchanged' };
-            } else if (profile.version !== authorization.expectedVersion) return versionConflict();
+            const authorizationOutcome = authorizePictureAdoption(
+              profile,
+              importJob,
+              authorization
+            );
+            if (authorizationOutcome) return authorizationOutcome;
             if (
               profile.pictureAssetId === assetId &&
               !(assetId === null && pendingAttachment) &&
               (!importJob || importJob.status === 'complete')
             )
               return { _tag: 'Unchanged' };
-            if (
-              assetId &&
-              (!asset ||
-                asset.profileId !== principal.profileId ||
-                asset.state !== 'staged' ||
-                !asset.expiresAt ||
-                asset.expiresAt <= now)
-            )
+            if (assetId && isUnavailableStagedPicture(asset, principal.profileId, now))
               return reject('picture-unavailable', 'The staged Profile picture is unavailable');
             return {
               _tag: 'Change',
@@ -238,14 +295,8 @@ export const profilesLayer = (policy: ProfilePolicy) =>
         if (!principal.profileId) return reject('unauthorized', 'Authentication is required');
         const displayName =
           changes.displayName === undefined ? undefined : normalizeName(changes.displayName);
-        if (displayName !== undefined) {
-          if (!displayName) return reject('invalid-display-name', 'Display name must not be blank');
-          if ([...displayName].length > policy.profileDisplayNameMaxLength)
-            return reject(
-              'invalid-display-name',
-              `Display name must be at most ${policy.profileDisplayNameMaxLength} characters`
-            );
-        }
+        const nameRejection = displayNameRejection(displayName, policy.profileDisplayNameMaxLength);
+        if (nameRejection) return nameRejection;
         const biographyMarkdown = changes.biographyMarkdown;
         let wallpaperIds: string[] = [];
         if (biographyMarkdown !== undefined) {
@@ -350,22 +401,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
           const existing = yield* store.read(principal.profileId, now);
           if (existing) return { _tag: 'Success', profile: existing } as const;
           const identity = yield* identities.getIdentity(principal.profileId);
-          const fullName = normalizeName(
-            [identity.firstName, identity.lastName].filter(Boolean).join(' ')
-          );
-          const seed = hash(principal.profileId);
-          const fallback = `${['quiet', 'bright', 'silver', 'wild'][seed % 4]} ${['aurora', 'canvas', 'horizon', 'pixel'][Math.floor(seed / 4) % 4]}`;
-          const displayName = [
-            ...(normalizeName(identity.displayName ?? '') || fullName || fallback),
-          ]
-            .slice(0, policy.profileDisplayNameMaxLength)
-            .join('')
-            .trim();
-          const slug = (slugify(displayName) || `profile-${seed}`).padEnd(
-            policy.profileHandleMinLength,
-            '0'
-          );
-          const base = reserved.has(slug) ? `${slug}-profile` : slug;
+          const { displayName, base } = initialProfileNaming(identity, principal.profileId, policy);
           for (let attempt = 0; attempt < 100; attempt++) {
             const handle =
               attempt === 0
@@ -402,36 +438,50 @@ export const profilesLayer = (policy: ProfilePolicy) =>
     })
   );
 
-function decideAlias(
+function isOwnedAlias(
+  claim: NonNullable<ProfileSnapshot['targetClaim']>,
+  profileId: string
+): boolean {
+  return claim.profileId === profileId && claim.kind === 'alias';
+}
+
+function decideAliasReactivation(
   { profile, targetClaim, eligibleHandles }: ProfileSnapshot,
+  handle: string,
+  policy: ProfilePolicy
+): ProfileDecision {
+  if (profile.handle === handle)
+    return reject('invalid-alias-command', 'Your current Handle cannot also be an alias');
+  if (!eligibleHandles.includes(handle))
+    return reject('ineligible-handle', 'This Handle is outside your retained Profile history');
+  if (targetClaim && !isOwnedAlias(targetClaim, profile.id))
+    return reject('handle-unavailable', 'This Handle is already claimed');
+  if (targetClaim && !targetClaim.expiresAt) return { _tag: 'Unchanged' };
+  if (
+    profile.aliases.filter((alias) => alias.expiresAt === null).length >=
+    policy.profileRetainedAliasLimit
+  )
+    return reject('alias-limit', 'No retained alias slot is available');
+  return {
+    _tag: 'Change',
+    mutation: {
+      type: 'reactivate',
+      handle,
+      before: targetClaim?.expiresAt?.toISOString() ?? null,
+    },
+  };
+}
+
+function decideAlias(
+  snapshot: ProfileSnapshot,
   handle: string,
   operation: 'reactivate' | 'schedule' | 'expire',
   now: Date,
   policy: ProfilePolicy
 ): ProfileDecision {
-  if (operation === 'reactivate') {
-    if (profile.handle === handle)
-      return reject('invalid-alias-command', 'Your current Handle cannot also be an alias');
-    if (!eligibleHandles.includes(handle))
-      return reject('ineligible-handle', 'This Handle is outside your retained Profile history');
-    if (targetClaim && (targetClaim.profileId !== profile.id || targetClaim.kind !== 'alias'))
-      return reject('handle-unavailable', 'This Handle is already claimed');
-    if (targetClaim && !targetClaim.expiresAt) return { _tag: 'Unchanged' };
-    if (
-      profile.aliases.filter((alias) => alias.expiresAt === null).length >=
-      policy.profileRetainedAliasLimit
-    )
-      return reject('alias-limit', 'No retained alias slot is available');
-    return {
-      _tag: 'Change',
-      mutation: {
-        type: 'reactivate',
-        handle,
-        before: targetClaim?.expiresAt?.toISOString() ?? null,
-      },
-    };
-  }
-  if (!targetClaim || targetClaim.profileId !== profile.id || targetClaim.kind !== 'alias')
+  if (operation === 'reactivate') return decideAliasReactivation(snapshot, handle, policy);
+  const { profile, targetClaim } = snapshot;
+  if (!targetClaim || !isOwnedAlias(targetClaim, profile.id))
     return reject('alias-not-found', 'This Handle is not one of your aliases');
   if (operation === 'schedule') {
     if (targetClaim.expiresAt) return { _tag: 'Unchanged' };

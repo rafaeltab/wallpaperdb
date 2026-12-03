@@ -16,6 +16,7 @@ import {
   IPlanner,
   Scheduler,
   SchedulerLive,
+  CiRepair,
   StartupPermissions,
   assessPermissions,
   publishedRebases,
@@ -55,7 +56,8 @@ const issue = (number: number): PlanningIssue => ({
 function fixture(
   hooks?: { read: () => void; propose: (deadline?: number) => void },
   permissions: PermissionObservations = {},
-  rebase?: ManagedRebase
+  rebase?: ManagedRebase,
+  repair?: CiRepair
 ) {
   const persisted = controlledScheduleStore((issue, generation) => {
     const status = statuses.get(issue);
@@ -369,6 +371,7 @@ function fixture(
   const discoveryDeps = PlanningDiscoveryLive.pipe(Layer.provideMerge(deps));
   const layers = SchedulerLive.pipe(
     Layer.provide(rebase ? Layer.succeed(ManagedRebase, rebase) : Layer.empty),
+    Layer.provide(repair ? Layer.succeed(CiRepair, repair) : Layer.empty),
     Layer.provide(Layer.succeed(StartupPermissions, assessPermissions(permissions))),
     Layer.provide(controlledPlanningSafetyLayer),
     Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(0) })),
@@ -5057,3 +5060,146 @@ it.each([
     }
   }
 );
+
+it('retains a Factory repair and admits its dependent on the verified passing published head after restart', async () => {
+  const failed = 'c'.repeat(40);
+  const repaired = 'd'.repeat(40);
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+  let observation: Effect.Success<ReturnType<CiRepair['observe']>> = {
+    kind: 'failed',
+    head: failed,
+  };
+  const repairs = new Set<string>();
+  const rebases: string[] = [];
+  const f = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic }) =>
+        Effect.sync(() => {
+          rebases.push(topic.head);
+          return { kind: 'pending' } as const;
+        }),
+    },
+    {
+      observe: () => Effect.sync(() => observation),
+      run: ({ id }) =>
+        Effect.sync(() => {
+          repairs.add(id);
+          return 'pending';
+        }),
+    }
+  );
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 2,
+        allowance: 1,
+        paused: false,
+      })
+    );
+    const current = f.snapshot();
+    await f.runtime.runPromise(
+      f.store.save({
+        ...current,
+        revision: current.revision + 1,
+        actions: [
+          {
+            state: 'published',
+            action: {
+              id: 'moved',
+              kind: 'rebase',
+              reason: 'Move topic',
+              dependsOn: [],
+              topic: { kind: 'pr', pr: 42, head: base },
+              destination: { kind: 'branch', branch: 'main' },
+            },
+            result: {
+              kind: 'published-pr',
+              pr: 42,
+              url,
+              head: failed,
+              rebase: {
+                branch: 'topic',
+                target: 'main',
+                previousTarget: 'old-base',
+                previousHead: base,
+                onto: base,
+                previousChecks: [],
+              },
+            },
+          },
+        ],
+      })
+    );
+    f.setPublicationSources([{ issue: 1, pr: 42 }]);
+    f.setIssues([issue(1)]);
+    f.proposeActions([]);
+    await tick();
+    const repair = () => f.snapshot().actions?.find(({ action }) => action.kind === 'ci-repair');
+    const id = repair()?.action.id;
+    if (!id) throw new Error('Missing Factory CI repair');
+    expect(repair()?.state).toBe('running');
+    expect([...repairs]).toEqual([id]);
+    expect(f.snapshot().admissions).toEqual([]);
+
+    const dependent: ImplementationAction = {
+      ...implementationAction('dependent', 2, [id]),
+      base: { kind: 'action', id, issue: 1 },
+    };
+    f.setIssues([issue(1), { ...issue(2), blockers: [1], blockersReady: false }]);
+    const advance: ProposedAction = {
+      id: 'existing-pr-rebase',
+      kind: 'rebase',
+      reason: 'Move the existing PR while CI is failing',
+      dependsOn: ['moved'],
+      topic: { kind: 'action', id: 'moved' },
+      destination: { kind: 'branch', branch: 'another-base' },
+    };
+    f.proposeActions([dependent, advance]);
+    expect(
+      await f.runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()))
+    ).toMatchObject({ additions: [dependent, advance] });
+    await tick();
+    expect(f.snapshot().actions?.find(({ action }) => action.id === 'dependent')?.state).toBe(
+      'queued'
+    );
+    expect(f.launches).toEqual([]);
+    expect(rebases).toContain(failed);
+
+    await f.reopen();
+    f.proposeActions([]);
+    observation = { kind: 'pending' };
+    await tick();
+    expect(repair()?.state).toBe('running');
+    expect(f.launches).toEqual([]);
+
+    observation = { kind: 'passing', head: repaired };
+    f.setObservedBase({ open: true, head: repaired });
+    f.setAvailableCode([{ issue: 1, pr: 42, commit: repaired }], 42);
+    f.setIssues([
+      issue(1),
+      {
+        ...issue(2),
+        blockers: [1],
+        prerequisite: { base: repaired, prBase: 'topic', evidence: 'Passing current CI' },
+      },
+    ]);
+    await tick();
+    expect(repair()).toMatchObject({
+      state: 'published',
+      action: { id },
+      result: { pr: 42, head: repaired },
+    });
+    await tick();
+    expect(f.snapshot().admissions).toMatchObject([{ issue: 2, base: repaired }]);
+
+    await f.reopen();
+    expect(repair()).toMatchObject({ state: 'published', result: { head: repaired } });
+    expect([...repairs]).toEqual([id]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});

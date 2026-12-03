@@ -67,6 +67,7 @@ import {
   IPlanner,
   Scheduler,
   SchedulerLive,
+  CiRepair,
   capacityOccupied,
   publishedRebases,
   reservedRebaseBranches,
@@ -86,6 +87,7 @@ import {
   githubRequests,
   githubPermissionObservations,
   githubRebaseHosting,
+  githubCiRepair,
   gitPermissionObservations,
   type VerifiedPrerequisite,
 } from '../adapters/github/index.js';
@@ -98,6 +100,7 @@ import {
   t3Observations,
   t3ObserverCredential,
   t3RebaseResolver,
+  t3CiRepair,
 } from '../adapters/t3/index.js';
 import { ReconciliationReset, ReconciliationResetLive } from '../capabilities/board/index.js';
 import { factoryServer } from '../http/index.js';
@@ -471,12 +474,35 @@ export async function startFactory(
         })
       )
     );
+    const rebaseSource = gitRebaseSource(project);
+    const rebaseHosting = githubRebaseHosting(github);
     const schedulerDeps = Layer.mergeAll(
+      Layer.succeed(
+        CiRepair,
+        githubCiRepair(
+          rebaseHosting,
+          rebaseSource,
+          ignoredCiChecks,
+          t3CiRepair({
+            project,
+            directory: resolve(configuration.FACTORY_STATE, 'managed-ci-repairs'),
+            trustedBase: configuration.FACTORY_BASE,
+            binary: configuration.FACTORY_T3_BINARY,
+            projectId: configuration.FACTORY_T3_PROJECT_ID,
+            mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
+            mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+            observations: executionObservations,
+            readExecution: async () => (await Effect.runPromise(scheduleStore.read())).execution,
+            ignoredChecks: ignoredCiChecks,
+            policyUrl: () => ciPolicyUrl,
+          })
+        )
+      ),
       ManagedRebaseLive.pipe(
         Layer.provide(
           Layer.mergeAll(
-            Layer.succeed(RebaseSource, gitRebaseSource(project)),
-            Layer.succeed(RebaseHosting, githubRebaseHosting(github)),
+            Layer.succeed(RebaseSource, rebaseSource),
+            Layer.succeed(RebaseHosting, rebaseHosting),
             Layer.succeed(
               RebaseResolver,
               t3RebaseResolver({

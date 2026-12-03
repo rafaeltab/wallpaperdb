@@ -581,6 +581,8 @@ export type PullRequestObservation =
       /** Original accepted/reviewed commit of a durable issue-only replay. Current CI and maintenance still gate readiness. */
       readonly reviewedCommit?: string;
       readonly previousHead?: string;
+      /** CI on this comparison is handled by the explicit action plan. */
+      readonly managedRebase?: true;
       /** Exact previously verified issue-only heads, not arbitrary ancestors. */
       readonly owningHeads?: readonly string[];
       readonly parent?: string;

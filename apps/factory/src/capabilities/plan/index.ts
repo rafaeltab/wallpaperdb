@@ -47,3 +47,5 @@ export type {
 } from './action-contract.js';
 export { dependenciesPublished, matchesImplementationBase } from './action-plan.js';
 export { publishedRebases, reservedRebaseBranches } from './action-plan.js';
+
+export { CiRepair } from './ci-repair.js';

@@ -37,6 +37,15 @@ export function normalizeChecks(
 }
 
 type Check = z.infer<typeof checkRollup>[number];
+export function ciFailed(check: Check) {
+  return 'name' in check
+    ? check.status === 'COMPLETED' &&
+        ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(
+          check.conclusion ?? ''
+        )
+    : ['FAILURE', 'ERROR'].includes(check.state);
+}
+
 function normalizeCheck(check: Check) {
   return 'name' in check
     ? {

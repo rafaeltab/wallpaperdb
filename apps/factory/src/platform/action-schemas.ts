@@ -5,7 +5,8 @@ const head = z.string().regex(/^[a-f0-9]{40}$/);
 const number = z.number().int().positive().safe();
 export const actionId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 const conflictId = z.string().regex(/^conflict:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
-const referenceId = z.union([actionId, conflictId]);
+const repairId = z.string().regex(/^repair:[1-9][0-9]*:[a-f0-9]{40}:[0-9]+$/);
+const referenceId = z.union([actionId, conflictId, repairId]);
 const includedCode = {
   issue: number,
   includes: z.array(number).max(99).optional(),
@@ -66,6 +67,16 @@ const planActionSchema = z.discriminatedUnion('kind', [
       reason: z.string().min(1).max(16000),
       dependsOn: z.tuple([]),
       rebase: actionId,
+    })
+    .strict(),
+  z
+    .object({
+      id: repairId,
+      kind: z.literal('ci-repair'),
+      reason: z.string().min(1).max(16000),
+      dependsOn: z.tuple([referenceId]),
+      pr: number,
+      head,
     })
     .strict(),
 ]);

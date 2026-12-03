@@ -1251,8 +1251,13 @@ it('creates fresh shared prerequisite evidence once per metadata collection', as
     expect(proofsRead).toBe(2);
   }));
 
-it('observes comparison history and retargets through the production request budget', () =>
-  withGithub(async (host, stop) => {
+function withRebaseHosting(
+  exercise: (
+    hosting: ReturnType<typeof githubRebaseHosting>,
+    fixture: { hideEarlierHistory: () => Promise<void>; retargetDuringPacing: () => void }
+  ) => Promise<void>
+) {
+  return withGithub(async (host, stop) => {
     const incompleteHistory = host.directory + '/incomplete-target-history';
     await host.nodeCommand(
       'gh',
@@ -1341,37 +1346,64 @@ it('observes comparison history and retargets through the production request bud
       },
     });
     try {
-      const hosting = githubRebaseHosting(requests);
-      await rebaseHostingContract(
-        hosting,
-        42,
-        'a'.repeat(40),
-        'f'.repeat(40),
-        () => writeFile(incompleteHistory, ''),
-        'release/2.0+hotfix'
-      );
-      expect(await Effect.runPromise(hosting.observeComparison(42, 'main', 43))).toMatchObject({
-        topic: { target: 'main' },
-        destinationHead: 'b'.repeat(40),
+      await exercise(githubRebaseHosting(requests), {
+        hideEarlierHistory: () => writeFile(incompleteHistory, ''),
+        retargetDuringPacing: () => {
+          retargetDuringPacing = true;
+        },
       });
-      expect(await Effect.runPromise(hosting.observeComparison(42, 'main', 44))).toMatchObject({
-        destinationHead: undefined,
-      });
-      retargetDuringPacing = true;
-      expect(
-        await Effect.runPromise(
-          hosting.retarget({
-            pr: 42,
-            branch: 'topic+checks',
-            head: 'a'.repeat(40),
-            previousTarget: 'main',
-            target: 'release/2.0+hotfix',
-            destinationHead: 'b'.repeat(40),
-          })
-        )
-      ).toBe(false);
-      expect(await Effect.runPromise(hosting.observe(42))).toMatchObject({ target: 'external' });
     } finally {
       await requests.drain();
     }
+  });
+}
+
+const rebaseOriginalTarget = 'release/2.0+hotfix';
+
+rebaseHostingContract((exercise) =>
+  withRebaseHosting((host, { hideEarlierHistory }) =>
+    exercise({
+      host,
+      pr: 42,
+      head: 'a'.repeat(40),
+      previousHead: 'f'.repeat(40),
+      hideEarlierHistory,
+      originalTarget: rebaseOriginalTarget,
+    })
+  )
+);
+
+it('checks destination PR identity through the production request budget', () =>
+  withRebaseHosting(async (hosting) => {
+    expect(
+      await Effect.runPromise(hosting.observeComparison(42, rebaseOriginalTarget, 43))
+    ).toMatchObject({
+      topic: { target: rebaseOriginalTarget },
+      destinationHead: 'b'.repeat(40),
+    });
+    expect(
+      await Effect.runPromise(hosting.observeComparison(42, rebaseOriginalTarget, 44))
+    ).toMatchObject({ destinationHead: undefined });
+  }));
+
+it('preserves an external retarget during production mutation pacing', () =>
+  withRebaseHosting(async (hosting, { retargetDuringPacing }) => {
+    const topic = {
+      pr: 42,
+      branch: 'topic+checks',
+      head: 'a'.repeat(40),
+      destinationHead: 'b'.repeat(40),
+    };
+    expect(
+      await Effect.runPromise(
+        hosting.retarget({ ...topic, previousTarget: rebaseOriginalTarget, target: 'main' })
+      )
+    ).toBe(true);
+    retargetDuringPacing();
+    expect(
+      await Effect.runPromise(
+        hosting.retarget({ ...topic, previousTarget: 'main', target: rebaseOriginalTarget })
+      )
+    ).toBe(false);
+    expect(await Effect.runPromise(hosting.observe(42))).toMatchObject({ target: 'external' });
   }));

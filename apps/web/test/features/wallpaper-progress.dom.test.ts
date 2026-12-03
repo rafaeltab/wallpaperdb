@@ -152,6 +152,32 @@ it('translates immutable replacement intent on create, accept and saved candidat
   expect(new Headers(requests[0]?.options.headers).get('Idempotency-Key')).toBe('replace-key');
 });
 
+it('rejects a stored replace-one candidate without its replacement target', async () => {
+  const { ownedSources } = await import('@/features/wallpaper-creation/adapters/http');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        sourceSetRevision: '1',
+        defaultSourceId: null,
+        hasPendingCandidates: true,
+        sources: [],
+        candidates: [
+          {
+            candidateId: 'missing-target',
+            expectedSourceSetRevision: '1',
+            status: 'ready',
+            operation: 'replace-one',
+          },
+        ],
+      })
+    )
+  );
+  await expect(ownedSources('asset', new AbortController().signal)).rejects.toThrow(
+    'Invalid Source candidate response'
+  );
+});
+
 it('downloads the selected Source original using the server filename', async () => {
   const { downloadSourceOriginal } = await import('@/features/wallpaper-creation/adapters/http');
   const fetchOriginal = vi.fn(

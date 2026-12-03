@@ -85,6 +85,16 @@ export const JobLive = Layer.effect(
               ({ operation, cause }) => new Unavailable({ operation, cause, launchNotSent: true })
             )
           );
+    const rejectUnclaimedLaunch = (actionId: string) =>
+      Effect.gen(function* () {
+        const intent = yield* store.read();
+        if (intent?.actionId !== actionId || !resumableUnclaimedLaunch(yield* store.readControl()))
+          return undefined;
+        const claim = yield* store.launchClaim();
+        if (claim === 'claimed') return undefined;
+        if (claim === 'rejected' || (yield* store.claimLaunch('rejected'))) return intent;
+        return undefined;
+      });
     const launchOwned = (intent: Intent, index: number, launch: ReturnType<Execution['launch']>) =>
       Effect.gen(function* () {
         // A new attempt has no established execution, even if its predecessor did.
@@ -579,6 +589,7 @@ export const JobLive = Layer.effect(
             ? (yield* store.readControl()).publication
             : undefined;
         }),
+      rejectUnclaimedLaunch,
       resume: (command) =>
         Effect.gen(function* () {
           const intent = yield* store.read();
@@ -682,7 +693,8 @@ export const JobLive = Layer.effect(
                 command.prBase
               ));
             if (!terminal) return yield* hold();
-            if (existing && (yield* store.claimLaunch('rejected'))) return yield* observe(existing);
+            if (existing && (yield* rejectUnclaimedLaunch(command.actionId)))
+              return yield* observe(existing);
             return rejected;
           }
           let intent = existing;

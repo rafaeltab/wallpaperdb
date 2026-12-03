@@ -485,6 +485,8 @@ export interface Job {
   retry(command: Retry): Effect.Effect<StartResult, Unavailable>;
   /** Deferred launch means the selected PR is held before claiming any worker launch. */
   start(command: Start): Effect.Effect<StartResult, Unavailable>;
+  /** Retire an exact planned launch that lost authorization before any send. */
+  rejectUnclaimedLaunch?(actionId: string): Effect.Effect<Intent | undefined, Unavailable>;
   status(): Effect.Effect<Status, Unavailable>;
   /** Read an accepted publication from the owning journal without reconciling CI. */
   readPublication(

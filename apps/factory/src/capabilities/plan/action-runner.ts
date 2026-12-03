@@ -64,6 +64,9 @@ export interface ActionRunner {
   readPublication(
     action: ImplementationAction
   ): Effect.Effect<PublishedActionResult | undefined, Unavailable>;
+  rejectUnclaimedLaunch(
+    action: ImplementationAction
+  ): Effect.Effect<{ admission: Start; jobId: string } | undefined, Unavailable>;
   /** A reservation is durable before execution. An existing job is observed, never relaunched. */
   run(
     action: ImplementationAction,
@@ -80,6 +83,42 @@ export function actionRunner(
   ciRepair?: CiRepair
 ): ActionRunner {
   const implementation = {
+    rejectUnclaimedLaunch: (action: ImplementationAction) =>
+      Effect.gen(function* () {
+        const job = yield* jobs.job(action.issue, true);
+        const intent = yield* job.rejectUnclaimedLaunch?.(action.id) ?? Effect.succeed(undefined);
+        if (!intent) return undefined;
+        const {
+          id,
+          issue,
+          actionId,
+          generation,
+          base,
+          prBase,
+          basePullRequest,
+          context,
+          prerequisiteEvidence,
+          includeCodeFromIssues,
+          selectionBase,
+          execution,
+        } = intent;
+        return {
+          jobId: id,
+          admission: {
+            issue,
+            actionId,
+            generation,
+            base,
+            prBase,
+            basePullRequest,
+            context,
+            prerequisiteEvidence,
+            includeCodeFromIssues,
+            selectionBase,
+            execution,
+          },
+        };
+      }),
     readPublication: (action: ImplementationAction) =>
       Effect.gen(function* () {
         const job = yield* jobs.job(action.issue);
@@ -177,7 +216,7 @@ export function actionRunner(
             : ({ kind: 'pending' } as const);
         return implementationOutcome(action, started);
       }),
-  } satisfies Pick<ActionRunner, 'readPublication' | 'resolve' | 'run'>;
+  } satisfies Pick<ActionRunner, 'readPublication' | 'rejectUnclaimedLaunch' | 'resolve' | 'run'>;
   return {
     ...implementation,
     repairEnabled: ciRepair !== undefined,

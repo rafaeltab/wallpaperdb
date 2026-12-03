@@ -5,6 +5,7 @@ import type {
   ConcreteImplementationBase,
   PublishedActionResult,
   PullInput,
+  RebaseAction,
 } from './action-contract.js';
 import { comparisonChanged, matchesRebasedPull, validBranchName } from '../rebase/index.js';
 import type { Status } from '../job/index.js';
@@ -102,15 +103,11 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
         return 'An implementation action base must reference a rebase dependency';
       const result = published.get(id);
       if (result && !changedRebase(result)) return unchangedRebaseBaseReason;
-      let topic = producer.topic;
-      while (topic.kind === 'action') {
+      const topic = originalTopic(producer.topic, graph);
+      if (topic.kind === 'action') {
         const owner = graph.get(topic.id);
-        if (owner?.kind === 'implement') {
-          if (owner.issue !== issue) return 'Implementation base names the wrong topic issue';
-          break;
-        }
-        if (owner?.kind !== 'rebase') return 'Unknown implementation base topic';
-        topic = owner.topic;
+        if (owner?.kind !== 'implement') return 'Unknown implementation base topic';
+        if (owner.issue !== issue) return 'Implementation base names the wrong topic issue';
       }
       if (topic.kind === 'pr') {
         const pulls = pullsByIssue.get(issue);
@@ -118,19 +115,17 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
           return 'Implementation base names the wrong topic issue';
       }
       const included = includedIssues(action);
-      if (included.some((number) => !unfinished.has(number) && pullsByIssue.get(number)?.size !== 1))
+      if (
+        included.some((number) => !unfinished.has(number) && pullsByIssue.get(number)?.size !== 1)
+      )
         return 'Included issue lacks a publication or action predecessor';
       const required = included.flatMap((number) => {
         const implementation = unfinished.get(number);
         return implementation ? [implementation] : [];
       });
       if (required.length) {
-        const predecessors = new Set(producer.dependsOn);
-        for (const predecessor of predecessors) {
-          for (const dependency of graph.get(predecessor)?.dependsOn ?? [])
-            predecessors.add(dependency);
-        }
-        if (required.some((implementation) => !predecessors.has(implementation)))
+        const suppliers = supplyingImplementations(producer, graph);
+        if (required.some((implementation) => !suppliers.has(implementation)))
           return 'Unfinished included implementation is missing from rebase dependencies';
       }
     }
@@ -143,6 +138,36 @@ export const isImplementation = (action: ProposedAction): action is Implementati
 
 export function dependenciesPublished(action: ProposedAction, published: ReadonlySet<string>) {
   return action.dependsOn.every((id) => published.has(id));
+}
+
+function originalTopic(topic: PullInput, graph: ReadonlyMap<string, ProposedAction>): PullInput {
+  while (topic.kind === 'action') {
+    const owner = graph.get(topic.id);
+    if (owner?.kind !== 'rebase') break;
+    topic = owner.topic;
+  }
+  return topic;
+}
+
+function supplyingImplementations(
+  producer: RebaseAction,
+  graph: ReadonlyMap<string, ProposedAction>
+) {
+  const suppliers = new Set<string>();
+  let rebase = producer;
+  for (;;) {
+    // Replaying the topic can discard its prior destination. Only the original
+    // topic implementation and the new destination supply code.
+    const topic = originalTopic(rebase.topic, graph);
+    if (topic.kind === 'action') suppliers.add(topic.id);
+    if (rebase.destination.kind !== 'action') return suppliers;
+    const destination = graph.get(rebase.destination.id);
+    if (destination?.kind !== 'rebase') {
+      if (destination?.kind === 'implement') suppliers.add(destination.id);
+      return suppliers;
+    }
+    rebase = destination;
+  }
 }
 
 function validPull(reference: PullInput, dependsOn: readonly string[], input: PlanningInput) {

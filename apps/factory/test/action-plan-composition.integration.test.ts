@@ -231,6 +231,8 @@ it('restores a sibling stack plan and starts downstream work on the published re
     expect(git(host.repository, 'diff', '--name-only', host.base, rewritten.head)).toBe(
       'A.txt\nB.txt'
     );
+    expect(git(host.repository, 'show', `${rewritten.head}:A.txt`)).toBe('A');
+    expect(git(host.repository, 'show', `${rewritten.head}:B.txt`)).toBe('B');
     const hosted = JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8'));
     expect(hosted.prs['102'].base).toBe(publishedA.branch);
 

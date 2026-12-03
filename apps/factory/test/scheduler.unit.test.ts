@@ -95,6 +95,7 @@ function fixture(
           }),
   };
   let explicit: readonly ProposedAction[] | undefined;
+  let onVerify = () => {};
   let availableCode: import('../src/capabilities/plan/index.js').PlanningInput['availableCode'];
   let publicationSources: import('../src/capabilities/plan/index.js').PlanningInput['publicationSources'];
   let basePullRequest: number | undefined;
@@ -220,7 +221,7 @@ function fixture(
   let publicationFailed = false;
   let issues = [1, 2, 3, 4].map(issue);
   const source = {
-    verify: () => Effect.succeed(undefined),
+    verify: () => Effect.sync(onVerify).pipe(Effect.as(undefined)),
     read: () =>
       discoveryFailed
         ? Effect.fail(new Unavailable({ operation: 'controlled-discovery', cause: 'offline' }))
@@ -414,6 +415,9 @@ function fixture(
     setAvailableCode: (code: typeof availableCode, selectedPr: number) => {
       availableCode = code;
       basePullRequest = selectedPr;
+    },
+    duringVerification: (callback: () => void) => {
+      onVerify = callback;
     },
     setPublicationSources: (value: typeof publicationSources) => {
       publicationSources = value;
@@ -2686,6 +2690,10 @@ it.each([
     reason: 'Unfinished included implementation is missing from rebase dependencies',
   },
   {
+    name: 'required code linked only by rebase ordering',
+    reason: 'Unfinished included implementation is missing from rebase dependencies',
+  },
+  {
     name: 'unpublished included code outside the plan',
     reason: 'Included issue lacks a publication or action predecessor',
   },
@@ -2754,6 +2762,7 @@ it.each([
         );
       const direct = name === 'unrelated direct PR';
       const separate = name === 'required code linked only through a separate rebase';
+      const ordering = name === 'required code linked only by rebase ordering';
       const moveB: ProposedAction = {
         id: 'move-b',
         kind: 'rebase',
@@ -2763,12 +2772,12 @@ it.each([
         destination: { kind: 'branch', branch: 'other-release' },
       };
       factory.proposeActions([
-        ...(separate ? [moveB] : []),
+        ...(separate || ordering ? [moveB] : []),
         {
           id: 'move-a',
           kind: 'rebase',
           reason: 'Move the topic to the release branch',
-          dependsOn: direct ? [] : ['work-a'],
+          dependsOn: direct ? [] : ordering ? ['work-a', 'move-b'] : ['work-a'],
           topic: direct ? { kind: 'pr', pr: 44, head: base } : { kind: 'action', id: 'work-a' },
           destination: { kind: 'branch', branch: 'release' },
         },
@@ -2778,7 +2787,7 @@ it.each([
             kind: 'action',
             id: 'move-a',
             issue: 1,
-            ...(name === 'untracked included code' || separate ? { includes: [2] } : {}),
+            ...(name === 'untracked included code' || separate || ordering ? { includes: [2] } : {}),
             ...(name === 'unpublished included code outside the plan' ||
             name === 'closed included issue without a publication' ||
             name === 'included issue with ambiguous publications'
@@ -2801,33 +2810,6 @@ it.each([
       reason,
     });
     expect(preview.additions ?? []).toEqual([]);
-    if (name === 'required code linked only through a separate rebase') {
-      factory.proposeActions([
-        {
-          id: 'move-b',
-          kind: 'rebase',
-          reason: 'Prepare B before moving A onto it',
-          dependsOn: ['work-b'],
-          topic: { kind: 'action', id: 'work-b' },
-          destination: { kind: 'branch', branch: 'release' },
-        },
-        {
-          id: 'move-a',
-          kind: 'rebase',
-          reason: 'Stack A onto the resulting B',
-          dependsOn: ['work-a', 'move-b'],
-          topic: { kind: 'action', id: 'work-a' },
-          destination: { kind: 'action', id: 'move-b' },
-        },
-        {
-          ...implementationAction('consumer', 3, ['move-a']),
-          base: { kind: 'action', id: 'move-a', issue: 1, includes: [2] },
-        },
-      ]);
-      const transitive = await factory.runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()));
-      expect(transitive.rejected).toEqual([]);
-      expect(transitive.additions?.map(({ id }) => id)).toEqual(['move-b', 'move-a', 'consumer']);
-    }
     if (name === 'included issue with ambiguous publications') {
       factory.setAvailableCode([{ issue: 4, pr: 44, commit: base }], 44);
       const unambiguous = await factory.runtime.runPromise(
@@ -2837,6 +2819,44 @@ it.each([
       expect(unambiguous.additions?.map(({ id }) => id)).toEqual(['move-a', 'consumer']);
     }
     expect([...factory.launches].sort()).toEqual([1, 2]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('accepts unfinished code supplied through a rebase destination chain', async () => {
+  const factory = fixture();
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false })
+    );
+    factory.proposeActions([implementationAction('work-a', 1), implementationAction('work-b', 2)]);
+    await factory.run((scheduler) => scheduler.tick(base));
+    factory.proposeActions([
+      {
+        id: 'move-b',
+        kind: 'rebase',
+        reason: 'Prepare B before moving A onto it',
+        dependsOn: ['work-b'],
+        topic: { kind: 'action', id: 'work-b' },
+        destination: { kind: 'branch', branch: 'release' },
+      },
+      {
+        id: 'move-a',
+        kind: 'rebase',
+        reason: 'Stack A onto the resulting B',
+        dependsOn: ['work-a', 'move-b'],
+        topic: { kind: 'action', id: 'work-a' },
+        destination: { kind: 'action', id: 'move-b' },
+      },
+      {
+        ...implementationAction('consumer', 3, ['move-a']),
+        base: { kind: 'action', id: 'move-a', issue: 1, includes: [2] },
+      },
+    ]);
+    const transitive = await factory.runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()));
+    expect(transitive.rejected).toEqual([]);
+    expect(transitive.additions?.map(({ id }) => id)).toEqual(['move-b', 'move-a', 'consumer']);
   } finally {
     await factory.runtime.dispose();
   }
@@ -2907,6 +2927,23 @@ it('uses a retained direct PR rebase with verified ownership while CI is pending
       reason: 'Implementation base names the wrong topic issue',
     });
     expect(lostOwner.additions ?? []).toEqual([]);
+
+    factory.duringPlan(() => {});
+    factory.setPublicationSources([{ issue: 1, pr: 42 }]);
+    factory.duringVerification(() => factory.setPublicationSources([]));
+    factory.proposeActions([
+      {
+        ...implementationAction('consumer', 2, ['move']),
+        base: { kind: 'action', id: 'move', issue: 1 },
+      },
+      implementationAction('concrete', 3),
+    ]);
+    const lostDuringVerification = await preview();
+    expect(lostDuringVerification.rejected).toContainEqual({
+      issue: 0,
+      reason: 'Implementation base names the wrong topic issue',
+    });
+    expect(lostDuringVerification.additions ?? []).toEqual([]);
     expect(factory.launches).toEqual([]);
   } finally {
     await factory.runtime.dispose();

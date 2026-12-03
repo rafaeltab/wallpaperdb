@@ -81,7 +81,7 @@ export interface PlanningIssue {
 }
 export interface PlanningInput {
   readonly actionPlan?: readonly ActionRecord[];
-  /** Maximum new issues that current free slots and permanent admissions permit. */
+  /** Current limit for retained selections and implementations with concrete bases. */
   readonly maximumSelections?: number;
   /** Accepted issue and PR associations before CI eligibility is applied. */
   readonly publicationSources?: readonly { readonly issue: number; readonly pr: number }[];

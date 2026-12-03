@@ -96,6 +96,7 @@ function fixture(
   };
   let explicit: readonly ProposedAction[] | undefined;
   let availableCode: import('../src/capabilities/plan/index.js').PlanningInput['availableCode'];
+  let publicationSources: import('../src/capabilities/plan/index.js').PlanningInput['publicationSources'];
   let basePullRequest: number | undefined;
   let observedBase: { open: boolean; head: string } | undefined;
   let inspectGate: (issue: number) => Effect.Effect<void> = () => Effect.void;
@@ -228,6 +229,7 @@ function fixture(
             return {
               issues,
               availableCode,
+              publicationSources,
               job: { kind: 'empty' as const },
               jobs: [...statuses.values()],
               scheduleRevision: snapshot().revision,
@@ -412,6 +414,9 @@ function fixture(
     setAvailableCode: (code: typeof availableCode, selectedPr: number) => {
       availableCode = code;
       basePullRequest = selectedPr;
+    },
+    setPublicationSources: (value: typeof publicationSources) => {
+      publicationSources = value;
     },
     setObservedBase: (value: typeof observedBase) => {
       observedBase = value;
@@ -2674,7 +2679,11 @@ it.each([
   },
   {
     name: 'untracked included code',
-    reason: 'Unfinished included implementation is missing from action dependencies',
+    reason: 'Unfinished included implementation is missing from rebase dependencies',
+  },
+  {
+    name: 'required code linked only through a separate rebase',
+    reason: 'Unfinished included implementation is missing from rebase dependencies',
   },
   {
     name: 'unpublished included code outside the plan',
@@ -2744,7 +2753,17 @@ it.each([
           44
         );
       const direct = name === 'unrelated direct PR';
+      const separate = name === 'required code linked only through a separate rebase';
+      const moveB: ProposedAction = {
+        id: 'move-b',
+        kind: 'rebase',
+        reason: 'Rebase B separately',
+        dependsOn: ['work-b'],
+        topic: { kind: 'action', id: 'work-b' },
+        destination: { kind: 'branch', branch: 'other-release' },
+      };
       factory.proposeActions([
+        ...(separate ? [moveB] : []),
         {
           id: 'move-a',
           kind: 'rebase',
@@ -2754,12 +2773,12 @@ it.each([
           destination: { kind: 'branch', branch: 'release' },
         },
         {
-          ...implementationAction('consumer', 3, ['move-a']),
+          ...implementationAction('consumer', 3, separate ? ['move-a', 'move-b'] : ['move-a']),
           base: {
             kind: 'action',
             id: 'move-a',
             issue: 1,
-            ...(name === 'untracked included code' ? { includes: [2] } : {}),
+            ...(name === 'untracked included code' || separate ? { includes: [2] } : {}),
             ...(name === 'unpublished included code outside the plan' ||
             name === 'closed included issue without a publication' ||
             name === 'included issue with ambiguous publications'
@@ -2791,6 +2810,69 @@ it.each([
       expect(unambiguous.additions?.map(({ id }) => id)).toEqual(['move-a', 'consumer']);
     }
     expect([...factory.launches].sort()).toEqual([1, 2]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('uses a retained direct PR rebase with verified ownership while CI is pending', async () => {
+  const factory = fixture();
+  const head = 'b'.repeat(40);
+  try {
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...factory.snapshot(),
+          revision: 0,
+          actions: [
+            {
+              state: 'published',
+              action: {
+                id: 'move',
+                kind: 'rebase',
+                reason: 'Move a published direct PR',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'release' },
+              },
+              result: {
+                kind: 'published-pr',
+                pr: 42,
+                url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+                head,
+                rebase: {
+                  branch: 'topic',
+                  previousTarget: 'main',
+                  target: 'release',
+                  previousHead: base,
+                  onto: base,
+                  previousChecks: [],
+                },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.proposeActions([
+      {
+        ...implementationAction('consumer', 2, ['move']),
+        base: { kind: 'action', id: 'move', issue: 1 },
+      },
+    ]);
+    const preview = () => factory.runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()));
+    const unknownOwner = await preview();
+    expect(unknownOwner.rejected).toContainEqual({
+      issue: 0,
+      reason: 'Implementation base names the wrong topic issue',
+    });
+
+    factory.setPublicationSources([{ issue: 1, pr: 42 }]);
+    const knownOwner = await preview();
+    expect(knownOwner.input.availableCode ?? []).toEqual([]);
+    expect(knownOwner.rejected).toEqual([]);
+    expect(knownOwner.additions?.map(({ id }) => id)).toEqual(['consumer']);
+    expect(factory.launches).toEqual([]);
   } finally {
     await factory.runtime.dispose();
   }

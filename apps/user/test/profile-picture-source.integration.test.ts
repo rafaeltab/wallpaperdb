@@ -159,6 +159,32 @@ describe('Initial Profile picture download', () => {
     ).resolves.toEqual(Buffer.from([1, 2, 3, 4, 5]));
   });
 
+  it('cancels the body when the byte limit is lowered during a read', async () => {
+    const limits = { ...options, maxBytes: 5 };
+    const cancel = vi.fn();
+    let sent = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent) {
+            controller.close();
+            return;
+          }
+          sent = true;
+          limits.maxBytes = 2;
+          controller.enqueue(new Uint8Array([1, 2, 3]));
+        },
+        cancel,
+      },
+      { highWaterMark: 0 }
+    );
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(body));
+    await expect(
+      downloadInitialPicture('https://img.clerk.com/picture', limits, fetcher)
+    ).rejects.toThrow('Initial picture exceeds the byte limit');
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it.each(['headers', 'body', 'redirects'])(
     'bounds hanging %s with one shared download deadline',
     async (stage) => {

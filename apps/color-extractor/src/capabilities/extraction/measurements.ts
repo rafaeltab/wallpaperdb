@@ -105,24 +105,34 @@ const hueRegions: Readonly<Record<string, readonly [number, number]>> = {
   pink: [334, 44],
   brown: [29, 28],
 };
+function assignHueMemberships(
+  [h, s, v]: Hsv,
+  lightness: number,
+  chroma: number,
+  assign: (name: string, inside: boolean, core: number) => void
+): void {
+  for (const [name, [center, width]] of Object.entries(hueRegions)) {
+    const hueDistance = Math.abs(((h - center + 540) % 360) - 180);
+    let inside = hueDistance <= width && s >= 0.18 && v >= 0.09 && chroma >= 0.018;
+    if (name === 'pink') inside = inside && lightness >= 0.56;
+    if (name === 'brown') inside = inside && lightness >= 0.22 && lightness <= 0.65;
+    const palePenalty = name === 'red' ? 1 - clamp((lightness - 0.72) / 0.24) * 0.65 : 1;
+    const hueCore = 1 - hueDistance / width;
+    const vividness = Math.sqrt(s) * Math.sqrt(v);
+    assign(name, inside, hueCore * vividness * palePenalty);
+  }
+}
+
 function namedMembership(rgb: readonly number[]) {
-  const [h, s, v] = hsv(rgb),
-    [l, a, b] = rgbToLab(rgb),
+  const hsvColor = hsv(rgb);
+  const [, s, v] = hsvColor;
+  const [l, a, b] = rgbToLab(rgb),
     chroma = Math.hypot(a, b);
   const result: Record<string, { area: number; quality: number }> = {};
   const assign = (name: string, inside: boolean, core: number) => {
     result[name] = { area: inside ? 1 : 0, quality: inside ? 0.5 + 0.5 * clamp(core) : 0 };
   };
-  for (const [name, [center, width]] of Object.entries(hueRegions)) {
-    const hueDistance = Math.abs(((h - center + 540) % 360) - 180);
-    let inside = hueDistance <= width && s >= 0.18 && v >= 0.09 && chroma >= 0.018;
-    if (name === 'pink') inside = inside && l >= 0.56;
-    if (name === 'brown') inside = inside && l >= 0.22 && l <= 0.65;
-    const palePenalty = name === 'red' ? 1 - clamp((l - 0.72) / 0.24) * 0.65 : 1;
-    const hueCore = 1 - hueDistance / width;
-    const vividness = Math.sqrt(s) * Math.sqrt(v);
-    assign(name, inside, hueCore * vividness * palePenalty);
-  }
+  assignHueMemberships(hsvColor, l, chroma, assign);
   assign('strict_grayscale', chroma <= 0.005, 1 - chroma / 0.005);
   assign('grayscale', chroma <= 0.035, 1 - chroma / 0.035);
   assign('near_neutral', chroma <= 0.065, 1 - chroma / 0.065);
@@ -139,6 +149,40 @@ function namedMembership(rgb: readonly number[]) {
   assign('vivid', s >= 0.55 && v >= 0.5, (((s - 0.55) / 0.45) * (v - 0.5)) / 0.5);
   assign('muted', s <= 0.4 && chroma <= 0.085, 1 - chroma / 0.085);
   return result;
+}
+
+function measureHueLayers(
+  colors: ReadonlyMap<number, number>,
+  total: number
+): ColorMeasurements['layers'] {
+  const masses = new Float64Array(5 * 256),
+    qualityMasses = new Float64Array(5 * 256);
+  for (const [rgb, count] of colors) {
+    const pixel = coordinates(
+      rgbToLab([(rgb >>> 16) / 255, ((rgb >>> 8) & 255) / 255, (rgb & 255) / 255])
+    );
+    for (let index = 0; index < anchors.length; index++) {
+      const match = hueQuality(pixel, anchors[index]);
+      if (!match.support) continue;
+      for (let level = 0; level < COLOR_CUTOFFS.length; level++) {
+        const cutoff = COLOR_CUTOFFS[level];
+        if (match.quality + 1e-12 < cutoff) break;
+        const offset = level * 256 + index;
+        masses[offset] += count;
+        qualityMasses[offset] += count * Math.max(cutoff, match.quality);
+      }
+    }
+  }
+  return COLOR_CUTOFFS.map((cutoff, level) => ({
+    cutoff,
+    coverage: Array.from({ length: 256 }, (_, index) =>
+      Math.round((masses[level * 256 + index] / total) * 10000)
+    ),
+    quality: Array.from({ length: 256 }, (_, index) => {
+      const offset = level * 256 + index;
+      return masses[offset] ? Math.fround(qualityMasses[offset] / masses[offset]) : 0;
+    }),
+  }));
 }
 
 /** Preserve the frozen hue-index and corpus-features accumulation orders. */
@@ -179,37 +223,10 @@ export function measurePixels(rgba: Uint8Array): ColorMeasurements {
     (hueCounts.filter((count) => count / total >= 0.01).length / 12) * (chromatic / total);
   sums.monochromatic = { area: monochromatic * total, qualityMass: monochromatic * total };
   sums.rainbow = { area: rainbow * total, qualityMass: rainbow * total };
-  const masses = new Float64Array(5 * 256),
-    qualityMasses = new Float64Array(5 * 256);
-  for (const [rgb, count] of colors) {
-    const pixel = coordinates(
-      rgbToLab([(rgb >>> 16) / 255, ((rgb >>> 8) & 255) / 255, (rgb & 255) / 255])
-    );
-    for (let index = 0; index < anchors.length; index++) {
-      const match = hueQuality(pixel, anchors[index]);
-      if (!match.support) continue;
-      for (let level = 0; level < COLOR_CUTOFFS.length; level++) {
-        const cutoff = COLOR_CUTOFFS[level];
-        if (match.quality + 1e-12 < cutoff) break;
-        const offset = level * 256 + index;
-        masses[offset] += count;
-        qualityMasses[offset] += count * Math.max(cutoff, match.quality);
-      }
-    }
-  }
   return {
     version: 'shade-hue-256-v1',
     sampleCount: 16384,
-    layers: COLOR_CUTOFFS.map((cutoff, level) => ({
-      cutoff,
-      coverage: Array.from({ length: 256 }, (_, index) =>
-        Math.round((masses[level * 256 + index] / total) * 10000)
-      ),
-      quality: Array.from({ length: 256 }, (_, index) => {
-        const offset = level * 256 + index;
-        return masses[offset] ? Math.fround(qualityMasses[offset] / masses[offset]) : 0;
-      }),
-    })),
+    layers: measureHueLayers(colors, total),
     named: Object.fromEntries(
       Object.entries(sums).map(([name, sum]) => [
         name,

@@ -473,8 +473,8 @@ export interface CiRepairWorker {
   /** Start or reconcile the durable isolated worker for this action. Pending
    * retains a slot while work or launch ownership remains uncertain. Parked
    * disclaims an active worker and releases the slot without ending the action.
-   * Stopped confirms the attempt ended with applicable red CI or could not
-   * launch. It identifies the check names assigned to that terminal attempt. */
+   * Stopped reports the assignment of a worker that ended or could not start.
+   * The repair reconciler reads current CI before deciding the action outcome. */
   run(
     action: CiRepairAction,
     comparison: PublishedRebase,

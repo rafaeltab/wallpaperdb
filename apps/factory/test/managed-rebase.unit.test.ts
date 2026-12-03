@@ -58,6 +58,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
   let onDestinationRead: (() => void) | undefined;
   let onTopicRead: (() => void) | undefined;
   let onBoundaryRead: (() => void) | undefined;
+  let onTopicRefRead: (() => void) | undefined;
   let historyIncomplete = false;
   let previousTargetHeads: string[] = [];
   let pushes = 0;
@@ -100,6 +101,11 @@ function fixture(replayHead = replayed, sameTarget = false) {
         if (branch === 'main' && onDestinationRead) {
           const change = onDestinationRead;
           onDestinationRead = undefined;
+          change();
+        }
+        if (branch === 'topic' && onTopicRefRead) {
+          const change = onTopicRefRead;
+          onTopicRefRead = undefined;
           change();
         }
         return remote.get(branch);
@@ -180,6 +186,9 @@ function fixture(replayHead = replayed, sameTarget = false) {
     },
     duringBoundaryRead: (change: () => void) => {
       onBoundaryRead = change;
+    },
+    duringTopicRefRead: (change: () => void) => {
+      onTopicRefRead = change;
     },
     get: () => ({ topic, pushes, edits }),
   };
@@ -309,6 +318,20 @@ it('holds publication when the topic is pushed during the destination read', asy
   });
   expect(f.get()).toMatchObject({
     topic: { head: conflictBase, target: 'main' },
+    pushes: 0,
+    edits: 0,
+  });
+});
+
+it('preserves a retarget during the final topic head read', async () => {
+  const f = fixture(old, true);
+  const staged = await prepare(f.service());
+  f.duringDestinationRead(() => f.duringTopicRefRead(() => f.retargetTopic('external-target')));
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+    kind: 'failed',
+  });
+  expect(f.get()).toMatchObject({
+    topic: { head: old, target: 'external-target' },
     pushes: 0,
     edits: 0,
   });

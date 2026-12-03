@@ -182,13 +182,18 @@ export function matchesImplementationBase(
 }
 
 export function publishedRebases(plan: readonly ActionRecord[]) {
-  return plan.flatMap((record) => {
-    if (record.state !== 'published' || record.action.kind !== 'rebase') return [];
-    const { pr, url, head, rebase } = record.result;
-    if (!rebase) return [];
-    const result = { pr, url, head, ...rebase };
-    return comparisonChanged(result) ? [result] : [];
-  });
+  return plan
+    .flatMap((record) => {
+      if (record.state !== 'published' || record.action.kind !== 'rebase') return [];
+      const { pr, url, head, rebase } = record.result;
+      if (!rebase) return [];
+      const result = { pr, url, head, ...rebase };
+      return comparisonChanged(result)
+        ? [{ revision: record.publishedRevision ?? -1, result }]
+        : [];
+    })
+    .sort((a, b) => a.revision - b.revision)
+    .map(({ result }) => result);
 }
 
 export function reservedRebaseBranches(plan: readonly ActionRecord[]): ReadonlySet<string> {

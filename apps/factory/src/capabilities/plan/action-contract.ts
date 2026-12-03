@@ -47,6 +47,10 @@ export interface PublishedActionResult {
 export type ActionRecord = { readonly action: ProposedAction } & (
   | { readonly state: 'queued' }
   | { readonly state: 'running'; readonly progress?: RebaseProgress }
-  | { readonly state: 'published'; readonly result: PublishedActionResult }
+  | {
+      readonly state: 'published';
+      readonly result: PublishedActionResult;
+      readonly publishedRevision?: number;
+    }
   | { readonly state: 'failed'; readonly reason: string }
 );

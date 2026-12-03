@@ -97,6 +97,7 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
     .object({
       action: proposedActionSchema,
       state: z.literal('published'),
+      publishedRevision: z.number().int().nonnegative().safe().optional(),
       result: z
         .object({
           kind: z.literal('published-pr'),

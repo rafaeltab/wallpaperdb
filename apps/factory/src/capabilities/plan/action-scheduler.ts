@@ -93,7 +93,14 @@ export function actionScheduler({
             ? failAction(actions, id, result.reason)
             : actions.map((record) =>
                 record.action.id === id
-                  ? { action: record.action, state: 'published' as const, result }
+                  ? {
+                      action: record.action,
+                      state: 'published' as const,
+                      result,
+                      ...(record.action.kind === 'rebase'
+                        ? { publishedRevision: state.revision + 1 }
+                        : {}),
+                    }
                   : record
               );
         const admission = state.admissions.find((candidate) => candidate.actionId === id);

@@ -15,7 +15,7 @@ import type {
   PullInput,
   RebaseAction,
 } from './action-contract.js';
-import { includedIssues, matchesImplementationBase, publishedRebases } from './action-plan.js';
+import { includedIssues, matchesImplementationBase } from './action-plan.js';
 import type { ManagedRebase, RebaseProgress } from '../rebase/index.js';
 import type { JobPool } from './contract.js';
 
@@ -146,11 +146,7 @@ export function actionRunner(
             : pullResult(action.destination, plan);
         if (!topic || !destination)
           return { kind: 'failed', reason: 'Published rebase input is unavailable' } as const;
-        const outcome = yield* managedRebase.advance(
-          { topic, destination },
-          progress,
-          publishedRebases(plan)
-        );
+        const outcome = yield* managedRebase.advance({ topic, destination }, progress);
         // Pinning only observes refs. Reserve the concrete comparison before any
         // replay can publish, so only the earlier checkpoint needs to reconcile.
         if (outcome.kind === 'checkpoint' && outcome.progress.phase === 'pinned') {

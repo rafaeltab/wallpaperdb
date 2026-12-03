@@ -337,10 +337,20 @@ export const PlanLive = Layer.effect(
             const actionBacked = validated.selected.filter(
               (selection) => implementations.get(selection.issue)?.base.kind === 'action'
             );
+            const fresh = actionBacked.length ? yield* source.read() : undefined;
             const actionRequirementsChanged =
-              actionBacked.length > 0 &&
+              fresh &&
               requirementsIdentity(input, actionBacked) !==
-                requirementsIdentity(yield* source.read(), actionBacked);
+                requirementsIdentity(fresh, actionBacked);
+            if (fresh && !actionRequirementsChanged) {
+              const checked = validateActionProposal(proposal, {
+                ...fresh,
+                actionPlan: fresh.actionPlan ?? input.actionPlan,
+                maximumSelections: input.maximumSelections,
+              });
+              if (!checked.additions.length)
+                return { kind: 'preview' as const, ...checked, input, modelAttemptId };
+            }
             const unavailable = yield* Effect.forEach(validated.selected, (selection) => {
               const action = implementations.get(selection.issue);
               const base = action?.base;

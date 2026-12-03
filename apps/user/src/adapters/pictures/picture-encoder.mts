@@ -135,11 +135,13 @@ function inspectWebp(input: Buffer, limits: PictureLimits): WebpStructure | unde
       alpha: false,
     };
   }
+  function validateAlphaChunk(alpha: Buffer): void {
+    if (alpha.length === 0 || (alpha[0] & 3) > 1 || ((alpha[0] >>> 4) & 3) > 1) invalidWebp();
+    ignoreReserved(alpha, 0, 0xc0);
+  }
   function image(parts: Array<{ type: string; data: Buffer }>) {
     if (parts.length === 2 && parts[0]?.type === 'ALPH' && parts[1]?.type === 'VP8 ') {
-      const alpha = parts[0].data;
-      if (alpha.length === 0 || (alpha[0] & 3) > 1 || ((alpha[0] >>> 4) & 3) > 1) invalidWebp();
-      ignoreReserved(alpha, 0, 0xc0);
+      validateAlphaChunk(parts[0].data);
       return { ...imageDimensions(parts[1].data, 'VP8 '), alpha: true };
     }
     const part = parts[0];
@@ -206,35 +208,45 @@ function inspectWebp(input: Buffer, limits: PictureLimits): WebpStructure | unde
     if (width && (decoded.width !== width || decoded.height !== height)) invalidWebp();
     return decoded.alpha;
   }
-  for (let chunk = first; !chunk.done; chunk = top.next()) {
-    const { type, data } = chunk.value;
-    if (type === 'ANIM' && !animated) {
-      canonicalChunks = false;
-      continue;
-    }
-    recordChunk(type);
-    if (type === 'VP8X') {
-      if (data !== header) invalidWebp();
-      continue;
-    }
-    if (type === 'ANIM') {
-      if (!animated || seenFrame || data.length !== 6) invalidWebp();
-      seenAnimation = true;
-    } else if (type === 'ANMF') {
-      if (!animated || !seenAnimation || data.length < 24 || !width || !height) invalidWebp();
-      seenFrame = true;
-      const decoded = inspectFrame(data, width, height);
-      hasFrameAlpha ||= decoded.alpha;
-      durations.push(data.readUIntLE(12, 3));
-      if (durations.length * width * height * 4 > limits.maxDecodedBytes)
-        throw new Error('Picture exceeds the decoded byte limit');
-    } else if (['VP8 ', 'VP8L', 'ALPH'].includes(type)) {
+  function readAnimationFrame(data: Buffer) {
+    if (!animated || !seenAnimation || data.length < 24 || !width || !height) invalidWebp();
+    seenFrame = true;
+    const decoded = inspectFrame(data, width, height);
+    hasFrameAlpha ||= decoded.alpha;
+    durations.push(data.readUIntLE(12, 3));
+    if (durations.length * width * height * 4 > limits.maxDecodedBytes)
+      throw new Error('Picture exceeds the decoded byte limit');
+  }
+  function readStillOrMetadataChunk(type: string, data: Buffer) {
+    if (['VP8 ', 'VP8L', 'ALPH'].includes(type)) {
       if (animated) invalidWebp();
       still.push({ type, data });
     } else {
       canonicalChunks = false;
       if (type === 'ICCP' && (seenFrame || seenAnimation || still.length)) invalidWebp();
     }
+  }
+  function readTopLevelChunk(type: string, data: Buffer) {
+    if (type === 'ANIM' && !animated) {
+      canonicalChunks = false;
+      return;
+    }
+    recordChunk(type);
+    if (type === 'VP8X') {
+      if (data !== header) invalidWebp();
+      return;
+    }
+    if (type === 'ANIM') {
+      if (!animated || seenFrame || data.length !== 6) invalidWebp();
+      seenAnimation = true;
+    } else if (type === 'ANMF') {
+      readAnimationFrame(data);
+    } else {
+      readStillOrMetadataChunk(type, data);
+    }
+  }
+  for (let chunk = first; !chunk.done; chunk = top.next()) {
+    readTopLevelChunk(chunk.value.type, chunk.value.data);
   }
   validateWebpFeatureFlags(header, readImageAlpha(), seen);
   return { animated, canonicalChunks, width, height, durations, decoderInput };

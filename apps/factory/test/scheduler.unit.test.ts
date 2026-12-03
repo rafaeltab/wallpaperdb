@@ -90,6 +90,7 @@ function fixture(
   let inspectGate: (issue: number) => Effect.Effect<void> = () => Effect.void;
   let statusGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
   let launchGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
+  let publicationRead: (issue: number) => Effect.Effect<void> = () => Effect.void;
   let observePlan:
     | ((input: import('../src/capabilities/plan/index.js').PlanningInput) => void)
     | undefined;
@@ -121,7 +122,7 @@ function fixture(
                 return status?.kind === 'job' && status.intent.actionId === actionId
                   ? status.publication
                   : undefined;
-              }),
+              }).pipe(Effect.tap(() => publicationRead(number))),
             status: () =>
               statusGate(number).pipe(
                 Effect.andThen(Effect.sync<Status>(() => statuses.get(number) ?? { kind: 'empty' }))
@@ -361,6 +362,9 @@ function fixture(
     },
     gateRecoveries: (gate: Effect.Effect<void>) => {
       recoveryGate = gate;
+    },
+    afterPublicationRead: (work: typeof publicationRead) => {
+      publicationRead = work;
     },
     retainPublicationBranches: (branches: readonly string[]) => {
       retainedBranches = branches;
@@ -3104,6 +3108,142 @@ it('retries an implementation after observing that another job has freed a slot'
     await factory.runtime.dispose();
   }
 });
+
+it.each(['after launch', 'during status'] as const)(
+  'dispatches a dependent rebase when its implementation receipt becomes durable %s',
+  async (timing) => {
+    const receiptRead = Effect.runSync(Deferred.make<void>());
+    const ownerInFlight = Effect.runSync(Deferred.make<void>());
+    const releaseStatus = Effect.runSync(Deferred.make<void>());
+    const releaseRebase = Effect.runSync(Deferred.make<void>());
+    const head = 'b'.repeat(40);
+    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+    const factory = fixture(
+      undefined,
+      {},
+      {
+        advance: ({ topic }) =>
+          topic.pr === 41
+            ? Deferred.await(releaseRebase).pipe(Effect.as({ kind: 'pending' }))
+            : Effect.sync(() => {
+                expect(topic).toEqual({ kind: 'pr', pr: 42, head });
+                return {
+                  kind: 'published',
+                  result: {
+                    pr: 42,
+                    url,
+                    head,
+                    branch: 'implementation',
+                    previousHead: head,
+                    previousTarget: 'old-base',
+                    target: 'main',
+                    onto: base,
+                    previousChecks: [],
+                  },
+                } as const;
+              }),
+      }
+    );
+    try {
+      const state = factory.snapshot();
+      const existing = timing === 'during status';
+      const admission = {
+        issue: 1,
+        base,
+        context: '',
+        includeCodeFromIssues: [],
+        actionId: 'owner',
+      };
+      if (existing) {
+        factory.statuses.set(1, {
+          kind: 'job',
+          intent: {
+            ...admission,
+            id: '1',
+            branch: 'implementation',
+            expectedStage: 'implementation',
+            issueUrl: issue(1).url,
+            createdAt: 0,
+          },
+          elapsedMs: 0,
+          execution: { kind: 'absent' },
+        });
+        factory.afterPublicationRead(() =>
+          Deferred.succeed(receiptRead, undefined).pipe(Effect.asVoid)
+        );
+        factory.gateStatus(() =>
+          Deferred.await(receiptRead).pipe(
+            Effect.andThen(Deferred.succeed(ownerInFlight, undefined)),
+            Effect.andThen(Deferred.await(releaseStatus))
+          )
+        );
+      } else {
+        factory.gateLaunch(() => Deferred.succeed(ownerInFlight, undefined).pipe(Effect.asVoid));
+      }
+      expect(
+        await Effect.runPromise(
+          factory.store.save({
+            ...state,
+            revision: state.revision + 1,
+            admissions: existing ? [admission] : [],
+            actions: [
+              {
+                state: existing ? 'running' : 'queued',
+                action: implementationAction('owner', 1),
+              },
+              {
+                state: 'queued',
+                action: {
+                  kind: 'rebase',
+                  id: 'unrelated',
+                  reason: 'Move an unrelated PR',
+                  dependsOn: [],
+                  topic: { kind: 'pr', pr: 41, head: base },
+                  destination: { kind: 'branch', branch: 'main' },
+                },
+              },
+              {
+                state: 'queued',
+                action: {
+                  kind: 'rebase',
+                  id: 'dependent',
+                  reason: 'Move the newly published implementation',
+                  dependsOn: ['owner'],
+                  topic: { kind: 'action', id: 'owner' },
+                  destination: { kind: 'branch', branch: 'main' },
+                },
+              },
+            ],
+          })
+        )
+      ).toBe(true);
+      const ticking = factory.run((scheduler) => scheduler.tick(base));
+      try {
+        await Effect.runPromise(Deferred.await(ownerInFlight).pipe(Effect.timeout('2 seconds')));
+        const owner = factory.statuses.get(1);
+        if (owner?.kind !== 'job') throw new Error('Missing owning job');
+        factory.statuses.set(1, {
+          ...owner,
+          publication: { pr: 42, url, commit: head },
+        });
+        await vi.waitFor(() => {
+          expect(factory.snapshot().actions).toMatchObject([
+            { action: { id: 'owner' }, state: 'published' },
+            { action: { id: 'unrelated' }, state: 'queued' },
+            { action: { id: 'dependent' }, state: 'published', result: { pr: 42, head } },
+          ]);
+        });
+      } finally {
+        await Effect.runPromise(Deferred.succeed(receiptRead, undefined));
+        await Effect.runPromise(Deferred.succeed(releaseStatus, undefined));
+        await Effect.runPromise(Deferred.succeed(releaseRebase, undefined));
+        await ticking;
+      }
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
 
 it('starts on an eligible rebased stack while both included jobs wait for current CI', async () => {
   const lower = 'b'.repeat(40);

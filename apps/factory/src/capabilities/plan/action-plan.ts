@@ -275,8 +275,7 @@ export function failAction(
             failureObservedRevision: record.failureObservedRevision,
           }),
           ...(record.advancedFailures && { advancedFailures: record.advancedFailures }),
-          ...(record.action.kind === 'ci-repair' &&
-            record.state === 'running' && { repairSlot: true }),
+          ...(record.action.kind === 'ci-repair' && { repairSlot: true }),
           state: 'failed',
           reason: record.action.id === id ? reason : `Dependency ${id} failed`,
         }

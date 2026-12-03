@@ -451,6 +451,17 @@ it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
           }),
         { timeout: 5000 }
       );
+      const withoutCi = await Effect.runPromise(
+        reopened.run(action, comparison, {
+          allowLaunch: false,
+          trustedHead: false,
+          failingChecks: [],
+          authorizeLaunch: () => Effect.succeed(false),
+        })
+      );
+      expect(withoutCi).toEqual(
+        kind === 'unconfirmed' ? { kind: 'stopped', attemptedChecks: checks } : 'parked'
+      );
       if (kind === 'unconfirmed') {
         expect(
           (await host.calls()).filter((call) => call.binary === 't3' && call.args[1] === 'start')

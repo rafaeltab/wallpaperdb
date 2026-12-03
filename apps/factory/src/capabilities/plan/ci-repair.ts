@@ -268,14 +268,19 @@ function attemptedRepairChecks(
         return [];
       const advanced = terminalAdvancedFailure(record);
       if (record.action.head !== head && advanced?.head !== head) return [];
-      const revision =
-        advanced?.head === head ? advanced.observedRevision : record.failureObservedRevision;
+      const failures =
+        advanced?.head === head
+          ? advanced
+          : {
+              checks: record.failingChecks ?? [],
+              observedRevision: record.failureObservedRevision,
+            };
       return uncoveredChecks(
         passing,
         pr,
         head,
-        record.attemptedChecks ?? [],
-        revision ?? source.revision
+        (record.attemptedChecks ?? []).filter((name) => failures.checks.includes(name)),
+        failures.observedRevision ?? source.revision
       );
     })
   );
@@ -636,7 +641,10 @@ export function retainCiFailure(
 
 export function reconcileCiRepairs(
   store: ScheduleStore,
-  runner: Pick<ActionRunner, 'observeRepair' | 'runRepair' | 'canReleaseRepair' | 'releaseRepair'>,
+  runner: Pick<
+    ActionRunner,
+    'observeRepair' | 'runRepair' | 'finishedRepairChecks' | 'releaseRepair'
+  >,
   status: () => Effect.Effect<ScheduleStatus, Unavailable>,
   hasCapacity: (snapshot: ScheduleStatus) => boolean,
   now: number
@@ -683,6 +691,30 @@ export function reconcileCiRepairs(
         ? publishPassingRepair(plan, source, observation, probe.revision, revision, workerStopped)
         : plan
     );
+  const settleWorker = (action: CiRepairAction, comparison: PublishedRebase) =>
+    Effect.gen(function* () {
+      const attemptedChecks = yield* runner.finishedRepairChecks(action, comparison).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning('Repair worker capacity remains uncertain', {
+            id: action.id,
+            operation: error.operation,
+          }).pipe(Effect.as(undefined))
+        )
+      );
+      if (attemptedChecks === undefined) return;
+      const saved = yield* replace(action.id, (current) => {
+        if (!current.some((entry) => entry.action.id === action.id && entry.repairSlot))
+          return current;
+        return current.map((entry) => {
+          if (entry.action.id !== action.id || !entry.repairSlot) return entry;
+          const settled = { ...entry, repairSlot: undefined };
+          return settled.state === 'failed' && attemptedChecks.length
+            ? { ...settled, attemptedChecks }
+            : settled;
+        });
+      });
+      if (saved) yield* runner.releaseRepair(action, comparison);
+    });
   return Effect.gen(function* () {
     const state = yield* store.read();
     if (state.paused) return;
@@ -699,24 +731,7 @@ export function reconcileCiRepairs(
       const { action } = record;
       if (action.kind !== 'ci-repair' || !record.repairSlot) continue;
       const comparison = repairComparison(plan, action);
-      if (!comparison) continue;
-      const inactive = yield* runner.canReleaseRepair(action, comparison).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning('Repair worker capacity remains uncertain', {
-            id: action.id,
-            operation: error.operation,
-          }).pipe(Effect.as(false))
-        )
-      );
-      if (!inactive) continue;
-      if (
-        yield* replace(action.id, (current) =>
-          current.map((entry) =>
-            entry.action.id === action.id ? { ...entry, repairSlot: undefined } : entry
-          )
-        )
-      )
-        yield* runner.releaseRepair(action, comparison);
+      if (comparison) yield* settleWorker(action, comparison);
     }
     // An in-flight repair can be superseded by a later rebase. Reconcile it independently.
     for (const record of plan) {
@@ -754,8 +769,7 @@ export function reconcileCiRepairs(
           return current;
         return failAction(current, action.id, 'CI repair was superseded by a later publication');
       });
-      if (failed && record.state === 'queued' && comparison)
-        yield* runner.releaseRepair(action, comparison);
+      if (failed && comparison) yield* settleWorker(action, comparison);
     }
     yield* Effect.forEach(
       candidates,
@@ -849,8 +863,7 @@ export function reconcileCiRepairs(
                     : remaining;
                 })
               );
-            if (saved && active && existing?.state === 'queued')
-              yield* runner.releaseRepair(active, comparison);
+            if (saved && active) yield* settleWorker(active, comparison);
             if (!saved && observed.kind === 'superseded' && observed.rawFailure)
               yield* replace(
                 source,

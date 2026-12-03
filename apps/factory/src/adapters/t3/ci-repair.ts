@@ -3,21 +3,22 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { Unavailable, type ExecutionSettings } from '../../capabilities/job/index.js';
-import type { CiRepair } from '../../capabilities/plan/index.js';
-import { publisher, readRecord } from '../../platform/index.js';
+import type { CiRepairWorker } from '../../capabilities/plan/index.js';
+import { command, publisher, readRecord } from '../../platform/index.js';
 import { executionInstructions, prepareExecution } from './execution-settings.js';
 import type { T3Observations } from './observations.js';
 import { factoryCiInstructions } from './stages.js';
 
-function workerKey(
-  action: Parameters<CiRepair['run']>[0],
-  comparison: Parameters<CiRepair['run']>[1]
-) {
-  return createHash('sha256')
-    .update(JSON.stringify([action.id, comparison.url, comparison.branch, comparison.target]))
-    .digest('hex');
-}
-const workerTitle = (key: string) => `Factory CI repair ${key}`;
+const workerThread = z.object({
+  branch: z.string().nullable(),
+  status: z.string(),
+  projectId: z.string(),
+  worktreePath: z.string().nullable(),
+  latestRunId: z.string().nullable(),
+});
+const terminal = ['idle', 'completed', 'interrupted', 'failed', 'cancelled', 'rolled_back'];
+const launchClaim = 'launch.json';
+const spawnFailed = 'launch-not-started.json';
 
 export function t3CiRepair(
   config: Parameters<typeof prepareExecution>[0] & {
@@ -28,76 +29,146 @@ export function t3CiRepair(
     ignoredChecks: Effect.Effect<readonly string[], Unavailable>;
     policyUrl: () => string | undefined;
   }
-) {
+): CiRepairWorker {
+  const operation = <A>(name: string, run: (signal: AbortSignal) => Promise<A>) =>
+    Effect.tryPromise({
+      try: run,
+      catch: (cause) => new Unavailable({ operation: name, cause }),
+    }).pipe(
+      Effect.tapError((error) => Effect.logError(error)),
+      Effect.withSpan(`factory.t3.${name}`)
+    );
+
+  const identity = (
+    action: Parameters<CiRepairWorker['run']>[0],
+    comparison: Parameters<CiRepairWorker['run']>[1]
+  ) => {
+    const key = createHash('sha256')
+      .update(JSON.stringify([action.id, comparison.url, comparison.branch, comparison.target]))
+      .digest('hex');
+    return {
+      directory: join(config.directory, key),
+      title: `Factory CI repair ${key}`,
+      branch: `factory-ci-repair/${key}`,
+    };
+  };
+
+  const locate = (owner: ReturnType<typeof identity>) => {
+    const { observations, projectId } = config;
+    observations.retainIdentity(owner.title);
+    if (!observations.inventoryReady()) return { kind: 'uncertain' } as const;
+    const matches = observations.list(projectId).filter((thread) => thread.title === owner.title);
+    if (!matches.length) return { kind: 'absent' } as const;
+    const match = matches.length === 1 ? matches[0] : undefined;
+    if (!match) return { kind: 'uncertain' } as const;
+    const current = workerThread.parse(observations.show(match.threadId, 1).thread);
+    return current.branch === owner.branch &&
+      current.projectId === projectId &&
+      current.worktreePath &&
+      current.worktreePath !== config.project
+      ? ({
+          kind: 'owned',
+          ...current,
+          path: current.worktreePath,
+          threadId: match.threadId,
+        } as const)
+      : ({ kind: 'uncertain' } as const);
+  };
+
   return {
-    release: (...args: Parameters<CiRepair['run']>) =>
-      Effect.sync(() => config.observations.releaseIdentity(workerTitle(workerKey(...args)))),
-    run: (
-      action: Parameters<CiRepair['run']>[0],
-      comparison: Parameters<CiRepair['run']>[1],
-      { allowLaunch, trustedHead }: { allowLaunch: boolean; trustedHead: boolean }
-    ): ReturnType<CiRepair['run']> =>
+    release: (action, comparison) =>
+      Effect.sync(() => config.observations.releaseIdentity(identity(action, comparison).title)),
+    ownsHead: (action, comparison, head) =>
+      operation('verify-ci-repair-head', async (signal) => {
+        const owner = identity(action, comparison);
+        if (!(await readRecord(owner.directory, launchClaim))) return 'foreign';
+        const binding = locate(owner);
+        if (binding.kind !== 'owned') return 'pending';
+        try {
+          await command(
+            'git',
+            ['merge-base', '--is-ancestor', head, `refs/heads/${owner.branch}`],
+            binding.path,
+            signal
+          );
+          return 'verified';
+        } catch (cause) {
+          if (cause instanceof Error && 'code' in cause && cause.code === 1) return 'foreign';
+          throw cause;
+        }
+      }),
+    run: (action, comparison, { allowLaunch, trustedHead, failingChecks }) =>
       Effect.gen(function* () {
+        const owner = identity(action, comparison);
+        const decision = yield* operation('observe-ci-repair-worker', async () => {
+          if (await readRecord(owner.directory, spawnFailed)) return 'stopped';
+          const binding = locate(owner);
+          const claim = await readRecord(owner.directory, launchClaim);
+          if (
+            claim &&
+            binding.kind === 'owned' &&
+            terminal.includes(binding.status) &&
+            config.observations.inactive(binding.threadId, binding.latestRunId) === 'idle'
+          )
+            return 'stopped';
+          return allowLaunch && binding.kind === 'absent' && !claim ? 'launch' : 'pending';
+        });
+        if (decision !== 'launch') return decision;
+
         const ignored = yield* config.ignoredChecks;
-        return yield* Effect.tryPromise({
-          try: async (signal) => {
-            const key = workerKey(action, comparison);
-            const directory = join(config.directory, key);
-            const title = workerTitle(key);
-            const branch = `factory-ci-repair/${key}`;
-            const owner = 'launch.json';
-            config.observations.retainIdentity(title);
-            if (!config.observations.inventoryReady()) return 'pending';
-            const matches = config.observations
-              .list(config.projectId)
-              .filter((thread) => thread.title === title);
-            const claim = await readRecord(directory, owner);
-            const match = matches.length === 1 ? matches[0] : undefined;
-            if (claim && match) {
-              const worker = z
-                .object({
-                  branch: z.string().nullable(),
-                  status: z.string(),
-                  latestRunId: z.string().nullable(),
-                })
-                .parse(config.observations.show(match.threadId, 1).thread);
-              if (
-                worker.branch === branch &&
-                ['cancelled', 'failed', 'rolled_back'].includes(worker.status) &&
-                config.observations.inactive(match.threadId, worker.latestRunId) === 'idle'
-              )
-                return 'stopped';
-            }
-            if (!allowLaunch || matches.length || claim) return 'pending';
-            const settings = await config.readExecution();
-            const message = [
-              `Repair applicable hosted CI for ${comparison.url} in this isolated worktree. Start at ${comparison.head}, published on ${comparison.branch} and targeting ${comparison.target}. Use the CI failure handling and trusted policy checks from $babysit-pr in Factory mode. This assignment owns CI repair for this one PR. Keep the issue, project status, PR state and base unchanged.`,
-              ...(trustedHead
-                ? []
-                : [
-                    'This checkout starts at the trusted Factory base. Apply the untrusted-head setup from the babysitting skill before loading, checking out, or running any code or instructions from the selected PR.',
-                  ]),
-              factoryCiInstructions(ignored, config.policyUrl()),
-              executionInstructions(settings),
-              'Before editing or rerunning, confirm the open PR is still on the named comparison and a latest applicable check still fails. Use the existing rerun limits. Restrict changes to confirmed in-scope CI failures. Keep questions in this thread. Actual code repairs require applicable local validation and affected independent Standards, Spec and Defects review.',
-              'Publish append-only fixes with the normal pre-push hook and an explicit lease on the last verified head. Immediately before each push, confirm the PR is open and still has the expected head, branch and base. If the lease or comparison changes, stop and report it. Push only the selected remote branch. Leave the PR open and unmerged.',
-              'Link the selected PR to this thread and monitor its applicable checks using the Factory CI policy. Factory independently verifies the current published head and checks before releasing dependent actions.',
-            ].join('\n\n');
-            const launch = await prepareExecution(
+        if (failingChecks.every((name) => ignored.includes(name))) return 'pending';
+        const prepared = yield* operation('prepare-ci-repair-worker', async (signal) => {
+          const settings = await config.readExecution();
+          const message = [
+            `Repair applicable hosted CI for ${comparison.url} in this isolated worktree. Start at ${comparison.head}, published on ${comparison.branch} and targeting ${comparison.target}. Use the CI failure handling and trusted policy checks from $babysit-pr in Factory mode. This assignment owns CI repair for this one PR. Keep the issue, project status, PR state and base unchanged.`,
+            ...(trustedHead
+              ? []
+              : [
+                  'This checkout starts at the trusted Factory base. Apply the untrusted-head setup from the babysitting skill before loading, checking out, or running any code or instructions from the selected PR.',
+                ]),
+            factoryCiInstructions(ignored, config.policyUrl()),
+            executionInstructions(settings),
+            'Before editing or rerunning, confirm the open PR is still on the named comparison and a latest applicable check still fails. Use the existing rerun limits. Restrict changes to confirmed in-scope CI failures. Keep questions in this thread. Actual code repairs require applicable local validation and affected independent Standards, Spec and Defects review.',
+            'Publish append-only fixes with the normal pre-push hook and an explicit lease on the last verified head. Immediately before each push, confirm the PR is open and still has the expected head, branch and base. If the lease or comparison changes, stop and report it. Push only the selected remote branch. Leave the PR open and unmerged.',
+            'Keep the reviewed published fix in this worktree branch so Factory can verify its association before releasing dependents. For an isolated untrusted-head workflow, retain the verified fix OID in this worker branch without checking out or running untrusted code here.',
+            'Link the selected PR to this thread and monitor its applicable checks using the Factory CI policy. Factory independently verifies the current published head and checks before releasing dependent actions.',
+          ].join('\n\n');
+          return {
+            local: settings === undefined,
+            launch: await prepareExecution(
               config,
-              { title, message, base: trustedHead ? comparison.head : config.trustedBase, branch },
+              {
+                title: owner.title,
+                branch: owner.branch,
+                message,
+                base: trustedHead ? comparison.head : config.trustedBase,
+              },
               settings,
               signal
-            );
-            signal.throwIfAborted();
-            if (await publisher(directory)(owner, { action, comparison, branch })) await launch();
-            return 'pending';
-          },
-          catch: (cause) => new Unavailable({ operation: 'run-managed-ci-repair', cause }),
+            ),
+          };
         });
-      }).pipe(
-        Effect.tapError((error) => Effect.logError(error)),
-        Effect.withSpan('factory.t3.ci-repair')
-      ),
+        const currentIgnored = yield* config.ignoredChecks;
+        if (failingChecks.every((name) => currentIgnored.includes(name))) return 'pending';
+        return yield* operation('launch-ci-repair-worker', async (signal) => {
+          signal.throwIfAborted();
+          const write = publisher(owner.directory);
+          if (!(await write(launchClaim, { action, comparison, branch: owner.branch })))
+            return 'pending';
+          try {
+            await prepared.launch(signal);
+          } catch (cause) {
+            // execFile reports ENOENT only before the CLI process could send a launch.
+            if (
+              !prepared.local ||
+              !(cause instanceof Error && 'code' in cause && cause.code === 'ENOENT')
+            )
+              throw cause;
+            await write(spawnFailed, { reason: 'Repair CLI could not start' });
+            return 'stopped';
+          }
+          return 'pending';
+        });
+      }),
   };
 }

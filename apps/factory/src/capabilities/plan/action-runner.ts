@@ -24,7 +24,7 @@ import {
 } from './action-plan.js';
 import type { ManagedRebase, RebaseProgress } from '../rebase/index.js';
 import type { JobPool } from './contract.js';
-import type { CiRepair } from './ci-repair.js';
+import type { CiRepair } from './ci-repair-runner.js';
 
 type Resolution =
   | { readonly kind: 'resolved'; readonly command: Start }
@@ -42,7 +42,13 @@ type ActionOutcome =
     };
 
 export interface ActionRunner {
-  readonly ciRepair?: CiRepair;
+  readonly repairEnabled: boolean;
+  observeRepair: CiRepair['observe'];
+  runRepair(
+    repair: Parameters<CiRepair['run']>[0],
+    plan: readonly ActionRecord[]
+  ): ReturnType<CiRepair['run']>;
+  releaseRepair: NonNullable<CiRepair['release']>;
   rebase(
     action: RebaseAction,
     plan: readonly ActionRecord[],
@@ -166,10 +172,20 @@ export function actionRunner(
           ? ({ kind: 'pending' } as const)
           : implementationOutcome(action, started);
       }),
-  } satisfies Omit<ActionRunner, 'rebase'>;
+  } satisfies Pick<ActionRunner, 'readPublication' | 'resolve' | 'run'>;
   return {
     ...implementation,
-    ciRepair,
+    repairEnabled: ciRepair !== undefined,
+    observeRepair: (comparison, repair) =>
+      ciRepair?.observe(comparison, repair) ?? Effect.succeed({ kind: 'pending' }),
+    runRepair: (repair, plan) => {
+      const result = publicationFor(repair.dependsOn[0], plan);
+      if (!result?.rebase || result.pr !== repair.pr || result.head !== repair.head)
+        return Effect.succeed('stopped');
+      const { rebase, ...pull } = result;
+      return ciRepair?.run(repair, { ...pull, ...rebase }) ?? Effect.succeed('pending');
+    },
+    releaseRepair: (repair, comparison) => ciRepair?.release?.(repair, comparison) ?? Effect.void,
     rebase: (action, plan, progress) =>
       Effect.gen(function* () {
         if (!managedRebase)

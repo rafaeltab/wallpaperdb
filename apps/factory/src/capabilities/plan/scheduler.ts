@@ -1,4 +1,5 @@
-import { CiRepair, reconcileCiRepairs } from './ci-repair.js';
+import { CiRepair } from './ci-repair-runner.js';
+import { reconcileCiRepairs } from './ci-repair.js';
 import { actionRunner } from './action-runner.js';
 import {
   filterRebasedCiWait,
@@ -49,13 +50,26 @@ export function holdsSlot(job: Status, resuming: boolean): boolean {
   if (finished(job)) return false;
   return job.delivery?.active !== false || resuming;
 }
-const slots = (state: ScheduleState, jobs: readonly Status[]) =>
-  jobs.filter((job, index) =>
-    holdsSlot(
-      job,
-      (state.resuming ?? []).some((claim) => claim.issue === state.admissions[index]?.issue)
+const slots = (state: ScheduleState, jobs: readonly Status[]) => {
+  const repairing = new Set(
+    (state.actions ?? []).flatMap(({ action, state }) =>
+      action.kind === 'ci-repair' && (state === 'queued' || state === 'running')
+        ? [`${action.pr}:${action.head}`]
+        : []
     )
-  ).length;
+  );
+  return jobs.filter((job, index) => {
+    const resuming = (state.resuming ?? []).some(
+      (claim) => claim.issue === state.admissions[index]?.issue
+    );
+    if (job.kind === 'job' && job.delivery?.activity === 'waiting-for-ci' && !resuming) {
+      const current = job.delivery.pr;
+      if (current?.kind === 'found' && repairing.has(`${current.number}:${current.commit}`))
+        return false;
+    }
+    return holdsSlot(job, resuming);
+  }).length;
+};
 const recoverySlots = (snapshot: ScheduleStatus) =>
   (snapshot.state.actions?.filter(
     (entry) =>
@@ -765,8 +779,8 @@ export const SchedulerLive = Layer.effect(
             { kind: 'refresh', readRecoveries: issues.recoveries?.() }
           );
         }
-        if (runner.ciRepair)
-          yield* reconcileCiRepairs(store, runner.ciRepair, status, (snapshot) =>
+        if (runner.repairEnabled)
+          yield* reconcileCiRepairs(store, runner, status, (snapshot) =>
             continuationCapacity(snapshot, batchSlots(snapshot.state))
           );
         // Retained branch writers finish before the next receipt-driven pass.

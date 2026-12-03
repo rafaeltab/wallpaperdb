@@ -269,6 +269,7 @@ export function failAction(
     record.state !== 'published' && record.state !== 'failed' && failed.has(record.action.id)
       ? {
           action: record.action,
+          ...(record.failingChecks && { failingChecks: record.failingChecks }),
           state: 'failed',
           reason: record.action.id === id ? reason : `Dependency ${id} failed`,
         }

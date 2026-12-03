@@ -80,10 +80,14 @@ function fixture(replayHead = replayed, sameTarget = false) {
     return topic;
   });
   const host: RebaseHosting = {
-    observe: (pr) => (pr === 43 ? Effect.sync(destination) : observeTopic),
+    observe: (pr) => {
+      if (pr === 43) return Effect.sync(destination);
+      if (pr === topic.pr) return observeTopic;
+      return Effect.fail(new Unavailable({ operation: 'observe-rebase-pull', cause: null }));
+    },
     observeComparison: (pr, target, destinationPr) =>
       Effect.flatMap(observeTopic, (topic) => {
-        if (topic.pr !== pr)
+        if (topic.pr !== pr || (destinationPr !== undefined && destinationPr !== 43))
           return Effect.fail(
             new Unavailable({ operation: 'observe-rebase-comparison', cause: null })
           );

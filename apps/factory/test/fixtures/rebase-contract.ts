@@ -75,6 +75,12 @@ export async function rebaseHostingContract(
   await expect(
     Effect.runPromise(host.observeComparison(pr + 1000, originalTarget))
   ).rejects.toMatchObject({ operation: 'observe-rebase-comparison' });
+  await expect(
+    Effect.runPromise(host.observeComparison(pr, originalTarget, pr + 1000))
+  ).rejects.toMatchObject({ operation: 'observe-rebase-comparison' });
+  await expect(Effect.runPromise(host.observe(pr + 1000))).rejects.toMatchObject({
+    operation: 'observe-rebase-pull',
+  });
   expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({
     kind: 'observed',
     previousHeads: [previousHead],

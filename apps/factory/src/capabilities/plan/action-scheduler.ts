@@ -401,10 +401,11 @@ export function actionScheduler({
         });
       const prepareImplementation = (
         action: ImplementationAction,
-        included: readonly number[]
+        included: readonly number[],
+        plan: readonly ActionRecord[]
       ): Effect.Effect<ImplementationPreparation, Unavailable> =>
         Effect.gen(function* () {
-          const resolved = yield* runner.resolve(action).pipe(
+          const resolved = yield* runner.resolve(action, plan).pipe(
             Effect.catch((error) =>
               Effect.logWarning('Action base observation failed', {
                 id: action.id,
@@ -586,7 +587,7 @@ export function actionScheduler({
                   const included = includedIssues(action);
                   if (!localPrerequisitesReady(current, included, unknown)) continue;
                   attempted.add(action.id);
-                  const fiber = yield* prepareImplementation(action, included).pipe(
+                  const fiber = yield* prepareImplementation(action, included, plan).pipe(
                     Effect.ensuring(finished(action.id)),
                     Effect.forkScoped
                   );

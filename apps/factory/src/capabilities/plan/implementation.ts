@@ -20,14 +20,14 @@ import {
   type PlanningActivity,
 } from './contract.js';
 const trusted = (author: string) => author === 'rafaeltab' || author === 'zero-two-rafaeltab';
-function exclusion(issue: PlanningIssue): string | undefined {
+function exclusion(issue: PlanningIssue, futureBase = false): string | undefined {
   if (issue.metadata?.candidate === false) return 'Context-only issue';
   if (!issue.open) return 'Closed issue';
   if (!trusted(issue.author)) return 'Untrusted author';
   if (!issue.labels.includes('ready-for-agent')) return 'Not ready for agent';
   if (issue.labels.includes('future-work')) return 'Postponed future work';
   if (issue.labels.includes('spec')) return 'Spec requires implementation tickets';
-  return dependencyExclusion(issue);
+  return futureBase ? undefined : dependencyExclusion(issue);
 }
 function dependencyExclusion(issue: PlanningIssue) {
   if (!issue.blockersReady && !issue.joinRequired)
@@ -59,21 +59,23 @@ function selectionReason(
 ) {
   const issue = input.issues.find((i) => i.number === item.issue);
   if (!issue) return 'Unknown issue in proposal';
-  const excluded = exclusion(issue);
+  const futureBase = action?.base.kind === 'action';
+  const excluded = exclusion(issue, futureBase);
   if (excluded) return excluded;
   if (cyclic(item.issue)) return 'Cyclic explicit dependencies';
   if (duplicates) return 'Duplicate issue in proposal';
   const jobs = action
     ? filterRebasedCiWait(knownJobs(input), includedIssues(action), input.actionPlan ?? [])
     : undefined;
-  if (locallyBlocked(issue.blockers, jobs ?? input.jobs ?? []))
+  if (!futureBase && locallyBlocked(issue.blockers, jobs ?? input.jobs ?? []))
     return 'Prerequisite job is active or parked';
-  return semanticReason(item, input, jobs ?? knownJobs(input));
+  return semanticReason(item, input, jobs ?? knownJobs(input), futureBase);
 }
 function semanticReason(
   item: Proposal['selected'][number],
   input: PlanningInput,
-  jobs: readonly Status[]
+  jobs: readonly Status[],
+  futureBase: boolean
 ) {
   if (!item.reason.trim()) return 'Missing semantic rationale';
   if ('dependsOn' in item || 'conflicts' in item || !Array.isArray(item.includeCodeFromIssues))
@@ -95,7 +97,7 @@ function semanticReason(
     )
   )
     return 'Unknown included issue';
-  if (locallyBlocked(item.includeCodeFromIssues, jobs))
+  if (!futureBase && locallyBlocked(item.includeCodeFromIssues, jobs))
     return 'Included implementation is unresolved';
   if (knownJobs(input).some((job) => job.kind === 'job' && job.intent.issue === item.issue))
     return 'Already active or parked';
@@ -124,8 +126,13 @@ export function validate(
 ) {
   const cyclic = cycleCheck(input.issues);
   const selectedIssues = new Set(proposal.selected.map((item) => item.issue));
-  const invalidBatch = proposal.selected.some((item) =>
-    item.includeCodeFromIssues?.some((number) => selectedIssues.has(number))
+  const futureBases = new Set(
+    implementations.filter((action) => action.base.kind === 'action').map(({ issue }) => issue)
+  );
+  const invalidBatch = proposal.selected.some(
+    (item) =>
+      !futureBases.has(item.issue) &&
+      item.includeCodeFromIssues?.some((number) => selectedIssues.has(number))
   );
   const omittedMandatory = proposal.selected.some((item) =>
     input.issues
@@ -137,10 +144,13 @@ export function validate(
       )
   );
   const overCapacity =
-    input.maximumSelections !== undefined && proposal.selected.length > input.maximumSelections;
+    input.maximumSelections !== undefined &&
+    proposal.selected.length - futureBases.size > input.maximumSelections;
   const selected: Proposal['selected'][number][] = [];
   const rejected = input.issues.flatMap((i) => {
-    const reason = exclusion(i) ?? (cyclic(i.number) ? 'Cyclic explicit dependencies' : undefined);
+    const reason =
+      exclusion(i, futureBases.has(i.number)) ??
+      (cyclic(i.number) ? 'Cyclic explicit dependencies' : undefined);
     return reason ? [{ issue: i.number, reason }] : [];
   });
   for (const item of proposal.selected) {

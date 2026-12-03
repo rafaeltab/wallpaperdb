@@ -2,7 +2,7 @@ import type {
   ActionRecord,
   ProposedAction,
   ImplementationAction,
-  ImplementationBase,
+  ConcreteImplementationBase,
   PullInput,
 } from './action-contract.js';
 import { comparisonChanged, matchesRebasedPull, validBranchName } from '../rebase/index.js';
@@ -15,7 +15,11 @@ export function hasRebaseInputs(input: PlanningInput) {
     input.issues.some((issue) =>
       issue.metadata?.pullRequests.some((pull) => pull.state === 'OPEN')
     ) ||
-    input.actionPlan?.some((record) => record.state === 'published')
+    input.actionPlan?.some(
+      (record) =>
+        record.state === 'published' ||
+        (record.state !== 'failed' && isImplementation(record.action))
+    )
   );
 }
 
@@ -23,8 +27,6 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
   const additions = proposal.additions ?? [];
   if (proposal.selected.length) return 'Choose either action additions or retained selections';
   if (additions.length > 1000) return 'Too many action additions';
-  if (additions.filter(isImplementation).length > (input.maximumSelections ?? 0))
-    return 'Too many implementation actions';
 
   const records = input.actionPlan ?? [];
   const active = records.filter((record) => record.state !== 'failed');
@@ -75,7 +77,28 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
       action.dependsOn.some((id) => graph.get(id)?.kind === 'implement')
     )
       return 'Direct implementation dependencies are forbidden';
+    if (action.kind === 'implement' && action.base.kind === 'action') {
+      const { id, issue } = action.base;
+      const producer = graph.get(id);
+      if (!action.dependsOn.includes(id) || producer?.kind !== 'rebase')
+        return 'An implementation action base must reference a rebase dependency';
+      let topic = producer.topic;
+      while (topic.kind === 'action') {
+        const owner = graph.get(topic.id);
+        if (owner?.kind === 'implement') {
+          if (owner.issue !== issue) return 'Implementation base names the wrong topic issue';
+          break;
+        }
+        if (owner?.kind !== 'rebase') return 'Unknown implementation base topic';
+        topic = owner.topic;
+      }
+    }
   }
+  if (
+    additions.filter((action) => isImplementation(action) && action.base.kind !== 'action').length >
+    (input.maximumSelections ?? 0)
+  )
+    return 'Too many implementation actions';
   return undefined;
 }
 
@@ -110,11 +133,15 @@ function validBase(action: ImplementationAction, input: PlanningInput) {
   const { base } = action;
   if (base.kind === 'main') return true;
   const included = includedIssues(action);
+  if (
+    included.length > 100 ||
+    included.some((issue) => !Number.isSafeInteger(issue) || issue < 1) ||
+    included.includes(action.issue) ||
+    new Set(included).size !== included.length
+  )
+    return false;
+  if (base.kind === 'action') return true;
   return (
-    base.kind === 'pr' &&
-    included.length <= 100 &&
-    !included.includes(action.issue) &&
-    new Set(included).size === included.length &&
     included.every((issue) => input.availableCode?.some((code) => code.issue === issue)) &&
     /^[a-f0-9]{40}$/.test(base.head) &&
     input.availableCode?.some(
@@ -167,10 +194,10 @@ export function failAction(
 }
 
 export const includedIssues = (action: ImplementationAction): readonly number[] =>
-  action.base.kind === 'pr' ? [action.base.issue, ...(action.base.includes ?? [])] : [];
+  action.base.kind === 'main' ? [] : [action.base.issue, ...(action.base.includes ?? [])];
 
 export function matchesImplementationBase(
-  expected: ImplementationBase,
+  expected: ConcreteImplementationBase,
   prerequisite: { base: string; prBase: string; pullRequest?: number },
   main: string
 ) {

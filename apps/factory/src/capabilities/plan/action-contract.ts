@@ -66,7 +66,12 @@ export interface PublishedActionResult {
 
 export type ActionRecord = { readonly action: PlanAction } & (
   | { readonly state: 'queued' }
-  | { readonly state: 'running'; readonly progress?: RebaseProgress }
+  | {
+      readonly state: 'running';
+      readonly progress?: RebaseProgress;
+      /** Reserves active capacity while the resolver or review outcome is unresolved. */
+      readonly conflictSlot?: true;
+    }
   | {
       readonly state: 'published';
       readonly result: PublishedActionResult;

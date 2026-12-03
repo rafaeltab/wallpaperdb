@@ -3443,6 +3443,90 @@ it('lets a later plan consume the stable conflict action only after publication'
   }
 });
 
+it('reserves one durable concurrency slot for an unresolved conflict', async () => {
+  const runningAgents = new Set<number>();
+  let completedPr: number | undefined;
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, actionId, destination }, progress) => {
+        if (!actionId || destination.kind !== 'branch')
+          return Effect.die('Expected an explicit branch rebase');
+        if (!progress)
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: {
+              phase: 'pinned',
+              comparison: {
+                branch: `topic-${topic.pr}`,
+                previousTarget: 'old-base',
+                target: destination.branch,
+                expectedHead: topic.head,
+                boundary: base,
+                onto: base,
+                checks: [],
+              },
+            },
+          });
+        if (progress.phase === 'pinned')
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: { ...progress, phase: 'conflicted', id: actionId },
+          });
+        return Effect.sync(() => {
+          if (topic.pr === completedPr) {
+            runningAgents.delete(topic.pr);
+            return { kind: 'failed', reason: 'Resolution cancelled' } as const;
+          }
+          runningAgents.add(topic.pr);
+          return { kind: 'pending' } as const;
+        });
+      },
+    }
+  );
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          paused: false,
+          concurrency: 1,
+          allowance: 1,
+          actions: [42, 43].map((pr) => ({
+            state: 'queued',
+            action: {
+              kind: 'rebase',
+              id: `move-${pr}`,
+              reason: 'Move a published PR',
+              dependsOn: [],
+              topic: { kind: 'pr', pr, head: base },
+              destination: { kind: 'branch', branch: `base-${pr}` },
+            },
+          })),
+        })
+      )
+    ).toBe(true);
+    factory.setIssues([issue(1)]);
+    factory.proposeActions([implementationAction('implementation', 1)]);
+    await tick();
+    await tick();
+    expect(runningAgents.size).toBe(1);
+    expect(factory.launches).toEqual([]);
+
+    [completedPr] = runningAgents;
+    await tick();
+    expect(runningAgents.size).toBe(1);
+    expect(runningAgents.has(completedPr ?? 0)).toBe(false);
+    expect(factory.launches).toEqual([]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
 it('keeps an uncertain rebase active and replans after a permanent failure', async () => {
   let failed = false;
   const factory = fixture(

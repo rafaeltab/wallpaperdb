@@ -166,7 +166,8 @@ function publishPassingRepair(
   source: RepairSource,
   head: string,
   observedRepair: CiRepairAction | undefined,
-  publishedRevision: number
+  publishedRevision: number,
+  workerStopped = false
 ) {
   const { pr, url, branch, target, onto } = source.comparison;
   const latest = repairSources(plan).get(pr);
@@ -188,7 +189,7 @@ function publishPassingRepair(
       ),
     state: 'published',
     publishedRevision,
-    ...(active?.state === 'running' && { repairSlot: true }),
+    ...(active?.state === 'running' && !workerStopped && { repairSlot: true }),
     result: {
       kind: 'published-pr',
       pr,
@@ -486,13 +487,14 @@ export function reconcileCiRepairs(
                   : record
               )
             );
-          if (
-            typeof outcome === 'object' &&
-            (yield* replace(action.id, (current) =>
-              stopRepair(current, action, outcome.attemptedChecks)
-            ))
-          )
-            yield* runner.releaseRepair(action, comparison);
+          if (typeof outcome === 'object') {
+            const settled = yield* replace(action.id, (current, revision) =>
+              outcome.kind === 'passing'
+                ? publishPassingRepair(current, publication, outcome.head, action, revision, true)
+                : stopRepair(current, action, outcome.attemptedChecks)
+            );
+            if (settled) yield* runner.releaseRepair(action, comparison);
+          }
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning('CI repair outcome remains uncertain', {

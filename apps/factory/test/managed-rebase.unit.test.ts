@@ -56,12 +56,19 @@ function fixture(replayHead = replayed, sameTarget = false) {
   let advanceOnPush: string | undefined;
   let externalHead: string | undefined;
   let onDestinationRead: (() => void) | undefined;
+  let onTopicRead: (() => void) | undefined;
   let historyIncomplete = false;
   let previousTargetHeads: string[] = [];
   let pushes = 0;
   let edits = 0;
   const host: RebaseHosting = {
-    observe: () => Effect.sync(() => topic),
+    observe: () =>
+      Effect.sync(() => {
+        const change = onTopicRead;
+        onTopicRead = undefined;
+        change?.();
+        return topic;
+      }),
     targetHistory: (observed) =>
       Effect.sync(() => {
         if (
@@ -163,6 +170,9 @@ function fixture(replayHead = replayed, sameTarget = false) {
     },
     duringDestinationRead: (change: () => void) => {
       onDestinationRead = change;
+    },
+    duringTopicRead: (change: () => void) => {
+      onTopicRead = change;
     },
     get: () => ({ topic, pushes, edits }),
   };
@@ -296,6 +306,40 @@ it('holds publication when the topic is pushed during the destination read', asy
     edits: 0,
   });
 });
+
+it('holds the original topic when its fresh comparison shows a moved destination before push', async () => {
+  const f = fixture(replayed, true);
+  const staged = await prepare(f.service());
+  f.duringDestinationRead(() => f.duringTopicRead(() => f.moveDestination(conflictBase)));
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+    kind: 'failed',
+  });
+  expect(f.get()).toMatchObject({ topic: { head: old, target: 'main' }, pushes: 0, edits: 0 });
+});
+
+it.each([
+  { advances: true, expected: 'published' },
+  { advances: false, expected: 'pending' },
+])(
+  'checks the target head in the final topic observation ($expected)',
+  async ({ advances, expected }) => {
+    const f = fixture(replayed, true);
+    const staged = await prepare(f.service());
+    const later = commit('e');
+    f.losePushWhileDestinationMoves(later, advances);
+    await expect(Effect.runPromise(f.service().advance(request, staged))).rejects.toThrow();
+    f.moveDestination(base);
+    f.duringDestinationRead(() => f.duringTopicRead(() => f.moveDestination(later)));
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+      kind: expected,
+    });
+    expect(f.get()).toMatchObject({
+      topic: { head: replayed, target: 'main' },
+      pushes: 1,
+      edits: 0,
+    });
+  }
+);
 
 it.each([old, replayed])(
   'preserves a concurrent topic retarget during the destination read (replayed head: %s)',

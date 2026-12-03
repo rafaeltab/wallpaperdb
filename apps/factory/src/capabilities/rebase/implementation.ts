@@ -76,7 +76,19 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       return writable(pull) && pull.branch === target && pull.head === remote ? remote : undefined;
     });
 
-  const destinationStillValid = (
+  const validDestinationHead = (
+    head: string | undefined,
+    onto: string,
+    publicationObserved: boolean
+  ) =>
+    Effect.gen(function* () {
+      if (head === onto) return true;
+      return (
+        publicationObserved && head !== undefined && (yield* git.boundary(head, [onto])) === onto
+      );
+    });
+
+  const verifiedDestinationHead = (
     request: RebaseRequest,
     target: string,
     onto: string,
@@ -84,12 +96,9 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
   ) =>
     Effect.gen(function* () {
       const current = yield* destinationHead(request, target);
-      if (current === onto) return true;
-      return (
-        publicationObserved &&
-        current !== undefined &&
-        (yield* git.boundary(current, [onto])) === onto
-      );
+      return (yield* validDestinationHead(current, onto, publicationObserved))
+        ? current
+        : undefined;
     });
 
   const publish = (
@@ -116,6 +125,8 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         if (source.target !== previousTarget && source.target !== target)
           return failed('Topic PR was retargeted by another writer');
         if (source.head !== expectedHead) return pending;
+        if (source.target === target && source.targetHead !== onto)
+          return failed('Pinned destination comparison changed before publication');
         if ((yield* git.publish(branch, expectedHead, head)) === 'lease-rejected') return pending;
       }
 
@@ -131,7 +142,13 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         return failed('Published PR is no longer writable');
       const publicationObserved =
         head !== expectedHead || (previousTarget !== target && current.target === target);
-      if (!(yield* destinationStillValid(request, target, onto, publicationObserved)))
+      let verifiedDestination = yield* verifiedDestinationHead(
+        request,
+        target,
+        onto,
+        publicationObserved
+      );
+      if (!verifiedDestination)
         return publicationObserved ? pending : failed('Pinned destination comparison changed');
       // The destination read can overlap an independent push or retarget of the topic.
       current = yield* readPublishedTopic();
@@ -142,7 +159,8 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         if (current.target !== previousTarget)
           return failed('Published PR was retargeted by another writer');
         yield* host.retarget(current.pr, target);
-        if (!(yield* destinationStillValid(request, target, onto, true))) return pending;
+        verifiedDestination = yield* verifiedDestinationHead(request, target, onto, true);
+        if (!verifiedDestination) return pending;
         current = yield* readPublishedTopic();
         if (
           !current ||
@@ -152,6 +170,12 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         )
           return pending;
       }
+      const observedPublication = head !== expectedHead || previousTarget !== target;
+      if (
+        current.targetHead !== verifiedDestination &&
+        !(yield* validDestinationHead(current.targetHead, onto, observedPublication))
+      )
+        return observedPublication ? pending : failed('Pinned destination comparison changed');
       return {
         kind: 'published',
         result: {

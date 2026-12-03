@@ -2523,6 +2523,111 @@ it('publishes a disjoint rebase while a competing topic reservation is still rep
   }
 });
 
+it('retries a rebase when its branch reservation clears during the same pass', async () => {
+  const releaseOwner = Effect.runSync(Deferred.make<void>());
+  const releaseOthers = Effect.runSync(Deferred.make<void>());
+  const head = 'c'.repeat(40);
+  const comparison = (pr: number, target: string) => ({
+    expectedHead: base,
+    boundary: base,
+    onto: base,
+    branch: `topic-${pr}`,
+    previousTarget: 'main',
+    target,
+    checks: [],
+  });
+  const published = (pr: number, target: string): RebaseOutcome => ({
+    kind: 'published',
+    result: {
+      pr,
+      url: `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`,
+      head,
+      branch: `topic-${pr}`,
+      previousHead: base,
+      previousTarget: 'main',
+      target,
+      onto: base,
+      previousChecks: [],
+    },
+  });
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, destination }, progress) => {
+        if (destination.kind !== 'branch') return Effect.die('Expected branch destination');
+        if (topic.pr === 41)
+          return Deferred.await(releaseOwner).pipe(
+            Effect.as(published(topic.pr, destination.branch))
+          );
+        if (topic.pr === 43 || topic.pr === 44)
+          return Deferred.await(releaseOthers).pipe(Effect.as({ kind: 'pending' } as const));
+        if (topic.pr === 45) return Effect.succeed(published(topic.pr, destination.branch));
+        if (!progress)
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: { phase: 'pinned', comparison: comparison(topic.pr, destination.branch) },
+          });
+        if (progress.phase === 'pinned')
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: { ...progress, phase: 'replayed', head },
+          });
+        return Effect.succeed(published(topic.pr, destination.branch));
+      },
+    }
+  );
+  const action = (pr: number, target: string): ProposedAction => ({
+    kind: 'rebase',
+    id: `rebase-${pr}`,
+    reason: 'Move a published pull request',
+    dependsOn: [],
+    topic: { kind: 'pr', pr, head: base },
+    destination: { kind: 'branch', branch: target },
+  });
+  factory.setIssues([]);
+  try {
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...factory.snapshot(),
+          revision: 0,
+          actions: [
+            {
+              state: 'running',
+              action: action(41, 'base-41'),
+              progress: { phase: 'replayed', comparison: comparison(41, 'base-41'), head },
+            },
+            { state: 'queued', action: action(42, 'topic-41') },
+            { state: 'queued', action: action(43, 'base-43') },
+            { state: 'queued', action: action(44, 'base-44') },
+            { state: 'queued', action: action(45, 'base-45') },
+          ],
+        })
+      )
+    ).toBe(true);
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      // The fifth action can run only after the competing pin has yielded its worker.
+      await vi.waitFor(() => expect(factory.snapshot().actions?.[4]?.state).toBe('published'));
+      expect(factory.snapshot().actions?.[1]?.state).toBe('queued');
+      await Effect.runPromise(Deferred.succeed(releaseOwner, undefined));
+      await vi.waitFor(() => {
+        expect(factory.snapshot().actions?.[1]).toMatchObject({
+          state: 'published',
+          result: { pr: 42, head },
+        });
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseOwner, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseOthers, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
 it('dispatches across implementation and rebase publications while unrelated work is held', async () => {
   const slowRebaseStarted = Effect.runSync(Deferred.make<void>());
   const releaseSlowRebase = Effect.runSync(Deferred.make<void>());
@@ -2645,6 +2750,95 @@ it('dispatches across implementation and rebase publications while unrelated wor
       await Effect.runPromise(Deferred.succeed(slowRebaseStarted, undefined));
       await Effect.runPromise(Deferred.succeed(releaseSlowRebase, undefined));
       await Effect.runPromise(Deferred.succeed(releaseOwnerObservation, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('finds a durable receipt while all job status readers are held', async () => {
+  const releaseStatuses = Effect.runSync(Deferred.make<void>());
+  const head = 'b'.repeat(40);
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic }) =>
+        Effect.sync(() => {
+          expect(topic).toEqual({ kind: 'pr', pr: 45, head });
+          return {
+            kind: 'published',
+            result: {
+              pr: 45,
+              url: 'https://github.com/rafaeltab/wallpaperdb/pull/45',
+              head,
+              branch: 'implementation',
+              previousHead: head,
+              previousTarget: 'old-base',
+              target: 'main',
+              onto: base,
+              previousChecks: [],
+            },
+          } as const;
+        }),
+    }
+  );
+  const issues = [1, 2, 3, 4, 5];
+  factory.setIssues(issues.map(issue));
+  factory.proposeActions(issues.map((number) => implementationAction(`work-${number}`, number)));
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 5, allowance: 5, paused: false })
+    );
+    await tick();
+    expect([...factory.launches].sort()).toEqual(issues);
+    const owner = factory.statuses.get(5);
+    if (owner?.kind !== 'job') throw new Error('Missing owning job');
+    factory.statuses.set(5, {
+      ...owner,
+      publication: {
+        pr: 45,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/45',
+        commit: head,
+      },
+    });
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          admissions: [...state.admissions].sort((a, b) => a.issue - b.issue),
+          actions: [
+            ...(state.actions ?? []),
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'later-rebase',
+                reason: 'Move a published PR',
+                dependsOn: ['work-5'],
+                topic: { kind: 'action', id: 'work-5' },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.gateStatus((number) => (number < 5 ? Deferred.await(releaseStatuses) : Effect.void));
+    const ticking = tick();
+    try {
+      await vi.waitFor(() => {
+        expect(factory.snapshot().actions?.at(-1)).toMatchObject({
+          state: 'published',
+          result: { pr: 45, head },
+        });
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseStatuses, undefined));
       await ticking;
     }
   } finally {

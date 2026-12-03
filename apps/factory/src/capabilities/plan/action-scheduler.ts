@@ -17,11 +17,12 @@ type PendingRebase = Extract<ActionRecord, { state: 'queued' | 'running' }> & {
 type DispatchEvent =
   | { readonly kind: 'changed' | 'observations-settled' }
   | { readonly kind: 'finished'; readonly id: string };
+type ImplementationPreparation = Start | 'waiting-for-admission' | undefined;
 type InFlight =
   | {
       readonly kind: 'preparing';
       readonly action: ImplementationAction;
-      readonly fiber: Fiber.Fiber<Start | undefined, Unavailable>;
+      readonly fiber: Fiber.Fiber<ImplementationPreparation, Unavailable>;
     }
   | { readonly kind: 'launching' | 'rebasing'; readonly fiber: Fiber.Fiber<void, Unavailable> };
 
@@ -138,6 +139,17 @@ export function actionScheduler({
             status.jobs[index]?.kind === 'job' ? [] : [admission.issue]
           )
         );
+      const localPrerequisitesReady = (
+        status: ScheduleStatus,
+        action: ImplementationAction,
+        included: readonly number[],
+        unobserved: ReadonlySet<number>
+      ) =>
+        included.every((issue) => !unobserved.has(issue)) &&
+        !locallyBlocked(
+          included,
+          filterRebasedCiWait(status.jobs, action, status.state.actions ?? [])
+        );
       const changed = Queue.offer(events, { kind: 'changed' }).pipe(Effect.asVoid);
       const finished = (id: string) =>
         Queue.offer(events, { kind: 'finished', id }).pipe(Effect.asVoid);
@@ -252,7 +264,10 @@ export function actionScheduler({
         (id) => updateAction(id, { reason: 'Implementation admission was released' }),
         { discard: true }
       );
-      const prepareImplementation = (action: ImplementationAction, included: readonly number[]) =>
+      const prepareImplementation = (
+        action: ImplementationAction,
+        included: readonly number[]
+      ): Effect.Effect<ImplementationPreparation, Unavailable> =>
         Effect.gen(function* () {
           const resolved = yield* runner.resolve(action).pipe(
             Effect.catch((error) =>
@@ -268,16 +283,11 @@ export function actionScheduler({
             Effect.gen(function* () {
               let current = yield* snapshot();
               for (;;) {
-                const unknown = unobservedIssues(current);
                 if (
                   !hasKnownCapacity(current) ||
-                  included.some((issue) => unknown.has(issue)) ||
-                  locallyBlocked(
-                    included,
-                    filterRebasedCiWait(current.jobs, action, current.state.actions ?? [])
-                  )
+                  !localPrerequisitesReady(current, action, included, unobservedIssues(current))
                 )
-                  return undefined;
+                  return 'waiting-for-admission' as const;
                 if (yield* reserve(resolved.command, current))
                   return (yield* store.read()).admissions.find(
                     (candidate) => candidate.actionId === action.id
@@ -393,7 +403,7 @@ export function actionScheduler({
                   !attempted.has(action.id)
                 ) {
                   const included = includedIssues(action);
-                  if (included.some((issue) => unknown.has(issue))) continue;
+                  if (!localPrerequisitesReady(current, action, included, unknown)) continue;
                   attempted.add(action.id);
                   const fiber = yield* prepareImplementation(action, included).pipe(
                     Effect.ensuring(finished(action.id)),
@@ -413,6 +423,11 @@ export function actionScheduler({
             active.delete(event.id);
             if (work.kind === 'preparing') {
               const admission = yield* Fiber.join(work.fiber);
+              if (admission === 'waiting-for-admission') {
+                // Capacity and prerequisite observations can change during this pass.
+                attempted.delete(event.id);
+                continue;
+              }
               if (!admission) continue;
               const fiber = yield* run(work.action, admission).pipe(
                 Effect.ensuring(finished(event.id)),

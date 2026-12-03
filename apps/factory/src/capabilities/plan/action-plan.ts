@@ -146,8 +146,7 @@ export function conflictActionId(rebase: string) {
 
 function owningRebase(graph: ReadonlyMap<string, PlanAction>, id: string) {
   const producer = graph.get(id);
-  const owner =
-    producer?.kind === 'conflict-resolution' ? graph.get(producer.dependsOn[0]) : producer;
+  const owner = producer?.kind === 'conflict-resolution' ? graph.get(producer.rebase) : producer;
   return owner?.kind === 'rebase' ? owner : undefined;
 }
 
@@ -253,7 +252,9 @@ export function failAction(
   const failed = new Set([id]);
   const dependents = new Map<string, string[]>();
   for (const { action } of plan) {
-    for (const dependency of action.dependsOn) {
+    // A resolution is owned by the rebase even while the rebase is running.
+    const sources = action.kind === 'conflict-resolution' ? [action.rebase] : action.dependsOn;
+    for (const dependency of sources) {
       const current = dependents.get(dependency) ?? [];
       current.push(action.id);
       dependents.set(dependency, current);

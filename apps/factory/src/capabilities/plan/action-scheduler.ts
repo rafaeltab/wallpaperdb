@@ -103,7 +103,7 @@ export function actionScheduler({
                 record.action.id === id ||
                 (record.state === 'running' &&
                   record.action.kind === 'conflict-resolution' &&
-                  record.action.id === conflictId)
+                  record.action.rebase === id)
                   ? {
                       action: record.action,
                       state: 'published' as const,
@@ -560,7 +560,8 @@ export function actionScheduler({
                       id: conflictActionId(action.id),
                       kind: 'conflict-resolution',
                       reason: 'Git reported a conflict replaying the pinned topic',
-                      dependsOn: [action.id],
+                      dependsOn: [],
+                      rebase: action.id,
                     },
                   });
                 if (

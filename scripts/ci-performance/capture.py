@@ -210,7 +210,7 @@ def finish():
         "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
         "job": os.environ.get("GITHUB_JOB"),
         "job_id": job.get("id") if job else None,
-        "commit_sha": os.environ.get("GITHUB_SHA"),
+        "commit_sha": os.environ.get("CAPTURE_CHECKOUT_SHA") or os.environ.get("GITHUB_SHA"),
         "event": os.environ.get("GITHUB_EVENT_NAME"),
         "workload_status": os.environ.get("CAPTURE_WORKLOAD_STATUS"),
         "clock_reference": start_clock or clock(),

@@ -118,6 +118,7 @@ it("packages a failed job's available sources and reports those that never start
 				GITHUB_RUN_ATTEMPT: "2",
 				GITHUB_JOB: "ci",
 				GITHUB_SHA: "94e2614fa706b26666be0ee917a0318c586fe6b6",
+				CAPTURE_CHECKOUT_SHA: "",
 				CAPTURE_WORKLOAD_STATUS: "failure",
 				CI_PERFORMANCE_CAPTURE_DIR: directory,
 				CAPTURE_GITHUB_TOKEN: undefined,
@@ -148,6 +149,24 @@ it("packages a failed job's available sources and reports those that never start
 			}),
 			"start.json": producerData,
 		});
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+it("identifies the tested checkout when it differs from the event commit", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+	const checkoutSha = "8d88c59b17ab1d9e3cfed1ef2db3786f1803d71c";
+	try {
+		const { files } = await finishWithJobApi(
+			directory,
+			(response) => response.writeHead(404).end(),
+			{
+				GITHUB_SHA: "94e2614fa706b26666be0ee917a0318c586fe6b6",
+				CAPTURE_CHECKOUT_SHA: checkoutSha,
+			},
+		);
+		expect(files["manifest.json"].commit_sha).toBe(checkoutSha);
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}

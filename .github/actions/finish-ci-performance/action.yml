@@ -4,6 +4,9 @@ inputs:
   job-name:
     description: Display name of the job that appears in GitHub Actions.
     required: true
+  checkout-sha:
+    description: Checked-out commit SHA when the checkout can differ from the event commit.
+    default: ''
   source-files:
     description: Space-separated JSON or JSONL basenames expected from additional collectors.
     default: ''
@@ -20,6 +23,7 @@ runs:
       shell: bash
       env:
         CAPTURE_JOB_NAME: ${{ inputs.job-name }}
+        CAPTURE_CHECKOUT_SHA: ${{ inputs.checkout-sha }}
         CAPTURE_GITHUB_TOKEN: ${{ github.token }}
         CAPTURE_WORKLOAD_STATUS: ${{ job.status }}
         CAPTURE_SOURCE_FILES: ${{ inputs.source-files }}

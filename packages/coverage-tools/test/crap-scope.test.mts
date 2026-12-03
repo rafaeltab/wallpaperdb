@@ -48,10 +48,12 @@ function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
 	const coverage = (
 		source: string | NodeJS.ArrayBufferView<ArrayBufferLike>,
 		data: object,
+		destination = report,
 	) => {
 		fs.writeFileSync(path.join(root, sourcePath), source);
+		fs.mkdirSync(path.dirname(destination), { recursive: true });
 		fs.writeFileSync(
-			report,
+			destination,
 			JSON.stringify({
 				[sourcePath]: { ...data, path: sourcePath },
 				"packages/dependency/src/index.ts": {
@@ -128,6 +130,105 @@ test("the merger reads only the given reports and requires every input", (t) => 
 	const missing = merge(report, integration);
 	expect(missing.status).toBe(1);
 	expect(missing.stderr).toContain(integration);
+});
+
+test("the merger combines shifted ranges for the same source callback", (t) => {
+	const { coverage, merge, report, workspace } = fixture(t);
+	const integration = path.join(
+		workspace,
+		"coverage/integration/coverage-final.json",
+	);
+	const source = [
+		"export function mount() {",
+		"  useEffect(() => {",
+		"    register();",
+		"    return () => cleanup();",
+		"  }, []);",
+		"}",
+		"",
+	].join("\n");
+	const span = (
+		startLine: number,
+		startColumn: number,
+		endLine: number,
+		endColumn: number,
+	) => ({
+		start: { line: startLine, column: startColumn },
+		end: { line: endLine, column: endColumn },
+	});
+	const shared = {
+		statementMap: { 0: span(3, 4, 3, 15) },
+		s: { 0: 1 },
+		branchMap: {},
+		b: {},
+	};
+	const mount = {
+		name: "mount",
+		decl: span(1, 16, 1, 21),
+		loc: span(1, 24, 6, 1),
+		line: 1,
+	};
+	const cleanup = {
+		name: "(anonymous_2)",
+		decl: span(4, 11, 4, 12),
+		loc: span(4, 17, 4, 26),
+		line: 4,
+	};
+	// The native and browser maps agree on the declaration start but
+	// place the body boundaries at different finite columns.
+	coverage(source, {
+		...shared,
+		fnMap: {
+			0: mount,
+			1: {
+				name: "(anonymous_1)",
+				decl: span(2, 12, 2, 15),
+				loc: span(2, 17, 5, 3),
+				line: 2,
+			},
+			2: cleanup,
+		},
+		f: { 0: 357, 1: 137, 2: 0 },
+	});
+	coverage(
+		source,
+		{
+			...shared,
+			fnMap: {
+				0: mount,
+				1: {
+					name: "(anonymous_1)",
+					decl: span(2, 12, 2, 18),
+					loc: span(2, 18, 5, 5),
+					line: 2,
+				},
+				2: cleanup,
+			},
+			f: { 0: 25, 1: 8, 2: 0 },
+		},
+		integration,
+	);
+
+	const result = merge(report, integration);
+	expect(result.status, result.stderr).toBe(0);
+	const combined = JSON.parse(
+		fs.readFileSync(
+			path.join(workspace, "coverage/workspace/coverage-final.json"),
+			"utf8",
+		),
+	);
+	const output: {
+		fnMap: Record<string, { decl: { start: { line: number } } }>;
+		f: Record<string, number>;
+	} = combined["apps/ingestor/src/index.ts"];
+	const hitsOnLine = (line: number) =>
+		Object.entries(output.fnMap)
+			.filter(([, fn]) => fn.decl.start.line === line)
+			.map(([id]) => output.f[id]);
+
+	expect(hitsOnLine(1)).toEqual([382]);
+	expect(hitsOnLine(4)).toEqual([0]);
+	expect(hitsOnLine(2)).toEqual([145]);
 });
 
 test("workspace CRAP scores owned code while coverage preserves dependency hits", (t) => {

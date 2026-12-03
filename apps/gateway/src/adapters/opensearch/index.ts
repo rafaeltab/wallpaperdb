@@ -7,6 +7,7 @@ import {
   CatalogueUnavailable,
   type ProfileSearchSelection,
   type SearchSelection,
+  type CursorValue,
 } from '../../capabilities/catalogue/index.js';
 import {
   type ProjectionChange,
@@ -38,6 +39,18 @@ import {
   nextWallpaper,
   storedWallpaperResponse,
 } from './wallpaper-projection.js';
+
+function samePageCursors(
+  expected: readonly { readonly sort: readonly CursorValue[] }[],
+  observed: readonly { readonly sort: readonly CursorValue[] }[]
+): boolean {
+  return (
+    expected.length === observed.length &&
+    expected.every((hit, position) =>
+      hit.sort.every((value, component) => value === observed[position]?.sort[component])
+    )
+  );
+}
 
 export interface OpenSearchGatewayOptions {
   readonly url: string;
@@ -265,12 +278,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
             .reverse()
             .filter((hit) => !after || followsSearchCursor(hit.sort, after, selection));
           const observed = fullPage ? hits.hits.slice(0, -1) : hits.hits;
-          const complete =
-            expected.length === observed.length &&
-            expected.every((hit, position) =>
-              hit.sort.every((value, component) => value === observed[position]?.sort[component])
-            );
-          if (!complete)
+          if (!samePageCursors(expected, observed))
             return yield* new SearchRequestError({
               cause: new Error('Incomplete or concurrently changed search page'),
             });
@@ -327,22 +335,26 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       })
     );
   });
+  private readonly loadStoredWallpaper = Effect.fnUntraced(function* (
+    this: SearchProjection,
+    id: string
+  ) {
+    const existing = yield* this.get(this.wallpapers, id);
+    if (existing === null) return null;
+    const stored = yield* storedWallpaperResponse(existing);
+    if (stored._id !== id || stored._index !== this.wallpapers || stored._source.wallpaperId !== id)
+      return yield* new SearchRequestError({
+        cause: new Error('Wallpaper source identity differs'),
+      });
+    return stored;
+  });
+
   private readonly applyWallpaper = Effect.fnUntraced(function* (
     this: SearchProjection,
     change: Exclude<ProjectionChange, { _tag: 'ProfilePublished' }>
   ): Effect.fn.Return<ProjectionWrite, SearchRequestError | Schema.SchemaError> {
     for (let attempt = 0; attempt < 6; attempt++) {
-      const existing = yield* this.get(this.wallpapers, change.wallpaperId);
-      const stored = existing === null ? null : yield* storedWallpaperResponse(existing);
-      if (
-        stored !== null &&
-        (stored._id !== change.wallpaperId ||
-          stored._index !== this.wallpapers ||
-          stored._source.wallpaperId !== change.wallpaperId)
-      )
-        return yield* new SearchRequestError({
-          cause: new Error('Wallpaper source identity differs'),
-        });
+      const stored = yield* this.loadStoredWallpaper(change.wallpaperId);
       const next = nextWallpaper(stored?._source ?? null, change);
       if (next === null) return { _tag: 'Unchanged' };
       const body = completeWallpaper(next);

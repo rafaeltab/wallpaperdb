@@ -96,9 +96,9 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
   ) =>
     Effect.gen(function* () {
       const current = yield* destinationHead(request, target);
-      return (yield* validDestinationHead(current, onto, publicationObserved))
-        ? current
-        : undefined;
+      if (current === onto) return current;
+      if (!(yield* validDestinationHead(current, onto, publicationObserved))) return undefined;
+      return (yield* destinationHead(request, target)) === current ? current : undefined;
     });
 
   const publish = (
@@ -171,11 +171,22 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
           return pending;
       }
       const observedPublication = head !== expectedHead || previousTarget !== target;
-      if (
-        current.targetHead !== verifiedDestination &&
-        !(yield* validDestinationHead(current.targetHead, onto, observedPublication))
-      )
-        return observedPublication ? pending : failed('Pinned destination comparison changed');
+      if (current.targetHead !== verifiedDestination) {
+        const observedDestination = current.targetHead;
+        if (!(yield* validDestinationHead(observedDestination, onto, observedPublication)))
+          return observedPublication ? pending : failed('Pinned destination comparison changed');
+        // Ancestry verification can fetch objects. Check the same comparison again before completion.
+        if ((yield* destinationHead(request, target)) !== observedDestination) return pending;
+        current = yield* readPublishedTopic();
+        if (
+          !current ||
+          !writable(current) ||
+          current.branch !== branch ||
+          current.target !== target ||
+          current.targetHead !== observedDestination
+        )
+          return pending;
+      }
       return {
         kind: 'published',
         result: {

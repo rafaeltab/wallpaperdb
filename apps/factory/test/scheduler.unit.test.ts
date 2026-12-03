@@ -2676,6 +2676,10 @@ it.each([
     name: 'untracked included code',
     reason: 'Unfinished included implementation is missing from action dependencies',
   },
+  {
+    name: 'unpublished included code outside the plan',
+    reason: 'Included issue lacks a publication or action predecessor',
+  },
   { name: 'unrelated direct PR', reason: 'Implementation base names the wrong topic issue' },
   { name: 'new mandatory blocker', reason: 'Issue requirements changed during planning' },
 ] as const)('rejects a later proposal with $name', async ({ name, reason }) => {
@@ -2692,7 +2696,31 @@ it.each([
     if (name === 'direct implementation dependency') {
       factory.proposeActions([implementationAction('invalid', 3, ['work-a'])]);
     } else {
-      factory.setAvailableCode([{ issue: 4, pr: 44, commit: base }], 44);
+      if (name === 'unrelated direct PR') {
+        factory.setAvailableCode([{ issue: 4, pr: 44, commit: base }], 44);
+        const topicMention = {
+          ...issue(1),
+          metadata: {
+            number: 1,
+            url: issue(1).url,
+            title: issue(1).title,
+            open: true,
+            candidate: true,
+            labels: issue(1).labels,
+            assignees: [],
+            projectStatus: null,
+            projectPriority: null,
+            projectSize: null,
+            commentCount: 0,
+            blockers: [],
+            parents: [],
+            pullRequests: [
+              { number: 44, url: 'https://github.com/rafaeltab/wallpaperdb/pull/44', state: 'OPEN' as const },
+            ],
+          },
+        };
+        factory.setIssues([topicMention, issue(2), issue(3), issue(4)]);
+      }
       const direct = name === 'unrelated direct PR';
       factory.proposeActions([
         {
@@ -2710,6 +2738,7 @@ it.each([
             id: 'move-a',
             issue: 1,
             ...(name === 'untracked included code' ? { includes: [2] } : {}),
+          ...(name === 'unpublished included code outside the plan' ? { includes: [4] } : {}),
           },
         },
       ]);

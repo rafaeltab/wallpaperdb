@@ -154,6 +154,22 @@ it.each([false, true])(
   }
 );
 
+it('honors required push signing when the receiver lacks certificate support', async () => {
+  const { git, boundary, expectedHead, onto, source } = await repository();
+  const replay = await Effect.runPromise(source.replay({ boundary, expectedHead, onto }));
+  if (replay.kind !== 'replayed') throw new Error('Replay failed');
+  await git(['config', 'push.gpgSign', 'true']);
+
+  const failure = await Effect.runPromise(
+    Effect.flip(source.publish('topic', expectedHead, replay.head))
+  );
+  expect(failure).toMatchObject({
+    operation: 'publish-rebase-head',
+    cause: { stderr: expect.stringContaining('does not support --signed push') },
+  });
+  expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(expectedHead);
+});
+
 it('preserves a non-linear topic with merge-only edits for reconciliation', async () => {
   const { git, boundary, onto, commit, source } = await repository();
   await git(['switch', '-c', 'side', 'topic']);

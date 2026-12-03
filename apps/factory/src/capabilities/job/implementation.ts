@@ -879,7 +879,6 @@ function retainQuestionObservation(
       const nextParked =
         parked?.index === stage.index &&
         parked.run?.id === run?.id &&
-        (!observation.question || observation.question.id === parked.question.id) &&
         replacesRunOrder(parked.run, run)
           ? { ...parked, run }
           : parked;

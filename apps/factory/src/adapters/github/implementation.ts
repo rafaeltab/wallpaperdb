@@ -279,6 +279,7 @@ export function githubIssues(
       if (observed.number !== blocker) throw new Error('Mismatched explicit blocker');
       if (observed.state === 'OPEN') {
         omittedReady = false;
+        comparisonInvalid = config.selection?.explicit === true;
         break;
       }
     }

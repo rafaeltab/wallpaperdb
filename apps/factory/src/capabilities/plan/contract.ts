@@ -1,4 +1,9 @@
-import type { ActionRecord, ImplementationAction, ProposedAction } from './action-contract.js';
+import type {
+  ActionRecord,
+  ConcreteImplementationBase,
+  ImplementationAction,
+  ProposedAction,
+} from './action-contract.js';
 import { Context, type Effect, type Option } from 'effect';
 import type { Status, Unavailable, RecoveryStatus } from '../job/index.js';
 export const requiredPermissions = [
@@ -94,10 +99,12 @@ export interface PlanningInput {
 /** Complete bounded discovery, including parent and blocker context. Failure must not yield partial facts. */
 export interface PlanningSource {
   /** Read-only verification of the exact requested code and mandatory blockers. Allows
-   * verified divergent code whose automatic base construction remains in this cycle. */
+   * verified divergent code whose automatic base construction remains in this cycle.
+   * For an action-backed base, Plan refreshes requirements with read and the runner
+   * verifies exact code and mandatory blockers once that rebase publishes. */
   verify(
     selection: Proposal['selected'][number],
-    action?: ImplementationAction
+    action?: ImplementationAction & { readonly base: ConcreteImplementationBase }
   ): Effect.Effect<string | undefined, Unavailable>;
   /** Periodic discovery may coalesce demand without returning cached authority.
    * Undefined means no new observation; explicit previews and freshness checks use read. */

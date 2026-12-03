@@ -1,5 +1,6 @@
 import {
   filterRebasedCiWait,
+  hasRebaseInputs,
   includedIssues,
   isImplementation,
   validateAdditions,
@@ -242,7 +243,11 @@ export const PlanLive = Layer.effect(
               actionPlan: retained ? (retained.actions ?? []) : observed.actionPlan,
               maximumSelections: attempt?.maximumSelections ?? observed.maximumSelections,
             });
-            if (!input.maximumSelections || (input.paused && attempt?.automatic))
+            const canProposeRebase = input.actionPlan !== undefined && hasRebaseInputs(input);
+            if (
+              (!input.maximumSelections && !canProposeRebase) ||
+              (input.paused && attempt?.automatic)
+            )
               return {
                 kind: 'preview' as const,
                 selected: [],

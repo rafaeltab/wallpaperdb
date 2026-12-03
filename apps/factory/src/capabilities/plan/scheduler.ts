@@ -1,5 +1,5 @@
 import { actionRunner } from './action-runner.js';
-import { isImplementation } from './action-plan.js';
+import { hasRebaseInputs, isImplementation } from './action-plan.js';
 import { ManagedRebase } from '../rebase/index.js';
 import { actionScheduler } from './action-scheduler.js';
 import { Effect, Layer, Option, Semaphore, Random } from 'effect';
@@ -496,7 +496,7 @@ export const SchedulerLive = Layer.effect(
           if (
             !input ||
             ((!available(snapshot) || !hasFrontier(input, snapshot.state)) &&
-              !(managedRebase && hasPublishedPulls(input, snapshot.state)))
+              !(managedRebase && hasRebaseInputs({ ...input, actionPlan: snapshot.state.actions })))
           )
             return snapshot;
           const signature = planningInputIdentity({
@@ -823,16 +823,6 @@ function hasFrontier(input: PlanningInput, state: ScheduleState) {
           isImplementation(record.action) &&
           record.action.issue === issue.number
       )
-  );
-}
-
-function hasPublishedPulls(input: PlanningInput, state: ScheduleState) {
-  return (
-    !!input.availableCode?.length ||
-    input.issues.some((issue) =>
-      issue.metadata?.pullRequests.some((pull) => pull.state === 'OPEN')
-    ) ||
-    state.actions?.some((record) => record.state === 'published')
   );
 }
 

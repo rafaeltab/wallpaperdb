@@ -9,6 +9,16 @@ import { validBranchName } from '../rebase/index.js';
 import type { Status } from '../job/index.js';
 import type { PlanningInput, Proposal } from './contract.js';
 
+export function hasRebaseInputs(input: PlanningInput) {
+  return (
+    !!input.availableCode?.length ||
+    input.issues.some((issue) =>
+      issue.metadata?.pullRequests.some((pull) => pull.state === 'OPEN')
+    ) ||
+    input.actionPlan?.some((record) => record.state === 'published')
+  );
+}
+
 export function validateAdditions(proposal: Proposal, input: PlanningInput): string | undefined {
   const additions = proposal.additions ?? [];
   if (proposal.selected.length) return 'Choose either action additions or retained selections';

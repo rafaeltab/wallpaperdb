@@ -20,14 +20,7 @@ export class MockAuthService implements IAuthService {
       throw new Error("Invalid authorization scheme");
     }
 
-    const encoded = parts[1];
-    let decoded: string;
-    try {
-      decoded = Buffer.from(encoded, "base64").toString("utf-8");
-    } catch {
-      throw new Error("Invalid base64 encoding in authorization header");
-    }
-
+    const decoded = Buffer.from(parts[1], "base64").toString("utf-8");
     let parsed: unknown;
     try {
       parsed = JSON.parse(decoded);

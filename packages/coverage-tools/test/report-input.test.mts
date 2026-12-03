@@ -23,6 +23,26 @@ test("coverage input returns validated locations without changing the source rep
 	expect(source.statementMap[0].end.column).toBeNull();
 });
 
+test("coverage input rejects a missing location on a conditional expression", () => {
+	const path = "src/index.ts";
+	const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 10 } };
+	const source = {
+		path,
+		statementMap: {},
+		s: {},
+		fnMap: {},
+		f: {},
+		branchMap: {
+			0: { type: "cond-expr", loc, locations: [loc, { start: {}, end: {} }] },
+		},
+		b: { 0: [1, 0] },
+	};
+
+	expect(() => reportInput({ [path]: source }, root)).toThrow(
+		"Invalid coverage line",
+	);
+});
+
 test.each(["../outside.ts", "/repository/absolute.ts"])(
 	"coverage input rejects nonportable path %s",
 	(path) => {

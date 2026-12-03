@@ -97,14 +97,12 @@ async function persistIntentTransition(
       });
 }
 
-async function attachToLockedProfile(
-  tx: AttachmentTransaction,
-  profileId: string,
+function assertLockedAttachment(
   profile: typeof profiles.$inferSelect,
   slotIntentId: string | undefined,
   intent: AttachmentTransition<unknown>['intent'],
   attachment: NonNullable<AttachmentTransition<unknown>['attach']>
-) {
+): void {
   if (
     !intent ||
     slotIntentId !== intent.id ||
@@ -113,6 +111,17 @@ async function attachToLockedProfile(
     intent.assetId !== attachment.assetId
   )
     throw new AttachmentInvariant('Attachment decision violated locked Profile identity');
+}
+
+async function attachToLockedProfile(
+  tx: AttachmentTransaction,
+  profileId: string,
+  profile: typeof profiles.$inferSelect,
+  slotIntentId: string | undefined,
+  intent: AttachmentTransition<unknown>['intent'],
+  attachment: NonNullable<AttachmentTransition<unknown>['attach']>
+) {
+  assertLockedAttachment(profile, slotIntentId, intent, attachment);
   const now = new Date();
   const [updated] = await tx
     .update(profiles)
@@ -144,6 +153,111 @@ async function attachToLockedProfile(
       traceState: attachment.trace?.tracestate ?? null,
     }
   );
+}
+
+async function resolveIntentSelection(tx: AttachmentTransaction, selector: AttachmentSelector) {
+  const selected =
+    selector.kind === 'begin'
+      ? null
+      : (
+          await tx
+            .select()
+            .from(pictureAttachmentIntents)
+            .where(
+              selector.kind === 'intent'
+                ? eq(pictureAttachmentIntents.id, selector.id)
+                : eq(pictureAttachmentIntents.assetId, selector.id)
+            )
+        )[0];
+  const profileId = selector.kind === 'begin' ? selector.profileId : selected?.profileId;
+  return { profileId, selectedId: selected?.id };
+}
+
+function decideMissingAttachment<A>(
+  decide: (snapshot: AttachmentSnapshot) => AttachmentTransition<A>
+): A {
+  return decideAttachment(decide, {
+    intent: null,
+    previous: null,
+    profile: null,
+    existing: false,
+    registered: false,
+  }).result;
+}
+
+function draftAttachment(
+  selector: AttachmentSelector,
+  profileId: string
+): PictureAttachment | null {
+  const id = `pic_${randomUUID()}`;
+  return selector.kind === 'begin'
+    ? {
+        id,
+        profileId,
+        key: selector.key,
+        expectedVersion: selector.expectedVersion,
+        commandId: randomUUID(),
+        creationEventId: randomUUID(),
+        deleteCommandId: randomUUID(),
+        deletionEventId: randomUUID(),
+        createdAt: new Date().toISOString(),
+        state: 'creating-asset',
+        assetId: null,
+        sourceIntent: null,
+        sourceId: null,
+        deletion: 'none',
+        ...(selector.trace ? { trace: selector.trace } : {}),
+      }
+    : null;
+}
+
+async function hasRegisteredSource(
+  tx: AttachmentTransaction,
+  before: PictureAttachment | null,
+  selector: AttachmentSelector
+): Promise<boolean> {
+  const source = selector.kind === 'asset' ? selector.sourceIntent : undefined;
+  const registration =
+    before && source
+      ? await tx
+          .select()
+          .from(attachmentSourceIntents)
+          .where(
+            and(
+              eq(attachmentSourceIntents.attachmentId, before.id),
+              eq(attachmentSourceIntents.candidateId, source.candidateId),
+              eq(attachmentSourceIntents.intentId, source.intentId)
+            )
+          )
+          .limit(1)
+      : [];
+  return registration.length === 1;
+}
+
+async function loadLockedSnapshot(
+  tx: AttachmentTransaction,
+  selector: AttachmentSelector,
+  profile: typeof profiles.$inferSelect,
+  selectedId: string | undefined
+) {
+  const { slot, record, previous } = await loadLockedIntents(tx, selector, profile.id, selectedId);
+  const draft = draftAttachment(selector, profile.id);
+  const before = record?.state ?? null;
+  const registered = await hasRegisteredSource(tx, before, selector);
+  const slotIntentId = slot?.intentId;
+  const snapshot = structuredClone({
+    intent: before ?? draft,
+    previous: previous?.state ?? null,
+    profile: {
+      id: profile.id,
+      version: profile.version,
+      pictureAssetId: profile.pictureAssetId,
+      pictureIntentId: slotIntentId ?? null,
+    },
+    existing: !!before,
+    registered,
+  });
+  return { snapshot, slotIntentId, creationId: before ? undefined : draft?.id };
 }
 
 export function attachmentPostgresLayer(options: {
@@ -185,107 +299,28 @@ export function attachmentPostgresLayer(options: {
         change: (selector, decide) =>
           query('transition', (db) =>
             db.transaction(async (tx) => {
-              const selected =
-                selector.kind === 'begin'
-                  ? null
-                  : (
-                      await tx
-                        .select()
-                        .from(pictureAttachmentIntents)
-                        .where(
-                          selector.kind === 'intent'
-                            ? eq(pictureAttachmentIntents.id, selector.id)
-                            : eq(pictureAttachmentIntents.assetId, selector.id)
-                        )
-                    )[0];
-              const profileId =
-                selector.kind === 'begin' ? selector.profileId : selected?.profileId;
-              if (!profileId)
-                return decideAttachment(decide, {
-                  intent: null,
-                  previous: null,
-                  profile: null,
-                  existing: false,
-                  registered: false,
-                }).result;
+              const { profileId, selectedId } = await resolveIntentSelection(tx, selector);
+              if (!profileId) return decideMissingAttachment(decide);
               const [profile] = await tx
                 .select()
                 .from(profiles)
                 .where(eq(profiles.id, profileId))
                 .for('update');
-              if (!profile)
-                return decideAttachment(decide, {
-                  intent: null,
-                  previous: null,
-                  profile: null,
-                  existing: false,
-                  registered: false,
-                }).result;
-              const { slot, record, previous } = await loadLockedIntents(
+              if (!profile) return decideMissingAttachment(decide);
+              const { snapshot, slotIntentId, creationId } = await loadLockedSnapshot(
                 tx,
                 selector,
-                profileId,
-                selected?.id
+                profile,
+                selectedId
               );
-              const id = `pic_${randomUUID()}`;
-              const draft: PictureAttachment | null =
-                selector.kind === 'begin'
-                  ? {
-                      id,
-                      profileId,
-                      key: selector.key,
-                      expectedVersion: selector.expectedVersion,
-                      commandId: randomUUID(),
-                      creationEventId: randomUUID(),
-                      deleteCommandId: randomUUID(),
-                      deletionEventId: randomUUID(),
-                      createdAt: new Date().toISOString(),
-                      state: 'creating-asset',
-                      assetId: null,
-                      sourceIntent: null,
-                      sourceId: null,
-                      deletion: 'none',
-                      ...(selector.trace ? { trace: selector.trace } : {}),
-                    }
-                  : null;
-              const before = record?.state ?? null;
-              const source = selector.kind === 'asset' ? selector.sourceIntent : undefined;
-              const registration =
-                before && source
-                  ? await tx
-                      .select()
-                      .from(attachmentSourceIntents)
-                      .where(
-                        and(
-                          eq(attachmentSourceIntents.attachmentId, before.id),
-                          eq(attachmentSourceIntents.candidateId, source.candidateId),
-                          eq(attachmentSourceIntents.intentId, source.intentId)
-                        )
-                      )
-                      .limit(1)
-                  : [];
-              const changed = decideAttachment(
-                decide,
-                structuredClone({
-                  intent: before ?? draft,
-                  previous: previous?.state ?? null,
-                  profile: {
-                    id: profile.id,
-                    version: profile.version,
-                    pictureAssetId: profile.pictureAssetId,
-                    pictureIntentId: slot?.intentId ?? null,
-                  },
-                  existing: !!before,
-                  registered: registration.length === 1,
-                })
-              );
-              await persistIntentTransition(tx, profileId, changed, before ? undefined : draft?.id);
+              const changed = decideAttachment(decide, snapshot);
+              await persistIntentTransition(tx, profileId, changed, creationId);
               if (changed.attach)
                 await attachToLockedProfile(
                   tx,
                   profileId,
                   profile,
-                  slot?.intentId,
+                  slotIntentId,
                   changed.intent,
                   changed.attach
                 );

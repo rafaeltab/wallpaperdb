@@ -55,6 +55,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
   let destinationAfterRetarget: string | undefined;
   let advanceOnPush: string | undefined;
   let externalHead: string | undefined;
+  let onDestinationRead: (() => void) | undefined;
   let historyIncomplete = false;
   let previousTargetHeads: string[] = [];
   let pushes = 0;
@@ -86,7 +87,15 @@ function fixture(replayHead = replayed, sameTarget = false) {
       }),
   };
   const source: RebaseSource = {
-    remoteHead: (branch) => Effect.sync(() => remote.get(branch)),
+    remoteHead: (branch) =>
+      Effect.sync(() => {
+        if (branch === 'main' && onDestinationRead) {
+          const change = onDestinationRead;
+          onDestinationRead = undefined;
+          change();
+        }
+        return remote.get(branch);
+      }),
     boundary: (head, otherHeads) =>
       Effect.sync(() => {
         const known = new Set(otherHeads.flatMap(ancestors));
@@ -148,6 +157,12 @@ function fixture(replayHead = replayed, sameTarget = false) {
     moveDestination: (head: string) => {
       remote.set('main', head);
       if (topic.target === 'main') topic = { ...topic, targetHead: head };
+    },
+    retargetTopic: (target: string) => {
+      topic = { ...topic, target, targetHead: remote.get(target) ?? base };
+    },
+    duringDestinationRead: (change: () => void) => {
+      onDestinationRead = change;
     },
     get: () => ({ topic, pushes, edits }),
   };
@@ -267,6 +282,37 @@ it('revalidates the pinned destination before completing a same-target no-op', a
   });
   expect(f.get()).toMatchObject({ topic: { head: old, target: 'main' }, pushes: 0, edits: 0 });
 });
+
+it('holds publication when the topic is pushed during the destination read', async () => {
+  const f = fixture(old, true);
+  const staged = await prepare(f.service());
+  f.duringDestinationRead(() => f.updateTopic(conflictBase));
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toEqual({
+    kind: 'pending',
+  });
+  expect(f.get()).toMatchObject({
+    topic: { head: conflictBase, target: 'main' },
+    pushes: 0,
+    edits: 0,
+  });
+});
+
+it.each([old, replayed])(
+  'preserves a concurrent topic retarget during the destination read (replayed head: %s)',
+  async (head) => {
+    const f = fixture(head);
+    const staged = await prepare(f.service());
+    f.duringDestinationRead(() => f.retargetTopic('external-target'));
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+      kind: 'failed',
+    });
+    expect(f.get()).toMatchObject({
+      topic: { head: old, target: 'external-target' },
+      pushes: 0,
+      edits: 0,
+    });
+  }
+);
 
 it.each([
   { head: replayed, pushes: 1 },

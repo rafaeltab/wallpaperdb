@@ -445,16 +445,9 @@ export const SchedulerLive = Layer.effect(
           });
         for (const selection of cycle.selected ?? []) {
           let snapshot = yield* readStatus();
-          const prerequisiteJobs = (
+          const selectionJobs = (
             inspected: Pick<PlanningIssue, 'blockersReady' | 'joinRequired'>
-          ) =>
-            inspected.blockersReady && !inspected.joinRequired
-              ? filterRebasedCiWait(
-                  snapshot.jobs,
-                  selection.includeCodeFromIssues,
-                  snapshot.state.actions ?? []
-                )
-              : snapshot.jobs;
+          ) => prerequisiteJobs(inspected, snapshot, selection.includeCodeFromIssues);
           if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
           if (snapshot.state.admissions.some((item) => item.issue === selection.issue)) continue;
           if (
@@ -499,7 +492,7 @@ export const SchedulerLive = Layer.effect(
               ...inspected,
               blockersReady: inspected.blockersReady || !!inspected.joinRequired,
             }) ||
-            locallyBlocked(selection.includeCodeFromIssues, prerequisiteJobs(inspected))
+            locallyBlocked(selection.includeCodeFromIssues, selectionJobs(inspected))
           ) {
             yield* Effect.logWarning(
               'Accepted selection is no longer executable; gather and replan',
@@ -542,9 +535,7 @@ export const SchedulerLive = Layer.effect(
             inspectedRevision = snapshot.state.revision;
           }
           // Retain blocked preparation for retry while independent selections can proceed.
-          if (
-            !dispatchable(inspected, prerequisiteJobs(inspected), selection.includeCodeFromIssues)
-          )
+          if (!dispatchable(inspected, selectionJobs(inspected), selection.includeCodeFromIssues))
             continue;
           snapshot = yield* readStatus();
           if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
@@ -552,9 +543,7 @@ export const SchedulerLive = Layer.effect(
             inspected = yield* inspect();
             if (!inspected) return;
           }
-          if (
-            !dispatchable(inspected, prerequisiteJobs(inspected), selection.includeCodeFromIssues)
-          )
+          if (!dispatchable(inspected, selectionJobs(inspected), selection.includeCodeFromIssues))
             continue;
           if (!inspected.prerequisite)
             return yield* Effect.fail(
@@ -905,13 +894,21 @@ export const SchedulerLive = Layer.effect(
             return { kind: 'occupied' as const };
           issue = yield* prepareIssue(command.issue, before.jobs, issue);
           const snapshot = yield* status();
-          if (!dispatchable(issue, snapshot.jobs)) return { kind: 'rejected' as const };
+          if (
+            !dispatchable(
+              issue,
+              prerequisiteJobs(issue, snapshot, issue.blockers),
+              command.includeCodeFromIssues
+            )
+          )
+            return { kind: 'rejected' as const };
           const resolved = prerequisiteStart(command, issue.prerequisite);
           if (!(yield* reserve(resolved, snapshot))) return { kind: 'occupied' as const };
-          return yield* (yield* pool.job(command.issue)).start(
-            (yield* store.read()).admissions.find((item) => item.issue === command.issue) ??
-              resolved
+          const admission = (yield* store.read()).admissions.find(
+            (item) => item.issue === command.issue
           );
+          if (!admission) return { kind: 'occupied' as const };
+          return yield* startRetained(yield* pool.job(command.issue), admission);
         }).pipe(
           (work) => owned(work, () => Effect.succeed({ kind: 'occupied' as const })),
           writers.withPermits(1),
@@ -1044,6 +1041,16 @@ function dispatchable(
   included: readonly number[] = []
 ) {
   return eligible(issue) && !locallyBlocked([...issue.blockers, ...included], jobs);
+}
+
+function prerequisiteJobs(
+  issue: Pick<PlanningIssue, 'blockersReady' | 'joinRequired'>,
+  snapshot: ScheduleStatus,
+  included: readonly number[]
+) {
+  return issue.blockersReady && !issue.joinRequired
+    ? filterRebasedCiWait(snapshot.jobs, included, snapshot.state.actions ?? [])
+    : snapshot.jobs;
 }
 
 function continuationMatches(

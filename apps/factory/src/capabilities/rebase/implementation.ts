@@ -110,29 +110,45 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       if (remote !== head) {
         if ((yield* destinationHead(request, target)) !== onto)
           return failed('Pinned destination comparison changed before publication');
+        const source = yield* host.observe(request.topic.pr);
+        if (!writable(source) || source.branch !== branch)
+          return failed('Topic PR is no longer writable');
+        if (source.target !== previousTarget && source.target !== target)
+          return failed('Topic PR was retargeted by another writer');
+        if (source.head !== expectedHead) return pending;
         if ((yield* git.publish(branch, expectedHead, head)) === 'lease-rejected') return pending;
       }
 
-      let current = yield* host.observe(request.topic.pr);
-      if ((yield* git.remoteHead(branch)) !== head || current.head !== head) return pending;
+      const readPublishedTopic = () =>
+        Effect.gen(function* () {
+          const current = yield* host.observe(request.topic.pr);
+          const remote = yield* git.remoteHead(branch);
+          return current.head === head && remote === head ? current : undefined;
+        });
+      let current = yield* readPublishedTopic();
+      if (!current) return pending;
       if (!writable(current) || current.branch !== branch)
         return failed('Published PR is no longer writable');
       const publicationObserved =
         head !== expectedHead || (previousTarget !== target && current.target === target);
       if (!(yield* destinationStillValid(request, target, onto, publicationObserved)))
         return publicationObserved ? pending : failed('Pinned destination comparison changed');
+      // The destination read can overlap an independent push or retarget of the topic.
+      current = yield* readPublishedTopic();
+      if (!current) return pending;
+      if (!writable(current) || current.branch !== branch)
+        return failed('Published PR is no longer writable');
       if (current.target !== target) {
         if (current.target !== previousTarget)
           return failed('Published PR was retargeted by another writer');
         yield* host.retarget(current.pr, target);
-        current = yield* host.observe(request.topic.pr);
+        if (!(yield* destinationStillValid(request, target, onto, true))) return pending;
+        current = yield* readPublishedTopic();
         if (
+          !current ||
           !writable(current) ||
           current.branch !== branch ||
-          current.target !== target ||
-          current.head !== head ||
-          (yield* git.remoteHead(branch)) !== head ||
-          !(yield* destinationStillValid(request, target, onto, true))
+          current.target !== target
         )
           return pending;
       }

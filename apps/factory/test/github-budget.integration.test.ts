@@ -1266,6 +1266,21 @@ it('observes comparison history and retargets through the production request bud
         console.log(JSON.stringify({ resources: Object.fromEntries(['core', 'graphql'].map(name =>
           [name, { limit: 7200, remaining: 7200, reset: Math.floor(Date.now()/1000) + 3600 }]
         )) }));
+      } else if (noun === 'api' && operation === 'graphql' && args.includes('topic=42')) {
+        const prefix = 'qualified=refs/heads/';
+        const target = args.find(arg => arg.startsWith(prefix)).slice(prefix.length);
+        const topic = {
+          number: 42, state: 'OPEN', isCrossRepository: false,
+          headRefName: 'topic+checks', headRefOid: 'a'.repeat(40), baseRefName,
+        };
+        console.log(JSON.stringify({ data: { repository: {
+          topic,
+          target: target === baseRefName ? { target: { oid: 'b'.repeat(40) } } : null,
+          ...(args.includes('withDestination=true') ? { destination: {
+            number: 43, state: 'OPEN', isCrossRepository: false,
+            headRefName: baseRefName, headRefOid: 'b'.repeat(40),
+          } } : {}),
+        } } }));
       } else if (noun === 'api' && operation === 'graphql' && args.includes('number=42')) {
         const hasPreviousPage = fs.existsSync(incomplete);
         const forcePush = (digit) => ({
@@ -1311,14 +1326,22 @@ it('observes comparison history and retargets through the production request bud
       signal: stop.signal,
     });
     try {
+      const hosting = githubRebaseHosting(requests);
       await rebaseHostingContract(
-        githubRebaseHosting(requests),
+        hosting,
         42,
         'a'.repeat(40),
         'f'.repeat(40),
         () => writeFile(incompleteHistory, ''),
         'release/2.0+hotfix'
       );
+      expect(await Effect.runPromise(hosting.observeForWrite(42, 'main', 43))).toMatchObject({
+        topic: { target: 'main' },
+        destinationHead: 'b'.repeat(40),
+      });
+      expect(await Effect.runPromise(hosting.observeForWrite(42, 'main', 44))).toMatchObject({
+        destinationHead: undefined,
+      });
     } finally {
       await requests.drain();
     }

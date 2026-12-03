@@ -25,6 +25,22 @@ export type TargetHistory =
 
 export interface RebaseHosting {
   observe(pr: number): Effect.Effect<PullComparison, Unavailable>;
+  /** Read the topic and requested destination in one hosting request before a write. */
+  observeForWrite(
+    pr: number,
+    target: string,
+    destinationPr?: number
+  ): Effect.Effect<
+    | {
+        readonly topic: Pick<
+          PullComparison,
+          'branch' | 'head' | 'target' | 'open' | 'sameRepository'
+        >;
+        readonly destinationHead: string | undefined;
+      }
+    | undefined,
+    Unavailable
+  >;
   /** Observe old target rewrites tied to this exact PR comparison and target assignment. */
   targetHistory(topic: PullComparison): Effect.Effect<TargetHistory, Unavailable>;
   retarget(pr: number, branch: string): Effect.Effect<void, Unavailable>;

@@ -981,23 +981,71 @@ export async function runProtocol(
         };
       else if (args[0] === 'issue' && args[1] === 'comment')
         state.evidence += `\n${flag('--body')}`;
-      else if (args[0] === 'api' && args[1] === 'graphql' &&
-        args.some((arg) => arg.includes('query FactoryOldRebaseTarget'))) {
+      else if (
+        args[0] === 'api' &&
+        args[1] === 'graphql' &&
+        args.some((arg) => arg.includes('query FactoryRebaseWrite'))
+      ) {
+        const value = (key: string) =>
+          args.find((arg) => arg.startsWith(`${key}=`))?.slice(key.length + 1);
+        const refHead = (ref: string) => git('ls-remote', '--heads', 'origin', ref).split(/\s/)[0];
+        const pull = (pr: number) => {
+          const item = state.prs[String(pr)];
+          return item
+            ? {
+                number: pr,
+                state: item.state ?? 'OPEN',
+                isCrossRepository: false,
+                headRefName: item.branch,
+                headRefOid: refHead(`refs/heads/${item.branch}`),
+                baseRefName: item.base,
+              }
+            : null;
+        };
+        const oid = refHead(value('qualified') ?? '');
+        result = {
+          data: {
+            repository: {
+              topic: pull(Number(value('topic'))),
+              target: oid ? { target: { oid } } : null,
+              ...(value('withDestination') === 'true'
+                ? { destination: pull(Number(value('destination'))) }
+                : {}),
+            },
+          },
+        };
+      } else if (
+        args[0] === 'api' &&
+        args[1] === 'graphql' &&
+        args.some((arg) => arg.includes('query FactoryOldRebaseTarget'))
+      ) {
         const pr = Number(args.find((arg) => arg.startsWith('number='))?.split('=')[1]);
         const item = state.prs[String(pr)];
-        result = { data: { repository: { pullRequest: {
-          number: pr,
-          state: item.state ?? 'OPEN',
-          headRefOid: git('ls-remote', '--heads', 'origin', `refs/heads/${item.branch}`).split(/\s/)[0],
-          baseRefName: item.base,
-          baseRefOid: git('ls-remote', '--heads', 'origin', `refs/heads/${item.base}`).split(/\s/)[0],
-          timelineItems: {
-            pageInfo: { hasPreviousPage: false },
-            nodes: state.managedBaseChanges?.[String(pr)] ?? [],
+        result = {
+          data: {
+            repository: {
+              pullRequest: {
+                number: pr,
+                state: item.state ?? 'OPEN',
+                headRefOid: git(
+                  'ls-remote',
+                  '--heads',
+                  'origin',
+                  `refs/heads/${item.branch}`
+                ).split(/\s/)[0],
+                baseRefName: item.base,
+                baseRefOid: git('ls-remote', '--heads', 'origin', `refs/heads/${item.base}`).split(
+                  /\s/
+                )[0],
+                timelineItems: {
+                  pageInfo: { hasPreviousPage: false },
+                  nodes: state.managedBaseChanges?.[String(pr)] ?? [],
+                },
+              },
+            },
           },
-        } } } };
-      }
-      else if (args[0] === 'api' && args[1] === 'graphql')
+        };
+      } else if (args[0] === 'api' && args[1] === 'graphql')
         result = { data: { repository: { issue: { parent: { number: 571 } } } } };
       else if (args[0] === 'api' && args[1].includes('dependencies'))
         result = [

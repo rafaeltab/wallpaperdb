@@ -107,6 +107,12 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
   ) =>
     Effect.gen(function* () {
       const { branch, expectedHead, previousTarget, target, onto } = comparison;
+      const observeForWrite = () =>
+        host.observeForWrite(
+          request.topic.pr,
+          target,
+          request.destination.kind === 'pr' ? request.destination.pr : undefined
+        );
       const topic = yield* host.observe(request.topic.pr);
       if (!writable(topic) || topic.branch !== branch)
         return failed('Topic PR is no longer writable');
@@ -119,15 +125,14 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       if (remote !== head) {
         if ((yield* destinationHead(request, target)) !== onto)
           return failed('Pinned destination comparison changed before publication');
-        const source = yield* host.observe(request.topic.pr);
-        if (!writable(source) || source.branch !== branch)
+        const observed = yield* observeForWrite();
+        const source = observed?.topic;
+        if (!source || !writable(source) || source.branch !== branch)
           return failed('Topic PR is no longer writable');
         if (source.target !== previousTarget && source.target !== target)
           return failed('Topic PR was retargeted by another writer');
         if (source.head !== expectedHead) return pending;
-        const latestDestination =
-          source.target === target ? source.targetHead : yield* destinationHead(request, target);
-        if (latestDestination !== onto)
+        if (observed.destinationHead !== onto)
           return failed('Pinned destination comparison changed before publication');
         if ((yield* git.publish(branch, expectedHead, head)) === 'lease-rejected') return pending;
       }
@@ -161,6 +166,17 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         if (current.target !== previousTarget)
           return failed('Published PR was retargeted by another writer');
         if ((yield* destinationHead(request, target)) !== verifiedDestination) return pending;
+        if ((yield* git.remoteHead(branch)) !== head) return pending;
+        const observed = yield* observeForWrite();
+        if (
+          !observed ||
+          !writable(observed.topic) ||
+          observed.topic.branch !== branch ||
+          observed.topic.head !== head ||
+          observed.topic.target !== previousTarget ||
+          observed.destinationHead !== verifiedDestination
+        )
+          return pending;
         yield* host.retarget(current.pr, target);
         verifiedDestination = yield* verifiedDestinationHead(request, target, onto, true);
         if (!verifiedDestination) return pending;
@@ -224,7 +240,7 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
   };
 }
 
-function writable(pr: PullComparison) {
+function writable(pr: Pick<PullComparison, 'open' | 'sameRepository'>) {
   return pr.open && pr.sameRepository;
 }
 

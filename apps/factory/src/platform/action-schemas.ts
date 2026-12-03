@@ -168,6 +168,7 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
           url: z.string().url(),
           head,
           rebase: publishedRebase.optional(),
+          passingChecks: z.array(z.string()).optional(),
         })
         .strict(),
     })

@@ -415,7 +415,7 @@ type RepairObservation =
       readonly kind: 'superseded';
       readonly live?: Pick<PublishedRebase, 'branch' | 'head' | 'target'>;
     }
-  | { readonly kind: 'passing'; readonly head: string }
+  | { readonly kind: 'passing'; readonly head: string; readonly checks: readonly string[] }
   | {
       readonly kind: 'failed';
       readonly head: string;

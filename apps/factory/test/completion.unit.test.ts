@@ -743,6 +743,52 @@ it('releases an explicit job with verified landing and no accepted publication r
   }
 });
 
+it.each([true, false])(
+  'releases an explicit job that lands before its receipt is observed, matching head %s',
+  async (matches) => {
+    const store = controlledStore();
+    const actionId = 'published-implementation';
+    await Effect.runPromise(
+      store.reserve({
+        id: 'merged-publication',
+        actionId,
+        issue: 757,
+        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/757',
+        branch: 'factory/merged-publication',
+        base: 'a'.repeat(40),
+        context: 'issue only',
+        createdAt: 0,
+        expectedStage: 'implementation',
+      })
+    );
+    const f = await fixture(3, store);
+    try {
+      for (let stage = 0; stage < 2; stage++) {
+        f.state({ accepted: true, idle: true });
+        await f.status();
+      }
+      const commit = 'b'.repeat(40);
+      f.state({
+        accepted: true,
+        idle: true,
+        landed: true,
+        prCommit: matches ? commit : 'c'.repeat(40),
+      });
+      const retired = await f.status();
+      expect(retired).toMatchObject({ delivery: { landed: true, active: false } });
+      expect(f.releases).toEqual([757]);
+      expect(f.sends.map(({ stage }) => stage)).toEqual(['review', 'publication']);
+      expect((await Effect.runPromise(store.readControl())).publication).toEqual(
+        matches
+          ? { pr: 999, url: 'https://github.com/rafaeltab/wallpaperdb/pull/999', commit }
+          : undefined
+      );
+    } finally {
+      await f.close();
+    }
+  }
+);
+
 it('retains landed work until the completed owner and all managed descendants are idle', async () => {
   const f = await fixture();
   try {

@@ -13,6 +13,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { orderWorkspaceStages } from "../src/lib/mutation-checkpoint.ts";
+import { catalog } from "../src/lib/mutation-catalog.ts";
+import { nextStageAttempt } from "../src/lib/mutation-coordinator.ts";
+import type { StageEvidence } from "../src/lib/mutation-stage.ts";
 
 const web = { id: "apps/web:unit", workspace: "apps/web", suite: "unit" };
 const gatewayUnit = {
@@ -166,6 +169,92 @@ test("a failed dependency build is reported for its workspace without blocking t
 				preparation: { outcome: "failed", code: 3 },
 			},
 		]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("the catalog narrows source changes and widens a workspace when its tests change", () => {
+	const root = mkdtempSync(join(tmpdir(), "mutation-catalog-"));
+	try {
+		createFixture(root, ["alpha", "beta"], 0);
+		const options = { scope: "changed", base: "HEAD" };
+		writeFileSync(
+			join(root, "packages/alpha/src/index.js"),
+			"export const value = 2;",
+		);
+		expect(catalog(root, options).jobs).toMatchObject([
+			{
+				workspace: "packages/alpha",
+				mutate: ["src/index.js"],
+				scope: "changed",
+			},
+			{ workspace: "packages/beta", mutate: [], scope: "changed" },
+		]);
+		writeFileSync(
+			join(root, "packages/alpha/test/helper.js"),
+			"export const value = 1;",
+		);
+		expect(catalog(root, options).jobs).toMatchObject([
+			{ workspace: "packages/alpha", mutate: ["src/index.js"], scope: "all" },
+			{ workspace: "packages/beta", mutate: [], scope: "changed" },
+		]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("an unavailable remote checkpoint still publishes a no-changes result", () => {
+	const root = mkdtempSync(join(tmpdir(), "mutation-remote-fallback-"));
+	try {
+		const { log, run } = createFixture(root, ["alpha"], 0);
+		writeFileSync(join(root, "bin/gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		const result = run(
+			["--scope", "changed", "--base", "HEAD", "--budget", "5"],
+			true,
+		);
+		expect(result.status, result.stdout + result.stderr).toBe(0);
+		expect(existsSync(log)).toBe(false);
+		const report = JSON.parse(
+			readFileSync(join(root, "reports/mutation/summary.json"), "utf8"),
+		);
+		expect(report).toMatchObject({
+			outcome: "no-changes",
+			remote: "unavailable-bounded-cold-fallback",
+			stages: [],
+			checkpointSaved: true,
+		});
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a repeated stage stall is counted only for the same inputs and resets after discovery", () => {
+	const root = mkdtempSync(join(tmpdir(), "mutation-stage-attempt-"));
+	try {
+		createFixture(root, ["alpha"], 0);
+		const [job] = catalog(root, { scope: "all", base: "HEAD" }).jobs;
+		const { inputDigest } = job.context;
+		const prior = { inputDigest, noProgress: 2 };
+		expect(nextStageAttempt(job, null, null, null, prior)).toEqual({
+			inputDigest,
+			noProgress: 3,
+		});
+		expect(
+			nextStageAttempt(job, null, null, null, {
+				...prior,
+				inputDigest: "previous",
+			}),
+		).toEqual({ inputDigest, noProgress: 1 });
+		const observed: StageEvidence = {
+			inputDigest,
+			report: { schemaVersion: "1.0", files: {}, testFiles: {} },
+			discovery: { files: job.sourceFiles, selected: job.mutate, total: 0 },
+		};
+		expect(nextStageAttempt(job, null, null, observed, prior)).toEqual({
+			inputDigest,
+			noProgress: 0,
+		});
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

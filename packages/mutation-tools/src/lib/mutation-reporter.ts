@@ -17,6 +17,30 @@ const atomic = (file: PathLike | undefined, value: unknown) => {
 	renameSync(`${file}.tmp`, file);
 };
 
+interface MutantPlan {
+	plan: string;
+	mutant: Mutant & { fileName: string };
+	runOptions: { testFilter?: string[] };
+}
+
+function planIdentity(mutant: Mutant & { fileName: string }) {
+	const { fileName, ...portable } = mutant;
+	const position = ({ line, column }: Mutant["location"]["start"]) => ({
+		line: line + 1,
+		column: column + 1,
+	});
+	return {
+		name: relative(process.cwd(), fileName).replaceAll("\\", "/"),
+		portable: {
+			...portable,
+			location: {
+				start: position(portable.location.start),
+				end: position(portable.location.end),
+			},
+		},
+	};
+}
+
 class ProgressReporter {
 	static inject = [];
 	start = performance.now();
@@ -61,76 +85,21 @@ class ProgressReporter {
 		this.progress.startupAndCoverageSeconds =
 			(performance.now() - this.start) / 1000;
 	}
-	onMutationTestingPlanReady({
-		mutantPlans,
-	}: {
-		mutantPlans: {
-			plan: string;
-			mutant: import("./mutation-types.ts").Mutant & { fileName: string };
-			runOptions: { testFilter?: string[] };
-		}[];
-	}) {
+	onMutationTestingPlanReady({ mutantPlans }: { mutantPlans: MutantPlan[] }) {
 		if (this.planningStart !== undefined)
 			this.progress.incrementalAnalysisAndSelectionSeconds =
 				(performance.now() - this.planningStart) / 1000;
 		try {
 			const gatePath = process.env.WALLPAPERDB_MUTATION_GATE;
 			const gate = gatePath
-				? new Set(JSON.parse(readFileSync(gatePath, "utf8")))
+				? new Set<string>(JSON.parse(readFileSync(gatePath, "utf8")))
 				: null;
 			const report: import("./mutation-types.ts").MutationReport = {
 				schemaVersion: "1.0",
 				files: {},
 				testFiles: {},
 			};
-			for (const plan of mutantPlans) {
-				if (!["Run", "EarlyResult"].includes(plan.plan))
-					throw new Error("Unsupported Stryker plan shape");
-				const { mutant } = plan;
-				const name = relative(process.cwd(), mutant.fileName).replaceAll(
-					"\\",
-					"/",
-				);
-				report.files[name] ??= {
-					source: readFileSync(mutant.fileName, "utf8"),
-					mutants: [],
-				};
-				const file = report.files[name];
-				const location = Object.fromEntries(
-					(["start", "end"] as const).map((end) => [
-						end,
-						{
-							line: mutant.location[end].line + 1,
-							column: mutant.location[end].column + 1,
-						},
-					]),
-				);
-				const identity = {
-					...mutant,
-					location:
-						location as import("./mutation-types.ts").Mutant["location"],
-				};
-				const { fileName: _fileName, ...portable } = identity;
-				file.mutants.push({ ...portable, status: "Pending" });
-				if (gate && !gate.has(mutationId(name, file.source, identity))) {
-					// Stryker 10 passes this plan array directly to its executor. Keep its
-					// native coverage-selected plans intact for every eligible mutation.
-					plan.plan = "EarlyResult";
-					plan.mutant = {
-						...mutant,
-						status: "Ignored",
-						statusReason: "Deferred by unit stage",
-					};
-					this.progress.deferred++;
-				} else if (
-					plan.plan === "Run" &&
-					plan.runOptions.testFilter?.length !== 0
-				) {
-					this.runIds.add(mutant.id);
-					this.progress.selectedTests +=
-						plan.runOptions.testFilter?.length ?? 0;
-				} else if (plan.plan === "EarlyResult") this.progress.reused++;
-			}
+			for (const plan of mutantPlans) this.recordPlan(plan, report, gate);
 			this.progress.total = mutantPlans.length;
 			if (this.shortlist) this.files = report.files;
 			atomic(process.env.WALLPAPERDB_MUTATION_PLAN, report);
@@ -144,6 +113,46 @@ class ProgressReporter {
 		}
 		this.save();
 	}
+	private recordPlan(
+		plan: MutantPlan,
+		report: MutationReport,
+		gate: Set<string> | null,
+	) {
+		if (!["Run", "EarlyResult"].includes(plan.plan))
+			throw new Error("Unsupported Stryker plan shape");
+		const { mutant } = plan;
+		const { name, portable } = planIdentity(mutant);
+		report.files[name] ??= {
+			source: readFileSync(mutant.fileName, "utf8"),
+			mutants: [],
+		};
+		const file = report.files[name];
+		file.mutants.push({ ...portable, status: "Pending" });
+		if (gate && !gate.has(mutationId(name, file.source, portable))) {
+			// Update the original plan array consumed by Stryker's executor.
+			plan.plan = "EarlyResult";
+			plan.mutant = {
+				...mutant,
+				status: "Ignored",
+				statusReason: "Deferred by unit stage",
+			};
+			this.progress.deferred++;
+			return;
+		}
+		this.trackExecutablePlan(plan);
+	}
+
+	private trackExecutablePlan(plan: MutantPlan) {
+		if (plan.plan === "EarlyResult") {
+			this.progress.reused++;
+			return;
+		}
+		const count = plan.runOptions.testFilter?.length;
+		if (count === 0) return;
+		this.runIds.add(plan.mutant.id);
+		this.progress.selectedTests += count ?? 0;
+	}
+
 	onMutantTested(result: Mutant & { fileName: string }) {
 		this.progress.completed++;
 		if (this.runIds.has(result.id)) this.progress.executed++;

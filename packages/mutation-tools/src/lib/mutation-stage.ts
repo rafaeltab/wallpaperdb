@@ -20,7 +20,11 @@ import {
 	validateReport,
 } from "./mutation-state.ts";
 import type { SurvivorSearch } from "./mutation-survivors.ts";
-import type { Baseline } from "./mutation-types.ts";
+import type {
+	Baseline,
+	MutationReport,
+	SuiteConfig,
+} from "./mutation-types.ts";
 import {
 	isProcessed,
 	mergeReports,
@@ -30,113 +34,411 @@ import {
 
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 
-/** One native Stryker/Vitest stage, with a private sandbox and report files. */
-export async function runStage({
-	root,
-	workspace,
-	suite,
-	config,
-	sourceFiles,
-	mutate,
-	budgetMs,
-	graceMs,
-	unit,
-	output,
-	survivors,
-	shouldCancel = () => false,
-	signal,
-}: {
+type Fixture = Awaited<ReturnType<typeof redisFixture>>;
+type StageContext = ReturnType<typeof mutationContext>;
+
+interface StageRequest {
 	root: string;
 	workspace: string;
 	suite: string;
-	config: import("./mutation-types.ts").SuiteConfig;
+	config: SuiteConfig;
 	sourceFiles: string[];
 	mutate: string[];
 	budgetMs: number;
 	graceMs: number;
-	unit?: import("./mutation-types.ts").MutationReport;
+	unit?: MutationReport;
 	output: string;
 	survivors?: SurvivorSearch;
 	shouldCancel?: () => boolean;
 	signal?: AbortSignal;
-}) {
+}
+
+interface StageSummary {
+	workspace: string;
+	suite: string;
+	total: number | null;
+	completed: number;
+	executed: number;
+	errors: number;
+	baselineRestored: boolean;
+	checkpointSaved: boolean;
+	checkpointReuseSeconds: number;
+	run: string;
+	outcome?: string;
+	elapsedSeconds?: number;
+	fixtureError?: string;
+	results?: ReturnType<typeof resultCounts>;
+	diagnostic?: string;
+	survivorIds?: string[];
+	cleanupError?: string;
+	error?: string;
+	fixture?: Pick<Fixture, "name" | "image" | "containerIds"> &
+		Fixture["timings"];
+}
+
+export type StageEvidence = Pick<
+	Baseline,
+	"inputDigest" | "report" | "discovery" | "provenance"
+>;
+
+function stagePaths(output: string) {
+	mkdirSync(output, { recursive: true });
+	const run = mkdtempSync(join(output, "run-"));
+	return {
+		run,
+		incremental: join(run, "incremental.json"),
+		complete: join(run, "complete"),
+		progress: join(run, "progress.json"),
+		plan: join(run, "plan.json"),
+		gate: join(run, "gate.json"),
+		survivorStop: join(run, "survivor-stop"),
+		survivorSearch: join(run, "survivor-search.json"),
+		fixtureFailure: join(run, "fixture-failure.json"),
+		timings: join(run, "runner-timings.jsonl"),
+		config: join(run, "stryker.json"),
+	};
+}
+
+type StagePaths = ReturnType<typeof stagePaths>;
+
+function seedIncremental(context: StageContext, files: StagePaths) {
+	const baseline = restoreBaseline(context, { forExecution: true });
+	if (!baseline) return null;
+	const contents = JSON.stringify(baseline.report);
+	writeFileSync(files.incremental, contents);
+	return contents;
+}
+
+function configureWorker(
+	request: StageRequest,
+	files: StagePaths,
+	sandbox: string,
+) {
+	const { root, workspace, config, mutate, unit, survivors } = request;
+	if (unit) {
+		const gate = [...resultIndex(unit)]
+			.filter(([, mutant]) =>
+				["Survived", "NoCoverage"].includes(mutant.status),
+			)
+			.map(([id]) => id);
+		writeFileSync(files.gate, JSON.stringify(gate));
+	}
+	if (survivors) writeFileSync(files.survivorSearch, JSON.stringify(survivors));
+	for (const file of config.externalInputs ?? []) {
+		const destination = join(sandbox, file);
+		mkdirSync(dirname(destination), { recursive: true });
+		copyFileSync(join(root, file), destination);
+	}
+	writeFileSync(
+		files.config,
+		JSON.stringify({
+			testRunner: "checkpoint-vitest",
+			plugins: [
+				import.meta.resolve("@stryker-mutator/vitest-runner"),
+				new URL("./mutation-reporter.ts", import.meta.url).href,
+			],
+			vitest: config.vitest,
+			mutate,
+			coverageAnalysis: "perTest",
+			concurrency: 1,
+			incremental: true,
+			incrementalFile: files.incremental,
+			ignorePatterns: ["/reports", "/coverage", "/dist"],
+			reporters: [
+				"checkpoint-progress",
+				"progress-append-only",
+				"html",
+				"json",
+			],
+			htmlReporter: { fileName: join(files.run, "mutation.html") },
+			jsonReporter: { fileName: join(files.run, "mutation.json") },
+			thresholds: { high: 80, low: 60, break: null },
+			timeoutMS: config.timeoutMS ?? 5000,
+			timeoutFactor: 1.5,
+			// Mirror the workspace's parent so external fixtures retain their relative paths.
+			tempDirName: join(sandbox, dirname(workspace)),
+		}),
+	);
+}
+
+function startWorker(
+	request: StageRequest,
+	files: StagePaths,
+	cwd: string,
+	remaining: number,
+	fixture?: Fixture,
+) {
+	const { graceMs, unit, survivors } = request;
+	return runBounded(
+		process.execPath,
+		[
+			fileURLToPath(new URL("../mutation-worker.ts", import.meta.url)),
+			files.config,
+			files.complete,
+		],
+		{
+			cwd,
+			budgetMs: remaining,
+			graceMs: fixture ? Math.max(100, graceMs / 2) : graceMs,
+			failureSignal: fixture?.failureSignal,
+			env: {
+				...process.env,
+				...fixture?.env,
+				GH_TOKEN: "",
+				GITHUB_TOKEN: "",
+				TURBO_TOKEN: "",
+				TURBO_TEAM: "",
+				WALLPAPERDB_MUTATION_PROGRESS: files.progress,
+				WALLPAPERDB_MUTATION_TIMINGS: files.timings,
+				WALLPAPERDB_MUTATION_PLAN: files.plan,
+				WALLPAPERDB_MUTATION_GATE: unit ? files.gate : "",
+				WALLPAPERDB_MUTATION_SURVIVORS: survivors ? files.survivorSearch : "",
+				WALLPAPERDB_MUTATION_SURVIVOR_STOP: survivors ? files.survivorStop : "",
+				WALLPAPERDB_MUTATION_FAILURE_FILE: files.fixtureFailure,
+				WALLPAPERDB_MUTATION_EXECUTION_DEADLINE: String(Date.now() + remaining),
+			},
+		},
+	);
+}
+
+function workerOutcome(
+	result: Awaited<ReturnType<typeof runBounded>>,
+	files: StagePaths,
+	errors: number,
+) {
+	if (errors || (result.outcome === "completed" && !existsSync(files.complete)))
+		return "failed";
+	if (
+		result.outcome === "failed" &&
+		result.code === 130 &&
+		existsSync(files.survivorStop)
+	)
+		return "survivor-limit-reached";
+	return result.outcome;
+}
+
+function recordFixtureFailure(
+	summary: StageSummary,
+	files: StagePaths,
+	fixture?: Fixture,
+) {
+	const resetFailed = existsSync(files.fixtureFailure);
+	if (!fixture?.failure && !resetFailed) return false;
+	summary.outcome = "failed";
+	summary.fixtureError =
+		fixture?.failure?.message ??
+		"Owned fixture reset failed in the test worker; stage results are not reusable";
+	return true;
+}
+
+function readStageReport(files: StagePaths, initial: string | null) {
+	const planned: MutationReport = json(files.plan);
+	const updated =
+		existsSync(files.incremental) &&
+		(existsSync(files.complete) ||
+			readFileSync(files.incremental, "utf8") !== initial);
+	const report = mergeReports(
+		updated ? [planned, json(files.incremental)] : [planned],
+	);
+	// The unit gate defers mutants. An ignored plan supplies no result evidence.
+	for (const file of Object.values(report.files))
+		for (const mutant of file.mutants)
+			if (mutant.status === "Ignored") mutant.status = "Pending";
+	return report;
+}
+
+function withBaseline(
+	report: MutationReport,
+	baseline: Baseline,
+	selected: string[],
+	inputDigest: string,
+) {
+	// Unselected files retain the input identity under which their tests ran.
+	const files = Object.fromEntries(
+		Object.entries(baseline.report.files).filter(
+			([file]) =>
+				!selected.includes(file) ||
+				(baseline.provenance?.[file] ?? baseline.inputDigest) === inputDigest,
+		),
+	);
+	return mergeReports([{ ...baseline.report, files }, report]);
+}
+
+function stageEvidence(
+	request: StageRequest,
+	context: StageContext,
+	files: StagePaths,
+	initial: string | null,
+	baseline: Baseline | null,
+	total: number | null,
+): StageEvidence {
+	const observed = readStageReport(files, initial);
+	const { mutate, sourceFiles } = request;
+	const { inputDigest } = context;
+	const report = baseline
+		? withBaseline(observed, baseline, mutate, inputDigest)
+		: observed;
+	const provenance = Object.fromEntries(
+		Object.keys(report.files).map((file) => [
+			file,
+			mutate.includes(file)
+				? inputDigest
+				: (baseline?.provenance?.[file] ?? baseline?.inputDigest),
+		]),
+	);
+	return {
+		inputDigest,
+		report,
+		provenance,
+		discovery: { files: sourceFiles, selected: mutate, total },
+	};
+}
+
+function saveStageEvidence(
+	request: StageRequest,
+	context: StageContext,
+	summary: StageSummary,
+	evidence: StageEvidence,
+) {
+	const { report, discovery, provenance } = evidence;
+	summary.results = resultCounts([...resultIndex(report).values()]);
+	if (summary.results.counts.RuntimeError) summary.outcome = "failed";
+	if (request.survivors) {
+		summary.results.mutationScore = null;
+		validateReport(report);
+		writeFileSync(join(summary.run, "mutation.json"), JSON.stringify(report));
+		return evidence;
+	}
+	const checkpoint = publishBaseline(context, report, {
+		discovery,
+		provenance,
+		complete:
+			request.mutate.length === request.sourceFiles.length &&
+			summary.outcome === "completed" &&
+			Object.values(report.files).every((file) =>
+				file.mutants.every(isProcessed),
+			),
+	});
+	copyFileSync(checkpoint, join(summary.run, "checkpoint.json"));
+	summary.checkpointSaved = true;
+}
+
+function recordStageError(
+	summary: StageSummary,
+	error: Error,
+	cancelled: boolean,
+	startupExceeded: boolean,
+) {
+	if (error instanceof FixtureCleanupError)
+		summary.cleanupError = error.message;
+	else if (cancelled || startupExceeded) {
+		summary.outcome = cancelled ? "cancelled" : "budget-exhausted";
+		summary.diagnostic = `Fixture/startup ended without mutation progress: ${error.message}`;
+		return;
+	}
+	summary.outcome = "failed";
+	summary.error = error.message;
+}
+
+async function closeFixture(summary: StageSummary, fixture: Fixture) {
+	try {
+		await fixture.close();
+	} catch (error) {
+		summary.outcome = "failed";
+		summary.cleanupError = (error as Error).message;
+	}
+	const { name, image, containerIds, timings } = fixture;
+	summary.fixture = { name, image, containerIds, ...timings };
+}
+
+function saveStageSummary(
+	summary: StageSummary,
+	files: StagePaths,
+	output: string,
+) {
+	Object.assign(summary, readMutationTimings(files.timings));
+	writeFileSync(
+		join(files.run, "summary.json"),
+		JSON.stringify(summary, null, 2),
+	);
+	for (const name of [
+		"summary.json",
+		"checkpoint.json",
+		"mutation.json",
+		"mutation.html",
+	]) {
+		const destination = join(output, name);
+		const source = join(files.run, name);
+		if (existsSync(source)) copyFileSync(source, destination);
+		else rmSync(destination, { force: true });
+	}
+}
+
+function verifiedContext(request: StageRequest, original: StageContext) {
+	const { root, workspace, suite, config, sourceFiles } = request;
+	const after = mutationContext(root, workspace, suite, {
+		...config,
+		sourceFiles,
+	});
+	if (after.key !== original.key || after.inputDigest !== original.inputDigest)
+		throw new Error(
+			"Inputs changed during mutation execution; refusing checkpoint publication",
+		);
+}
+
+function finishWorker(
+	request: StageRequest,
+	files: StagePaths,
+	context: StageContext,
+	baseline: Baseline | null,
+	initial: string | null,
+	summary: StageSummary,
+	fixture?: Fixture,
+) {
+	const fixtureFailed = recordFixtureFailure(summary, files, fixture);
+	verifiedContext(request, context);
+	if (fixtureFailed || !existsSync(files.plan)) return { summary, context };
+	const observed = stageEvidence(
+		request,
+		context,
+		files,
+		initial,
+		baseline,
+		summary.total,
+	);
+	const evidence = saveStageEvidence(request, context, summary, observed);
+	return { summary, report: observed.report, context, evidence };
+}
+
+function diagnoseUnstartedWorker(summary: StageSummary) {
+	if (!summary.executed && summary.outcome === "budget-exhausted")
+		summary.diagnostic =
+			"Startup/coverage collection exhausted this slice without executing mutations";
+}
+
+/** One native Stryker/Vitest stage, with a private sandbox and report files. */
+export async function runStage(request: StageRequest) {
+	const {
+		root,
+		workspace,
+		suite,
+		config,
+		sourceFiles,
+		budgetMs,
+		graceMs,
+		output,
+		shouldCancel = () => false,
+		signal,
+	} = request;
 	const start = performance.now();
 	const cwd = join(root, workspace);
 	const contextConfig = { ...config, sourceFiles };
 	const context = mutationContext(root, workspace, suite, contextConfig);
 	const reuseStart = performance.now();
 	const baseline = restoreBaseline(context);
-	const executionBaseline = restoreBaseline(context, { forExecution: true });
-	mkdirSync(output, { recursive: true });
-	const run = mkdtempSync(join(output, "run-"));
-	let sandbox: string | undefined;
-	const incrementalFile = join(run, "incremental.json");
-	if (executionBaseline)
-		writeFileSync(incrementalFile, JSON.stringify(executionBaseline.report));
-	const initial = existsSync(incrementalFile)
-		? readFileSync(incrementalFile, "utf8")
-		: null;
-	const checkpointReuseSeconds = (performance.now() - reuseStart) / 1000;
-	const complete = join(run, "complete"),
-		progress = join(run, "progress.json");
-	const plan = join(run, "plan.json"),
-		gate = join(run, "gate.json");
-	const survivorStop = join(run, "survivor-stop");
-	const survivorSearch = join(run, "survivor-search.json");
-	const fixtureFailure = join(run, "fixture-failure.json");
-	const runnerTimings = join(run, "runner-timings.jsonl");
-	if (unit)
-		writeFileSync(
-			gate,
-			JSON.stringify(
-				[...resultIndex(unit)]
-					.filter(([, m]) => ["Survived", "NoCoverage"].includes(m.status))
-					.map(([id]) => id),
-			),
-		);
-	const options: Record<string, unknown> = {
-		testRunner: "checkpoint-vitest",
-		plugins: [
-			import.meta.resolve("@stryker-mutator/vitest-runner"),
-			new URL("./mutation-reporter.ts", import.meta.url).href,
-		],
-		vitest: config.vitest,
-		mutate,
-		coverageAnalysis: "perTest",
-		concurrency: 1,
-		incremental: true,
-		incrementalFile,
-		ignorePatterns: ["/reports", "/coverage", "/dist"],
-		reporters: ["checkpoint-progress", "progress-append-only", "html", "json"],
-		htmlReporter: { fileName: join(run, "mutation.html") },
-		jsonReporter: { fileName: join(run, "mutation.json") },
-		thresholds: { high: 80, low: 60, break: null },
-		timeoutMS: config.timeoutMS ?? 5000,
-		timeoutFactor: 1.5,
-	};
-	const summary: {
-		workspace: string;
-		suite: string;
-		total: number | null;
-		completed: number;
-		executed: number;
-		errors: number;
-		baselineRestored: boolean;
-		checkpointSaved: boolean;
-		checkpointReuseSeconds: number;
-		run: string;
-		outcome?: string;
-		elapsedSeconds?: number;
-		fixtureError?: string;
-		results?: ReturnType<typeof resultCounts>;
-		diagnostic?: string;
-		survivorIds?: string[];
-		cleanupError?: string;
-		error?: string;
-		fixture?: { name: string; image: string; containerIds: string[] } & Awaited<
-			ReturnType<typeof redisFixture>
-		>["timings"];
-	} = {
+	const files = stagePaths(output);
+	const initial = seedIncremental(context, files);
+	const summary: StageSummary = {
 		workspace,
 		suite,
 		total: null,
@@ -145,27 +447,15 @@ export async function runStage({
 		errors: 0,
 		baselineRestored: Boolean(baseline),
 		checkpointSaved: false,
-		checkpointReuseSeconds,
-		run,
+		checkpointReuseSeconds: (performance.now() - reuseStart) / 1000,
+		run: files.run,
 	};
-	let report: import("./mutation-types.ts").MutationReport | undefined;
-	let evidence:
-		| Pick<Baseline, "inputDigest" | "report" | "discovery" | "provenance">
-		| undefined;
-	let fixture: Awaited<ReturnType<typeof redisFixture>> | undefined;
+	let sandbox: string | undefined;
+	let fixture: Fixture | undefined;
 	let workerStarted = false;
 	try {
 		sandbox = mkdtempSync(join(tmpdir(), "wallpaperdb-mutation-"));
-		// Stryker creates a workspace copy beneath tempDirName. Mirror its parent
-		// layout so repository-relative external fixtures retain their import paths.
-		options.tempDirName = join(sandbox, dirname(workspace));
-		for (const file of config.externalInputs ?? []) {
-			const destination = join(sandbox, file);
-			mkdirSync(dirname(destination), { recursive: true });
-			copyFileSync(join(root, file), destination);
-		}
-		writeFileSync(join(run, "stryker.json"), JSON.stringify(options));
-		if (survivors) writeFileSync(survivorSearch, JSON.stringify(survivors));
+		configureWorker(request, files, sandbox);
 		if (config.fixture === "redis-owned-reuse")
 			fixture = await redisFixture(
 				cwd,
@@ -184,186 +474,33 @@ export async function runStage({
 				"Fixture setup consumed the stage budget without mutation progress",
 			);
 		workerStarted = true;
-		const result = await runBounded(
-			process.execPath,
-			[
-				fileURLToPath(new URL("../mutation-worker.ts", import.meta.url)),
-				join(run, "stryker.json"),
-				complete,
-			],
-			{
-				cwd,
-				budgetMs: remaining,
-				graceMs: fixture ? Math.max(100, graceMs / 2) : graceMs,
-				failureSignal: fixture?.failureSignal,
-				env: {
-					...process.env,
-					...fixture?.env,
-					GH_TOKEN: "",
-					GITHUB_TOKEN: "",
-					TURBO_TOKEN: "",
-					TURBO_TEAM: "",
-					WALLPAPERDB_MUTATION_PROGRESS: progress,
-					WALLPAPERDB_MUTATION_TIMINGS: runnerTimings,
-					WALLPAPERDB_MUTATION_PLAN: plan,
-					WALLPAPERDB_MUTATION_GATE: unit ? gate : "",
-					WALLPAPERDB_MUTATION_SURVIVORS: survivors ? survivorSearch : "",
-					WALLPAPERDB_MUTATION_SURVIVOR_STOP: survivors ? survivorStop : "",
-					WALLPAPERDB_MUTATION_FAILURE_FILE: fixtureFailure,
-					WALLPAPERDB_MUTATION_EXECUTION_DEADLINE: String(
-						Date.now() + remaining,
-					),
-				},
-			},
-		);
-		Object.assign(summary, existsSync(progress) ? json(progress) : {});
+		const result = await startWorker(request, files, cwd, remaining, fixture);
+		if (existsSync(files.progress))
+			Object.assign(summary, json(files.progress));
 		summary.elapsedSeconds = (performance.now() - start) / 1000;
-		summary.outcome = result.outcome;
-		if (
-			result.outcome === "failed" &&
-			result.code === 130 &&
-			existsSync(survivorStop)
-		)
-			summary.outcome = "survivor-limit-reached";
-		if (
-			summary.errors ||
-			(result.outcome === "completed" && !existsSync(complete))
-		)
-			summary.outcome = "failed";
-		if (fixture?.failure) {
-			summary.outcome = "failed";
-			summary.fixtureError = fixture.failure.message;
-		}
-		const resetFailed = existsSync(fixtureFailure);
-		if (resetFailed) {
-			summary.outcome = "failed";
-			summary.fixtureError ??=
-				"Owned fixture reset failed in the test worker; stage results are not reusable";
-		}
-		const after = mutationContext(root, workspace, suite, contextConfig);
-		if (after.key !== context.key || after.inputDigest !== context.inputDigest)
-			throw new Error(
-				"Inputs changed during mutation execution; refusing checkpoint publication",
-			);
-		const updated =
-			existsSync(incrementalFile) &&
-			(existsSync(complete) ||
-				readFileSync(incrementalFile, "utf8") !== initial);
-		if (existsSync(plan) && !fixture?.failure && !resetFailed) {
-			const planned = json(plan);
-			report = mergeReports([
-				planned,
-				...(updated ? [json(incrementalFile)] : []),
-			]);
-			// A stage gate is deferral, never evidence of detection or survival.
-			for (const file of Object.values(report.files))
-				for (const mutant of file.mutants)
-					if (mutant.status === "Ignored") mutant.status = "Pending";
-			if (baseline) {
-				// Preserve unselected files with their original suite-input identity.
-				// The next full run can reconsider them through native incremental
-				// analysis. They cannot establish current baseline completeness.
-				const unselected = {
-					...baseline.report,
-					files: Object.fromEntries(
-						Object.entries(baseline.report.files).filter(
-							([file]) =>
-								!mutate.includes(file) ||
-								(baseline.provenance?.[file] ?? baseline.inputDigest) ===
-									context.inputDigest,
-						),
-					),
-				};
-				report = mergeReports([unselected, report]);
-			}
-			const provenance = Object.fromEntries(
-				Object.keys(report.files).map((file) => [
-					file,
-					mutate.includes(file)
-						? context.inputDigest
-						: (baseline?.provenance?.[file] ?? baseline?.inputDigest),
-				]),
-			);
-			const discovery = {
-				files: sourceFiles,
-				selected: mutate,
-				total: summary.total,
-			};
-			summary.results = resultCounts([...resultIndex(report).values()]);
-			if (summary.results.counts.RuntimeError) summary.outcome = "failed";
-			if (survivors) {
-				summary.results.mutationScore = null;
-				validateReport(report);
-				evidence = {
-					inputDigest: context.inputDigest,
-					report,
-					discovery,
-					provenance,
-				};
-				writeFileSync(join(run, "mutation.json"), JSON.stringify(report));
-			} else {
-				const checkpoint = publishBaseline(context, report, {
-					discovery,
-					provenance,
-					complete:
-						mutate.length === sourceFiles.length &&
-						summary.outcome === "completed" &&
-						Object.values(report.files).every((file) =>
-							file.mutants.every(isProcessed),
-						),
-				});
-				copyFileSync(checkpoint, join(run, "checkpoint.json"));
-				summary.checkpointSaved = true;
-			}
-		}
-		if (!summary.executed && summary.outcome === "budget-exhausted")
-			summary.diagnostic =
-				"Startup/coverage collection exhausted this slice without executing mutations";
-		return { summary, report, context, evidence };
-	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
-		const cleanupFailed = error instanceof FixtureCleanupError;
-		if (cleanupFailed) summary.cleanupError = error.message;
-		if (
-			!cleanupFailed &&
-			(shouldCancel() ||
-				(!workerStarted && performance.now() >= start + budgetMs))
-		) {
-			summary.outcome = shouldCancel() ? "cancelled" : "budget-exhausted";
-			summary.diagnostic = `Fixture/startup ended without mutation progress: ${error.message}`;
-			return { summary, context };
-		}
-		summary.outcome = "failed";
-		summary.error = error.message;
+		summary.outcome = workerOutcome(result, files, summary.errors);
+		const finished = finishWorker(
+			request,
+			files,
+			context,
+			baseline,
+			initial,
+			summary,
+			fixture,
+		);
+		diagnoseUnstartedWorker(summary);
+		return finished;
+	} catch (error) {
+		recordStageError(
+			summary,
+			error as Error,
+			shouldCancel(),
+			!workerStarted && performance.now() >= start + budgetMs,
+		);
 		return { summary, context };
 	} finally {
-		if (fixture) {
-			try {
-				await fixture.close();
-			} catch (caught) {
-				const error = caught as NodeJS.ErrnoException & { status?: number };
-				summary.outcome = "failed";
-				summary.cleanupError = error.message;
-			}
-			summary.fixture = {
-				name: fixture.name,
-				image: fixture.image,
-				containerIds: fixture.containerIds,
-				...fixture.timings,
-			};
-		}
+		if (fixture) await closeFixture(summary, fixture);
 		if (sandbox) rmSync(sandbox, { recursive: true, force: true });
-		Object.assign(summary, readMutationTimings(runnerTimings));
-		writeFileSync(join(run, "summary.json"), JSON.stringify(summary, null, 2));
-		for (const name of [
-			"summary.json",
-			"checkpoint.json",
-			"mutation.json",
-			"mutation.html",
-		]) {
-			if (existsSync(join(run, name)))
-				copyFileSync(join(run, name), join(output, name));
-			else rmSync(join(output, name), { force: true });
-		}
+		saveStageSummary(summary, files, output);
 	}
 }

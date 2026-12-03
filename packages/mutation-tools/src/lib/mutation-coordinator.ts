@@ -16,7 +16,7 @@ import {
 	restoreScheduling,
 	type CheckpointScheduling,
 } from "./mutation-checkpoint.ts";
-import { runStage } from "./mutation-stage.ts";
+import { runStage, type StageEvidence } from "./mutation-stage.ts";
 import {
 	combineStages,
 	hash,
@@ -28,7 +28,7 @@ import { downloadCheckpoint } from "./mutation-remote.ts";
 import { acquireMutationLock } from "./mutation-lock.ts";
 import { runBounded } from "./mutation-process.ts";
 import { parseSurvivorLimit } from "./mutation-survivors.ts";
-import type { Baseline } from "./mutation-types.ts";
+import type { Baseline, Mutant } from "./mutation-types.ts";
 
 type WorkspacePreparation = Awaited<ReturnType<typeof runBounded>> & {
 	elapsedSeconds: number;
@@ -75,10 +75,6 @@ async function prepareWorkspace(
 }
 
 type MutationJob = ReturnType<typeof catalog>["jobs"][number];
-type StageEvidence = Pick<
-	Baseline,
-	"inputDigest" | "report" | "discovery" | "provenance"
->;
 type ReadBaseline = (
 	context: ReturnType<typeof mutationContext>,
 ) => StageEvidence | null;
@@ -190,8 +186,7 @@ function summarize(
 	return workspaces;
 }
 
-export async function coordinate() {
-	const invocationStart = performance.now();
+function readOptions(hosted: boolean) {
 	const { values } = parseArgs({
 		options: {
 			package: { type: "string" },
@@ -200,7 +195,7 @@ export async function coordinate() {
 			base: { type: "string", default: "origin/main" },
 			budget: {
 				type: "string",
-				default: process.env.GITHUB_ACTIONS ? "900" : "60",
+				default: hosted ? "900" : "60",
 			},
 			quantum: { type: "string", default: "120" },
 			baseline: { type: "string" },
@@ -213,518 +208,720 @@ export async function coordinate() {
 	const packages = values.package?.split(",");
 	const survivorLimit = parseSurvivorLimit(values.survivors, packages);
 	const scope = values.scope ?? (survivorLimit ? "all" : "changed");
-	if (survivorLimit && (values.suite || values.baseline || values.inventory))
+	validateMode(scope, values.suite, survivorLimit, values);
+	validatePackageNames(packages);
+	const budgetMs = seconds(values.budget, "budget", 3600);
+	const quantumMs = seconds(values.quantum, "quantum", 600);
+	validateLocalSelection(hosted, values.inventory, packages, budgetMs);
+	return {
+		...values,
+		packages,
+		budgetMs,
+		quantumMs,
+		survivorLimit,
+		scope,
+		hosted,
+	};
+}
+
+type Options = ReturnType<typeof readOptions>;
+type Catalog = ReturnType<typeof catalog>;
+type Visit = Awaited<ReturnType<typeof runStage>>;
+type IndexedMutant = Mutant & { file: string };
+type RunSummary = {
+	outcome: string;
+	scope: string;
+	budgetSeconds: number;
+	publicationReserveSeconds: number;
+	workerLimit: number;
+	runtime: MutationJob["context"]["compatibility"]["runtime"] | undefined;
+	runtimeDiagnostics:
+		| MutationJob["context"]["compatibility"]["diagnostics"]
+		| undefined;
+	remote: string;
+	stages: StageSummary[];
+	checkpointSaved: boolean;
+	inventory: unknown;
+	commit: string;
+	inputIdentity: string;
+	diagnostic?: string;
+	error?: string;
+	workspaces?: ReturnType<typeof summarize>;
+	selectedWorkspaces?: Array<
+		ReturnType<typeof summarize>[number] & {
+			preparation?: WorkspacePreparation;
+		}
+	>;
+	survivors?: { limit: number; mutants: ReturnType<typeof combineStages> };
+	processed?: number;
+	total?: number;
+	fullBaselineComplete?: boolean;
+	fullEligibleTotal?: number | null;
+	selectedScopeComplete?: boolean;
+	scheduling?: CheckpointScheduling;
+	publicationError?: string;
+	publicationSeconds?: number;
+	elapsedSeconds?: number;
+};
+
+function validateMode(
+	scope: string,
+	suite: string | undefined,
+	limit: number | undefined,
+	values: { baseline?: string; inventory: boolean },
+) {
+	if (limit && (suite || values.baseline || values.inventory))
 		throw new Error(
 			"--survivors cannot be combined with --suite, --baseline or --inventory",
 		);
 	if (!["changed", "all"].includes(scope))
 		throw new Error("--scope must be changed or all");
-	if (values.suite && !["unit", "integration"].includes(values.suite))
+	if (suite && !["unit", "integration"].includes(suite))
 		throw new Error("Invalid --suite");
-	const budgetMs = Number(values.budget) * 1000,
-		quantumMs = Number(values.quantum) * 1000;
+}
+
+function seconds(value: string, option: string, max: number) {
+	const ms = Number(value) * 1000;
+	if (!Number.isFinite(ms) || ms < 1000 || ms > max * 1000)
+		throw new Error(`--${option} must be 1..${max} seconds`);
+	return ms;
+}
+
+function validatePackageNames(packages: string[] | undefined) {
 	if (packages?.some((name) => !/^[a-z0-9-]+$/.test(name)))
 		throw new Error("Invalid --package selection");
-	if (!Number.isFinite(budgetMs) || budgetMs < 1000 || budgetMs > 3_600_000)
-		throw new Error("--budget must be 1..3600 seconds");
-	if (!Number.isFinite(quantumMs) || quantumMs < 1000 || quantumMs > 600_000)
-		throw new Error("--quantum must be 1..600 seconds");
-	const publicationReserveMs = Math.min(15_000, Math.floor(budgetMs / 5));
-	if (
-		!process.env.GITHUB_ACTIONS &&
-		!values.inventory &&
-		(packages?.length !== 1 || budgetMs > 300_000)
-	)
+}
+
+function validateLocalSelection(
+	hosted: boolean,
+	inventory: boolean,
+	packages: string[] | undefined,
+	budgetMs: number,
+) {
+	if (!hosted && !inventory && (packages?.length !== 1 || budgetMs > 300_000))
 		throw new Error(
 			"Local diagnostics require --package and a budget of at most 300 seconds including shutdown. Build baselines in CI.",
 		);
-	const root = git(process.cwd(), "rev-parse", "--show-toplevel");
-	const full = catalog(root, {
-		package: survivorLimit ? packages?.[0] : undefined,
-		scope: values.inventory ? "all" : scope,
-		base: values.base,
-	});
-	if (values.inventory) {
-		console.log(JSON.stringify(full.inventory, null, 2));
-		return 0;
-	}
+}
+
+function selectJobs(full: Catalog, { packages, suite }: Options) {
 	for (const name of packages ?? [])
-		if (!full.jobs.some((job) => job.workspace.split("/").at(-1) === name))
+		if (!full.jobs.some((job) => basename(job.workspace) === name))
 			throw new Error(
 				`No enabled stages for ${name}; see mutation.inventory.json`,
 			);
 	const jobs = full.jobs
 		.filter((job) => !packages || packages.includes(basename(job.workspace)))
-		.filter((job) => !values.suite || job.suite === values.suite);
+		.filter((job) => !suite || job.suite === suite);
 	if (!jobs.length)
 		throw new Error(
 			"No enabled stages selected; consult make test-mutation ARGS=--inventory",
 		);
+	return jobs;
+}
 
-	const output = survivorLimit
-		? join(root, jobs[0].workspace, "reports/mutation/survivors")
-		: join(root, "reports/mutation");
-	mkdirSync(output, { recursive: true });
-	const run = mkdtempSync(join(output, "run-"));
-	let scheduling: CheckpointScheduling = {
-		cursor: null,
-		attempts: {},
-	};
-	let remote = "offline";
-
-	const summary: {
-		outcome: string;
-		scope: string;
-		budgetSeconds: number;
-		publicationReserveSeconds: number;
-		workerLimit: number;
-		runtime: MutationJob["context"]["compatibility"]["runtime"] | undefined;
-		runtimeDiagnostics:
-			| MutationJob["context"]["compatibility"]["diagnostics"]
-			| undefined;
-		remote: string;
-		stages: StageSummary[];
-		checkpointSaved: boolean;
-		inventory: unknown;
-		commit: string;
-		inputIdentity: string;
-		diagnostic?: string;
-		error?: string;
-		workspaces?: ReturnType<typeof summarize>;
-		selectedWorkspaces?: Array<
-			ReturnType<typeof summarize>[number] & {
-				preparation?: WorkspacePreparation;
-			}
-		>;
-		survivors?: { limit: number; mutants: ReturnType<typeof combineStages> };
-		processed?: number;
-		total?: number;
-		fullBaselineComplete?: boolean;
-		fullEligibleTotal?: number | null;
-		selectedScopeComplete?: boolean;
-		scheduling?: CheckpointScheduling;
-		publicationError?: string;
-		publicationSeconds?: number;
-		elapsedSeconds?: number;
-	} = {
-		outcome: "completed",
-		scope: values.files ? "representative" : scope,
-		budgetSeconds: budgetMs / 1000,
-		publicationReserveSeconds: publicationReserveMs / 1000,
-		workerLimit: 1,
-		runtime: full.jobs[0]?.context.compatibility.runtime,
-		runtimeDiagnostics: full.jobs[0]?.context.compatibility.diagnostics,
-		remote,
-		stages: [],
-		checkpointSaved: false,
-		inventory: full.inventory,
-		commit: git(root, "rev-parse", "HEAD"),
-		inputIdentity: hash(
-			JSON.stringify(full.jobs.map((job) => [job.id, job.context.inputDigest])),
-		),
-	};
-	let start = performance.now();
-	const baselines = new Map<string, Baseline | null>();
-	const diagnosticEvidence = new Map<string, StageEvidence>();
-	const readPublishedBaseline = (
-		context: ReturnType<typeof mutationContext>,
-	) => {
-		if (!baselines.has(context.key))
-			baselines.set(context.key, restoreBaseline(context));
-		return baselines.get(context.key) ?? null;
-	};
-	const readBaseline: ReadBaseline = (context) =>
-		diagnosticEvidence.get(context.key) ?? readPublishedBaseline(context);
-	let cancelled = false;
-	const cancellation = new AbortController();
-	const cancel = () => {
-		cancelled = true;
-		cancellation.abort();
-	};
-	process.on("SIGINT", cancel);
-	process.on("SIGTERM", cancel);
-	const preparation = new Map<string, WorkspacePreparation>();
-	const survivorIds: string[] = [];
-	const advancesSchedule =
-		!survivorLimit && jobs.length === full.jobs.length && !values.files;
-	try {
-		if (!survivorLimit) scheduling = restoreScheduling(root);
-
-		if (values.baseline) {
-			const imported = importCheckpoint(
-				root,
-				full.jobs,
-				resolve(values.baseline),
-			);
-			if (imported.importedStages) scheduling = imported.scheduling;
-			remote = imported.importedStages
-				? "explicit-import"
-				: "incompatible-explicit-import-cold-fallback";
-		} else if (!values.offline && !survivorLimit) {
-			const imported = await downloadCheckpoint(
-				root,
-				full.jobs,
-				process.env.GITHUB_ACTIONS
-					? Infinity
-					: invocationStart + budgetMs - publicationReserveMs,
-				cancellation.signal,
-			);
-			remote = cancelled
-				? "cancelled-during-transfer"
-				: imported
-					? "default-branch-checkpoint"
-					: "unavailable-bounded-cold-fallback";
-			if (imported) {
-				if (imported.importedStages && imported.scheduling)
-					scheduling = imported.scheduling;
-				else {
-					remote = "incompatible-default-branch-checkpoint-cold-fallback";
-					console.warn(
-						"Default-branch artifact has no compatible stages; bounded cold fallback",
-					);
-				}
-			}
-		}
-		// Authentication is needed only for remote checkpoint transfer, never workers.
-		delete process.env.GH_TOKEN;
-		delete process.env.GITHUB_TOKEN;
-		// A declared environment can invalidate a stage without a Git diff. Resolve
-		// selection after imports so compatible remote evidence keeps changed scope.
-		for (const job of jobs) {
-			if (job.config.environmentKeys?.length && !restoreBaseline(job.context)) {
-				job.mutate = job.sourceFiles;
-				job.scope = "all";
-			}
-		}
-		if (values.files) {
-			const files = values.files.split(",");
-			for (const file of files)
-				if (!jobs.some((job) => job.sourceFiles.includes(file)))
-					throw new Error(`File outside eligible scope: ${file}`);
-			for (const job of jobs) {
-				job.mutate = job.mutate.filter((file) => files.includes(file));
-				job.scope = "representative";
-			}
-		}
-		summary.remote = remote;
-		start = performance.now();
-		const deadline =
-			(process.env.GITHUB_ACTIONS ? start : invocationStart) + budgetMs;
-		const executionDeadline = deadline - publicationReserveMs;
-		const ordered = orderWorkspaceStages(
-			jobs,
-			scheduling.cursor,
-			(unit, integration) => {
-				const state = current(unit, readBaseline);
-				const discoveredFiles = state?.discovery?.selected;
-				const selected = new Set(integration.mutate);
-				return Boolean(
-					state &&
-						discoveredFiles &&
-						integration.mutate.every((file) =>
-							discoveredFiles.includes(file),
-						) &&
-						[...resultIndex(state.report).values()].every(
-							(mutant) => !selected.has(mutant.file) || isProcessed(mutant),
-						),
-				);
-			},
-		);
-		// Keep both stages together so integration can use the unit evidence and build.
-		for (const [index, job] of ordered.entries()) {
-			if (
-				cancelled ||
-				performance.now() >= executionDeadline ||
-				survivorIds.length === survivorLimit
-			)
-				break;
-			if (advancesSchedule)
-				scheduling.cursor = ordered[(index + 1) % ordered.length].id;
-			if (!job.mutate.length) continue;
-			if (!preparation.has(job.workspace)) {
-				const prepared = await prepareWorkspace(
-					root,
-					job.workspace,
-					Math.min(quantumMs, executionDeadline - performance.now()),
-				);
-				preparation.set(job.workspace, prepared);
-				if (prepared.outcome === "failed") summary.outcome = "failed";
-				if (prepared.outcome === "cancelled") cancelled = true;
-				if (cancelled) break;
-			}
-			if (preparation.get(job.workspace)?.outcome !== "completed") continue;
-			const unitJob = full.jobs.find(
-				(other) => other.workspace === job.workspace && other.suite === "unit",
-			);
-			const unit =
-				job.suite === "integration" && unitJob
-					? current(unitJob, readBaseline)
-					: null;
-			const unitMutants = [...resultIndex(unit?.report).values()];
-			if (
-				job.suite === "integration" &&
-				unitJob &&
-				(!unit ||
-					!unitMutants.some(
-						(m) =>
-							job.mutate.includes(m.file) &&
-							["Survived", "NoCoverage"].includes(m.status),
-					))
-			)
-				continue;
-			const before = current(job, readBaseline);
-			let releaseLock: (() => void) | undefined;
-			let result: Awaited<ReturnType<typeof runStage>> | undefined;
-			try {
-				if (job.suite === "integration" && !process.env.GITHUB_ACTIONS)
-					releaseLock = await acquireMutationLock(
-						Math.max(
-							1,
-							Math.min(15_000, executionDeadline - performance.now()),
-						),
-						cancellation.signal,
-					);
-				if (cancelled) break;
-				const remaining = executionDeadline - performance.now();
-				const visitMs = Math.min(quantumMs, remaining);
-				const graceMs = Math.min(15_000, Math.floor(visitMs / 4));
-				if (visitMs - graceMs < 500) {
-					if (advancesSchedule) scheduling.cursor = job.id;
-					break;
-				}
-				console.log(
-					`Mutation stage ${job.id}; ${(visitMs / 1000).toFixed(2)}s slice including ${(graceMs / 1000).toFixed(2)}s shutdown; ${(remaining / 1000).toFixed(1)}s aggregate budget remaining`,
-				);
-				result = await runStage({
-					...job,
-					root,
-					unit: unit?.report,
-					shouldCancel: () => cancelled,
-					signal: cancellation.signal,
-					budgetMs: visitMs - graceMs,
-					graceMs,
-					output: survivorLimit
-						? join(output, job.suite)
-						: join(root, job.workspace, "reports/mutation", job.suite),
-					survivors: survivorLimit
-						? {
-								limit: survivorLimit - survivorIds.length,
-								deferredFiles:
-									job.suite === "unit"
-										? jobs.find(
-												(other) =>
-													other.workspace === job.workspace &&
-													other.suite === "integration",
-											)?.sourceFiles
-										: undefined,
-								unitSurvivors: unitMutants
-									.filter(
-										(mutant) =>
-											mutant.status === "Survived" &&
-											(mutant.testsCompleted ?? 0) > 0,
-									)
-									.map((mutant) => mutant.id),
-							}
-						: undefined,
-				});
-			} catch (caught) {
-				const error = caught as NodeJS.ErrnoException & { status?: number };
-				if (cancelled && error.name === "AbortError") break;
-				throw error;
-			} finally {
-				releaseLock?.();
-			}
-			summary.stages.push(result.summary);
-			if (survivorLimit) {
-				// Keep diagnostic evidence for the next stage and summary in this process only.
-				if (result.evidence) {
-					diagnosticEvidence.set(job.context.key, result.evidence);
-					survivorIds.push(...(result.summary.survivorIds ?? []));
-				}
-				if (result.summary.outcome === "failed") summary.outcome = "failed";
-				if (result.summary.outcome === "cancelled") cancelled = true;
-				continue;
-			}
-			baselines.delete(job.context.key);
-			const after = current(job, readBaseline);
-			const unitResults = resultIndex(unit?.report);
-			const selectedEvidence = (state: StageEvidence | null) =>
-				[...resultIndex(state?.report)]
-					.filter(
-						([id, mutant]) =>
-							job.mutate.includes(mutant.file) &&
-							(!unit ||
-								["Survived", "NoCoverage"].includes(
-									unitResults.get(id)?.status ?? "",
-								)),
-					)
-					.map(([, mutant]) => mutant);
-			const processed = (state: StageEvidence | null) =>
-				selectedEvidence(state).filter(isProcessed).length;
-			const prior = scheduling.attempts[job.id];
-			const discoveredFiles = after?.discovery?.selected;
-			const selectedComplete =
-				discoveredFiles &&
-				job.mutate.every((file) => discoveredFiles.includes(file)) &&
-				selectedEvidence(after).every(isProcessed);
-			const noProgress =
-				processed(after) <= processed(before) && !selectedComplete;
-			scheduling.attempts[job.id] = {
-				inputDigest: job.context.inputDigest,
-				noProgress: noProgress
-					? (prior?.inputDigest === job.context.inputDigest
-							? prior.noProgress
-							: 0) + 1
-					: 0,
-			};
-			if (scheduling.attempts[job.id].noProgress >= 2)
-				console.warn(
-					`Repeated lack of progress: ${job.id}; increase its CI quantum or diagnose startup/reset costs`,
-				);
-			if (result.summary.outcome === "failed") summary.outcome = "failed";
-			if (result.summary.outcome === "cancelled") cancelled = true;
-		}
-	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
-		summary.outcome = "failed";
-		summary.error = error.stack;
-		console.error(error.stack);
-	} finally {
-		delete process.env.GH_TOKEN;
-		delete process.env.GITHUB_TOKEN;
-		try {
-			const publicationStart = performance.now();
-			summary.workspaces = summarize(full.jobs, false, full.jobs, readBaseline);
-			const selected = summarize(jobs, true, full.jobs, readBaseline).map(
-				(workspace) => {
-					const prepared = preparation.get(workspace.workspace);
-					return {
-						...workspace,
-						preparation: prepared,
-						complete:
-							workspace.complete &&
-							(!workspace.eligibleSourceFiles ||
-								prepared?.outcome === "completed"),
-					};
-				},
-			);
-			summary.selectedWorkspaces = selected;
-			summary.processed = selected.reduce((n, w) => n + w.processed, 0);
-			summary.total = selected.reduce((n, w) => n + w.total, 0);
-			summary.fullBaselineComplete =
-				!survivorLimit &&
-				summary.workspaces.every((workspace) => workspace.complete);
-			summary.fullEligibleTotal =
-				!survivorLimit &&
-				summary.workspaces.every((workspace) => workspace.discovered)
-					? summary.workspaces.reduce((n, workspace) => n + workspace.total, 0)
-					: null;
-			summary.selectedScopeComplete = selected.every(
-				(workspace) => workspace.complete,
-			);
-			if (selected.some((workspace) => workspace.counts.RuntimeError))
-				summary.outcome = "failed";
-			if (summary.outcome !== "failed") {
-				if (cancelled) summary.outcome = "cancelled";
-				else if (!jobs.some((job) => job.mutate.length))
-					summary.outcome = "no-changes";
-				else if (!summary.selectedScopeComplete) summary.outcome = "incomplete";
-			}
-			if (survivorLimit) {
-				const verified = new Map(
-					selected
-						.flatMap((workspace) => workspace.mutants)
-						.filter((mutant) => mutant.status === "Survived")
-						.map((mutant) => [mutant.id, mutant]),
-				);
-				const mutants = survivorIds.flatMap((id) => verified.get(id) ?? []);
-				summary.survivors = { limit: survivorLimit, mutants };
-				if (!["failed", "cancelled"].includes(summary.outcome)) {
-					if (mutants.length === survivorLimit)
-						summary.outcome = "survivor-limit-reached";
-					else if (
-						summary.stages.some((stage) => stage.outcome === "budget-exhausted")
-					)
-						summary.outcome = "incomplete";
-				}
-				if (summary.outcome === "incomplete") {
-					summary.diagnostic =
-						summary.stages.find(
-							(stage: { diagnostic?: string }) => stage.diagnostic,
-						)?.diagnostic ??
-						"The run ended before the selected mutation scope was complete";
-				}
-				if (summary.outcome !== "completed") {
-					for (const workspace of [...selected, ...summary.workspaces])
-						workspace.mutationScore = null;
-				}
-			} else {
-				summary.scheduling = scheduling;
-				try {
-					publishCheckpoint(
-						root,
-						full.jobs,
-						scheduling,
-						join(run, "checkpoint.json"),
-						readPublishedBaseline,
-					);
-					atomicCopy(
-						join(run, "checkpoint.json"),
-						join(output, "checkpoint.json"),
-					);
-					summary.checkpointSaved = true;
-				} catch (caught) {
-					const error = caught as NodeJS.ErrnoException & { status?: number };
-					summary.outcome = "failed";
-					summary.publicationError = error.message;
-				}
-			}
-			// Signals received during synchronous publication need an event-loop
-			// turn before their listeners can update the outcome.
-			await new Promise((resolve) => setImmediate(resolve));
-			if (cancelled && summary.outcome !== "failed")
-				summary.outcome = "cancelled";
-			summary.publicationSeconds =
-				(performance.now() - publicationStart) / 1000;
-			summary.elapsedSeconds =
-				(performance.now() -
-					(process.env.GITHUB_ACTIONS ? start : invocationStart)) /
-				1000;
-			atomicJson(join(run, "summary.json"), summary);
-			atomicCopy(join(run, "summary.json"), join(output, "summary.json"));
-			await new Promise((resolve) => setImmediate(resolve));
-			if (cancelled && !["failed", "cancelled"].includes(summary.outcome)) {
-				summary.outcome = "cancelled";
-				atomicJson(join(run, "summary.json"), summary);
-				atomicCopy(join(run, "summary.json"), join(output, "summary.json"));
-			}
-			if (summary.survivors) {
-				console.log(
-					`Mutation ${summary.outcome}. Found ${summary.survivors.mutants.length}/${survivorLimit} requested survivors in ${jobs[0].workspace}.`,
-				);
-				for (const { file, location, mutatorName, replacement } of summary
-					.survivors.mutants) {
-					console.log(
-						`  ${jobs[0].workspace}/${file}:${location.start.line}:${location.start.column} ${mutatorName} ${JSON.stringify(replacement)}`,
-					);
-				}
-				if (summary.diagnostic) console.log(summary.diagnostic);
-				console.log(`Report ${join(output, "summary.json")}`);
-			} else {
-				console.log(
-					`Mutation ${summary.outcome}: ${summary.processed}/${summary.total} discovered mutations processed; full baseline ${summary.fullBaselineComplete ? "complete" : "incomplete"}; checkpoint ${summary.checkpointSaved ? "saved" : "unavailable"}`,
-				);
-			}
-		} finally {
-			process.removeListener("SIGINT", cancel);
-			process.removeListener("SIGTERM", cancel);
+function prepareSelection(jobs: MutationJob[], files: string | undefined) {
+	// A declared environment can invalidate a stage independently of the Git diff.
+	for (const job of jobs) {
+		if (job.config.environmentKeys?.length && !restoreBaseline(job.context)) {
+			job.mutate = job.sourceFiles;
+			job.scope = "all";
 		}
 	}
-	return summary.outcome === "failed"
-		? 1
-		: cancelled
-			? 130
-			: summary.outcome === "incomplete"
-				? 2
-				: 0;
+	if (files) selectFiles(jobs, files.split(","));
+}
+
+function selectFiles(jobs: MutationJob[], files: string[]) {
+	for (const file of files)
+		if (!jobs.some((job) => job.sourceFiles.includes(file)))
+			throw new Error(`File outside eligible scope: ${file}`);
+	for (const job of jobs) {
+		job.mutate = job.mutate.filter((file) => files.includes(file));
+		job.scope = "representative";
+	}
+}
+
+function mutationsDiscovered(state: StageEvidence | null, files: string[]) {
+	const discovered = state?.discovery?.selected;
+	return Boolean(
+		discovered && files.every((file) => discovered.includes(file)),
+	);
+}
+
+function completeUnitEvidence(
+	unit: StageEvidence | null,
+	integration: MutationJob,
+) {
+	if (!unit || !mutationsDiscovered(unit, integration.mutate)) return false;
+	const selected = new Set(integration.mutate);
+	return [...resultIndex(unit.report).values()].every(
+		(mutant) => !selected.has(mutant.file) || isProcessed(mutant),
+	);
+}
+
+function testableByIntegration(status: string) {
+	return status === "Survived" || status === "NoCoverage";
+}
+
+export function nextStageAttempt(
+	job: MutationJob,
+	unit: StageEvidence | null,
+	before: StageEvidence | null,
+	after: StageEvidence | null,
+	prior: CheckpointScheduling["attempts"][string] | undefined,
+) {
+	const unitResults = resultIndex(unit?.report);
+	const selectedEvidence = (state: StageEvidence | null) =>
+		[...resultIndex(state?.report)]
+			.filter(
+				([id, mutant]) =>
+					job.mutate.includes(mutant.file) &&
+					(!unit || testableByIntegration(unitResults.get(id)?.status ?? "")),
+			)
+			.map(([, mutant]) => mutant);
+	const processed = (state: StageEvidence | null) =>
+		selectedEvidence(state).filter(isProcessed).length;
+	const selectedComplete =
+		mutationsDiscovered(after, job.mutate) &&
+		selectedEvidence(after).every(isProcessed);
+	const noProgress = processed(after) <= processed(before) && !selectedComplete;
+	const previousAttempts =
+		prior?.inputDigest === job.context.inputDigest ? prior.noProgress : 0;
+	return {
+		inputDigest: job.context.inputDigest,
+		noProgress: noProgress ? previousAttempts + 1 : 0,
+	};
+}
+
+function clearCheckpointCredentials() {
+	delete process.env.GH_TOKEN;
+	delete process.env.GITHUB_TOKEN;
+}
+
+function classifyRun(
+	summary: RunSummary,
+	cancelled: boolean,
+	hasSelection: boolean,
+) {
+	if (
+		summary.selectedWorkspaces?.some(
+			(workspace) => workspace.counts.RuntimeError,
+		)
+	)
+		return "failed";
+	if (summary.outcome === "failed") return "failed";
+	if (cancelled) return "cancelled";
+	if (!hasSelection) return "no-changes";
+	return summary.selectedScopeComplete ? summary.outcome : "incomplete";
+}
+
+function survivorList(summary: RunSummary, ids: string[], limit: number) {
+	const verified = new Map(
+		summary.selectedWorkspaces
+			?.flatMap((workspace) => workspace.mutants)
+			.filter((mutant) => mutant.status === "Survived")
+			.map((mutant) => [mutant.id, mutant]),
+	);
+	return { limit, mutants: ids.flatMap((id) => verified.get(id) ?? []) };
+}
+
+function classifySearch(summary: RunSummary, found: number, limit: number) {
+	if (["failed", "cancelled"].includes(summary.outcome)) return summary.outcome;
+	if (found === limit) return "survivor-limit-reached";
+	if (summary.stages.some((stage) => stage.outcome === "budget-exhausted"))
+		return "incomplete";
+	return summary.outcome;
+}
+
+function updateSearchSummary(
+	summary: RunSummary,
+	ids: string[],
+	limit: number,
+) {
+	summary.survivors = survivorList(summary, ids, limit);
+	summary.outcome = classifySearch(
+		summary,
+		summary.survivors.mutants.length,
+		limit,
+	);
+	if (summary.outcome === "incomplete")
+		summary.diagnostic =
+			summary.stages.find((stage) => stage.diagnostic)?.diagnostic ??
+			"The run ended before the selected mutation scope was complete";
+	if (summary.outcome !== "completed") {
+		for (const workspace of [
+			...(summary.selectedWorkspaces ?? []),
+			...(summary.workspaces ?? []),
+		])
+			workspace.mutationScore = null;
+	}
+}
+
+function printSummary(summary: RunSummary, workspace: string, output: string) {
+	if (summary.survivors) {
+		const { limit, mutants } = summary.survivors;
+		console.log(
+			`Mutation ${summary.outcome}. Found ${mutants.length}/${limit} requested survivors in ${workspace}.`,
+		);
+		for (const { file, location, mutatorName, replacement } of mutants)
+			console.log(
+				`  ${workspace}/${file}:${location.start.line}:${location.start.column} ${mutatorName} ${JSON.stringify(replacement)}`,
+			);
+		if (summary.diagnostic) console.log(summary.diagnostic);
+		console.log(`Report ${join(output, "summary.json")}`);
+		return;
+	}
+	console.log(
+		`Mutation ${summary.outcome}: ${summary.processed}/${summary.total} discovered mutations processed; full baseline ${summary.fullBaselineComplete ? "complete" : "incomplete"}; checkpoint ${summary.checkpointSaved ? "saved" : "unavailable"}`,
+	);
+}
+
+class MutationRun {
+	private readonly root: string;
+	private readonly full: Catalog;
+	private readonly jobs: MutationJob[];
+	private readonly options: Options;
+	private readonly invocationStart: number;
+	private readonly output: string;
+	private readonly run: string;
+	private readonly summary: RunSummary;
+	private readonly publicationReserveMs: number;
+	private readonly advancesSchedule: boolean;
+	private scheduling: CheckpointScheduling = { cursor: null, attempts: {} };
+	private readonly baselines = new Map<string, Baseline | null>();
+	private readonly diagnosticEvidence = new Map<string, StageEvidence>();
+	private readonly preparation = new Map<string, WorkspacePreparation>();
+	private readonly survivorIds: string[] = [];
+	private readonly cancellation = new AbortController();
+	private cancelled = false;
+	private start = performance.now();
+
+	constructor(
+		root: string,
+		full: Catalog,
+		jobs: MutationJob[],
+		options: Options,
+		invocationStart: number,
+	) {
+		this.root = root;
+		this.full = full;
+		this.jobs = jobs;
+		this.options = options;
+		this.invocationStart = invocationStart;
+		const { survivorLimit, budgetMs, files, scope } = options;
+		this.publicationReserveMs = Math.min(15_000, Math.floor(budgetMs / 5));
+		this.advancesSchedule =
+			!survivorLimit && jobs.length === full.jobs.length && !files;
+		this.output = survivorLimit
+			? join(root, jobs[0].workspace, "reports/mutation/survivors")
+			: join(root, "reports/mutation");
+		mkdirSync(this.output, { recursive: true });
+		this.run = mkdtempSync(join(this.output, "run-"));
+		this.summary = {
+			outcome: "completed",
+			scope: files ? "representative" : scope,
+			budgetSeconds: budgetMs / 1000,
+			publicationReserveSeconds: this.publicationReserveMs / 1000,
+			workerLimit: 1,
+			runtime: full.jobs[0]?.context.compatibility.runtime,
+			runtimeDiagnostics: full.jobs[0]?.context.compatibility.diagnostics,
+			remote: "offline",
+			stages: [],
+			checkpointSaved: false,
+			inventory: full.inventory,
+			commit: git(root, "rev-parse", "HEAD"),
+			inputIdentity: hash(
+				JSON.stringify(
+					full.jobs.map((job) => [job.id, job.context.inputDigest]),
+				),
+			),
+		};
+	}
+
+	private readPublishedBaseline = (
+		context: ReturnType<typeof mutationContext>,
+	) => {
+		if (!this.baselines.has(context.key))
+			this.baselines.set(context.key, restoreBaseline(context));
+		return this.baselines.get(context.key) ?? null;
+	};
+
+	private readBaseline: ReadBaseline = (context) =>
+		this.diagnosticEvidence.get(context.key) ??
+		this.readPublishedBaseline(context);
+	private isCancelled = () => this.cancelled;
+	private cancel = () => {
+		this.cancelled = true;
+		this.cancellation.abort();
+	};
+
+	private executionDeadline() {
+		return (
+			(this.options.hosted ? this.start : this.invocationStart) +
+			this.options.budgetMs -
+			this.publicationReserveMs
+		);
+	}
+
+	private loadExplicitCheckpoint(file: string) {
+		const imported = importCheckpoint(this.root, this.full.jobs, resolve(file));
+		if (!imported.importedStages)
+			return "incompatible-explicit-import-cold-fallback";
+		this.scheduling = imported.scheduling;
+		return "explicit-import";
+	}
+
+	private async loadRemoteCheckpoint() {
+		const imported = await downloadCheckpoint(
+			this.root,
+			this.full.jobs,
+			this.options.hosted ? Infinity : this.executionDeadline(),
+			this.cancellation.signal,
+		);
+		if (!imported)
+			return this.cancelled
+				? "cancelled-during-transfer"
+				: "unavailable-bounded-cold-fallback";
+		if (imported.importedStages && imported.scheduling) {
+			this.scheduling = imported.scheduling;
+			return this.cancelled
+				? "cancelled-during-transfer"
+				: "default-branch-checkpoint";
+		}
+		console.warn(
+			"Default-branch artifact has no compatible stages; bounded cold fallback",
+		);
+		return "incompatible-default-branch-checkpoint-cold-fallback";
+	}
+
+	private async prepareRun() {
+		const { survivorLimit, baseline, offline, files } = this.options;
+		if (!survivorLimit) this.scheduling = restoreScheduling(this.root);
+		let remote = "offline";
+		if (baseline) remote = this.loadExplicitCheckpoint(baseline);
+		else if (!offline && !survivorLimit)
+			remote = await this.loadRemoteCheckpoint();
+		clearCheckpointCredentials();
+		prepareSelection(this.jobs, files);
+		this.summary.remote = remote;
+		this.start = performance.now();
+	}
+
+	private observeOutcome(outcome: string | undefined) {
+		if (outcome === "failed") this.summary.outcome = "failed";
+		if (outcome === "cancelled") this.cancelled = true;
+	}
+
+	private async prepareWorkspace(job: MutationJob, deadline: number) {
+		if (!this.preparation.has(job.workspace)) {
+			const prepared = await prepareWorkspace(
+				this.root,
+				job.workspace,
+				Math.min(this.options.quantumMs, deadline - performance.now()),
+			);
+			this.preparation.set(job.workspace, prepared);
+			this.observeOutcome(prepared.outcome);
+		}
+		return this.preparation.get(job.workspace)?.outcome === "completed";
+	}
+
+	private unitJobFor(job: MutationJob) {
+		if (job.suite !== "integration") return undefined;
+		return this.full.jobs.find(
+			(other) => other.workspace === job.workspace && other.suite === "unit",
+		);
+	}
+
+	private searchFor(job: MutationJob, unitMutants: IndexedMutant[]) {
+		const { survivorLimit } = this.options;
+		if (!survivorLimit) return undefined;
+		const integration =
+			job.suite === "unit"
+				? this.jobs.find(
+						(other) =>
+							other.workspace === job.workspace &&
+							other.suite === "integration",
+					)
+				: undefined;
+		return {
+			limit: survivorLimit - this.survivorIds.length,
+			deferredFiles: integration?.sourceFiles,
+			unitSurvivors: unitMutants
+				.filter(
+					(mutant) =>
+						mutant.status === "Survived" && (mutant.testsCompleted ?? 0) > 0,
+				)
+				.map((mutant) => mutant.id),
+		};
+	}
+
+	private launchStage(
+		job: MutationJob,
+		deadline: number,
+		unit: StageEvidence | null,
+		unitMutants: IndexedMutant[],
+	) {
+		const remaining = deadline - performance.now();
+		const visitMs = Math.min(this.options.quantumMs, remaining);
+		const graceMs = Math.min(15_000, Math.floor(visitMs / 4));
+		if (visitMs - graceMs < 500) {
+			if (this.advancesSchedule) this.scheduling.cursor = job.id;
+			return;
+		}
+		console.log(
+			`Mutation stage ${job.id}; ${(visitMs / 1000).toFixed(2)}s slice including ${(graceMs / 1000).toFixed(2)}s shutdown; ${(remaining / 1000).toFixed(1)}s aggregate budget remaining`,
+		);
+		return runStage({
+			...job,
+			root: this.root,
+			unit: unit?.report,
+			shouldCancel: this.isCancelled,
+			signal: this.cancellation.signal,
+			budgetMs: visitMs - graceMs,
+			graceMs,
+			output: this.options.survivorLimit
+				? join(this.output, job.suite)
+				: join(this.root, job.workspace, "reports/mutation", job.suite),
+			survivors: this.searchFor(job, unitMutants),
+		});
+	}
+
+	private async stageWithLease(
+		job: MutationJob,
+		deadline: number,
+		unit: StageEvidence | null,
+		unitMutants: IndexedMutant[],
+	) {
+		let releaseLock: (() => void) | undefined;
+		try {
+			if (job.suite === "integration" && !this.options.hosted)
+				releaseLock = await acquireMutationLock(
+					Math.max(1, Math.min(15_000, deadline - performance.now())),
+					this.cancellation.signal,
+				);
+			if (this.cancelled) return;
+			return await this.launchStage(job, deadline, unit, unitMutants);
+		} catch (error) {
+			if (this.cancelled && (error as Error).name === "AbortError") return;
+			throw error;
+		} finally {
+			releaseLock?.();
+		}
+	}
+
+	private recordStage(
+		job: MutationJob,
+		result: Visit,
+		unit: StageEvidence | null,
+		before: StageEvidence | null,
+	) {
+		this.summary.stages.push(result.summary);
+		if (this.options.survivorLimit) {
+			if (result.evidence) {
+				this.diagnosticEvidence.set(job.context.key, result.evidence);
+				this.survivorIds.push(...(result.summary.survivorIds ?? []));
+			}
+		} else {
+			this.baselines.delete(job.context.key);
+			this.recordAttempt(job, unit, before);
+		}
+		this.observeOutcome(result.summary.outcome);
+	}
+
+	private recordAttempt(
+		job: MutationJob,
+		unit: StageEvidence | null,
+		before: StageEvidence | null,
+	) {
+		const attempts = this.scheduling.attempts;
+		const attempt = nextStageAttempt(
+			job,
+			unit,
+			before,
+			current(job, this.readBaseline),
+			attempts[job.id],
+		);
+		attempts[job.id] = attempt;
+		if (attempt.noProgress >= 2)
+			console.warn(
+				`Repeated lack of progress: ${job.id}; increase its CI quantum or diagnose startup/reset costs`,
+			);
+	}
+
+	private async visit(job: MutationJob, deadline: number) {
+		if (!job.mutate.length) return true;
+		if (!(await this.prepareWorkspace(job, deadline))) return !this.cancelled;
+		const unitJob = this.unitJobFor(job);
+		const unit = current(unitJob, this.readBaseline);
+		const unitMutants = [...resultIndex(unit?.report).values()];
+		if (
+			unitJob &&
+			!unitMutants.some(
+				(mutant) =>
+					job.mutate.includes(mutant.file) &&
+					testableByIntegration(mutant.status),
+			)
+		)
+			return true;
+		const before = current(job, this.readBaseline);
+		const result = await this.stageWithLease(job, deadline, unit, unitMutants);
+		if (!result) return false;
+		this.recordStage(job, result, unit, before);
+		return true;
+	}
+
+	private canVisit(deadline: number) {
+		return (
+			!this.cancelled &&
+			performance.now() < deadline &&
+			this.survivorIds.length !== this.options.survivorLimit
+		);
+	}
+
+	private async visitStages() {
+		const deadline = this.executionDeadline();
+		const ordered = orderWorkspaceStages(
+			this.jobs,
+			this.scheduling.cursor,
+			(unit, integration) =>
+				completeUnitEvidence(current(unit, this.readBaseline), integration),
+		);
+		for (const [index, job] of ordered.entries()) {
+			if (!this.canVisit(deadline)) break;
+			if (this.advancesSchedule)
+				this.scheduling.cursor = ordered[(index + 1) % ordered.length].id;
+			if (!(await this.visit(job, deadline))) break;
+		}
+	}
+
+	private publishCheckpoint() {
+		this.summary.scheduling = this.scheduling;
+		const checkpoint = join(this.run, "checkpoint.json");
+		try {
+			publishCheckpoint(
+				this.root,
+				this.full.jobs,
+				this.scheduling,
+				checkpoint,
+				this.readPublishedBaseline,
+			);
+			atomicCopy(checkpoint, join(this.output, "checkpoint.json"));
+			this.summary.checkpointSaved = true;
+		} catch (error) {
+			this.summary.outcome = "failed";
+			this.summary.publicationError = (error as Error).message;
+		}
+	}
+
+	private summarizeRun() {
+		const { summary, full, jobs, readBaseline } = this;
+		const { survivorLimit } = this.options;
+		summary.workspaces = summarize(full.jobs, false, full.jobs, readBaseline);
+		const selected = summarize(jobs, true, full.jobs, readBaseline).map(
+			(workspace) => {
+				const preparation = this.preparation.get(workspace.workspace);
+				return {
+					...workspace,
+					preparation,
+					complete:
+						workspace.complete &&
+						(!workspace.eligibleSourceFiles ||
+							preparation?.outcome === "completed"),
+				};
+			},
+		);
+		summary.selectedWorkspaces = selected;
+		summary.processed = selected.reduce(
+			(n, workspace) => n + workspace.processed,
+			0,
+		);
+		summary.total = selected.reduce((n, workspace) => n + workspace.total, 0);
+		summary.fullBaselineComplete =
+			!survivorLimit &&
+			summary.workspaces.every((workspace) => workspace.complete);
+		summary.fullEligibleTotal =
+			!survivorLimit &&
+			summary.workspaces.every((workspace) => workspace.discovered)
+				? summary.workspaces.reduce((n, workspace) => n + workspace.total, 0)
+				: null;
+		summary.selectedScopeComplete = selected.every(
+			(workspace) => workspace.complete,
+		);
+		summary.outcome = classifyRun(
+			summary,
+			this.cancelled,
+			jobs.some((job) => job.mutate.length),
+		);
+	}
+
+	private saveSummary() {
+		const snapshot = join(this.run, "summary.json");
+		atomicJson(snapshot, this.summary);
+		atomicCopy(snapshot, join(this.output, "summary.json"));
+	}
+
+	private async publish() {
+		const { summary } = this;
+		const { survivorLimit, hosted } = this.options;
+		const publicationStart = performance.now();
+		this.summarizeRun();
+		if (survivorLimit)
+			updateSearchSummary(summary, this.survivorIds, survivorLimit);
+		else this.publishCheckpoint();
+		// Let signals queued during synchronous publication update the outcome.
+		await new Promise((resolve) => setImmediate(resolve));
+		if (this.cancelled && summary.outcome !== "failed")
+			summary.outcome = "cancelled";
+		summary.publicationSeconds = (performance.now() - publicationStart) / 1000;
+		summary.elapsedSeconds =
+			(performance.now() - (hosted ? this.start : this.invocationStart)) / 1000;
+		this.saveSummary();
+		await new Promise((resolve) => setImmediate(resolve));
+		if (this.cancelled && !["failed", "cancelled"].includes(summary.outcome)) {
+			summary.outcome = "cancelled";
+			this.saveSummary();
+		}
+		printSummary(summary, this.jobs[0].workspace, this.output);
+	}
+
+	async execute() {
+		process.on("SIGINT", this.cancel);
+		process.on("SIGTERM", this.cancel);
+		try {
+			await this.prepareRun();
+			await this.visitStages();
+		} catch (error) {
+			this.summary.outcome = "failed";
+			this.summary.error = (error as Error).stack;
+			console.error(this.summary.error);
+		} finally {
+			clearCheckpointCredentials();
+			try {
+				await this.publish();
+			} finally {
+				process.removeListener("SIGINT", this.cancel);
+				process.removeListener("SIGTERM", this.cancel);
+			}
+		}
+		if (this.summary.outcome === "failed") return 1;
+		if (this.cancelled) return 130;
+		return this.summary.outcome === "incomplete" ? 2 : 0;
+	}
+}
+
+export async function coordinate() {
+	const invocationStart = performance.now();
+	const options = readOptions(Boolean(process.env.GITHUB_ACTIONS));
+	const root = git(process.cwd(), "rev-parse", "--show-toplevel");
+	const full = catalog(root, {
+		package: options.survivorLimit ? options.packages?.[0] : undefined,
+		scope: options.inventory ? "all" : options.scope,
+		base: options.base,
+	});
+	if (options.inventory) {
+		console.log(JSON.stringify(full.inventory, null, 2));
+		return 0;
+	}
+	const jobs = selectJobs(full, options);
+	return new MutationRun(root, full, jobs, options, invocationStart).execute();
 }

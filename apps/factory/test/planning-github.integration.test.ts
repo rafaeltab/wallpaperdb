@@ -103,32 +103,62 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
   const verify = (
     conclusion?: 'SKIPPED' | 'SUCCESS' | 'FAILURE',
     ignored: readonly string[] = [],
-    changedDuringRead?: 'repair head' | 'check failure'
+    scenario?:
+      | 'repair head'
+      | 'failure before receipt'
+      | 'failure after receipt'
+      | 'fresh pass'
+      | 'saved lineage'
   ) => {
-    let revision = 1;
+    const assertedHead = scenario === 'saved lineage' ? 'c'.repeat(40) : head;
+    const advanced = 'd'.repeat(40);
+    let revision = scenario === 'fresh pass' ? 2 : 1;
+    const recordedRevision = {
+      baseline: 1,
+      'repair head': 1,
+      'failure before receipt': 2,
+      'failure after receipt': 3,
+      'fresh pass': 2,
+      'saved lineage': 1,
+    }[scenario ?? 'baseline'];
     const snapshot = () => {
-      if (changedDuringRead) revision = 3;
+      if (scenario === 'failure after receipt') revision = 3;
       return {
         ignored,
         failures: [
           {
             pr: 591,
-            head: changedDuringRead === 'repair head' ? 'd'.repeat(40) : head,
+            head: scenario === 'repair head' ? advanced : head,
             checks: [name],
-            recordedRevision: revision,
+            recordedRevision,
           },
         ],
         repairComparisons:
-          changedDuringRead === 'repair head'
-            ? [{ pr: 591, url, head: 'd'.repeat(40), branch: 'topic', target: 'main', revision }]
+          scenario === 'repair head'
+            ? [{ pr: 591, url, head: advanced, branch: 'topic', target: 'main', revision: 2 }]
             : [],
+        ...(scenario === 'saved lineage' && {
+          managedRebases: [
+            {
+              pr: 591,
+              url,
+              head,
+              branch: 'topic',
+              target: 'main',
+              previousTarget: 'old-base',
+              previousHead: assertedHead,
+              onto: head,
+              previousChecks: [],
+            },
+          ],
+        }),
       };
     };
     const adapter = githubIssues(
       {
         project: host.repository,
         base: head,
-        prerequisites: [{ issue: 573, pr: 591, commit: head }],
+        prerequisites: [{ issue: 573, pr: 591, commit: assertedHead }],
         ciEvidence: Effect.sync(snapshot),
         ciRevision: Effect.sync(() => revision),
         managedRebases: Effect.succeed([
@@ -159,7 +189,7 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
             url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
             author: { login: 'rafaeltab' },
             labels: [],
-            body: number === '573' ? `${url} ${head}` : '',
+            body: number === '573' ? `${url} ${assertedHead}` : '',
           };
         revision += 1;
         return {
@@ -184,8 +214,20 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
     expect(await verify('SKIPPED', [name])).toMatchObject({ blockersReady: true });
     expect(await verify('SUCCESS')).toMatchObject({ blockersReady: true });
     expect(await verify('SUCCESS', [], 'repair head')).toMatchObject({ blockersReady: false });
-    expect(await verify('SUCCESS', [], 'check failure')).toMatchObject({ blockersReady: false });
-    expect(await verify('SUCCESS', [name], 'check failure')).toMatchObject({ blockersReady: true });
+    expect(await verify('SUCCESS', [], 'failure before receipt')).toMatchObject({
+      blockersReady: false,
+    });
+    expect(await verify('SUCCESS', [], 'failure after receipt')).toMatchObject({
+      blockersReady: false,
+    });
+    expect(await verify('SUCCESS', [name], 'failure before receipt')).toMatchObject({
+      blockersReady: true,
+    });
+    expect(await verify('SUCCESS', [], 'fresh pass')).toMatchObject({ blockersReady: true });
+    expect(await verify('SUCCESS', [], 'saved lineage')).toMatchObject({
+      blockersReady: true,
+      prerequisite: { base: head },
+    });
     expect(await verify('FAILURE')).toMatchObject({ blockersReady: false });
     expect(recorded).toEqual([
       {
@@ -199,6 +241,71 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
         observedAtRevision: 2,
       },
     ]);
+  } finally {
+    await host.cleanup();
+  }
+});
+
+it('holds the selected base if an earlier prerequisite fails while checking a later one', async () => {
+  const host = await protocol();
+  const head = host.base;
+  const firstUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
+  const secondUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/592';
+  const required = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
+  const inspect = (lateFailure: boolean) => {
+    let revision = 7;
+    let failures: CiFailureEvidence[] = [];
+    const adapter = githubIssues(
+      {
+        project: host.repository,
+        base: head,
+        prerequisites: [
+          { issue: 573, pr: 591, commit: head },
+          { issue: 574, pr: 592, commit: head },
+        ],
+        ciEvidence: Effect.sync(() => ({ ignored: [], failures })),
+        ciRevision: Effect.sync(() => revision),
+      },
+      async ([resource, , number]) => {
+        if (resource === 'api') return [[{ number: 573 }, { number: 574 }]];
+        if (resource === 'issue')
+          return {
+            number: Number(number),
+            state: 'OPEN',
+            url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
+            author: { login: 'rafaeltab' },
+            labels: [],
+            body: number === '573' ? `${firstUrl} ${head}` : `${secondUrl} ${head}`,
+          };
+        if (number === '592' && lateFailure) {
+          revision = 8;
+          failures = [{ pr: 591, head, checks: ['E2E Tests'], recordedRevision: revision }];
+        }
+        return {
+          url: number === '591' ? firstUrl : secondUrl,
+          headRefOid: head,
+          headRefName: number === '591' ? 'first' : 'second',
+          baseRefName: 'main',
+          state: 'OPEN',
+          mergeable: 'MERGEABLE',
+          statusCheckRollup: required.map((name) => ({
+            name,
+            status: 'COMPLETED',
+            conclusion: 'SUCCESS',
+          })),
+        };
+      }
+    );
+    return Effect.runPromise(adapter.inspect(580));
+  };
+  try {
+    expect(await inspect(false)).toMatchObject({
+      blockersReady: true,
+      prerequisite: { base: head, pullRequest: 591 },
+    });
+    const blocked = await inspect(true);
+    expect(blocked.blockersReady).toBe(false);
+    expect(blocked.prerequisite).toBeUndefined();
   } finally {
     await host.cleanup();
   }
@@ -321,7 +428,7 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
             head: lookup === 'advanced' ? 'd'.repeat(40) : head,
             target: lookup === 'retargeted' ? 'new-base' : managed.target,
             ...(lookup === 'retired' && { retired: true as const }),
-            revision: 9,
+            revision: 8,
           },
         ]
       : [];
@@ -446,7 +553,7 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
     expect(await observe()).toMatchObject({ ready: true });
     if (!superseded) {
       revision = 7;
-      failures = [{ pr: 591, head, checks: failed, recordedRevision: 9 }];
+      failures = [{ pr: 591, head, checks: failed, recordedRevision: 8 }];
       expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
       expect(await observe()).toMatchObject({ ready: true, ci: { failed: false } });
     }

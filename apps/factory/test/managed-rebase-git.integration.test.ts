@@ -48,6 +48,13 @@ it('replays only the topic suffix in an isolated worktree', async () => {
   expect(await git(['worktree', 'list', '--porcelain'])).not.toContain('detached');
 });
 
+it('observes a valid remote branch containing a plus sign', async () => {
+  const { git, expectedHead, source } = await repository();
+  const branch = 'release/2.0+hotfix';
+  await git(['push', 'origin', `${expectedHead}:refs/heads/${branch}`]);
+  expect(await Effect.runPromise(source.remoteHead(branch))).toBe(expectedHead);
+});
+
 it('retains the old fork point when the parent PR has already been rebased', async () => {
   const { git, main, boundary, expectedHead, onto, source } = await repository();
   const parent = await Effect.runPromise(

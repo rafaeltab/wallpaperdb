@@ -1261,7 +1261,7 @@ it('observes comparison history and retargets through the production request bud
       const target = ${JSON.stringify(host.directory + '/rebase-target')};
       const incomplete = ${JSON.stringify(incompleteHistory)};
       const [, , noun, operation, number, ...args] = process.argv;
-      const baseRefName = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : 'old-base';
+      const baseRefName = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : 'release/2.0+hotfix';
       if (noun === 'api' && operation === 'rate_limit') {
         console.log(JSON.stringify({ resources: Object.fromEntries(['core', 'graphql'].map(name =>
           [name, { limit: 7200, remaining: 7200, reset: Math.floor(Date.now()/1000) + 3600 }]
@@ -1270,7 +1270,7 @@ it('observes comparison history and retargets through the production request bud
         const hasPreviousPage = fs.existsSync(incomplete);
         const forcePush = (digit) => ({
           __typename: 'BaseRefForcePushedEvent',
-          ref: { prefix: 'refs/heads/', name: 'old-base' },
+          ref: { prefix: 'refs/heads/', name: 'release/2.0+hotfix' },
           beforeCommit: { oid: digit.repeat(40) },
         });
         console.log(JSON.stringify({ data: { repository: { pullRequest: {
@@ -1292,7 +1292,7 @@ it('observes comparison history and retargets through the production request bud
         } else if (operation === 'view') {
           const values = {
             number: 42, url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-            state: 'OPEN', isCrossRepository: false, headRefName: 'topic',
+            state: 'OPEN', isCrossRepository: false, headRefName: 'topic+checks',
             headRefOid: 'a'.repeat(40), baseRefOid: 'b'.repeat(40),
             baseRefName,
             statusCheckRollup: [],
@@ -1316,7 +1316,8 @@ it('observes comparison history and retargets through the production request bud
         42,
         'a'.repeat(40),
         'f'.repeat(40),
-        () => writeFile(incompleteHistory, '')
+        () => writeFile(incompleteHistory, ''),
+        'release/2.0+hotfix'
       );
     } finally {
       await requests.drain();

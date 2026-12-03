@@ -26,6 +26,8 @@ export type {
   RecoveryStatus,
   ContinuationReceipt,
   RecoveryAdmission,
+  ObserveAdmission,
+  ObservePrerequisites,
   Control,
   WaitState,
   Stage,

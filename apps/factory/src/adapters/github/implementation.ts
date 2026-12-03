@@ -5,7 +5,7 @@ import {
   matchesRebasedPull,
   type CleanRebase,
 } from '../../capabilities/rebase/index.js';
-import { type Issues, Unavailable } from '../../capabilities/job/index.js';
+import { type Issues, type ObserveAdmission, Unavailable } from '../../capabilities/job/index.js';
 import { contextualPromise as githubPromise, runInContext } from './context.js';
 import { command } from '../../platform/index.js';
 import { type JoinConfiguration, prerequisiteJoin } from './joins.js';
@@ -36,7 +36,8 @@ export function githubIssues(
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly CleanRebase[], Unavailable>;
     readyPrerequisites?: (
-      issues?: readonly number[]
+      issues?: readonly number[],
+      observeAdmission?: ObserveAdmission
     ) => Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
     admitRecovery?: import('../../capabilities/job/index.js').RecoveryAdmission;
   },
@@ -397,14 +398,17 @@ export function githubIssues(
         try: (signal) => joins?.publicationPending(branches, signal) ?? Promise.resolve(false),
         catch: (cause) => new Unavailable({ operation: 'observe-retained-publication', cause }),
       }).pipe(Effect.withSpan('factory.github.retained-publication')),
-    reconcile: (admitRecovery) =>
+    reconcile: (admitRecovery, observePrerequisites) =>
       contextualPromise({
         admitRecovery,
         try: async (signal) => {
           await joins?.reconcile(signal);
-          const dynamic = config.readyPrerequisites
-            ? await runInContext(config.readyPrerequisites(), signal)
-            : [];
+          const read = (observeAdmission?: ObserveAdmission) =>
+            config.readyPrerequisites?.(undefined, observeAdmission) ?? Effect.succeed([]);
+          const dynamic = await runInContext(
+            observePrerequisites ? observePrerequisites(read) : read(),
+            signal
+          );
           const rebases = await runInContext(managedRebases, signal);
           await joins?.maintain(
             [

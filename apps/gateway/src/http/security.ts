@@ -76,6 +76,34 @@ interface FieldSelection {
   readonly node: FieldNode;
   readonly children: Set<SelectionSetNode>;
 }
+function mergeFieldSelection(fields: Map<string, FieldSelection>, node: FieldNode): void {
+  const key = node.alias?.value ?? node.name.value;
+  const selection = fields.get(key) ?? { node, children: new Set<SelectionSetNode>() };
+  if (node.selectionSet) selection.children.add(node.selectionSet);
+  fields.set(key, selection);
+}
+
+function connectionPageSize(
+  name: string,
+  field: GraphQLField<unknown, unknown>,
+  node: FieldNode,
+  variables: Record<string, unknown>
+): number | GraphQLError | undefined {
+  return name === 'Query.searchWallpapers' ||
+    name === 'Query.searchProfiles' ||
+    name === 'Profile.wallpapers'
+    ? listMultiplier(field, node, variables, name === 'Query.searchProfiles')
+    : undefined;
+}
+
+function childMultiplier(name: string, connectionSize: number | undefined): number {
+  return name === 'WallpaperConnection.edges' || name === 'ProfileConnection.edges'
+    ? (connectionSize ?? 1)
+    : name === 'Wallpaper.variants'
+      ? 5
+      : 1;
+}
+
 class QueryInspection {
   private readonly fields = new Set<string>();
   private aliases = 0;
@@ -121,13 +149,9 @@ class QueryInspection {
       for (const node of set.selections) {
         if (!this.included(node)) continue;
         switch (node.kind) {
-          case 'Field': {
-            const key = node.alias?.value ?? node.name.value;
-            const selection = fields.get(key) ?? { node, children: new Set<SelectionSetNode>() };
-            if (node.selectionSet) selection.children.add(node.selectionSet);
-            fields.set(key, selection);
+          case 'Field':
+            mergeFieldSelection(fields, node);
             break;
-          }
           case 'InlineFragment':
             if (this.matches(node, parent)) pending.push(node.selectionSet);
             break;
@@ -170,12 +194,7 @@ class QueryInspection {
     const field = parent.getFields()[node.name.value] ?? introspectionFields.get(node.name.value);
     if (!field) return;
     const name = `${parent.name}.${node.name.value}`;
-    const pageSize =
-      name === 'Query.searchWallpapers' ||
-      name === 'Query.searchProfiles' ||
-      name === 'Profile.wallpapers'
-        ? listMultiplier(field, node, this.variables, name === 'Query.searchProfiles')
-        : undefined;
+    const pageSize = connectionPageSize(name, field, node, this.variables);
     if (pageSize instanceof GraphQLError) {
       this.error = pageSize;
       return;
@@ -190,13 +209,13 @@ class QueryInspection {
     if (this.error) return;
     const type = getNamedType(field.type);
     if (!isCompositeType(type)) return;
-    const childMultiplicity =
-      name === 'WallpaperConnection.edges' || name === 'ProfileConnection.edges'
-        ? (connectionSize ?? 1)
-        : name === 'Wallpaper.variants'
-          ? 5
-          : 1;
-    this.inspect(children, type, depth + 1, multiplicity * childMultiplicity, pageSize);
+    this.inspect(
+      children,
+      type,
+      depth + 1,
+      multiplicity * childMultiplier(name, connectionSize),
+      pageSize
+    );
   }
 
   private checkLimits(depth: number): GraphQLError | undefined {

@@ -69,6 +69,23 @@ export function reconcileStages(
         const idle = yield* execution
           .isIdle(observation.threadId, observation.run?.id ?? null)
           .pipe(Effect.catch(() => Effect.succeed(false)));
+        if (idle && intent.actionId && observation.kind === 'found' && !authority.publication)
+          yield* recoverLandedPublication(
+            store,
+            execution,
+            issues,
+            intent,
+            observation.threadId,
+            initialIndex,
+            pr
+          ).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning('Landed publication receipt could not be verified', {
+                issue: intent.issue,
+                operation: error.operation,
+              })
+            )
+          );
         return {
           stage: 'ci' as const,
           commit: pr.commit,
@@ -336,6 +353,50 @@ function retainPublication(
   });
 }
 
+function matchingPublication(
+  pr: PullRequestObservation,
+  evidence: StageEvidence | null,
+  requireNumber: boolean
+): pr is Extract<PullRequestObservation, { kind: 'found' }> {
+  return (
+    pr.kind === 'found' &&
+    (!requireNumber || pr.number !== undefined) &&
+    pr.commit === evidence?.commit &&
+    Boolean(evidence.linked?.includes(pr.url))
+  );
+}
+
+function recoverLandedPublication(
+  store: JobStore,
+  execution: Execution,
+  issues: Issues,
+  intent: Intent,
+  threadId: string,
+  initialIndex: number,
+  landed: Extract<PullRequestObservation, { kind: 'found' }>
+) {
+  return Effect.gen(function* () {
+    const waiting = yield* currentStage(store);
+    if (
+      waiting?.stage !== 'publication' ||
+      waiting.ciRepair ||
+      waiting.threadId !== threadId ||
+      waiting.index < initialIndex
+    )
+      return;
+    const evidence = yield* execution.inspectStage(intent, waiting);
+    if (!completedEvidence(evidence) || evidence.unexpectedBase || evidence.dependencies) return;
+    const publication = yield* issues.pullRequest(intent, 'comparison');
+    if (
+      matchingPublication(publication, evidence, true) &&
+      publication.url === landed.url &&
+      publication.commit === landed.commit &&
+      (yield* associateStage(store, evidence, waiting))
+    )
+      yield* retainPublication(store, publication);
+  });
+}
+
 export function associateStage(
   store: JobStore,
   evidence: StageEvidence | null,
@@ -466,11 +527,7 @@ function reconcileStage(
         ? yield* issues.pullRequest(intent, explicitPublication ? 'comparison' : undefined)
         : null;
     const publicationValid =
-      !publication ||
-      (publication.kind === 'found' &&
-        (!explicitPublication || publication.number !== undefined) &&
-        publication.commit === verified?.commit &&
-        Boolean(verified?.linked?.includes(publication.url)));
+      !publication || matchingPublication(publication, verified, explicitPublication);
     if (!verified || !publicationValid) {
       if (waiting.stage === 'babysitting') {
         const reconciled = yield* terminalCI(store, issues, intent, waiting, observation, evidence);

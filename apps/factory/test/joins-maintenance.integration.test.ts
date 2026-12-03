@@ -8,6 +8,7 @@ import {
   JobPool,
   Plan,
   PlanningSource,
+  type ProposedAction,
 } from '../src/capabilities/plan/index.js';
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
 import type { Status } from '../src/capabilities/job/index.js';
@@ -28,11 +29,7 @@ import {
 import { fileScheduleStore, fileStore } from '../src/adapters/store/index.js';
 import { t3Execution } from '../src/adapters/t3/index.js';
 import { expect, it, vi } from 'vitest';
-import { githubIssues, githubRebaseHosting, githubRequests } from '../src/adapters/github/index.js';
-import { gitRebaseSource } from '../src/adapters/git/index.js';
-import { actionRunner } from '../src/capabilities/plan/action-runner.js';
-import type { RebaseAction } from '../src/capabilities/plan/action-contract.js';
-import { managedRebase } from '../src/capabilities/rebase/index.js';
+import { githubIssues, githubRequests } from '../src/adapters/github/index.js';
 import { startFactory } from '../src/composition/index.js';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
@@ -153,7 +150,7 @@ it('defers retained maintenance on the destination of a composed managed checkpo
     const retained = JSON.parse(await readFile(livePath, 'utf8'));
     const head = f.git('commit-tree', `${f.c}^{tree}`, '-p', f.c, '-m', 'Replayed E');
     f.git('push', 'origin', `${head}:refs/heads/E`);
-    const action: RebaseAction = {
+    const action: ProposedAction = {
       kind: 'rebase',
       id: 'existing-pr',
       reason: 'Finish publishing E on C',
@@ -202,7 +199,7 @@ it('defers retained maintenance on the destination of a composed managed checkpo
                 args[0] === 'pr' &&
                 args[1] === 'view' &&
                 args[2] === '104' &&
-                args.includes('url,headRefOid,headRefName,baseRefName,baseRefOid,state')
+                args[args.indexOf('--json') + 1]?.split(',').includes('baseRefOid')
             )
         ).toBe(true);
       },
@@ -629,32 +626,20 @@ it.each([false, true])(
         operation: 'reconcile-prerequisite-joins',
       });
       const reopened = githubIssues(f.config, f.readGitHub);
-      const read = f.readGitHub;
-      if (!reopened.reconcile || !read) throw new Error('Missing reconciliation');
-      const currentB = f.git('ls-remote', '--heads', 'origin', 'refs/heads/B').split(/\s/)[0];
-      f.git('push', 'origin', `${f.merged}:refs/heads/new-target`);
-      const action: RebaseAction = {
-        kind: 'rebase',
-        id: 'later-rebase',
-        reason: 'Move B after retained publication',
-        dependsOn: [],
-        topic: { kind: 'pr', pr: 102, head: currentB },
-        destination: { kind: 'branch', branch: 'new-target' },
-      };
-      const runner = actionRunner(
-        reopened,
-        { job: () => Effect.die('Unexpected implementation job') },
-        managedRebase(githubRebaseHosting(read), gitRebaseSource(f.host.repository))
+      if (!reopened.reconcile || !reopened.retainedPublicationPending)
+        throw new Error('Missing retained publication service');
+      const overlap = reopened.retainedPublicationPending(['B', 'new-target']);
+      expect(await Effect.runPromise(overlap)).toBe(true);
+      expect(await Effect.runPromise(reopened.retainedPublicationPending(['independent']))).toBe(
+        false
       );
-      const pin = () => Effect.runPromise(runner.rebase(action, [{ action, state: 'queued' }]));
-      expect(await pin()).toEqual({ kind: 'pending' });
 
       const livePath = join(f.host.directory, 'join-live.json');
       const interrupted = JSON.parse(await readFile(livePath, 'utf8'));
       if (pendingCI)
         await writeFile(livePath, JSON.stringify({ ...interrupted, newCI: 'IN_PROGRESS' }));
       await Effect.runPromise(reopened.reconcile());
-      expect(await pin()).toMatchObject({ kind: 'checkpoint', progress: { phase: 'pinned' } });
+      expect(await Effect.runPromise(overlap)).toBe(false);
       const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
       expect(f.git('log', '--format=%s', `${f.merged}..${head}`)).toBe('C\nD\nB');
       const live = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));
@@ -666,6 +651,24 @@ it.each([false, true])(
               (number) => `https://github.com/rafaeltab/wallpaperdb/pull/${number}`
             )
       );
+      if (pendingCI) {
+        await writeFile(
+          livePath,
+          JSON.stringify({
+            ...live,
+            prs: { ...live.prs, 102: { ...live.prs[102], base: 'A' } },
+          })
+        );
+        const afterManagedRetarget = githubIssues(f.config, f.readGitHub);
+        if (!afterManagedRetarget.retainedPublicationPending || !afterManagedRetarget.reconcile)
+          throw new Error('Missing retained publication service');
+        expect(
+          await Effect.runPromise(afterManagedRetarget.retainedPublicationPending(['B', 'C']))
+        ).toBe(false);
+        await Effect.runPromise(afterManagedRetarget.reconcile());
+        const updated = JSON.parse(await readFile(livePath, 'utf8'));
+        expect(updated.prs[102].base).toBe('A');
+      }
     } finally {
       await f.close();
     }

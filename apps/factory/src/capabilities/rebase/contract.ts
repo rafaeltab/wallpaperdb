@@ -108,8 +108,7 @@ export interface ManagedRebase {
   /** Persist checkpoints before calling again. Remote effects can have an uncertain outcome. */
   advance(
     request: RebaseRequest,
-    progress?: RebaseProgress,
-    history?: readonly CleanRebase[]
+    progress?: RebaseProgress
   ): Effect.Effect<RebaseOutcome, Unavailable>;
 }
 export const ManagedRebase = Context.Service<ManagedRebase>('wallpaperdb.factory.ManagedRebase');

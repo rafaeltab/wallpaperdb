@@ -158,6 +158,16 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
   };
   const completionName = (operation: Intent) =>
     operation.generation ? `complete-${operation.generation}.json` : 'complete.json';
+  const publishedBranchesName = (operation: Intent) => {
+    const comparisons = operation.replay.map(({ pr, branch, next, target }) => [
+      pr,
+      branch,
+      next,
+      target,
+    ]);
+    const identity = createHash('sha256').update(JSON.stringify(comparisons)).digest('hex');
+    return `branches-published-${operation.generation ?? 'initial'}-${identity}.json`;
+  };
   const repairRequestName = (operation: Intent, head: string) =>
     `repair-request-${operation.generation ?? 'initial'}-${head}.json`;
   const completed = async (dir: string) => {
@@ -1444,6 +1454,19 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
         )
       );
   };
+  const branchComparisonsPublished = async (operation: Intent, signal?: AbortSignal) => {
+    for (const item of operation.replay) {
+      const current = await prState(item, signal);
+      if (
+        !currentComparison(current, item) ||
+        current.url !== item.url ||
+        current.headRefName !== item.branch ||
+        (await remote(item.branch, signal)) !== item.next
+      )
+        return false;
+    }
+    return true;
+  };
   const publicationPending = async (branches: readonly string[], signal?: AbortSignal) => {
     const owners = new Set<string>();
     for (const branch of branches) {
@@ -1458,18 +1481,12 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       if (repair && !(await read(dir, `repair-${repair.generation}.json`))) return true;
       const operation = await effective(dir);
       if (!operation) return true;
-      // Publication owns the whole retained stack until all its branch comparisons
-      // reconcile. CI and stack registration may still be pending afterwards.
-      for (const item of operation.replay) {
-        const current = await prState(item, signal);
-        if (
-          !currentComparison(current, item) ||
-          current.url !== item.url ||
-          current.headRefName !== item.branch ||
-          (await remote(item.branch, signal)) !== item.next
-        )
-          return true;
-      }
+      const marker = publishedBranchesName(operation);
+      if (await read(dir, marker)) continue;
+      if (!(await branchComparisonsPublished(operation, signal))) return true;
+      // New work may change these refs before the retained CI/registration stage.
+      // Keep the observed publication so later pins do not revive the old writer.
+      await publish(dir, marker, { published: true });
     }
     return false;
   };
@@ -1872,7 +1889,9 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       return;
 
     if (!(await verifyHeads(operation, dir, signal))) return;
-    if (!(await publishComparisons(operation, signal))) return;
+    if (await read(dir, publishedBranchesName(operation))) {
+      if (!(await branchComparisonsPublished(operation, signal))) return;
+    } else if (!(await publishComparisons(operation, signal))) return;
     if (!(await validateOperation(operation, dir, signal))) return;
     await deliver(operation, dir, signal);
   };

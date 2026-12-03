@@ -96,6 +96,7 @@ function fixture(
   const snapshot = () => Effect.runSync(store.read());
   const preparations: number[] = [];
   let recoveries: NonNullable<ScheduleStatus['recoveries']> = [];
+  let retainedBranches: readonly string[] = [];
   let prepared = false;
   let reconciliation: () => void = () => {};
   let duringPlan: (() => void) | undefined;
@@ -237,6 +238,8 @@ function fixture(
     }),
     Layer.succeed(Issues, {
       recoveries: () => Effect.sync(() => recoveries),
+      retainedPublicationPending: (branches) =>
+        Effect.sync(() => branches.some((branch) => retainedBranches.includes(branch))),
       reconcile: () => Effect.sync(() => reconciliation()),
       prepare: (number, authorize) =>
         Effect.gen(function* () {
@@ -351,6 +354,9 @@ function fixture(
     },
     setRecoveries: (values: NonNullable<ScheduleStatus['recoveries']>) => {
       recoveries = values;
+    },
+    retainPublicationBranches: (branches: readonly string[]) => {
+      retainedBranches = branches;
     },
     beforeRelease: (work: () => Effect.Effect<void>) => {
       beforeRelease = work;
@@ -2339,6 +2345,7 @@ it.each(['branch', 'pr'] as const)(
     });
     const destination = kind === 'pr' ? { kind, pr: 43, head: base } : { kind, branch: 'topic-43' };
     factory.setIssues([]);
+    factory.retainPublicationBranches(['topic-45']);
     try {
       expect(
         await Effect.runPromise(
@@ -2362,6 +2369,7 @@ it.each(['branch', 'pr'] as const)(
               },
               queuedRewrite(43, 'move-base'),
               queuedRewrite(44, 'independent'),
+              queuedRewrite(45, 'retained'),
             ],
           })
         )
@@ -2372,15 +2380,18 @@ it.each(['branch', 'pr'] as const)(
         { action: { id: 'uncertain' }, state: 'running' },
         { action: { id: 'move-base' }, state: 'queued' },
         { action: { id: 'independent' }, state: 'published' },
+        { action: { id: 'retained' }, state: 'queued' },
       ]);
 
       recover = true;
+      factory.retainPublicationBranches([]);
       await factory.reopen();
       const reconciled = await factory.run((scheduler) => scheduler.tick(base));
       expect(reconciled.state.actions).toMatchObject([
         { action: { id: 'uncertain' }, state: 'published', result: { head: topicHead } },
         { action: { id: 'move-base' }, state: 'published', result: { head: rewrittenBase } },
         { action: { id: 'independent' }, state: 'published' },
+        { action: { id: 'retained' }, state: 'published' },
       ]);
     } finally {
       await factory.runtime.dispose();

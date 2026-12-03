@@ -3,7 +3,6 @@ import {
   ManagedRebase,
   RebaseHosting,
   RebaseSource,
-  type CleanRebase,
   type PullComparison,
   type RebaseProgress,
   type RebaseRequest,
@@ -21,7 +20,7 @@ const failed = (reason: string) => ({ kind: 'failed' as const, reason });
 const checkpoint = (progress: RebaseProgress) => ({ kind: 'checkpoint' as const, progress });
 
 export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRebase {
-  const pin = (request: RebaseRequest, history: readonly CleanRebase[]) =>
+  const pin = (request: RebaseRequest) =>
     Effect.gen(function* () {
       const topic = yield* host.observe(request.topic.pr);
       if (!writable(topic) || topic.branch === 'main' || topic.head !== request.topic.head)
@@ -50,19 +49,8 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         return failed('Could not establish the old target history');
       if ((yield* git.remoteHead(topic.target)) !== topic.targetHead) return pending;
 
-      const olderBaseHeads = history
-        .filter((rebase) => rebase.branch === topic.target && rebase.head !== rebase.previousHead)
-        .map((rebase) => rebase.previousHead);
-      const oldTopicBase = [...history]
-        .reverse()
-        .find(
-          (rebase) =>
-            rebase.pr === topic.pr && rebase.head === topic.head && rebase.target === topic.target
-        );
       const boundary = yield* git.boundary(topic.head, [
         topic.targetHead,
-        ...(oldTopicBase ? [oldTopicBase.onto] : []),
-        ...olderBaseHeads,
         ...observedHistory.previousHeads,
       ]);
       if (!boundary) return failed('Could not establish a unique old replay boundary');
@@ -163,8 +151,8 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         },
       } as const;
     });
-  const advance: ManagedRebase['advance'] = (request, progress, history = []) => {
-    if (!progress) return pin(request, history);
+  const advance: ManagedRebase['advance'] = (request, progress) => {
+    if (!progress) return pin(request);
     if (progress.phase === 'replayed') return publish(request, progress);
     return Effect.map(git.replay(progress.comparison), (replay) => {
       switch (replay.kind) {

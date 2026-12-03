@@ -27,24 +27,14 @@ function unsupported(): never {
   throw new Error('unsupported-source-model');
 }
 
+function isStandaloneJpegMarker(marker: number | undefined): boolean {
+  return marker === 0 || marker === 1 || (marker !== undefined && marker >= 0xd0 && marker <= 0xd7);
+}
+
 function checkJpegPolicy(bytes: Buffer): void {
   const isoGainMapHeader = Buffer.from('urn:iso:std:iso:ts:21496:-1\0');
   const xmpPayloads: Buffer[] = [];
-  let offset = 2;
-  while (offset < bytes.length) {
-    offset = bytes.indexOf(0xff, offset);
-    if (offset < 0) break;
-    while (bytes[++offset] === 0xff) {
-      /* marker padding */
-    }
-    const marker = bytes[offset++];
-    if (marker === 0xd9) {
-      if (offset !== bytes.length) invalid();
-      if (hasExtendedGainMapDeclaration(xmpPayloads)) unsupported();
-      return;
-    }
-    if (marker === 0 || marker === 1 || (marker !== undefined && marker >= 0xd0 && marker <= 0xd7))
-      continue;
+  function readSegmentEnd(marker: number | undefined, offset: number): number {
     if (marker === 0xd8 || offset + 2 > bytes.length) invalid();
     const length = bytes.readUInt16BE(offset);
     if (length < 2 || offset + length > bytes.length) invalid();
@@ -59,9 +49,36 @@ function checkJpegPolicy(bytes: Buffer): void {
       if (hasGainMapXmpDeclaration(data)) unsupported();
       xmpPayloads.push(data);
     }
-    offset += length;
+    return offset + length;
+  }
+  let offset = 2;
+  while (offset < bytes.length) {
+    offset = bytes.indexOf(0xff, offset);
+    if (offset < 0) break;
+    while (bytes[++offset] === 0xff) {
+      /* marker padding */
+    }
+    const marker = bytes[offset++];
+    if (marker === 0xd9) {
+      if (offset !== bytes.length) invalid();
+      if (hasExtendedGainMapDeclaration(xmpPayloads)) unsupported();
+      return;
+    }
+    if (isStandaloneJpegMarker(marker)) continue;
+    offset = readSegmentEnd(marker, offset);
   }
   invalid();
+}
+
+function checkPngCicp(bytes: Buffer, offset: number, size: number): void {
+  if (size !== 4) invalid();
+  if (
+    crc32(bytes.subarray(offset + 4, offset + 8 + size)) !== bytes.readUInt32BE(offset + 8 + size)
+  )
+    invalid();
+  // Only the established full-range sRGB declaration is supported.
+  // https://www.w3.org/TR/png-3/#11cICP
+  if (!bytes.subarray(offset + 8, offset + 12).equals(Buffer.from([1, 13, 0, 1]))) unsupported();
 }
 
 function checkPngPolicy(bytes: Buffer): void {
@@ -75,16 +92,8 @@ function checkPngPolicy(bytes: Buffer): void {
     if (kind === 'acTL') unsupported();
     if (kind === 'PLTE' || kind === 'IDAT') seenImage = true;
     if (kind === 'cICP') {
-      if (seenCicp || seenImage || size !== 4) invalid();
-      if (
-        crc32(bytes.subarray(offset + 4, offset + 8 + size)) !==
-        bytes.readUInt32BE(offset + 8 + size)
-      )
-        invalid();
-      // Only the established full-range sRGB declaration is supported.
-      // https://www.w3.org/TR/png-3/#11cICP
-      if (!bytes.subarray(offset + 8, offset + 12).equals(Buffer.from([1, 13, 0, 1])))
-        unsupported();
+      if (seenCicp || seenImage) invalid();
+      checkPngCicp(bytes, offset, size);
       seenCicp = true;
     }
     offset += size + 12;
@@ -94,6 +103,19 @@ function checkPngPolicy(bytes: Buffer): void {
     }
   }
   invalid();
+}
+
+function checkWebpControlChunk(bytes: Buffer, kind: string, payload: number, size: number): void {
+  if (
+    kind === 'VP8X' &&
+    (size !== 10 ||
+      (bytes.readUInt8(payload) & ~0x12) !== 0 ||
+      bytes[payload + 1] !== 0 ||
+      bytes[payload + 2] !== 0 ||
+      bytes[payload + 3] !== 0)
+  )
+    throw new Error('noncanonical-picture');
+  if (kind === 'ANIM' && size !== 6) invalid();
 }
 
 function checkWebpPolicy(bytes: Buffer): void {
@@ -110,16 +132,7 @@ function checkWebpPolicy(bytes: Buffer): void {
         ? ['VP8 ', 'VP8L', 'ALPH']
         : ['VP8X', 'VP8 ', 'VP8L', 'ALPH', 'ANIM', 'ANMF'];
       if (!allowed.includes(kind)) throw new Error('noncanonical-picture');
-      if (
-        kind === 'VP8X' &&
-        (size !== 10 ||
-          (bytes.readUInt8(payload) & ~0x12) !== 0 ||
-          bytes[payload + 1] !== 0 ||
-          bytes[payload + 2] !== 0 ||
-          bytes[payload + 3] !== 0)
-      )
-        throw new Error('noncanonical-picture');
-      if (kind === 'ANIM' && size !== 6) invalid();
+      checkWebpControlChunk(bytes, kind, payload, size);
       if (kind === 'ANMF') {
         if (size < 16 || (bytes.readUInt8(payload + 15) & ~3) !== 0) invalid();
         chunks(payload + 16, payload + size, true);

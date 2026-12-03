@@ -250,7 +250,12 @@ it('translates a bound assistant proposal and rejects malformed or user messages
       },
     }));
     const queued = {
-      action: { ...active.action, id: 'queued-action', issue: 580 },
+      action: {
+        ...active.action,
+        id: 'queued-action',
+        issue: 580,
+        dependsOn: ['existing-rebase'],
+      },
       state: 'queued',
     } satisfies NonNullable<PlanningInput['actionPlan']>[number];
     await host.save({ planner: { proposal: explicit } });
@@ -274,6 +279,7 @@ it('translates a bound assistant proposal and rejects malformed or user messages
     expect(explicitPrompt).toContain('published-implementation');
     expect(explicitPrompt).toContain(JSON.stringify(active.result));
     expect(explicitPrompt).toContain('queued-action');
+    expect(explicitPrompt).toContain('"state":"waiting"');
     expect(explicitPrompt).toContain('"id":"existing-rebase","kind":"rebase"');
     expect(explicitPrompt).toContain('"topic":{"kind":"action","id":"published-implementation"}');
     expect(explicitPrompt).toContain('"destination":{"kind":"branch","branch":"main"}');

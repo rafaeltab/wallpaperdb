@@ -4,6 +4,10 @@ import { validBranchName } from '../capabilities/rebase/index.js';
 const head = z.string().regex(/^[a-f0-9]{40}$/);
 const number = z.number().int().positive().safe();
 export const actionId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
+const includedCode = {
+  issue: number,
+  includes: z.array(number).max(99).optional(),
+};
 
 const implementationActionSchema = z
   .object({
@@ -17,12 +21,12 @@ const implementationActionSchema = z
       z
         .object({
           kind: z.literal('pr'),
-          issue: number,
+          ...includedCode,
           pr: number,
           head,
-          includes: z.array(number).max(99).optional(),
         })
         .strict(),
+      z.object({ kind: z.literal('action'), id: actionId, ...includedCode }).strict(),
     ]),
   })
   .strict();

@@ -48,5 +48,6 @@ export type {
 export { dependenciesPublished, matchesImplementationBase } from './action-plan.js';
 export { publishedRebases, reservedRebaseBranches } from './action-plan.js';
 
-export { CiRepair, CiRepairChecks, CiRepairLive, CiRepairWorker } from './ci-repair-runner.js';
+export { CiRepair, CiRepairChecks, CiRepairWorker } from './contract.js';
+export { CiRepairLive } from './ci-repair-runner.js';
 export { ciFailureEvidence, retainCiFailure, type CiFailureEvidence } from './ci-repair.js';

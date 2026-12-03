@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import type { Unavailable } from '../job/index.js';
 import { comparisonChanged, type PublishedRebase } from '../rebase/index.js';
-import type { ActionRecord } from './action-contract.js';
+import type { ActionRecord, CiRepairAction } from './action-contract.js';
 import { failAction } from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
 import type { ScheduleStatus, ScheduleStore } from './contract.js';
@@ -99,7 +99,11 @@ export function retainCiFailure(store: ScheduleStore, observation: ObservedCiFai
         if (checks.length === previous.length) return current;
         repaired = { ...current, failingChecks: checks };
       } else {
-        const attempted = new Set(attempts.flatMap((record) => record.failingChecks ?? []));
+        const attempted = new Set(
+          attempts.flatMap((record) =>
+            record.state === 'failed' ? (record.attemptedChecks ?? record.failingChecks ?? []) : []
+          )
+        );
         if (observation.checks.every((name) => attempted.has(name))) return undefined;
         const { pr, head, checks } = observation;
         repaired = {
@@ -134,7 +138,7 @@ export function retainCiFailure(store: ScheduleStore, observation: ObservedCiFai
 
 export function reconcileCiRepairs(
   store: ScheduleStore,
-  runner: Pick<ActionRunner, 'observeRepair' | 'runRepair' | 'releaseRepair'>,
+  runner: Pick<ActionRunner, 'observeRepair' | 'runRepair' | 'canReleaseRepair' | 'releaseRepair'>,
   status: () => Effect.Effect<ScheduleStatus, Unavailable>,
   hasCapacity: (snapshot: ScheduleStatus) => boolean
 ) {
@@ -159,20 +163,47 @@ export function reconcileCiRepairs(
     const plan = state.actions ?? [];
     const sources = repairSources(plan);
     const candidates = [...sources.values()].filter((source) => !source.retired);
+    const comparisonFor = (action: CiRepairAction) => {
+      const source = plan.find((entry) => entry.action.id === action.dependsOn[0]);
+      if (source?.state !== 'published' || !source.result.rebase) return undefined;
+      const { rebase, ...pull } = source.result;
+      return { ...pull, ...rebase };
+    };
+    for (const record of plan) {
+      const { action } = record;
+      if (action.kind !== 'ci-repair' || !record.repairSlot) continue;
+      const comparison = comparisonFor(action);
+      if (!comparison) continue;
+      const inactive = yield* runner.canReleaseRepair(action, comparison).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning('Repair worker capacity remains uncertain', {
+            id: action.id,
+            operation: error.operation,
+          }).pipe(Effect.as(false))
+        )
+      );
+      if (!inactive) continue;
+      if (
+        yield* replace(action.id, (current) =>
+          current.map((entry) =>
+            entry.action.id === action.id ? { ...entry, repairSlot: undefined } : entry
+          )
+        )
+      )
+        yield* runner.releaseRepair(action, comparison);
+    }
     // An in-flight repair can be superseded by a later rebase. Reconcile it independently.
     for (const record of plan) {
       const action = record.action;
       if (action.kind !== 'ci-repair' || (record.state !== 'queued' && record.state !== 'running'))
         continue;
-      if (sources.get(action.pr)?.id === action.dependsOn[0]) continue;
+      const latest = sources.get(action.pr);
+      if (latest?.id === action.dependsOn[0] && !latest.retired) continue;
       yield* replace(action.id, (current) =>
         failAction(current, action.id, 'CI repair was superseded by a later publication')
       );
-      const source = plan.find((entry) => entry.action.id === action.dependsOn[0]);
-      if (source?.state === 'published' && source.result.rebase) {
-        const { rebase, ...pull } = source.result;
-        yield* runner.releaseRepair(action, { ...pull, ...rebase });
-      }
+      const comparison = comparisonFor(action);
+      if (record.state === 'queued' && comparison) yield* runner.releaseRepair(action, comparison);
     }
     yield* Effect.forEach(
       candidates,
@@ -184,20 +215,26 @@ export function reconcileCiRepairs(
           const observed = yield* runner.observeRepair(comparison, active);
           const id = active?.id;
           if (observed.kind === 'superseded' || observed.kind === 'closed') {
-            if (observed.kind === 'closed')
-              yield* replace(source, (current) =>
-                current.map((record) =>
-                  record.state === 'published' && record.action.id === source
-                    ? { ...record, repairRetired: true }
-                    : record
-                )
-              );
-            if (active && id) {
-              yield* replace(id, (current) =>
-                failAction(current, id, 'CI repair comparison was superseded')
-              );
+            if (id || observed.kind === 'closed')
+              yield* replace(source, (current) => {
+                const ending =
+                  observed.kind === 'closed'
+                    ? activeRepair(repairsFor(current, source).at(-1))?.action.id
+                    : id;
+                const remaining = ending
+                  ? failAction(current, ending, 'CI repair comparison was superseded')
+                  : current;
+                // Retirement and dependent failure must survive restart together.
+                return observed.kind === 'closed'
+                  ? remaining.map((record) =>
+                      record.state === 'published' && record.action.id === source
+                        ? { ...record, repairRetired: true }
+                        : record
+                    )
+                  : remaining;
+              });
+            if (active && existing?.state === 'queued')
               yield* runner.releaseRepair(active, comparison);
-            }
             return;
           }
           if (observed.kind === 'passing') {
@@ -209,6 +246,7 @@ export function reconcileCiRepairs(
                         action: record.action,
                         state: 'published',
                         publishedRevision,
+                        ...(record.state === 'running' && { repairSlot: true }),
                         result: {
                           kind: 'published-pr',
                           pr,
@@ -228,7 +266,7 @@ export function reconcileCiRepairs(
                     : record
                 )
               );
-              yield* runner.releaseRepair(active, comparison);
+              if (existing?.state === 'queued') yield* runner.releaseRepair(active, comparison);
             }
             return;
           }
@@ -267,7 +305,19 @@ export function reconcileCiRepairs(
           const outcome = yield* runner.runRepair(action, plan, {
             allowLaunch: observed.kind === 'failed',
             retainFailures: (checks) =>
-              Effect.asVoid(retainCiFailure(store, { ...comparison, checks })),
+              Effect.map(
+                retainCiFailure(store, { ...comparison, checks }),
+                (record) => record?.state === 'running' && record.action.id === action.id
+              ),
+            authorizeLaunch: () =>
+              Effect.map(
+                store.read(),
+                (state) =>
+                  !state.paused &&
+                  (state.actions ?? []).some(
+                    (record) => record.state === 'running' && record.action.id === action.id
+                  )
+              ),
           });
           if (outcome === 'parked')
             yield* replace(action.id, (current) =>
@@ -277,9 +327,13 @@ export function reconcileCiRepairs(
                   : record
               )
             );
-          if (outcome === 'stopped') {
+          if (typeof outcome === 'object') {
             yield* replace(action.id, (current) =>
-              failAction(current, action.id, 'CI repair worker stopped')
+              failAction(current, action.id, 'CI repair worker stopped').map((record) =>
+                record.state === 'failed' && record.action.id === action.id
+                  ? { ...record, attemptedChecks: outcome.attemptedChecks, repairSlot: undefined }
+                  : record
+              )
             );
             yield* runner.releaseRepair(action, comparison);
           }

@@ -462,12 +462,23 @@ export function githubIssues(
           config.ignoredCiChecks,
           rebases
         )(intent, purpose, owningUrl);
-        if (
-          purpose ||
-          (observed.kind === 'found' &&
-            rebases.some((rebase) => matchesRebasedPull(rebase, intent.branch, observed)))
-        )
-          return observed;
+        if (purpose) return observed;
+        if (observed.kind === 'found') {
+          const managed = rebases.find((rebase) =>
+            matchesRebasedPull(rebase, intent.branch, observed)
+          );
+          if (managed) {
+            if (config.recordCiFailure && observed.ci?.failingNames?.length)
+              yield* config.recordCiFailure({
+                pr: managed.pr,
+                head: managed.head,
+                branch: managed.branch,
+                target: managed.target,
+                checks: observed.ci.failingNames,
+              });
+            return observed;
+          }
+        }
         const blocked = yield* contextualPromise({
           try: (signal) =>
             observed.kind === 'found'

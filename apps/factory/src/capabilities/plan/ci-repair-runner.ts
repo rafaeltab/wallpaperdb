@@ -1,7 +1,13 @@
 import { Effect, Layer } from 'effect';
 import { trustedAuthor } from '../job/index.js';
 import { RebaseSource } from '../rebase/index.js';
-import { CiRepair, CiRepairChecks, CiRepairWorker, observedRepairFailure } from './contract.js';
+import {
+  CiRepair,
+  CiRepairChecks,
+  CiRepairWorker,
+  observedRepairFailure,
+  workerVerifiedCi,
+} from './contract.js';
 
 export const CiRepairLive = Layer.effect(
   CiRepair,
@@ -15,17 +21,18 @@ export const CiRepairLive = Layer.effect(
           comparison,
           repair !== undefined || verifyKnownHeadPass === true
         );
+        if (observed.kind === 'closed' || observed.kind === 'superseded') return observed;
         const failure = observedRepairFailure(observed);
         const head =
           observed.kind === 'passing' || observed.kind === 'failed' ? observed.head : failure?.head;
         if (!head || head === comparison.head) return observed;
         if (repair) {
           const ownership = yield* worker.ownsHead(repair, comparison, head);
-          if (ownership === 'verified') return observed;
+          if (ownership === 'verified') return { ...observed, workerVerified: true } as const;
           if (ownership === 'pending') return { kind: 'pending', rawFailure: failure } as const;
         }
         const { branch, target } = comparison;
-        return { kind: 'superseded', live: { branch, target, head } } as const;
+        return { kind: 'superseded', live: { branch, target, head }, rawFailure: failure } as const;
       });
     return {
       observe,
@@ -37,13 +44,14 @@ export const CiRepairLive = Layer.effect(
             const current = yield* observe(comparison, repair);
             const failed = current.kind === 'failed' ? current : undefined;
             const evidence = observedRepairFailure(current);
-            const retained = evidence
-              ? yield* retainFailures(
-                  evidence.head,
-                  evidence.checks,
-                  current.kind === 'failed' || current.kind === 'passing'
-                )
-              : false;
+            const live = current.kind === 'superseded' ? current.live : comparison;
+            const retained =
+              evidence && live
+                ? yield* retainFailures(
+                    { ...comparison, ...live, ...evidence },
+                    workerVerifiedCi(current)
+                  )
+                : false;
             return {
               allowLaunch:
                 allowLaunch &&

@@ -6,6 +6,7 @@ import { failAction, repairComparison } from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
 import {
   observedRepairFailure,
+  workerVerifiedCi,
   type CiFailureEvidence,
   type ObservedCiFailure,
   type RepairObservation,
@@ -676,7 +677,7 @@ export function reconcileCiRepairs(
             let saved = false;
             if (live || id || (observed.kind === 'closed' && !retired))
               saved = Boolean(
-                yield* replace(source, (current, revision) => {
+                yield* replace(source, (current, revision, _, ignored) => {
                   const selected = repairSources(current).get(comparison.pr);
                   const attempt = latestAttempt(repairsFor(current, source), head);
                   if (
@@ -695,8 +696,21 @@ export function reconcileCiRepairs(
                       url: comparison.url,
                       ...live,
                     });
-                    if (restored && (restored.id !== source || restored.comparison.head !== head))
+                    if (restored && (restored.id !== source || restored.comparison.head !== head)) {
                       remaining = restoreRepairSource(remaining, restored, revision);
+                      const raw = observedRepairFailure(observed);
+                      const checks =
+                        raw?.head === live.head
+                          ? raw.checks.filter((name) => !ignored.includes(name))
+                          : [];
+                      if (checks.length)
+                        remaining = recordFailure(
+                          remaining,
+                          restored,
+                          { ...restored.comparison, checks },
+                          revision
+                        ).plan;
+                    }
                   }
                   // Retirement and dependent failure must survive restart together.
                   return observed.kind === 'closed'
@@ -721,7 +735,7 @@ export function reconcileCiRepairs(
             ? yield* retainCiFailure(
                 store,
                 { ...comparison, ...failure },
-                observed.kind === 'pending' ? undefined : id
+                workerVerifiedCi(observed) ? id : undefined
               )
             : undefined;
           if (observed.kind === 'passing') {
@@ -742,17 +756,9 @@ export function reconcileCiRepairs(
           )
             return;
           const action = current.action;
-          const retainFailure = (
-            failedHead: string,
-            checks: readonly string[],
-            verified?: boolean
-          ) =>
+          const retainFailure = (failure: ObservedCiFailure, verified?: boolean) =>
             Effect.map(
-              retainCiFailure(
-                store,
-                { ...comparison, head: failedHead, checks },
-                verified ? action.id : undefined
-              ),
+              retainCiFailure(store, failure, verified ? action.id : undefined),
               ({ record }) => record?.state === 'running' && record.action.id === action.id
             );
           if (current.state !== 'running') {
@@ -827,6 +833,12 @@ export function reconcileCiRepairs(
             )
           );
           const finalFailure = observedRepairFailure(final);
+          if (final?.kind === 'superseded') {
+            if (final.live && finalFailure)
+              yield* retainCiFailure(store, { ...comparison, ...final.live, ...finalFailure });
+            yield* park();
+            return;
+          }
           const retainFinal = (
             records: readonly ActionRecord[],
             revision: number,
@@ -853,7 +865,7 @@ export function reconcileCiRepairs(
                     action,
                     failure,
                     revision,
-                    final?.kind !== 'pending'
+                    workerVerifiedCi(final)
                   );
             return stop
               ? stopRepair(retained, action, outcome.attemptedChecks, failure, revision)

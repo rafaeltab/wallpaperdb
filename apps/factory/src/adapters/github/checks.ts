@@ -1,6 +1,29 @@
 import { z } from 'zod';
+import type { CiFailureEvidence } from '../../capabilities/plan/index.js';
 import type { CheckEvidence } from '../../capabilities/rebase/index.js';
 const requiredChecks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
+export interface CiEvidence {
+  readonly ignored: readonly string[];
+  readonly failures: readonly CiFailureEvidence[];
+}
+
+export function retainedApplicableChecks(ci: CiEvidence, pr: number, head: string) {
+  return ci.failures.flatMap((failure) =>
+    failure.pr === pr && failure.head === head
+      ? failure.checks.filter((name) => !ci.ignored.includes(name))
+      : []
+  );
+}
+
+export function retainedChecksPassed(
+  checks: readonly CheckEvidence[],
+  retained: readonly string[]
+) {
+  return retained.every((name) =>
+    checks.some((check) => check.name === name && check.state === 'passed')
+  );
+}
+
 export function eligibleChecks<T extends { name: string } | { context: string }>(
   checks: readonly T[],
   ignored: readonly string[]

@@ -20,10 +20,13 @@ export const CiRepairLive = Layer.effect(
           observed.head === comparison.head
         )
           return observed;
-        if (!repair) return { kind: 'superseded' } as const;
-        const ownership = yield* worker.ownsHead(repair, comparison, observed.head);
-        if (ownership === 'verified') return observed;
-        return { kind: ownership === 'foreign' ? 'superseded' : 'pending' } as const;
+        if (repair) {
+          const ownership = yield* worker.ownsHead(repair, comparison, observed.head);
+          if (ownership === 'verified') return observed;
+          if (ownership === 'pending') return { kind: 'pending' } as const;
+        }
+        const { branch, target } = comparison;
+        return { kind: 'superseded', live: { branch, target, head: observed.head } } as const;
       });
     return {
       observe,

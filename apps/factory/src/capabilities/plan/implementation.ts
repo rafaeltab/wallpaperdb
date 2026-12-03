@@ -452,7 +452,13 @@ export function comparable(input: PlanningInput) {
     job.kind === 'job' ? { ...job, elapsedMs: 0 } : job;
   return {
     ...input,
-    actionPlan: input.actionPlan?.length ? input.actionPlan : undefined,
+    actionPlan: input.actionPlan?.length
+      ? input.actionPlan.map(({ ciPassProbe: _probe, ...record }) =>
+          record.state === 'published'
+            ? { ...record, repairObservedRevision: undefined, repairRecheckAt: undefined }
+            : record
+        )
+      : undefined,
     job: normalize(input.job),
     jobs: input.jobs?.map(normalize),
   };

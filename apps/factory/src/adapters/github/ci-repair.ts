@@ -19,18 +19,23 @@ export function githubCiRepairChecks(
       if (!current.sameRepository || current.pr !== comparison.pr || current.url !== comparison.url)
         return { kind: 'superseded' } as const;
       if (!current.open) return { kind: 'closed' } as const;
-      if (current.branch !== comparison.branch || current.target !== comparison.target)
-        return { kind: 'superseded' } as const;
-
-      if (!checkPassingHead && (!current.failingNames?.length || current.head !== comparison.head))
-        return { kind: 'pending' } as const;
-      if ((yield* source.remoteHead(current.branch)) !== current.head)
-        return { kind: 'pending' } as const;
+      const { branch, head, target } = current;
+      const changedTarget = branch !== comparison.branch || target !== comparison.target;
+      const superseded = { kind: 'superseded', live: { branch, head, target } } as const;
       if (
-        current.head !== comparison.head &&
-        (yield* source.boundary(current.head, [comparison.head])) !== comparison.head
+        !changedTarget &&
+        !checkPassingHead &&
+        head === comparison.head &&
+        !current.failingNames?.length
       )
-        return { kind: 'superseded' } as const;
+        return { kind: 'pending' } as const;
+      if ((yield* source.remoteHead(branch)) !== head) return { kind: 'pending' } as const;
+      if (changedTarget || (!checkPassingHead && head !== comparison.head)) return superseded;
+      if (
+        head !== comparison.head &&
+        (yield* source.boundary(head, [comparison.head])) !== comparison.head
+      )
+        return superseded;
       const ignored = yield* ignoredChecks;
       const passing = usableChecks(current.checks, [], ignored);
       const failures = (current.failingNames ?? []).filter((name) => !ignored.includes(name));

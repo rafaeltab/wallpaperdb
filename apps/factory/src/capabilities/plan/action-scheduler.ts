@@ -1,5 +1,5 @@
 import { Deferred, Effect, Fiber, Queue, Schedule, Semaphore } from 'effect';
-import type { Start, Status, Unavailable } from '../job/index.js';
+import type { ObserveAdmission, Start, Status, Unavailable } from '../job/index.js';
 import type { ActionRecord, ImplementationAction, RebaseAction } from './action-contract.js';
 import {
   failAction,
@@ -27,7 +27,14 @@ type DispatchMode =
       >;
     }
   | { readonly kind: 'ready' }
-  | { readonly kind: 'receipts'; readonly until: Effect.Effect<void> };
+  | {
+      readonly kind: 'receipts';
+      readonly observe: (observeAdmission: ObserveAdmission) => Effect.Effect<void>;
+      readonly readRecoveries: Effect.Effect<
+        NonNullable<ScheduleStatus['recoveries']>,
+        Unavailable
+      >;
+    };
 type InFlight =
   | {
       readonly kind: 'preparing';
@@ -114,16 +121,10 @@ export function actionScheduler({
       const admissions = observed.state.admissions;
       const records = observed.state.actions ?? [];
       const refreshJobs = mode.kind === 'refresh';
-      const readRecoveries = mode.kind === 'refresh' ? mode.readRecoveries : undefined;
+      const readRecoveries = mode.kind === 'ready' ? undefined : mode.readRecoveries;
       const observedPublications = new Set<string>();
-      const rebasesAtStart =
-        mode.kind === 'receipts'
-          ? new Set(
-              records
-                .filter(({ action }) => action.kind === 'rebase')
-                .map(({ action }) => action.id)
-            )
-          : undefined;
+      const actionsAtStart =
+        mode.kind === 'receipts' ? new Set(records.map(({ action }) => action.id)) : undefined;
       let recoveries = readRecoveries ? undefined : (observed.recoveries ?? []);
       const jobsByIssue = new Map<number, { admission: Start; job?: Status }>(
         admissions.map((admission, index) => [
@@ -168,6 +169,10 @@ export function actionScheduler({
           filterRebasedCiWait(status.jobs, action, status.state.actions ?? [])
         );
       const changed = Queue.offer(events, { kind: 'changed' }).pipe(Effect.asVoid);
+      const recordObservation = (admission: Start, job?: Status) =>
+        Effect.sync(() => jobsByIssue.set(admission.issue, { admission, job })).pipe(
+          Effect.andThen(changed)
+        );
       const finished = (id: string) =>
         Queue.offer(events, { kind: 'finished', id }).pipe(Effect.asVoid);
       const observeRecoveryCapacity =
@@ -203,6 +208,7 @@ export function actionScheduler({
           );
           if (result.kind !== 'pending') {
             yield* updateAction(action.id, result);
+            if (result.kind === 'published-pr') observedPublications.add(action.id);
           }
         });
       const runningById = new Map(
@@ -281,7 +287,7 @@ export function actionScheduler({
       );
       const observeLateReceipts =
         mode.kind === 'receipts'
-          ? mode.until.pipe(Effect.andThen(scanWaitingReceipts), Effect.asVoid)
+          ? mode.observe(recordObservation).pipe(Effect.andThen(scanWaitingReceipts), Effect.asVoid)
           : Effect.void;
       const refresh = Effect.forEach(
         observedAdmissions,
@@ -295,9 +301,8 @@ export function actionScheduler({
                 }).pipe(Effect.as(undefined))
               )
             );
-            jobsByIssue.set(admission.issue, { admission, job });
+            yield* recordObservation(admission, job);
             if (implementation) yield* Deferred.succeed(implementation.status, job);
-            yield* changed;
           }),
         { concurrency: 4, discard: true }
       );
@@ -462,16 +467,13 @@ export function actionScheduler({
                 if (
                   (state !== 'queued' && state !== 'running') ||
                   active.has(action.id) ||
-                  !action.dependsOn.every((id) => published.has(id))
+                  !action.dependsOn.every((id) => published.has(id)) ||
+                  (actionsAtStart &&
+                    (!actionsAtStart.has(action.id) ||
+                      !action.dependsOn.some((id) => observedPublications.has(id))))
                 )
                   continue;
                 if (action.kind === 'rebase') {
-                  if (
-                    rebasesAtStart &&
-                    (!rebasesAtStart.has(action.id) ||
-                      !action.dependsOn.some((id) => observedPublications.has(id)))
-                  )
-                    continue;
                   if (rebasing >= 4 || deferred.has(action.id)) continue;
                   const comparison = blocked.get(action.id);
                   if (comparison && rebaseOverlaps(plan, action.id, comparison)) continue;
@@ -483,7 +485,6 @@ export function actionScheduler({
                   active.set(action.id, { kind: 'rebasing', fiber });
                   rebasing++;
                 } else if (
-                  mode.kind !== 'receipts' &&
                   state === 'queued' &&
                   capacity &&
                   preparing < 4 &&

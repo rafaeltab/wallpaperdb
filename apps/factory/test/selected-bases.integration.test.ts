@@ -162,99 +162,102 @@ it('fetches verified included code that is not yet present in the execution repo
   }
 });
 
-it('uses prior passing CI for the exact clean rebase while new checks are pending', async () => {
-  const host = await protocol();
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-C', host.repository, ...args], { encoding: 'utf8' }).trim();
-  try {
-    git('remote', 'add', 'origin', host.repository);
-    const commit = (name: string) => {
-      git(
-        '-c',
-        'user.name=Test',
-        '-c',
-        'user.email=test@example.invalid',
-        'commit',
-        '--allow-empty',
-        '-m',
-        name
-      );
-      return git('rev-parse', 'HEAD');
-    };
-    git('switch', '-c', 'factory/pr-591');
-    const previousHead = commit('accepted prerequisite');
-    git('reset', '--keep', host.base);
-    const head = commit('cleanly replayed prerequisite');
-    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
-    await host.save({ prerequisiteHeads: { 591: previousHead } });
+it.each(['factory/pr-591', 'release/2.0+hotfix'])(
+  'uses prior passing CI for the exact clean rebase while new checks are pending on %s',
+  async (branch) => {
+    const host = await protocol();
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', host.repository, ...args], { encoding: 'utf8' }).trim();
+    try {
+      git('remote', 'add', 'origin', host.repository);
+      const commit = (name: string) => {
+        git(
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.invalid',
+          'commit',
+          '--allow-empty',
+          '-m',
+          name
+        );
+        return git('rev-parse', 'HEAD');
+      };
+      git('switch', '-c', branch);
+      const previousHead = commit('accepted prerequisite');
+      git('reset', '--keep', host.base);
+      const head = commit('cleanly replayed prerequisite');
+      const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
+      await host.save({ prerequisiteHeads: { 591: previousHead } });
 
-    const names = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
-    let ignored: readonly string[] = [];
-    let failure = false;
-    let target = 'main';
-    const clean = {
-      pr: 591,
-      url,
-      head,
-      branch: 'factory/pr-591',
-      previousHead,
-      previousTarget: 'old-base',
-      target: 'main',
-      onto: host.base,
-      previousChecks: names.map((name) => ({ name, state: 'passed' as const })),
-    };
-    const configuration = {
-      project: host.repository,
-      base: host.base,
-      prerequisites: [{ issue: 573, pr: 591, commit: previousHead }],
-      ignoredCiChecks: Effect.sync(() => ignored),
-      managedRebases: Effect.succeed([clean]),
-      read: (args: string[]) =>
-        args[0] === 'pr' &&
-        args[1] === 'view' &&
-        args[2] === '591' &&
-        args.at(-1)?.includes('statusCheckRollup')
-          ? Promise.resolve({
-              url,
-              state: 'OPEN',
-              headRefOid: head,
-              headRefName: clean.branch,
-              baseRefName: target,
-              baseRefOid: host.base,
-              mergeable: 'MERGEABLE',
-              statusCheckRollup: [
-                { name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null },
-                ...(failure
-                  ? [{ name: 'Advisory check', status: 'COMPLETED', conclusion: 'FAILURE' }]
-                  : []),
-              ],
-            })
-          : host.readGitHub(args),
-    };
-    const candidate = { includeCodeFromIssues: [573], explicit: true };
-    const read = (config = configuration) =>
-      Effect.runPromise(githubIssues(config).inspect(580, candidate));
-    expect(await read()).toMatchObject({
-      blockersReady: true,
-      prerequisite: { base: head, prBase: clean.branch, pullRequest: 591 },
-    });
-    expect(await read({ ...configuration, managedRebases: Effect.succeed([]) })).toMatchObject({
-      blockersReady: false,
-    });
-    expect(
-      await read({
-        ...configuration,
-        managedRebases: Effect.succeed([{ ...clean, previousChecks: [] }]),
-      })
-    ).toMatchObject({ blockersReady: false });
+      const names = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
+      let ignored: readonly string[] = [];
+      let failure = false;
+      let target = 'main';
+      const clean = {
+        pr: 591,
+        url,
+        head,
+        branch,
+        previousHead,
+        previousTarget: 'old-base',
+        target: 'main',
+        onto: host.base,
+        previousChecks: names.map((name) => ({ name, state: 'passed' as const })),
+      };
+      const configuration = {
+        project: host.repository,
+        base: host.base,
+        prerequisites: [{ issue: 573, pr: 591, commit: previousHead }],
+        ignoredCiChecks: Effect.sync(() => ignored),
+        managedRebases: Effect.succeed([clean]),
+        read: (args: string[]) =>
+          args[0] === 'pr' &&
+          args[1] === 'view' &&
+          args[2] === '591' &&
+          args.at(-1)?.includes('statusCheckRollup')
+            ? Promise.resolve({
+                url,
+                state: 'OPEN',
+                headRefOid: head,
+                headRefName: clean.branch,
+                baseRefName: target,
+                baseRefOid: host.base,
+                mergeable: 'MERGEABLE',
+                statusCheckRollup: [
+                  { name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null },
+                  ...(failure
+                    ? [{ name: 'Advisory check', status: 'COMPLETED', conclusion: 'FAILURE' }]
+                    : []),
+                ],
+              })
+            : host.readGitHub(args),
+      };
+      const candidate = { includeCodeFromIssues: [573], explicit: true };
+      const read = (config = configuration) =>
+        Effect.runPromise(githubIssues(config).inspect(580, candidate));
+      expect(await read()).toMatchObject({
+        blockersReady: true,
+        prerequisite: { base: head, prBase: clean.branch, pullRequest: 591 },
+      });
+      expect(await read({ ...configuration, managedRebases: Effect.succeed([]) })).toMatchObject({
+        blockersReady: false,
+      });
+      expect(
+        await read({
+          ...configuration,
+          managedRebases: Effect.succeed([{ ...clean, previousChecks: [] }]),
+        })
+      ).toMatchObject({ blockersReady: false });
 
-    failure = true;
-    expect(await read()).toMatchObject({ blockersReady: false });
-    ignored = ['Advisory check'];
-    expect(await read()).toMatchObject({ blockersReady: true, prerequisite: { base: head } });
-    target = 'unexpected-target';
-    expect(await read()).toMatchObject({ blockersReady: false });
-  } finally {
-    await host.cleanup();
+      failure = true;
+      expect(await read()).toMatchObject({ blockersReady: false });
+      ignored = ['Advisory check'];
+      expect(await read()).toMatchObject({ blockersReady: true, prerequisite: { base: head } });
+      target = 'unexpected-target';
+      expect(await read()).toMatchObject({ blockersReady: false });
+    } finally {
+      await host.cleanup();
+    }
   }
-});
+);

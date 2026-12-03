@@ -2,7 +2,7 @@ import { Deferred, Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { completionFixture as fixture } from './fixtures/completion.js';
 import { controlledStore } from './fixtures/store.js';
-import { Unavailable } from '../src/capabilities/job/index.js';
+import { type JobStore, Unavailable } from '../src/capabilities/job/index.js';
 import { requireFixture } from './fixtures/required.js';
 
 it.each([false, true])(
@@ -743,10 +743,23 @@ it('releases an explicit job with verified landing and no accepted publication r
   }
 });
 
-it.each([true, false])(
-  'releases an explicit job that lands before its receipt is observed, matching head %s',
-  async (matches) => {
-    const store = controlledStore();
+it.each(['matching', 'different-head', 'missing', 'inspect-stage', 'save-control'] as const)(
+  'reconciles an explicit job that lands before its receipt is observed, %s',
+  async (receipt) => {
+    const persisted = controlledStore();
+    let receiptWriteUnavailable = receipt === 'save-control';
+    const store: JobStore = {
+      ...persisted,
+      saveControl: (control, stage) => {
+        if (receiptWriteUnavailable && control.publication) {
+          receiptWriteUnavailable = false;
+          return Effect.fail(
+            new Unavailable({ operation: 'save-control', cause: 'controlled outage' })
+          );
+        }
+        return persisted.saveControl(control, stage);
+      },
+    };
     const actionId = 'published-implementation';
     await Effect.runPromise(
       store.reserve({
@@ -769,17 +782,24 @@ it.each([true, false])(
       }
       const commit = 'b'.repeat(40);
       f.state({
-        accepted: true,
+        accepted: receipt !== 'missing',
         idle: true,
         landed: true,
-        prCommit: matches ? commit : 'c'.repeat(40),
+        inspectFailed: receipt === 'inspect-stage',
+        prCommit: receipt === 'different-head' ? 'c'.repeat(40) : commit,
       });
+      if (receipt === 'inspect-stage' || receipt === 'save-control') {
+        await expect(f.status()).rejects.toMatchObject({ operation: receipt });
+        expect(f.releases).toEqual([]);
+        expect((await Effect.runPromise(store.readControl())).retirement).toBeUndefined();
+        f.state({ inspectFailed: false });
+      }
       const retired = await f.status();
       expect(retired).toMatchObject({ delivery: { landed: true, active: false } });
       expect(f.releases).toEqual([757]);
       expect(f.sends.map(({ stage }) => stage)).toEqual(['review', 'publication']);
       expect((await Effect.runPromise(store.readControl())).publication).toEqual(
-        matches
+        receipt !== 'different-head' && receipt !== 'missing'
           ? { pr: 999, url: 'https://github.com/rafaeltab/wallpaperdb/pull/999', commit }
           : undefined
       );

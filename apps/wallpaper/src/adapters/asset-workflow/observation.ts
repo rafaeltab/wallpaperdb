@@ -21,6 +21,30 @@ const metadata = z.object({
     .passthrough()
     .optional(),
 });
+type WorkflowMetadata = z.infer<typeof metadata>;
+
+function workflowIdentifiers(data: WorkflowMetadata['data']) {
+  if (!data) return {};
+  return {
+    ...(data.assetId ? { 'asset.id': data.assetId } : {}),
+    ...(data.firstSourceId ? { 'source.id': data.firstSourceId } : {}),
+    ...(data.sourceId ? { 'source.id': data.sourceId } : {}),
+    ...(data.commandId ? { 'command.id': data.commandId } : {}),
+  };
+}
+
+function eventDiagnostics(value: WorkflowMetadata | undefined) {
+  if (!value) return {};
+  return {
+    'event.id': value.id,
+    'event.source': value.source,
+    'event.type': value.type,
+    ...(value.correlationid ? { 'event.correlation_id': value.correlationid } : {}),
+    ...(value.causationid ? { 'event.causation_id': value.causationid } : {}),
+    ...(value.causationsource ? { 'event.causation_source': value.causationsource } : {}),
+  };
+}
+
 /** One mechanism restores retained trace identity and records bounded workflow diagnostics. */
 export function observeWorkflow<A extends string, E, R>(
   name: string,
@@ -32,20 +56,8 @@ export function observeWorkflow<A extends string, E, R>(
   const value = parsed.success ? parsed.data : undefined;
   const diagnostics = {
     ...attributes,
-    ...(value?.data?.assetId ? { 'asset.id': value.data.assetId } : {}),
-    ...(value?.data?.firstSourceId ? { 'source.id': value.data.firstSourceId } : {}),
-    ...(value?.data?.sourceId ? { 'source.id': value.data.sourceId } : {}),
-    ...(value?.data?.commandId ? { 'command.id': value.data.commandId } : {}),
-    ...(value
-      ? {
-          'event.id': value.id,
-          'event.source': value.source,
-          'event.type': value.type,
-          ...(value.correlationid ? { 'event.correlation_id': value.correlationid } : {}),
-          ...(value.causationid ? { 'event.causation_id': value.causationid } : {}),
-          ...(value.causationsource ? { 'event.causation_source': value.causationsource } : {}),
-        }
-      : {}),
+    ...workflowIdentifiers(value?.data),
+    ...eventDiagnostics(value),
   };
   const observed = Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;

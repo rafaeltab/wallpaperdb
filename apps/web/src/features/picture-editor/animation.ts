@@ -55,33 +55,17 @@ function* lzw(
   let checkpoint = 0;
   let codes = 0;
   let started = false;
-  for (;;) {
+
+  function fillCodeBuffer() {
     while (buffered < size) {
       const value = readByte();
       if (value === undefined) invalid();
       bits |= value << buffered;
       buffered += 8;
     }
-    if (++codes === 8192) {
-      codes = 0;
-      yield { kind: 'progress' };
-    }
-    let code = bits & ((1 << size) - 1);
-    bits >>>= size;
-    buffered -= size;
-    if (!started && code !== clear) invalid();
-    started = true;
-    if (code === clear) {
-      size = minimum + 1;
-      next = end + 1;
-      previous = -1;
-      continue;
-    }
-    if (code === end) {
-      if (written !== count) invalid();
-      return pixels;
-    }
-    const original = code;
+  }
+
+  function writeCode(code: number) {
     let depth = 0;
     if (code === next && previous >= 0) {
       stack[depth++] = first;
@@ -96,12 +80,40 @@ function* lzw(
     stack[depth++] = first;
     if (written + depth > count) invalid();
     while (depth) pixels[written++] = stack[--depth];
+  }
+
+  function addDictionaryEntry(code: number) {
     if (previous >= 0 && next < 4096) {
       prefix[next] = previous;
       suffix[next++] = first;
       if (next === 1 << size && size < 12) size++;
     }
-    previous = original;
+    previous = code;
+  }
+
+  for (;;) {
+    fillCodeBuffer();
+    if (++codes === 8192) {
+      codes = 0;
+      yield { kind: 'progress' };
+    }
+    const code = bits & ((1 << size) - 1);
+    bits >>>= size;
+    buffered -= size;
+    if (code === clear) {
+      started = true;
+      size = minimum + 1;
+      next = end + 1;
+      previous = -1;
+      continue;
+    }
+    if (!started) invalid();
+    if (code === end) {
+      if (written !== count) invalid();
+      return pixels;
+    }
+    writeCode(code);
+    addDictionaryEntry(code);
     if (written - checkpoint >= 16384) {
       checkpoint = written;
       yield { kind: 'progress' };
@@ -162,16 +174,21 @@ export function* decodePictureGif(
     }
     return data;
   }
-  function readHeader() {
-    if (!['GIF87a', 'GIF89a'].includes(text(6))) invalid();
-    const width = word();
-    const height = word();
+  function retainedLogicalScreenBytes(width: number, height: number): number {
     if (!width || !height) invalid();
     if (width * height > limits.maxPixels) throw new Error('This GIF exceeds the pixel limit.');
     const retainedBytes = retainedPixelBytes(width, height);
     if (!Number.isSafeInteger(retainedBytes) || retainedBytes < 0) invalid();
     if (width * height * 4 + retainedBytes > limits.maxDecodedBytes)
       throw new Error('This GIF exceeds the decoded byte limit.');
+    return retainedBytes;
+  }
+
+  function readHeader() {
+    if (!['GIF87a', 'GIF89a'].includes(text(6))) invalid();
+    const width = word();
+    const height = word();
+    const retainedBytes = retainedLogicalScreenBytes(width, height);
     const flags = byte();
     const backgroundIndex = byte();
     const aspect = byte();
@@ -212,6 +229,19 @@ export function* decodePictureGif(
   let disposal = 0;
   let transparent: number | undefined;
 
+  function* readApplicationExtension(): Generator<PictureGifStep, void> {
+    const application = text(byte());
+    const declaresRepetitions = ['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application);
+    const data = yield* blocks(declaresRepetitions ? 3 : 0);
+    if (application === 'ICCRGBG1012')
+      throw new Error('This GIF color profile cannot be normalized. Choose another picture.');
+    if (declaresRepetitions) {
+      if (data.length !== 3 || data[0] !== 1) invalid();
+      repetitions = data[1] | (data[2] << 8);
+      pictureAnimationTiming([], repetitions);
+    }
+  }
+
   function* readExtension(): Generator<PictureGifStep, void> {
     const label = byte();
     if (label === 0xf9) {
@@ -225,15 +255,7 @@ export function* decodePictureGif(
       transparent = control & 1 ? index : undefined;
       if (byte() !== 0) invalid();
     } else if (label === 0xff) {
-      const application = text(byte());
-      const data = yield* blocks(['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application) ? 3 : 0);
-      if (application === 'ICCRGBG1012')
-        throw new Error('This GIF color profile cannot be normalized. Choose another picture.');
-      if (['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application)) {
-        if (data.length !== 3 || data[0] !== 1) invalid();
-        repetitions = data[1] | (data[2] << 8);
-        pictureAnimationTiming([], repetitions);
-      }
+      yield* readApplicationExtension();
     } else if (label === 0x01)
       throw new Error('GIF text frames cannot be preserved. Choose another picture.');
     else yield* blocks(0);
@@ -307,22 +329,7 @@ export function* decodePictureGif(
     }
   }
 
-  for (;;) {
-    yield { kind: 'progress' };
-    const marker = byte();
-    if (marker === 0x3b) {
-      if (!frameCount || offset !== bytes.length) invalid();
-      return {
-        loop: pictureAnimationTiming([], repetitions).loop,
-        frameCount,
-        animated: frameCount > 1 || repetitions !== undefined,
-      };
-    }
-    if (marker === 0x21) {
-      yield* readExtension();
-      continue;
-    }
-    if (marker !== 0x2c) invalid();
+  function* decodeFrame(): Generator<PictureGifStep, void> {
     const frame = readFrameDescriptor();
     const { left, top, frameWidth, frameHeight, framePixels, snapshotBytes } = frame;
     if (!frameCount && transparent === undefined && background)
@@ -378,5 +385,24 @@ export function* decodePictureGif(
     delay = 0;
     disposal = 0;
     transparent = undefined;
+  }
+
+  for (;;) {
+    yield { kind: 'progress' };
+    const marker = byte();
+    if (marker === 0x3b) {
+      if (!frameCount || offset !== bytes.length) invalid();
+      return {
+        loop: pictureAnimationTiming([], repetitions).loop,
+        frameCount,
+        animated: frameCount > 1 || repetitions !== undefined,
+      };
+    }
+    if (marker === 0x21) {
+      yield* readExtension();
+      continue;
+    }
+    if (marker !== 0x2c) invalid();
+    yield* decodeFrame();
   }
 }

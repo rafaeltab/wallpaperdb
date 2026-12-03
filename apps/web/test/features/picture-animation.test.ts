@@ -364,6 +364,16 @@ describe('Picture animation', () => {
     expect(data[67]).toBe(2);
   });
 
+  it('rejects encoded frames whose final odd-length chunk is missing its pad byte', () => {
+    // The RIFF size accounts for all bytes present. The VP8L chunk still requires its pad.
+    const bytes = Uint8Array.from(
+      Buffer.from('5249464611000000574542505650384c050000002f00000000', 'hex')
+    );
+    expect(() =>
+      encodePictureAnimation([{ bytes, duration: 100 }], { width: 1, height: 1 }, 0, 5000)
+    ).toThrow('Invalid encoded picture frame.');
+  });
+
   it('enforces the final canonical byte limit after removing real frame metadata', () => {
     const bytes = Uint8Array.from(readFileSync('test/fixtures/profile-frame-metadata.webp'));
     const frames = [

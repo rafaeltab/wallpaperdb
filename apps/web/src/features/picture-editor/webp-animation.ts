@@ -5,6 +5,38 @@ export interface PictureEncodedFrame {
   duration: number;
 }
 
+function hasValidCanvasDimensions(width: number, height: number): boolean {
+  return (
+    Number.isInteger(width) &&
+    Number.isInteger(height) &&
+    width >= 1 &&
+    height >= 1 &&
+    width <= 0x1000000 &&
+    height <= 0x1000000
+  );
+}
+
+function readChunkType(bytes: Uint8Array, offset: number): string {
+  return String.fromCharCode(...bytes.subarray(offset, offset + 4));
+}
+
+function readFrameImageChunks(bytes: Uint8Array<ArrayBuffer>, view: DataView) {
+  let alpha = false;
+  const images: Uint8Array<ArrayBuffer>[] = [];
+  let offset = 12;
+  for (; offset + 8 <= bytes.length; ) {
+    const type = readChunkType(bytes, offset);
+    const size = view.getUint32(offset + 4, true);
+    const end = offset + 8 + size + (size % 2);
+    if (end > bytes.length) throw new Error('Invalid encoded picture frame.');
+    if (['ALPH', 'VP8 ', 'VP8L'].includes(type)) images.push(bytes.subarray(offset, end));
+    if (type === 'ALPH' || (type === 'VP8L' && bytes[offset + 12] & 0x10)) alpha = true;
+    offset = end;
+  }
+  if (offset !== bytes.length || !images.length) throw new Error('Invalid encoded picture frame.');
+  return { images, alpha };
+}
+
 /** Full composed frames replace the previous canvas. Only image chunks survive packaging. */
 export function encodePictureAnimation(
   frames: readonly PictureEncodedFrame[],
@@ -18,12 +50,7 @@ export function encodePictureAnimation(
     !Number.isInteger(loop) ||
     loop < 0 ||
     loop > 65535 ||
-    !Number.isInteger(width) ||
-    !Number.isInteger(height) ||
-    width < 1 ||
-    height < 1 ||
-    width > 0x1000000 ||
-    height > 0x1000000
+    !hasValidCanvasDimensions(width, height)
   )
     throw new Error('Picture animation controls cannot be preserved.');
   function word24(bytes: Uint8Array, offset: number, value: number) {
@@ -43,27 +70,16 @@ export function encodePictureAnimation(
     if (!Number.isInteger(duration) || duration < 1 || duration > 0xffffff)
       throw new Error('Picture frame timing cannot be preserved.');
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const text = (start: number) => String.fromCharCode(...bytes.subarray(start, start + 4));
     if (
       bytes.length < 12 ||
-      text(0) !== 'RIFF' ||
-      text(8) !== 'WEBP' ||
+      readChunkType(bytes, 0) !== 'RIFF' ||
+      readChunkType(bytes, 8) !== 'WEBP' ||
       view.getUint32(4, true) + 8 !== bytes.length
     )
       throw new Error('This browser cannot encode WebP animation frames.');
-    const images: Uint8Array<ArrayBuffer>[] = [];
-    let offset = 12;
-    for (; offset + 8 <= bytes.length; ) {
-      const type = text(offset);
-      const size = view.getUint32(offset + 4, true);
-      const end = offset + 8 + size + (size % 2);
-      if (end > bytes.length) throw new Error('Invalid encoded picture frame.');
-      if (['ALPH', 'VP8 ', 'VP8L'].includes(type)) images.push(bytes.subarray(offset, end));
-      if (type === 'ALPH' || (type === 'VP8L' && bytes[offset + 12] & 0x10)) alpha = true;
-      offset = end;
-    }
-    if (offset !== bytes.length || !images.length)
-      throw new Error('Invalid encoded picture frame.');
+    const frame = readFrameImageChunks(bytes, view);
+    if (frame.alpha) alpha = true;
+    const { images } = frame;
     const control = new Uint8Array(16);
     word24(control, 6, width - 1);
     word24(control, 9, height - 1);

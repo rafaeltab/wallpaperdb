@@ -2,12 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { t3Execution, t3Observations, t3Restacker } from '../src/adapters/t3/index.js';
 import { fileStore, sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
-import { retainManualRepair } from '../src/capabilities/job/manual-repair.js';
+import { Execution, Issues, Job, JobLive, JobStore, Time } from '../src/capabilities/job/index.js';
 import { initializeState } from '../src/platform/index.js';
 import { protocol } from './fixtures/setup.js';
 import { websocketProtocol } from './fixtures/websocket.js';
@@ -17,15 +17,53 @@ it('retains a manual repair boundary from a provider run in the durable store', 
   try {
     initializeState(directory);
     const store = fileStore(directory);
-    const stage = {
-      index: 0,
-      stage: 'implementation' as const,
-      threadId: 'owner',
-      commit: 'a'.repeat(40),
-      previousRunId: null,
-    };
-    const run = { id: 'run', ordinal: 38, ordinalSource: 'provider', startedAt: 1000 };
-    await Effect.runPromise(retainManualRepair(store, stage, run));
+    const base = 'a'.repeat(40);
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(JobStore, store),
+      Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
+      Layer.succeed(Issues, {
+        inspect: () =>
+          Effect.succeed({
+            open: true,
+            author: 'rafaeltab',
+            labels: ['ready-for-agent'],
+            blockers: [],
+            blockersReady: true,
+            url: 'https://github.com/rafaeltab/wallpaperdb/issues/751',
+          }),
+        pullRequest: () => Effect.succeed({ kind: 'absent' }),
+      }),
+      Layer.succeed(Execution, {
+        launch: () => Effect.succeed({ kind: 'submitted', threadId: 'owner' }),
+        interrupt: () => Effect.void,
+        sendStage: () => Effect.die('Incomplete implementation must not send a successor'),
+        observe: (intent) =>
+          Effect.succeed({
+            kind: 'found',
+            threadId: 'owner',
+            status: 'completed',
+            worktree: '/worker',
+            branch: intent.branch,
+            model: 'gpt-6.1-sol',
+            run: { id: 'run', ordinal: 38, ordinalSource: 'provider', startedAt: 1000 },
+          }),
+        inspectStage: () =>
+          Effect.succeed({
+            runId: 'run',
+            ordinal: 38,
+            commit: base,
+            stageIndex: 0,
+            accepted: false,
+          }),
+      })
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const job = yield* Job;
+        yield* job.start({ issue: 751, base, context: '' });
+        yield* job.status();
+      }).pipe(Effect.provide(JobLive.pipe(Layer.provide(dependencies))))
+    );
     expect(await Effect.runPromise(store.readControl())).toMatchObject({
       manualRepair: { index: 0, threadId: 'owner', run: { id: 'run', ordinal: 38 } },
     });

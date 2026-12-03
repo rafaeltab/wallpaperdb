@@ -410,7 +410,11 @@ export const PlanningDiscovery = Context.Service<PlanningDiscovery>(
 );
 
 type RepairObservation =
-  | { readonly kind: 'pending' | 'superseded' | 'closed' }
+  | { readonly kind: 'pending' | 'closed' }
+  | {
+      readonly kind: 'superseded';
+      readonly live?: Pick<PublishedRebase, 'branch' | 'head' | 'target'>;
+    }
   | { readonly kind: 'passing'; readonly head: string }
   | {
       readonly kind: 'failed';
@@ -497,6 +501,7 @@ export interface CiFailureEvidence {
 }
 
 export interface ObservedCiFailure extends CiFailureEvidence {
+  readonly url: string;
   readonly branch: string;
   readonly target: string;
 }

@@ -464,20 +464,21 @@ export function githubIssues(
         )(intent, purpose, owningUrl);
         if (purpose) return observed;
         if (observed.kind === 'found') {
-          const managed = rebases.find((rebase) =>
-            matchesRebasedPull(rebase, intent.branch, observed)
+          const comparison = rebases.find(
+            ({ url, branch, target }) =>
+              url === observed.url && branch === intent.branch && target === observed.base
           );
-          if (managed) {
-            if (config.recordCiFailure && observed.ci?.failingNames?.length)
-              yield* config.recordCiFailure({
-                pr: managed.pr,
-                head: managed.head,
-                branch: managed.branch,
-                target: managed.target,
-                checks: observed.ci.failingNames,
-              });
+          if (comparison && config.recordCiFailure && observed.ci?.failingNames?.length)
+            yield* config.recordCiFailure({
+              pr: comparison.pr,
+              url: observed.url,
+              head: observed.commit,
+              branch: comparison.branch,
+              target: comparison.target,
+              checks: observed.ci.failingNames,
+            });
+          if (rebases.some((rebase) => matchesRebasedPull(rebase, intent.branch, observed)))
             return observed;
-          }
         }
         const blocked = yield* contextualPromise({
           try: (signal) =>

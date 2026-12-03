@@ -35,6 +35,8 @@ describe('Resolver', () => {
     'foo-.example',
     'foo.123',
     `${'a'.repeat(64)}.example`,
+    // Thirty-two supplementary letters occupy 64 UTF-16 code units.
+    `${'\u{10400}'.repeat(32)}.example`,
     Array.from({ length: 5 }, () => 'a'.repeat(52)).join('.'),
   ])('rejects invalid bare hostname %j as an invalid URL', async (input) => {
     await expect(resolveUrlIpv4(input)).rejects.toMatchObject({ code: 'ERR_INVALID_URL' });

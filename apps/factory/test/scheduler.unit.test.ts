@@ -3631,6 +3631,8 @@ it.each([
   { kind: 'a retained selection', lateFailure: true, rejectedStart: false, optional: false },
   { kind: 'a retained selection', lateFailure: true, rejectedStart: false, optional: true },
   { kind: 'a retained selection', lateFailure: false, rejectedStart: true, optional: false },
+  { kind: 'a manual start', lateFailure: false, rejectedStart: false, optional: false },
+  { kind: 'a manual start', lateFailure: true, rejectedStart: false, optional: false },
 ])(
   'checks $kind on a rebased stack (late CI failure: $lateFailure, optional tip: $optional, rejected start: $rejectedStart)',
   async ({ kind, lateFailure, rejectedStart, optional }) => {
@@ -3756,7 +3758,7 @@ it.each([
             base: { kind: 'pr', issue: 4, pr: 43, head: tip, includes: [3] },
           },
         ]);
-      } else {
+      } else if (kind === 'a retained selection') {
         const state = factory.snapshot();
         expect(
           await Effect.runPromise(
@@ -3801,14 +3803,22 @@ it.each([
         );
       }
       if (rejectedStart) factory.rejectStart(1);
-      const result = await tick();
+      const manual = kind === 'a manual start';
+      if (manual) {
+        const started = await factory.run((scheduler) =>
+          scheduler.start({ issue: 1, base, context: '' })
+        );
+        expect(started.kind).toBe(lateFailure ? 'rejected' : 'job');
+      }
+      const result = manual ? await factory.run((scheduler) => scheduler.status()) : await tick();
       if (lateFailure || rejectedStart) {
         expect(result.state.admissions.map(({ issue }) => issue).sort((a, b) => a - b)).toEqual([
           3, 4,
         ]);
-        expect(result.state.cycle?.selected).toEqual([
-          { issue: 1, reason: 'Use the verified stack', includeCodeFromIssues: [4, 3] },
-        ]);
+        if (!manual)
+          expect(result.state.cycle?.selected).toEqual([
+            { issue: 1, reason: 'Use the verified stack', includeCodeFromIssues: [4, 3] },
+          ]);
         return;
       }
       expect(result.state.admissions).toContainEqual(
@@ -3816,7 +3826,7 @@ it.each([
           issue: 1,
           base: tip,
           ...(kind === 'an explicit action' ? { basePullRequest: 43 } : {}),
-          includeCodeFromIssues: [4, 3],
+          ...(manual ? {} : { includeCodeFromIssues: [4, 3] }),
         })
       );
     } finally {

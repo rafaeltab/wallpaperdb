@@ -3376,8 +3376,13 @@ it('lets a later plan consume the stable conflict action only after publication'
       action: { rebase: 'move', dependsOn: [] },
       state: 'running',
     });
-    factory.setIssues([issue(1), issue(3)]);
+    const consumer = { ...issue(3), blockers: [1], blockersReady: false };
+    factory.setIssues([issue(1), consumer]);
     factory.proposeActions([
+      {
+        ...implementationAction('consumer', 3, [id]),
+        base: { kind: 'action', id, issue: 1 },
+      },
       {
         id: 'restack',
         kind: 'rebase',
@@ -3390,7 +3395,7 @@ it('lets a later plan consume the stable conflict action only after publication'
     const preview = await factory.runtime.runPromise(
       Effect.flatMap(Plan, (plan) => plan.preview())
     );
-    expect(preview.additions?.map(({ id }) => id)).toEqual(['restack']);
+    expect(preview.additions?.map(({ id }) => id)).toEqual(['consumer', 'restack']);
     await tick();
     expect(resolution()).toMatchObject({ action: { id }, state: 'running' });
     expect(submittedHeads).toEqual([]);
@@ -3400,6 +3405,7 @@ it('lets a later plan consume the stable conflict action only after publication'
 
     publish = true;
     factory.proposeActions([]);
+    factory.setObservedBase({ open: true, head: rewritten });
     await tick();
     expect(resolution()).toMatchObject({
       action: { id },
@@ -3410,6 +3416,27 @@ it('lets a later plan consume the stable conflict action only after publication'
     expect(factory.snapshot().actions?.find(({ action }) => action.id === 'move')).toMatchObject({
       state: 'published',
       result: { head: rewritten, rebase: { classification: 'complex' } },
+    });
+    expect(factory.launches).toEqual([1]);
+
+    const currentOwner = factory.statuses.get(1);
+    if (currentOwner?.kind !== 'job') throw new Error('Missing published job');
+    factory.statuses.set(1, {
+      ...currentOwner,
+      delivery: { stage: 'ci', commit: rewritten, ready: true, landed: false },
+    });
+    factory.setAvailableCode([{ issue: 1, pr: 42, commit: rewritten }], 42);
+    factory.setIssues([
+      issue(1),
+      {
+        ...consumer,
+        blockersReady: true,
+        prerequisite: { base: rewritten, prBase: 'topic', evidence: 'Fresh passing CI' },
+      },
+    ]);
+    await tick();
+    expect(factory.statuses.get(3)).toMatchObject({
+      intent: { base: rewritten, prBase: 'topic', basePullRequest: 42 },
     });
   } finally {
     await factory.runtime.dispose();

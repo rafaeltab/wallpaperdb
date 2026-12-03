@@ -5932,6 +5932,98 @@ it.each(['scheduler probe', 'owning read'] as const)(
   }
 );
 
+it.each(['supersession cleanup', 'an invalidated pass probe'] as const)(
+  'retains a restored head failure through %s',
+  async (path) => {
+    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+    const earlier = { pr: 42, url, head: 'c'.repeat(40), branch: 'topic', target: 'base-a' };
+    const later = { ...earlier, head: 'd'.repeat(40), target: 'base-b' };
+    const e2e = 'E2E Tests';
+    const audit = 'Optional audit';
+    let sawEarlierFailure = false;
+    const f = fixture(undefined, {}, undefined, {
+      observe: (comparison) =>
+        Effect.gen(function* () {
+          if (comparison.target === earlier.target)
+            return { kind: 'passing' as const, head: earlier.head, checks: [e2e] };
+          if (sawEarlierFailure) return { kind: 'superseded' as const, live: earlier };
+          sawEarlierFailure = true;
+          if (path === 'an invalidated pass probe')
+            yield* retainCiFailure(f.store, { ...later, checks: [e2e] });
+          return {
+            kind: 'superseded' as const,
+            live: earlier,
+            rawFailure: { head: earlier.head, checks: [audit] },
+          };
+        }),
+      run: () => Effect.die('Unexpected repair launch while the audit check is absent'),
+    });
+    const tick = () => f.run((scheduler) => scheduler.tick(base));
+    try {
+      await f.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+      );
+      f.setIssues([]);
+      f.proposeActions([]);
+      const state = f.snapshot();
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...state,
+            revision: state.revision + 1,
+            actions: [
+              repairSource(
+                earlier.head,
+                'earlier-base',
+                'main',
+                earlier.target,
+                base,
+                state.revision
+              ),
+              repairSource(
+                later.head,
+                'later-base',
+                earlier.target,
+                later.target,
+                earlier.head,
+                state.revision + 1
+              ),
+            ],
+          })
+        )
+      ).toBe(true);
+      await f.runtime.runPromise(retainCiFailure(f.store, { ...later, checks: [e2e] }));
+      if (path === 'supersession cleanup')
+        await f.runtime.runPromise(retainCiFailure(f.store, { ...earlier, checks: [e2e] }));
+      await tick();
+      expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+        expect.objectContaining({
+          pr: 42,
+          head: earlier.head,
+          checks: expect.arrayContaining([audit]),
+        })
+      );
+      if (path === 'an invalidated pass probe')
+        expect(
+          f.snapshot().actions?.find(({ action }) => action.id === 'earlier-base')
+        ).not.toHaveProperty('repairObservedRevision');
+      await f.reopen();
+      await tick();
+      await tick();
+      expect(f.snapshot().actions?.filter(({ state }) => state === 'published')).toHaveLength(2);
+      expect(
+        f
+          .snapshot()
+          .actions?.find(
+            ({ action }) => action.kind === 'ci-repair' && action.head === earlier.head
+          )
+      ).toMatchObject({ state: 'queued', failingChecks: expect.arrayContaining([audit]) });
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+
 it.each([false, true])(
   'preserves a reopened failure recorded during a closed read (already queued: %s)',
   async (alreadyQueued) => {

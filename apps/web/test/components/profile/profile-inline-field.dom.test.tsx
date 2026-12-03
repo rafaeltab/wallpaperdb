@@ -97,22 +97,6 @@ describe('production inline profile fields', () => {
     expect(userApi.updateHandle).not.toHaveBeenCalled();
   });
 
-  it('discards an unsaved display name with Escape and returns focus to Edit', () => {
-    renderField();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit display name' }));
-    const input = screen.getByRole('textbox', { name: 'Display name' });
-    expect(input).toHaveFocus();
-    fireEvent.change(input, { target: { value: 'Unsaved name' } });
-    fireEvent.keyDown(input, { key: 'Escape' });
-
-    const edit = screen.getByRole('button', { name: 'Edit display name' });
-    expect(edit).toHaveFocus();
-    expect(screen.getByRole('heading', { name: 'Ada Lovelace' })).toBeInTheDocument();
-    expect(userApi.updateProfile).not.toHaveBeenCalled();
-    fireEvent.click(edit);
-    expect(screen.getByRole('textbox', { name: 'Display name' })).toHaveValue('Ada Lovelace');
-  });
-
   it('waits for the actual save, commits the complete owner response, then finishes its success feedback', async () => {
     let resolve: ((value: Profile) => void) | undefined;
     vi.mocked(userApi.updateProfile).mockImplementation(

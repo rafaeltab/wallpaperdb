@@ -660,39 +660,45 @@ export async function runProtocol(
             { role: 'user', text: `Factory instruction ${operation}:resolve.` },
             {
               role: 'assistant',
+              ...(managedConflict ? { runId: 'prior-run' } : {}),
               text:
-                config.restack.outcome && !config.omitRecoveryClassification
-                  ? `<RESTACK>${config.restack.outcome}</RESTACK>`
-                  : 'unknown',
+                managedConflict && config.omitRecoveryClassification
+                  ? '<RESTACK>SIMPLE</RESTACK>'
+                  : !managedConflict && config.restack.outcome && !config.omitRecoveryClassification
+                    ? `<RESTACK>${config.restack.outcome}</RESTACK>`
+                    : 'unknown',
             },
             {
               role: 'assistant',
               runId: config.restack.staleRun ? 'prior-run' : 'resolve-run',
               text:
                 config.restack.question ??
-                JSON.stringify(
-                  config.legacyRecoveryInitial
-                    ? { operation, commit: head, outcome: '<RESTACK>SIMPLE</RESTACK>' }
-                    : {
-                        version: 1,
-                        kind: 'state',
-                        jobId:
-                          config.restack.stale || config.restack.wrongDelivery
-                            ? 'stale'
-                            : operation,
-                        implemented,
-                        base: config.restack.wrongBase ? config.base : onto,
-                        checked: config.recoveryChecked ?? head,
-                        reviewed: automatic && config.restack.review ? head : undefined,
-                        checks: {
-                          format: true,
-                          lint: true,
-                          tests: true,
-                          coverage: true,
-                          crap: true,
-                        },
-                      }
-                ),
+                (managedConflict && !config.omitRecoveryClassification
+                  ? `<RESTACK>${config.restack.outcome}</RESTACK>\n`
+                  : '') +
+                  JSON.stringify(
+                    config.legacyRecoveryInitial
+                      ? { operation, commit: head, outcome: '<RESTACK>SIMPLE</RESTACK>' }
+                      : {
+                          version: 1,
+                          kind: 'state',
+                          jobId:
+                            config.restack.stale || config.restack.wrongDelivery
+                              ? 'stale'
+                              : operation,
+                          implemented,
+                          base: config.restack.wrongBase ? config.base : onto,
+                          checked: config.recoveryChecked ?? head,
+                          reviewed: automatic && config.restack.review ? head : undefined,
+                          checks: {
+                            format: true,
+                            lint: true,
+                            tests: true,
+                            coverage: true,
+                            crap: true,
+                          },
+                        }
+                  ),
             },
           ],
         };
@@ -717,36 +723,54 @@ export async function runProtocol(
           const head = git(state.thread.worktreePath, 'rev-parse', 'HEAD');
           state.messages.push(
             { role: 'user', text: args[3] },
-            { role: 'assistant', text: `<RESTACK>${config.restack.outcome ?? 'SIMPLE'}</RESTACK>` },
+            ...(!state.managedConflict
+              ? [
+                  {
+                    role: 'assistant',
+                    text: `<RESTACK>${config.restack.outcome ?? 'SIMPLE'}</RESTACK>`,
+                  },
+                ]
+              : []),
             {
               role: 'assistant',
-              text: JSON.stringify(
-                config.legacyRecoveryReply
-                  ? {
-                      operation: state.operation,
-                      commit: head,
-                      outcome: '<RESTACK>SIMPLE</RESTACK>',
-                    }
-                  : {
-                      version: 1,
-                      kind: 'state',
-                      jobId:
-                        config.restack.stale || config.restack.wrongDelivery
-                          ? 'stale'
-                          : state.operation,
-                      implemented: state.implemented,
-                      base: config.restack.wrongBase ? config.base : state.onto,
-                      checked: head,
-                      reviewed: (
-                        state.automatic
-                          ? config.reconcileReview
-                          : phase === 'review' && config.restack.review
-                      )
-                        ? head
-                        : undefined,
-                      checks: { format: true, lint: true, tests: true, coverage: true, crap: true },
-                    }
-              ),
+              runId: state.thread.latestRunId,
+              text:
+                (state.managedConflict && phase === 'resolve' && !config.omitRecoveryClassification
+                  ? `<RESTACK>${config.restack.outcome}</RESTACK>\n`
+                  : '') +
+                JSON.stringify(
+                  config.legacyRecoveryReply
+                    ? {
+                        operation: state.operation,
+                        commit: head,
+                        outcome: '<RESTACK>SIMPLE</RESTACK>',
+                      }
+                    : {
+                        version: 1,
+                        kind: 'state',
+                        jobId:
+                          config.restack.stale || config.restack.wrongDelivery
+                            ? 'stale'
+                            : state.operation,
+                        implemented: state.implemented,
+                        base: config.restack.wrongBase ? config.base : state.onto,
+                        checked: head,
+                        reviewed: (
+                          state.automatic
+                            ? config.reconcileReview
+                            : phase === 'review' && config.restack.review
+                        )
+                          ? head
+                          : undefined,
+                        checks: {
+                          format: true,
+                          lint: true,
+                          tests: true,
+                          coverage: true,
+                          crap: true,
+                        },
+                      }
+                ),
             }
           );
           writeFileSync(path, JSON.stringify(state));

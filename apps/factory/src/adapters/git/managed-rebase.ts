@@ -151,7 +151,7 @@ export function gitRebaseSource(project: string): RebaseSource {
           return false;
         await retain(head, signal);
         return true;
-      }),
+      }).pipe(Effect.tapError((error) => Effect.logError(error))),
     publish: (branch, expected, head, classification) =>
       operation('publish-rebase-head', async (signal) => {
         if (!sha.test(expected) || !sha.test(head)) throw new Error('Invalid publication SHA');
@@ -183,7 +183,7 @@ export function gitRebaseSource(project: string): RebaseSource {
             return 'lease-rejected';
           throw cause;
         }
-      }),
+      }).pipe(Effect.tapError((error) => Effect.logError(error))),
   };
   async function removeWorktree(directory: string, worktree: string) {
     try {

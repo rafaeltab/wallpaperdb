@@ -77,8 +77,8 @@ export type ActionRecord = {
   readonly action: PlanAction;
   /** Failed check names retained on the CI repair's pinned head while checks rerun. */
   readonly failingChecks?: readonly string[];
-  /** Latest applicable failure observation, used to reject an older passing observation. */
-  readonly failureRevision?: number;
+  /** Schedule revision at the start of a CI observation that could publish a passing result. */
+  readonly ciPassProbe?: number;
   /** Latest applicable failure on a descendant verified against this repair's worker. */
   readonly advancedFailure?: { readonly head: string; readonly checks: readonly string[] };
   /** A terminal CI repair may still have an active worker to reconcile. */

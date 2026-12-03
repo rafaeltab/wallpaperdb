@@ -432,14 +432,28 @@ export const SchedulerLive = Layer.effect(
             (item) => item.issue === selection.issue
           )?.base;
           const inspect = () =>
-            withReceiptDispatch(() =>
-              issues.inspect(selection.issue, {
-                includeCodeFromIssues: selection.includeCodeFromIssues,
-                selectionBase,
-              })
-            );
-          let inspectedRevision = snapshot.state.revision;
+            Effect.gen(function* () {
+              while (
+                !snapshot.state.paused &&
+                snapshot.state.cycle?.requestId === cycle.requestId &&
+                snapshot.state.concurrency === cycle.concurrency &&
+                snapshot.state.allowance === cycle.allowance
+              ) {
+                const inspected = yield* withReceiptDispatch(() =>
+                  issues.inspect(selection.issue, {
+                    includeCodeFromIssues: selection.includeCodeFromIssues,
+                    selectionBase,
+                  })
+                );
+                if ((yield* store.read()).revision === snapshot.state.revision) return inspected;
+                snapshot = yield* readStatus();
+              }
+              return undefined;
+            });
           let inspected = yield* inspect();
+          if (!inspected) return;
+          if (snapshot.state.admissions.some((item) => item.issue === selection.issue)) continue;
+          let inspectedRevision = snapshot.state.revision;
           if (
             !eligible({
               ...inspected,
@@ -451,7 +465,7 @@ export const SchedulerLive = Layer.effect(
               'Accepted selection is no longer executable; gather and replan',
               { issue: selection.issue, reason: inspected.blockedReason }
             );
-            yield* replan(yield* store.read(), readStatus);
+            yield* replan(snapshot.state, readStatus);
             return;
           }
           if (!selectionBase) {
@@ -460,7 +474,7 @@ export const SchedulerLive = Layer.effect(
               return yield* Effect.fail(
                 new Unavailable({ operation: 'selection-base-missing', cause: selection.issue })
               );
-            const state = yield* store.read();
+            const state = snapshot.state;
             if (state.cycle?.requestId !== cycle.requestId) return;
             if (
               !(yield* saveCycle(
@@ -482,8 +496,10 @@ export const SchedulerLive = Layer.effect(
               includeCodeFromIssues: selection.includeCodeFromIssues,
               selectionBase,
             }) ?? Effect.void;
-            inspectedRevision = (yield* store.read()).revision;
+            snapshot = yield* readStatus();
             inspected = yield* inspect();
+            if (!inspected) return;
+            inspectedRevision = snapshot.state.revision;
           }
           // Retain blocked preparation for retry while independent selections can proceed.
           if (!dispatchable(inspected, snapshot.jobs)) continue;
@@ -491,6 +507,7 @@ export const SchedulerLive = Layer.effect(
           if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
           if (snapshot.state.revision !== inspectedRevision) {
             inspected = yield* inspect();
+            if (!inspected) return;
             if (!dispatchable(inspected, snapshot.jobs)) continue;
           }
           if (!inspected.prerequisite)

@@ -66,7 +66,7 @@ it('holds a new implementation when its PR base fails CI during provider prepara
         })
       ).pipe(Effect.provide(JobLive.pipe(Layer.provide(dependencies))))
     );
-  expect((await start()).kind).toBe('occupied');
+  expect(await start()).toEqual({ kind: 'occupied', launchDeferred: true });
   expect(launches).toBe(0);
   expect(await Effect.runPromise(store.read())).toBeNull();
   expect(await Effect.runPromise(store.launchClaim())).toBe('unclaimed');
@@ -76,6 +76,127 @@ it('holds a new implementation when its PR base fails CI during provider prepara
   expect((await start()).kind).toBe('job');
   expect(launches).toBe(1);
   expect(await Effect.runPromise(store.launchClaim())).toBe('claimed');
+});
+
+it('holds a fresh retry before recording a restart when its PR base fails during preparation', async () => {
+  const { ManagedRuntime } = await import('effect');
+  const { AgentReconciliationPolicy } = await import('../src/capabilities/job/index.js');
+  const store = controlledStore();
+  const intent = {
+    id: 'retry-owner',
+    issue: 723,
+    issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/723',
+    base: 'a'.repeat(40),
+    prBase: 'factory/parent',
+    actionId: 'original-implementation',
+    basePullRequest: 42,
+    branch: 'issue-723',
+    context: '',
+    createdAt: 0,
+    expectedStage: 'implementation' as const,
+  };
+  await Effect.runPromise(store.reserve(intent));
+  const stage = {
+    stage: 'implementation' as const,
+    threadId: 'old-thread',
+    commit: intent.base,
+  };
+  await Effect.runPromise(store.saveStage({ ...stage, index: 0, previousRunId: null }));
+  await Effect.runPromise(
+    store.saveStage({
+      ...stage,
+      index: 1,
+      previousRunId: 'run-1',
+      ordinal: 2,
+      resume: true,
+      receiptProtocol: 'delivery-v1',
+    })
+  );
+  let red = false;
+  let failDuringPreparation = true;
+  let launches = 0;
+  const dependencies = Layer.mergeAll(
+    Layer.succeed(JobStore, store),
+    Layer.succeed(AgentReconciliationPolicy, { limit: 0 }),
+    Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
+    Layer.succeed(Issues, {
+      pullRequest: () => Effect.succeed({ kind: 'absent' }),
+      inspect: () =>
+        Effect.sync(() => ({
+          open: true,
+          author: 'rafaeltab',
+          labels: ['ready-for-agent'],
+          blockers: [1],
+          blockersReady: !red,
+          url: intent.issueUrl,
+          ...(!red && {
+            prerequisite: {
+              base: intent.base,
+              prBase: intent.prBase,
+              evidence: '[]',
+              pullRequest: 42,
+            },
+          }),
+        })),
+    }),
+    Layer.succeed(Execution, {
+      prepareLaunch: () =>
+        Effect.sync(() => {
+          red = failDuringPreparation;
+          return Effect.sync(() => {
+            launches++;
+            return { kind: 'uncertain' as const };
+          });
+        }),
+      launch: () => Effect.die('Expected prepared launch'),
+      sendStage: () => Effect.void,
+      interrupt: () => Effect.void,
+      observe: (active) =>
+        Effect.sync(() =>
+          launches
+            ? { kind: 'absent' as const }
+            : {
+                kind: 'found' as const,
+                threadId: 'old-thread',
+                status: 'failed' as const,
+                branch: active.branch,
+                worktree: '/worker',
+                model: 'gpt-6.1-sol',
+                run: { id: 'run-2', ordinal: 2 },
+              }
+        ),
+      inspectStage: (_active, request) =>
+        Effect.succeed({
+          stageIndex: request.index,
+          runId: 'run-2',
+          ordinal: 2,
+          commit: intent.base,
+          accepted: false,
+          idle: true,
+          worktreeClean: true,
+        }),
+    })
+  );
+  const runtime = ManagedRuntime.make(JobLive.pipe(Layer.provide(dependencies)));
+  try {
+    const job = await runtime.runPromise(Job);
+    const status = await runtime.runPromise(job.status());
+    if (status.kind !== 'job' || !status.retry) throw new Error('Missing supported fresh retry');
+    const command = { ...status.retry, jobId: intent.id };
+    expect(await runtime.runPromise(job.retry(command))).toEqual({ kind: 'rejected' });
+    expect(launches).toBe(0);
+    const control = await runtime.runPromise(store.readControl());
+    expect(control.restart).toBeUndefined();
+    expect(control.claimed).not.toContain(2);
+
+    red = false;
+    failDuringPreparation = false;
+    expect(await runtime.runPromise(job.retry(command))).toMatchObject({ kind: 'job' });
+    expect(launches).toBe(1);
+    expect((await runtime.runPromise(store.readControl())).restart).toEqual({ index: 2 });
+  } finally {
+    await runtime.dispose();
+  }
 });
 
 it('persists stage intent before launch, keeps uncertainty reserved, and reconciles without relaunch', async () => {
@@ -916,7 +1037,7 @@ it.each([
   }
 );
 
-it.each(['eligible', 'unauthorized', 'join-required'] as const)(
+it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] as const)(
   'reconciles an unclaimed launch after restart, state=%s',
   async (state) => {
     const store = controlledStore();
@@ -944,20 +1065,28 @@ it.each(['eligible', 'unauthorized', 'join-required'] as const)(
       }),
       Layer.succeed(Issues, {
         pullRequest: () => Effect.succeed({ kind: 'absent' }),
-        observeImplementationBase: () => Effect.succeed({ open: true, head: base, branch: prBase }),
+        observeImplementationBase: () =>
+          Effect.sync(() => ({
+            open: true,
+            head: eligibility === 'superseded' ? 'b'.repeat(40) : base,
+            branch: prBase,
+          })),
         inspect: () =>
-          Effect.succeed({
-            open: eligibility !== 'unauthorized',
-            author: 'rafaeltab',
-            labels: ['ready-for-agent'],
-            blockers: [],
-            blockersReady: eligibility === 'eligible',
-            joinRequired: eligibility === 'join-required',
-            url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-            prerequisite:
-              eligibility === 'eligible'
-                ? { base, prBase, pullRequest: 42, evidence: '[]' }
-                : undefined,
+          Effect.gen(function* () {
+            if (eligibility === 'claimed') yield* store.claimLaunch();
+            return {
+              open: eligibility !== 'unauthorized',
+              author: 'rafaeltab',
+              labels: ['ready-for-agent'],
+              blockers: [],
+              blockersReady: eligibility === 'eligible',
+              joinRequired: eligibility === 'join-required',
+              url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+              prerequisite:
+                eligibility === 'eligible'
+                  ? { base, prBase, pullRequest: 42, evidence: '[]' }
+                  : undefined,
+            };
           }),
       }),
       Layer.succeed(Execution, {
@@ -980,16 +1109,23 @@ it.each(['eligible', 'unauthorized', 'join-required'] as const)(
       );
     if (state === 'eligible') {
       eligibility = 'ci-pending';
-      await expect(start()).resolves.toEqual({ kind: 'occupied' });
+      await expect(start()).resolves.toEqual({ kind: 'occupied', launchDeferred: true });
       expect(await Effect.runPromise(store.read())).toBeNull();
       expect(launches).toBe(0);
       eligibility = 'eligible';
     }
     await expect(start()).rejects.toMatchObject({ operation: 'injected-claim-failure' });
     expect(launches).toBe(0);
-    await expect(Effect.runPromise(store.read())).resolves.toMatchObject({ actionId: 'first' });
+    const retained = await Effect.runPromise(store.read());
+    expect(retained).toMatchObject({ actionId: 'first' });
     loseClaim = false;
     eligibility = state;
+    if (state === 'claimed') {
+      await expect(start()).resolves.toEqual({ kind: 'occupied' });
+      expect(await Effect.runPromise(store.launchClaim())).toBe('claimed');
+      expect(launches).toBe(0);
+      return;
+    }
     if (state !== 'eligible') {
       const rejected = await start();
       expect(rejected).toMatchObject({
@@ -1002,9 +1138,14 @@ it.each(['eligible', 'unauthorized', 'join-required'] as const)(
       expect(launches).toBe(0);
       return;
     }
+    eligibility = 'ci-pending';
+    await expect(start()).resolves.toEqual({ kind: 'occupied', launchDeferred: true });
+    expect(await Effect.runPromise(store.launchClaim())).toBe('unclaimed');
+    expect(await Effect.runPromise(store.read())).toEqual(retained);
+    eligibility = 'eligible';
     await expect(start()).resolves.toMatchObject({
       kind: 'job',
-      intent: { actionId: 'first', base },
+      intent: { id: retained?.id, actionId: 'first', base },
     });
     await expect(start()).resolves.toEqual({ kind: 'occupied' });
     expect(launches).toBe(1);

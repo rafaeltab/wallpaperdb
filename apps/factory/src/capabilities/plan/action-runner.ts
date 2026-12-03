@@ -40,6 +40,7 @@ type ActionOutcome =
       readonly release?: boolean;
       readonly abandonedJobId?: string;
     };
+type ImplementationOutcome = ActionOutcome | { readonly kind: 'admission-deferred' };
 
 export interface ActionRunner {
   readonly repairEnabled: boolean;
@@ -69,7 +70,7 @@ export interface ActionRunner {
     admission: Start,
     allowStart: boolean,
     observedJob?: Status
-  ): Effect.Effect<ActionOutcome, Unavailable>;
+  ): Effect.Effect<ImplementationOutcome, Unavailable>;
 }
 
 export function actionRunner(
@@ -170,9 +171,11 @@ export function actionRunner(
             reason: 'Job rejected the reserved comparison',
             release: true,
           } as const;
-        return started.kind === 'occupied'
-          ? ({ kind: 'pending' } as const)
-          : implementationOutcome(action, started);
+        if (started.kind === 'occupied')
+          return started.launchDeferred
+            ? ({ kind: 'admission-deferred' } as const)
+            : ({ kind: 'pending' } as const);
+        return implementationOutcome(action, started);
       }),
   } satisfies Pick<ActionRunner, 'readPublication' | 'resolve' | 'run'>;
   return {

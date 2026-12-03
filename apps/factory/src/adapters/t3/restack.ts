@@ -450,31 +450,37 @@ export function t3Restacker(
       questionStartedAt: pending && 'startedAt' in pending ? pending.startedAt : undefined,
     };
   };
+  const resolution = z.object({ commit: sha, classification: z.enum(['SIMPLE', 'COMPLEX']) });
   const matchingResolution = (saved: unknown, head: string) =>
-    z
-      .object({ commit: z.literal(head), classification: z.enum(['SIMPLE', 'COMPLEX']) })
-      .safeParse(saved);
+    resolution.extend({ commit: z.literal(head) }).safeParse(saved);
+  const classificationOf = (outcome: string) =>
+    outcome === '<RESTACK>SIMPLE</RESTACK>' ? ('SIMPLE' as const) : ('COMPLEX' as const);
   const savedResolution = async (
     saved: unknown,
     observed: RecoveryObservation,
     head: string,
+    phase: 'resolve' | 'review',
+    outcome: string,
     signal?: AbortSignal
   ) => {
-    const accepted = matchingResolution(saved, head);
-    if (accepted.success) return accepted.data;
-    const delivery = await journal.read('review-delivery.json');
-    if (delivery && (await receipt(observed, 'review', head, signal)))
+    const accepted = resolution.safeParse(saved);
+    const sameHead = accepted.success && accepted.data.commit === head;
+    if (managed && phase === 'resolve' && accepted.success) {
+      const classification = accepted.data.classification;
+      if (!sameHead || classification !== classificationOf(outcome))
+        return {
+          phase: 'manual-recovery' as const,
+          active: false,
+          progress: sameHead
+            ? 'Resolution classification changed after acceptance'
+            : classification === 'COMPLEX'
+              ? 'Resolution head changed before focused review'
+              : 'Resolution head changed before publication',
+        };
+    }
+    if (sameHead) return accepted.data;
+    if (phase === 'review' && (await receipt(observed, 'review', head, signal)))
       return { commit: head, classification: 'COMPLEX' as const };
-    if (
-      managed &&
-      !delivery &&
-      z.object({ commit: sha, classification: z.literal('COMPLEX') }).safeParse(saved).success
-    )
-      return {
-        phase: 'manual-recovery' as const,
-        active: false,
-        progress: 'Resolution head changed before focused review',
-      };
     return { progress: 'Recovery head changed; incomplete' };
   };
   const acceptResolution = async (
@@ -485,8 +491,7 @@ export function t3Restacker(
   ) => {
     const accepted = await receipt(observed, 'resolve', head, signal);
     if (!accepted) return {};
-    const classification =
-      accepted.outcome === '<RESTACK>SIMPLE</RESTACK>' ? ('SIMPLE' as const) : ('COMPLEX' as const);
+    const classification = classificationOf(accepted.outcome);
     const result = { commit: head, classification };
     signal?.throwIfAborted();
     await journal.write('resolution.json', {
@@ -588,12 +593,13 @@ export function t3Restacker(
           progress: 'Recovery review delivery pending reconciliation',
         };
       const phase = reviewDelivery ? ('review' as const) : ('resolve' as const);
-      if (!head || !(await receipt(observed, phase, head, signal)))
+      const response = head ? await receipt(observed, phase, head, signal) : null;
+      if (!head || !response)
         return { ...pending, ...(await reconcile(observed, observed.run, phase, signal)) };
       return {
         ...pending,
         ...(saved
-          ? await savedResolution(saved, observed, head, signal)
+          ? await savedResolution(saved, observed, head, phase, response.outcome, signal)
           : await acceptResolution(observed, observed.run, head, signal)),
       };
     },

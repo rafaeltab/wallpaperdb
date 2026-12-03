@@ -84,53 +84,80 @@ function managedConflictOperation(f: Awaited<ReturnType<typeof persistentFixture
   return { source, rebase, request, checkpoint };
 }
 
-it('settles a complex candidate that changes before focused review is delivered', async () => {
-  const f = await persistentFixture({ conflict: true, restack: { outcome: 'COMPLEX' } });
-  try {
-    const { source, rebase, request, checkpoint } = managedConflictOperation(f);
-    const reviewing = await checkpoint(await checkpoint(await checkpoint()));
-    expect(reviewing.phase).toBe('reviewing');
+it.each([
+  {
+    classification: 'SIMPLE',
+    nextClassification: 'SIMPLE',
+    changeHead: true,
+    reason: 'Resolution head changed before publication',
+  },
+  {
+    classification: 'COMPLEX',
+    nextClassification: 'COMPLEX',
+    changeHead: true,
+    reason: 'Resolution head changed before focused review',
+  },
+  {
+    classification: 'SIMPLE',
+    nextClassification: 'COMPLEX',
+    changeHead: false,
+    reason: 'Resolution classification changed after acceptance',
+  },
+] as const)(
+  'settles a superseded resolution: $reason',
+  async ({ classification, nextClassification, changeHead, reason }) => {
+    const f = await persistentFixture({ conflict: true, restack: { outcome: classification } });
+    try {
+      const { source, rebase, request, checkpoint } = managedConflictOperation(f);
+      const conflicted = await checkpoint(await checkpoint());
+      const accepted = await checkpoint(conflicted);
+      expect(accepted.phase).toBe(classification === 'COMPLEX' ? 'reviewing' : 'replayed');
+      // A restart may precede the durable write of an accepted simple replay.
+      const retained = classification === 'COMPLEX' ? accepted : conflicted;
 
-    // A follow-up in the same worker creates a valid replay at a new head
-    // while Factory holds the earlier candidate for review.
-    const path = join(f.host.directory, 'restacker.json');
-    const worker = JSON.parse(await readFile(path, 'utf8'));
-    const worktree = worker.thread.worktreePath;
-    await writeFile(join(worktree, 'shared.txt'), 'Follow-up resolution at a new head');
-    f.git('-C', worktree, 'commit', '-am', 'Revise the candidate before review');
-    const revised = f.git('-C', worktree, 'rev-parse', 'HEAD');
-    const runId = 'follow-up';
-    worker.thread.latestRunId = runId;
-    worker.thread.runCount += 1;
-    worker.messages.push({
-      role: 'assistant',
-      runId,
-      text:
-        '<RESTACK>COMPLEX</RESTACK>\n' +
-        JSON.stringify({
-          version: 1,
-          kind: 'state',
-          jobId: worker.operation,
-          implemented: '104',
-          base: f.d,
-          checked: revised,
-          checks: { format: true, lint: true, tests: true, coverage: true, crap: true },
-        }),
-    });
-    const updated = join(f.host.directory, 'restacker-updated.tmp');
-    await writeFile(updated, JSON.stringify(worker));
-    await rename(updated, path);
+      // A follow-up in the same worker changes the head or classification
+      // while Factory is still reconciling the previous accepted candidate.
+      const path = join(f.host.directory, 'restacker.json');
+      const worker = JSON.parse(await readFile(path, 'utf8'));
+      const worktree = worker.thread.worktreePath;
+      if (changeHead) {
+        await writeFile(join(worktree, 'shared.txt'), 'Follow-up resolution at a new head');
+        f.git('-C', worktree, 'commit', '-am', 'Revise the accepted candidate');
+      }
+      const revised = f.git('-C', worktree, 'rev-parse', 'HEAD');
+      const runId = 'follow-up';
+      worker.thread.latestRunId = runId;
+      worker.thread.runCount += 1;
+      worker.messages.push({
+        role: 'assistant',
+        runId,
+        text:
+          `<RESTACK>${nextClassification}</RESTACK>\n` +
+          JSON.stringify({
+            version: 1,
+            kind: 'state',
+            jobId: worker.operation,
+            implemented: '104',
+            base: f.d,
+            checked: revised,
+            checks: { format: true, lint: true, tests: true, coverage: true, crap: true },
+          }),
+      });
+      const updated = join(f.host.directory, 'restacker-updated.tmp');
+      await writeFile(updated, JSON.stringify(worker));
+      await rename(updated, path);
 
-    expect(await Effect.runPromise(rebase.advance(request, reviewing))).toEqual({
-      kind: 'failed',
-      reason: 'Resolution head changed before focused review',
-    });
-    expect(await Effect.runPromise(source.remoteHead('C'))).toBe(f.c);
-    expect(f.git('-C', worktree, 'rev-parse', 'HEAD')).toBe(revised);
-  } finally {
-    await f.close();
+      expect(await Effect.runPromise(rebase.advance(request, retained))).toEqual({
+        kind: 'failed',
+        reason,
+      });
+      expect(await Effect.runPromise(source.remoteHead('C'))).toBe(f.c);
+      expect(f.git('-C', worktree, 'rev-parse', 'HEAD')).toBe(revised);
+    } finally {
+      await f.close();
+    }
   }
-});
+);
 
 it('settles a cancelled managed worker while Git is stopped at a conflict', async () => {
   const f = await persistentFixture({ conflict: true, restack: { outcome: 'COMPLEX' } });

@@ -95,6 +95,7 @@ function fixture(
   let observedBase: { open: boolean; head: string } | undefined;
   let inspectGate: (issue: number) => Effect.Effect<void> = () => Effect.void;
   let statusGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
+  let captureBeforeStatusGate: (issue: number) => boolean = () => false;
   let launchGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
   let publicationRead: (issue: number) => Effect.Effect<void> = () => Effect.void;
   let observePlan:
@@ -132,9 +133,12 @@ function fixture(
                   : undefined;
               }).pipe(Effect.tap(() => publicationRead(number))),
             status: () =>
-              statusGate(number).pipe(
-                Effect.andThen(Effect.sync<Status>(() => statuses.get(number) ?? { kind: 'empty' }))
-              ),
+              Effect.suspend(() => {
+                const read = Effect.sync<Status>(() => statuses.get(number) ?? { kind: 'empty' });
+                return captureBeforeStatusGate(number)
+                  ? read.pipe(Effect.tap(() => statusGate(number)))
+                  : statusGate(number).pipe(Effect.andThen(read));
+              }),
             start: (command) =>
               Effect.sync(() => {
                 const prior = statuses.get(number);
@@ -376,6 +380,9 @@ function fixture(
     },
     afterPublicationRead: (work: typeof publicationRead) => {
       publicationRead = work;
+    },
+    captureStatusBeforeGate: (capture: typeof captureBeforeStatusGate) => {
+      captureBeforeStatusGate = capture;
     },
     duringRetainedObservation: (work: typeof retainedObservation) => {
       retainedObservation = work;
@@ -3277,199 +3284,249 @@ it.each(['after launch', 'during status', 'during the final status sweep'] as co
   }
 );
 
-it.each(['retained prerequisites', 'a retained admission', 'the final status sweep'] as const)(
-  'advances the late publication chain while observing %s',
-  async (phase) => {
-    const observingUnrelatedJob = Effect.runSync(Deferred.make<void>());
-    const releaseObservation = Effect.runSync(Deferred.make<void>());
-    const head = 'b'.repeat(40);
-    const rebasedHead = 'c'.repeat(40);
-    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
-    const retainedAdmission = phase === 'a retained admission';
-    let comparison = { head, target: 'old-base' };
-    const factory = fixture(
-      undefined,
-      {},
-      {
-        advance: ({ topic }) =>
-          Effect.sync(() => {
-            expect(topic).toEqual({ kind: 'pr', pr: 42, head });
-            comparison = { head: rebasedHead, target: 'main' };
-            return {
-              kind: 'published',
-              result: {
-                pr: 42,
-                url,
-                branch: 'factory/1',
-                head: rebasedHead,
-                previousHead: head,
-                previousTarget: 'old-base',
-                target: 'main',
-                onto: base,
-                previousChecks: [{ name: 'CI', state: 'passed' }],
-              },
-            } as const;
-          }),
-      }
-    );
-    const implementations = [1, 2].map((number) => implementationAction(`work-${number}`, number));
-    const admissions = implementations.map(({ issue, id }) => ({
-      issue,
-      actionId: retainedAdmission && issue === 2 ? undefined : id,
-      base,
-      context: '',
-      includeCodeFromIssues: [],
-    }));
-    try {
-      for (const admission of admissions) {
-        factory.statuses.set(admission.issue, {
-          kind: 'job',
-          intent: {
-            ...admission,
-            id: String(admission.issue),
-            branch: `factory/${admission.issue}`,
-            expectedStage: 'implementation',
-            issueUrl: issue(admission.issue).url,
-            createdAt: 0,
-          },
-          elapsedMs: 0,
-          execution: {
-            kind: 'unverified',
-            threadId: `thread-${admission.issue}`,
-            status: 'running',
-          },
-        });
-      }
-      factory.setIssues([
-        {
-          ...issue(3),
-          blockers: [1],
-          prerequisite: {
-            base: rebasedHead,
-            prBase: 'factory/1',
-            evidence: 'Prior passing CI',
-          },
+it.each([
+  'retained prerequisites',
+  'a retained admission',
+  'the final status sweep',
+  'an older owner read',
+] as const)('advances the late publication chain while observing %s', async (phase) => {
+  const observingUnrelatedJob = Effect.runSync(Deferred.make<void>());
+  const releaseObservation = Effect.runSync(Deferred.make<void>());
+  const olderReadStarted = Effect.runSync(Deferred.make<void>());
+  const releaseOlderRead = Effect.runSync(Deferred.make<void>());
+  const olderReadReturning = Effect.runSync(Deferred.make<void>());
+  const preparingConsumer = Effect.runSync(Deferred.make<void>());
+  const releasePreparation = Effect.runSync(Deferred.make<void>());
+  const head = 'b'.repeat(40);
+  const rebasedHead = 'c'.repeat(40);
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+  const retainedAdmission = phase === 'a retained admission';
+  const olderOwner = phase === 'an older owner read';
+  let comparison = { head, target: 'old-base' };
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic }) =>
+        (olderOwner ? Deferred.await(olderReadStarted) : Effect.void).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              expect(topic).toEqual({ kind: 'pr', pr: 42, head });
+              comparison = { head: rebasedHead, target: 'main' };
+              return {
+                kind: 'published',
+                result: {
+                  pr: 42,
+                  url,
+                  branch: 'factory/1',
+                  head: rebasedHead,
+                  previousHead: head,
+                  previousTarget: 'old-base',
+                  target: 'main',
+                  onto: base,
+                  previousChecks: [{ name: 'CI', state: 'passed' }],
+                },
+              } as const;
+            })
+          )
+        ),
+    }
+  );
+  const implementations = [1, 2].map((number) => implementationAction(`work-${number}`, number));
+  const admissions = implementations.map(({ issue, id }) => ({
+    issue,
+    actionId: retainedAdmission && issue === 2 ? undefined : id,
+    base,
+    context: '',
+    includeCodeFromIssues: [],
+  }));
+  try {
+    for (const admission of admissions) {
+      factory.statuses.set(admission.issue, {
+        kind: 'job',
+        intent: {
+          ...admission,
+          id: String(admission.issue),
+          branch: `factory/${admission.issue}`,
+          expectedStage: 'implementation',
+          issueUrl: issue(admission.issue).url,
+          createdAt: 0,
         },
-      ]);
-      factory.setAvailableCode([{ issue: 1, pr: 42, commit: rebasedHead }], 42);
-      factory.setObservedBase({ open: true, head: rebasedHead });
-      const state = factory.snapshot();
-      expect(
-        await Effect.runPromise(
-          factory.store.save({
-            ...state,
-            revision: state.revision + 1,
-            concurrency: 4,
-            allowance: 4,
-            admissions,
-            actions: [
-              ...implementations
-                .filter((action) => !retainedAdmission || action.issue === 1)
-                .map((action) => ({ state: 'running' as const, action })),
-              {
-                state: 'queued',
-                action: {
-                  kind: 'rebase',
-                  id: 'rebase',
-                  reason: 'Move the newly published implementation',
-                  dependsOn: ['work-1'],
-                  topic: { kind: 'action', id: 'work-1' },
-                  destination: { kind: 'branch', branch: 'main' },
-                },
+        elapsedMs: 0,
+        execution: {
+          kind: 'unverified',
+          threadId: `thread-${admission.issue}`,
+          status: 'running',
+        },
+      });
+    }
+    factory.setIssues([
+      {
+        ...issue(3),
+        blockers: [1],
+        prerequisite: {
+          base: rebasedHead,
+          prBase: 'factory/1',
+          evidence: 'Prior passing CI',
+        },
+      },
+    ]);
+    factory.setAvailableCode([{ issue: 1, pr: 42, commit: rebasedHead }], 42);
+    factory.setObservedBase({ open: true, head: rebasedHead });
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          concurrency: 4,
+          allowance: 4,
+          admissions,
+          actions: [
+            ...implementations
+              .filter((action) => !retainedAdmission || action.issue === 1)
+              .map((action) => ({ state: 'running' as const, action })),
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'rebase',
+                reason: 'Move the newly published implementation',
+                dependsOn: ['work-1'],
+                topic: { kind: 'action', id: 'work-1' },
+                destination: { kind: 'branch', branch: 'main' },
               },
-              {
-                state: 'queued',
-                action: {
-                  ...implementationAction('consumer', 3, ['rebase']),
-                  base: { kind: 'pr', issue: 1, pr: 42, head: rebasedHead },
-                },
+            },
+            {
+              state: 'queued',
+              action: {
+                ...implementationAction('consumer', 3, ['rebase']),
+                base: { kind: 'pr', issue: 1, pr: 42, head: rebasedHead },
               },
-            ],
-          })
-        )
-      ).toBe(true);
-      const saveReceipt = () => {
-        const owner = factory.statuses.get(1);
-        if (owner?.kind !== 'job') throw new Error('Missing owning job');
-        const published: Status = {
-          ...owner,
-          publication: { pr: 42, url, commit: head },
-          delivery: {
-            stage: 'ci',
-            activity: 'waiting-for-ci',
-            active: true,
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    const saveReceipt = () => {
+      const owner = factory.statuses.get(1);
+      if (owner?.kind !== 'job') throw new Error('Missing owning job');
+      const published: Status = {
+        ...owner,
+        publication: { pr: 42, url, commit: head },
+        delivery: {
+          stage: 'ci',
+          activity: 'waiting-for-ci',
+          active: true,
+          commit: comparison.head,
+          ready: false,
+          landed: false,
+          pr: {
+            kind: 'found',
+            url,
             commit: comparison.head,
+            base: comparison.target,
             ready: false,
             landed: false,
-            pr: {
-              kind: 'found',
-              url,
-              commit: comparison.head,
-              base: comparison.target,
-              ready: false,
-              landed: false,
-            },
           },
-        };
-        factory.statuses.set(1, published);
-        return published;
+        },
       };
-      const hold = Deferred.succeed(observingUnrelatedJob, undefined).pipe(
-        Effect.andThen(Deferred.await(releaseObservation))
+      factory.statuses.set(1, published);
+      return published;
+    };
+    const hold = Deferred.succeed(observingUnrelatedJob, undefined).pipe(
+      Effect.andThen(Deferred.await(releaseObservation))
+    );
+    if (olderOwner) {
+      saveReceipt();
+      let captured = false;
+      factory.captureStatusBeforeGate((number) => {
+        if (number !== 1 || captured) return false;
+        captured = true;
+        return true;
+      });
+      factory.gateInspection((number) =>
+        number === 3
+          ? Deferred.succeed(preparingConsumer, undefined).pipe(
+              Effect.andThen(Deferred.await(releasePreparation))
+            )
+          : Effect.void
       );
-      if (phase === 'retained prerequisites') {
-        factory.duringRetainedObservation(
-          (observe) =>
-            observe?.((record) =>
-              Effect.gen(function* () {
-                yield* record?.(admissions[0], saveReceipt()) ?? Effect.void;
-                yield* hold;
-              })
-            ) ?? Effect.void
-        );
-      }
-      const reads = new Map<number, number>();
-      factory.gateStatus((number) =>
-        Effect.gen(function* () {
-          const count = (reads.get(number) ?? 0) + 1;
-          reads.set(number, count);
-          if (number === 1 && comparison.head === rebasedHead) {
-            saveReceipt();
-            return;
-          }
-          if (phase === 'retained prerequisites' || count !== 2) return;
-          if (number === 1 && !retainedAdmission) saveReceipt();
-          if (number === 2) {
-            if (retainedAdmission) saveReceipt();
-            yield* hold;
-          }
-        })
-      );
-      const ticking = factory.run((scheduler) => scheduler.tick(base));
-      try {
-        await Effect.runPromise(
-          Deferred.await(observingUnrelatedJob).pipe(Effect.timeout('2 seconds'))
-        );
-        await vi.waitFor(() => {
-          expect(factory.snapshot().actions).toMatchObject([
-            { action: { id: 'work-1' }, state: 'published' },
-            ...(retainedAdmission ? [] : [{ action: { id: 'work-2' }, state: 'running' }]),
-            { action: { id: 'rebase' }, state: 'published', result: { pr: 42, head: rebasedHead } },
-            { action: { id: 'consumer' }, state: 'running' },
-          ]);
-          expect(factory.launches).toEqual([3]);
-          expect(factory.statuses.get(3)).toMatchObject({ intent: { base: rebasedHead } });
-        });
-      } finally {
-        await Effect.runPromise(Deferred.succeed(releaseObservation, undefined));
-        const result = await ticking;
-        expect(result.jobs).toHaveLength(result.state.admissions.length);
-      }
-    } finally {
-      await factory.runtime.dispose();
     }
+    if (phase === 'retained prerequisites') {
+      factory.duringRetainedObservation(
+        (observe) =>
+          observe?.((record) =>
+            Effect.gen(function* () {
+              const read = Effect.sync(saveReceipt);
+              yield* record?.(admissions[0], read) ?? read;
+              yield* hold;
+            })
+          ) ?? Effect.void
+      );
+    }
+    const reads = new Map<number, number>();
+    factory.gateStatus((number) =>
+      Effect.gen(function* () {
+        const count = (reads.get(number) ?? 0) + 1;
+        reads.set(number, count);
+        if (olderOwner && count === 1) {
+          if (number === 1) {
+            yield* Deferred.succeed(olderReadStarted, undefined);
+            yield* Deferred.await(releaseOlderRead);
+            yield* Deferred.succeed(olderReadReturning, undefined);
+          } else if (number === 2) yield* hold;
+          return;
+        }
+        if (number === 1 && comparison.head === rebasedHead) {
+          saveReceipt();
+          return;
+        }
+        if (phase === 'retained prerequisites' || count !== 2) return;
+        if (number === 1 && !retainedAdmission) saveReceipt();
+        if (number === 2) {
+          if (retainedAdmission) saveReceipt();
+          yield* hold;
+        }
+      })
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await Effect.runPromise(
+        Deferred.await(observingUnrelatedJob).pipe(Effect.timeout('2 seconds'))
+      );
+      if (olderOwner) {
+        await Effect.runPromise(
+          Deferred.await(preparingConsumer).pipe(Effect.timeout('2 seconds'))
+        );
+        await Effect.runPromise(Deferred.succeed(releaseOlderRead, undefined));
+        await Effect.runPromise(
+          Deferred.await(olderReadReturning).pipe(Effect.timeout('2 seconds'))
+        );
+        await Effect.runPromise(Deferred.succeed(releasePreparation, undefined));
+      }
+      await vi.waitFor(() => {
+        expect(factory.snapshot().actions).toMatchObject([
+          { action: { id: 'work-1' }, state: 'published' },
+          ...(retainedAdmission ? [] : [{ action: { id: 'work-2' }, state: 'running' }]),
+          { action: { id: 'rebase' }, state: 'published', result: { pr: 42, head: rebasedHead } },
+          { action: { id: 'consumer' }, state: 'running' },
+        ]);
+        expect(factory.launches).toEqual([3]);
+        expect(factory.statuses.get(3)).toMatchObject({ intent: { base: rebasedHead } });
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(olderReadStarted, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseOlderRead, undefined));
+      await Effect.runPromise(Deferred.succeed(releasePreparation, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseObservation, undefined));
+      const result = await ticking;
+      expect(result.jobs).toHaveLength(result.state.admissions.length);
+    }
+  } finally {
+    await factory.runtime.dispose();
   }
-);
+});
 
 it('preserves a current recovery claim after receipt capacity has been observed', async () => {
   const capacityRead = Effect.runSync(Deferred.make<void>());

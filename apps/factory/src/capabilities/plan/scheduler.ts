@@ -1,7 +1,7 @@
 import { actionRunner } from './action-runner.js';
 import { hasRebaseInputs, isImplementation } from './action-plan.js';
 import { ManagedRebase } from '../rebase/index.js';
-import { actionScheduler } from './action-scheduler.js';
+import { actionScheduler, type ObserveRecoveries } from './action-scheduler.js';
 import { Deferred, Effect, Exit, Layer, Option, Semaphore, Random } from 'effect';
 import {
   Issues,
@@ -99,9 +99,9 @@ export const SchedulerLive = Layer.effect(
         const jobs: Status[] = [];
         for (const admission of state.admissions) {
           const job = yield* pool.job(admission.issue);
-          const current = yield* job.status();
+          const read = job.status();
+          const current = yield* observeAdmission?.(admission, read) ?? read;
           jobs.push(current);
-          yield* observeAdmission?.(admission, current) ?? Effect.void;
         }
         const abandoned = jobs.flatMap((job, index) =>
           job.kind === 'job' &&
@@ -147,12 +147,13 @@ export const SchedulerLive = Layer.effect(
       });
     const retainedStatus = (): Effect.Effect<ScheduleStatus, Unavailable> =>
       observations?.retained?.() ?? Effect.map(store.read(), (state) => ({ state, jobs: [] }));
-    const status = (observeAdmission?: ObserveAdmission) =>
+    const status = (observeAdmission?: ObserveAdmission, observeRecoveries?: ObserveRecoveries) =>
       permissions?.automationBlocked
         ? retainedStatus()
         : Effect.gen(function* () {
             const snapshot = yield* observe(yield* store.read(), observeAdmission);
-            const recoveries = yield* issues.recoveries?.() ?? Effect.succeed([]);
+            const read = issues.recoveries?.() ?? Effect.succeed([]);
+            const recoveries = yield* observeRecoveries?.(read) ?? read;
             const remaining = snapshot.state.recovering?.filter(
               (number) => !recoveries.some((item) => item.issue === number && item.active !== false)
             );
@@ -275,11 +276,10 @@ export const SchedulerLive = Layer.effect(
         for (const admission of state.admissions) {
           if (admission.actionId) continue;
           const job = yield* pool.job(admission.issue);
-          const current = yield* withReceiptDispatch((record) =>
-            job
-              .status()
-              .pipe(Effect.tap((observed) => record?.(admission, observed) ?? Effect.void))
-          );
+          const current = yield* withReceiptDispatch((observe) => {
+            const read = job.status();
+            return observe?.(admission, read) ?? read;
+          });
           if (current.kind === 'empty') yield* job.start(admission);
         }
       });
@@ -289,9 +289,13 @@ export const SchedulerLive = Layer.effect(
       observeJob: (admission) => Effect.flatMap(pool.job(admission.issue), (job) => job.status()),
       reserve,
       hasCapacity: (snapshot) => available(snapshot, batchSlots(snapshot.state)),
+      readActiveRecoveries: () => issues.recoveries?.() ?? Effect.succeed([]),
     });
     const withReceiptDispatch = <A>(
-      work: (observeAdmission?: ObserveAdmission) => Effect.Effect<A, Unavailable>
+      work: (
+        observeAdmission?: ObserveAdmission,
+        observeRecoveries?: ObserveRecoveries
+      ) => Effect.Effect<A, Unavailable>
     ) =>
       Effect.gen(function* () {
         const state = yield* store.read();
@@ -307,8 +311,8 @@ export const SchedulerLive = Layer.effect(
           {
             kind: 'receipts',
             readRecoveries: issues.recoveries?.() ?? Effect.succeed([]),
-            observe: (observeAdmission) =>
-              Effect.exit(work(observeAdmission)).pipe(
+            observe: (observeAdmission, observeRecoveries) =>
+              Effect.exit(work(observeAdmission, observeRecoveries)).pipe(
                 Effect.flatMap((outcome) => Deferred.succeed(result, outcome)),
                 Effect.asVoid
               ),
@@ -401,8 +405,9 @@ export const SchedulerLive = Layer.effect(
       );
     const dispatch = (cycle: ExecutionCycle) =>
       Effect.gen(function* () {
+        const readStatus = () => Effect.flatMap(withReceiptDispatch(status), currentStatus);
         for (const selection of cycle.selected ?? []) {
-          let snapshot = yield* status();
+          let snapshot = yield* readStatus();
           if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
           if (snapshot.state.admissions.some((item) => item.issue === selection.issue)) continue;
           if (
@@ -413,7 +418,7 @@ export const SchedulerLive = Layer.effect(
               'Accepted selection invalidated by controls; gather and replan',
               { requestId: cycle.requestId, issue: selection.issue }
             );
-            yield* replan(snapshot.state);
+            yield* replan(snapshot.state, readStatus);
             return;
           }
           let selectionBase = snapshot.state.cycle?.bases?.find(
@@ -434,7 +439,7 @@ export const SchedulerLive = Layer.effect(
               'Accepted selection is no longer executable; gather and replan',
               { issue: selection.issue, reason: inspected.blockedReason }
             );
-            yield* replan(yield* store.read());
+            yield* replan(yield* store.read(), readStatus);
             return;
           }
           if (!selectionBase) {
@@ -446,13 +451,17 @@ export const SchedulerLive = Layer.effect(
             const state = yield* store.read();
             if (state.cycle?.requestId !== cycle.requestId) return;
             if (
-              !(yield* saveCycle(state, {
-                ...state.cycle,
-                bases: [
-                  ...(state.cycle.bases ?? []),
-                  { issue: selection.issue, base: selectionBase },
-                ],
-              }))
+              !(yield* saveCycle(
+                state,
+                {
+                  ...state.cycle,
+                  bases: [
+                    ...(state.cycle.bases ?? []),
+                    { issue: selection.issue, base: selectionBase },
+                  ],
+                },
+                readStatus
+              ))
             )
               return;
           }
@@ -468,7 +477,7 @@ export const SchedulerLive = Layer.effect(
           }
           // Retain blocked preparation for retry while independent selections can proceed.
           if (!dispatchable(inspected, snapshot.jobs)) continue;
-          snapshot = yield* status();
+          snapshot = yield* readStatus();
           if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
           if (!inspected.prerequisite)
             return yield* Effect.fail(
@@ -500,11 +509,14 @@ export const SchedulerLive = Layer.effect(
             state.admissions.some((admission) => admission.issue === item.issue)
           )
         )
-          yield* saveCycle(state, undefined);
+          yield* saveCycle(state, undefined, readStatus);
       });
-    const planCycle = (observeAdmission?: ObserveAdmission) =>
+    const planCycle = (
+      observeAdmission?: ObserveAdmission,
+      observeRecoveries?: ObserveRecoveries
+    ) =>
       Effect.gen(function* () {
-        const readStatus = () => status(observeAdmission);
+        const readStatus = () => status(observeAdmission, observeRecoveries);
         let snapshot = yield* readStatus();
         if (snapshot.state.paused) return snapshot;
         let cycle = snapshot.state.cycle;

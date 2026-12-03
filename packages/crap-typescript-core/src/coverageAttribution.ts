@@ -107,7 +107,16 @@ function matchesMethodDeclaration(entry: FunctionCoverageUnit, method: MethodDes
     declaration !== undefined &&
     declaration.line === method.startLine &&
     (!entry.name || entry.name.startsWith("(") || entry.name === method.functionName) &&
-    method.functionSpan !== undefined
+    method.functionSpan !== undefined &&
+    // A callback in a default parameter can share the declaration line, but
+    // its reported body ends before the enclosing function's body starts.
+    (entry.spanSource !== "loc" ||
+      comparePosition(
+        entry.span.endLine,
+        entry.span.endColumn,
+        method.bodySpan.startLine,
+        method.bodySpan.startColumn,
+      ) > 0)
   );
 }
 

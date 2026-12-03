@@ -3,12 +3,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  CoverageReportParseError,
-  coverageForMethods,
-  parseCoverageReport,
-} from "../src/istanbul.js";
-import { parseFileMethods } from "../src/parser.js";
+import { coverageForMethods, parseCoverageReport, parseFileMethods } from "../src/index.js";
+import { CoverageReportParseError } from "../src/istanbul.js";
 import { createTempDir, disposeTempDir, writeProjectFiles } from "./testUtils.js";
 
 const tempDirs: string[] = [];
@@ -790,6 +786,54 @@ export function enumDeclOnly(): void {
         statement: { percent: 100.0, status: "measured", reason: null },
         branch: { percent: 100.0, status: "measured", reason: null },
       },
+    ]);
+  });
+
+  it("attributes coverage separately to a generator and its default callback", async () => {
+    const projectRoot = await createTempDir("crap-coverage-");
+    tempDirs.push(projectRoot);
+    await writeProjectFiles(projectRoot, {
+      "src/sample.ts": `export const run = (function* (isStopping = () => false) {
+  yield isStopping();
+});
+`,
+      "coverage/coverage-final.json": JSON.stringify({
+        "src/sample.ts": {
+          statementMap: {
+            0: { start: { line: 2, column: 2 }, end: { line: 2, column: 21 } },
+            1: { start: { line: 1, column: 50 }, end: { line: 1, column: 55 } },
+          },
+          branchMap: {},
+          fnMap: {
+            0: {
+              name: "(anonymous_0)",
+              decl: { start: { line: 1, column: 20 }, end: { line: 1, column: 28 } },
+              // The remapped generator range starts at ")" before the source body's "{".
+              loc: { start: { line: 1, column: 55 }, end: { line: 3, column: 1 } },
+            },
+            1: {
+              name: "(anonymous_1)",
+              decl: { start: { line: 1, column: 44 }, end: { line: 1, column: 47 } },
+              loc: { start: { line: 1, column: 50 }, end: { line: 1, column: 55 } },
+            },
+          },
+          s: { 0: 1, 1: 0 },
+          b: {},
+          f: { 0: 1, 1: 0 },
+        },
+      }),
+    });
+
+    const methods = await parseFileMethods(path.join(projectRoot, "src/sample.ts"));
+    const [fileCoverage] = (
+      await parseCoverageReport(path.join(projectRoot, "coverage/coverage-final.json"), projectRoot)
+    ).values();
+
+    expect(
+      coverageForMethods(methods, fileCoverage).map(({ coverage }) => summarizeMetric(coverage)),
+    ).toEqual([
+      { percent: 100, status: "measured", reason: null },
+      { percent: 0, status: "measured", reason: null },
     ]);
   });
 

@@ -138,6 +138,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
       }),
   };
   const source: RebaseSource = {
+    retain: () => Effect.void,
     remoteHead: (branch) =>
       Effect.sync(() => {
         if (branch === 'main' && onDestinationRead) {
@@ -261,6 +262,71 @@ it('recovers publication after losing the retarget response and returns the obse
   });
   expect(f.get()).toMatchObject({ pushes: 1, edits: 1 });
 });
+
+it.each(['simple', 'complex'] as const)(
+  'reconciles an uncertain %s resolution and publishes the pinned comparison',
+  async (classification) => {
+    const f = fixture();
+    f.moveDestination(conflictBase);
+    const resolvedHead = commit('8');
+    let accepted = false;
+    let reviewed = false;
+    const ids = new Set<string>();
+    const service = () =>
+      managedRebase(f.host, f.source, {
+        resolve: ({ id, pr, comparison }) =>
+          Effect.gen(function* () {
+            ids.add(id);
+            expect(pr).toBe(42);
+            expect(comparison).toMatchObject({
+              expectedHead: old,
+              onto: conflictBase,
+              boundary: oldBase,
+            });
+            if (!accepted) {
+              accepted = true;
+              return yield* new Unavailable({ operation: 'lost-agent-response', cause: null });
+            }
+            return { kind: 'resolved', head: resolvedHead, classification } as const;
+          }),
+        review: ({ id }, head) =>
+          Effect.sync(() => {
+            ids.add(id);
+            expect(classification).toBe('complex');
+            expect(head).toBe(resolvedHead);
+            if (!reviewed) {
+              reviewed = true;
+              return { kind: 'pending' } as const;
+            }
+            return { kind: 'reviewed', head } as const;
+          }),
+      });
+    const conflicted = await prepare(service());
+    expect(conflicted).toMatchObject({ phase: 'conflicted' });
+    expect(f.get().pushes).toBe(0);
+    await expect(Effect.runPromise(service().advance(request, conflicted))).rejects.toThrow();
+    let resolved = await Effect.runPromise(service().advance(request, conflicted));
+    if (classification === 'complex') {
+      if (resolved.kind !== 'checkpoint') throw new Error('Missing review checkpoint');
+      expect(await Effect.runPromise(service().advance(request, resolved.progress))).toEqual({
+        kind: 'pending',
+      });
+      expect(f.get().pushes).toBe(0);
+      resolved = await Effect.runPromise(service().advance(request, resolved.progress));
+    }
+    if (resolved.kind !== 'checkpoint') throw new Error('Missing resolved head');
+    f.loseRetargetResponse();
+    await expect(
+      Effect.runPromise(service().advance(request, resolved.progress))
+    ).rejects.toThrow();
+    expect(await Effect.runPromise(service().advance(request, resolved.progress))).toMatchObject({
+      kind: 'published',
+      result: { pr: 42, head: resolvedHead, target: 'main', classification },
+    });
+    expect(f.get()).toMatchObject({ pushes: 1, edits: 1 });
+    expect(ids.size).toBe(1);
+  }
+);
 
 it('re-observes a rejected lease and preserves the other writer’s head and target', async () => {
   const f = fixture();

@@ -1,9 +1,10 @@
 import { Deferred, Effect, Fiber, Queue, Schedule, Semaphore } from 'effect';
 import type { ObserveAdmission, Start, Status, Unavailable } from '../job/index.js';
-import type { CleanRebase } from '../rebase/index.js';
+import type { PublishedRebase } from '../rebase/index.js';
 import type { ActionRecord, ImplementationAction, RebaseAction } from './action-contract.js';
 import {
   changedRebase,
+  conflictActionId,
   dependenciesPublished,
   failAction,
   filterRebasedCiWait,
@@ -44,7 +45,10 @@ type InFlight =
       readonly action: ImplementationAction;
       readonly fiber: Fiber.Fiber<ImplementationPreparation, Unavailable>;
     }
-  | { readonly kind: 'rebasing'; readonly fiber: Fiber.Fiber<CleanRebase | undefined, Unavailable> }
+  | {
+      readonly kind: 'rebasing';
+      readonly fiber: Fiber.Fiber<PublishedRebase | undefined, Unavailable>;
+    }
   | { readonly kind: 'launching' | 'observing'; readonly fiber: Fiber.Fiber<void, Unavailable> };
 
 function rebaseOverlaps(
@@ -91,11 +95,15 @@ export function actionScheduler({
         const action = state.actions?.find((record) => record.action.id === id);
         if (!action || action.state === 'failed' || action.state === 'published') return;
         const actions = state.actions ?? [];
+        const conflictId = conflictActionId(id);
         let next =
           'reason' in result
             ? failAction(actions, id, result.reason)
             : actions.map((record) =>
-                record.action.id === id
+                record.action.id === id ||
+                (record.state === 'running' &&
+                  record.action.kind === 'conflict-resolution' &&
+                  record.action.id === conflictId)
                   ? {
                       action: record.action,
                       state: 'published' as const,
@@ -111,7 +119,7 @@ export function actionScheduler({
             if (
               isImplementation(consumer) &&
               consumer.base.kind === 'action' &&
-              consumer.base.id === id
+              (consumer.base.id === id || consumer.base.id === conflictId)
             )
               next = failAction(next, consumer.id, unchangedRebaseBaseReason);
           }
@@ -372,7 +380,7 @@ export function actionScheduler({
         (id) => updateAction(id, { reason: 'Implementation admission was released' }),
         { discard: true }
       );
-      const refreshRebasedOwners = (rebase: CleanRebase) =>
+      const refreshRebasedOwners = (rebase: PublishedRebase) =>
         Effect.gen(function* () {
           const current = yield* snapshot();
           const plan = current.state.actions ?? [];
@@ -517,6 +525,7 @@ export function actionScheduler({
                 yield* updateAction(action.id, outcome);
                 if (outcome.kind !== 'published-pr') return;
                 observedPublications.add(action.id);
+                observedPublications.add(conflictActionId(action.id));
                 return changedRebase(outcome);
               }
               const progress = outcome.progress;
@@ -538,15 +547,27 @@ export function actionScheduler({
                   blocked.set(action.id, progress.comparison);
                   return;
                 }
+                const next: ActionRecord[] = actions.map((record) =>
+                  record.action.id === action.id ? { action, state: 'running', progress } : record
+                );
+                if (
+                  progress.phase === 'conflicted' &&
+                  !actions.some(({ action: entry }) => entry.id === conflictActionId(action.id))
+                )
+                  next.push({
+                    state: 'running',
+                    action: {
+                      id: conflictActionId(action.id),
+                      kind: 'conflict-resolution',
+                      reason: 'Git reported a conflict replaying the pinned topic',
+                      dependsOn: [action.id],
+                    },
+                  });
                 if (
                   yield* store.save({
                     ...current,
                     revision: current.revision + 1,
-                    actions: actions.map((record) =>
-                      record.action.id === action.id
-                        ? { action, state: 'running' as const, progress }
-                        : record
-                    ),
+                    actions: next,
                   })
                 )
                   return;
@@ -590,6 +611,7 @@ export function actionScheduler({
                   active.set(action.id, { kind: 'rebasing', fiber });
                   rebasing++;
                 } else if (
+                  action.kind === 'implement' &&
                   state === 'queued' &&
                   capacity &&
                   preparing < 4 &&

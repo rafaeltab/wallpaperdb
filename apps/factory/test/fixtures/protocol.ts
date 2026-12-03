@@ -588,11 +588,9 @@ export async function runProtocol(
       } else if (args[1] === 'start') {
         const prompt = args[3];
         const operation = matchProtocol(prompt, /Operation ([a-f0-9]+)\./)[1];
-        const implemented = matchProtocol(prompt, /issues\/(\d+)/)[1];
-        const [onto, parent] = matchProtocol(
-          prompt,
-          /git rebase --onto ([a-f0-9]+) ([a-f0-9]+)/
-        ).slice(1);
+        const managedConflict = prompt.includes('the PR number');
+        const implemented = matchProtocol(prompt, managedConflict ? /pull\/(\d+)/ : /issues\/(\d+)/)[1];
+        const [onto, parent] = matchProtocol(prompt, /--onto ([a-f0-9]+) ([a-f0-9]+)/).slice(1);
         const worktree = join(config.directory, `recovery-worker-${operation}`);
         git(
           config.repository,
@@ -629,6 +627,7 @@ export async function runProtocol(
           automatic || conflictCount > 0 ? `restacker-${operation}` : 'restacker';
         state = {
           automatic,
+          managedConflict,
           requestedThreadId,
           thread: {
             threadId: config.restack.responseThreadId ?? requestedThreadId,
@@ -757,23 +756,25 @@ export async function runProtocol(
           process.exit(0);
         }
         if (config.dropInitialReviewSend) throw new Error('Controlled undelivered initial review');
-        const { DatabaseSync } = await import('node:sqlite');
-        const shared = existsSync(join(config.directory, 'factory.sqlite'));
-        const database = new DatabaseSync(
-          join(config.directory, ...(shared ? [] : ['joins']), 'factory.sqlite'),
-          { readOnly: true }
-        );
-        try {
-          const snapshots = database
-            .prepare('SELECT value FROM records WHERE name = ? AND namespace LIKE ?')
-            .all('recovery-progress.json', shared ? 'joins/%' : '%')
-            .map((record) => JSON.parse(record.value as string));
-          writeFileSync(
-            join(config.directory, 'review-capacity-observed.json'),
-            JSON.stringify(snapshots)
+        if (!state.managedConflict) {
+          const { DatabaseSync } = await import('node:sqlite');
+          const shared = existsSync(join(config.directory, 'factory.sqlite'));
+          const database = new DatabaseSync(
+            join(config.directory, ...(shared ? [] : ['joins']), 'factory.sqlite'),
+            { readOnly: true }
           );
-        } finally {
-          database.close();
+          try {
+            const snapshots = database
+              .prepare('SELECT value FROM records WHERE name = ? AND namespace LIKE ?')
+              .all('recovery-progress.json', shared ? 'joins/%' : '%')
+              .map((record) => JSON.parse(record.value as string));
+            writeFileSync(
+              join(config.directory, 'review-capacity-observed.json'),
+              JSON.stringify(snapshots)
+            );
+          } finally {
+            database.close();
+          }
         }
         if (config.restack.repair) {
           writeFileSync(

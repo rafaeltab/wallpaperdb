@@ -171,7 +171,10 @@ export function actionRunner(
             : pullResult(action.destination, plan);
         if (!topic || !destination)
           return { kind: 'failed', reason: 'Published rebase input is unavailable' } as const;
-        const outcome = yield* managedRebase.advance({ topic, destination }, progress);
+        const outcome = yield* managedRebase.advance(
+          { topic, destination, actionId: action.id },
+          progress
+        );
         if (outcome.kind === 'checkpoint' && outcome.progress.phase === 'pinned') {
           const { branch, target } = outcome.progress.comparison;
           if (yield* issues.retainedPublicationPending?.([branch, target]) ?? Effect.succeed(false))

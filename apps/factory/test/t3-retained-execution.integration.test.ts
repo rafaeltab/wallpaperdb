@@ -6,10 +6,33 @@ import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { t3Execution, t3Observations, t3Restacker } from '../src/adapters/t3/index.js';
-import { sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
+import { fileStore, sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
+import { retainManualRepair } from '../src/capabilities/job/manual-repair.js';
 import { initializeState } from '../src/platform/index.js';
 import { protocol } from './fixtures/setup.js';
 import { websocketProtocol } from './fixtures/websocket.js';
+
+it('retains a manual repair boundary from a provider run in the durable store', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-retained-manual-repair-'));
+  try {
+    initializeState(directory);
+    const store = fileStore(directory);
+    const stage = {
+      index: 0,
+      stage: 'implementation' as const,
+      threadId: 'owner',
+      commit: 'a'.repeat(40),
+      previousRunId: null,
+    };
+    const run = { id: 'run', ordinal: 38, ordinalSource: 'provider', startedAt: 1000 };
+    await Effect.runPromise(retainManualRepair(store, stage, run));
+    expect(await Effect.runPromise(store.readControl())).toMatchObject({
+      manualRepair: { index: 0, threadId: 'owner', run: { id: 'run', ordinal: 38 } },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 it('observes a retained owning execution during an outage without invoking a T3 process or releasing completion safeguards', async () => {
   const git = await protocol();
@@ -190,7 +213,7 @@ it('keeps an uncertain recovery launch reserved while observation is unavailable
   }
 });
 
-it('reuses an unsent recovery attempt retained with the count for the same provider run', async () => {
+it.each([1, 38])('reuses an unsent recovery attempt at provider ordinal %i', async (ordinal) => {
   const host = await protocol({ persistentT3Reads: true });
   const previous = process.env.FACTORY_FIXTURE;
   process.env.FACTORY_FIXTURE = host.configFile;
@@ -212,7 +235,7 @@ it('reuses an unsent recovery attempt retained with the count for the same provi
   ]);
   try {
     await host.save({
-      restack: { outcome: 'SIMPLE', resolveRunCount: 22, resolveOrdinal: 38 },
+      restack: { outcome: 'SIMPLE', resolveRunCount: 22, resolveOrdinal: ordinal },
     });
     const recovery = t3Restacker(
       {

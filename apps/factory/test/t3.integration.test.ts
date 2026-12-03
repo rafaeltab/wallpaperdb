@@ -588,6 +588,59 @@ it('reads a question on a later native MCP activity page', () =>
       question: { id: 'q-page-2', text: 'Later question' },
     });
   }));
+it('waits for the owning ordinal before reporting a pending question as actionable', () =>
+  questionProtocol(async ({ host, adapter, intent }) => {
+    const activity = [
+      {
+        itemId: 'q',
+        runId: 'run-1',
+        sourceThreadId: 'thread-live',
+        visibility: 'local',
+        type: 'user_input_request',
+        status: 'waiting',
+        text: 'Choose?',
+      },
+    ];
+    const overrides = { status: 'waiting', pendingRequestCount: 1 };
+    await host.save({ overrides, activity, recentRuns: [] });
+    expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({
+      kind: 'unverified',
+      threadId: 'thread-live',
+      ownershipVerified: true,
+    });
+    await host.save({
+      overrides,
+      activity,
+      recentRuns: [{ runId: 'run-1', ordinal: 38, startedAt: null }],
+    });
+    expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({
+      kind: 'found',
+      run: { id: 'run-1', ordinal: 38 },
+      question: { id: 'q', text: 'Choose?' },
+    });
+  }));
+it('finds the shell-declared run below a hidden higher ordinal', () =>
+  questionProtocol(async ({ host, adapter, intent }) => {
+    await host.save({
+      overrides: { status: 'completed', runCount: 3 },
+      recentRuns: [
+        { runId: 'hidden-compaction', ordinal: 38, startedAt: null },
+        { runId: 'run-1', ordinal: 37, startedAt: null },
+      ],
+    });
+    expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({
+      kind: 'found',
+      run: { id: 'run-1', ordinal: 37 },
+    });
+  }));
+it('reports malformed provider ordinals as unavailable observations', () =>
+  questionProtocol(async ({ host, adapter, intent }) => {
+    await host.save({ recentRuns: [{ runId: 'run-1', ordinal: '38', startedAt: null }] });
+    await expect(Effect.runPromise(adapter.observe(intent))).rejects.toMatchObject({
+      _tag: 'Unavailable',
+      operation: 'observe',
+    });
+  }));
 it('decodes native MCP text envelopes when structured content is absent', () =>
   questionProtocol(async ({ host, adapter, intent }) => {
     await host.save({
@@ -674,7 +727,7 @@ it('targets cancellation to its owning thread with a stable job-specific native 
     ]);
   }));
 
-it('translates only the current owning run start and leaves missing timing unknown', async () => {
+it('translates the current owning run start and defers when the run is missing', async () => {
   const host = await protocol();
   const previous = process.env.FACTORY_FIXTURE;
   process.env.FACTORY_FIXTURE = host.configFile;
@@ -700,8 +753,8 @@ it('translates only the current owning run start and leaves missing timing unkno
     await host.save({
       overrides: { status: 'running', latestRunId: 'current-run', runCount: 2 },
       recentRuns: [
-        { runId: 'old-run', ordinal: 1, startedAt: '2026-11-19T12:00:00Z' },
         { runId: 'current-run', ordinal: 2, startedAt: '2026-11-19T13:00:00Z' },
+        { runId: 'old-run', ordinal: 1, startedAt: '2026-11-19T12:00:00Z' },
       ],
     });
     expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({
@@ -713,8 +766,9 @@ it('translates only the current owning run start and leaves missing timing unkno
       recentRuns: [{ runId: 'old-run', ordinal: 1, startedAt: '2026-11-19T12:00:00Z' }],
     });
     expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({
-      kind: 'found',
-      run: undefined,
+      kind: 'unverified',
+      threadId: 'thread-live',
+      ownershipVerified: true,
     });
   } finally {
     if (previous === undefined) delete process.env.FACTORY_FIXTURE;

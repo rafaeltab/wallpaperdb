@@ -1490,7 +1490,7 @@ export async function runProtocol(
         reply(config.mcpReply);
         process.exit(0);
       }
-      if (config.activityPages) {
+      if (config.activityPages && JSON.parse(args[2]).limit !== 1) {
         const position = JSON.parse(args[2]).afterPosition;
         reply({
           structuredContent: config.activityPages[position === undefined ? 0 : position + 1],
@@ -1537,13 +1537,15 @@ export async function runProtocol(
             recentRuns:
               omitOrdinal || !resourceExists
                 ? []
-                : (config.recentRuns ?? [
-                    {
-                      runId: config.overrides?.latestRunId ?? resource.latestRunId,
-                      ordinal: config.overrides?.runCount ?? resource.runCount,
-                      startedAt: null,
-                    },
-                  ]),
+                : (
+                    config.recentRuns ?? [
+                      {
+                        runId: config.overrides?.latestRunId ?? resource.latestRunId,
+                        ordinal: config.overrides?.runCount ?? resource.runCount,
+                        startedAt: null,
+                      },
+                    ]
+                  ).slice(0, input.runLimit),
             items: config.activity ?? [],
             hasMore: false,
             nextPosition: null,

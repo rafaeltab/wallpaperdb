@@ -209,6 +209,7 @@ export function stageExecution(
               base: result.base,
               runId: run.id,
               ordinal: run.ordinal,
+              ordinalSource: 'provider' as const,
               commit,
               accepted: true,
               idle: true,
@@ -294,6 +295,7 @@ function pendingRun(
   return {
     runId: run.id,
     ordinal: run.ordinal,
+    ordinalSource: 'provider' as const,
     commit: request.commit,
     accepted: false,
     waitingForGitHub,

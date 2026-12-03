@@ -46,7 +46,11 @@ export function retainManualRepair(
         yield* store.saveControl({
           ...control,
           revision: control.revision + 1,
-          manualRepair: { index: stage.index, threadId: stage.threadId, run },
+          manualRepair: {
+            index: stage.index,
+            threadId: stage.threadId,
+            run: { id: run.id, ordinal: run.ordinal },
+          },
         })
       )
         return;

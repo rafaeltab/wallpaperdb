@@ -129,12 +129,15 @@ it.each([
   { adoption: false, correction: undefined, scenario: 'unchanged ordinal' },
   { adoption: true, correction: undefined, scenario: 'adopted successor' },
   { adoption: false, correction: 'count', scenario: 'retained run count' },
+  { adoption: false, correction: 'lower', scenario: 'retained count above the provider ordinal' },
   { adoption: false, correction: 'provider', scenario: 'rescheduled provider run' },
 ])(
   'retains a closed request across unavailable observations with $scenario',
   async ({ adoption: adopted, correction }) => {
     const store = controlledStore();
+    const [originalOrdinal, providerOrdinal] = correction === 'lower' ? [38, 1] : [1, 38];
     let corrected = false;
+    let repeatQuestion = false;
     let closed = false;
     let unavailable = false;
     const dependencies = Layer.mergeAll(
@@ -170,14 +173,14 @@ it.each([
                   model: 'gpt-6.1-sol',
                   run: {
                     id: adopted && closed ? 'run-2' : 'run-1',
-                    ordinal: corrected ? 38 : adopted && closed ? 2 : 1,
+                    ordinal: corrected ? providerOrdinal : adopted && closed ? 2 : originalOrdinal,
                     ...(corrected || correction === 'provider'
                       ? { ordinalSource: 'provider' as const }
                       : {}),
                   },
                   ...(closed
                     ? { closedQuestions: [adopted ? 'q2' : 'q1'] }
-                    : corrected
+                    : corrected && !repeatQuestion
                       ? {}
                       : { question: { id: 'q1', text: 'Choose?', startedAt: 500 } }),
                 }
@@ -195,15 +198,21 @@ it.each([
     });
     if (correction) {
       expect((await Effect.runPromise(store.readControl())).answerWait).toMatchObject({
-        run: { id: 'run-1', ordinal: 1 },
+        run: { id: 'run-1', ordinal: originalOrdinal },
         question: { id: 'q1' },
       });
       corrected = true;
       await run(Effect.flatMap(Job, (job) => job.status()));
       expect((await Effect.runPromise(store.readControl())).answerWait).toMatchObject({
-        run: { id: 'run-1', ordinal: 38 },
+        run: { id: 'run-1', ordinal: providerOrdinal },
         question: { id: 'q1' },
         closed: undefined,
+      });
+      repeatQuestion = true;
+      await run(Effect.flatMap(Job, (job) => job.status()));
+      expect((await Effect.runPromise(store.readControl())).parked).toMatchObject({
+        run: { id: 'run-1', ordinal: providerOrdinal },
+        question: { id: 'q1' },
       });
     }
     if (adopted)
@@ -227,7 +236,7 @@ it.each([
     });
     if (correction)
       expect((await Effect.runPromise(store.readControl())).answerWait).toMatchObject({
-        run: { id: 'run-1', ordinal: 38 },
+        run: { id: 'run-1', ordinal: providerOrdinal },
         question: { id: 'q1' },
         closed: true,
       });

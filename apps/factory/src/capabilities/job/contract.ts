@@ -12,9 +12,9 @@ export const Time = Context.Service<Time>('wallpaperdb.factory.Time');
 export interface RunOrder {
   readonly id: string;
   readonly ordinal: number;
+  readonly ordinalSource?: 'provider';
 }
 export type ObservedRun = RunOrder & {
-  readonly ordinalSource?: 'provider';
   readonly startedAt?: number;
 };
 export interface ContinuationReceipt {
@@ -96,6 +96,8 @@ export type Observation =
       readonly kind: 'unverified';
       readonly threadId: string;
       readonly status: string;
+      /** The owning checkout is verified, but execution ordering is unavailable. */
+      readonly ownershipVerified?: true;
       /** Authenticated manual message boundary, reporting and receipt freshness only. */
       readonly manual?: { readonly runId: string };
       readonly run?: ObservedRun;
@@ -213,7 +215,7 @@ export interface Control {
   readonly parked?: {
     /** Reporting-only closure; never authorizes an answer continuation. */
     readonly closed?: boolean;
-    readonly run?: { readonly id: string; readonly ordinal: number; readonly startedAt?: number };
+    readonly run?: RunOrder;
     readonly index: number;
     readonly question: { readonly id: string; readonly text: string; readonly startedAt?: number };
   };
@@ -500,6 +502,7 @@ export interface StageEvidence {
   readonly dependencies?: readonly string[];
   readonly runId: string;
   readonly ordinal: number;
+  readonly ordinalSource?: 'provider';
   readonly commit: string;
   /** A current completed state verified against instruction history, complete inactivity and clean Git. */
   readonly accepted: boolean;

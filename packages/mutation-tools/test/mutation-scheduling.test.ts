@@ -193,15 +193,26 @@ test.skipIf(process.platform !== "linux")(
 				root,
 				`
 const { spawn } = require("node:child_process");
-const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 8000)"], {
-  detached: true,
-  stdio: "ignore"
-});
-child.unref();
-fs.writeFileSync(process.env.MUTATION_DISPATCH_LOG + ".pid", String(child.pid));
+const log = process.env.MUTATION_DISPATCH_LOG;
+const child = spawn(process.execPath, ["-e", ${JSON.stringify(`
+  const { spawn } = require("node:child_process");
+  const { writeFileSync } = require("node:fs");
+  process.on("message", () => {
+    const late = spawn(process.execPath, ["-e", "setTimeout(() => {}, 8000)"], {
+      detached: true,
+      stdio: "ignore"
+    });
+    late.unref();
+    writeFileSync(process.env.MUTATION_DISPATCH_LOG + ".late-pid", String(late.pid));
+    process.send("spawned");
+  });
+  setTimeout(() => process.exit(), 8000);
+`)}], { detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"] });
+fs.writeFileSync(log + ".pid", String(child.pid));
 process.on("SIGTERM", () => {
-  fs.appendFileSync(process.env.MUTATION_DISPATCH_LOG, "SIGTERM\\n");
-  process.exit(0);
+  fs.appendFileSync(log, "SIGTERM\\n");
+  child.once("message", () => process.exit(0));
+  child.send("spawn");
 });
 setInterval(() => {}, 1000);`,
 			);
@@ -222,18 +233,21 @@ setInterval(() => {}, 1000);`,
 				checkpointSaved: true,
 				stages: [{ workspace: "packages/alpha", outcome: "ci-deadline" }],
 			});
-			const pid = readFileSync(`${log}.pid`, "utf8");
-			const stat = `/proc/${pid}/stat`;
-			await expect
-				.poll(() => {
-					try {
-						return readFileSync(stat, "utf8").includes(") Z ");
-					} catch (error) {
-						if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
-						throw error;
-					}
-				})
-				.toBe(true);
+			for (const suffix of ["pid", "late-pid"]) {
+				const pid = readFileSync(`${log}.${suffix}`, "utf8");
+				const stat = `/proc/${pid}/stat`;
+				await expect
+					.poll(() => {
+						try {
+							return readFileSync(stat, "utf8").includes(") Z ");
+						} catch (error) {
+							if ((error as NodeJS.ErrnoException).code === "ENOENT")
+								return true;
+							throw error;
+						}
+					})
+					.toBe(true);
+			}
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

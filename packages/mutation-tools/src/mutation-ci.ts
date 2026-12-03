@@ -10,7 +10,7 @@ import {
 import { runBounded } from "./lib/mutation-process.ts";
 
 /** Turbo and Stryker can each put their children in separate process groups. */
-function descendants(parent: number) {
+function processTree(roots: number[]) {
 	const rows = execFileSync("ps", ["-eo", "pid=,ppid="], {
 		encoding: "utf8",
 		timeout: 1000,
@@ -18,10 +18,9 @@ function descendants(parent: number) {
 		.trim()
 		.split("\n")
 		.map((row) => row.trim().split(/\s+/).map(Number));
-	const processes = new Set([parent]);
+	const processes = new Set(roots);
 	for (const pid of processes)
 		for (const [child, owner] of rows) if (owner === pid) processes.add(child);
-	processes.delete(parent);
 	return [...processes].reverse();
 }
 
@@ -38,7 +37,11 @@ function turboShutdown() {
 	const owned = new Map<number, string>();
 	const remember = (pid: number) => {
 		try {
-			for (const child of descendants(pid)) {
+			const surviving = [...owned]
+				.filter(([child, start]) => processStart(child) === start)
+				.map(([child]) => child);
+			for (const child of processTree([pid, ...surviving])) {
+				if (child === pid) continue;
 				const start = processStart(child);
 				if (start) owned.set(child, start);
 			}

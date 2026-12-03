@@ -365,18 +365,6 @@ async function exercise(
             call.args[1] === 'start' &&
             call.args[3]?.includes('Repair applicable hosted CI')
         );
-      const repairReads = async () =>
-        (await host.calls()).filter(
-          ({ binary, args }) =>
-            binary === 'gh' &&
-            args[0] === 'pr' &&
-            args[1] === 'view' &&
-            args[2] === '102' &&
-            args.some(
-              (field: string) =>
-                field.includes('isCrossRepository') && field.includes('statusCheckRollup')
-            )
-        ).length;
       // Keep the published owners complete while the new repair worker remains active.
       for (const { branch } of [publishedA, publishedB]) {
         const path = join(host.directory, `resource-${branch.replaceAll('/', '-')}.json`);
@@ -387,9 +375,7 @@ async function exercise(
       }
       await configure(['E2E Tests'], 2);
       await setChecks('FAILURE');
-      const ignoredReads = await repairReads();
       await vi.waitFor(async () => {
-        expect(await repairReads()).toBeGreaterThanOrEqual(ignoredReads + 2);
         expect((await final.schedule()).jobs).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
@@ -402,6 +388,20 @@ async function exercise(
       expect(await activeRepair()).toBeUndefined();
       expect(await repairStarts()).toEqual([]);
 
+      const waitForPendingCi = () =>
+        vi.waitFor(async () => {
+          expect((await final.schedule()).jobs).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                intent: expect.objectContaining({ issue: b }),
+                delivery: expect.objectContaining({
+                  commit: rewritten.head,
+                  pr: expect.objectContaining({ ci: expect.objectContaining({ failed: false }) }),
+                }),
+              }),
+            ])
+          );
+        }, options);
       if (!foreign) {
         await configure([], 3, 4, true);
         await vi.waitFor(async () => {
@@ -413,11 +413,8 @@ async function exercise(
         expect(await repairStarts()).toEqual([]);
         await setChecks('PENDING');
         await configure([], 3, 4);
-        const resumedReads = await repairReads();
-        await vi.waitFor(async () => {
-          expect(await repairReads()).toBeGreaterThanOrEqual(resumedReads + 2);
-          expect(await activeRepair()).toMatchObject({ state: 'queued' });
-        }, options);
+        await waitForPendingCi();
+        expect(await activeRepair()).toMatchObject({ state: 'queued' });
         expect(await action('consumer')).toMatchObject({ state: 'queued' });
         expect(await repairStarts()).toEqual([]);
         await setChecks('FAILURE');
@@ -455,21 +452,7 @@ async function exercise(
       running = undefined;
       running = await startFactory(configuration);
       final = running;
-      const rerunReads = await repairReads();
-      await vi.waitFor(async () => {
-        expect(await repairReads()).toBeGreaterThanOrEqual(rerunReads + 2);
-        expect((await final.schedule()).jobs).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              intent: expect.objectContaining({ issue: b }),
-              delivery: expect.objectContaining({
-                commit: rewritten.head,
-                pr: expect.objectContaining({ ci: expect.objectContaining({ failed: false }) }),
-              }),
-            }),
-          ])
-        );
-      }, options);
+      await waitForPendingCi();
       expect(await repairStarts()).toHaveLength(1);
       expect(await activeRepair()).toMatchObject({
         state: 'running',

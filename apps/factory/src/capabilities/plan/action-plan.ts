@@ -274,7 +274,7 @@ export function failAction(
             failingChecks: record.failingChecks,
             failureObservedRevision: record.failureObservedRevision,
           }),
-          ...(record.advancedFailure && { advancedFailure: record.advancedFailure }),
+          ...(record.advancedFailures && { advancedFailures: record.advancedFailures }),
           ...(record.action.kind === 'ci-repair' &&
             record.state === 'running' && { repairSlot: true }),
           state: 'failed',
@@ -333,7 +333,7 @@ export function repairComparison(plan: readonly ActionRecord[], action: CiRepair
         (record.state === 'failed' || record.state === 'published') &&
         record.action.kind === 'ci-repair' &&
         record.action.dependsOn[0] === id &&
-        record.advancedFailure?.head === action.head
+        record.advancedFailures?.some(({ head }) => head === action.head)
     )
   )
     return undefined;

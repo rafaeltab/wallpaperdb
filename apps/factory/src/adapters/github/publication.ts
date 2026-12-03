@@ -4,6 +4,7 @@ import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { rebaseLineage, type PublishedRebase } from '../../capabilities/rebase/index.js';
 import { observeLanding } from './landing.js';
 import { contextualPromise, runInContext } from './context.js';
+import type { RecordCiFailure } from './prerequisites.js';
 import {
   checkMustPass,
   ciFailed,
@@ -53,7 +54,8 @@ export function publication(
   base: string,
   known?: KnownPublication,
   ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([]),
-  rebases: readonly PublishedRebase[] = []
+  rebases: readonly PublishedRebase[] = [],
+  recordCiFailure?: RecordCiFailure
 ): Issues['pullRequest'] {
   return (intent, purpose, owningUrl) =>
     contextualPromise({
@@ -131,14 +133,34 @@ export function publication(
           signal
         );
         const landing = await observeLanding(gh, pr, intent.issue, signal);
-        // Provider reads may outlive a settings save. Decide readiness and repair using the saved rules.
-        const ignored = await runInContext(ignoredCiChecks, signal);
+        const failed =
+          pr.state === 'OPEN'
+            ? pr.statusCheckRollup
+                .filter(ciFailed)
+                .map((check) => ('name' in check ? check.name : check.context))
+            : [];
+        const managedComparison = managed.find(
+          ({ url, target }) => url === pr.url && target === pr.baseRefName
+        );
+        const recorded =
+          recordCiFailure && managedComparison && failed.length
+            ? await runInContext(
+                recordCiFailure({
+                  pr: managedComparison.pr,
+                  url: pr.url,
+                  head: pr.headRefOid,
+                  branch: pr.headRefName,
+                  target: pr.baseRefName,
+                  checks: failed,
+                }),
+                signal
+              )
+            : undefined;
+        // Provider reads may outlive a settings save. Use the same rules as the recorder.
+        const ignored = recorded?.ignored ?? (await runInContext(ignoredCiChecks, signal));
         const checks = eligibleChecks(pr.statusCheckRollup, ignored);
         const passed = passingChecks(normalizeChecks(checks), ignored);
-        const failingNames =
-          pr.state === 'OPEN'
-            ? checks.filter(ciFailed).map((check) => ('name' in check ? check.name : check.context))
-            : [];
+        const failingNames = failed.filter((name) => !ignored.includes(name));
         const manual = publicationManual(pr, comparisonBase, landing.landed);
         return {
           ...identity,

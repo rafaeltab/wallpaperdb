@@ -4,12 +4,13 @@ import { comparisonChanged, type PublishedRebase } from '../rebase/index.js';
 import type { ActionRecord, CiRepairAction } from './action-contract.js';
 import { failAction, repairComparison } from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
-import type {
-  CiFailureEvidence,
-  ObservedCiFailure,
-  RepairObservation,
-  ScheduleStatus,
-  ScheduleStore,
+import {
+  observedRepairFailure,
+  type CiFailureEvidence,
+  type ObservedCiFailure,
+  type RepairObservation,
+  type ScheduleStatus,
+  type ScheduleStore,
 } from './contract.js';
 
 const reopenProbeInterval = 15 * 60 * 1000;
@@ -421,12 +422,19 @@ function retainChangedHeadFailure(
   plan: readonly ActionRecord[],
   source: RepairSource,
   { head, checks }: ObservedCiFailure,
-  revision: number
+  revision: number,
+  verifiedAction?: string
 ) {
   const active = activeRepair(latestAttempt(repairsFor(plan, source.id), source.comparison.head));
   if (active?.action.kind !== 'ci-repair') return plan;
   // Keep the failure before the scheduler learns whether this head belongs to the worker.
-  return recordAdvancedFailure(plan, active.action, { head, checks }, revision, false);
+  return recordAdvancedFailure(
+    plan,
+    active.action,
+    { head, checks },
+    revision,
+    active.action.id === verifiedAction
+  );
 }
 
 function stopRepair(
@@ -458,7 +466,11 @@ function stopRepair(
 }
 
 /** Record an authoritative failure under the policy of the saved revision. */
-export function retainCiFailure(store: ScheduleStore, observation: ObservedCiFailure) {
+export function retainCiFailure(
+  store: ScheduleStore,
+  observation: ObservedCiFailure,
+  verifiedAction?: string
+) {
   return Effect.gen(function* () {
     for (;;) {
       const state = yield* store.read();
@@ -487,7 +499,13 @@ export function retainCiFailure(store: ScheduleStore, observation: ObservedCiFai
         source.comparison.head === observation.head
           ? recordFailure(current, source, applicable, state.revision + 1)
           : {
-              plan: retainChangedHeadFailure(current, source, applicable, state.revision + 1),
+              plan: retainChangedHeadFailure(
+                current,
+                source,
+                applicable,
+                state.revision + 1,
+                verifiedAction
+              ),
               record: undefined,
             };
       if (actions === plan) return { state, record };
@@ -511,7 +529,8 @@ export function reconcileCiRepairs(
     update: (
       plan: readonly ActionRecord[],
       revision: number,
-      controlsRevision: number
+      controlsRevision: number,
+      ignoredChecks: readonly string[]
     ) => readonly ActionRecord[],
     whilePaused = false
   ) =>
@@ -522,7 +541,7 @@ export function reconcileCiRepairs(
         const plan = state.actions ?? [];
         const revision = state.revision + 1;
         const controlsRevision = state.controlsRevision ?? 0;
-        const next = update(plan, revision, controlsRevision);
+        const next = update(plan, revision, controlsRevision, state.ignoredCiChecks ?? []);
         if (next === plan) return undefined;
         if (yield* store.save({ ...state, revision, actions: next }))
           return { revision, controlsRevision };
@@ -697,6 +716,14 @@ export function reconcileCiRepairs(
               yield* runner.releaseRepair(active, comparison);
             return;
           }
+          const failure = observedRepairFailure(observed);
+          const retained = failure
+            ? yield* retainCiFailure(
+                store,
+                { ...comparison, ...failure },
+                observed.kind === 'pending' ? undefined : id
+              )
+            : undefined;
           if (observed.kind === 'passing') {
             const saved = yield* acceptPass(publication, observed, probe);
             if (saved && active && existing?.state === 'queued')
@@ -704,35 +731,30 @@ export function reconcileCiRepairs(
             if (saved || existing?.state !== 'running') return;
           }
           if (observed.kind === 'pending' && existing?.state !== 'running') return;
-          const current =
-            observed.kind === 'failed' && observed.head === head
-              ? (yield* retainCiFailure(store, { ...comparison, checks: observed.checks })).record
-              : existing;
+          const readyToRepair =
+            observed.kind === 'failed' && observed.head === head ? retained?.record : undefined;
+          const current = readyToRepair ?? existing;
           if (current?.action.kind !== 'ci-repair') return;
+          if (
+            !readyToRepair &&
+            current.state === 'queued' &&
+            (observed.kind !== 'failed' || observed.head === head)
+          )
+            return;
           const action = current.action;
-          const retainFailure = (failedHead: string, checks: readonly string[]) =>
-            failedHead === head
-              ? Effect.map(
-                  retainCiFailure(store, { ...comparison, checks }),
-                  ({ record }) => record?.state === 'running' && record.action.id === action.id
-                )
-              : Effect.map(
-                  replace(
-                    action.id,
-                    (records, revision) =>
-                      recordAdvancedFailure(
-                        records,
-                        action,
-                        { head: failedHead, checks },
-                        revision,
-                        true
-                      ),
-                    true
-                  ),
-                  Boolean
-                );
-          if (observed.kind === 'failed' && observed.head !== head)
-            yield* retainFailure(observed.head, observed.checks);
+          const retainFailure = (
+            failedHead: string,
+            checks: readonly string[],
+            verified?: boolean
+          ) =>
+            Effect.map(
+              retainCiFailure(
+                store,
+                { ...comparison, head: failedHead, checks },
+                verified ? action.id : undefined
+              ),
+              ({ record }) => record?.state === 'running' && record.action.id === action.id
+            );
           if (current.state !== 'running') {
             for (;;) {
               const snapshot = yield* status();
@@ -768,7 +790,7 @@ export function reconcileCiRepairs(
             }
           }
           const outcome = yield* runner.runRepair(action, plan, {
-            allowLaunch: observed.kind === 'failed',
+            allowLaunch: readyToRepair !== undefined,
             retainFailures: retainFailure,
             authorizeLaunch: () =>
               Effect.map(
@@ -804,50 +826,69 @@ export function reconcileCiRepairs(
               }).pipe(Effect.as(undefined))
             )
           );
-          if (final?.kind === 'passing') {
-            const saved = yield* acceptPass(publication, final, finalProbe, true);
-            if (saved) yield* runner.releaseRepair(action, comparison);
-            else yield* park();
-          } else if (final?.kind === 'failed') {
-            const retainFinal = (records: readonly ActionRecord[], revision: number) => {
-              const selected = repairSources(records).get(action.pr);
-              const attempt = probeRecord(records, publication);
-              if (
-                !sameRepairSource(selected, publication) ||
-                attempt?.state !== 'running' ||
-                attempt.action.id !== action.id
-              )
-                return records;
-              return final.head === head
-                ? recordFailure(
+          const finalFailure = observedRepairFailure(final);
+          const retainFinal = (
+            records: readonly ActionRecord[],
+            revision: number,
+            ignored: readonly string[],
+            stop: boolean
+          ) => {
+            const selected = repairSources(records).get(action.pr);
+            const attempt = probeRecord(records, publication);
+            if (
+              !finalFailure ||
+              !sameRepairSource(selected, publication) ||
+              attempt?.state !== 'running' ||
+              attempt.action.id !== action.id
+            )
+              return records;
+            const checks = finalFailure.checks.filter((name) => !ignored.includes(name));
+            if (!checks.length) return records;
+            const failure = { head: finalFailure.head, checks };
+            const retained =
+              failure.head === head
+                ? recordFailure(records, publication, { ...comparison, checks }, revision).plan
+                : recordAdvancedFailure(
                     records,
-                    publication,
-                    { ...comparison, checks: final.checks },
-                    revision
-                  ).plan
-                : recordAdvancedFailure(records, action, final, revision, true);
-            };
-            const failed = yield* replace(action.id, (records, revision, controlsRevision) => {
-              const attempt = probeRecord(records, publication);
-              if (
-                finalProbe?.controlsRevision !== controlsRevision ||
-                attempt?.state !== 'running' ||
-                attempt.action.id !== action.id ||
-                attempt.ciPassProbe !== finalProbe.revision ||
-                !sameRepairSource(repairSources(records).get(action.pr), publication)
-              )
-                return records;
-              const retained = retainFinal(records, revision);
-              return stopRepair(retained, action, outcome.attemptedChecks, final, revision);
-            });
-            if (failed) yield* runner.releaseRepair(action, comparison);
-            else {
-              yield* replace(action.id, retainFinal, true);
-              yield* park();
+                    action,
+                    failure,
+                    revision,
+                    final?.kind !== 'pending'
+                  );
+            return stop
+              ? stopRepair(retained, action, outcome.attemptedChecks, failure, revision)
+              : retained;
+          };
+          if (final?.kind === 'failed') {
+            const failed = yield* replace(
+              action.id,
+              (records, revision, controlsRevision, ignored) => {
+                const attempt = probeRecord(records, publication);
+                if (
+                  finalProbe?.controlsRevision !== controlsRevision ||
+                  attempt?.state !== 'running' ||
+                  attempt.action.id !== action.id ||
+                  attempt.ciPassProbe !== finalProbe.revision
+                )
+                  return records;
+                return retainFinal(records, revision, ignored, true);
+              }
+            );
+            if (failed) {
+              yield* runner.releaseRepair(action, comparison);
+              return;
             }
-          } else {
-            yield* park();
           }
+          if (finalFailure)
+            yield* replace(
+              action.id,
+              (records, revision, _, ignored) => retainFinal(records, revision, ignored, false),
+              true
+            );
+          const published =
+            final?.kind === 'passing' && (yield* acceptPass(publication, final, finalProbe, true));
+          if (published) yield* runner.releaseRepair(action, comparison);
+          else yield* park();
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning('CI repair outcome remains uncertain', {

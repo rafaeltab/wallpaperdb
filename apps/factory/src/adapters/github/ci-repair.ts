@@ -38,7 +38,9 @@ export function githubCiRepairChecks(
         return superseded;
       const ignored = yield* ignoredChecks;
       const passing = usableChecks(current.checks, [], ignored);
-      const failures = (current.failingNames ?? []).filter((name) => !ignored.includes(name));
+      const observedFailures = current.failingNames ?? [];
+      const failures = observedFailures.filter((name) => !ignored.includes(name));
+      const rawFailure = observedFailures.length ? { head, checks: observedFailures } : undefined;
       if (passing)
         return {
           kind: 'passing',
@@ -47,6 +49,7 @@ export function githubCiRepairChecks(
             .filter(({ state }) => state === 'passed')
             .map(({ name }) => name),
           ignored,
+          rawFailure,
         } as const;
       return failures.length
         ? ({
@@ -54,8 +57,9 @@ export function githubCiRepairChecks(
             head: current.head,
             checks: failures,
             author: current.author,
+            rawFailure,
           } as const)
-        : ({ kind: 'pending' } as const);
+        : ({ kind: 'pending', rawFailure } as const);
     }).pipe(
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.observe-ci-repair')

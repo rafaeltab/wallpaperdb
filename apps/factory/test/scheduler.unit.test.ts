@@ -3523,10 +3523,21 @@ it('reserves one durable concurrency slot for an unresolved conflict', async () 
     expect(runningAgents.size).toBe(1);
     expect(factory.launches).toEqual([]);
 
+    const [active] = runningAgents;
     const retained = factory.snapshot();
+    const activeId = `move-${active}`;
+    const retainedActions = retained.actions ?? [];
+    // Put the competing rebase first. It could take the only slot after
+    // restart if the committed reservation were only held in memory.
+    const actions = [
+      ...retainedActions.filter(({ action }) => action.id !== activeId),
+      ...retainedActions.filter(({ action }) => action.id === activeId),
+    ];
     await factory.runtime.dispose();
     factory = scheduler();
-    expect(await Effect.runPromise(factory.store.save({ ...retained, revision: 0 }))).toBe(true);
+    expect(await Effect.runPromise(factory.store.save({ ...retained, actions, revision: 0 }))).toBe(
+      true
+    );
     await tick();
     expect(runningAgents.size).toBe(1);
 

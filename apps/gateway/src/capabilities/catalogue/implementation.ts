@@ -1,10 +1,14 @@
 import { Effect, Layer, Schema } from 'effect';
 import { resolveColorRanking } from './colors.js';
 import type {
+  ColorRanking,
+  CursorValue,
   InvalidSearch,
   ProfileSearchOutcome,
   SearchOutcome,
   SearchProfiles,
+  SearchBatch,
+  SearchSelection,
   SearchWallpapers,
 } from './contract.js';
 import {
@@ -67,45 +71,63 @@ export function resolveProfilePageSize(
     : { _tag: 'InvalidSearch', reason: 'Profile search first must be between 1 and 50' };
 }
 
+function wallpaperSelection(
+  query: SearchWallpapers,
+  limit: number,
+  backward: boolean,
+  color: ColorRanking | undefined,
+  searchAfter: CursorValue[] | undefined
+): SearchSelection {
+  return {
+    size: limit + 1,
+    sortOrder: color ? (backward ? 'asc' : 'desc') : backward ? 'desc' : 'asc',
+    ...(query.profileId !== undefined ? { profileId: query.profileId } : {}),
+    ...(query.variants !== undefined ? { variantFilters: query.variants } : {}),
+    ...(color ? { color } : {}),
+    ...(searchAfter ? { searchAfter } : {}),
+  };
+}
+
 export function catalogueLayer(): Layer.Layer<Catalogue, never, CatalogueRead | CatalogueCursors> {
   return Layer.effect(
     Catalogue,
     Effect.gen(function* () {
       const read = yield* CatalogueRead;
       const cursors = yield* CatalogueCursors;
-      const search = Effect.fn('catalogue.search')(function* (
+
+      function* decodePosition(
+        token: string | undefined,
+        validValues: (values: CursorValue[]) => boolean
+      ) {
+        if (!token) return undefined;
+        const position = yield* cursors.decode(token);
+        if (position._tag === 'InvalidCursor') return position;
+        return validValues(position.values) ? position : ({ _tag: 'InvalidCursor' } as const);
+      }
+
+      function* encodePageEdges(
+        entries: ReadonlyArray<{ cursor: CursorValue[] }>,
+        prefix?: CursorValue[]
+      ) {
+        const valuesFor = (entry: { cursor: CursorValue[] }) =>
+          prefix ? [...prefix, ...entry.cursor] : entry.cursor;
+        const first = entries[0];
+        const last = entries.at(-1);
+        const startCursor = first ? yield* cursors.encode(valuesFor(first)) : null;
+        const endCursor = last ? yield* cursors.encode(valuesFor(last)) : null;
+        return { startCursor, endCursor };
+      }
+
+      function* wallpaperPage(
+        result: SearchBatch,
+        limit: number,
+        backward: boolean,
         query: SearchWallpapers
-      ): Effect.fn.Return<SearchOutcome, CatalogueUnavailable> {
-        const limit = resolvePageSize(query);
-        if (typeof limit !== 'number') return limit;
-        const color = query.color === undefined ? undefined : resolveColorRanking(query.color);
-        if (color !== undefined && '_tag' in color) return color;
-        const cursor = query.after || query.before;
-        const position = cursor ? yield* cursors.decode(cursor) : undefined;
-        if (position?._tag === 'InvalidCursor') return position;
-        if (
-          position &&
-          !(color
-            ? validColorWallpaperCursor(position.values)
-            : validWallpaperCursor(position.values))
-        )
-          return { _tag: 'InvalidCursor' };
-        const backward = query.last !== undefined && query.before !== undefined;
-        const result = yield* read.search({
-          size: limit + 1,
-          sortOrder: color ? (backward ? 'asc' : 'desc') : backward ? 'desc' : 'asc',
-          ...(query.profileId !== undefined ? { profileId: query.profileId } : {}),
-          ...(query.variants !== undefined ? { variantFilters: query.variants } : {}),
-          ...(color ? { color } : {}),
-          ...(position ? { searchAfter: position.values } : {}),
-        });
+      ) {
         const hasMore = result.entries.length > limit;
         const entries = result.entries.slice(0, limit);
         if (backward) entries.reverse();
-        const first = entries[0];
-        const last = entries.at(-1);
-        const startCursor = first ? yield* cursors.encode(first.cursor) : null;
-        const endCursor = last ? yield* cursors.encode(last.cursor) : null;
+        const edges = yield* encodePageEdges(entries);
         return {
           _tag: 'Found',
           value: {
@@ -113,11 +135,29 @@ export function catalogueLayer(): Layer.Layer<Catalogue, never, CatalogueRead | 
             pageInfo: {
               hasNextPage: backward ? entries.length > 0 : hasMore,
               hasPreviousPage: backward ? hasMore : Boolean(query.after),
-              startCursor,
-              endCursor,
+              ...edges,
             },
           },
-        };
+        } as const;
+      }
+
+      const search = Effect.fn('catalogue.search')(function* (
+        query: SearchWallpapers
+      ): Effect.fn.Return<SearchOutcome, CatalogueUnavailable> {
+        const limit = resolvePageSize(query);
+        if (typeof limit !== 'number') return limit;
+        const color = query.color === undefined ? undefined : resolveColorRanking(query.color);
+        if (color !== undefined && '_tag' in color) return color;
+        const position = yield* decodePosition(
+          query.after || query.before,
+          color ? validColorWallpaperCursor : validWallpaperCursor
+        );
+        if (position?._tag === 'InvalidCursor') return position;
+        const backward = query.last !== undefined && query.before !== undefined;
+        const result = yield* read.search(
+          wallpaperSelection(query, limit, backward, color, position?.values)
+        );
+        return yield* wallpaperPage(result, limit, backward, query);
       });
       const searchProfiles = Effect.fn('catalogue.searchProfiles')(function* (
         input: SearchProfiles
@@ -132,22 +172,18 @@ export function catalogueLayer(): Layer.Layer<Catalogue, never, CatalogueRead | 
         if (typeof limit !== 'number') return limit;
         if (input.after !== undefined && !validProfileCursorInput(input.after))
           return { _tag: 'InvalidCursor' };
-        const position = input.after !== undefined ? yield* cursors.decode(input.after) : undefined;
+        const position = yield* decodePosition(
+          input.after,
+          (values) => validProfileCursor(values) && values[1] === query
+        );
         if (position?._tag === 'InvalidCursor') return position;
-        if (position && (!validProfileCursor(position.values) || position.values[1] !== query))
-          return { _tag: 'InvalidCursor' };
         const result = yield* read.searchProfiles({
           query,
           size: limit + 1,
           ...(position ? { searchAfter: position.values.slice(2) } : {}),
         });
         const entries = result.entries.slice(0, limit);
-        const first = entries[0];
-        const last = entries.at(-1);
-        const startCursor = first
-          ? yield* cursors.encode(['profiles', query, ...first.cursor])
-          : null;
-        const endCursor = last ? yield* cursors.encode(['profiles', query, ...last.cursor]) : null;
+        const edges = yield* encodePageEdges(entries, ['profiles', query]);
         return {
           _tag: 'Found',
           value: {
@@ -155,8 +191,7 @@ export function catalogueLayer(): Layer.Layer<Catalogue, never, CatalogueRead | 
             pageInfo: {
               hasNextPage: result.entries.length > limit,
               hasPreviousPage: input.after !== undefined,
-              startCursor,
-              endCursor,
+              ...edges,
             },
           },
         };

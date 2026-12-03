@@ -102,6 +102,17 @@ describe('Catalogue capability', () => {
     await Effect.runPromise(catalogue.search({ last: 2 }));
     expect(read.selections[0]).toMatchObject({ size: 3, sortOrder: 'asc' });
   });
+  it('uses the signed before position when the wallpaper after parameter is empty', async () => {
+    const { read, catalogue, cursors } = await setup();
+    const before = await Effect.runPromise(cursors.encode(['d']));
+
+    expect(await Effect.runPromise(catalogue.search({ last: 2, after: '', before }))).toMatchObject(
+      {
+        _tag: 'Found',
+      }
+    );
+    expect(read.selections).toEqual([{ size: 3, sortOrder: 'desc', searchAfter: ['d'] }]);
+  });
   it('does not claim a following page when a backward search is empty', async () => {
     const { catalogue, cursors } = await setup();
     const before = await Effect.runPromise(cursors.encode(['a']));

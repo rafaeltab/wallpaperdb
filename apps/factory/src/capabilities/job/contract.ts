@@ -477,10 +477,13 @@ export type Status =
       retry?: RetryAction;
       delivery?: Delivery;
     };
-export type StartResult = Status | { kind: 'occupied' } | { kind: 'rejected' };
+export type StartResult =
+  | Status
+  | { kind: 'occupied'; readonly launchDeferred?: true }
+  | { kind: 'rejected' };
 export interface Job {
   retry(command: Retry): Effect.Effect<StartResult, Unavailable>;
-  /** A rejected start returns before the job is reserved or sent. */
+  /** Deferred launch means the selected PR is held before claiming any worker launch. */
   start(command: Start): Effect.Effect<StartResult, Unavailable>;
   status(): Effect.Effect<Status, Unavailable>;
   /** Read an accepted publication from the owning journal without reconciling CI. */

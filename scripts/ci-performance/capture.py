@@ -188,6 +188,8 @@ def finish():
     sources = {
         name: source_status(directory, name, status) for name, status in source_states.items()
     }
+    if stopped and sources["runner-samples.jsonl"] == "missing":
+        warn("The runner sampler did not record any samples.")
     manifest = {
         "schema_version": 1,
         "repository": os.environ.get("GITHUB_REPOSITORY"),
@@ -204,6 +206,12 @@ def finish():
         "runner_profile": started["profile"] if started else None,
         "sources": sources,
     }
+    eligibility = os.environ.get("CAPTURE_TURBO_CACHE_ELIGIBLE")
+    if eligibility in ("true", "false"):
+        manifest["turbo_remote_cache"] = {
+            "eligible": eligibility == "true",
+            "setup_outcome": os.environ.get("CAPTURE_TURBO_CACHE_SETUP_OUTCOME") or None,
+        }
     archive_path = directory / "performance-capture.zip"
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, status in sources.items():
@@ -215,7 +223,11 @@ def finish():
                 archive.write(directory / name, name)
         archive.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
     append_command("GITHUB_OUTPUT", "archive", archive_path)
-    print(f"Packaged CI performance capture in {time.monotonic() - began:.3f}s ({archive_path.stat().st_size} bytes)")
+    sampling = manifest.get("sampling")
+    if sampling and sampling["count"]:
+        elapsed_us = sampling["last_sample"]["monotonic_us"] - sampling["first_sample"]["monotonic_us"]
+        print(f"Recorded {sampling['count']} runner samples over {elapsed_us / 1_000_000:.3f}s")
+    print(f"Finalized CI performance capture in {time.monotonic() - began:.3f}s ({archive_path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,15 @@
+name: Start CI performance capture
+description: Prepare the capture directory and start the Linux runner sampler.
+inputs:
+  runner-profile:
+    description: Runner signals to collect (full or cpu-memory).
+    default: full
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CAPTURE_PROFILE: ${{ inputs.runner-profile }}
+      run: |
+        python3 -B "$GITHUB_ACTION_PATH/../../../scripts/ci-performance/capture.py" start "$CAPTURE_PROFILE" ||
+          echo '::warning title=CI performance capture::Could not start runner collection.'

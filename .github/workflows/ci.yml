@@ -8,20 +8,34 @@ on:
   pull_request:
     paths-ignore:
       - '**/*.md'
+  workflow_dispatch:
+    inputs:
+      performance_capture:
+        description: Capture CI runner resources and step timings
+        type: boolean
+        default: false
 
 jobs:
   ci:
     name: Build, Lint, and Test
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
       id-token: write
     env:
+      CI_PERFORMANCE_CAPTURE: ${{ inputs.performance_capture == true }}
       TURBO_RUN_SUMMARY: 'true'
       USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v4
+
+      - name: Start CI performance capture
+        if: env.CI_PERFORMANCE_CAPTURE == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/start-ci-performance
 
       - name: Install locked project tools
         uses: jdx/mise-action@v5
@@ -44,6 +58,7 @@ jobs:
           E2E_BASE_TEST_PASSWORD: ${{ secrets.E2E_BASE_TEST_PASSWORD }}
 
       - name: Set up Vercel Remote Cache
+        id: remote-cache
         if: env.USE_VERCEL_CACHE == 'true'
         uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
         with:
@@ -80,3 +95,12 @@ jobs:
           name: turbo-runs-ci-${{ github.run_attempt }}
           path: .turbo/runs/*.json
           include-hidden-files: true
+
+      - name: Finish CI performance capture
+        if: always() && env.CI_PERFORMANCE_CAPTURE == 'true' && steps.checkout.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/finish-ci-performance
+        with:
+          job-name: Build, Lint, and Test
+          turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
+          turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}

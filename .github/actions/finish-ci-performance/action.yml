@@ -1,0 +1,44 @@
+name: Finish CI performance capture
+description: Stop the runner sampler, snapshot job timings, and upload the capture ZIP.
+inputs:
+  job-name:
+    description: Display name of the job that appears in GitHub Actions.
+    required: true
+  source-files:
+    description: Space-separated JSON or JSONL basenames expected from additional collectors.
+    default: ''
+  turbo-cache-eligible:
+    description: Whether the workflow allowed remote Turbo cache setup.
+    default: ''
+  turbo-cache-setup-outcome:
+    description: Outcome of the remote Turbo cache setup step.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: bundle
+      shell: bash
+      env:
+        CAPTURE_JOB_NAME: ${{ inputs.job-name }}
+        CAPTURE_GITHUB_TOKEN: ${{ github.token }}
+        CAPTURE_WORKLOAD_STATUS: ${{ job.status }}
+        CAPTURE_SOURCE_FILES: ${{ inputs.source-files }}
+        CAPTURE_TURBO_CACHE_ELIGIBLE: ${{ inputs.turbo-cache-eligible }}
+        CAPTURE_TURBO_CACHE_SETUP_OUTCOME: ${{ inputs.turbo-cache-setup-outcome }}
+      run: |
+        python3 -B "$GITHUB_ACTION_PATH/../../../scripts/ci-performance/capture.py" finish ||
+          echo '::warning title=CI performance capture::Could not prepare the capture ZIP.'
+
+    - id: upload
+      if: always() && steps.bundle.outputs.archive != ''
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: ci-performance-${{ github.job }}-${{ github.run_attempt }}
+        path: ${{ steps.bundle.outputs.archive }}
+        if-no-files-found: error
+        compression-level: 0
+
+    - if: always() && steps.upload.outcome == 'failure'
+      shell: bash
+      run: echo '::warning title=CI performance capture::Could not upload the capture ZIP.'

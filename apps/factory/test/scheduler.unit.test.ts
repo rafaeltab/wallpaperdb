@@ -21,6 +21,7 @@ import {
   type PlanningIssue,
   type ImplementationAction,
   type ProposedAction,
+  type ScheduleState,
   type ScheduleStatus,
 } from '../src/capabilities/plan/index.js';
 import { Unavailable, Issues, type Job, type Status } from '../src/capabilities/job/index.js';
@@ -61,6 +62,7 @@ function fixture(
   let failSelection = false;
   let scheduleReads = 0;
   let beforeRelease: (() => Effect.Effect<void>) | undefined;
+  let beforeSave: ((next: ScheduleState) => Effect.Effect<void>) | undefined;
   const store = {
     ...persisted,
     read: () =>
@@ -76,6 +78,7 @@ function fixture(
             new Unavailable({ operation: 'controlled-selection-persistence', cause: null })
           )
         : Effect.gen(function* () {
+            if (beforeSave) yield* beforeSave(next);
             if (next.released?.length && beforeRelease) yield* beforeRelease();
             return yield* persisted.save(next, guards);
           }),
@@ -360,6 +363,9 @@ function fixture(
     },
     beforeRelease: (work: () => Effect.Effect<void>) => {
       beforeRelease = work;
+    },
+    beforeSave: (work: (next: ScheduleState) => Effect.Effect<void>) => {
+      beforeSave = work;
     },
     proposeActions: (value: readonly ProposedAction[]) => {
       explicit = value;
@@ -2401,6 +2407,8 @@ it.each(['branch', 'pr'] as const)(
 
 it('publishes a disjoint rebase while a competing topic reservation is still replaying', async () => {
   const releaseReplay = Effect.runSync(Deferred.make<void>());
+  const bothSavesStarted = Effect.runSync(Deferred.make<void>());
+  const competingPins = new Set<string>();
   const head = 'c'.repeat(40);
   const factory = fixture(
     undefined,
@@ -2409,7 +2417,7 @@ it('publishes a disjoint rebase while a competing topic reservation is still rep
       advance: ({ topic, destination }, progress) => {
         if (!progress) {
           if (destination.kind !== 'branch') return Effect.die('Expected branch destination');
-          return Effect.succeed({
+          const checkpoint = {
             kind: 'checkpoint',
             progress: {
               phase: 'pinned',
@@ -2423,7 +2431,10 @@ it('publishes a disjoint rebase while a competing topic reservation is still rep
                 checks: [],
               },
             },
-          });
+          } as const;
+          return topic.pr === 42
+            ? Effect.succeed(checkpoint)
+            : Deferred.await(bothSavesStarted).pipe(Effect.as(checkpoint));
         }
         if (topic.pr === 42)
           return Deferred.await(releaseReplay).pipe(Effect.as({ kind: 'pending' } as const));
@@ -2472,6 +2483,21 @@ it('publishes a disjoint rebase while a competing topic reservation is still rep
         })
       )
     ).toBe(true);
+    factory.beforeSave((next) =>
+      Effect.gen(function* () {
+        const competitor = next.actions?.find(
+          (record) =>
+            record.state === 'running' &&
+            record.action.kind === 'rebase' &&
+            record.action.topic.kind === 'pr' &&
+            record.action.topic.pr === 42
+        );
+        if (next.revision !== 1 || !competitor) return;
+        competingPins.add(competitor.action.id);
+        if (competingPins.size === 2) yield* Deferred.succeed(bothSavesStarted, undefined);
+        yield* Deferred.await(bothSavesStarted);
+      })
+    );
     const ticking = factory.run((scheduler) => scheduler.tick(base));
     try {
       await vi.waitFor(
@@ -2488,7 +2514,137 @@ it('publishes a disjoint rebase while a competing topic reservation is still rep
         { timeout: 1000, interval: 10 }
       );
     } finally {
+      await Effect.runPromise(Deferred.succeed(bothSavesStarted, undefined));
       await Effect.runPromise(Deferred.succeed(releaseReplay, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('dispatches across implementation and rebase publications while unrelated work is held', async () => {
+  const slowRebaseStarted = Effect.runSync(Deferred.make<void>());
+  const releaseSlowRebase = Effect.runSync(Deferred.make<void>());
+  const releaseOwnerObservation = Effect.runSync(Deferred.make<void>());
+  const implementationHead = 'b'.repeat(40);
+  const rebasedHead = 'c'.repeat(40);
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic }) =>
+        topic.pr === 41
+          ? Deferred.succeed(slowRebaseStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSlowRebase)),
+              Effect.as({ kind: 'pending' } as const)
+            )
+          : Effect.sync(() => {
+              expect(topic).toEqual({ kind: 'pr', pr: 42, head: implementationHead });
+              return {
+                kind: 'published',
+                result: {
+                  pr: 42,
+                  url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+                  branch: 'implementation',
+                  head: rebasedHead,
+                  previousHead: implementationHead,
+                  previousTarget: 'old-base',
+                  target: 'new-base',
+                  onto: base,
+                  previousChecks: [],
+                },
+              } as const;
+            }),
+    }
+  );
+  factory.proposeActions([implementationAction('implementation', 1)]);
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 3, allowance: 3, paused: false })
+    );
+    await tick();
+    const owner = factory.statuses.get(1);
+    if (owner?.kind !== 'job') throw new Error('Missing owning job');
+    factory.statuses.set(1, {
+      ...owner,
+      publication: {
+        pr: 42,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+        commit: implementationHead,
+      },
+    });
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [
+            ...(state.actions ?? []),
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'slow',
+                reason: 'Move an unrelated PR',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 41, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'move-implementation',
+                reason: 'Move the newly published implementation',
+                dependsOn: ['implementation'],
+                topic: { kind: 'action', id: 'implementation' },
+                destination: { kind: 'branch', branch: 'new-base' },
+              },
+            },
+            {
+              state: 'queued',
+              action: implementationAction('downstream', 3, ['move-implementation']),
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.beforeSave((next) =>
+      next.actions?.some(
+        ({ action, state }) => action.id === 'implementation' && state === 'published'
+      )
+        ? Deferred.await(slowRebaseStarted)
+        : Effect.void
+    );
+    factory.gateStatus((issue) =>
+      issue === 1 ? Deferred.await(releaseOwnerObservation) : Effect.void
+    );
+    const ticking = tick();
+    try {
+      await vi.waitFor(
+        () => {
+          expect(factory.snapshot().actions).toMatchObject([
+            { action: { id: 'implementation' }, state: 'published' },
+            { action: { id: 'slow' }, state: 'queued' },
+            {
+              action: { id: 'move-implementation' },
+              state: 'published',
+              result: { head: rebasedHead },
+            },
+            { action: { id: 'downstream' }, state: 'running' },
+          ]);
+          expect(factory.launches).toEqual([1, 3]);
+        },
+        { timeout: 1000, interval: 10 }
+      );
+    } finally {
+      await Effect.runPromise(Deferred.succeed(slowRebaseStarted, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseSlowRebase, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseOwnerObservation, undefined));
       await ticking;
     }
   } finally {

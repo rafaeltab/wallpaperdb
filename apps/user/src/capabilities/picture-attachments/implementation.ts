@@ -3,6 +3,10 @@ import {
   AttachmentStore,
   PictureAttachments,
   type AttachmentOutcome,
+  type AttachmentProfile,
+  type AttachmentResult,
+  type AttachmentTransition,
+  type SourceConfirmation,
   type PictureAttachment,
 } from './contract.js';
 const terminal = (i: PictureAttachment) =>
@@ -14,6 +18,71 @@ const orphan = (i: PictureAttachment, state: 'cancelled' | 'conflicted' | 'aband
 };
 const bounded = (s: string) =>
   new TextEncoder().encode(s).length > 0 && new TextEncoder().encode(s).length <= 256;
+function hasCurrentPictureIntent(
+  profile: AttachmentProfile | null,
+  intent: PictureAttachment
+): boolean {
+  return (
+    !!profile &&
+    profile.pictureIntentId === intent.id &&
+    profile.version === intent.expectedVersion &&
+    profile.pictureAssetId === null
+  );
+}
+
+function matchesSourceIntent(intent: PictureAttachment, confirmation: SourceConfirmation): boolean {
+  return (
+    intent.sourceIntent?.candidateId === confirmation.candidateId &&
+    intent.sourceIntent?.intentId === confirmation.intentId
+  );
+}
+
+function applyDeletionResult(
+  intent: PictureAttachment,
+  result: AttachmentResult
+): AttachmentTransition<'applied' | 'ignored' | 'requires-attention'> {
+  if (
+    intent.deletion === 'pending' &&
+    result.outcome === 'rejected' &&
+    (result.assetId === null || result.assetId === intent.assetId)
+  ) {
+    intent.deletionRejected = true;
+    intent.attentionRequired = true;
+    return { intent, result: 'requires-attention' };
+  }
+  if (
+    intent.deletion !== 'pending' ||
+    result.assetId !== intent.assetId ||
+    !['deleted', 'already-deleted'].includes(result.outcome)
+  )
+    return { result: 'ignored' };
+  intent.deletion = 'complete';
+  delete intent.deletionRejected;
+  return { intent, result: 'applied' };
+}
+
+function applyCreationResult(
+  intent: PictureAttachment,
+  profile: AttachmentProfile | null,
+  result: AttachmentResult
+): AttachmentTransition<'applied' | 'ignored'> {
+  if (
+    result.commandId !== intent.commandId ||
+    result.causationId !== intent.creationEventId ||
+    !['created', 'rejected'].includes(result.outcome)
+  )
+    return { result: 'ignored' };
+  if (intent.assetId !== null || intent.state === 'attached') return { result: 'ignored' };
+  if (result.outcome === 'created') {
+    if (!result.assetId) return { result: 'ignored' };
+    intent.assetId = result.assetId;
+    if (terminal(intent)) intent.deletion = 'pending';
+    else if (!hasCurrentPictureIntent(profile, intent)) orphan(intent, 'conflicted');
+    else intent.state = 'awaiting-source';
+  } else if (!terminal(intent)) intent.state = 'failed';
+  return { intent, result: 'applied' };
+}
+
 export const pictureAttachmentsLayer = Layer.effect(
   PictureAttachments,
   Effect.gen(function* () {
@@ -125,47 +194,9 @@ export const pictureAttachmentsLayer = Layer.effect(
                 result.commandId === intent.deleteCommandId &&
                 result.causationId === intent.deletionEventId
               ) {
-                if (
-                  intent.deletion === 'pending' &&
-                  result.outcome === 'rejected' &&
-                  (result.assetId === null || result.assetId === intent.assetId)
-                ) {
-                  intent.deletionRejected = true;
-                  intent.attentionRequired = true;
-                  return { intent, result: 'requires-attention' };
-                }
-                if (
-                  intent.deletion !== 'pending' ||
-                  result.assetId !== intent.assetId ||
-                  !['deleted', 'already-deleted'].includes(result.outcome)
-                )
-                  return { result: 'ignored' };
-                intent.deletion = 'complete';
-                delete intent.deletionRejected;
-                return { intent, result: 'applied' };
+                return applyDeletionResult(intent, result);
               }
-              if (
-                result.commandId !== intent.commandId ||
-                result.causationId !== intent.creationEventId ||
-                !['created', 'rejected'].includes(result.outcome)
-              )
-                return { result: 'ignored' };
-              if (intent.assetId !== null || intent.state === 'attached')
-                return { result: 'ignored' };
-              if (result.outcome === 'created') {
-                if (!result.assetId) return { result: 'ignored' };
-                intent.assetId = result.assetId;
-                if (terminal(intent)) intent.deletion = 'pending';
-                else if (
-                  !profile ||
-                  profile.pictureIntentId !== intent.id ||
-                  profile.version !== intent.expectedVersion ||
-                  profile.pictureAssetId !== null
-                )
-                  orphan(intent, 'conflicted');
-                else intent.state = 'awaiting-source';
-              } else if (!terminal(intent)) intent.state = 'failed';
-              return { intent, result: 'applied' };
+              return applyCreationResult(intent, profile, result);
             }
           )
           .pipe(Effect.withSpan('pictures.attachment.asset-result')),
@@ -185,14 +216,7 @@ export const pictureAttachmentsLayer = Layer.effect(
                 c.sourceId !== c.initialAnalysisSourceId
               )
                 return { result: 'ignored' };
-              if (
-                intent.sourceIntent?.candidateId !== c.candidateId ||
-                intent.sourceIntent?.intentId !== c.intentId ||
-                !profile ||
-                profile.pictureIntentId !== intent.id ||
-                profile.version !== intent.expectedVersion ||
-                profile.pictureAssetId !== null
-              )
+              if (!matchesSourceIntent(intent, c) || !hasCurrentPictureIntent(profile, intent))
                 return { intent: orphan(intent, 'conflicted'), result: 'ignored' };
               intent.state = 'attached';
               intent.sourceId = c.sourceId;

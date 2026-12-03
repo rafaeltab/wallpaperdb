@@ -85,9 +85,7 @@ export function publication(
           origin && known?.url === target.url && known.owningHeads?.includes(origin)
             ? (known.reviewedCommit ?? known.commit)
             : undefined;
-        const reviewedCommit = lineage.some((rebase) => rebase.head !== rebase.previousHead)
-          ? (priorReview ?? origin)
-          : priorReview;
+        const reviewedCommit = priorReview ?? origin;
         const comparisonBase = latest?.target ?? base;
         const identity = {
           kind: 'found' as const,

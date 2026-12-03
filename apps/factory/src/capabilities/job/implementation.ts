@@ -206,7 +206,8 @@ export const JobLive = Layer.effect(
               if (observedOwnership) observedOwnership.prUrl = publication.url;
             }
           }
-          const owningUrl = before.publication?.url ?? before.prerequisite?.url;
+          const owningUrl =
+            before.publication?.url ?? before.prerequisite?.url ?? before.ownership?.prUrl;
           const reportingIssues: Issues = owningUrl
             ? {
                 ...issues,

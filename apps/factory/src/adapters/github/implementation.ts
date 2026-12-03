@@ -392,6 +392,11 @@ export function githubIssues(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.github.recoveries')
       ),
+    retainedPublicationPending: (branches) =>
+      contextualPromise({
+        try: (signal) => joins?.publicationPending(branches, signal) ?? Promise.resolve(false),
+        catch: (cause) => new Unavailable({ operation: 'observe-retained-publication', cause }),
+      }).pipe(Effect.withSpan('factory.github.retained-publication')),
     reconcile: (admitRecovery) =>
       contextualPromise({
         admitRecovery,

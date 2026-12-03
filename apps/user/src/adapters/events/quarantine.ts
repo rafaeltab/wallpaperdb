@@ -105,12 +105,9 @@ const publish = Effect.fn('profiles.quarantine.store')(function* (
   return yield* failed('quarantine-recovery', 'Could not verify stored quarantine evidence');
 });
 
-/** Original bytes and envelope remain reconstructable. All records need PubAck before input acknowledgement. */
-export const quarantine = Effect.fn('profiles.quarantine.accept')(function* (
-  service: EventsBroker,
-  message: JsMsg,
-  reason: 'invalid' | 'exhausted'
-) {
+type QuarantineReason = 'invalid' | 'exhausted';
+
+function retainedHeaders(message: JsMsg): Record<string, string[]> {
   const originalHeaders: Record<string, string[]> = {};
   for (const key of message.headers?.keys() ?? []) {
     if (
@@ -119,40 +116,14 @@ export const quarantine = Effect.fn('profiles.quarantine.accept')(function* (
     )
       originalHeaders[key] = message.headers?.values(key) ?? [];
   }
-  const info = message.info;
-  const occurrence = JSON.stringify([
-    info.domain,
-    info.account_hash,
-    info.stream,
-    info.consumer,
-    info.streamSequence,
-    info.timestampNanos,
-  ]);
-  const id = createHash('sha256').update(occurrence).update(message.data).digest('hex');
-  const time = new Date(info.timestampNanos / 1_000_000).toISOString();
-  const encoded = Buffer.from(
-    JSON.stringify({
-      id,
-      reason,
-      subject: message.subject,
-      headers: originalHeaders,
-      data: Buffer.from(message.data).toString('base64'),
-      stream: info.stream,
-      sequence: info.streamSequence,
-      consumer: info.consumer,
-    })
-  );
-  const state = yield* broker('inspect-quarantine-capacity', () =>
-    service.manager.streams.info(stream)
-  );
-  const serverLimit = service.connection.info?.max_payload ?? 0;
-  const limit =
-    state.config.max_msg_size > 0 ? Math.min(serverLimit, state.config.max_msg_size) : serverLimit;
-  const metadata = envelope(id, 'user.ownership.quarantined', time);
-  if (encoded.byteLength + Buffer.byteLength(metadata.toString()) <= limit) {
-    yield* publish(service, encoded, metadata);
-    return;
-  }
+  return originalHeaders;
+}
+
+const publishQuarantineChunks = Effect.fnUntraced(function* (
+  service: EventsBroker,
+  encoded: Buffer,
+  { id, reason, time, limit }: { id: string; reason: QuarantineReason; time: string; limit: number }
+) {
   const chunkHeaders = (index: number, size: number) =>
     envelope(`${id}:${size}:${index}`, 'user.ownership.quarantine-chunk', time);
   const size = Math.min(
@@ -203,4 +174,48 @@ export const quarantine = Effect.fn('profiles.quarantine.accept')(function* (
       )
     );
   yield* publish(service, manifest(sequences), manifestHeaders);
+});
+
+/** Original bytes and envelope remain reconstructable. All records need PubAck before input acknowledgement. */
+export const quarantine = Effect.fn('profiles.quarantine.accept')(function* (
+  service: EventsBroker,
+  message: JsMsg,
+  reason: QuarantineReason
+) {
+  const originalHeaders = retainedHeaders(message);
+  const info = message.info;
+  const occurrence = JSON.stringify([
+    info.domain,
+    info.account_hash,
+    info.stream,
+    info.consumer,
+    info.streamSequence,
+    info.timestampNanos,
+  ]);
+  const id = createHash('sha256').update(occurrence).update(message.data).digest('hex');
+  const time = new Date(info.timestampNanos / 1_000_000).toISOString();
+  const encoded = Buffer.from(
+    JSON.stringify({
+      id,
+      reason,
+      subject: message.subject,
+      headers: originalHeaders,
+      data: Buffer.from(message.data).toString('base64'),
+      stream: info.stream,
+      sequence: info.streamSequence,
+      consumer: info.consumer,
+    })
+  );
+  const state = yield* broker('inspect-quarantine-capacity', () =>
+    service.manager.streams.info(stream)
+  );
+  const serverLimit = service.connection.info?.max_payload ?? 0;
+  const limit =
+    state.config.max_msg_size > 0 ? Math.min(serverLimit, state.config.max_msg_size) : serverLimit;
+  const metadata = envelope(id, 'user.ownership.quarantined', time);
+  if (encoded.byteLength + Buffer.byteLength(metadata.toString()) <= limit) {
+    yield* publish(service, encoded, metadata);
+    return;
+  }
+  yield* publishQuarantineChunks(service, encoded, { id, reason, time, limit });
 });

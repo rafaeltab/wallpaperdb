@@ -1,8 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
 const capture = fileURLToPath(
@@ -79,6 +81,87 @@ it("packages a failed job's manifest and reports sources that never started", ()
 			}),
 		});
 	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+it("preserves GitHub step timestamps and marks an in-progress job snapshot partial", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+	const step = {
+		name: "Build and test",
+		number: 3,
+		status: "completed",
+		conclusion: "failure",
+		started_at: "2026-12-03T17:00:03Z",
+		completed_at: "2026-12-03T17:00:06Z",
+	};
+	const server = createServer((request, response) => {
+		if (
+			request.url !==
+				"/repos/owner/repo/actions/runs/12345/attempts/2/jobs?per_page=100&page=1" ||
+			request.headers.authorization !== "Bearer fixture-token"
+		) {
+			response.writeHead(404).end();
+			return;
+		}
+		response.end(
+			JSON.stringify({
+				total_count: 2,
+				jobs: [
+					{ id: 100, name: "Other job", status: "completed" },
+					{
+						id: 422,
+						name: "CI job",
+						status: "in_progress",
+						conclusion: null,
+						started_at: "2026-12-03T17:00:00Z",
+						completed_at: null,
+						steps: [step],
+					},
+				],
+			}),
+		);
+	});
+	try {
+		await new Promise<void>((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(0, "127.0.0.1", resolve);
+		});
+		const address = server.address();
+		if (!address || typeof address === "string")
+			throw new Error("Missing test API port");
+		const output = join(directory, "outputs");
+		await promisify(execFile)("python3", ["-B", capture, "finish"], {
+			timeout: 5000,
+			env: {
+				...process.env,
+				RUNNER_TEMP: directory,
+				GITHUB_OUTPUT: output,
+				GITHUB_API_URL: `http://127.0.0.1:${address.port}`,
+				GITHUB_REPOSITORY: "owner/repo",
+				GITHUB_RUN_ID: "12345",
+				GITHUB_RUN_ATTEMPT: "2",
+				CAPTURE_JOB_NAME: "CI job",
+				CAPTURE_GITHUB_TOKEN: "fixture-token",
+				CAPTURE_TURBO_CACHE_ELIGIBLE: "false",
+				CAPTURE_TURBO_CACHE_SETUP_OUTCOME: "skipped",
+				CI_PERFORMANCE_CAPTURE_DIR: undefined,
+			},
+		});
+		const files = readArchive(readCommandFile(output, "archive"));
+		expect(files["manifest.json"]).toMatchObject({
+			job_id: 422,
+			sources: { "github-job.json": "partial" },
+			turbo_remote_cache: { eligible: false, setup_outcome: "skipped" },
+		});
+		expect(files["github-job.json"]).toMatchObject({
+			id: 422,
+			started_at: "2026-12-03T17:00:00Z",
+			completed_at: null,
+			steps: [step],
+		});
+	} finally {
+		await new Promise<void>((resolve) => server.close(() => resolve()));
 		rmSync(directory, { recursive: true, force: true });
 	}
 });

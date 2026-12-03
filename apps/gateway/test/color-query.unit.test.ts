@@ -115,6 +115,19 @@ describe('Catalogue color query admission', () => {
 });
 
 describe('Catalogue per-target color preferences', () => {
+  it('rejects invalid target identity before checking the requested percentage', async () => {
+    const { read, catalogue } = await setup();
+
+    expect(
+      await Effect.runPromise(
+        catalogue.search({
+          color: { targets: [{ color: '#f00', mode: 'proportions', percent: 15 }] },
+        })
+      )
+    ).toEqual({ _tag: 'InvalidSearch', reason: 'Color must be a six-digit sRGB hex' });
+    expect(read.selections).toEqual([]);
+  });
+
   it('mixes vibe and proportion utilities and preserves per-target quality and duplicate weight', async () => {
     const { read, catalogue } = await setup();
     const color: ColorQuery = {

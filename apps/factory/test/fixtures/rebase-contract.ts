@@ -135,8 +135,15 @@ export function rebaseHostingContract(
         host.retarget({ ...retarget, destinationPr: pr + 1000 }),
         'retarget-rebase-pull'
       );
-      expect(await run(host.retarget({ ...retarget, previousTarget: 'different' }))).toBe(false);
-      expect(await run(host.observe(pr))).toMatchObject({ head, target: originalTarget });
+      for (const stale of [
+        { branch: 'different' },
+        { head: 'e'.repeat(40) },
+        { previousTarget: 'different' },
+        { destinationHead: 'e'.repeat(40) },
+      ]) {
+        expect(await run(host.retarget({ ...retarget, ...stale }))).toBe(false);
+        expect(await run(host.observe(pr))).toMatchObject({ head, target: originalTarget });
+      }
       expect(await run(host.retarget(retarget))).toBe(true);
       expect(await run(host.observe(pr))).toMatchObject({ pr, head, target: 'main' });
     }));

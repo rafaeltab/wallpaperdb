@@ -82,12 +82,18 @@ function fixture(replayHead = replayed, sameTarget = false) {
   const host: RebaseHosting = {
     observe: (pr) => (pr === 43 ? Effect.sync(destination) : observeTopic),
     observeComparison: (pr, target, destinationPr) =>
-      Effect.map(observeTopic, (topic) => {
-        if (topic.pr !== pr) return undefined;
+      Effect.flatMap(observeTopic, (topic) => {
+        if (topic.pr !== pr)
+          return Effect.fail(
+            new Unavailable({ operation: 'observe-rebase-comparison', cause: null })
+          );
         const validDestination =
           destinationPr === undefined ||
           (destinationPr === 43 && destinationOpen && target === 'main');
-        return { topic, destinationHead: validDestination ? remote.get(target) : undefined };
+        return Effect.succeed({
+          topic,
+          destinationHead: validDestination ? remote.get(target) : undefined,
+        });
       }),
     targetHistory: (observed) =>
       Effect.sync(() => {

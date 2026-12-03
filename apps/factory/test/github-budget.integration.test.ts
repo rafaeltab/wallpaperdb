@@ -1285,7 +1285,8 @@ it('observes comparison history and retargets through the production request bud
             number: 43, state: 'OPEN', isCrossRepository: false,
             headRefName: baseRefName, headRefOid: 'b'.repeat(40),
           } } : {}),
-        } } }));
+        } }, ...(topic === null ? { errors: [{ type: 'NOT_FOUND', message: 'Could not resolve pull request' }] } : {}) }));
+        if (topic === null) process.exitCode = 1;
       } else if (noun === 'api' && operation === 'graphql' && args.includes('number=42')) {
         const hasPreviousPage = fs.existsSync(incomplete);
         const forcePush = (digit) => ({

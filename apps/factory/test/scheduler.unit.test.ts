@@ -2224,6 +2224,11 @@ it('uses a published rebase result as the destination of the next PR before CI i
         }),
     }
   );
+  // There are existing open PRs and no new implementation candidates.
+  factory.setIssues([
+    { ...issue(3), labels: [] },
+    { ...issue(4), labels: [] },
+  ]);
   factory.setAvailableCode(
     [
       { issue: 3, pr: 42, commit: base },

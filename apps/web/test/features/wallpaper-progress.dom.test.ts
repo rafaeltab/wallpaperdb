@@ -66,6 +66,31 @@ it('keeps candidate continuation opaque and preserves pending work outside the r
   expect(requests).toEqual(['/asset/assets/asset/sources?candidateCursor=44%3Acandidate-after']);
 });
 
+it('projects committed Source dimensions while preserving the default and revision', async () => {
+  const { ownedSources } = await import('@/features/wallpaper-creation/adapters/http');
+  const facts = { width: 1800, height: 900 };
+  const response = {
+    sourceSetRevision: '9007199254740993',
+    defaultSourceId: 'source-committed',
+    sources: [{ sourceId: 'source-committed', facts }],
+    candidates: [],
+    hasPendingCandidates: false,
+  };
+  const fetchSources = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(response))
+    .mockResolvedValueOnce(
+      Response.json({
+        ...response,
+        sources: [{ sourceId: 'source-committed', facts: { ...facts, width: '1800' } }],
+      })
+    );
+  vi.stubGlobal('fetch', fetchSources);
+  const signal = new AbortController().signal;
+  await expect(ownedSources('asset', signal)).resolves.toEqual(response);
+  await expect(ownedSources('asset', signal)).rejects.toThrow('Invalid accepted Source response');
+});
+
 it('translates immutable replacement intent on create, accept and saved candidate discovery', async () => {
   const { browserSourceBatchApi, ownedSources } = await import(
     '@/features/wallpaper-creation/adapters/http'

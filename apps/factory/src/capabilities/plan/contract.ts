@@ -429,18 +429,30 @@ type RepairCheckObservation =
 
 export type RepairObservation =
   | { readonly kind: 'closed' }
-  | {
-      readonly kind: 'superseded';
-      readonly live?: Pick<PublishedRebase, 'branch' | 'head' | 'target'>;
-    }
-  | (RepairCheckObservation & {
+  | ((
+      | RepairCheckObservation
+      | {
+          readonly kind: 'superseded';
+          readonly live?: Pick<PublishedRebase, 'branch' | 'head' | 'target'>;
+        }
+    ) & {
       /** Authenticated failed names before applying any exclusions. */
       readonly rawFailure?: Pick<ObservedCiFailure, 'head' | 'checks'>;
+      /** Worker provenance can be verified while applicable checks are still pending. */
+      readonly workerVerified?: true;
     });
 
 export function observedRepairFailure(observed?: RepairObservation) {
-  if (!observed || observed.kind === 'closed' || observed.kind === 'superseded') return undefined;
+  if (!observed || observed.kind === 'closed') return undefined;
   return observed.rawFailure ?? (observed.kind === 'failed' ? observed : undefined);
+}
+
+export function workerVerifiedCi(observed?: RepairObservation) {
+  return (
+    observed?.kind === 'failed' ||
+    observed?.kind === 'passing' ||
+    (observed?.kind === 'pending' && observed.workerVerified === true)
+  );
 }
 
 export interface CiRepairChecks {
@@ -487,8 +499,7 @@ export interface RepairDispatchOptions {
   readonly allowLaunch: boolean;
   /** Save the raw names and confirm whether this running repair can use them to launch. */
   readonly retainFailures: (
-    head: string,
-    checks: readonly string[],
+    failure: ObservedCiFailure,
     verified?: boolean
   ) => Effect.Effect<boolean, Unavailable>;
   readonly authorizeLaunch: () => Effect.Effect<boolean, Unavailable>;

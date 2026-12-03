@@ -11,6 +11,10 @@ import {
   eligibleChecks,
   passingChecks,
   normalizeChecks,
+  rebaseChecks,
+  retainedApplicableChecks,
+  retainedChecksPassed,
+  type CiEvidence,
 } from './checks.js';
 const comparisonSchema = z.object({
   url: z.string().url(),
@@ -55,7 +59,10 @@ export function publication(
   known?: KnownPublication,
   ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([]),
   rebases: readonly PublishedRebase[] = [],
-  recordCiFailure?: RecordCiFailure
+  ciEvidence: {
+    readonly read?: Effect.Effect<CiEvidence, Unavailable>;
+    readonly record?: RecordCiFailure;
+  } = {}
 ): Issues['pullRequest'] {
   return (intent, purpose, owningUrl) =>
     contextualPromise({
@@ -143,9 +150,9 @@ export function publication(
           ({ url, target }) => url === pr.url && target === pr.baseRefName
         );
         const recorded =
-          recordCiFailure && managedComparison && failed.length
+          ciEvidence.record && managedComparison && failed.length
             ? await runInContext(
-                recordCiFailure({
+                ciEvidence.record({
                   pr: managedComparison.pr,
                   url: pr.url,
                   head: pr.headRefOid,
@@ -157,9 +164,20 @@ export function publication(
               )
             : undefined;
         // Provider reads may outlive a settings save. Use the same rules as the recorder.
-        const ignored = recorded?.ignored ?? (await runInContext(ignoredCiChecks, signal));
+        const evidence =
+          recorded ??
+          (ciEvidence.read && managedComparison
+            ? await runInContext(ciEvidence.read, signal)
+            : undefined);
+        const ignored = evidence?.ignored ?? (await runInContext(ignoredCiChecks, signal));
         const checks = eligibleChecks(pr.statusCheckRollup, ignored);
-        const passed = passingChecks(normalizeChecks(checks), ignored);
+        const retained =
+          evidence && managedComparison
+            ? retainedApplicableChecks(evidence, managedComparison.pr, pr.headRefOid)
+            : [];
+        const passed =
+          passingChecks(normalizeChecks(checks), ignored) &&
+          (!retained.length || retainedChecksPassed(rebaseChecks(checks), retained));
         const failingNames = failed.filter((name) => !ignored.includes(name));
         const manual = publicationManual(pr, comparisonBase, landing.landed);
         return {

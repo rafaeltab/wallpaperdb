@@ -103,7 +103,7 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
         project: host.repository,
         base: head,
         prerequisites: [{ issue: 573, pr: 591, commit: head }],
-        prerequisiteCi: Effect.succeed({
+        ciEvidence: Effect.succeed({
           ignored,
           failures: [{ pr: 591, head, checks: [name] }],
         }),
@@ -161,21 +161,34 @@ it('reports applicable CI and actual successes separately when checking a manage
     onto,
     previousChecks: [],
   };
-  const observe = (state: CheckEvidence['state'], ignored: readonly string[] = []) =>
+  const observe = (
+    state: CheckEvidence['state'],
+    ignored: readonly string[] = [],
+    e2eFailed = false,
+    target = comparison.target
+  ) =>
     Effect.runPromise(
       githubCiRepairChecks(
         {
           observe: () =>
             Effect.succeed({
               ...comparison,
+              target,
               targetHead: onto,
               open: true,
               sameRepository: true,
               checks: [
-                ...required.map((name) => ({ name, state: 'passed' as const })),
+                ...required.map((name) => ({
+                  name,
+                  state:
+                    e2eFailed && name === 'E2E Tests' ? ('failed' as const) : ('passed' as const),
+                })),
                 { name, state },
               ],
-              failingNames: state === 'failed' ? [name] : [],
+              failingNames: [
+                ...(state === 'failed' ? [name] : []),
+                ...(e2eFailed ? ['E2E Tests'] : []),
+              ],
             }),
         },
         {
@@ -194,6 +207,17 @@ it('reports applicable CI and actual successes separately when checking a manage
     ignored: [name],
     rawFailure: { head, checks: [name] },
   });
+  expect(await observe('failed', [name], true)).toMatchObject({
+    kind: 'failed',
+    head,
+    checks: ['E2E Tests'],
+    rawFailure: { head, checks: [name, 'E2E Tests'] },
+  });
+  expect(await observe('failed', [name], true, 'old-base')).toMatchObject({
+    kind: 'superseded',
+    live: { head, target: 'old-base' },
+    rawFailure: { head, checks: [name, 'E2E Tests'] },
+  });
   expect(await observe('skipped')).toMatchObject({ kind: 'passing', head, checks: required });
   expect(await observe('passed')).toMatchObject({
     kind: 'passing',
@@ -202,18 +226,23 @@ it('reports applicable CI and actual successes separately when checking a manage
   });
 });
 
-it('records all failures on the owning managed PR before applying its saved policy', async () => {
+it('retains failed checks for owning PR readiness until they pass or are excluded', async () => {
   const head = 'a'.repeat(40);
   const onto = 'b'.repeat(40);
   const branch = 'topic';
   const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
   const failed = ['Optional audit', 'E2E Tests'];
+  let audit: 'FAILURE' | 'SKIPPED' | 'SUCCESS' | undefined = 'FAILURE';
+  let e2e: 'FAILURE' | 'SUCCESS' = 'FAILURE';
+  let ignored: readonly string[] = [];
+  const evidence = () => ({ ignored, failures: [{ pr: 591, head, checks: failed }] });
   const adapter = githubIssues(
     {
       project: '/unused',
       base: onto,
       prerequisites: [],
       ignoredCiChecks: Effect.succeed([failed[0]]),
+      ciEvidence: Effect.sync(evidence),
       managedRebases: Effect.succeed([
         {
           pr: 591,
@@ -230,7 +259,7 @@ it('records all failures on the owning managed PR before applying its saved poli
       recordCiFailure: (failure) =>
         Effect.sync(() => {
           expect(failure).toEqual({ pr: 591, url, head, branch, target: 'main', checks: failed });
-          return { ignored: [], failures: [{ pr: 591, head, checks: failed }] };
+          return evidence();
         }),
     },
     async () => ({
@@ -242,35 +271,47 @@ it('records all failures on the owning managed PR before applying its saved poli
       mergeable: 'MERGEABLE',
       state: 'OPEN',
       isDraft: false,
-      statusCheckRollup: failed.map((name) => ({
-        name,
-        status: 'COMPLETED',
-        conclusion: 'FAILURE',
-      })),
+      statusCheckRollup: [
+        ...(audit ? [{ name: failed[0], status: 'COMPLETED', conclusion: audit }] : []),
+        { name: failed[1], status: 'COMPLETED', conclusion: e2e },
+        { name: 'Build, Lint, and Test', status: 'COMPLETED', conclusion: 'SUCCESS' },
+        { name: 'Container E2E Tests', status: 'COMPLETED', conclusion: 'SUCCESS' },
+      ],
     })
   );
-  const observed = await Effect.runPromise(
-    adapter.pullRequest(
-      {
-        id: 'job',
-        issue: 573,
-        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/573',
-        base: onto,
-        branch,
-        createdAt: 1,
-        context: '',
-        expectedStage: 'implementation',
-      },
-      undefined,
-      url
-    )
-  );
-  expect(observed).toMatchObject({
+  const observe = () =>
+    Effect.runPromise(
+      adapter.pullRequest(
+        {
+          id: 'job',
+          issue: 573,
+          issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/573',
+          base: onto,
+          branch,
+          createdAt: 1,
+          context: '',
+          expectedStage: 'implementation',
+        },
+        undefined,
+        url
+      )
+    );
+  expect(await observe()).toMatchObject({
     kind: 'found',
     commit: head,
     ready: false,
     ci: { failed: true, failingNames: failed },
   });
+  e2e = 'SUCCESS';
+  audit = 'SKIPPED';
+  expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
+  audit = undefined;
+  expect(await observe()).toMatchObject({ ready: false });
+  ignored = [failed[0]];
+  expect(await observe()).toMatchObject({ ready: true });
+  ignored = [];
+  audit = 'SUCCESS';
+  expect(await observe()).toMatchObject({ ready: true });
 });
 
 it('keeps accepted PR ownership in discovery while rewritten CI is pending', async () => {

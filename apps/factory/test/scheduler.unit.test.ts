@@ -5832,7 +5832,7 @@ it.each(['scheduler probe', 'owning read'] as const)(
             ? rerunning
               ? { kind: 'pending' as const }
               : { kind: 'failed' as const, head, checks }
-            : { kind: 'superseded' as const, live }
+            : { kind: 'superseded' as const, live, rawFailure: { head, checks } }
         ),
       run: (_, comparison) =>
         Effect.sync(() => {
@@ -5902,6 +5902,15 @@ it.each(['scheduler probe', 'owning read'] as const)(
       } else {
         await tick();
         expect(targets).toEqual([]);
+        rerunning = true;
+        await f.reopen();
+        await tick();
+        expect(f.snapshot().actions?.at(-1)).toMatchObject({
+          state: 'queued',
+          failingChecks: checks,
+        });
+        expect(targets).toEqual([]);
+        rerunning = false;
       }
       await f.reopen();
       await tick();
@@ -6416,7 +6425,10 @@ it.each(['passed', 'pending'] as const)(
             return { kind: 'failed' as const, head: publishedHead, checks: [failed] };
           if (ci === 'passed')
             return { kind: 'passing' as const, head: publishedHead, checks: [failed] };
-          return { kind: 'pending' as const };
+          return {
+            kind: 'pending' as const,
+            rawFailure: { head: publishedHead, checks: [failed] },
+          };
         }),
     };
     const workers: CiRepairWorker = {
@@ -6468,7 +6480,10 @@ it.each(['passed', 'pending'] as const)(
       ).toBe(true);
       expect(capacityOccupied(await tick())).toBe(0);
       if (initial === 'pending') {
-        expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'queued' });
+        expect(f.snapshot().actions?.at(-1)).toMatchObject({
+          state: 'queued',
+          advancedFailures: [{ head: advanced, checks: [failed], verified: true }],
+        });
         await f.reopen();
         ci = 'passed';
         await tick();

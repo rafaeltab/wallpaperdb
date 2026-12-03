@@ -93,47 +93,53 @@ async function readSource(
       }
       continue;
     }
-    if (!response.ok) {
-      await response.body?.cancel();
-      if (
-        response.status >= 400 &&
-        response.status < 500 &&
-        ![408, 429].includes(response.status)
-      ) {
-        throw new PermanentPictureImportError('Initial picture source rejected the request');
+    if (!response.ok) return rejectSourceResponse(response);
+    return readPictureBody(response, options, signal);
+  }
+}
+
+async function rejectSourceResponse(response: Response): Promise<never> {
+  await response.body?.cancel();
+  if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) {
+    throw new PermanentPictureImportError('Initial picture source rejected the request');
+  }
+  throw new Error('Initial picture source is temporarily unavailable');
+}
+
+async function readPictureBody(
+  response: Response,
+  options: PictureSourceConfig,
+  signal: AbortSignal
+): Promise<Buffer> {
+  if (Number(response.headers.get('content-length')) > options.maxBytes) {
+    await response.body?.cancel();
+    throw new PermanentPictureImportError('Initial picture exceeds the byte limit');
+  }
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  const reader = response.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const cancelBody = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal.addEventListener('abort', cancelBody, { once: true });
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const chunk = await reader.read();
+      signal.throwIfAborted();
+      if (chunk.done) break;
+      length += chunk.value.byteLength;
+      if (length > options.maxBytes) {
+        await reader.cancel();
+        throw new PermanentPictureImportError('Initial picture exceeds the byte limit');
       }
-      throw new Error('Initial picture source is temporarily unavailable');
+      chunks.push(chunk.value);
     }
-    if (Number(response.headers.get('content-length')) > options.maxBytes) {
-      await response.body?.cancel();
-      throw new PermanentPictureImportError('Initial picture exceeds the byte limit');
-    }
-    const chunks: Uint8Array[] = [];
-    let length = 0;
-    const reader = response.body?.getReader();
-    if (!reader) return Buffer.alloc(0);
-    const cancelBody = () => {
-      void reader.cancel().catch(() => {});
-    };
-    signal.addEventListener('abort', cancelBody, { once: true });
-    try {
-      while (true) {
-        signal.throwIfAborted();
-        const chunk = await reader.read();
-        signal.throwIfAborted();
-        if (chunk.done) break;
-        length += chunk.value.byteLength;
-        if (length > options.maxBytes) {
-          await reader.cancel();
-          throw new PermanentPictureImportError('Initial picture exceeds the byte limit');
-        }
-        chunks.push(chunk.value);
-      }
-      return Buffer.concat(chunks, length);
-    } finally {
-      signal.removeEventListener('abort', cancelBody);
-      reader.releaseLock();
-    }
+    return Buffer.concat(chunks, length);
+  } finally {
+    signal.removeEventListener('abort', cancelBody);
+    reader.releaseLock();
   }
 }
 

@@ -71,6 +71,8 @@ export interface PublishedActionResult {
   readonly url: string;
   readonly head: string;
   readonly rebase?: Omit<PublishedRebase, 'pr' | 'url' | 'head'>;
+  /** Applicable check names in the passing observation that completed a repair. */
+  readonly passingChecks?: readonly string[];
 }
 
 export type ActionRecord = {

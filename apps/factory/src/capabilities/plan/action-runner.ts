@@ -234,7 +234,11 @@ function implementationPublication(id: string, plan: readonly ActionRecord[]) {
   if (producer?.state !== 'published') return undefined;
   const origin = producer.action.kind === 'conflict-resolution' ? producer.action.rebase : id;
   const reachable = new Set([origin]);
-  let latest = producer.repairObservedRevision ?? producer.publishedRevision ?? 0;
+  const owning = origin === id ? producer : plan.find(({ action }) => action.id === origin);
+  let latest =
+    owning?.state === 'published'
+      ? (owning.repairObservedRevision ?? owning.publishedRevision ?? 0)
+      : (producer.publishedRevision ?? 0);
   let result = producer.result;
   for (const record of plan) {
     if (

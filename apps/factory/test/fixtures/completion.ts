@@ -32,6 +32,7 @@ export async function completionFixture(
   let dependencies: readonly string[] | undefined;
   let clean = true;
   let run = 1;
+  let runAfterInspection: number | undefined;
   let runStartedAt: number | undefined;
   let commit = 'b'.repeat(40);
   let prCommit = commit;
@@ -134,6 +135,9 @@ export async function completionFixture(
             inspectStage: (_intent, stage) =>
               Effect.suspend(() => {
                 observationStatus = observationAfterInspection ?? observationStatus;
+                const inspectedRun = run;
+                run = runAfterInspection ?? run;
+                runAfterInspection = undefined;
                 return inspectFailed
                   ? Effect.fail(
                       new Unavailable({ operation: 'inspect-stage', cause: 'controlled outage' })
@@ -141,8 +145,8 @@ export async function completionFixture(
                   : Effect.succeed({
                       base,
                       unexpectedBase,
-                      runId: `run-${run}`,
-                      ordinal: run,
+                      runId: `run-${inspectedRun}`,
+                      ordinal: inspectedRun,
                       stageIndex: stage.index,
                       commit,
                       accepted,
@@ -216,6 +220,7 @@ export async function completionFixture(
       publicationUnavailable?: boolean;
       publicationAbsent?: boolean;
       run?: number;
+      runAfterInspection?: number;
       runStartedAt?: number;
       observationStatus?: string;
       observationAfterInspection?: string;
@@ -247,6 +252,7 @@ export async function completionFixture(
       publicationUnavailable = change.publicationUnavailable ?? publicationUnavailable;
       publicationAbsent = change.publicationAbsent ?? publicationAbsent;
       run = change.run ?? run;
+      runAfterInspection = change.runAfterInspection ?? runAfterInspection;
       observationStatus = change.observationStatus ?? observationStatus;
       observationAfterInspection = change.observationAfterInspection ?? observationAfterInspection;
     },

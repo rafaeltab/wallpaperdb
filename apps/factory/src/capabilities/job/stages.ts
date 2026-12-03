@@ -378,7 +378,7 @@ function recoverLandedPublication(
       waiting.index < initialIndex
     )
       return;
-    const evidence = yield* execution.inspectStage(intent, waiting);
+    const evidence = yield* execution.inspectStage(intent, waiting, 'settled-publication');
     if (!completedEvidence(evidence) || evidence.unexpectedBase || evidence.dependencies) return;
     const publication = yield* issues.pullRequest(intent, 'comparison');
     if (

@@ -882,6 +882,27 @@ it('reports unavailable first publication bindings separately from missing recei
       accepted: true,
     });
   }));
+
+it('retries settled publication inspection when provider snapshots disagree', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const publication = { ...request, stage: 'publication' as const };
+    const explicit = { ...intent, actionId: 'explicit-action' };
+    const old = { status: 'completed', latestRunId: 'run-1', runCount: 1 };
+    const current = { ...old, latestRunId: 'run-2', runCount: 2 };
+    const messages = [
+      instruction(explicit, publication),
+      { ...response(explicit, host.base), runId: current.latestRunId },
+    ];
+    await host.save({ overrides: old, historyOverrides: current, messages });
+    expect(await Effect.runPromise(adapter.inspectStage(explicit, publication))).toBeNull();
+    await expect(
+      Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
+    ).rejects.toMatchObject({ operation: 'inspect-stage' });
+    await host.save({ overrides: current, messages });
+    expect(
+      await Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
+    ).toMatchObject({ accepted: true, runId: current.latestRunId });
+  }));
 it.each([
   { stage: 'implementation' as const, skill: '$implement' },
   { stage: 'review' as const, skill: '$review-loop' },

@@ -8,11 +8,54 @@ import {
   AttachmentHealth,
 } from '../../capabilities/picture-attachments/index.js';
 import type { AttachmentConfig } from '../../attachment-config.js';
-import { decodeConfirmation } from './translation.js';
+import { decodeConfirmation, type Confirmation } from './translation.js';
 import { observeWorkflow } from './observation.js';
 interface Options extends AttachmentConfig {
   readonly natsUrl: string;
 }
+function confirmationOperation(
+  attachments: PictureAttachments,
+  delivery: AttachmentDelivery,
+  decoded: Confirmation,
+  identity: string,
+  bytes: Uint8Array
+) {
+  return decoded.kind === 'result'
+    ? attachments.assetResult(decoded.result).pipe(
+        Effect.flatMap((outcome) =>
+          outcome === 'requires-attention'
+            ? delivery
+                .quarantine(identity, new TextDecoder().decode(bytes), 'rejected-confirmation', {
+                  kind: 'intent',
+                  id: decoded.result.attachmentId,
+                })
+                .pipe(Effect.as('quarantined-rejection'))
+            : Effect.succeed(outcome)
+        )
+      )
+    : decoded.kind === 'source'
+      ? attachments.sourceAccepted(decoded.confirmation)
+      : delivery.quarantine(identity, new TextDecoder().decode(bytes), 'invalid-confirmation');
+}
+
+function confirmationAttributes(
+  decoded: Confirmation,
+  identity: string
+): Readonly<Record<string, string>> {
+  return decoded.kind === 'result'
+    ? {
+        'attachment.id': decoded.result.attachmentId,
+        ...(decoded.result.assetId ? { 'asset.id': decoded.result.assetId } : {}),
+      }
+    : decoded.kind === 'source'
+      ? {
+          'asset.id': decoded.confirmation.assetId,
+          'source.id': decoded.confirmation.sourceId,
+          'candidate.id': decoded.confirmation.candidateId,
+        }
+      : { 'quarantine.id': identity };
+}
+
 export function attachmentBrokerLayer(options: Options) {
   return Layer.effect(
     AttachmentHealth,
@@ -163,31 +206,13 @@ export function attachmentBrokerLayer(options: Options) {
             message.subject === 'asset.results.user'
               ? decodeConfirmation(message.data)
               : { kind: 'invalid' as const };
-          const operation =
-            decoded.kind === 'result'
-              ? attachments
-                  .assetResult(decoded.result)
-                  .pipe(
-                    Effect.flatMap((outcome) =>
-                      outcome === 'requires-attention'
-                        ? delivery
-                            .quarantine(
-                              identity,
-                              new TextDecoder().decode(message.data),
-                              'rejected-confirmation',
-                              { kind: 'intent', id: decoded.result.attachmentId }
-                            )
-                            .pipe(Effect.as('quarantined-rejection'))
-                        : Effect.succeed(outcome)
-                    )
-                  )
-              : decoded.kind === 'source'
-                ? attachments.sourceAccepted(decoded.confirmation)
-                : delivery.quarantine(
-                    identity,
-                    new TextDecoder().decode(message.data),
-                    'invalid-confirmation'
-                  );
+          const operation = confirmationOperation(
+            attachments,
+            delivery,
+            decoded,
+            identity,
+            message.data
+          );
           const processing =
             message.info.redeliveryCount >= options.maxAttempts
               ? delivery
@@ -210,18 +235,7 @@ export function attachmentBrokerLayer(options: Options) {
               'event.subject': message.subject,
               'event.consumer': message.info.consumer,
               'event.delivery_attempt': message.info.deliveryCount,
-              ...(decoded.kind === 'result'
-                ? {
-                    'attachment.id': decoded.result.attachmentId,
-                    ...(decoded.result.assetId ? { 'asset.id': decoded.result.assetId } : {}),
-                  }
-                : decoded.kind === 'source'
-                  ? {
-                      'asset.id': decoded.confirmation.assetId,
-                      'source.id': decoded.confirmation.sourceId,
-                      'candidate.id': decoded.confirmation.candidateId,
-                    }
-                  : { 'quarantine.id': identity }),
+              ...confirmationAttributes(decoded, identity),
             },
             processing
           ).pipe(

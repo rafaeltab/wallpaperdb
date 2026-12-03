@@ -57,13 +57,14 @@ export async function rebaseHostingContract(
   pr: number,
   head: string,
   previousHead: string,
-  hideEarlierHistory: () => Promise<void>
+  hideEarlierHistory: () => Promise<void>,
+  originalTarget = 'old-base'
 ) {
   const topic = await Effect.runPromise(host.observe(pr));
   expect(topic).toMatchObject({
     pr,
     head,
-    target: 'old-base',
+    target: originalTarget,
     open: true,
     sameRepository: true,
   });

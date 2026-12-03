@@ -177,9 +177,14 @@ function writable(pr: PullComparison) {
 export function validBranchName(value: string) {
   return (
     value.length <= 255 &&
-    /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(value) &&
+    !value.startsWith('-') &&
     !value.includes('..') &&
+    !value.includes('@{') &&
     !value.endsWith('.') &&
+    Array.from(value).every((character) => {
+      const code = character.charCodeAt(0);
+      return code > 32 && code !== 127 && !'~^:?*[\\'.includes(character);
+    }) &&
     value.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'))
   );
 }

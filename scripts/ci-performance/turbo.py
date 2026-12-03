@@ -16,20 +16,23 @@ def cache_settings():
         os.environ.get("TURBO_TOKEN") and (os.environ.get("TURBO_TEAM") or os.environ.get("TURBO_TEAMID"))
     )
     requested = os.environ.get("TURBO_CACHE")
+    force = os.environ.get("TURBO_FORCE") in ("true", "1")
+    remote_only = os.environ.get("TURBO_REMOTE_ONLY") in ("true", "1")
+    remote_read_only = os.environ.get("TURBO_REMOTE_CACHE_READ_ONLY") in ("true", "1")
+    unknown_mode = {"local": None, "remote": None, "credentials_configured": credentials}
     cache = {"local": "rw", "remote": "rw"}
     if requested is not None:
+        if remote_only or remote_read_only:
+            return unknown_mode
         cache = {"local": "", "remote": ""}
         seen = set()
         for pair in requested.split(",") if requested else ():
             match = re.fullmatch(r"(local|remote):(rw|wr|r|w)?", pair)
             if not match or match[1] in seen:
-                return {"local": None, "remote": None, "credentials_configured": credentials}
+                return unknown_mode
             location, mode = match.groups()
             seen.add(location)
             cache[location] = "rw" if mode == "wr" else mode or ""
-    force = os.environ.get("TURBO_FORCE") in ("true", "1")
-    remote_only = os.environ.get("TURBO_REMOTE_ONLY") in ("true", "1")
-    remote_read_only = os.environ.get("TURBO_REMOTE_CACHE_READ_ONLY") in ("true", "1")
     configured = cache.copy()
     if force:
         cache = {location: mode.replace("r", "") for location, mode in cache.items()}
@@ -56,21 +59,29 @@ def record_cache_step(directory, step, clock):
         file.write(json.dumps({"step": step, "clock": clock, **cache_settings()}) + "\n")
 
 
-def collect_cache_settings(directory, warn):
+def collect_cache_settings(directory, expected_step, warn):
     steps = []
     status = "available"
     try:
         with (directory / STEP_CACHE_FILE).open(encoding="utf-8") as file:
             for line in file:
-                steps.append(json.loads(line))
+                snapshot = json.loads(line)
+                if not isinstance(snapshot, dict) or not isinstance(snapshot.get("step"), str):
+                    raise ValueError("Expected a Turbo cache step snapshot")
+                steps.append(snapshot)
     except FileNotFoundError:
         pass
     except (OSError, ValueError):
         warn("Could not read all Turbo cache step settings.")
         status = "partial"
+    settings = {"job": cache_settings(), "step_overrides": steps}
+    if expected_step and not any(snapshot["step"] == expected_step for snapshot in steps):
+        warn("The Turbo cache step snapshot is unavailable.")
+        settings["missing_step_overrides"] = [expected_step]
+        status = "partial"
     try:
         with (directory / CACHE_SOURCE).open("w", encoding="utf-8") as file:
-            json.dump({"job": cache_settings(), "step_overrides": steps}, file, indent=2)
+            json.dump(settings, file, indent=2)
             file.write("\n")
     except OSError:
         warn("Could not write Turbo cache settings.")
@@ -88,7 +99,7 @@ def collect_summaries(workspace, destination, warn):
             run = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(run, dict) or not isinstance(run.get("tasks"), list):
                 raise ValueError("Expected a Turbo run summary")
-            runs.append(run)
+            runs.append(json.dumps(run, separators=(",", ":"), allow_nan=False))
         except (OSError, ValueError):
             warn("Could not read a Turbo run summary. Keeping the available summaries.")
             partial = True
@@ -97,10 +108,11 @@ def collect_summaries(workspace, destination, warn):
     temporary = destination.with_suffix(".tmp")
     try:
         with temporary.open("w", encoding="utf-8") as file:
-            json.dump({"runs": runs}, file, separators=(",", ":"), allow_nan=False)
-            file.write("\n")
+            file.write('{"runs":[')
+            file.write(",".join(runs))
+            file.write("]}\n")
         temporary.replace(destination)
-    except (OSError, ValueError):
+    except OSError:
         warn("Could not write Turbo run summaries.")
         return "missing"
     return "partial" if partial else "available"

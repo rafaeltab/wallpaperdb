@@ -203,7 +203,9 @@ def finish():
         source_states[turbo.RUNS_SOURCE] = turbo.collect_summaries(
             os.environ.get("GITHUB_WORKSPACE", "."), directory / turbo.RUNS_SOURCE, warn
         )
-        source_states[turbo.CACHE_SOURCE] = turbo.collect_cache_settings(directory, warn)
+        source_states[turbo.CACHE_SOURCE] = turbo.collect_cache_settings(
+            directory, os.environ.get("CAPTURE_TURBO_CACHE_OVERRIDE_STEP"), warn
+        )
     sources = {
         name: status if status == "missing" else source_status(directory, name, status)
         for name, status in source_states.items()

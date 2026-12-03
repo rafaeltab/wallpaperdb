@@ -1259,15 +1259,19 @@ test("hosted browser and container selections enforce failures using their exter
 		"make test-e2e PACKAGE=web-e2e",
 		"make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb/web-e2e'",
 	]) {
-		const step = steps.find((step) =>
-			step
-				.split("\n")
-				.some((line) => [command, `run: ${command}`].includes(line.trim())),
-		);
-		expect(step).toBeDefined();
-		expect(step).not.toMatch(/^\s*continue-on-error:/m);
+		expect(
+			steps.some((step) =>
+				step
+					.split("\n")
+					.some((line) => [command, `run: ${command}`].includes(line.trim())),
+			),
+		).toBe(true);
 	}
-	expect(workflow).not.toMatch(/^ {4}continue-on-error:/m);
+	const workflowWithoutCaptureErrorHandling = workflow.replace(
+		/^ {8}continue-on-error: true\n(?= {8}uses: \.\/\.github\/actions\/(?:start|finish)-ci-performance$)/gm,
+		"",
+	);
+	expect(workflowWithoutCaptureErrorHandling).not.toMatch(/continue-on-error/);
 });
 
 test("explicit container-only selection preserves test arguments and FORCE without starting Compose", (t) => {

@@ -89,6 +89,7 @@ async function finishWithJobApi(
 					CAPTURE_GITHUB_TOKEN: "fixture-token",
 					CAPTURE_SOURCE_FILES: undefined,
 					CAPTURE_TURBO_SUMMARIES: undefined,
+					CAPTURE_TURBO_CACHE_OVERRIDE_STEP: undefined,
 					CI_PERFORMANCE_CAPTURE_DIR: undefined,
 					no_proxy: "127.0.0.1",
 					...env,
@@ -135,6 +136,10 @@ it("keeps complete Turbo summaries and reports an interrupted summary after a fa
 		mkdirSync(runs, { recursive: true });
 		writeFileSync(join(runs, "turbo-run.json"), JSON.stringify(summary));
 		writeFileSync(join(runs, "interrupted.json"), '{"tasks": [');
+		writeFileSync(
+			join(runs, "non-finite.json"),
+			'{"id":"non-finite","tasks":[],"execution":{"startTime":NaN}}',
+		);
 		const { files, stdout } = await finishWithJobApi(
 			directory,
 			(response) => response.writeHead(404).end(),
@@ -190,6 +195,7 @@ it("records local-only E2E test cache settings even when remote caching is confi
 				...cacheEnv,
 				CI_PERFORMANCE_CAPTURE_DIR: directory,
 				CAPTURE_TURBO_SUMMARIES: "true",
+				CAPTURE_TURBO_CACHE_OVERRIDE_STEP: "Run E2E tests",
 				CAPTURE_TURBO_CACHE_ELIGIBLE: "true",
 				CAPTURE_TURBO_CACHE_SETUP_OUTCOME: "success",
 				TURBO_TOKEN: token,
@@ -221,6 +227,51 @@ it("records local-only E2E test cache settings even when remote caching is confi
 		});
 		expect(JSON.stringify(files)).not.toContain(token);
 		expect(JSON.stringify(files)).not.toContain(team);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+it("marks Turbo cache data partial when the E2E test step has no recorded snapshot", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+	try {
+		const { files, stdout } = await finishWithJobApi(
+			directory,
+			(response) => response.writeHead(404).end(),
+			{
+				CI_PERFORMANCE_CAPTURE_DIR: directory,
+				CAPTURE_TURBO_SUMMARIES: "true",
+				CAPTURE_TURBO_CACHE_OVERRIDE_STEP: "Run E2E tests",
+			},
+		);
+		expect(stdout).toContain("The Turbo cache step snapshot is unavailable");
+		expect(files["manifest.json"].sources["turbo-cache.json"]).toBe("partial");
+		expect(files["turbo-cache.json"]).toMatchObject({
+			job: expect.any(Object),
+			step_overrides: [],
+			missing_step_overrides: ["Run E2E tests"],
+		});
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+it("reports unknown cache modes for overlapping Turbo cache settings", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+	try {
+		const { files } = await finishWithJobApi(
+			directory,
+			(response) => response.writeHead(404).end(),
+			{
+				CAPTURE_TURBO_SUMMARIES: "true",
+				TURBO_CACHE: "local:rw,remote:rw",
+				TURBO_REMOTE_CACHE_READ_ONLY: "true",
+			},
+		);
+		expect(files["turbo-cache.json"].job).toMatchObject({
+			local: null,
+			remote: null,
+		});
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}

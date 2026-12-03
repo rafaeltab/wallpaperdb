@@ -23,6 +23,25 @@ import { initialSourcePolicies, type SourcePolicy } from '../src/capabilities/so
 const owner = { namespace: 'clerk', subject: 'owner' };
 const intent = { operation: 'add' as const, expectedSourceSetRevision: '0' };
 
+it('exposes the active policy only to valid owners and configured asset types', async () => {
+  const f = fixture();
+  try {
+    await expect(f.call((sources) => sources.policy(owner, 'wallpaper'))).resolves.toEqual({
+      kind: 'policy',
+      policy: initialSourcePolicies.wallpaper,
+      revision: 'one',
+    });
+    await expect(f.call((sources) => sources.policy(owner, 'toString'))).resolves.toEqual({
+      kind: 'unavailable',
+    });
+    await expect(
+      f.call((sources) => sources.policy({ ...owner, subject: '' }, 'wallpaper'))
+    ).resolves.toEqual({ kind: 'unavailable' });
+  } finally {
+    await f.close();
+  }
+});
+
 it('records private temporary-input expiry separately and preserves it through configuration replay', async () => {
   const policy = structuredClone(initialSourcePolicies.wallpaper);
   policy.temporaryInput.abandonedMs = 1000;

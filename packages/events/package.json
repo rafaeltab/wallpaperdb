@@ -29,9 +29,9 @@
     }
   },
   "scripts": {
-    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
-    "crap": "wallpaperdb-crap report",
-    "check-crap": "wallpaperdb-crap check",
+    "coverage": "node ../coverage-tools/bin/coverage.mjs coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "node ../coverage-tools/bin/crap.mjs report",
+    "check-crap": "node ../coverage-tools/bin/crap.mjs check",
     "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
     "format": "biome format --write .",
     "format:check": "biome format .",
@@ -52,7 +52,6 @@
     "@wallpaperdb/core": "workspace:*"
   },
   "devDependencies": {
-    "@wallpaperdb/coverage-tools": "workspace:*",
     "@types/node": "^22.10.2",
     "typescript": "^5.7.2",
     "@biomejs/biome": "2.6.2",

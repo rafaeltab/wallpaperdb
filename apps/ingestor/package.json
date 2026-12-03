@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
-    "crap": "wallpaperdb-crap report",
-    "check-crap": "wallpaperdb-crap check",
+    "coverage": "node ../../packages/coverage-tools/bin/coverage.mjs coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "node ../../packages/coverage-tools/bin/crap.mjs report",
+    "check-crap": "node ../../packages/coverage-tools/bin/crap.mjs check",
     "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json && cp -R drizzle dist/compiled/ && cp -R test/fixtures/. dist/compiled/test/fixtures/",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch ingestor",
     "gen:swagger": "tsx src/gen_swagger.ts",
@@ -67,7 +67,6 @@
     "@clerk/fastify": "^3.1.19"
   },
   "devDependencies": {
-    "@wallpaperdb/coverage-tools": "workspace:*",
     "@wallpaperdb/scripts": "workspace:*",
     "@biomejs/biome": "2.6.2",
     "@testcontainers/postgresql": "^11.12.0",

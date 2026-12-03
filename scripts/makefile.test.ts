@@ -42,7 +42,7 @@ function output(...args: string[]) {
 	expect(result.status, result.stderr).toBe(0);
 	return result.stdout;
 }
-function plannedTask(target: string, workspace: string, taskName: string) {
+function plannedTasks(target: string, workspace: string) {
 	const packageName = workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
 	const result = spawnSync(
 		"make",
@@ -55,8 +55,12 @@ function plannedTask(target: string, workspace: string, taskName: string) {
 		{ encoding: "utf8", env },
 	);
 	expect(result.status, result.stderr).toBe(0);
-	const plan = JSON.parse(result.stdout);
-	const task = plan.tasks.find(
+	return JSON.parse(result.stdout).tasks;
+}
+
+function plannedTask(target: string, workspace: string, taskName: string) {
+	const packageName = workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
+	const task = plannedTasks(target, workspace).find(
 		(entry: { taskId: string }) =>
 			entry.taskId === `${packageName}#${taskName}`,
 	);
@@ -455,15 +459,20 @@ test("typecheck cache inputs include test files compiled by the workspace", () =
 	).toBeTruthy();
 });
 
-test("workspace quality tasks use declared coverage-tool binaries", () => {
-	const gateway = JSON.parse(readFileSync("apps/gateway/package.json", "utf8"));
-	expect(gateway.devDependencies["@wallpaperdb/coverage-tools"]).toBe(
-		"workspace:*",
+test("Gateway coverage builds the coverage tool outside the Gateway build graph", () => {
+	const build = plannedTasks("build", "gateway");
+	expect(build.map((task: { taskId: string }) => task.taskId)).not.toContain(
+		"@wallpaperdb/coverage-tools#build",
 	);
-	expect(gateway.scripts.coverage).toMatch(/^wallpaperdb-coverage /);
-	expect(gateway.scripts.crap).toBe("wallpaperdb-crap report");
 	const task = plannedTask("coverage", "gateway", "coverage");
 	expect(task.dependencies).toContain("@wallpaperdb/coverage-tools#build");
+});
+
+test("the root manifest does not declare the coverage CLI as a dependency", () => {
+	const root = JSON.parse(readFileSync("package.json", "utf8"));
+	expect(root.devDependencies).not.toHaveProperty(
+		"@wallpaperdb/coverage-tools",
+	);
 });
 
 test("root workspace checks use the shared Turbo commands", () => {

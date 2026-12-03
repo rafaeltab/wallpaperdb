@@ -13,7 +13,7 @@
 		"wallpaperdb-check-architecture": "./check-architecture.ts"
 	},
 	"scripts": {
-		"coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+		"coverage": "node ../packages/coverage-tools/bin/coverage.mjs coverage/workspace coverage/unit/coverage-final.json",
 		"format": "biome format --write .",
 		"format:check": "biome format .",
 		"lint": "biome lint --error-on-warnings .",
@@ -34,7 +34,6 @@
 		"ast-v8-to-istanbul": "1.0.6"
 	},
 	"devDependencies": {
-		"@wallpaperdb/coverage-tools": "workspace:*",
 		"@wallpaperdb/vitest-config": "workspace:*",
 		"@biomejs/biome": "2.6.2",
 		"@types/node": "^26.0.1",

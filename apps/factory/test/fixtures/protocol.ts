@@ -1720,6 +1720,7 @@ export async function runProtocol(
             ? {
                 ...resource,
                 ...config.overrides,
+                ...(args[args.indexOf('--messages') + 1] === '1000' ? config.historyOverrides : {}),
                 ...(stageHeld(resource) ? { status: 'running' } : {}),
                 ...(config.omitTranscriptPullRequests ? { pullRequests: undefined } : {}),
               }

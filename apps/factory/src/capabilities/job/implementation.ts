@@ -363,7 +363,16 @@ export const JobLive = Layer.effect(
                     .isIdle(latestExecution.threadId, latestExecution.run?.id ?? null)
                     .pipe(Effect.catch(() => Effect.succeed(false)))
                 : true);
-            if (!stopped || !idle) {
+            const receiptRunUnsettled =
+              stopped &&
+              intent.actionId &&
+              !control.publication &&
+              stage?.stage === 'publication' &&
+              !stage.ciRepair &&
+              (!observation.run ||
+                observation.run.id !== latestExecution.run?.id ||
+                observation.run.ordinal !== latestExecution.run?.ordinal);
+            if (!stopped || !idle || receiptRunUnsettled) {
               status.delivery = { ...status.delivery, landed: false, active: true };
               if (reporting) yield* reporting.observed(generation, status);
               return status;

@@ -136,28 +136,6 @@ export function stageExecution(
             const detail = stageDetail.parse(raw);
             if (detail.thread.threadId !== request.threadId || boundRun.id !== detail.thread.latestRunId)
               return unsettled('T3 publication history changed before receipt verification');
-            if (
-              !['idle', 'completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-                detail.thread.status
-              ) ||
-              detail.thread.pendingRequestCount !== 0
-            )
-              return unsettled('Owning thread changed before receipt verification');
-            const run = await latestRun(detail.thread, signal);
-            if (!run || run.ordinal !== boundRun.ordinal)
-              return unsettled('T3 publication history changed before receipt verification');
-            const activity = await inactive(request.threadId, run.id, signal);
-            if (purpose && activity !== 'idle')
-              return unsettled('Owning thread or descendant is no longer idle');
-            // Before the publication turn starts, the predecessor cannot have a publication receipt.
-            if (
-              purpose &&
-              !request.observedRunId &&
-              request.previousRunId !== null &&
-              detail.thread.latestRunId === request.previousRunId &&
-              request.ordinal === run.ordinal + 1
-            )
-              return null;
             const instruction =
               purpose || binding.manual
                 ? instructionBoundary(detail.messages, intent, request)
@@ -178,7 +156,19 @@ export function stageExecution(
                 ...(manual > instruction ? detail.messages.slice(manual) : []),
               ];
             }
+            if (
+              !['idle', 'completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
+                detail.thread.status
+              ) ||
+              detail.thread.pendingRequestCount !== 0
+            )
+              return unsettled('Owning thread changed before receipt verification');
+            const run = await latestRun(detail.thread, signal);
+            if (!run || run.ordinal !== boundRun.ordinal)
+              return unsettled('T3 publication history changed before receipt verification');
+            const activity = await inactive(request.threadId, run.id, signal);
             if (activity !== 'idle') {
+              if (purpose) return unsettled('Owning thread or descendant is no longer idle');
               if (activity !== 'waiting') return null;
               const pending = pendingRun(detail, request, intent, run);
               return pendingWorktree(

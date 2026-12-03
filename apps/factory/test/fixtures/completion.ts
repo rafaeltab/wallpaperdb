@@ -33,6 +33,7 @@ export async function completionFixture(
   let clean = true;
   let run = 1;
   let runAfterInspection: number | undefined;
+  let afterInspection: Effect.Effect<unknown, Unavailable> | undefined;
   let runStartedAt: number | undefined;
   let commit = 'b'.repeat(40);
   let prCommit = commit;
@@ -138,7 +139,9 @@ export async function completionFixture(
                 const inspectedRun = run;
                 run = runAfterInspection ?? run;
                 runAfterInspection = undefined;
-                return inspectFailed
+                const update = afterInspection;
+                afterInspection = undefined;
+                const evidence: Effect.Effect<StageEvidence, Unavailable> = inspectFailed
                   ? Effect.fail(
                       new Unavailable({ operation: 'inspect-stage', cause: 'controlled outage' })
                     )
@@ -157,6 +160,7 @@ export async function completionFixture(
                       worktreeClean: clean,
                       linked: ['https://github.com/rafaeltab/wallpaperdb/pull/999'],
                     } satisfies StageEvidence);
+                return update ? evidence.pipe(Effect.tap(() => update)) : evidence;
               }),
             sendStage: (_intent, stage) =>
               Effect.sync(() => {
@@ -221,6 +225,7 @@ export async function completionFixture(
       publicationAbsent?: boolean;
       run?: number;
       runAfterInspection?: number;
+      afterInspection?: Effect.Effect<unknown, Unavailable>;
       runStartedAt?: number;
       observationStatus?: string;
       observationAfterInspection?: string;
@@ -253,6 +258,7 @@ export async function completionFixture(
       publicationAbsent = change.publicationAbsent ?? publicationAbsent;
       run = change.run ?? run;
       runAfterInspection = change.runAfterInspection ?? runAfterInspection;
+      afterInspection = change.afterInspection ?? afterInspection;
       observationStatus = change.observationStatus ?? observationStatus;
       observationAfterInspection = change.observationAfterInspection ?? observationAfterInspection;
     },

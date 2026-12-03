@@ -754,7 +754,8 @@ export function retainCiFailure(
       const actions =
         readAfter !== undefined &&
         source.comparison.head === observation.head &&
-        (source.confirmedRevision === undefined || source.confirmedRevision <= readAfter)
+        (source.confirmedRevision === undefined ||
+          (updated !== plan && source.confirmedRevision <= readAfter))
           ? confirmRepairSource(updated, source, state.revision + 1)
           : updated;
       const attempted = record

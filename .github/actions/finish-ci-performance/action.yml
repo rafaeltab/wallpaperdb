@@ -10,6 +10,9 @@ inputs:
   source-files:
     description: Space-separated JSON or JSONL basenames expected from additional collectors.
     default: ''
+  turbo-summaries:
+    description: Include native Turbo run summaries from the checked-out workspace.
+    default: 'false'
   turbo-cache-eligible:
     description: Whether the workflow allowed remote Turbo cache setup.
     default: ''
@@ -27,6 +30,7 @@ runs:
         CAPTURE_GITHUB_TOKEN: ${{ github.token }}
         CAPTURE_WORKLOAD_STATUS: ${{ job.status }}
         CAPTURE_SOURCE_FILES: ${{ inputs.source-files }}
+        CAPTURE_TURBO_SUMMARIES: ${{ inputs.turbo-summaries }}
         CAPTURE_TURBO_CACHE_ELIGIBLE: ${{ inputs.turbo-cache-eligible }}
         CAPTURE_TURBO_CACHE_SETUP_OUTCOME: ${{ inputs.turbo-cache-setup-outcome }}
       run: |

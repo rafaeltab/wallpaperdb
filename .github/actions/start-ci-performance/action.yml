@@ -4,12 +4,19 @@ inputs:
   runner-profile:
     description: Runner signals to collect (full or cpu-memory).
     default: full
+  turbo-summaries:
+    description: Enable Turbo run summaries during the captured workload.
+    default: 'false'
 runs:
   using: composite
   steps:
     - shell: bash
       env:
         CAPTURE_PROFILE: ${{ inputs.runner-profile }}
+        CAPTURE_TURBO_SUMMARIES: ${{ inputs.turbo-summaries }}
       run: |
         python3 -B "$GITHUB_ACTION_PATH/../../../scripts/ci-performance/capture.py" start "$CAPTURE_PROFILE" ||
           echo '::warning title=CI performance capture::Could not start runner collection.'
+        if [[ "$CAPTURE_TURBO_SUMMARIES" == 'true' ]]; then
+          echo 'TURBO_RUN_SUMMARY=true' >> "$GITHUB_ENV"
+        fi

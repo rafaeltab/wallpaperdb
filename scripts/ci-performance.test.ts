@@ -1,6 +1,7 @@
 import { execFile, spawnSync } from "node:child_process";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -86,6 +87,7 @@ async function finishWithJobApi(
 					CAPTURE_JOB_NAME: "CI job",
 					CAPTURE_GITHUB_TOKEN: "fixture-token",
 					CAPTURE_SOURCE_FILES: undefined,
+					CAPTURE_TURBO_SUMMARIES: undefined,
 					CI_PERFORMANCE_CAPTURE_DIR: undefined,
 					no_proxy: "127.0.0.1",
 					...env,
@@ -100,6 +102,57 @@ async function finishWithJobApi(
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 	}
 }
+
+it("keeps complete Turbo summaries and reports an interrupted summary after a failed workload", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+	const summary = {
+		id: "turbo-run",
+		execution: {
+			startTime: 1796317203000,
+			endTime: 1796317206000,
+			exitCode: 1,
+		},
+		tasks: [
+			{
+				taskId: "@wallpaperdb/asset#build",
+				cache: { status: "HIT", source: "LOCAL", timeSaved: 400 },
+				execution: { startTime: 1796317203100, endTime: 1796317203101 },
+			},
+			{
+				taskId: "@wallpaperdb/asset#test:unit",
+				cache: { status: "MISS" },
+				execution: {
+					startTime: 1796317203200,
+					endTime: 1796317206000,
+					exitCode: 1,
+				},
+			},
+		],
+	};
+	try {
+		const runs = join(directory, ".turbo", "runs");
+		mkdirSync(runs, { recursive: true });
+		writeFileSync(join(runs, "turbo-run.json"), JSON.stringify(summary));
+		writeFileSync(join(runs, "interrupted.json"), '{"tasks": [');
+		const { files, stdout } = await finishWithJobApi(
+			directory,
+			(response) => response.writeHead(404).end(),
+			{
+				GITHUB_WORKSPACE: directory,
+				CAPTURE_TURBO_SUMMARIES: "true",
+				CAPTURE_WORKLOAD_STATUS: "failure",
+			},
+		);
+		expect(stdout).toContain("Could not read a Turbo run summary");
+		expect(files["manifest.json"]).toMatchObject({
+			workload_status: "failure",
+			sources: { "turbo-runs.json": "partial" },
+		});
+		expect(files["turbo-runs.json"]).toEqual({ runs: [summary] });
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
 
 it("packages a failed job's available sources and reports those that never started", () => {
 	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));

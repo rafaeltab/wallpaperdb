@@ -1,3 +1,5 @@
+import { ManagedRebaseLive, RebaseHosting, RebaseSource } from '../capabilities/rebase/index.js';
+import { gitRebaseSource } from '../adapters/git/index.js';
 import { ExecutionConfiguration } from '../capabilities/job/index.js';
 import {
   Reporting,
@@ -75,6 +77,7 @@ import {
   githubObservations,
   githubRequests,
   githubPermissionObservations,
+  githubRebaseHosting,
   gitPermissionObservations,
   type VerifiedPrerequisite,
 } from '../adapters/github/index.js';
@@ -448,6 +451,14 @@ export async function startFactory(
       )
     );
     const schedulerDeps = Layer.mergeAll(
+      ManagedRebaseLive.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(RebaseSource, gitRebaseSource(project)),
+            Layer.succeed(RebaseHosting, githubRebaseHosting(github))
+          )
+        )
+      ),
       Layer.succeed(ExecutionConfiguration, executionConfiguration),
       Layer.succeed(StartupPermissions, permissions),
       deps,

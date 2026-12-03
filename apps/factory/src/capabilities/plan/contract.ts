@@ -1,4 +1,4 @@
-import type { ActionRecord, ProposedAction } from './action-contract.js';
+import type { ActionRecord, ImplementationAction, ProposedAction } from './action-contract.js';
 import { Context, type Effect, type Option } from 'effect';
 import type { Status, Unavailable, RecoveryStatus } from '../job/index.js';
 export const requiredPermissions = [
@@ -97,7 +97,7 @@ export interface PlanningSource {
    * verified divergent code whose automatic base construction remains in this cycle. */
   verify(
     selection: Proposal['selected'][number],
-    action?: ProposedAction
+    action?: ImplementationAction
   ): Effect.Effect<string | undefined, Unavailable>;
   /** Periodic discovery may coalesce demand without returning cached authority.
    * Undefined means no new observation; explicit previews and freshness checks use read. */

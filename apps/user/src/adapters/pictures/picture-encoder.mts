@@ -1,4 +1,4 @@
-import sharp, { type Metadata } from 'sharp';
+import sharp, { type Metadata, type Sharp } from 'sharp';
 import { z } from 'zod';
 
 class ProfilePictureTooLargeError extends Error {}
@@ -79,18 +79,23 @@ interface WebpStructure {
   decoderInput?: Buffer;
 }
 
-/** Strict container admission precedes libvips, including every nested frame. */
-function inspectWebp(input: Buffer, limits: PictureLimits): WebpStructure | undefined {
-  if (input.toString('ascii', 0, 4) !== 'RIFF') return undefined;
-  function invalid(): never {
-    throw new Error('Invalid WebP structure');
-  }
+function invalidWebp(): never {
+  throw new Error('Invalid WebP structure');
+}
+
+function validateWebpEnvelope(input: Buffer): void {
   if (
     input.length < 12 ||
     input.toString('ascii', 8, 12) !== 'WEBP' ||
     input.readUInt32LE(4) + 8 !== input.length
   )
-    invalid();
+    invalidWebp();
+}
+
+/** Strict container admission precedes libvips, including every nested frame. */
+function inspectWebp(input: Buffer, limits: PictureLimits): WebpStructure | undefined {
+  if (input.toString('ascii', 0, 4) !== 'RIFF') return undefined;
+  validateWebpEnvelope(input);
   let canonicalChunks = true;
   let decoderInput: Buffer | undefined;
   function ignoreReserved(data: Buffer, index: number, mask: number) {
@@ -104,18 +109,18 @@ function inspectWebp(input: Buffer, limits: PictureLimits): WebpStructure | unde
     while (offset + 8 <= end) {
       const size = input.readUInt32LE(offset + 4);
       const next = offset + 8 + size + (size % 2);
-      if (next > end || (size % 2 && input[next - 1] !== 0)) invalid();
+      if (next > end || (size % 2 && input[next - 1] !== 0)) invalidWebp();
       yield {
         type: input.toString('ascii', offset, offset + 4),
         data: input.subarray(offset + 8, offset + 8 + size),
       };
       offset = next;
     }
-    if (offset !== end) invalid();
+    if (offset !== end) invalidWebp();
   }
   function imageDimensions(data: Buffer, type: string) {
     if (type === 'VP8L') {
-      if (data.length < 5 || data[0] !== 0x2f || data[4] & 0xe0) invalid();
+      if (data.length < 5 || data[0] !== 0x2f || data[4] & 0xe0) invalidWebp();
       const bits = data.readUInt32LE(1);
       return {
         width: (bits & 0x3fff) + 1,
@@ -123,7 +128,7 @@ function inspectWebp(input: Buffer, limits: PictureLimits): WebpStructure | unde
         alpha: Boolean(bits & 0x10000000),
       };
     }
-    if (data.length < 10 || data[0] & 1 || data.toString('hex', 3, 6) !== '9d012a') invalid();
+    if (data.length < 10 || data[0] & 1 || data.toString('hex', 3, 6) !== '9d012a') invalidWebp();
     return {
       width: data.readUInt16LE(6) & 0x3fff,
       height: data.readUInt16LE(8) & 0x3fff,
@@ -133,91 +138,113 @@ function inspectWebp(input: Buffer, limits: PictureLimits): WebpStructure | unde
   function image(parts: Array<{ type: string; data: Buffer }>) {
     if (parts.length === 2 && parts[0]?.type === 'ALPH' && parts[1]?.type === 'VP8 ') {
       const alpha = parts[0].data;
-      if (alpha.length === 0 || (alpha[0] & 3) > 1 || ((alpha[0] >>> 4) & 3) > 1) invalid();
+      if (alpha.length === 0 || (alpha[0] & 3) > 1 || ((alpha[0] >>> 4) & 3) > 1) invalidWebp();
       ignoreReserved(alpha, 0, 0xc0);
       return { ...imageDimensions(parts[1].data, 'VP8 '), alpha: true };
     }
     const part = parts[0];
-    if (parts.length !== 1 || !part || !['VP8 ', 'VP8L'].includes(part.type)) return invalid();
+    if (parts.length !== 1 || !part || !['VP8 ', 'VP8L'].includes(part.type)) return invalidWebp();
     return imageDimensions(part.data, part.type);
+  }
+  function inspectExtendedHeader(header: Buffer | undefined) {
+    if (header) {
+      if (header.length !== 10) invalidWebp();
+      ignoreReserved(header, 0, 0xc1);
+      for (let index = 1; index < 4; index++) ignoreReserved(header, index, 0xff);
+    }
+    const width = header ? header.readUIntLE(4, 3) + 1 : undefined;
+    const height = header ? header.readUIntLE(7, 3) + 1 : undefined;
+    const animated = Boolean(header && header[0] & 2);
+    return { width, height, animated };
+  }
+  function inspectFrame(data: Buffer, width: number, height: number) {
+    ignoreReserved(data, 15, 0xfc);
+    const frameWidth = data.readUIntLE(6, 3) + 1;
+    const frameHeight = data.readUIntLE(9, 3) + 1;
+    const x = data.readUIntLE(0, 3) * 2;
+    const y = data.readUIntLE(3, 3) * 2;
+    if (x + frameWidth > width || y + frameHeight > height) invalidWebp();
+    if (frameWidth * frameHeight > limits.maxPixels)
+      throw new Error('Picture exceeds the pixel limit');
+    const start = data.byteOffset - input.byteOffset + 16;
+    const imageParts: Array<{ type: string; data: Buffer }> = [];
+    for (const part of chunks(start, start + data.length - 16)) {
+      if (['ALPH', 'VP8 ', 'VP8L'].includes(part.type)) {
+        if (imageParts.length === 2) invalidWebp();
+        imageParts.push(part);
+      } else {
+        if (['VP8X', 'ICCP', 'ANIM', 'ANMF', 'EXIF', 'XMP '].includes(part.type)) invalidWebp();
+        canonicalChunks = false;
+      }
+    }
+    const decoded = image(imageParts);
+    if (decoded.width !== frameWidth || decoded.height !== frameHeight) invalidWebp();
+    return decoded;
   }
   const top = chunks(12, input.length);
   const first = top.next();
   const header = !first.done && first.value.type === 'VP8X' ? first.value.data : undefined;
-  if (header) {
-    if (header.length !== 10) invalid();
-    ignoreReserved(header, 0, 0xc1);
-    for (let index = 1; index < 4; index++) ignoreReserved(header, index, 0xff);
-  }
-  const width = header ? header.readUIntLE(4, 3) + 1 : undefined;
-  const height = header ? header.readUIntLE(7, 3) + 1 : undefined;
-  const animated = Boolean(header && header[0] & 2);
+  const { width, height, animated } = inspectExtendedHeader(header);
   let seenAnimation = false;
   let seenFrame = false;
-  let hasAlpha = false;
+  let hasFrameAlpha = false;
   const seen = new Set<string>();
   const still: Array<{ type: string; data: Buffer }> = [];
   const durations: number[] = [];
+  function recordChunk(type: string) {
+    if (['VP8X', 'ANIM', 'ICCP', 'EXIF', 'XMP ', 'ALPH', 'VP8 ', 'VP8L'].includes(type)) {
+      if (seen.has(type)) invalidWebp();
+      seen.add(type);
+    }
+  }
+  function readImageAlpha() {
+    if (animated) {
+      if (!seenAnimation || !durations.length || still.length) invalidWebp();
+      return hasFrameAlpha;
+    }
+    const decoded = image(still);
+    if (width && (decoded.width !== width || decoded.height !== height)) invalidWebp();
+    return decoded.alpha;
+  }
   for (let chunk = first; !chunk.done; chunk = top.next()) {
     const { type, data } = chunk.value;
     if (type === 'ANIM' && !animated) {
       canonicalChunks = false;
       continue;
     }
-    if (['VP8X', 'ANIM', 'ICCP', 'EXIF', 'XMP ', 'ALPH', 'VP8 ', 'VP8L'].includes(type)) {
-      if (seen.has(type)) invalid();
-      seen.add(type);
-    }
+    recordChunk(type);
     if (type === 'VP8X') {
-      if (data !== header) invalid();
+      if (data !== header) invalidWebp();
       continue;
     }
     if (type === 'ANIM') {
-      if (!animated || seenFrame || data.length !== 6) invalid();
+      if (!animated || seenFrame || data.length !== 6) invalidWebp();
       seenAnimation = true;
     } else if (type === 'ANMF') {
-      if (!animated || !seenAnimation || data.length < 24 || !width || !height) invalid();
-      ignoreReserved(data, 15, 0xfc);
+      if (!animated || !seenAnimation || data.length < 24 || !width || !height) invalidWebp();
       seenFrame = true;
-      const frameWidth = data.readUIntLE(6, 3) + 1;
-      const frameHeight = data.readUIntLE(9, 3) + 1;
-      const x = data.readUIntLE(0, 3) * 2;
-      const y = data.readUIntLE(3, 3) * 2;
-      if (x + frameWidth > width || y + frameHeight > height) invalid();
-      if (frameWidth * frameHeight > limits.maxPixels)
-        throw new Error('Picture exceeds the pixel limit');
-      const start = data.byteOffset - input.byteOffset + 16;
-      const imageParts: Array<{ type: string; data: Buffer }> = [];
-      for (const part of chunks(start, start + data.length - 16)) {
-        if (['ALPH', 'VP8 ', 'VP8L'].includes(part.type)) {
-          if (imageParts.length === 2) invalid();
-          imageParts.push(part);
-        } else {
-          if (['VP8X', 'ICCP', 'ANIM', 'ANMF', 'EXIF', 'XMP '].includes(part.type)) invalid();
-          canonicalChunks = false;
-        }
-      }
-      const decoded = image(imageParts);
-      if (decoded.width !== frameWidth || decoded.height !== frameHeight) invalid();
-      hasAlpha ||= decoded.alpha;
+      const decoded = inspectFrame(data, width, height);
+      hasFrameAlpha ||= decoded.alpha;
       durations.push(data.readUIntLE(12, 3));
       if (durations.length * width * height * 4 > limits.maxDecodedBytes)
         throw new Error('Picture exceeds the decoded byte limit');
     } else if (['VP8 ', 'VP8L', 'ALPH'].includes(type)) {
-      if (animated) invalid();
+      if (animated) invalidWebp();
       still.push({ type, data });
     } else {
       canonicalChunks = false;
-      if (type === 'ICCP' && (seenFrame || seenAnimation || still.length)) invalid();
+      if (type === 'ICCP' && (seenFrame || seenAnimation || still.length)) invalidWebp();
     }
   }
-  if (animated) {
-    if (!seenAnimation || !durations.length || still.length) invalid();
-  } else {
-    const decoded = image(still);
-    if (width && (decoded.width !== width || decoded.height !== height)) invalid();
-    hasAlpha = decoded.alpha;
-  }
+  validateWebpFeatureFlags(header, readImageAlpha(), seen);
+  return { animated, canonicalChunks, width, height, durations, decoderInput };
+}
+
+function validateWebpFeatureFlags(
+  header: Buffer | undefined,
+  hasAlpha: boolean,
+  seen: ReadonlySet<string>
+): void {
   if (
     header &&
     (Boolean(header[0] & 0x10) !== hasAlpha ||
@@ -225,8 +252,7 @@ function inspectWebp(input: Buffer, limits: PictureLimits): WebpStructure | unde
       Boolean(header[0] & 8) !== seen.has('EXIF') ||
       Boolean(header[0] & 4) !== seen.has('XMP '))
   )
-    invalid();
-  return { animated, canonicalChunks, width, height, durations, decoderInput };
+    invalidWebp();
 }
 
 interface GifStructure {
@@ -278,6 +304,55 @@ function inspectGif(input: Buffer, limits: PictureLimits): GifStructure | undefi
   let repetitions: number | undefined;
   let delay = 0;
   const durations: number[] = [];
+  function readExtension() {
+    const label = byte();
+    if (label === 0xf9) {
+      if (byte() !== 4) invalid();
+      const control = byte();
+      if (control & 0xe2 || ((control >>> 2) & 7) > 3)
+        throw new InvalidProfilePictureError('Picture GIF frame controls cannot be preserved');
+      delay = word();
+      byte();
+      if (byte() !== 0) invalid();
+    } else if (label === 0xff) {
+      const application = take(byte()).toString('ascii');
+      const data = blocks(['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application) ? 3 : 0);
+      if (['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application)) {
+        if (data.length !== 3 || data[0] !== 1) invalid();
+        repetitions = data.readUInt16LE(1);
+        if (repetitions === 65535)
+          throw new InvalidProfilePictureError(
+            'Picture GIF loop count cannot be preserved as WebP'
+          );
+      } else if (application === 'ICCRGBG1012')
+        throw new InvalidProfilePictureError('Picture GIF color interpretation is unsupported');
+    } else if (label === 1)
+      throw new InvalidProfilePictureError('Picture GIF text frames cannot be preserved');
+    else blocks();
+  }
+  function readFrame() {
+    const x = word();
+    const y = word();
+    const frameWidth = word();
+    const frameHeight = word();
+    const frameFlags = byte();
+    if (
+      !frameWidth ||
+      !frameHeight ||
+      x + frameWidth > width ||
+      y + frameHeight > height ||
+      frameFlags & 0x18
+    )
+      invalid();
+    if (frameFlags & 128) take(3 * (1 << ((frameFlags & 7) + 1)));
+    const minimum = byte();
+    if (minimum < 2 || minimum > 8) invalid();
+    blocks();
+    durations.push(delay <= 1 ? 100 : delay * 10);
+    delay = 0;
+    if (durations.length * width * height * 4 > limits.maxDecodedBytes)
+      throw new InvalidProfilePictureError('Picture exceeds the decoded byte limit');
+  }
   for (;;) {
     const marker = byte();
     if (marker === 0x3b) {
@@ -288,54 +363,9 @@ function inspectGif(input: Buffer, limits: PictureLimits): GifStructure | undefi
         durations,
       };
     }
-    if (marker === 0x21) {
-      const label = byte();
-      if (label === 0xf9) {
-        if (byte() !== 4) invalid();
-        const control = byte();
-        if (control & 0xe2 || ((control >>> 2) & 7) > 3)
-          throw new InvalidProfilePictureError('Picture GIF frame controls cannot be preserved');
-        delay = word();
-        byte();
-        if (byte() !== 0) invalid();
-      } else if (label === 0xff) {
-        const application = take(byte()).toString('ascii');
-        const data = blocks(['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application) ? 3 : 0);
-        if (['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application)) {
-          if (data.length !== 3 || data[0] !== 1) invalid();
-          repetitions = data.readUInt16LE(1);
-          if (repetitions === 65535)
-            throw new InvalidProfilePictureError(
-              'Picture GIF loop count cannot be preserved as WebP'
-            );
-        } else if (application === 'ICCRGBG1012')
-          throw new InvalidProfilePictureError('Picture GIF color interpretation is unsupported');
-      } else if (label === 1)
-        throw new InvalidProfilePictureError('Picture GIF text frames cannot be preserved');
-      else blocks();
-    } else if (marker === 0x2c) {
-      const x = word();
-      const y = word();
-      const frameWidth = word();
-      const frameHeight = word();
-      const frameFlags = byte();
-      if (
-        !frameWidth ||
-        !frameHeight ||
-        x + frameWidth > width ||
-        y + frameHeight > height ||
-        frameFlags & 0x18
-      )
-        invalid();
-      if (frameFlags & 128) take(3 * (1 << ((frameFlags & 7) + 1)));
-      const minimum = byte();
-      if (minimum < 2 || minimum > 8) invalid();
-      blocks();
-      durations.push(delay <= 1 ? 100 : delay * 10);
-      delay = 0;
-      if (durations.length * width * height * 4 > limits.maxDecodedBytes)
-        throw new InvalidProfilePictureError('Picture exceeds the decoded byte limit');
-    } else invalid();
+    if (marker === 0x21) readExtension();
+    else if (marker === 0x2c) readFrame();
+    else invalid();
   }
 }
 
@@ -488,6 +518,72 @@ function isCanonical(
   );
 }
 
+async function encodeAnimatedPicture(
+  decoder: Sharp,
+  metadata: Metadata,
+  limits: PictureLimits,
+  durations: readonly number[] | undefined,
+  gifLoop: number | undefined
+): Promise<Buffer> {
+  if (metadata.orientation !== undefined)
+    throw new InvalidProfilePictureError(
+      'Animated picture orientation cannot be normalized. Process the source in the editor.'
+    );
+  if (
+    !Number.isInteger(metadata.loop ?? 1) ||
+    (metadata.loop ?? 1) < 0 ||
+    (metadata.loop ?? 1) > 65535
+  )
+    throw new InvalidProfilePictureError('Picture animation controls cannot be preserved');
+  const width = Number(metadata.width);
+  const height = Number(metadata.pageHeight ?? metadata.height);
+  const pages = metadata.pages ?? 1;
+  const target = limits.policy.output;
+  if (target.width * target.height * pages * 4 > limits.maxDecodedBytes)
+    throw new InvalidProfilePictureError('Picture exceeds the decoded byte limit');
+  const decoded = await decoder
+    .clone()
+    .toColourspace('srgb')
+    .ensureAlpha()
+    .raw()
+    .timeout({ seconds: 10 })
+    .toBuffer();
+  const frames: Buffer[] = [];
+  // libvips resizes a vertical page stack across frame edges. Isolate each composed frame.
+  for (let page = 0; page < pages; page++) {
+    const start = page * width * height * 4;
+    frames.push(
+      await sharp(decoded.subarray(start, start + width * height * 4), {
+        raw: { width, height, channels: 4 },
+      })
+        .resize(target.width, target.height, { fit: 'cover' })
+        .webp({ quality: limits.policy.encoding.animationQuality })
+        .timeout({ seconds: 10 })
+        .toBuffer()
+    );
+  }
+  return animateWebp(
+    frames,
+    durations?.map((duration) => (duration <= 10 ? 100 : duration)) ?? [],
+    gifLoop ?? metadata.loop ?? 1,
+    target.width,
+    target.height
+  );
+}
+
+function pictureProcessingError(error: unknown): Error {
+  if (error instanceof InvalidProfilePictureError || error instanceof ProfilePictureTooLargeError)
+    return error;
+  if (error instanceof Error && /pixel limit|decoded byte limit/i.test(error.message)) {
+    return new InvalidProfilePictureError(
+      /decoded byte/.test(error.message)
+        ? 'Picture exceeds the decoded byte limit'
+        : 'Picture exceeds the pixel limit'
+    );
+  }
+  return new InvalidProfilePictureError('Picture could not be decoded', { cause: error });
+}
+
 async function processProfilePicture(
   input: Buffer,
   limits: PictureLimits
@@ -531,50 +627,7 @@ async function processProfilePicture(
     }
     let output: Buffer;
     if (animated) {
-      if (metadata.orientation !== undefined)
-        throw new InvalidProfilePictureError(
-          'Animated picture orientation cannot be normalized. Process the source in the editor.'
-        );
-      if (
-        !Number.isInteger(metadata.loop ?? 1) ||
-        (metadata.loop ?? 1) < 0 ||
-        (metadata.loop ?? 1) > 65535
-      )
-        throw new InvalidProfilePictureError('Picture animation controls cannot be preserved');
-      const width = Number(metadata.width);
-      const height = Number(metadata.pageHeight ?? metadata.height);
-      const pages = metadata.pages ?? 1;
-      const target = limits.policy.output;
-      if (target.width * target.height * pages * 4 > limits.maxDecodedBytes)
-        throw new InvalidProfilePictureError('Picture exceeds the decoded byte limit');
-      const decoded = await decoder
-        .clone()
-        .toColourspace('srgb')
-        .ensureAlpha()
-        .raw()
-        .timeout({ seconds: 10 })
-        .toBuffer();
-      const frames: Buffer[] = [];
-      // libvips resizes a vertical page stack across frame edges. Isolate each composed frame.
-      for (let page = 0; page < pages; page++) {
-        const start = page * width * height * 4;
-        frames.push(
-          await sharp(decoded.subarray(start, start + width * height * 4), {
-            raw: { width, height, channels: 4 },
-          })
-            .resize(target.width, target.height, { fit: 'cover' })
-            .webp({ quality: limits.policy.encoding.animationQuality })
-            .timeout({ seconds: 10 })
-            .toBuffer()
-        );
-      }
-      output = animateWebp(
-        frames,
-        durations?.map((duration) => (duration <= 10 ? 100 : duration)) ?? [],
-        gif?.loop ?? metadata.loop ?? 1,
-        target.width,
-        target.height
-      );
+      output = await encodeAnimatedPicture(decoder, metadata, limits, durations, gif?.loop);
     } else {
       output = await decoder
         .rotate()
@@ -598,16 +651,7 @@ async function processProfilePicture(
       height: limits.policy.output.height,
     };
   } catch (error) {
-    if (error instanceof InvalidProfilePictureError || error instanceof ProfilePictureTooLargeError)
-      throw error;
-    if (error instanceof Error && /pixel limit|decoded byte limit/i.test(error.message)) {
-      throw new InvalidProfilePictureError(
-        /decoded byte/.test(error.message)
-          ? 'Picture exceeds the decoded byte limit'
-          : 'Picture exceeds the pixel limit'
-      );
-    }
-    throw new InvalidProfilePictureError('Picture could not be decoded', { cause: error });
+    throw pictureProcessingError(error);
   }
 }
 

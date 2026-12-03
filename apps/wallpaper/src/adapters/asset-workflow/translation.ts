@@ -18,7 +18,8 @@ const envelope = z
     data: z.unknown(),
   })
   .strict();
-export type ConfirmationContext = Omit<z.infer<typeof envelope>, 'data'>;
+type ConfirmationEvent = z.infer<typeof envelope>;
+export type ConfirmationContext = Omit<ConfirmationEvent, 'data'>;
 export type Confirmation =
   | { readonly kind: 'invalid' }
   | {
@@ -43,23 +44,36 @@ export function decodeConfirmation(bytes: Uint8Array): Confirmation {
   if (!parsed.success) return { kind: 'invalid' };
   const event = parsed.data;
   const { data: _data, ...context } = event;
-  if (event.type === 'asset.command.result') {
-    if (event.causationsource !== 'https://wallpaperdb/wallpaper') return { kind: 'invalid' };
-    const data = AssetCommandResultSchema.safeParse(event.data);
-    if (!data.success || (data.data.outcome !== 'created' && data.data.outcome !== 'rejected'))
-      return { kind: 'invalid' };
-    return {
-      kind: 'created',
-      context,
-      result: {
-        wallpaperId: data.data.applicationReference,
-        commandId: data.data.commandId,
-        creationEventId: event.causationid,
-        outcome: data.data.outcome,
-        assetId: data.data.assetId,
-      },
-    };
-  }
+  return event.type === 'asset.command.result'
+    ? decodeCreationResult(event, context)
+    : decodeSourceAcceptance(event, context);
+}
+
+function decodeCreationResult(
+  event: ConfirmationEvent,
+  context: ConfirmationContext
+): Confirmation {
+  if (event.causationsource !== 'https://wallpaperdb/wallpaper') return { kind: 'invalid' };
+  const data = AssetCommandResultSchema.safeParse(event.data);
+  if (!data.success || (data.data.outcome !== 'created' && data.data.outcome !== 'rejected'))
+    return { kind: 'invalid' };
+  return {
+    kind: 'created',
+    context,
+    result: {
+      wallpaperId: data.data.applicationReference,
+      commandId: data.data.commandId,
+      creationEventId: event.causationid,
+      outcome: data.data.outcome,
+      assetId: data.data.assetId,
+    },
+  };
+}
+
+function decodeSourceAcceptance(
+  event: ConfirmationEvent,
+  context: ConfirmationContext
+): Confirmation {
   const data = AssetSourceAcceptedSchema.safeParse(event.data);
   if (
     !data.success ||

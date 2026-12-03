@@ -8,11 +8,26 @@ import {
   WorkflowHealth,
 } from '../../capabilities/creation/index.js';
 import type { WorkflowConfig } from '../../workflow-config.js';
-import { decodeConfirmation } from './translation.js';
+import { decodeConfirmation, type Confirmation } from './translation.js';
 import { observeWorkflow } from './observation.js';
 interface Options extends WorkflowConfig {
   readonly natsUrl: string;
 }
+function confirmationAttributes(decoded: Confirmation, identity: string): Record<string, string> {
+  if (decoded.kind === 'created')
+    return {
+      'wallpaper.id': decoded.result.wallpaperId,
+      ...(decoded.result.assetId ? { 'asset.id': decoded.result.assetId } : {}),
+    };
+  if (decoded.kind === 'source')
+    return {
+      'asset.id': decoded.confirmation.assetId,
+      'source.id': decoded.confirmation.sourceId,
+      'candidate.id': decoded.confirmation.candidateId,
+    };
+  return { 'quarantine.id': identity };
+}
+
 export function assetWorkflowLayer(options: Options, connectToBroker = connect) {
   return Layer.effect(
     WorkflowHealth,
@@ -218,18 +233,7 @@ export function assetWorkflowLayer(options: Options, connectToBroker = connect) 
               'event.subject': message.subject,
               'event.consumer': message.info.consumer,
               'event.delivery_attempt': message.info.deliveryCount,
-              ...(decoded.kind === 'created'
-                ? {
-                    'wallpaper.id': decoded.result.wallpaperId,
-                    ...(decoded.result.assetId ? { 'asset.id': decoded.result.assetId } : {}),
-                  }
-                : decoded.kind === 'source'
-                  ? {
-                      'asset.id': decoded.confirmation.assetId,
-                      'source.id': decoded.confirmation.sourceId,
-                      'candidate.id': decoded.confirmation.candidateId,
-                    }
-                  : { 'quarantine.id': identity }),
+              ...confirmationAttributes(decoded, identity),
             },
             processing
           ).pipe(

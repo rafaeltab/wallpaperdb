@@ -25,8 +25,9 @@ export type TargetHistory =
 
 export interface RebaseHosting {
   observe(pr: number): Effect.Effect<PullComparison, Unavailable>;
-  /** Read the topic and requested destination in one hosting request before a write. */
-  observeForWrite(
+  /** Read the topic and destination ref together. For a PR destination, return
+   * a destination head only if that open same-repository PR agrees with the ref. */
+  observeComparison(
     pr: number,
     target: string,
     destinationPr?: number
@@ -43,7 +44,16 @@ export interface RebaseHosting {
   >;
   /** Observe old target rewrites tied to this exact PR comparison and target assignment. */
   targetHistory(topic: PullComparison): Effect.Effect<TargetHistory, Unavailable>;
-  retarget(pr: number, branch: string): Effect.Effect<void, Unavailable>;
+  /** Recheck this comparison after any local queue or pacing delay. */
+  retarget(comparison: {
+    readonly pr: number;
+    readonly branch: string;
+    readonly head: string;
+    readonly previousTarget: string;
+    readonly target: string;
+    readonly destinationHead: string;
+    readonly destinationPr?: number;
+  }): Effect.Effect<boolean, Unavailable>;
 }
 export const RebaseHosting = Context.Service<RebaseHosting>('wallpaperdb.factory.RebaseHosting');
 

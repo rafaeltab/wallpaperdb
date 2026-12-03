@@ -8,6 +8,7 @@ import {
 } from '../../capabilities/rebase/index.js';
 import { contextualPromise } from './context.js';
 import { rebaseChecks, checkRollup } from './checks.js';
+import type { githubRequests } from './requests.js';
 
 const branch = z.string().refine(validBranchName);
 const head = z.string().regex(/^[a-f0-9]{40}$/);
@@ -88,9 +89,47 @@ const targetHistoryQuery = `query FactoryOldRebaseTarget($number: Int!) {
   }
 }`;
 
-export function githubRebaseHosting(
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>
-): RebaseHosting {
+function comparisonRequest(pr: number, target: string, destinationPr?: number) {
+  return [
+    'api',
+    'graphql',
+    '-f',
+    `query=${writeQuery}`,
+    '-F',
+    `topic=${pr}`,
+    '-F',
+    `destination=${destinationPr ?? pr}`,
+    '-f',
+    `qualified=refs/heads/${target}`,
+    '-F',
+    `withDestination=${destinationPr !== undefined}`,
+  ];
+}
+
+function observedComparison(value: unknown, pr: number, target: string, destinationPr?: number) {
+  const { topic, target: ref, destination } = writeComparison.parse(value).data.repository;
+  if (!topic || topic.number !== pr) return undefined;
+  const refHead = ref?.target?.oid;
+  const validDestination =
+    destinationPr === undefined ||
+    (destination?.number === destinationPr &&
+      destination.state === 'OPEN' &&
+      !destination.isCrossRepository &&
+      destination.headRefName === target &&
+      destination.headRefOid === refHead);
+  return {
+    topic: {
+      open: topic.state === 'OPEN',
+      sameRepository: !topic.isCrossRepository,
+      branch: topic.headRefName,
+      head: topic.headRefOid,
+      target: topic.baseRefName,
+    },
+    destinationHead: validDestination ? refHead : undefined,
+  };
+}
+
+export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): RebaseHosting {
   return {
     observe: (pr) =>
       contextualPromise({
@@ -128,51 +167,17 @@ export function githubRebaseHosting(
         },
         catch: (cause) => new Unavailable({ operation: 'observe-rebase-pull', cause }),
       }).pipe(Effect.withSpan('factory.github.observe-rebase-pull')),
-    observeForWrite: (pr, target, destinationPr) =>
+    observeComparison: (pr, target, destinationPr) =>
       contextualPromise({
-        try: async (signal) => {
-          const observed = writeComparison.parse(
-            await gh(
-              [
-                'api',
-                'graphql',
-                '-f',
-                `query=${writeQuery}`,
-                '-F',
-                `topic=${pr}`,
-                '-F',
-                `destination=${destinationPr ?? pr}`,
-                '-f',
-                `qualified=refs/heads/${target}`,
-                '-F',
-                `withDestination=${destinationPr !== undefined}`,
-              ],
-              signal
-            )
-          ).data.repository;
-          if (!observed.topic || observed.topic.number !== pr) return undefined;
-          const refHead = observed.target?.target?.oid;
-          const destination = observed.destination;
-          const validDestination =
-            destinationPr === undefined ||
-            (destination?.number === destinationPr &&
-              destination.state === 'OPEN' &&
-              !destination.isCrossRepository &&
-              destination.headRefName === target &&
-              destination.headRefOid === refHead);
-          return {
-            topic: {
-              open: observed.topic.state === 'OPEN',
-              sameRepository: !observed.topic.isCrossRepository,
-              branch: observed.topic.headRefName,
-              head: observed.topic.headRefOid,
-              target: observed.topic.baseRefName,
-            },
-            destinationHead: validDestination ? refHead : undefined,
-          };
-        },
-        catch: (cause) => new Unavailable({ operation: 'observe-rebase-write', cause }),
-      }).pipe(Effect.withSpan('factory.github.observe-rebase-write')),
+        try: async (signal) =>
+          observedComparison(
+            await gh(comparisonRequest(pr, target, destinationPr), signal),
+            pr,
+            target,
+            destinationPr
+          ),
+        catch: (cause) => new Unavailable({ operation: 'observe-rebase-comparison', cause }),
+      }).pipe(Effect.withSpan('factory.github.observe-rebase-comparison')),
     targetHistory: (topic) =>
       contextualPromise({
         try: async (signal): Promise<TargetHistory> => {
@@ -213,14 +218,27 @@ export function githubRebaseHosting(
         },
         catch: (cause) => new Unavailable({ operation: 'observe-rebase-target-history', cause }),
       }).pipe(Effect.withSpan('factory.github.observe-rebase-target-history')),
-    retarget: (pr, branch) =>
+    retarget: ({ pr, branch, head, previousTarget, target, destinationHead, destinationPr }) =>
       contextualPromise({
-        try: async (signal) => {
-          await gh(
-            ['pr', 'edit', String(pr), '--repo', 'rafaeltab/wallpaperdb', '--base', branch],
-            signal
-          );
-        },
+        try: (signal) =>
+          gh.guardedMutation(
+            ['pr', 'edit', String(pr), '--repo', 'rafaeltab/wallpaperdb', '--base', target],
+            signal,
+            {
+              read: comparisonRequest(pr, target, destinationPr),
+              accepts: (value) => {
+                const current = observedComparison(value, pr, target, destinationPr);
+                return (
+                  current?.topic.open === true &&
+                  current.topic.sameRepository &&
+                  current.topic.branch === branch &&
+                  current.topic.head === head &&
+                  current.topic.target === previousTarget &&
+                  current.destinationHead === destinationHead
+                );
+              },
+            }
+          ),
         catch: (cause) => new Unavailable({ operation: 'retarget-rebase-pull', cause }),
       }).pipe(Effect.withSpan('factory.github.retarget-rebase-pull')),
   };

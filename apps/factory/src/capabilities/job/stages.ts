@@ -583,13 +583,25 @@ function suspension(
         active: false,
         progress: control.dependencyRecovery.progress,
       };
+    const parked = control.parked;
+    const run = retainedRunOrder(observation.run);
+    if (
+      !observation.question &&
+      parked?.index === waiting.index &&
+      parked.run?.id === run?.id &&
+      replacesRunOrder(parked.run, run)
+    )
+      yield* store.saveControl({
+        ...control,
+        revision: control.revision + 1,
+        parked: { ...parked, run },
+      });
     if (answerContinuation(control, waiting, observation))
       return yield* adoptAnswer(store, waiting, observation, control);
     const repaired = yield* adoptManualRepair(store, waiting, observation, control);
     if (repaired) return adoptedDelivery(repaired, observation);
     if (observation.question) {
       const changed = changedPark(control, waiting, observation.question);
-      const run = retainedRunOrder(observation.run);
       if (changed || replacesRunOrder(control.parked?.run, run))
         yield* store.saveControl({
           ...control,

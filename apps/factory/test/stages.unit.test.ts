@@ -163,6 +163,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
   const store = controlledStore();
   const reports: import('../src/capabilities/job/index.js').Status[] = [];
   let ordinal = 1;
+  let providerOrdinal = false;
   let runId = 'run-1';
   let commit = 'b'.repeat(40);
   let accepted = true;
@@ -263,7 +264,11 @@ async function stagesFixture(admission?: ContinuationAdmission) {
           status,
           question,
           answeredQuestions,
-          run: { id: runId, ordinal },
+          run: {
+            id: runId,
+            ordinal,
+            ...(providerOrdinal && { ordinalSource: 'provider' as const }),
+          },
           manual: manual ? { runId } : undefined,
           worktree: '/worker',
           branch: intent.branch,
@@ -329,6 +334,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
       missingEvidence?: boolean;
       worktreeClean?: boolean;
       ordinal?: number;
+      providerOrdinal?: boolean;
       runId?: string;
       commit?: string;
       accepted?: boolean;
@@ -360,6 +366,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
       missingEvidence = value.missingEvidence ?? missingEvidence;
       worktreeClean = value.worktreeClean ?? worktreeClean;
       ordinal = value.ordinal ?? ordinal;
+      providerOrdinal = value.providerOrdinal ?? providerOrdinal;
       runId = value.runId ?? runId;
       commit = value.commit ?? commit;
       accepted = value.accepted ?? accepted;
@@ -993,7 +1000,7 @@ it.each([11, 21])(
   }
 );
 
-it.each([11, 21])(
+it.each([1, 11, 21])(
   'rejects stale explicit question Resume and permits current/later run %s',
   async (ordinal) => {
     const job = await stagesFixture();
@@ -1012,7 +1019,11 @@ it.each([11, 21])(
     job.change({ runId: 'other-11', ordinal: 11 });
     expect(await job.resume(command)).toEqual({ kind: 'rejected' });
     expect(job.sends()).toBe(0);
-    job.change({ runId: ordinal === 11 ? 'question-11' : 'later-21', ordinal });
+    job.change({
+      runId: ordinal <= 11 ? 'question-11' : 'later-21',
+      ordinal,
+      providerOrdinal: ordinal < 11,
+    });
     expect(await job.resume(command)).toMatchObject({ kind: 'job' });
     expect(job.sends()).toBe(1);
     expect(await job.resume(command)).toEqual({ kind: 'rejected' });

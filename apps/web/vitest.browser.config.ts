@@ -32,6 +32,7 @@ export default defineBrowserConfig({
       include: [
         'src/features/picture-editor/**/*.ts',
         'src/components/profile/**/*.tsx',
+        'src/components/search-bar.tsx',
         '**/packages/react-muuri/{src,dist/src}/**/*.{ts,tsx,js}',
         '**/packages/profile-markdown/{src,dist/src}/**/*.{ts,js}',
       ],

@@ -318,9 +318,12 @@ export async function startFactory(
     const ignoredCiChecks = scheduleStore
       .read()
       .pipe(Effect.map((state) => state.ignoredCiChecks ?? []));
-    const ciFailures = scheduleStore
-      .read()
-      .pipe(Effect.map((state) => ciFailureEvidence(state.actions ?? [])));
+    const prerequisiteCi = scheduleStore.read().pipe(
+      Effect.map((state) => ({
+        ignored: state.ignoredCiChecks ?? [],
+        failures: ciFailureEvidence(state.actions ?? []),
+      }))
+    );
     const githubConfig = (
       read: Parameters<typeof githubIssues>[0]['read'] = github,
       prerequisites = readyPrerequisites
@@ -328,7 +331,7 @@ export async function startFactory(
       project,
       read,
       ignoredCiChecks,
-      ciFailures,
+      prerequisiteCi,
       recordCiFailure: (failure) => Effect.asVoid(retainCiFailure(scheduleStore, failure)),
       prBase: configuration.FACTORY_PR_BASE,
       base: configuration.FACTORY_BASE,

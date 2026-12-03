@@ -380,7 +380,11 @@ async function exercise(
           expect.arrayContaining([
             expect.objectContaining({
               intent: expect.objectContaining({ issue: b }),
-              delivery: expect.objectContaining({ commit: rewritten.head, ready: true }),
+              delivery: expect.objectContaining({
+                commit: rewritten.head,
+                ready: true,
+                pr: expect.objectContaining({ ci: expect.objectContaining({ failed: false }) }),
+              }),
             }),
           ])
         );
@@ -388,7 +392,7 @@ async function exercise(
       expect(await activeRepair()).toBeUndefined();
       expect(await repairStarts()).toEqual([]);
 
-      const waitForPendingCi = () =>
+      const waitForUnreadyCi = (failed: boolean) =>
         vi.waitFor(async () => {
           expect((await final.schedule()).jobs).toEqual(
             expect.arrayContaining([
@@ -396,7 +400,8 @@ async function exercise(
                 intent: expect.objectContaining({ issue: b }),
                 delivery: expect.objectContaining({
                   commit: rewritten.head,
-                  pr: expect.objectContaining({ ci: expect.objectContaining({ failed: false }) }),
+                  ready: false,
+                  pr: expect.objectContaining({ ci: expect.objectContaining({ failed }) }),
                 }),
               }),
             ])
@@ -411,9 +416,10 @@ async function exercise(
           });
         }, options);
         expect(await repairStarts()).toEqual([]);
+        await waitForUnreadyCi(true);
         await setChecks('PENDING');
         await configure([], 3, 4);
-        await waitForPendingCi();
+        await waitForUnreadyCi(false);
         expect(await activeRepair()).toMatchObject({ state: 'queued' });
         expect(await action('consumer')).toMatchObject({ state: 'queued' });
         expect(await repairStarts()).toEqual([]);
@@ -446,13 +452,14 @@ async function exercise(
         return;
       }
 
+      await waitForUnreadyCi(true);
       await configure([], 3, 4);
       await setChecks('PENDING');
       await final.close();
       running = undefined;
       running = await startFactory(configuration);
       final = running;
-      await waitForPendingCi();
+      await waitForUnreadyCi(false);
       expect(await repairStarts()).toHaveLength(1);
       expect(await activeRepair()).toMatchObject({
         state: 'running',

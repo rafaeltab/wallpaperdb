@@ -132,6 +132,7 @@ const advancedCiFailure = z
     head,
     checks: z.array(z.string()),
     observedRevision: z.number().int().nonnegative().safe().optional(),
+    verified: z.boolean(),
   })
   .strict();
 const actionFields = {

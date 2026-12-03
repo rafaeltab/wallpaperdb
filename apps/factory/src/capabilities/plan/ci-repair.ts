@@ -677,7 +677,13 @@ function stopRepair(
 export function retainCiFailure(
   store: ScheduleStore,
   observation: ObservedCiFailure,
-  scope?: RepairFailureScope
+  {
+    scope,
+    verifyCurrent,
+  }: {
+    scope?: RepairFailureScope;
+    verifyCurrent?: Effect.Effect<boolean, Unavailable>;
+  } = {}
 ) {
   return Effect.gen(function* () {
     for (;;) {
@@ -686,12 +692,13 @@ export function retainCiFailure(
       const ignored = state.ignoredCiChecks ?? [];
       const plan = state.actions ?? [];
       const readAfter = observation.observedAfterRevision;
-      const passed = readAfter === undefined ? undefined : passingRevisions(plan);
+      const observedAt = observation.observedAtRevision;
+      const passed = observedAt === undefined ? undefined : passingRevisions(plan);
       const checks = observation.checks.filter((name) => {
         const passedAt = passed?.get(checkKey(observation.pr, observation.head, name));
         return (
           !ignored.includes(name) &&
-          (passedAt === undefined || readAfter === undefined || passedAt <= readAfter)
+          (passedAt === undefined || observedAt === undefined || passedAt <= observedAt)
         );
       });
       if (!checks.length) return noRepair;
@@ -717,7 +724,7 @@ export function retainCiFailure(
         source.comparison.url === observation.url &&
         source.comparison.branch === observation.branch &&
         source.comparison.target === observation.target;
-      if (
+      const stale =
         readAfter !== undefined &&
         selected &&
         (selected.retired || !matchesTarget || !sameRepairSource(selected, source)) &&
@@ -726,8 +733,13 @@ export function retainCiFailure(
           selected.observedRevision ?? 0,
           selected.advancedRevision ?? 0,
           selected.confirmedRevision ?? 0
-        ) > readAfter
-      ) {
+        ) > readAfter;
+      let confirmed = true;
+      if (!stale && verifyCurrent && matchesTarget && !sameRepairSource(selected, source)) {
+        confirmed = yield* verifyCurrent.pipe(Effect.catch(() => Effect.succeed(false)));
+        if ((yield* store.read()).revision !== state.revision) continue;
+      }
+      if ((stale || !confirmed) && selected) {
         const matchingHead = matchesFailureHead(selected, observation) ? selected : undefined;
         const known =
           matchesTarget && source.comparison.head === observation.head ? source : matchingHead;
@@ -1013,7 +1025,12 @@ export function reconcileCiRepairs(
             ? yield* retainCiFailure(
                 store,
                 { ...comparison, ...failure },
-                { source: publication, verifiedAction: workerVerifiedCi(observed) ? id : undefined }
+                {
+                  scope: {
+                    source: publication,
+                    verifiedAction: workerVerifiedCi(observed) ? id : undefined,
+                  },
+                }
               )
             : undefined;
           if (observed.kind === 'passing') {
@@ -1083,8 +1100,10 @@ export function reconcileCiRepairs(
                 store,
                 { ...comparison, ...raw },
                 {
-                  source: publication,
-                  verifiedAction: workerVerifiedCi(observation) ? action.id : undefined,
+                  scope: {
+                    source: publication,
+                    verifiedAction: workerVerifiedCi(observation) ? action.id : undefined,
+                  },
                 }
               ),
               ({ record, launchChecks }) =>

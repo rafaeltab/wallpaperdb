@@ -173,6 +173,7 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
         target: 'main',
         checks: [name],
         observedAfterRevision: 1,
+        observedAtRevision: 2,
       },
     ]);
   } finally {
@@ -275,6 +276,17 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
   let revision = 7;
   const recorded: ObservedCiFailure[] = [];
   const saved = [{ pr: 591, head, checks: failed }];
+  const managed = {
+    pr: 591,
+    url,
+    head,
+    branch,
+    target: 'main',
+    previousTarget: 'old-base',
+    previousHead: 'c'.repeat(40),
+    onto,
+    previousChecks: [],
+  };
   const adapter = githubIssues(
     {
       project: '/unused',
@@ -298,7 +310,7 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
       recordCiFailure: (failure) =>
         Effect.sync(() => {
           recorded.push(failure);
-          return { ignored: [], failures: saved };
+          return { ignored: [], failures: saved, managedRebases: [managed] };
         }),
     },
     async () => {
@@ -342,10 +354,20 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
     kind: 'found',
     commit: head,
     ready: false,
+    managedRebase: true,
     ci: { failed: true, failingNames: failed },
   });
   expect(recorded).toEqual([
-    { pr: 591, url, head, branch, target: 'main', checks: failed, observedAfterRevision: 7 },
+    {
+      pr: 591,
+      url,
+      head,
+      branch,
+      target: 'main',
+      checks: failed,
+      observedAfterRevision: 7,
+      observedAtRevision: 8,
+    },
   ]);
   failures = saved;
   ignored = [];

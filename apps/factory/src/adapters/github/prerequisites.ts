@@ -189,6 +189,9 @@ async function openPrerequisite(
   ) {
     const failed = current.statusCheckRollup.filter(ciFailed);
     if (failed.length) {
+      const observedAtRevision = config.ciEvidence
+        ? (await runInContext(config.ciEvidence, signal)).revision
+        : undefined;
       ci = await runInContext(
         config.recordCiFailure({
           pr: assertion.pr,
@@ -198,6 +201,7 @@ async function openPrerequisite(
           target: current.baseRefName,
           checks: failed.map((check) => ('name' in check ? check.name : check.context)),
           ...(observedAfterRevision !== undefined && { observedAfterRevision }),
+          ...(observedAtRevision !== undefined && { observedAtRevision }),
         }),
         signal
       );

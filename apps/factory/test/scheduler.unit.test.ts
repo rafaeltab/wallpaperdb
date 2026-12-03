@@ -5765,10 +5765,11 @@ it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance'] as const)(
   }
 );
 
-it.each(['passing checks', 'target confirmation'] as const)(
+it.each(['passing checks', 'target confirmation', 'target recheck'] as const)(
   'keeps %s after a delayed owning observation',
   async (scenario) => {
     const head = 'c'.repeat(40);
+    const olderHead = scenario === 'target recheck' ? 'd'.repeat(40) : head;
     const audit = 'Optional audit';
     const e2e = 'E2E Tests';
     const comparison = {
@@ -5793,7 +5794,7 @@ it.each(['passing checks', 'target confirmation'] as const)(
     try {
       const revision = f.snapshot().revision + 1;
       const current = repairSource(head, 'current', 'base-b', 'base-a', head, revision);
-      const older = repairSource(head, 'older', 'main', 'base-b', base, revision - 1);
+      const older = repairSource(olderHead, 'older', 'main', 'base-b', base, revision - 1);
       expect(await append([older, current])).toBe(true);
       const observedAfterRevision = f.snapshot().revision;
       if (scenario === 'passing checks') {
@@ -5816,14 +5817,19 @@ it.each(['passing checks', 'target confirmation'] as const)(
         ).toBe(true);
         await f.reopen();
         const stale = await f.runtime.runPromise(
-          retainCiFailure(f.store, { ...comparison, observedAfterRevision })
+          retainCiFailure(f.store, {
+            ...comparison,
+            observedAfterRevision,
+            observedAtRevision: observedAfterRevision,
+          })
         );
         expect(stale.record).toBeUndefined();
         expect(ciFailureEvidence(f.snapshot().actions ?? [])).toEqual([]);
         const fresh = await f.runtime.runPromise(
           retainCiFailure(f.store, {
             ...comparison,
-            observedAfterRevision: f.snapshot().revision,
+            observedAfterRevision,
+            observedAtRevision: f.snapshot().revision,
           })
         );
         expect(fresh.record).toMatchObject({ state: 'queued', failingChecks: [e2e] });
@@ -5841,21 +5847,40 @@ it.each(['passing checks', 'target confirmation'] as const)(
         );
         expect(f.snapshot().revision).toBe(confirmedRevision);
         await f.reopen();
+        const olderObservation = {
+          ...comparison,
+          target: 'base-b',
+          head: olderHead,
+          checks: [audit],
+          observedAfterRevision:
+            scenario === 'target recheck' ? confirmedRevision : observedAfterRevision,
+        };
         const stale = await f.runtime.runPromise(
-          retainCiFailure(f.store, {
-            ...comparison,
-            target: 'base-b',
-            checks: [audit],
-            observedAfterRevision,
-          })
+          retainCiFailure(f.store, olderObservation, { verifyCurrent: Effect.succeed(false) })
         );
         expect(stale.record).toBeUndefined();
         expect(f.snapshot().actions?.[0]).not.toHaveProperty('repairObservedRevision');
         expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
           pr: 42,
-          head,
+          head: olderHead,
           checks: [audit],
         });
+        if (scenario === 'target recheck') {
+          const restored = await f.runtime.runPromise(
+            retainCiFailure(
+              f.store,
+              {
+                ...olderObservation,
+                observedAfterRevision: f.snapshot().revision,
+              },
+              { verifyCurrent: Effect.succeed(true) }
+            )
+          );
+          expect(restored.record).toMatchObject({
+            state: 'queued',
+            action: { head: olderHead, dependsOn: ['older'] },
+          });
+        }
       }
     } finally {
       await f.runtime.dispose();

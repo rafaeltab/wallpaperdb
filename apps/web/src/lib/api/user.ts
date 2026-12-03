@@ -350,62 +350,68 @@ async function userApiError(response: Response): Promise<UserApiError> {
   return new UserApiError(message, response.status, details);
 }
 
-function isPicturePolicy(value: unknown): value is PicturePolicy {
-  if (!value || typeof value !== 'object') return false;
-  const policy = value as Record<string, unknown>;
-  if (
-    !policy.output ||
-    typeof policy.output !== 'object' ||
-    !policy.animation ||
-    typeof policy.animation !== 'object' ||
-    !policy.encoding ||
-    typeof policy.encoding !== 'object'
-  )
-    return false;
-  const output = policy.output as Record<string, unknown>;
-  const encoding = policy.encoding as Record<string, unknown>;
-  const animation = policy.animation as Record<string, unknown>;
-  const positive = (value: unknown) =>
-    typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+function isResponseObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
+}
+
+function isPositiveSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function isPictureOutput(output: Record<string, unknown>): boolean {
   return (
-    positive(output.width) &&
-    positive(output.height) &&
+    isPositiveSafeInteger(output.width) &&
+    isPositiveSafeInteger(output.height) &&
     output.mimeType === 'image/webp' &&
-    output.colorSpace === 'srgb' &&
-    positive(policy.maxOutputBytes) &&
-    Array.isArray(policy.acceptedSourceFormats) &&
-    policy.acceptedSourceFormats.length > 0 &&
-    policy.acceptedSourceFormats.every((format) => typeof format === 'string') &&
+    output.colorSpace === 'srgb'
+  );
+}
+
+function isAcceptedFormatList(formats: unknown): boolean {
+  return (
+    Array.isArray(formats) &&
+    formats.length > 0 &&
+    formats.every((format) => typeof format === 'string')
+  );
+}
+
+function isPictureQuality(value: unknown): boolean {
+  return isPositiveSafeInteger(value) && value <= 100;
+}
+
+function isPicturePolicy(value: unknown): value is PicturePolicy {
+  if (!isResponseObject(value)) return false;
+  const { output, animation, encoding } = value;
+  if (!isResponseObject(output) || !isResponseObject(animation) || !isResponseObject(encoding))
+    return false;
+  return (
+    isPictureOutput(output) &&
+    isPositiveSafeInteger(value.maxOutputBytes) &&
+    isAcceptedFormatList(value.acceptedSourceFormats) &&
     typeof animation.available === 'boolean' &&
-    positive(encoding.staticQuality) &&
-    Number(encoding.staticQuality) <= 100 &&
-    positive(encoding.animationQuality) &&
-    Number(encoding.animationQuality) <= 100
+    isPictureQuality(encoding.staticQuality) &&
+    isPictureQuality(encoding.animationQuality)
+  );
+}
+
+function hasPictureUploadLimits(value: unknown): boolean {
+  return (
+    isResponseObject(value) &&
+    ['maxBytes', 'maxPixels', 'maxDecodedBytes'].every((key) => isPositiveSafeInteger(value[key]))
   );
 }
 
 function isProfile(value: unknown): value is Profile {
-  if (!value || typeof value !== 'object') return false;
-  const profile = value as Record<string, unknown>;
-  const limits = profile.pictureUploadLimits;
-  if (!limits || typeof limits !== 'object') return false;
-  const bounds = limits as Record<string, unknown>;
-  if (
-    !['maxBytes', 'maxPixels', 'maxDecodedBytes'].every(
-      (key) =>
-        typeof bounds[key] === 'number' && Number.isSafeInteger(bounds[key]) && bounds[key] > 0
-    )
-  )
-    return false;
+  if (!isResponseObject(value) || !hasPictureUploadLimits(value.pictureUploadLimits)) return false;
   return (
-    typeof profile.id === 'string' &&
-    typeof profile.handle === 'string' &&
-    typeof profile.displayName === 'string' &&
-    typeof profile.biographyMarkdown === 'string' &&
-    (profile.pictureAssetId === null || typeof profile.pictureAssetId === 'string') &&
-    Number.isInteger(profile.version) &&
-    typeof profile.createdAt === 'string' &&
-    typeof profile.updatedAt === 'string'
+    typeof value.id === 'string' &&
+    typeof value.handle === 'string' &&
+    typeof value.displayName === 'string' &&
+    typeof value.biographyMarkdown === 'string' &&
+    (value.pictureAssetId === null || typeof value.pictureAssetId === 'string') &&
+    Number.isInteger(value.version) &&
+    typeof value.createdAt === 'string' &&
+    typeof value.updatedAt === 'string'
   );
 }
 

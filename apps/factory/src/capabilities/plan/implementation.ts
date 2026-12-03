@@ -20,14 +20,14 @@ import {
   type PlanningActivity,
 } from './contract.js';
 const trusted = (author: string) => author === 'rafaeltab' || author === 'zero-two-rafaeltab';
-function exclusion(issue: PlanningIssue, futureBase = false): string | undefined {
+function exclusion(issue: PlanningIssue, actionBackedBase = false): string | undefined {
   if (issue.metadata?.candidate === false) return 'Context-only issue';
   if (!issue.open) return 'Closed issue';
   if (!trusted(issue.author)) return 'Untrusted author';
   if (!issue.labels.includes('ready-for-agent')) return 'Not ready for agent';
   if (issue.labels.includes('future-work')) return 'Postponed future work';
   if (issue.labels.includes('spec')) return 'Spec requires implementation tickets';
-  return futureBase ? undefined : dependencyExclusion(issue);
+  return actionBackedBase ? undefined : dependencyExclusion(issue);
 }
 function dependencyExclusion(issue: PlanningIssue) {
   if (!issue.blockersReady && !issue.joinRequired)
@@ -59,8 +59,8 @@ function selectionReason(
 ) {
   const issue = input.issues.find((i) => i.number === item.issue);
   if (!issue) return 'Unknown issue in proposal';
-  const futureBase = action?.base.kind === 'action';
-  const excluded = exclusion(issue, futureBase);
+  const actionBackedBase = action?.base.kind === 'action';
+  const excluded = exclusion(issue, actionBackedBase);
   if (excluded) return excluded;
   if (cyclic(item.issue)) return 'Cyclic explicit dependencies';
   if (duplicates) return 'Duplicate issue in proposal';
@@ -78,7 +78,7 @@ function selectionReason(
       : action
         ? filterRebasedCiWait(known, includedIssues(action), plan)
         : known;
-  if (!futureBase && locallyBlocked(issue.blockers, action ? jobs : (input.jobs ?? [])))
+  if (!actionBackedBase && locallyBlocked(issue.blockers, action ? jobs : (input.jobs ?? [])))
     return 'Prerequisite job is active or parked';
   return semanticReason(item, input, jobs);
 }
@@ -136,12 +136,12 @@ export function validate(
 ) {
   const cyclic = cycleCheck(input.issues);
   const selectedIssues = new Set(proposal.selected.map((item) => item.issue));
-  const futureBases = new Set(
+  const actionBackedBases = new Set(
     implementations.filter((action) => action.base.kind === 'action').map(({ issue }) => issue)
   );
   const invalidBatch = proposal.selected.some(
     (item) =>
-      !futureBases.has(item.issue) &&
+      !actionBackedBases.has(item.issue) &&
       item.includeCodeFromIssues?.some((number) => selectedIssues.has(number))
   );
   const omittedMandatory = proposal.selected.some((item) =>
@@ -155,11 +155,11 @@ export function validate(
   );
   const overCapacity =
     input.maximumSelections !== undefined &&
-    proposal.selected.length - futureBases.size > input.maximumSelections;
+    proposal.selected.length - actionBackedBases.size > input.maximumSelections;
   const selected: Proposal['selected'][number][] = [];
   const rejected = input.issues.flatMap((i) => {
     const reason =
-      exclusion(i, futureBases.has(i.number)) ??
+      exclusion(i, actionBackedBases.has(i.number)) ??
       (cyclic(i.number) ? 'Cyclic explicit dependencies' : undefined);
     return reason ? [{ issue: i.number, reason }] : [];
   });
@@ -334,19 +334,19 @@ export const PlanLive = Layer.effect(
                 ?.filter(isImplementation)
                 .map((action) => [action.issue, action] as const)
             );
-            const future = validated.selected.filter(
+            const actionBacked = validated.selected.filter(
               (selection) => implementations.get(selection.issue)?.base.kind === 'action'
             );
-            const futureRequirementsChanged =
-              future.length > 0 &&
-              requirementsIdentity(input, future) !==
-                requirementsIdentity(yield* source.read(), future);
+            const actionRequirementsChanged =
+              actionBacked.length > 0 &&
+              requirementsIdentity(input, actionBacked) !==
+                requirementsIdentity(yield* source.read(), actionBacked);
             const unavailable = yield* Effect.forEach(validated.selected, (selection) => {
               const action = implementations.get(selection.issue);
               const base = action?.base;
               if (base?.kind === 'action')
                 return Effect.succeed(
-                  futureRequirementsChanged
+                  actionRequirementsChanged
                     ? {
                         issue: selection.issue,
                         reason: 'Issue requirements changed during planning',

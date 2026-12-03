@@ -17,19 +17,29 @@ function object(input: unknown): Record<string, unknown> {
     throw new Error('Invalid service response');
   return Object.fromEntries(Object.entries(input));
 }
+function isNullableString(value: unknown): value is string | null {
+  return typeof value === 'string' || value === null;
+}
+
+function isWallpaperState(value: unknown): value is WallpaperStatus['state'] {
+  return (
+    value === 'creating-asset' ||
+    value === 'awaiting-source' ||
+    value === 'accepting-source' ||
+    value === 'published' ||
+    value === 'failed'
+  );
+}
+
 function status(input: unknown): WallpaperStatus {
   const v = object(input);
   const state = v.state;
   if (
     typeof v.wallpaperId !== 'string' ||
     typeof v.createdAt !== 'string' ||
-    (typeof v.assetId !== 'string' && v.assetId !== null) ||
-    (typeof v.sourceId !== 'string' && v.sourceId !== null) ||
-    (state !== 'creating-asset' &&
-      state !== 'awaiting-source' &&
-      state !== 'accepting-source' &&
-      state !== 'published' &&
-      state !== 'failed')
+    !isNullableString(v.assetId) ||
+    !isNullableString(v.sourceId) ||
+    !isWallpaperState(state)
   )
     throw new Error('Invalid Wallpaper response');
   return {
@@ -250,16 +260,34 @@ export async function downloadSourceOriginal(
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function isSourceSetRevision(value: unknown): value is string {
+  return typeof value === 'string' && /^(0|[1-9][0-9]{0,39})$/.test(value);
+}
+
+function managedSourceOperation(value: unknown, target: unknown): ManagedCandidate['operation'] {
+  if (value === 'replace-one')
+    return typeof target === 'string' && target.length > 0 ? value : undefined;
+  return value === 'add' || value === 'replace-set' ? value : undefined;
+}
+
+function isOptionalCandidateCursor(value: unknown): value is string | undefined {
+  return (
+    value === undefined || (typeof value === 'string' && value.length > 0 && value.length <= 256)
+  );
+}
+
+function isCandidatePage(value: unknown): value is unknown[] {
+  return Array.isArray(value) && value.length <= 32;
+}
+
 function managedCandidate(input: unknown): ManagedCandidate {
   const v = object(input);
+  const operation = managedSourceOperation(v.operation, v.targetSourceId);
   if (
     typeof v.candidateId !== 'string' ||
-    typeof v.expectedSourceSetRevision !== 'string' ||
-    !/^(0|[1-9][0-9]{0,39})$/.test(v.expectedSourceSetRevision) ||
+    !isSourceSetRevision(v.expectedSourceSetRevision) ||
     typeof v.status !== 'string' ||
-    (v.operation !== 'add' && v.operation !== 'replace-one' && v.operation !== 'replace-set') ||
-    (v.operation === 'replace-one' &&
-      (typeof v.targetSourceId !== 'string' || v.targetSourceId.length === 0)) ||
+    operation === undefined ||
     ![
       'awaiting-bytes',
       'inspecting',
@@ -275,7 +303,7 @@ function managedCandidate(input: unknown): ManagedCandidate {
   return {
     candidateId: v.candidateId,
     expectedSourceSetRevision: v.expectedSourceSetRevision,
-    operation: v.operation,
+    operation,
     ...(typeof v.targetSourceId === 'string' ? { targetSourceId: v.targetSourceId } : {}),
     status: v.status,
     ...(typeof v.sourceId === 'string' ? { sourceId: v.sourceId } : {}),
@@ -296,17 +324,12 @@ export async function ownedSources(
     ).json()
   );
   if (
-    typeof v.sourceSetRevision !== 'string' ||
-    !/^(0|[1-9][0-9]{0,39})$/.test(v.sourceSetRevision) ||
-    (typeof v.defaultSourceId !== 'string' && v.defaultSourceId !== null) ||
+    !isSourceSetRevision(v.sourceSetRevision) ||
+    !isNullableString(v.defaultSourceId) ||
     !Array.isArray(v.sources) ||
-    !Array.isArray(v.candidates) ||
-    v.candidates.length > 32 ||
+    !isCandidatePage(v.candidates) ||
     typeof v.hasPendingCandidates !== 'boolean' ||
-    (v.nextCandidateCursor !== undefined &&
-      (typeof v.nextCandidateCursor !== 'string' ||
-        v.nextCandidateCursor.length === 0 ||
-        v.nextCandidateCursor.length > 256))
+    !isOptionalCandidateCursor(v.nextCandidateCursor)
   )
     throw new Error('Invalid owned Sources response');
   return {

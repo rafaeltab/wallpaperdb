@@ -173,7 +173,7 @@ def capture_job(directory):
 def extra_sources():
     for name in os.environ.get("CAPTURE_SOURCE_FILES", "").split():
         if re.fullmatch(r"[a-z0-9][a-z0-9._-]*\.jsonl?", name) and name not in (
-            *BASE_SOURCES, "manifest.json", turbo.RUNS_SOURCE
+            *BASE_SOURCES, "manifest.json", turbo.RUNS_SOURCE, turbo.CACHE_SOURCE
         ):
             yield name
         else:
@@ -203,6 +203,7 @@ def finish():
         source_states[turbo.RUNS_SOURCE] = turbo.collect_summaries(
             os.environ.get("GITHUB_WORKSPACE", "."), directory / turbo.RUNS_SOURCE, warn
         )
+        source_states[turbo.CACHE_SOURCE] = turbo.collect_cache_settings(directory, warn)
     sources = {
         name: status if status == "missing" else source_status(directory, name, status)
         for name, status in source_states.items()
@@ -258,10 +259,19 @@ if __name__ == "__main__":
     sample_parser.add_argument("directory", type=Path)
     sample_parser.add_argument("profile", choices=PROFILES)
     commands.add_parser("finish")
+    cache_parser = commands.add_parser("turbo-cache")
+    cache_parser.add_argument("step")
     args = parser.parse_args()
     if args.command == "start":
         start(args.profile)
     elif args.command == "sample":
         sample_runner(args.directory, args.profile)
+    elif args.command == "turbo-cache":
+        directory = os.environ.get("CI_PERFORMANCE_CAPTURE_DIR")
+        if directory:
+            try:
+                turbo.record_cache_step(Path(directory), args.step, clock())
+            except OSError:
+                warn("Could not record Turbo cache settings for a workload step.")
     else:
         finish()

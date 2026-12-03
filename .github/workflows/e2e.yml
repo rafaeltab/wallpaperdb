@@ -157,9 +157,15 @@ jobs:
       - name: Start application stack for browser E2E
         run: make apps-start ARGS=--no-build
 
-      - name: Run E2E tests
-        run: make test-e2e PACKAGE=web-e2e
+      - name: &browser-test-step Run E2E tests
+        run: |
+          if [[ -n "${CI_PERFORMANCE_CAPTURE_DIR:-}" ]]; then
+            python3 -B scripts/ci-performance/capture.py turbo-cache "$CAPTURE_STEP_NAME" ||
+              echo '::warning title=CI performance capture::Could not record Turbo cache settings.'
+          fi
+          make test-e2e PACKAGE=web-e2e
         env:
+          CAPTURE_STEP_NAME: *browser-test-step
           TURBO_TOKEN: ''
           TURBO_TEAM: ''
 
@@ -250,9 +256,15 @@ jobs:
       - name: Install factory browser
         run: make run PACKAGE=factory SCRIPT=test:browser:install
 
-      - name: Run container E2E tests
-        run: make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb/web-e2e'
+      - name: &container-test-step Run container E2E tests
+        run: |
+          if [[ -n "${CI_PERFORMANCE_CAPTURE_DIR:-}" ]]; then
+            python3 -B scripts/ci-performance/capture.py turbo-cache "$CAPTURE_STEP_NAME" ||
+              echo '::warning title=CI performance capture::Could not record Turbo cache settings.'
+          fi
+          make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb/web-e2e'
         env:
+          CAPTURE_STEP_NAME: *container-test-step
           TURBO_TOKEN: ''
           TURBO_TEAM: ''
 

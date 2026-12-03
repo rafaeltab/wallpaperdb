@@ -205,10 +205,10 @@ export function reservedRebaseBranches(plan: readonly ActionRecord[]): ReadonlyS
  * verified prerequisite eligibility. All other owning-job gates still apply. */
 export function filterRebasedCiWait(
   jobs: readonly Status[],
-  action: ImplementationAction,
+  includedIssues: readonly number[],
   plan: readonly ActionRecord[]
 ) {
-  const included = new Set(includedIssues(action));
+  const included = new Set(includedIssues);
   if (!included.size) return jobs;
   const rebases = publishedRebases(plan);
   return jobs.filter((job) => {

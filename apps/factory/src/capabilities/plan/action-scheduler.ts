@@ -163,14 +163,13 @@ export function actionScheduler({
         );
       const localPrerequisitesReady = (
         status: ScheduleStatus,
-        action: ImplementationAction,
         included: readonly number[],
         unobserved: ReadonlySet<number>
       ) =>
         included.every((issue) => !unobserved.has(issue)) &&
         !locallyBlocked(
           included,
-          filterRebasedCiWait(status.jobs, action, status.state.actions ?? [])
+          filterRebasedCiWait(status.jobs, included, status.state.actions ?? [])
         );
       const changed = Queue.offer(events, { kind: 'changed' }).pipe(Effect.asVoid);
       let observationSequence = 0;
@@ -414,7 +413,7 @@ export function actionScheduler({
               for (;;) {
                 if (
                   !hasKnownCapacity(current) ||
-                  !localPrerequisitesReady(current, action, included, unobservedIssues(current))
+                  !localPrerequisitesReady(current, included, unobservedIssues(current))
                 )
                   return 'waiting-for-admission' as const;
                 // A live recovery can replace its durable claim between dispatch and admission.
@@ -434,7 +433,7 @@ export function actionScheduler({
                 current = latest;
                 if (
                   !hasKnownCapacity(current) ||
-                  !localPrerequisitesReady(current, action, included, unobservedIssues(current))
+                  !localPrerequisitesReady(current, included, unobservedIssues(current))
                 )
                   return 'waiting-for-admission' as const;
                 if (yield* reserve(resolved.command, current))
@@ -578,7 +577,7 @@ export function actionScheduler({
                   !attempted.has(action.id)
                 ) {
                   const included = includedIssues(action);
-                  if (!localPrerequisitesReady(current, action, included, unknown)) continue;
+                  if (!localPrerequisitesReady(current, included, unknown)) continue;
                   attempted.add(action.id);
                   const fiber = yield* prepareImplementation(action, included).pipe(
                     Effect.ensuring(finished(action.id)),

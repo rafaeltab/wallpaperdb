@@ -127,11 +127,12 @@ const publishedRebase = z
   })
   .strict();
 
+const actionFields = { action: planActionSchema, failingChecks: z.array(z.string()).optional() };
 export const actionRecordSchema = z.discriminatedUnion('state', [
-  z.object({ action: planActionSchema, state: z.literal('queued') }).strict(),
+  z.object({ ...actionFields, state: z.literal('queued') }).strict(),
   z
     .object({
-      action: planActionSchema,
+      ...actionFields,
       state: z.literal('running'),
       progress: progress.optional(),
       conflictSlot: z.literal(true).optional(),
@@ -139,7 +140,7 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
     .strict(),
   z
     .object({
-      action: planActionSchema,
+      ...actionFields,
       state: z.literal('published'),
       publishedRevision: z.number().int().nonnegative().safe().optional(),
       result: z
@@ -155,7 +156,7 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
     .strict(),
   z
     .object({
-      action: planActionSchema,
+      ...actionFields,
       state: z.literal('failed'),
       reason: z.string(),
     })

@@ -95,7 +95,7 @@ export function publication(
         const comparisonBase = latest?.target ?? base;
         const identity = {
           kind: 'found' as const,
-          ...(intent.actionId || purpose
+          ...(intent.actionId || purpose || latest
             ? {
                 number: z
                   .number()

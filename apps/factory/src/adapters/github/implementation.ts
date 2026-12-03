@@ -30,6 +30,7 @@ export function githubIssues(
     read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
     base: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
+    ciFailures?: Parameters<typeof prerequisiteReadiness>[0]['ciFailures'];
     selection?: { readonly included: readonly number[]; readonly explicit?: boolean };
     joins?: JoinConfiguration;
     prBase?: string;

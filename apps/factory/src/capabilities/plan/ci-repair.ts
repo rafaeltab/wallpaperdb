@@ -1,29 +1,10 @@
-import { Context, Effect } from 'effect';
+import { Effect } from 'effect';
 import type { Unavailable } from '../job/index.js';
-import type { PublishedRebase } from '../rebase/index.js';
+import { comparisonChanged, type PublishedRebase } from '../rebase/index.js';
 import type { ActionRecord, CiRepairAction } from './action-contract.js';
-import { comparisonChanged } from '../rebase/index.js';
 import { failAction } from './action-plan.js';
+import type { ActionRunner } from './action-runner.js';
 import type { ScheduleStatus, ScheduleStore } from './contract.js';
-
-export interface CiRepair {
-  /** Verify current applicable CI and that any replacement is published on the same comparison. */
-  observe(
-    comparison: PublishedRebase,
-    repairing: boolean
-  ): Effect.Effect<
-    | { readonly kind: 'pending' | 'superseded' }
-    | { readonly kind: 'failed' | 'passing'; readonly head: string },
-    Unavailable
-  >;
-  /** Start or reconcile an isolated worker for this exact action. */
-  run(
-    action: CiRepairAction,
-    comparison: PublishedRebase
-  ): Effect.Effect<'pending' | 'stopped', Unavailable>;
-  release?(action: CiRepairAction, comparison: PublishedRebase): Effect.Effect<void>;
-}
-export const CiRepair = Context.Service<CiRepair>('wallpaperdb.factory.CiRepair');
 
 function repairSources(plan: readonly ActionRecord[]) {
   const latest = new Map<number, { id: string; revision: number; comparison: PublishedRebase }>();
@@ -44,9 +25,42 @@ function repairSources(plan: readonly ActionRecord[]) {
   return latest;
 }
 
+export interface CiFailureEvidence {
+  readonly pr: number;
+  readonly head: string;
+  readonly checks: readonly string[];
+}
+
+export function ciFailureEvidence(plan: readonly ActionRecord[]): readonly CiFailureEvidence[] {
+  const sources = repairSources(plan);
+  return plan.flatMap(({ action, state, failingChecks }) =>
+    action.kind === 'ci-repair' &&
+    state !== 'published' &&
+    sources.get(action.pr)?.id === action.dependsOn[0] &&
+    failingChecks?.length
+      ? [{ pr: action.pr, head: action.head, checks: failingChecks }]
+      : []
+  );
+}
+
+function retainFailure(
+  plan: readonly ActionRecord[],
+  action: CiRepairAction,
+  checks: readonly string[]
+): readonly ActionRecord[] {
+  const current = plan.find((record) => record.action.id === action.id);
+  if (!current) return [...plan, { action, state: 'queued', failingChecks: checks }];
+  if (current.state !== 'queued' && current.state !== 'running') return plan;
+  const previous = current.failingChecks ?? [];
+  const failingChecks = [...new Set([...previous, ...checks])];
+  return failingChecks.length === previous.length
+    ? plan
+    : plan.map((record) => (record === current ? { ...record, failingChecks } : record));
+}
+
 export function reconcileCiRepairs(
   store: ScheduleStore,
-  repair: CiRepair,
+  runner: Pick<ActionRunner, 'observeRepair' | 'runRepair' | 'releaseRepair'>,
   status: () => Effect.Effect<ScheduleStatus, Unavailable>,
   hasCapacity: (snapshot: ScheduleStatus) => boolean
 ) {
@@ -83,7 +97,7 @@ export function reconcileCiRepairs(
       const source = plan.find((entry) => entry.action.id === action.dependsOn[0]);
       if (source?.state === 'published' && source.result.rebase) {
         const { rebase, ...pull } = source.result;
-        yield* repair.release?.(action, { ...pull, ...rebase }) ?? Effect.void;
+        yield* runner.releaseRepair(action, { ...pull, ...rebase });
       }
     }
     yield* Effect.forEach(
@@ -94,13 +108,16 @@ export function reconcileCiRepairs(
           const id = `repair:${pr}:${head}:${revision}`;
           const existing = plan.find(({ action }) => action.id === id);
           if (existing?.state === 'failed' || existing?.state === 'published') return;
-          const observed = yield* repair.observe(comparison, existing !== undefined);
+          const observed = yield* runner.observeRepair(
+            comparison,
+            existing?.action.kind === 'ci-repair' ? existing.action : undefined
+          );
           if (observed.kind === 'superseded') {
             if (existing?.action.kind === 'ci-repair') {
               yield* replace(id, (current) =>
                 failAction(current, id, 'CI repair comparison was superseded')
               );
-              yield* repair.release?.(existing.action, comparison) ?? Effect.void;
+              yield* runner.releaseRepair(existing.action, comparison);
             }
             return;
           }
@@ -132,7 +149,7 @@ export function reconcileCiRepairs(
                     : record
                 )
               );
-              yield* repair.release?.(existing.action, comparison) ?? Effect.void;
+              yield* runner.releaseRepair(existing.action, comparison);
             }
             return;
           }
@@ -145,12 +162,8 @@ export function reconcileCiRepairs(
             pr,
             head,
           };
-          if (!existing)
-            yield* replace(id, (current) =>
-              current.some((record) => record.action.id === id)
-                ? current
-                : [...current, { action, state: 'queued' }]
-            );
+          if (observed.head === head)
+            yield* replace(id, (current) => retainFailure(current, action, observed.checks));
           if (existing?.state !== 'running') {
             for (;;) {
               const snapshot = yield* status();
@@ -163,16 +176,16 @@ export function reconcileCiRepairs(
                   ...snapshot.state,
                   revision: snapshot.state.revision + 1,
                   actions: actions.map((record) =>
-                    record.action.id === id ? { action, state: 'running' } : record
+                    record.action.id === id ? { ...record, action, state: 'running' } : record
                   ),
                 })
               )
                 break;
             }
           }
-          if ((yield* repair.run(action, comparison)) === 'stopped') {
+          if ((yield* runner.runRepair(action, plan)) === 'stopped') {
             yield* replace(id, (current) => failAction(current, id, 'CI repair worker stopped'));
-            yield* repair.release?.(action, comparison) ?? Effect.void;
+            yield* runner.releaseRepair(action, comparison);
           }
         }).pipe(
           Effect.catch((error) =>

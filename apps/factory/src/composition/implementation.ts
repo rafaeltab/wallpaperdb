@@ -67,7 +67,10 @@ import {
   IPlanner,
   Scheduler,
   SchedulerLive,
-  CiRepair,
+  CiRepairChecks,
+  CiRepairLive,
+  CiRepairWorker,
+  ciFailureEvidence,
   capacityOccupied,
   publishedRebases,
   reservedRebaseBranches,
@@ -87,7 +90,7 @@ import {
   githubRequests,
   githubPermissionObservations,
   githubRebaseHosting,
-  githubCiRepair,
+  githubCiRepairChecks,
   gitPermissionObservations,
   type VerifiedPrerequisite,
 } from '../adapters/github/index.js';
@@ -314,6 +317,9 @@ export async function startFactory(
     const ignoredCiChecks = scheduleStore
       .read()
       .pipe(Effect.map((state) => state.ignoredCiChecks ?? []));
+    const ciFailures = scheduleStore
+      .read()
+      .pipe(Effect.map((state) => ciFailureEvidence(state.actions ?? [])));
     const githubConfig = (
       read: Parameters<typeof githubIssues>[0]['read'] = github,
       prerequisites = readyPrerequisites
@@ -321,6 +327,7 @@ export async function startFactory(
       project,
       read,
       ignoredCiChecks,
+      ciFailures,
       prBase: configuration.FACTORY_PR_BASE,
       base: configuration.FACTORY_BASE,
       prerequisites: configuration.FACTORY_PREREQUISITES,
@@ -477,25 +484,32 @@ export async function startFactory(
     const rebaseSource = gitRebaseSource(project);
     const rebaseHosting = githubRebaseHosting(github);
     const schedulerDeps = Layer.mergeAll(
-      Layer.succeed(
-        CiRepair,
-        githubCiRepair(
-          rebaseHosting,
-          rebaseSource,
-          ignoredCiChecks,
-          t3CiRepair({
-            project,
-            directory: resolve(configuration.FACTORY_STATE, 'managed-ci-repairs'),
-            trustedBase: configuration.FACTORY_BASE,
-            binary: configuration.FACTORY_T3_BINARY,
-            projectId: configuration.FACTORY_T3_PROJECT_ID,
-            mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-            mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
-            observations: executionObservations,
-            readExecution: async () => (await Effect.runPromise(scheduleStore.read())).execution,
-            ignoredChecks: ignoredCiChecks,
-            policyUrl: () => ciPolicyUrl,
-          })
+      CiRepairLive.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(RebaseSource, rebaseSource),
+            Layer.succeed(
+              CiRepairChecks,
+              githubCiRepairChecks(rebaseHosting, rebaseSource, ignoredCiChecks)
+            ),
+            Layer.succeed(
+              CiRepairWorker,
+              t3CiRepair({
+                project,
+                directory: resolve(configuration.FACTORY_STATE, 'managed-ci-repairs'),
+                trustedBase: configuration.FACTORY_BASE,
+                binary: configuration.FACTORY_T3_BINARY,
+                projectId: configuration.FACTORY_T3_PROJECT_ID,
+                mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
+                mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+                observations: executionObservations,
+                readExecution: async () =>
+                  (await Effect.runPromise(scheduleStore.read())).execution,
+                ignoredChecks: ignoredCiChecks,
+                policyUrl: () => ciPolicyUrl,
+              })
+            )
+          )
         )
       ),
       ManagedRebaseLive.pipe(

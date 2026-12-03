@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
+import type { CiFailureEvidence } from '../../capabilities/plan/index.js';
 import type { Unavailable } from '../../capabilities/job/index.js';
 import { runInContext } from './context.js';
 import { command } from '../../platform/index.js';
@@ -65,6 +66,7 @@ export async function prerequisiteReadiness(
     base: string;
     prBase?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
+    ciFailures?: Effect.Effect<readonly CiFailureEvidence[], Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
   },
@@ -118,6 +120,7 @@ async function openPrerequisite(
     project: string;
     fetchIncludedCode?: boolean;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
+    ciFailures?: Effect.Effect<readonly CiFailureEvidence[], Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
   },
   number: number,
@@ -155,7 +158,14 @@ async function openPrerequisite(
           target: current.baseRefName,
         })
       : [];
-  if (!valid(assertion, current, evidence, ignored, lineage)) return null;
+  const failures = await runInContext(config.ciFailures ?? Effect.succeed([]), signal);
+  const knownFailure = failures.some(
+    ({ pr, head, checks }) =>
+      pr === assertion.pr &&
+      head === current.headRefOid &&
+      checks.some((name) => !ignored.includes(name))
+  );
+  if (!valid(assertion, current, evidence, ignored, lineage, knownFailure)) return null;
   if (config.fetchIncludedCode)
     await command(
       'git',
@@ -267,7 +277,8 @@ function valid(
   current: z.infer<typeof pr>,
   body: string,
   ignored: readonly string[],
-  lineage: readonly PublishedRebase[]
+  lineage: readonly PublishedRebase[],
+  knownFailure: boolean
 ) {
   const original = lineage.at(-1)?.previousHead;
   const reviewed = lineage.length
@@ -288,7 +299,11 @@ function valid(
       : /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName)) &&
     (recordedEvidence(body, current.url, assertion.commit) ||
       (lineage.length > 0 && recordedEvidence(body, current.url, reviewed))) &&
-    usableChecks(rebaseChecks(current.statusCheckRollup), reusableChecks(lineage), ignored)
+    usableChecks(
+      rebaseChecks(current.statusCheckRollup),
+      knownFailure ? [] : reusableChecks(lineage),
+      ignored
+    )
   );
 }
 function recordedEvidence(body: string, url: string, commit: string) {

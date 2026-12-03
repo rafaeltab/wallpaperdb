@@ -5068,6 +5068,7 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
   let observation: Effect.Success<ReturnType<CiRepair['observe']>> = {
     kind: 'failed',
     head: failed,
+    checks: ['E2E Tests'],
   };
   const repairs = new Set<string>();
   const rebases: string[] = [];

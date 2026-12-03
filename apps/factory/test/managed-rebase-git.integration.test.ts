@@ -114,6 +114,29 @@ rebaseSourceContract(async () => {
   };
 });
 
+it.each([false, true])(
+  'keeps local tags private when the branch lease is stale: %s',
+  async (stale) => {
+    const { git, boundary, expectedHead, onto, commit, source } = await repository();
+    const replay = await Effect.runPromise(source.replay({ boundary, expectedHead, onto }));
+    if (replay.kind !== 'replayed') throw new Error('Replay failed');
+    let remoteHead = replay.head;
+    if (stale) {
+      await git(['switch', 'topic']);
+      remoteHead = await commit('another-writer');
+      await git(['push', 'origin', 'topic']);
+    }
+    await git(['tag', '-a', '--no-sign', 'local-only', '-m', 'Local release marker', onto]);
+    await git(['config', 'push.followTags', 'true']);
+
+    expect(await Effect.runPromise(source.publish('topic', expectedHead, replay.head))).toBe(
+      stale ? 'lease-rejected' : 'published'
+    );
+    expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(remoteHead);
+    expect(await git(['ls-remote', '--tags', '--refs', 'origin'])).toBe('');
+  }
+);
+
 it('preserves a non-linear topic with merge-only edits for reconciliation', async () => {
   const { git, boundary, onto, commit, source } = await repository();
   await git(['switch', '-c', 'side', 'topic']);

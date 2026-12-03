@@ -146,6 +146,7 @@ export function gitRebaseSource(project: string): RebaseSource {
             [
               'push',
               '--porcelain',
+              '--no-follow-tags',
               `--force-with-lease=${name}:${expected}`,
               'origin',
               `${head}:${name}`,

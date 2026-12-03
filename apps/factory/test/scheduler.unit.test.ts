@@ -5932,97 +5932,145 @@ it.each(['scheduler probe', 'owning read'] as const)(
   }
 );
 
-it.each(['supersession cleanup', 'an invalidated pass probe'] as const)(
-  'retains a restored head failure through %s',
-  async (path) => {
-    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
-    const earlier = { pr: 42, url, head: 'c'.repeat(40), branch: 'topic', target: 'base-a' };
-    const later = { ...earlier, head: 'd'.repeat(40), target: 'base-b' };
-    const e2e = 'E2E Tests';
-    const audit = 'Optional audit';
-    let sawEarlierFailure = false;
-    const f = fixture(undefined, {}, undefined, {
-      observe: (comparison) =>
-        Effect.gen(function* () {
-          if (comparison.target === earlier.target)
-            return { kind: 'passing' as const, head: earlier.head, checks: [e2e] };
-          if (sawEarlierFailure) return { kind: 'superseded' as const, live: earlier };
-          sawEarlierFailure = true;
-          if (path === 'an invalidated pass probe')
-            yield* retainCiFailure(f.store, { ...later, checks: [e2e] });
-          return {
-            kind: 'superseded' as const,
-            live: earlier,
-            rawFailure: { head: earlier.head, checks: [audit] },
-          };
-        }),
-      run: () => Effect.die('Unexpected repair launch while the audit check is absent'),
-    });
-    const tick = () => f.run((scheduler) => scheduler.tick(base));
-    try {
-      await f.run((scheduler) =>
-        scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
-      );
-      f.setIssues([]);
-      f.proposeActions([]);
-      const state = f.snapshot();
-      expect(
-        await f.runtime.runPromise(
-          f.store.save({
-            ...state,
-            revision: state.revision + 1,
-            actions: [
-              repairSource(
-                earlier.head,
-                'earlier-base',
-                'main',
-                earlier.target,
-                base,
-                state.revision
-              ),
-              repairSource(
-                later.head,
-                'later-base',
-                earlier.target,
-                later.target,
-                earlier.head,
-                state.revision + 1
-              ),
-            ],
-          })
-        )
-      ).toBe(true);
-      await f.runtime.runPromise(retainCiFailure(f.store, { ...later, checks: [e2e] }));
-      if (path === 'supersession cleanup')
-        await f.runtime.runPromise(retainCiFailure(f.store, { ...earlier, checks: [e2e] }));
-      await tick();
-      expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
-        expect.objectContaining({
-          pr: 42,
-          head: earlier.head,
-          checks: expect.arrayContaining([audit]),
+it.each([
+  'supersession cleanup',
+  'an invalidated pass probe',
+  'an owning read',
+  'a re-enabled check',
+] as const)('retains a restored head failure through %s', async (path) => {
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+  const earlier = { pr: 42, url, head: 'c'.repeat(40), branch: 'topic', target: 'base-a' };
+  const later = { ...earlier, head: 'd'.repeat(40), target: 'base-b' };
+  const e2e = 'E2E Tests';
+  const audit = 'Optional audit';
+  let sawEarlierFailure = false;
+  const f = fixture(undefined, {}, undefined, {
+    observe: (comparison) =>
+      Effect.gen(function* () {
+        if (comparison.target === earlier.target)
+          return { kind: 'passing' as const, head: earlier.head, checks: [e2e] };
+        if (sawEarlierFailure) return { kind: 'superseded' as const, live: earlier };
+        sawEarlierFailure = true;
+        if (path !== 'supersession cleanup')
+          yield* retainCiFailure(f.store, { ...later, checks: [e2e] });
+        return {
+          kind: 'superseded' as const,
+          live: earlier,
+          rawFailure: { head: earlier.head, checks: [audit] },
+        };
+      }),
+    run: () => Effect.die('Unexpected repair launch while the audit check is absent'),
+  });
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  const configure = (ignoredCiChecks: readonly string[]) =>
+    f.run((scheduler) =>
+      scheduler.configure({
+        revision: f.snapshot().controlsRevision ?? f.snapshot().revision,
+        concurrency: 1,
+        allowance: 1,
+        paused: false,
+        ignoredCiChecks,
+      })
+    );
+  try {
+    expect(await configure([])).toBe('saved');
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [
+            repairSource(
+              earlier.head,
+              'earlier-base',
+              'main',
+              earlier.target,
+              base,
+              state.revision
+            ),
+            repairSource(
+              later.head,
+              'later-base',
+              earlier.target,
+              later.target,
+              earlier.head,
+              state.revision + 1
+            ),
+            ...(path === 'an owning read'
+              ? [
+                  {
+                    state: 'failed' as const,
+                    action: {
+                      kind: 'ci-repair' as const,
+                      id: 'exhausted-e2e',
+                      pr: 42,
+                      head: earlier.head,
+                      dependsOn: ['earlier-base'] as const,
+                      reason: 'Repair E2E',
+                    },
+                    reason: 'Worker stopped',
+                    attemptedChecks: [e2e],
+                    failingChecks: [e2e],
+                    failureObservedRevision: state.revision,
+                  },
+                ]
+              : []),
+          ],
         })
-      );
-      if (path === 'an invalidated pass probe')
-        expect(
-          f.snapshot().actions?.find(({ action }) => action.id === 'earlier-base')
-        ).not.toHaveProperty('repairObservedRevision');
-      await f.reopen();
+      )
+    ).toBe(true);
+    await f.runtime.runPromise(retainCiFailure(f.store, { ...later, checks: [e2e] }));
+    if (path === 'supersession cleanup')
+      await f.runtime.runPromise(retainCiFailure(f.store, { ...earlier, checks: [e2e] }));
+    await tick();
+    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+      expect.objectContaining({
+        pr: 42,
+        head: earlier.head,
+        checks: expect.arrayContaining([audit]),
+      })
+    );
+    if (path !== 'supersession cleanup')
+      expect(
+        f.snapshot().actions?.find(({ action }) => action.id === 'earlier-base')
+      ).not.toHaveProperty('repairObservedRevision');
+    if (path === 'an owning read')
+      await f.runtime.runPromise(retainCiFailure(f.store, { ...earlier, checks: [e2e] }));
+    if (path === 'a re-enabled check') {
+      expect(await configure([audit])).toBe('saved');
       await tick();
-      await tick();
-      expect(f.snapshot().actions?.filter(({ state }) => state === 'published')).toHaveLength(2);
+      expect(
+        f.snapshot().actions?.find(({ action }) => action.id === 'earlier-base')
+      ).toHaveProperty('repairObservedRevision');
       expect(
         f
           .snapshot()
-          .actions?.find(
-            ({ action }) => action.kind === 'ci-repair' && action.head === earlier.head
+          .actions?.some(
+            ({ action, state }) =>
+              state === 'queued' && action.kind === 'ci-repair' && action.head === earlier.head
           )
-      ).toMatchObject({ state: 'queued', failingChecks: expect.arrayContaining([audit]) });
-    } finally {
-      await f.runtime.dispose();
+      ).toBe(false);
+      expect(await configure([])).toBe('saved');
     }
+    await f.reopen();
+    await tick();
+    await tick();
+    expect(f.snapshot().actions?.filter(({ state }) => state === 'published')).toHaveLength(2);
+    expect(
+      f
+        .snapshot()
+        .actions?.find(
+          ({ action, state }) =>
+            state === 'queued' && action.kind === 'ci-repair' && action.head === earlier.head
+        )
+    ).toMatchObject({ state: 'queued', failingChecks: expect.arrayContaining([audit]) });
+  } finally {
+    await f.runtime.dispose();
   }
-);
+});
 
 it.each([false, true])(
   'preserves a reopened failure recorded during a closed read (already queued: %s)',

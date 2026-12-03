@@ -951,8 +951,13 @@ export async function runProtocol(
       const state = existsSync(statePath)
         ? JSON.parse(readFileSync(statePath, 'utf8'))
         : config.join;
-      const number =
-        args[0] === 'pr' && args[1] === 'list'
+      const managedEdit =
+        args[0] === 'api' && args.includes('PATCH')
+          ? /^repos\/rafaeltab\/wallpaperdb\/pulls\/(\d+)$/.exec(args[1])
+          : null;
+      const number = managedEdit
+        ? Number(managedEdit[1])
+        : args[0] === 'pr' && args[1] === 'list'
           ? Number(
               Object.entries(state.prs).find(
                 ([, value]) =>
@@ -1099,7 +1104,9 @@ export async function runProtocol(
           ? Object.fromEntries(Object.entries(pullRequest).filter(([field]) => needs(field)))
           : pullRequest;
         if (args[1] === 'list') result = [result];
-      } else if (args[0] === 'pr' && args[1] === 'edit')
+      } else if (managedEdit)
+        state.prs[String(number)].base = args.find((value) => value.startsWith('base='))?.slice(5);
+      else if (args[0] === 'pr' && args[1] === 'edit')
         state.prs[String(number)].base = flag('--base');
       else if (
         args[0] === 'api' &&
@@ -1153,7 +1160,7 @@ export async function runProtocol(
       const boundary =
         args.includes('repos/rafaeltab/wallpaperdb/stacks') && args.includes('POST')
           ? 'group'
-          : args[0] === 'pr' && args[1] === 'edit'
+          : managedEdit || (args[0] === 'pr' && args[1] === 'edit')
             ? 'base'
             : args[0] === 'issue' && args[1] === 'comment'
               ? 'evidence'

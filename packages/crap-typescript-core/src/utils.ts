@@ -1,3 +1,4 @@
+// Modified by WallpaperDB: remove the unused path-containment helper; see ../UPSTREAM.md.
 import path from "node:path";
 import { spawn } from "node:child_process";
 
@@ -43,14 +44,6 @@ export function isAbsolutePath(filePath: string): boolean {
 export function toRelativePath(projectRoot: string, filePath: string): string {
   const relative = path.relative(projectRoot, filePath);
   return normalizeSlashes(relative || path.basename(filePath));
-}
-
-export function isWithinOrEqual(candidatePath: string, parentPath: string): boolean {
-  const relative = path.relative(parentPath, candidatePath);
-  return (
-    relative === "" ||
-    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
-  );
 }
 
 export async function runCommand(

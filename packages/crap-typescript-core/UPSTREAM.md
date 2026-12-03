@@ -7,7 +7,7 @@ This directory contains the source modules used by WallpaperDB's shared CRAP too
 - License: [Apache-2.0](LICENSE), retained verbatim. That revision contains no NOTICE file.
 - Original paths: `packages/core/src/` and `packages/core/test/`. Filenames and source layout are preserved for comparison with upstream.
 
-WallpaperDB maintains this copy as the private `@wallpaperdb/crap-typescript-core` workspace so callback discovery and coverage attribution can mature in repository use before an upstream contribution. The shared command remains [coverage-tools CRAP command](../coverage-tools/src/crap.mts). Upstream CLI orchestration and report renderers are omitted because WallpaperDB owns those policies already. The local `src/index.ts` exposes the consumed subset through the package export. `test/coverage.test.ts` omits upstream command-runner tests for the omitted runner.
+WallpaperDB maintains this copy as the private `@wallpaperdb/crap-typescript-core` workspace so callback discovery and coverage attribution can mature in repository use before an upstream contribution. The shared command remains [coverage-tools CRAP command](../coverage-tools/src/crap.mts). Upstream CLI orchestration and report renderers are omitted because WallpaperDB owns those policies already. The local `src/index.ts` exposes the consumed subset through the package export. The retained Git file selection uses the vendored runner, whose timeout contract is covered by [command-timeout.test.ts](test/command-timeout.test.ts).
 
 [Issue #239](https://github.com/rafaeltab/wallpaperdb/issues/239) tracks evaluation and a possible contribution after sustained repository use.
 

@@ -1,7 +1,15 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.2/schema.json",
   "files": {
-    "includes": ["*.json", "**/vitest*.config*.{ts,mts,cts,js,mjs,cjs}"]
+    "includes": [
+      "**",
+      "!src",
+      "!test/coverage-map.test.ts",
+      "!test/file.test.ts",
+      "!test/foreign-instance.test.ts",
+      "!test/index.test.ts",
+      "!test/percent.test.ts"
+    ]
   },
   "formatter": {
     "indentStyle": "space",

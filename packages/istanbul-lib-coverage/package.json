@@ -15,7 +15,7 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "check-types": "tsc -p tsconfig.json",
-    "lint": "biome lint --error-on-warnings *.json vitest.config.ts",
+    "lint": "biome lint --error-on-warnings .",
     "format": "biome format --write *.json vitest.config.ts",
     "format:check": "biome format *.json vitest.config.ts",
     "test": "vitest run",

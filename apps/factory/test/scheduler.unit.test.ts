@@ -3954,7 +3954,7 @@ it.each([
         );
         expect(started.kind).toBe(lateFailure ? 'rejected' : 'job');
       }
-      const result = manual ? await factory.run((scheduler) => scheduler.status()) : await tick();
+      const result = await (manual ? factory.run((scheduler) => scheduler.status()) : tick());
       if (lateFailure || rejectedStart) {
         expect(result.state.admissions.map(({ issue }) => issue).sort((a, b) => a - b)).toEqual([
           3, 4,

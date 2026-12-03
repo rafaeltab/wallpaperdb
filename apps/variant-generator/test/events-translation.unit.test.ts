@@ -51,6 +51,18 @@ it('translates historical uploads and preserves CloudEvent occurrence and correl
   expect(translateUpload(new Uint8Array([0xff]))).toBeUndefined();
 });
 
+it('rejects a decoded upload with an invalid wallpaper width', () => {
+  const event = {
+    eventId: 'legacy',
+    eventType: 'wallpaper.uploaded',
+    timestamp: wallpaper.uploadedAt,
+    wallpaper: { ...wallpaper, width: '2' },
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(event));
+
+  expect(translateUpload(bytes)).toBeUndefined();
+});
+
 it('preserves binary CloudEvent occurrence and rejects conflicting transport metadata', () => {
   const event = {
     eventId: 'binary-occurrence',

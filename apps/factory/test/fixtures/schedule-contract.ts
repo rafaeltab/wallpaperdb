@@ -134,6 +134,7 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
         ? {
             action: rebaseAction,
             state: 'published',
+            publishedRevision: 1,
             result: {
               kind: 'published-pr',
               pr: 102,

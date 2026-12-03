@@ -225,9 +225,12 @@ export function storeContract(
     try {
       const intent: Intent = {
         id: '1',
+        actionId: 'pinned-implementation',
         issue: 576,
         issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/576',
         base: 'a'.repeat(40),
+        basePullRequest: 102,
+        prBase: 'factory/first-base',
         context: 'Only this issue',
         branch: 'factory/job-1',
         createdAt: 100,
@@ -240,6 +243,8 @@ export function storeContract(
           ...intent,
           id: '2',
           base: 'b'.repeat(40),
+          basePullRequest: 103,
+          prBase: 'factory/second-base',
           context: 'Different scope',
           branch: 'factory/job-2',
         },

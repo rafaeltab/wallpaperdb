@@ -904,6 +904,20 @@ it('retries settled publication inspection when provider snapshots disagree', ()
     ).toMatchObject({ accepted: true, runId: current.latestRunId });
   }));
 
+it('can rule out a publication receipt when only the verified predecessor has run', () =>
+  stageFixture(async ({ host, adapter, intent, review }) => {
+    const publication = { ...review, stage: 'publication' as const, ordinal: 2 };
+    const explicit = { ...intent, actionId: 'explicit-action' };
+    await host.save({
+      overrides: { status: 'completed', latestRunId: 'run-1', runCount: 1 },
+      omitInstructionHistory: true,
+      messages: [response(explicit, host.base)],
+    });
+    expect(
+      await Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
+    ).toBeNull();
+  }));
+
 it('distinguishes an unavailable publication instruction from a missing receipt', () =>
   stageFixture(async ({ host, adapter, intent, request }) => {
     const publication = { ...request, stage: 'publication' as const };

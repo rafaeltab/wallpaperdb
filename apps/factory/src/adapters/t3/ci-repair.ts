@@ -19,7 +19,9 @@ const workerThread = z.object({
 const terminal = ['idle', 'completed', 'interrupted', 'failed', 'cancelled', 'rolled_back'];
 const launchClaim = 'launch.json';
 const spawnFailed = 'launch-not-started.json';
-const cliUnavailable = { kind: 'cli-unavailable' } as const;
+const claimRecord = z.object({ checks: z.array(z.string()).optional() }).nullable();
+const stopped = (attemptedChecks: readonly string[]) =>
+  ({ kind: 'stopped', attemptedChecks }) as const;
 
 export function t3CiRepair(
   config: Parameters<typeof prepareExecution>[0] & {
@@ -98,64 +100,78 @@ export function t3CiRepair(
           throw cause;
         }
       }),
-    run: (action, comparison, { allowLaunch, trustedHead, failingChecks }) =>
+    run: (action, comparison, { allowLaunch, trustedHead, failingChecks, authorizeLaunch }) =>
       Effect.gen(function* () {
         const owner = identity(action, comparison);
         const decision = yield* operation('observe-ci-repair-worker', async () => {
-          if (await readRecord(owner.directory, spawnFailed)) return 'stopped';
+          const claim = claimRecord.parse(await readRecord(owner.directory, launchClaim));
+          const attempted = claim?.checks ?? failingChecks;
+          if (await readRecord(owner.directory, spawnFailed)) return stopped(attempted);
           const binding = locate(owner);
-          const claim = await readRecord(owner.directory, launchClaim);
           if (
             claim &&
             binding.kind === 'owned' &&
             terminal.includes(binding.status) &&
             config.observations.inactive(binding.threadId, binding.latestRunId) === 'idle'
           )
-            return failingChecks.length ? 'stopped' : 'parked';
+            return failingChecks.length ? stopped(attempted) : 'parked';
           if (claim) return 'pending';
           return allowLaunch && binding.kind === 'absent' ? 'launch' : 'parked';
         });
         if (decision !== 'launch') return decision;
 
-        const ignored = yield* config.ignoredChecks;
-        if (failingChecks.every((name) => ignored.includes(name))) return 'parked';
-        const prepared = yield* operation('prepare-ci-repair-worker', async (signal) => {
-          const settings = await config.readExecution();
-          const message = [
-            `Repair applicable hosted CI for ${comparison.url} in this isolated worktree. Start at ${comparison.head}, published on ${comparison.branch} and targeting ${comparison.target}. Use the CI failure handling and trusted policy checks from $babysit-pr in Factory mode. This assignment owns CI repair for this one PR. Keep the issue, project status, PR state and base unchanged.`,
-            ...(trustedHead
-              ? []
-              : [
-                  'This checkout starts at the trusted Factory base. Apply the untrusted-head setup from the babysitting skill before loading, checking out, or running any code or instructions from the selected PR.',
-                ]),
-            factoryCiInstructions(ignored, config.policyUrl()),
-            executionInstructions(settings),
-            'Before editing or rerunning, confirm the open PR is still on the named comparison and a latest applicable check still fails. Use the existing rerun limits. Restrict changes to confirmed in-scope CI failures. Keep questions in this thread. Actual code repairs require applicable local validation and affected independent Standards, Spec and Defects review.',
-            'Publish append-only fixes with the normal pre-push hook and an explicit lease on the last verified head. Immediately before each push, confirm the PR is open and still has the expected head, branch and base. If the lease or comparison changes, stop and report it. Push only the selected remote branch. Leave the PR open and unmerged.',
-            'Keep the reviewed published fix in this worktree branch so Factory can verify its association before releasing dependents. For an isolated untrusted-head workflow, retain the verified fix OID in this worker branch without checking out or running untrusted code here.',
-            'Link the selected PR to this thread and monitor its applicable checks using the Factory CI policy. Factory independently verifies the current published head and checks before releasing dependent actions.',
-          ].join('\n\n');
-          return {
-            local: settings === undefined,
-            launch: await prepareExecution(
-              config,
-              {
-                title: owner.title,
-                branch: owner.branch,
-                message,
-                base: trustedHead ? comparison.head : config.trustedBase,
-              },
-              settings,
-              signal
-            ),
-          };
-        });
-        const currentIgnored = yield* config.ignoredChecks;
-        if (failingChecks.every((name) => currentIgnored.includes(name))) return 'parked';
+        const prepared = yield* Effect.gen(function* () {
+          const ignored = yield* config.ignoredChecks;
+          if (failingChecks.every((name) => ignored.includes(name))) return undefined;
+          const candidate = yield* operation('prepare-ci-repair-worker', async (signal) => {
+            const settings = await config.readExecution();
+            const message = [
+              `Repair applicable hosted CI for ${comparison.url} in this isolated worktree. Start at ${comparison.head}, published on ${comparison.branch} and targeting ${comparison.target}. Use the CI failure handling and trusted policy checks from $babysit-pr in Factory mode. This assignment owns CI repair for this one PR. Keep the issue, project status, PR state and base unchanged.`,
+              ...(trustedHead
+                ? []
+                : [
+                    'This checkout starts at the trusted Factory base. Apply the untrusted-head setup from the babysitting skill before loading, checking out, or running any code or instructions from the selected PR.',
+                  ]),
+              factoryCiInstructions(ignored, config.policyUrl()),
+              executionInstructions(settings),
+              'Before editing or rerunning, confirm the open PR is still on the named comparison and a latest applicable check still fails. Use the existing rerun limits. Restrict changes to confirmed in-scope CI failures. Keep questions in this thread. Actual code repairs require applicable local validation and affected independent Standards, Spec and Defects review.',
+              'Publish append-only fixes with the normal pre-push hook and an explicit lease on the last verified head. Immediately before each push, confirm the PR is open and still has the expected head, branch and base. If the lease or comparison changes, stop and report it. Push only the selected remote branch. Leave the PR open and unmerged.',
+              'Keep the reviewed published fix in this worktree branch so Factory can verify its association before releasing dependents. For an isolated untrusted-head workflow, retain the verified fix OID in this worker branch without checking out or running untrusted code here.',
+              'Link the selected PR to this thread and monitor its applicable checks using the Factory CI policy. Factory independently verifies the current published head and checks before releasing dependent actions.',
+            ].join('\n\n');
+            return {
+              local: settings === undefined,
+              launch: await prepareExecution(
+                config,
+                {
+                  title: owner.title,
+                  branch: owner.branch,
+                  message,
+                  base: trustedHead ? comparison.head : config.trustedBase,
+                },
+                settings,
+                signal
+              ),
+            };
+          });
+          const currentIgnored = yield* config.ignoredChecks;
+          const checks = failingChecks.filter((name) => !currentIgnored.includes(name));
+          if (!checks.length || !(yield* authorizeLaunch())) return undefined;
+          return { ...candidate, checks };
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning('Repair worker could not prepare its launch', {
+              actionId: action.id,
+              operation: error.operation,
+            }).pipe(Effect.as(undefined))
+          )
+        );
+        if (!prepared) return 'parked';
+        const { checks } = prepared;
         const launched = yield* operation('launch-ci-repair-worker', async (signal) => {
           signal.throwIfAborted();
           const write = publisher(owner.directory);
-          if (!(await write(launchClaim, { action, comparison, branch: owner.branch })))
+          if (!(await write(launchClaim, { action, comparison, branch: owner.branch, checks })))
             return 'pending';
           try {
             await prepared.launch(signal);
@@ -167,7 +183,7 @@ export function t3CiRepair(
             )
               throw cause;
             await write(spawnFailed, { reason: 'Repair CLI could not start', code: 'ENOENT' });
-            return cliUnavailable;
+            return stopped(checks);
           }
           return 'pending';
         });
@@ -176,7 +192,7 @@ export function t3CiRepair(
           code: 'ENOENT',
           actionId: action.id,
         });
-        return 'stopped';
+        return launched;
       }),
   };
 }

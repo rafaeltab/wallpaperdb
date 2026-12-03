@@ -1,11 +1,13 @@
 import type {
   ActionRecord,
+  CiRepairAction,
   ConcreteImplementationBase,
   ImplementationAction,
   ProposedAction,
 } from './action-contract.js';
 import { Context, type Effect, type Option } from 'effect';
 import type { Status, Unavailable, RecoveryStatus } from '../job/index.js';
+import type { PublishedRebase } from '../rebase/index.js';
 export const requiredPermissions = [
   'issues-read',
   'issues-write',
@@ -406,3 +408,79 @@ export interface PlanningDiscovery {
 export const PlanningDiscovery = Context.Service<PlanningDiscovery>(
   'wallpaperdb.factory.PlanningDiscovery'
 );
+
+type RepairObservation =
+  | { readonly kind: 'pending' | 'superseded' | 'closed' }
+  | { readonly kind: 'passing'; readonly head: string }
+  | {
+      readonly kind: 'failed';
+      readonly head: string;
+      readonly checks: readonly string[];
+      readonly author?: string;
+    };
+
+export interface CiRepairChecks {
+  /** Observe current applicable CI, verifying publication and ancestry on the pinned comparison. */
+  observe(
+    comparison: PublishedRebase,
+    repairing: boolean
+  ): Effect.Effect<RepairObservation, Unavailable>;
+}
+export const CiRepairChecks = Context.Service<CiRepairChecks>('wallpaperdb.factory.CiRepairChecks');
+
+type RepairWork =
+  | 'pending'
+  | 'parked'
+  | { readonly kind: 'stopped'; readonly attemptedChecks: readonly string[] };
+
+export interface CiRepairWorker {
+  /** Start or reconcile the durable isolated worker for this action. Pending
+   * retains a slot while work or launch ownership remains uncertain. Parked
+   * disclaims an active worker and releases the slot without ending the action.
+   * Stopped confirms the attempt ended with applicable red CI or could not
+   * launch. It identifies the check names assigned to that terminal attempt. */
+  run(
+    action: CiRepairAction,
+    comparison: PublishedRebase,
+    options: {
+      readonly allowLaunch: boolean;
+      readonly trustedHead: boolean;
+      readonly failingChecks: readonly string[];
+      readonly authorizeLaunch: () => Effect.Effect<boolean, Unavailable>;
+    }
+  ): Effect.Effect<RepairWork, Unavailable>;
+  /** Bind a changed publication to the scoped worker's durable claim and local branch. */
+  ownsHead(
+    action: CiRepairAction,
+    comparison: PublishedRebase,
+    head: string
+  ): Effect.Effect<'verified' | 'pending' | 'foreign', Unavailable>;
+  release(action: CiRepairAction, comparison: PublishedRebase): Effect.Effect<void>;
+}
+export const CiRepairWorker = Context.Service<CiRepairWorker>('wallpaperdb.factory.CiRepairWorker');
+
+export interface RepairDispatchOptions {
+  readonly allowLaunch: boolean;
+  readonly retainFailures: (checks: readonly string[]) => Effect.Effect<boolean, Unavailable>;
+  readonly authorizeLaunch: () => Effect.Effect<boolean, Unavailable>;
+}
+
+export interface CiRepair {
+  observe(
+    comparison: PublishedRebase,
+    repair?: CiRepairAction
+  ): Effect.Effect<RepairObservation, Unavailable>;
+  /** Start or reconcile an isolated worker for this exact action. */
+  run(
+    action: CiRepairAction,
+    comparison: PublishedRebase,
+    options: RepairDispatchOptions
+  ): Effect.Effect<RepairWork, Unavailable>;
+  /** Reconcile a terminal action's worker without launching or reading hosted CI. */
+  canReleaseWorker?(
+    action: CiRepairAction,
+    comparison: PublishedRebase
+  ): Effect.Effect<boolean, Unavailable>;
+  release?(action: CiRepairAction, comparison: PublishedRebase): Effect.Effect<void>;
+}
+export const CiRepair = Context.Service<CiRepair>('wallpaperdb.factory.CiRepair');

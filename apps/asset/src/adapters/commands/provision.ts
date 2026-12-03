@@ -1,4 +1,13 @@
-import { AckPolicy, DiscardPolicy, RetentionPolicy, StorageType, type NatsConnection } from 'nats';
+import {
+  AckPolicy,
+  DiscardPolicy,
+  RetentionPolicy,
+  StorageType,
+  type NatsConnection,
+  type JetStreamManager,
+  type StreamConfig,
+  type ConsumerConfig,
+} from 'nats';
 import type { Authority } from '../../authority.js';
 
 const commands = 'ASSET_COMMANDS';
@@ -67,6 +76,53 @@ export function renderBrokerConfiguration(authority: Authority): string {
   });
 }
 
+function missingBrokerResource(error: unknown): null {
+  if (typeof error === 'object' && error !== null && 'code' in error && error.code === '404')
+    return null;
+  throw error;
+}
+
+async function ensureProtectedStream(
+  manager: JetStreamManager,
+  config: Partial<StreamConfig> & Pick<StreamConfig, 'name'>
+): Promise<void> {
+  const { name } = config;
+  const existing = await manager.streams.info(name).catch(missingBrokerResource);
+  if (!existing) await manager.streams.add(config);
+  else {
+    if (
+      existing.config.storage !== StorageType.File ||
+      existing.config.retention !== RetentionPolicy.Limits ||
+      existing.config.discard !== DiscardPolicy.New ||
+      existing.config.max_age !== 0 ||
+      existing.config.subject_transform ||
+      existing.config.sources?.length ||
+      existing.config.mirror
+    )
+      throw new Error(`Unsafe protected stream configuration: ${name}`);
+    await manager.streams.update(name, config);
+  }
+}
+
+async function ensureProtectedConsumer(
+  manager: JetStreamManager,
+  stream: string,
+  config: Partial<ConsumerConfig> &
+    Required<Pick<ConsumerConfig, 'durable_name' | 'filter_subject'>>
+): Promise<void> {
+  const { durable_name: durable, filter_subject: subject } = config;
+  const existing = await manager.consumers.info(stream, durable).catch(missingBrokerResource);
+  if (!existing) await manager.consumers.add(stream, config);
+  else if (
+    existing.config.filter_subject !== subject ||
+    existing.config.ack_policy !== AckPolicy.Explicit ||
+    existing.config.deliver_subject ||
+    existing.config.filter_subjects?.length ||
+    existing.config.max_deliver !== -1
+  )
+    throw new Error(`Unsafe protected consumer: ${stream}/${durable}`);
+}
+
 /** Trusted bootstrap credentials own stream/consumer setup. Runtime credentials
  * cannot create, update or redirect them. Retention never evicts pending work. */
 export async function provisionAssetBroker(
@@ -98,25 +154,7 @@ export async function provisionAssetBroker(
       max_msg_size: name === 'ASSET_QUARANTINE' ? 65536 : name === commands ? 16384 + 1024 : 16384,
       duplicate_window: 120_000_000_000,
     };
-    const existing = await manager.streams.info(name).catch((error: unknown) => {
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '404')
-        return null;
-      throw error;
-    });
-    if (!existing) await manager.streams.add(config);
-    else {
-      if (
-        existing.config.storage !== StorageType.File ||
-        existing.config.retention !== RetentionPolicy.Limits ||
-        existing.config.discard !== DiscardPolicy.New ||
-        existing.config.max_age !== 0 ||
-        existing.config.subject_transform ||
-        existing.config.sources?.length ||
-        existing.config.mirror
-      )
-        throw new Error(`Unsafe protected stream configuration: ${name}`);
-      await manager.streams.update(name, config);
-    }
+    await ensureProtectedStream(manager, config);
   }
   for (const [stream, durable, subject] of [
     [commands, `commands_${application.id}`, `asset.commands.${application.id}.*`],
@@ -132,29 +170,12 @@ export async function provisionAssetBroker(
       max_batch: 1,
       max_expires: 30_000_000_000,
     };
-    const existing = await manager.consumers.info(stream, durable).catch((error: unknown) => {
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '404')
-        return null;
-      throw error;
-    });
-    if (!existing) await manager.consumers.add(stream, config);
-    else if (
-      existing.config.filter_subject !== subject ||
-      existing.config.ack_policy !== AckPolicy.Explicit ||
-      existing.config.deliver_subject ||
-      existing.config.filter_subjects?.length ||
-      existing.config.max_deliver !== -1
-    )
-      throw new Error(`Unsafe protected consumer: ${stream}/${durable}`);
+    await ensureProtectedConsumer(manager, stream, config);
   }
   const operatorConsumer = 'operator_notifications';
   const existing = await manager.consumers
     .info('ASSET_OPERATIONS', operatorConsumer)
-    .catch((error: unknown) => {
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '404')
-        return null;
-      throw error;
-    });
+    .catch(missingBrokerResource);
   if (!existing)
     await manager.consumers.add('ASSET_OPERATIONS', {
       durable_name: operatorConsumer,

@@ -86,6 +86,81 @@ it('collects full trusted scope, fallback blockers, parent context and job state
   }
 });
 
+it('keeps accepted PR ownership in discovery while rewritten CI is pending', async () => {
+  const host = await protocol();
+  const commit = host.base;
+  const head = 'b'.repeat(40);
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
+  const prerequisite = { issue: 573, pr: 591, commit };
+  try {
+    await host.save({
+      planning: {
+        candidates: [573],
+        issues: [
+          {
+            number: 573,
+            title: 'Published issue',
+            body: `${url} ${commit}`,
+            state: 'OPEN',
+            url: 'https://github.com/rafaeltab/wallpaperdb/issues/573',
+            author: { login: 'rafaeltab' },
+            labels: [{ name: 'ready-for-agent' }],
+            comments: [],
+          },
+        ],
+      },
+    });
+    const source = githubPlanning(
+      {
+        project: host.repository,
+        base: commit,
+        prerequisites: [prerequisite],
+        managedRebases: Effect.succeed([
+          {
+            pr: 591,
+            url,
+            head,
+            previousHead: commit,
+            branch: 'topic',
+            previousTarget: 'main',
+            target: 'release',
+            onto: commit,
+            previousChecks: [],
+          },
+        ]),
+        read: (args, signal) =>
+          args[0] === 'pr' && args[1] === 'view' && args[2] === '591'
+            ? Promise.resolve({
+                url,
+                headRefOid: head,
+                headRefName: 'topic',
+                baseRefName: 'release',
+                baseRefOid: commit,
+                state: 'OPEN',
+                mergeable: 'MERGEABLE',
+                statusCheckRollup: [
+                  { name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null },
+                ],
+              })
+            : host.readGitHub(args, signal),
+      },
+      {
+        retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+        readPublication: () => Effect.succeed(undefined),
+        status: () => Effect.succeed({ kind: 'empty' }),
+        start: () => Effect.succeed({ kind: 'rejected' }),
+        resume: () => Effect.succeed({ kind: 'rejected' }),
+        cancel: () => Effect.succeed({ kind: 'rejected' }),
+      }
+    );
+    const result = await Effect.runPromise(source.read());
+    expect(result.publicationSources).toEqual([{ issue: 573, pr: 591 }]);
+    expect(result.availableCode).toEqual([]);
+  } finally {
+    await host.cleanup();
+  }
+});
+
 it('verifies an explicit main base while unrelated prerequisite observations are unavailable', async () => {
   const host = await protocol({ origin: true });
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };

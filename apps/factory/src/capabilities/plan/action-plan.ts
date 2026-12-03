@@ -117,24 +117,21 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
         if (pulls?.size !== 1 || !pulls.has(topic.pr))
           return 'Implementation base names the wrong topic issue';
       }
-      if (
-        action.base.includes?.some(
-          (number) => !unfinished.has(number) && pullsByIssue.get(number)?.size !== 1
-        )
-      )
+      const included = includedIssues(action);
+      if (included.some((number) => !unfinished.has(number) && pullsByIssue.get(number)?.size !== 1))
         return 'Included issue lacks a publication or action predecessor';
-      const required = includedIssues(action).flatMap((number) => {
+      const required = included.flatMap((number) => {
         const implementation = unfinished.get(number);
         return implementation ? [implementation] : [];
       });
       if (required.length) {
-        const predecessors = new Set(action.dependsOn);
+        const predecessors = new Set(producer.dependsOn);
         for (const predecessor of predecessors) {
           for (const dependency of graph.get(predecessor)?.dependsOn ?? [])
             predecessors.add(dependency);
         }
         if (required.some((implementation) => !predecessors.has(implementation)))
-          return 'Unfinished included implementation is missing from action dependencies';
+          return 'Unfinished included implementation is missing from rebase dependencies';
       }
     }
   }

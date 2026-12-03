@@ -467,6 +467,7 @@ export function comparable(input: PlanningInput) {
             ...(record.state === 'published' && {
               repairObservedRevision: undefined,
               repairObservedHead: undefined,
+              repairConfirmedRevision: undefined,
               repairRecheckAt: undefined,
               observedFailures: record.observedFailures
                 ?.map(({ head, checks }) => ({ head, checks }))

@@ -5522,111 +5522,140 @@ it.each(['finished', 'parked', 'unsettled', 'restored', 'distinct', 'advanced'] 
   }
 );
 
-it.each([false, true])('settles a repair after PR closure (reopens: %s)', async (reopens) => {
-  const head = 'c'.repeat(40);
-  const audit = 'Optional audit';
-  let observations = 0;
-  let closed = false;
-  let auditFailed = false;
-  let pending = false;
-  let workerActive = true;
-  const f = fixture(undefined, {}, undefined, {
-    observe: () =>
-      Effect.sync(() => {
-        observations++;
-        return closed
-          ? { kind: 'closed' as const }
-          : pending
-            ? { kind: 'pending' as const }
-            : { kind: 'failed' as const, head, checks: [auditFailed ? audit : 'E2E Tests'] };
-      }),
-    run: () => Effect.succeed('pending'),
-    finishedWorkerChecks: () => Effect.sync(() => (workerActive ? undefined : ['E2E Tests'])),
-  });
-  const tick = () => f.run((scheduler) => scheduler.tick(base));
-  try {
-    await f.run((scheduler) =>
-      scheduler.configure({
-        revision: -1,
-        concurrency: 1,
-        allowance: 1,
-        paused: false,
-      })
-    );
-    f.setIssues([]);
-    f.proposeActions([]);
-    const current = f.snapshot();
-    expect(
-      await f.runtime.runPromise(
-        f.store.save({
-          ...current,
-          revision: current.revision + 1,
-          actions: [
-            repairSource(head, 'moved', 'old-base', 'new-base', base, current.revision + 1),
-          ],
+it.each(['closed', 'red', 'pending', 'delayed'] as const)(
+  'settles a repair after PR closure (%s)',
+  async (scenario) => {
+    const head = 'c'.repeat(40);
+    const audit = 'Optional audit';
+    let observations = 0;
+    let closed = false;
+    let auditFailed = false;
+    let pending = false;
+    let workerActive = true;
+    const f = fixture(undefined, {}, undefined, {
+      observe: () =>
+        Effect.sync(() => {
+          observations++;
+          return closed
+            ? { kind: 'closed' as const }
+            : pending
+              ? { kind: 'pending' as const, comparisonOpen: true as const }
+              : { kind: 'failed' as const, head, checks: [auditFailed ? audit : 'E2E Tests'] };
+        }),
+      run: () => Effect.succeed('pending'),
+      finishedWorkerChecks: () => Effect.sync(() => (workerActive ? undefined : ['E2E Tests'])),
+    });
+    const tick = () => f.run((scheduler) => scheduler.tick(base));
+    try {
+      await f.run((scheduler) =>
+        scheduler.configure({
+          revision: -1,
+          concurrency: 1,
+          allowance: 1,
+          paused: false,
         })
-      )
-    ).toBe(true);
-    await tick();
-    const running = f.snapshot();
-    const repair = running.actions?.find(({ action }) => action.kind === 'ci-repair');
-    if (repair?.state !== 'running') throw new Error('Missing running CI repair');
-    expect(
-      await f.runtime.runPromise(
-        f.store.save({
-          ...running,
-          revision: running.revision + 1,
-          actions: [
-            ...(running.actions ?? []),
-            { action: implementationAction('dependent', 2, [repair.action.id]), state: 'queued' },
-          ],
-        })
-      )
-    ).toBe(true);
-    f.beforeSave((next) =>
-      Effect.sync(() => {
-        if (!next.actions?.some((action) => action.state === 'published' && action.repairRetired))
-          return;
-        expect(next.actions.find(({ action }) => action.kind === 'ci-repair')?.state).toBe(
-          'failed'
-        );
-        expect(next.actions.find(({ action }) => action.id === 'dependent')?.state).toBe('failed');
-      })
-    );
-    closed = true;
-    expect(capacityOccupied(await tick())).toBe(1);
-    expect(f.snapshot().actions).toMatchObject([
-      { state: 'published', repairRetired: true },
-      { state: 'failed', repairSlot: true },
-      { state: 'failed' },
-    ]);
-    const reads = observations;
-    await f.reopen();
-    expect(capacityOccupied(await tick())).toBe(1);
-    if (reopens) {
-      closed = false;
-      auditFailed = true;
-      f.setTime(30 * 60 * 1000);
+      );
+      f.setIssues([]);
+      f.proposeActions([]);
+      const current = f.snapshot();
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...current,
+            revision: current.revision + 1,
+            actions: [
+              repairSource(head, 'moved', 'old-base', 'new-base', base, current.revision + 1),
+            ],
+          })
+        )
+      ).toBe(true);
       await tick();
-      expect(f.snapshot().actions?.filter(({ state }) => state === 'queued')).toEqual([]);
-      pending = true;
+      const running = f.snapshot();
+      const repair = running.actions?.find(({ action }) => action.kind === 'ci-repair');
+      if (repair?.state !== 'running') throw new Error('Missing running CI repair');
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...running,
+            revision: running.revision + 1,
+            actions: [
+              ...(running.actions ?? []),
+              { action: implementationAction('dependent', 2, [repair.action.id]), state: 'queued' },
+            ],
+          })
+        )
+      ).toBe(true);
+      f.beforeSave((next) =>
+        Effect.sync(() => {
+          if (!next.actions?.some((action) => action.state === 'published' && action.repairRetired))
+            return;
+          expect(next.actions.find(({ action }) => action.kind === 'ci-repair')?.state).toBe(
+            'failed'
+          );
+          expect(next.actions.find(({ action }) => action.id === 'dependent')?.state).toBe(
+            'failed'
+          );
+        })
+      );
+      const auditFailure = {
+        pr: 42,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+        branch: 'topic',
+        target: 'new-base',
+        head,
+        checks: [audit],
+      };
+      if (scenario === 'pending')
+        await f.runtime.runPromise(retainCiFailure(f.store, auditFailure));
+      const readAfter = f.snapshot().revision;
+      closed = true;
+      expect(capacityOccupied(await tick())).toBe(1);
+      expect(f.snapshot().actions).toMatchObject([
+        { state: 'published', repairRetired: true },
+        { state: 'failed', repairSlot: true },
+        { state: 'failed' },
+      ]);
+      const reads = observations;
+      await f.reopen();
+      expect(capacityOccupied(await tick())).toBe(1);
+      if (scenario === 'delayed') {
+        await f.runtime.runPromise(
+          retainCiFailure(f.store, { ...auditFailure, observedAfterRevision: readAfter })
+        );
+        expect(f.snapshot().actions?.[0]).toMatchObject({ repairRetired: true });
+        expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
+          pr: 42,
+          head,
+          checks: [audit],
+        });
+      }
+      const reopens = scenario === 'red' || scenario === 'pending';
+      if (reopens) {
+        closed = false;
+        auditFailed = true;
+        pending = scenario === 'pending';
+        f.setTime(30 * 60 * 1000);
+        await tick();
+        expect(f.snapshot().actions?.filter(({ state }) => state === 'queued')).toEqual([]);
+        pending = true;
+      }
+      workerActive = false;
+      expect(capacityOccupied(await tick())).toBe(0);
+      if (reopens) {
+        expect(f.snapshot().actions?.[0]).toMatchObject({ repairRetired: undefined });
+        expect(f.snapshot().actions?.at(-1)).toMatchObject({
+          state: 'queued',
+          failingChecks: [audit],
+          action: { dependsOn: ['moved'] },
+        });
+      } else {
+        expect(observations).toBe(reads);
+      }
+    } finally {
+      await f.runtime.dispose();
     }
-    workerActive = false;
-    expect(capacityOccupied(await tick())).toBe(0);
-    if (reopens) {
-      expect(f.snapshot().actions?.[0]).toMatchObject({ repairRetired: undefined });
-      expect(f.snapshot().actions?.at(-1)).toMatchObject({
-        state: 'queued',
-        failingChecks: [audit],
-        action: { dependsOn: ['moved'] },
-      });
-    } else {
-      expect(observations).toBe(reads);
-    }
-  } finally {
-    await f.runtime.dispose();
   }
-});
+);
 
 it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance'] as const)(
   'keeps red evidence from a superseded %s read',
@@ -5730,6 +5759,99 @@ it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance'] as const)(
         action: { dependsOn: ['next'], head: publishedHead },
         failingChecks: [audit],
       });
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+
+it.each(['passing checks', 'target confirmation'] as const)(
+  'keeps %s after a delayed owning observation',
+  async (scenario) => {
+    const head = 'c'.repeat(40);
+    const audit = 'Optional audit';
+    const e2e = 'E2E Tests';
+    const comparison = {
+      pr: 42,
+      url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+      branch: 'topic',
+      target: 'base-a',
+      head,
+      checks: [e2e],
+    };
+    const f = fixture();
+    const append = (records: readonly ActionRecord[]) => {
+      const state = f.snapshot();
+      return f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [...(state.actions ?? []), ...records],
+        })
+      );
+    };
+    try {
+      const revision = f.snapshot().revision + 1;
+      const current = repairSource(head, 'current', 'base-b', 'base-a', head, revision);
+      const older = repairSource(head, 'older', 'main', 'base-b', base, revision - 1);
+      expect(await append([older, current])).toBe(true);
+      const observedAfterRevision = f.snapshot().revision;
+      if (scenario === 'passing checks') {
+        expect(
+          await append([
+            {
+              ...current,
+              action: {
+                kind: 'ci-repair',
+                id: 'passed',
+                pr: 42,
+                head,
+                dependsOn: ['current'],
+                reason: 'CI passed',
+              },
+              publishedRevision: observedAfterRevision + 1,
+              result: { ...current.result, passingChecks: [e2e] },
+            },
+          ])
+        ).toBe(true);
+        await f.reopen();
+        const stale = await f.runtime.runPromise(
+          retainCiFailure(f.store, { ...comparison, observedAfterRevision })
+        );
+        expect(stale.record).toBeUndefined();
+        expect(ciFailureEvidence(f.snapshot().actions ?? [])).toEqual([]);
+        const fresh = await f.runtime.runPromise(
+          retainCiFailure(f.store, {
+            ...comparison,
+            observedAfterRevision: f.snapshot().revision,
+          })
+        );
+        expect(fresh.record).toMatchObject({ state: 'queued', failingChecks: [e2e] });
+      } else {
+        const confirmed = await f.runtime.runPromise(
+          retainCiFailure(f.store, { ...comparison, observedAfterRevision })
+        );
+        expect(confirmed.record).toMatchObject({
+          state: 'queued',
+          action: { dependsOn: ['current'] },
+        });
+        await f.reopen();
+        const stale = await f.runtime.runPromise(
+          retainCiFailure(f.store, {
+            ...comparison,
+            target: 'base-b',
+            checks: [audit],
+            observedAfterRevision,
+          })
+        );
+        expect(stale.record).toBeUndefined();
+        expect(f.snapshot().actions?.[0]).not.toHaveProperty('repairObservedRevision');
+        expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
+          pr: 42,
+          head,
+          checks: [audit],
+        });
+      }
     } finally {
       await f.runtime.dispose();
     }

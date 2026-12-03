@@ -117,8 +117,8 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
             url,
             head,
             branch: 'topic',
-            target: 'main',
-            previousTarget: 'old-base',
+            target: 'old-base',
+            previousTarget: 'original-base',
             previousHead: head,
             onto: head,
             previousChecks: [],
@@ -235,6 +235,7 @@ it('reports applicable CI and actual successes separately when checking a manage
     );
 
   expect(await observe('failed')).toMatchObject({ kind: 'failed', head, checks: [name] });
+  expect(await observe('pending')).toMatchObject({ kind: 'pending', comparisonOpen: true });
   expect(await observe('failed', [name])).toMatchObject({
     kind: 'passing',
     head,
@@ -287,8 +288,8 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
           url,
           head,
           branch,
-          target: 'main',
-          previousTarget: 'old-base',
+          target: 'old-base',
+          previousTarget: 'original-base',
           previousHead: 'c'.repeat(40),
           onto,
           previousChecks: [],

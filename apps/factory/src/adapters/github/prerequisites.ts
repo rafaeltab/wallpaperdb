@@ -185,13 +185,7 @@ async function openPrerequisite(
     config.recordCiFailure &&
     current.state === 'OPEN' &&
     current.baseRefName &&
-    rebases.some(
-      ({ pr, url, branch, target }) =>
-        pr === assertion.pr &&
-        url === current.url &&
-        branch === current.headRefName &&
-        target === current.baseRefName
-    )
+    current.url === `https://github.com/rafaeltab/wallpaperdb/pull/${assertion.pr}`
   ) {
     const failed = current.statusCheckRollup.filter(ciFailed);
     if (failed.length) {

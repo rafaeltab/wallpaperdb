@@ -410,7 +410,11 @@ export const PlanningDiscovery = Context.Service<PlanningDiscovery>(
 );
 
 type RepairCheckObservation =
-  | { readonly kind: 'pending' }
+  | {
+      readonly kind: 'pending';
+      /** The host confirmed the pinned comparison is open and unchanged. */
+      readonly comparisonOpen?: true;
+    }
   | {
       readonly kind: 'passing';
       readonly head: string;

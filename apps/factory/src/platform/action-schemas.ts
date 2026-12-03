@@ -160,6 +160,7 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
       publishedRevision: z.number().int().nonnegative().safe().optional(),
       repairObservedRevision: z.number().int().nonnegative().safe().optional(),
       repairObservedHead: head.optional(),
+      repairConfirmedRevision: z.number().int().nonnegative().safe().optional(),
       observedFailures: z.array(ciFailure).optional(),
       repairRetired: z.literal(true).optional(),
       repairRecheckAt: z.number().int().nonnegative().safe().optional(),

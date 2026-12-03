@@ -83,6 +83,31 @@ export interface SourceUploadRow<TFile> {
   readonly receipt?: Receipt;
   readonly restart?: boolean;
 }
+function cancellableInitial(receipt: Receipt | undefined, signal: AbortSignal) {
+  if (receipt?.initial && receipt.candidate && !signal.aborted)
+    return { receipt, candidate: receipt.candidate };
+  return undefined;
+}
+
+function failureFields(error: unknown, restart: boolean, aborted: boolean) {
+  return {
+    status: aborted ? ('confirming' as const) : ('failed' as const),
+    restart,
+    message: aborted
+      ? 'Upload interrupted. Reselect the same file after refresh or retry here.'
+      : error instanceof Error
+        ? error.message
+        : 'Source progress is saved. Retry this file.',
+  };
+}
+
+function requireBatchAsset(wallpaper: WallpaperStatus): string {
+  const asset = wallpaper.assetId;
+  if (!asset || wallpaper.state === 'failed')
+    throw new Error('Wallpaper is waiting for its Asset. Retry this saved request.');
+  return asset;
+}
+
 /** One batch owns its files, captured candidate intents and originating UI lifetime.
  * The Asset service owns membership. A failed initial candidate may be superseded
  * only after a definitive rejection/cancellation; ambiguous acceptance pauses intake. */
@@ -214,6 +239,10 @@ export function createWallpaperSourceBatch<TFile>(
     return currentWallpaper.state === 'published';
   }
 
+  function clearBlockedInitial(id: string) {
+    if (blockedInitial === id) blockedInitial = undefined;
+  }
+
   async function processRow(
     row: SourceUploadRow<TFile>,
     asset: string,
@@ -224,27 +253,54 @@ export function createWallpaperSourceBatch<TFile>(
     let receipt = row.receipt;
     let definitiveFailure = false;
 
+    function recordCandidateOutcome(
+      candidate: ManagedCandidate,
+      receipt: Receipt
+    ): 'continue' | 'stop' | 'accepted' {
+      if (candidate.status === 'rejected' || candidate.status === 'cancelled') {
+        definitiveFailure = true;
+        clearBlockedInitial(row.id);
+        update(row.id, {
+          status: 'failed',
+          restart: true,
+          message: candidate.reason ?? 'Source rejected. Retry this file independently.',
+        });
+        return 'continue';
+      }
+      if (candidate.status !== 'accepted') {
+        update(row.id, {
+          status: 'confirming',
+          message: 'Progress is saved. Check again to resume this file.',
+        });
+        if (receipt.initial) {
+          blockedInitial = row.id;
+          return 'stop';
+        }
+        return 'continue';
+      }
+      clearBlockedInitial(row.id);
+      update(row.id, {
+        status: 'accepted',
+        sourceId: candidate.sourceId,
+        message: undefined,
+      });
+      return 'accepted';
+    }
+
     async function recordFailure(error: unknown): Promise<'continue' | 'stop'> {
       const restart = error instanceof SourceIntakeError && error.restartCandidate;
-      if (restart && receipt?.initial && receipt.candidate && !signal.aborted) {
+      const cancellation = restart ? cancellableInitial(receipt, signal) : undefined;
+      if (cancellation) {
         try {
-          await api.cancel(asset, receipt.candidate.candidateId, signal);
-          receipt.candidate = { ...receipt.candidate, status: 'cancelled' };
+          await api.cancel(asset, cancellation.candidate.candidateId, signal);
+          cancellation.receipt.candidate = { ...cancellation.candidate, status: 'cancelled' };
           definitiveFailure = true;
-          if (blockedInitial === row.id) blockedInitial = undefined;
+          clearBlockedInitial(row.id);
         } catch {
           /* An ambiguous cancellation must retain the initial intake fence. */
         }
       }
-      update(row.id, {
-        status: signal.aborted ? 'confirming' : 'failed',
-        restart,
-        message: signal.aborted
-          ? 'Upload interrupted. Reselect the same file after refresh or retry here.'
-          : error instanceof Error
-            ? error.message
-            : 'Source progress is saved. Retry this file.',
-      });
+      update(row.id, failureFields(error, restart, signal.aborted));
       const blockIntake = receipt?.initial && !definitiveFailure;
       if (blockIntake) blockedInitial = row.id;
       return signal.aborted || blockIntake ? 'stop' : 'continue';
@@ -267,38 +323,28 @@ export function createWallpaperSourceBatch<TFile>(
           signal
         );
       }
-      if (candidate.status === 'rejected' || candidate.status === 'cancelled') {
-        definitiveFailure = true;
-        if (blockedInitial === row.id) blockedInitial = undefined;
-        update(row.id, {
-          status: 'failed',
-          restart: true,
-          message: candidate.reason ?? 'Source rejected. Retry this file independently.',
-        });
-        return 'continue';
-      }
-      if (candidate.status !== 'accepted') {
-        update(row.id, {
-          status: 'confirming',
-          message: 'Progress is saved. Check again to resume this file.',
-        });
-        if (receipt.initial) {
-          blockedInitial = row.id;
-          return 'stop';
-        }
-        return 'continue';
-      }
-      if (blockedInitial === row.id) blockedInitial = undefined;
-      update(row.id, {
-        status: 'accepted',
-        sourceId: candidate.sourceId,
-        message: undefined,
-      });
+      const disposition = recordCandidateOutcome(candidate, receipt);
+      if (disposition !== 'accepted') return disposition;
       if (receipt.initial && !(await waitForPublication(currentWallpaper, signal))) return 'stop';
       return 'continue';
     } catch (error) {
       return recordFailure(error);
     }
+  }
+
+  function pendingRowDisposition(row: SourceUploadRow<TFile>): 'stop' | 'skip' | 'process' {
+    if (row.status !== 'pending') return blockedInitial === row.id ? 'stop' : 'skip';
+    return blockedInitial && row.id !== blockedInitial ? 'skip' : 'process';
+  }
+
+  function failPendingRows(error: unknown) {
+    for (const row of rows)
+      if (row.status === 'pending')
+        update(row.id, {
+          status: 'failed',
+          message:
+            error instanceof Error ? error.message : 'Creation is saved. Retry this request.',
+        });
   }
 
   const batch = {
@@ -379,26 +425,16 @@ export function createWallpaperSourceBatch<TFile>(
             await api.wait(signal);
             wallpaper = await api.wallpaper(wallpaper.wallpaperId, signal);
           }
-          const asset = wallpaper.assetId;
-          if (!asset || wallpaper.state === 'failed')
-            throw new Error('Wallpaper is waiting for its Asset. Retry this saved request.');
+          const asset = requireBatchAsset(wallpaper);
           for (const row of rows) {
-            if (row.status !== 'pending') {
-              if (blockedInitial === row.id) break;
-              continue;
-            }
-            if (blockedInitial && row.id !== blockedInitial) continue;
+            const disposition = pendingRowDisposition(row);
+            if (disposition === 'stop') break;
+            if (disposition === 'skip') continue;
             signal.throwIfAborted();
             if ((await processRow(row, asset, wallpaper, signal)) === 'stop') break;
           }
         } catch (error) {
-          for (const row of rows)
-            if (row.status === 'pending')
-              update(row.id, {
-                status: 'failed',
-                message:
-                  error instanceof Error ? error.message : 'Creation is saved. Retry this request.',
-              });
+          failPendingRows(error);
         } finally {
           busy = false;
           running = undefined;

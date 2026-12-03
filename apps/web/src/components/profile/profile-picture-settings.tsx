@@ -7,8 +7,9 @@ import {
   useState,
   type MouseEventHandler,
   type Ref,
+  type RefObject,
 } from 'react';
-import type { PictureEditorSnapshot } from '@/features/picture-editor';
+import type { PictureCrop, PictureEditorSnapshot } from '@/features/picture-editor';
 import { usePictureEditor } from '@/features/picture-editor/adapters/react';
 import { ProfilePictureCrop } from '@/components/profile/profile-picture-crop';
 import { ProfileActionButton } from '@/components/profile/profile-action-button';
@@ -26,7 +27,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import type { Profile } from '@/lib/api/user';
+import type { PicturePolicy, Profile } from '@/lib/api/user';
 import { cn } from '@/lib/utils';
 
 export function ProfilePictureSettings({
@@ -49,6 +50,8 @@ export function ProfilePictureSettings({
   const { crop, hasCrop, pickerDisabled, controlsBusy, recoveryRequired, initialRetry, stage } =
     pictureControlState({ state, refreshing, writing, saving, policyReady });
   const showPicker = !hasCrop;
+  const resetDisabled = controlsBusy || recoveryRequired;
+  const pictureRetryDisabled = pickerDisabled || recoveryRequired;
   const clearDrag = useCallback(() => {
     dragDepth.current = 0;
     setDragging(false);
@@ -157,42 +160,21 @@ export function ProfilePictureSettings({
               void editor.apply(policyReady ? policy : undefined);
             }}
           >
-            <label className="sr-only" htmlFor="profile-picture">
-              Choose picture
-            </label>
-            <input
-              ref={input}
-              id="profile-picture"
-              type="file"
-              className="sr-only"
-              tabIndex={-1}
-              aria-hidden={showPicker ? undefined : true}
-              aria-describedby={showPicker ? 'picture-formats' : undefined}
-              accept={policy?.acceptedSourceFormats.join(',')}
-              disabled={pickerDisabled}
-              onChange={(event) => {
-                selectPicture(event.target.files?.[0]);
-                event.target.value = '';
-              }}
+            <PictureSourceControls
+              inputRef={input}
+              pickerRef={picker}
+              crop={crop}
+              showPicker={showPicker}
+              policy={policy}
+              policyReady={policyReady}
+              pickerDisabled={pickerDisabled}
+              processing={processing}
+              writing={writing}
+              dragging={dragging}
+              policyError={policyQuery.isError}
+              onSelect={selectPicture}
+              onCropChange={editor.setCrop}
             />
-            {crop && (
-              <ProfilePictureCrop
-                {...crop}
-                output={policy?.output}
-                disabled={processing || writing}
-                onChange={editor.setCrop}
-              />
-            )}
-            {showPicker && (
-              <PictureSourcePicker
-                buttonRef={picker}
-                dragging={dragging}
-                disabled={pickerDisabled}
-                formats={policyReady ? policy?.acceptedSourceFormats : undefined}
-                policyError={policyQuery.isError}
-                onChoose={() => input.current?.click()}
-              />
-            )}
             <PictureFeedback
               profile={profile}
               importing={importing}
@@ -203,7 +185,7 @@ export function ProfilePictureSettings({
               initialRetry={initialRetry}
               policyError={policyQuery.isError}
               policyRetryDisabled={refreshing || writing || policyQuery.isFetching}
-              pictureRetryDisabled={pickerDisabled || recoveryRequired}
+              pictureRetryDisabled={pictureRetryDisabled}
               refreshDisabled={controlsBusy}
               refreshing={refreshing}
               onCancel={editor.cancel}
@@ -213,11 +195,11 @@ export function ProfilePictureSettings({
             />
             <PictureActions
               showReset={Boolean(profile.pictureAssetId || importing)}
-              resetDisabled={controlsBusy || recoveryRequired}
+              resetDisabled={resetDisabled}
               hasCrop={hasCrop}
               backDisabled={controlsBusy}
               cancelDisabled={writing}
-              applyDisabled={!hasCrop || controlsBusy || !policyReady || recoveryRequired}
+              applyDisabled={!hasCrop || controlsBusy || pictureRetryDisabled}
               saving={saving}
               retry={Boolean(hasCrop && (feedback || recovery))}
               onReset={(event) => {
@@ -255,7 +237,7 @@ export function ProfilePictureSettings({
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
                 <AlertDialogAction
-                  disabled={controlsBusy || recoveryRequired}
+                  disabled={resetDisabled}
                   onClick={() => void editor.confirmRemoval()}
                 >
                   Use generated avatar
@@ -266,6 +248,77 @@ export function ProfilePictureSettings({
         </div>
       </ProfileDialog>
     </div>
+  );
+}
+
+function PictureSourceControls({
+  inputRef,
+  pickerRef,
+  crop,
+  showPicker,
+  policy,
+  policyReady,
+  pickerDisabled,
+  processing,
+  writing,
+  dragging,
+  policyError,
+  onSelect,
+  onCropChange,
+}: {
+  inputRef: RefObject<HTMLInputElement | null>;
+  pickerRef: Ref<HTMLButtonElement>;
+  crop: ReturnType<typeof selectedPictureCrop>;
+  showPicker: boolean;
+  policy: PicturePolicy | undefined;
+  policyReady: boolean;
+  pickerDisabled: boolean;
+  processing: boolean;
+  writing: boolean;
+  dragging: boolean;
+  policyError: boolean;
+  onSelect: (file: File | undefined) => void;
+  onCropChange: (crop: PictureCrop) => void;
+}) {
+  return (
+    <>
+      <label className="sr-only" htmlFor="profile-picture">
+        Choose picture
+      </label>
+      <input
+        ref={inputRef}
+        id="profile-picture"
+        type="file"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden={showPicker ? undefined : true}
+        aria-describedby={showPicker ? 'picture-formats' : undefined}
+        accept={policy?.acceptedSourceFormats.join(',')}
+        disabled={pickerDisabled}
+        onChange={(event) => {
+          onSelect(event.target.files?.[0]);
+          event.target.value = '';
+        }}
+      />
+      {crop && (
+        <ProfilePictureCrop
+          {...crop}
+          output={policy?.output}
+          disabled={processing || writing}
+          onChange={onCropChange}
+        />
+      )}
+      {showPicker && (
+        <PictureSourcePicker
+          buttonRef={pickerRef}
+          dragging={dragging}
+          disabled={pickerDisabled}
+          formats={policyReady ? policy?.acceptedSourceFormats : undefined}
+          policyError={policyError}
+          onChoose={() => inputRef.current?.click()}
+        />
+      )}
+    </>
   );
 }
 
@@ -283,10 +336,7 @@ function pictureControlState({
   policyReady: boolean;
 }) {
   const { selection, processing, recovery } = state;
-  const crop =
-    selection?.source && selection.crop && selection.previewUrl
-      ? { source: selection.source, crop: selection.crop, previewUrl: selection.previewUrl }
-      : undefined;
+  const crop = selectedPictureCrop(selection);
   const hasCrop = Boolean(crop);
   return {
     crop,
@@ -295,8 +345,18 @@ function pictureControlState({
     controlsBusy: refreshing || writing || processing,
     recoveryRequired: recovery === 'required',
     initialRetry: Boolean(selection && !hasCrop && !processing && !saving),
-    stage: saving || (hasCrop && processing) ? 3 : hasCrop ? 2 : 1,
+    stage: pictureStage(hasCrop, processing, saving),
   };
+}
+
+function selectedPictureCrop(selection: PictureEditorSnapshot<File, Blob>['selection']) {
+  return selection?.source && selection.crop && selection.previewUrl
+    ? { source: selection.source, crop: selection.crop, previewUrl: selection.previewUrl }
+    : undefined;
+}
+
+function pictureStage(hasCrop: boolean, processing: boolean, saving: boolean): number {
+  return saving || (hasCrop && processing) ? 3 : hasCrop ? 2 : 1;
 }
 
 function PictureSourcePicker({
@@ -385,10 +445,65 @@ function PictureFeedback({
   onRetryPicture: () => void;
   onRefresh: () => void;
 }) {
-  if (!(importing || processing || saving || policyError || feedback || recovery || initialRetry))
-    return null;
+  const hasEditAlert = Boolean(feedback || recovery || initialRetry);
+  if (!(importing || processing || saving || policyError || hasEditAlert)) return null;
   return (
     <fieldset aria-label="Picture feedback" className="min-w-0 space-y-3">
+      <PictureWorkStatus
+        profile={profile}
+        importing={importing}
+        processing={processing}
+        saving={saving}
+        onCancel={onCancel}
+      />
+      {policyError && (
+        <Alert variant="destructive" className="min-w-0">
+          <AlertDescription>
+            Unable to load picture rules. Try again before uploading.
+          </AlertDescription>
+          <Button
+            type="button"
+            variant="outline"
+            className="mt-2 w-fit max-w-full whitespace-normal"
+            disabled={policyRetryDisabled}
+            onClick={onRetryPolicy}
+          >
+            Retry picture rules
+          </Button>
+        </Alert>
+      )}
+      {hasEditAlert && (
+        <PictureEditAlert
+          profile={profile}
+          feedback={feedback}
+          recovery={recovery}
+          initialRetry={initialRetry}
+          pictureRetryDisabled={pictureRetryDisabled}
+          refreshDisabled={refreshDisabled}
+          refreshing={refreshing}
+          onRetryPicture={onRetryPicture}
+          onRefresh={onRefresh}
+        />
+      )}
+    </fieldset>
+  );
+}
+
+function PictureWorkStatus({
+  profile,
+  importing,
+  processing,
+  saving,
+  onCancel,
+}: {
+  profile: Profile;
+  importing: boolean;
+  processing: boolean;
+  saving: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <>
       {importing && (
         <p className="text-sm text-muted-foreground">
           {profile.pictureImportStatus === 'retrying'
@@ -418,65 +533,72 @@ function PictureFeedback({
           )}
         </div>
       )}
-      {policyError && (
-        <Alert variant="destructive" className="min-w-0">
-          <AlertDescription>
-            Unable to load picture rules. Try again before uploading.
-          </AlertDescription>
+    </>
+  );
+}
+
+function PictureEditAlert({
+  profile,
+  feedback,
+  recovery,
+  initialRetry,
+  pictureRetryDisabled,
+  refreshDisabled,
+  refreshing,
+  onRetryPicture,
+  onRefresh,
+}: {
+  profile: Profile;
+  feedback: PictureEditorSnapshot<File, Blob>['error'];
+  recovery: PictureEditorSnapshot<File, Blob>['recovery'];
+  initialRetry: boolean;
+  pictureRetryDisabled: boolean;
+  refreshDisabled: boolean;
+  refreshing: boolean;
+  onRetryPicture: () => void;
+  onRefresh: () => void;
+}) {
+  return (
+    <Alert variant="destructive" className="min-w-0">
+      <div className="flex min-w-0 items-center gap-3">
+        <AlertDescription className="min-w-0 flex-1 break-words text-destructive/90">
+          {feedback ??
+            (recovery === 'required'
+              ? 'Your Profile changed elsewhere. Refresh your saved Profile before retrying.'
+              : recovery === 'review'
+                ? 'Your Profile changed elsewhere. Review the latest saved picture before retrying.'
+                : 'Picture processing cancelled. Choose a picture or retry.')}
+        </AlertDescription>
+        {initialRetry && (
           <Button
             type="button"
             variant="outline"
-            className="mt-2 w-fit max-w-full whitespace-normal"
-            disabled={policyRetryDisabled}
-            onClick={onRetryPolicy}
+            className="shrink-0"
+            disabled={pictureRetryDisabled}
+            onClick={onRetryPicture}
           >
-            Retry picture rules
+            Retry
           </Button>
-        </Alert>
+        )}
+      </div>
+      {recovery === 'required' && (
+        <Button
+          type="button"
+          variant="outline"
+          className="mt-2 w-fit max-w-full whitespace-normal"
+          disabled={refreshDisabled}
+          onClick={onRefresh}
+        >
+          {refreshing ? 'Refreshing saved Profile…' : 'Retry Profile refresh'}
+        </Button>
       )}
-      {(feedback || recovery || initialRetry) && (
-        <Alert variant="destructive" className="min-w-0">
-          <div className="flex min-w-0 items-center gap-3">
-            <AlertDescription className="min-w-0 flex-1 break-words text-destructive/90">
-              {feedback ??
-                (recovery === 'required'
-                  ? 'Your Profile changed elsewhere. Refresh your saved Profile before retrying.'
-                  : recovery === 'review'
-                    ? 'Your Profile changed elsewhere. Review the latest saved picture before retrying.'
-                    : 'Picture processing cancelled. Choose a picture or retry.')}
-            </AlertDescription>
-            {initialRetry && (
-              <Button
-                type="button"
-                variant="outline"
-                className="shrink-0"
-                disabled={pictureRetryDisabled}
-                onClick={onRetryPicture}
-              >
-                Retry
-              </Button>
-            )}
-          </div>
-          {recovery === 'required' && (
-            <Button
-              type="button"
-              variant="outline"
-              className="mt-2 w-fit max-w-full whitespace-normal"
-              disabled={refreshDisabled}
-              onClick={onRefresh}
-            >
-              {refreshing ? 'Refreshing saved Profile…' : 'Retry Profile refresh'}
-            </Button>
-          )}
-          {recovery === 'review' && (
-            <fieldset aria-label="Latest saved picture" className="mt-3 space-y-2">
-              <legend className="text-sm">Latest saved picture</legend>
-              <ProfilePicture profile={profile} />
-            </fieldset>
-          )}
-        </Alert>
+      {recovery === 'review' && (
+        <fieldset aria-label="Latest saved picture" className="mt-3 space-y-2">
+          <legend className="text-sm">Latest saved picture</legend>
+          <ProfilePicture profile={profile} />
+        </fieldset>
       )}
-    </fieldset>
+    </Alert>
   );
 }
 

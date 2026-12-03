@@ -76,6 +76,26 @@ async function stageFixture(check: (fixture: Fixture) => Promise<void>) {
   }
 }
 
+it('observes the provider ordinal for a continuation whose ordinal exceeds the run count', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const runId = 'queued-continuation';
+    await host.save({
+      overrides: { status: 'completed', latestRunId: runId, runCount: 22 },
+      recentRuns: [{ runId, ordinal: 38, startedAt: null }],
+      messages: [instruction(intent, request), { ...response(intent, host.base), runId }],
+    });
+
+    expect(await Effect.runPromise(adapter.observe(intent, request))).toMatchObject({
+      kind: 'found',
+      run: { id: runId, ordinal: 38 },
+    });
+    expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toMatchObject({
+      accepted: true,
+      runId,
+      ordinal: 38,
+    });
+  }));
+
 it.each(['manual-run', 'run-1'])(
   'does not reuse a pre-manual receipt for %s, but accepts a fresh state without replaying the instruction',
   (manualRun) =>

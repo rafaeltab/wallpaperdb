@@ -9,6 +9,13 @@ export interface Time {
   now(): Effect.Effect<number, Unavailable>;
 }
 export const Time = Context.Service<Time>('wallpaperdb.factory.Time');
+export interface RunOrder {
+  readonly id: string;
+  readonly ordinal: number;
+  /** Older retained observations recorded the thread's run count. */
+  readonly ordinalSource?: 'provider';
+}
+type ObservedRun = RunOrder & { readonly startedAt?: number };
 export interface ContinuationReceipt {
   readonly threadId: string;
   readonly index: number;
@@ -90,7 +97,7 @@ export type Observation =
       readonly status: string;
       /** Authenticated manual message boundary, reporting and receipt freshness only. */
       readonly manual?: { readonly runId: string };
-      readonly run?: { readonly id: string; readonly ordinal: number; readonly startedAt?: number };
+      readonly run?: ObservedRun;
     }
   | {
       readonly kind: 'found';
@@ -102,7 +109,7 @@ export type Observation =
       readonly answeredQuestions?: readonly string[];
       /** Resolved or cancelled request identities, for activity reporting only. */
       readonly closedQuestions?: readonly string[];
-      readonly run?: { readonly id: string; readonly ordinal: number; readonly startedAt?: number };
+      readonly run?: ObservedRun;
       readonly question?: {
         readonly id: string;
         readonly text: string;
@@ -154,7 +161,7 @@ export interface Control {
   /** Retained answer observation and run-order boundary for reporting only; never continuation authority. */
   readonly answerWait?: {
     readonly index: number;
-    readonly run?: { readonly id: string; readonly ordinal: number };
+    readonly run?: RunOrder;
     readonly question?: { readonly id: string; readonly text: string; readonly startedAt?: number };
     readonly closed?: boolean;
   };

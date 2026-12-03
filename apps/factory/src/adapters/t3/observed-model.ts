@@ -144,7 +144,7 @@ export function observedThread(value: Projection, metadata?: Shell) {
     .passthrough()
     .parse(value.thread);
   const runs = z
-    .array(entity.extend({ ordinal: z.number(), status: z.string() }))
+    .array(entity.extend({ ordinal: z.number().int().positive(), status: z.string() }))
     .parse(value.runs)
     .sort((a, b) => b.ordinal - a.ordinal);
   const active = runs.find((run) =>
@@ -158,6 +158,7 @@ export function observedThread(value: Projection, metadata?: Shell) {
     model: thread.modelSelection.model,
     runCount: runs.length,
     latestRunId: latest?.id ?? null,
+    latestRunOrdinal: latest?.ordinal ?? null,
     activeRunId: active?.id ?? null,
     status: active?.status ?? latest?.status ?? 'idle',
     pendingRequestCount: value.runtimeRequests.filter((request) => request.status === 'pending')

@@ -596,7 +596,8 @@ it('decodes native MCP text envelopes when structured content is absent', () =>
           {
             type: 'text',
             text: JSON.stringify({
-              thread: { latestRunId: 'run-1' },
+              thread: { threadId: 'thread-live', latestRunId: 'run-1' },
+              recentRuns: [{ runId: 'run-1', ordinal: 1, startedAt: null }],
               items: [],
               hasMore: false,
               nextPosition: null,
@@ -699,8 +700,8 @@ it('translates only the current owning run start and leaves missing timing unkno
     await host.save({
       overrides: { status: 'running', latestRunId: 'current-run', runCount: 2 },
       recentRuns: [
-        { runId: 'old-run', startedAt: '2026-11-19T12:00:00Z' },
-        { runId: 'current-run', startedAt: '2026-11-19T13:00:00Z' },
+        { runId: 'old-run', ordinal: 1, startedAt: '2026-11-19T12:00:00Z' },
+        { runId: 'current-run', ordinal: 2, startedAt: '2026-11-19T13:00:00Z' },
       ],
     });
     expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({
@@ -709,11 +710,11 @@ it('translates only the current owning run start and leaves missing timing unkno
     });
     await host.save({
       overrides: { status: 'running', latestRunId: 'current-run', runCount: 2 },
-      recentRuns: [{ runId: 'old-run', startedAt: '2026-11-19T12:00:00Z' }],
+      recentRuns: [{ runId: 'old-run', ordinal: 1, startedAt: '2026-11-19T12:00:00Z' }],
     });
     expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({
       kind: 'found',
-      run: { id: 'current-run', startedAt: undefined },
+      run: undefined,
     });
   } finally {
     if (previous === undefined) delete process.env.FACTORY_FIXTURE;

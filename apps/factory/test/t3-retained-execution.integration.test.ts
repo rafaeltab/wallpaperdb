@@ -75,7 +75,7 @@ it('observes a retained owning execution during an outage without invoking a T3 
               branch: 'factory/retained',
               worktreePath: worktree,
             },
-            runs: [{ id: 'run', ordinal: 1, status: 'completed' }],
+            runs: [{ id: 'run', ordinal: 38, status: 'completed' }],
             attempts: [],
             runtimeRequests: [],
             providerThreads: [],
@@ -118,6 +118,7 @@ it('observes a retained owning execution during an outage without invoking a T3 
         threadId: 'owner',
         status: 'completed',
         worktree,
+        run: { id: 'run', ordinal: 38 },
       })
     );
     await host.close();
@@ -186,5 +187,67 @@ it('keeps an uncertain recovery launch reserved while observation is unavailable
   } finally {
     await observations.close();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('reuses an unsent recovery attempt retained with the count for the same provider run', async () => {
+  const host = await protocol({ persistentT3Reads: true });
+  const previous = process.env.FACTORY_FIXTURE;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  const journal = new Map<string, unknown>([
+    [
+      'reconciliation-1.json',
+      {
+        index: 1,
+        phase: 'resolve',
+        kind: 'state',
+        attempts: 1,
+        migrated: false,
+        threadId: 'restacker',
+        runId: 'resolve-run',
+        ordinal: 22,
+        progress: 'Recovery reconciliation attempt 1 of 1',
+      },
+    ],
+  ]);
+  try {
+    await host.save({
+      restack: { outcome: 'SIMPLE', resolveRunCount: 22, resolveOrdinal: 38 },
+    });
+    const recovery = t3Restacker(
+      {
+        ...host.mcp,
+        binary: host.binary,
+        project: host.repository,
+        projectId: 'project-id',
+        reconciliationLimit: 1,
+      },
+      {
+        id: 'ace751',
+        issue: 751,
+        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+        oldHead: host.base,
+        parent: host.base,
+        onto: host.base,
+        context: '',
+      },
+      {
+        read: async (name) => journal.get(name) ?? null,
+        write: async (name, value) => {
+          if (journal.has(name)) return false;
+          journal.set(name, value);
+          return true;
+        },
+      }
+    );
+    await Effect.runPromise(recovery.resolve());
+    await Effect.runPromise(recovery.resolve());
+    const sends = (await host.calls()).filter((call) => call.args[1] === 'send');
+    expect(sends).toHaveLength(1);
+    expect(sends[0]?.args[3]).toContain('Restack reconciliation ace751:1.');
+  } finally {
+    if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous;
+    await host.cleanup();
   }
 });

@@ -829,7 +829,12 @@ function retainAnswerWait(
       const latest = yield* currentStage(store);
       if (latest?.index !== stage.index) return;
       const previous = control.answerWait;
-      if (observation.run && !currentAnswerRun(stage, control, observation.run)) return;
+      const run = observation.run && {
+        id: observation.run.id,
+        ordinal: observation.run.ordinal,
+        ordinalSource: observation.run.ordinalSource,
+      };
+      if (run && !currentAnswerRun(stage, control, run)) return;
       const isClosed = (id: string) =>
         observation.closedQuestions?.includes(id) || observation.answeredQuestions?.includes(id);
       let next = previous;
@@ -837,7 +842,7 @@ function retainAnswerWait(
         const same = previous?.question?.id === observation.question.id;
         next = {
           index: stage.index,
-          run: observation.run,
+          run,
           question: {
             ...observation.question,
             startedAt:
@@ -847,17 +852,23 @@ function retainAnswerWait(
         };
       } else if (
         (previous?.question && isClosed(previous.question.id)) ||
-        (observation.run &&
+        (run &&
           (!previous ||
             previous.index !== stage.index ||
-            (previous.run && observation.run.ordinal > previous.run.ordinal)))
+            (previous.run && run.id !== previous.run.id && run.ordinal > previous.run.ordinal)))
       ) {
         next = {
           index: stage.index,
-          run: observation.run ?? previous?.run,
+          run: run ?? previous?.run,
           question: previous?.index === stage.index ? previous.question : undefined,
           closed: true,
         };
+      } else if (
+        run?.ordinalSource === 'provider' &&
+        previous?.run?.id === run.id &&
+        run.ordinal > previous.run.ordinal
+      ) {
+        next = { ...previous, run };
       }
       if (JSON.stringify(next) === JSON.stringify(previous)) return;
       if (
@@ -871,7 +882,7 @@ function retainAnswerWait(
 function currentAnswerRun(
   stage: import('./contract.js').StageRequest,
   control: import('./contract.js').Control,
-  run: { readonly id: string; readonly ordinal: number }
+  run: import('./contract.js').RunOrder
 ) {
   return (
     stageRunOrder(stage, control, run) &&

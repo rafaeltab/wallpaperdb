@@ -171,7 +171,7 @@ export function activityFacts(input: ScheduleSnapshot, at: string): FactoryActiv
       !retainedCurrent ||
       (parked?.run &&
         retainedCurrent.run &&
-        answerRunCurrent(retainedCurrent.run, parked.run) &&
+        parked.run.id !== retainedCurrent.run.id &&
         parked.run.ordinal > retainedCurrent.run.ordinal);
     const run = job.execution.kind === 'found' ? job.execution.run : undefined;
     const stale =

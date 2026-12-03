@@ -31,6 +31,8 @@ export async function joinFixture(
       review?: boolean;
       resolveOrdinal?: number;
       reviewOrdinal?: number;
+      resolveRunCount?: number;
+      reviewRunCount?: number;
       stale?: boolean;
       question?: string;
     };

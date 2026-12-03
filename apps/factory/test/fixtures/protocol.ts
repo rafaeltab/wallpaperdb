@@ -513,6 +513,13 @@ export async function runProtocol(
                 blockedOnThreadWait: false,
                 pullRequests: [],
               },
+              recentRuns: [
+                {
+                  runId: state.thread.latestRunId,
+                  ordinal: state.thread.latestRunOrdinal ?? state.thread.runCount,
+                  startedAt: null,
+                },
+              ],
               items:
                 config.restack.question && state.thread.pendingRequestCount > 0
                   ? [
@@ -616,7 +623,11 @@ export async function runProtocol(
             status: config.restack.question ? 'waiting' : (config.recoveryStatus ?? 'completed'),
             pendingRequestCount: config.restack.question ? 1 : 0,
             latestRunId: 'resolve-run',
-            runCount: config.restack.resolveOrdinal ?? 1,
+            runCount: config.restack.resolveRunCount ?? config.restack.resolveOrdinal ?? 1,
+            latestRunOrdinal:
+              config.restack.resolveRunCount === undefined
+                ? undefined
+                : config.restack.resolveOrdinal,
           },
           operation,
           onto,
@@ -676,6 +687,7 @@ export async function runProtocol(
         if (args[3].includes('Restack reconciliation ')) {
           if (config.dropRecoverySend) throw new Error('Controlled undelivered recovery send');
           state.thread.runCount += 1;
+          if (state.thread.latestRunOrdinal !== undefined) state.thread.latestRunOrdinal += 1;
           state.thread.latestRunId = `reconciliation-${state.thread.runCount}`;
           state.thread.status = config.cancelRecoveryOnSend ? 'cancelled' : 'completed';
           const phase = args[3].match(/Factory instruction [^:]+:(resolve|review)\./)![1];
@@ -748,7 +760,15 @@ export async function runProtocol(
           git(state.thread.worktreePath, 'commit', '-m', 'Repair C conflict after review');
           state.head = git(state.thread.worktreePath, 'rev-parse', 'HEAD');
         }
-        state.thread.runCount = config.restack.reviewOrdinal ?? state.thread.runCount + 1;
+        state.thread.runCount =
+          config.restack.reviewRunCount ??
+          config.restack.reviewOrdinal ??
+          state.thread.runCount + 1;
+        state.thread.latestRunOrdinal =
+          config.restack.reviewOrdinal ??
+          (state.thread.latestRunOrdinal === undefined
+            ? undefined
+            : state.thread.latestRunOrdinal + 1);
         state.thread.latestRunId = 'review-run';
         state.messages = [
           { role: 'user', text: `Factory instruction ${state.operation}:review.` },
@@ -1510,7 +1530,17 @@ export async function runProtocol(
               latestRunId:
                 config.overrides?.latestRunId ?? (resourceExists ? resource.latestRunId : null),
             },
-            recentRuns: config.recentRuns,
+            recentRuns:
+              config.recentRuns ??
+              (resourceExists
+                ? [
+                    {
+                      runId: config.overrides?.latestRunId ?? resource.latestRunId,
+                      ordinal: config.overrides?.runCount ?? resource.runCount,
+                      startedAt: null,
+                    },
+                  ]
+                : []),
             items: config.activity ?? [],
             hasMore: false,
             nextPosition: null,

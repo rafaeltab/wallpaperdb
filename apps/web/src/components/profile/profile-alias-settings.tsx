@@ -62,12 +62,8 @@ export function ProfileAliasSettings({
     }
   );
   const { retained, expiring, summary } = classifyAliases(profile);
-  const error =
-    refreshError ??
-    (mutation.error instanceof UserApiError &&
-    mutation.error.type?.endsWith('/profile-version-conflict')
-      ? aliasConflictMessage(mutation.variables?.action ?? 'schedule')
-      : mutation.error?.message);
+  const busy = refreshing || writing;
+  const error = refreshError ?? aliasMutationError(mutation.error, mutation.variables);
   const dialog = aliasChangeDialog(pending, profile.handle);
 
   function openConfirmation() {
@@ -114,12 +110,7 @@ export function ProfileAliasSettings({
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">Refresh to see the latest alias status.</p>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={refreshing || writing}
-            onClick={() => void refresh()}
-          >
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>
             Refresh aliases
           </Button>
         </div>
@@ -130,15 +121,7 @@ export function ProfileAliasSettings({
         )}
         {completed && (
           <Alert role="status">
-            <AlertDescription>
-              {completed.action === 'keep'
-                ? `Scheduled removal canceled for @${completed.handle}. It is now a retained alias.`
-                : completed.action === 'reactivate'
-                  ? `@${completed.handle} is now a retained alias. Public links may take a moment to update.`
-                  : completed.action === 'expire'
-                    ? `@${completed.handle} has expired and no longer redirects to your Profile. Public links may take a moment to update.`
-                    : `Removal scheduled for @${completed.handle}.`}
-            </AlertDescription>
+            <AlertDescription>{aliasCompletionMessage(completed)}</AlertDescription>
           </Alert>
         )}
         <section aria-labelledby="retained-aliases-heading">
@@ -166,7 +149,7 @@ export function ProfileAliasSettings({
                     variant="outline"
                     size="sm"
                     aria-label={`Schedule removal for @${alias.handle}`}
-                    disabled={writing || refreshing}
+                    disabled={busy}
                     onClick={() => {
                       mutation.reset();
                       setRefreshError(null);
@@ -211,11 +194,8 @@ export function ProfileAliasSettings({
                       <p className="break-all font-medium">@{alias.handle}</p>
                       <p className="text-sm text-muted-foreground">
                         Redirect expires at{' '}
-                        <time
-                          dateTime={alias.expiresAt ?? undefined}
-                          title={alias.expiresAt ?? undefined}
-                        >
-                          {new Date(alias.expiresAt ?? '').toLocaleString()}
+                        <time dateTime={alias.expiresAt} title={alias.expiresAt}>
+                          {new Date(alias.expiresAt).toLocaleString()}
                         </time>
                       </p>
                       {history && (
@@ -244,7 +224,7 @@ export function ProfileAliasSettings({
                           aria-describedby={
                             unavailable ? `keep-${alias.handle}-unavailable` : undefined
                           }
-                          disabled={writing || refreshing || Boolean(unavailable)}
+                          disabled={busy || Boolean(unavailable)}
                           onClick={() => {
                             mutation.reset();
                             setRefreshError(null);
@@ -264,7 +244,7 @@ export function ProfileAliasSettings({
                         variant="outline"
                         size="sm"
                         aria-label={`Expire @${alias.handle} now`}
-                        disabled={writing || refreshing}
+                        disabled={busy}
                         onClick={() => {
                           mutation.reset();
                           setRefreshError(null);
@@ -290,7 +270,7 @@ export function ProfileAliasSettings({
         </section>
         <ProfileHistoricalHandles
           profile={profile}
-          disabled={writing || refreshing}
+          disabled={busy}
           onReactivate={(handle) => {
             mutation.reset();
             setRefreshError(null);
@@ -316,7 +296,7 @@ export function ProfileAliasSettings({
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction
-                disabled={refreshing || writing}
+                disabled={busy}
                 variant={pending?.action === 'expire' ? 'destructive' : 'default'}
                 onClick={() => {
                   if (pending) mutation.mutate(pending);
@@ -330,4 +310,20 @@ export function ProfileAliasSettings({
       </div>
     </ProfileDialog>
   );
+}
+
+function aliasMutationError(error: Error | null, command: AliasCommand | undefined) {
+  return error instanceof UserApiError && error.type?.endsWith('/profile-version-conflict')
+    ? aliasConflictMessage(command?.action ?? 'schedule')
+    : error?.message;
+}
+
+function aliasCompletionMessage(completed: AliasCommand) {
+  return completed.action === 'keep'
+    ? `Scheduled removal canceled for @${completed.handle}. It is now a retained alias.`
+    : completed.action === 'reactivate'
+      ? `@${completed.handle} is now a retained alias. Public links may take a moment to update.`
+      : completed.action === 'expire'
+        ? `@${completed.handle} has expired and no longer redirects to your Profile. Public links may take a moment to update.`
+        : `Removal scheduled for @${completed.handle}.`;
 }

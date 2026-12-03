@@ -34,7 +34,9 @@ export function classifyAliases<
   History extends { handle: string },
 >(profile: { aliases?: Alias[]; historicalHandles?: History[] }) {
   const retained = (profile.aliases ?? []).filter((alias) => !alias.expiresAt);
-  const expiring = (profile.aliases ?? []).filter((alias) => alias.expiresAt);
+  const expiring = (profile.aliases ?? []).filter((alias): alias is Alias & { expiresAt: string } =>
+    Boolean(alias.expiresAt)
+  );
   const historical = (profile.historicalHandles ?? []).filter(
     (entry) => !profile.aliases?.some((alias) => alias.handle === entry.handle)
   );

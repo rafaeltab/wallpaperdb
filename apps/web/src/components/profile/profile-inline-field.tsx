@@ -75,8 +75,7 @@ function InlineField({ field, profile, tokenProvider }: Props) {
     ) {
       saveOwnsFocus.current = false;
       restoreFocus.current = false;
-      if (opener.current?.disabled) availability.current?.focus();
-      else opener.current?.focus();
+      restoreIdentityOpenerFocus(opener, availability);
     }
   }, [editing, field, preview]);
   useEffect(() => {
@@ -137,6 +136,7 @@ function InlineField({ field, profile, tokenProvider }: Props) {
   ) : (
     <IdentityField
       {...view}
+      field={field}
       refs={{ container, confirmationDialog, input, opener, availability }}
       dismissConfirmation={editor.dismissConfirmation}
       restoreConfirmationFocus={() => {
@@ -155,6 +155,14 @@ type EditorRefs = {
   opener: RefObject<HTMLButtonElement | null>;
   availability: RefObject<HTMLButtonElement | null>;
 };
+function restoreIdentityOpenerFocus(
+  opener: EditorRefs['opener'],
+  availability: EditorRefs['availability']
+) {
+  if (opener.current?.disabled) availability.current?.focus();
+  else opener.current?.focus();
+}
+
 type FieldViewProps = {
   field: Field;
   profile: Profile;
@@ -401,6 +409,10 @@ function BiographyField({
   );
 }
 
+type IdentityFieldViewProps = Omit<FieldViewProps, 'field'> & {
+  field: Exclude<Field, 'biographyMarkdown'>;
+};
+
 function IdentityField({
   field,
   profile,
@@ -416,21 +428,18 @@ function IdentityField({
   finish,
   dismissConfirmation,
   restoreConfirmationFocus,
-}: FieldViewProps & {
+}: IdentityFieldViewProps & {
   refs: Pick<EditorRefs, 'container' | 'confirmationDialog' | 'input' | 'opener' | 'availability'>;
   dismissConfirmation: () => void;
   restoreConfirmationFocus: () => void;
 }) {
-  const label = labels[field];
-  const title = label[0].toUpperCase() + label.slice(1);
-  const { edit, error, validationError, locked, coolingDown, confirmation, deadline, now } = state;
+  const { edit, coolingDown, confirmation, deadline, now } = state;
   const { container, confirmationDialog, input, opener, availability } = refs;
   const editing = edit !== null;
   const typography =
     field === 'displayName'
       ? 'text-3xl font-bold tracking-tight text-card-foreground sm:text-4xl'
       : 'text-base font-normal text-muted-foreground sm:text-lg';
-  const iconSize = field === 'displayName' ? 'size-[1ex]' : 'size-3.5';
 
   return (
     <div
@@ -450,56 +459,21 @@ function IdentityField({
             <span className="w-6 shrink-0">&nbsp;</span>
           </div>
         )}
-        <form
-          className={`col-start-1 row-start-1 flex min-w-0 max-w-full self-start items-baseline gap-1 ${typography}`}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <div className="flex min-w-0 items-baseline">
-            {field === 'handle' && <span aria-hidden="true">@</span>}
-            {edit ? (
-              <input
-                ref={input}
-                aria-label={title}
-                aria-invalid={Boolean(validationError || error)}
-                aria-describedby={validationError || error ? errorId : undefined}
-                className="h-[1lh] min-w-0 max-w-full [field-sizing:content] rounded border-0 bg-transparent p-0 text-[length:inherit] leading-[inherit] tracking-[inherit] outline-none [font-weight:inherit] focus-visible:ring-2 focus-visible:ring-ring"
-                value={edit.value}
-                disabled={locked || busy}
-                autoComplete={field === 'displayName' ? 'name' : 'off'}
-                autoCapitalize={field === 'handle' ? 'none' : undefined}
-                spellCheck={field === 'handle' ? false : undefined}
-                onChange={(event) => onChange(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape' && !locked) finish();
-                }}
-              />
-            ) : field === 'displayName' ? (
-              <h1 className="min-w-0 break-words">{profile.displayName}</h1>
-            ) : (
-              <p className="min-w-0 break-words">
-                <span className="sr-only">@</span>
-                {profile.handle}
-              </p>
-            )}
-          </div>
-          {edit ? (
-            actions
-          ) : (
-            <ProfileActionButton
-              ref={opener}
-              label={`Edit ${label}`}
-              textBaseline
-              buttonClassName="size-6"
-              disabled={coolingDown || busy}
-              onClick={() => onEdit()}
-            >
-              <Pencil className={iconSize} />
-            </ProfileActionButton>
-          )}
-        </form>
+        <IdentityFieldForm
+          field={field}
+          profile={profile}
+          onEdit={onEdit}
+          onChange={onChange}
+          state={state}
+          input={input}
+          opener={opener}
+          errorId={errorId}
+          busy={busy}
+          actions={actions}
+          save={save}
+          finish={finish}
+          typography={typography}
+        />
       </div>
       {coolingDown && (
         <p className="text-xs text-muted-foreground">
@@ -566,11 +540,96 @@ function IdentityField({
   );
 }
 
+const identityInputAttributes = {
+  displayName: { autoComplete: 'name' },
+  handle: { autoComplete: 'off', autoCapitalize: 'none', spellCheck: false },
+};
+
+function IdentityFieldForm({
+  field,
+  profile,
+  onEdit,
+  onChange,
+  state,
+  input,
+  opener,
+  errorId,
+  busy,
+  actions,
+  save,
+  finish,
+  typography,
+}: Omit<IdentityFieldViewProps, 'errorNotice'> &
+  Pick<EditorRefs, 'input' | 'opener'> & {
+    typography: string;
+  }) {
+  const label = labels[field];
+  const title = label[0].toUpperCase() + label.slice(1);
+  const { edit, error, validationError, locked, coolingDown } = state;
+  const invalid = Boolean(validationError || error);
+  const iconSize = field === 'displayName' ? 'size-[1ex]' : 'size-3.5';
+  return (
+    <form
+      className={`col-start-1 row-start-1 flex min-w-0 max-w-full self-start items-baseline gap-1 ${typography}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <div className="flex min-w-0 items-baseline">
+        {field === 'handle' && <span aria-hidden="true">@</span>}
+        {edit ? (
+          <input
+            ref={input}
+            aria-label={title}
+            aria-invalid={invalid}
+            aria-describedby={invalid ? errorId : undefined}
+            className="h-[1lh] min-w-0 max-w-full [field-sizing:content] rounded border-0 bg-transparent p-0 text-[length:inherit] leading-[inherit] tracking-[inherit] outline-none [font-weight:inherit] focus-visible:ring-2 focus-visible:ring-ring"
+            value={edit.value}
+            disabled={locked || busy}
+            {...identityInputAttributes[field]}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !locked) finish();
+            }}
+          />
+        ) : field === 'displayName' ? (
+          <h1 className="min-w-0 break-words">{profile.displayName}</h1>
+        ) : (
+          <p className="min-w-0 break-words">
+            <span className="sr-only">@</span>
+            {profile.handle}
+          </p>
+        )}
+      </div>
+      {edit ? (
+        actions
+      ) : (
+        <ProfileActionButton
+          ref={opener}
+          label={`Edit ${label}`}
+          textBaseline
+          buttonClassName="size-6"
+          disabled={coolingDown || busy}
+          onClick={() => onEdit()}
+        >
+          <Pencil className={iconSize} />
+        </ProfileActionButton>
+      )}
+    </form>
+  );
+}
+
+const deadlineUnits = [
+  { label: 'days', durationMs: 86_400_000 },
+  { label: 'hours', durationMs: 3_600_000 },
+  { label: 'minutes', durationMs: 60_000 },
+];
+
 function relativeDeadline(milliseconds: number) {
-  const days = Math.ceil(milliseconds / 86_400_000);
-  if (days > 1) return `${days} days`;
-  const hours = Math.ceil(milliseconds / 3_600_000);
-  if (hours > 1) return `${hours} hours`;
-  const minutes = Math.ceil(milliseconds / 60_000);
-  return minutes > 1 ? `${minutes} minutes` : 'less than a minute';
+  for (const { label, durationMs } of deadlineUnits) {
+    const quantity = Math.ceil(milliseconds / durationMs);
+    if (quantity > 1) return `${quantity} ${label}`;
+  }
+  return 'less than a minute';
 }

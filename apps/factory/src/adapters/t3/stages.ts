@@ -136,14 +136,21 @@ export function stageExecution(
             const detail = stageDetail.parse(raw);
             if (detail.thread.threadId !== request.threadId || boundRun.id !== detail.thread.latestRunId)
               return unsettled('T3 publication history changed before receipt verification');
+            const instruction =
+              purpose || binding.manual
+                ? instructionBoundary(detail.messages, intent, request)
+                : -1;
+            if (purpose && instruction < 0)
+              return unsettled('The publication instruction is unavailable in T3 history');
             // A manual instruction starts new work, not a new factory stage.
             // Keep the factory boundary while excluding receipts from before that work.
             if (binding.manual) {
-              const instruction = instructionBoundary(detail.messages, intent, request);
               const message = [...detail.messages]
                 .reverse()
                 .find((m) => m.role === 'user' && m.runId === binding.manual?.runId);
               const manual = message ? detail.messages.indexOf(message) : -1;
+              if (purpose && manual <= instruction)
+                return unsettled('The manual publication instruction is unavailable in T3 history');
               detail.messages = [
                 ...detail.messages.slice(0, instruction + 1),
                 ...(manual > instruction ? detail.messages.slice(manual) : []),

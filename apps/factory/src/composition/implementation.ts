@@ -92,7 +92,7 @@ import {
   githubRequests,
   githubPermissionObservations,
   githubRebaseHosting,
-  observeRebasePull,
+  verifyCiRepairComparison,
   githubCiRepairChecks,
   gitPermissionObservations,
   type VerifiedPrerequisite,
@@ -323,7 +323,6 @@ export async function startFactory(
     const ciSnapshot = (state: ScheduleState) => ({
       ignored: state.ignoredCiChecks ?? [],
       failures: ciFailureEvidence(state.actions ?? []),
-      revision: state.revision,
       managedRebases: publishedRebases(state.actions ?? []),
     });
     const ciEvidence = scheduleStore.read().pipe(Effect.map(ciSnapshot));
@@ -335,23 +334,13 @@ export async function startFactory(
       read,
       ignoredCiChecks,
       ciEvidence,
+      ciRevision: scheduleStore.revision,
       recordCiFailure: (failure) =>
         Effect.map(
           retainCiFailure(scheduleStore, failure, {
-            verifyCurrent: observeRebasePull(read, failure.pr).pipe(
-              Effect.map(
-                (current) =>
-                  current.open &&
-                  current.sameRepository &&
-                  current.pr === failure.pr &&
-                  current.url === failure.url &&
-                  current.branch === failure.branch &&
-                  current.head === failure.head &&
-                  current.target === failure.target
-              )
-            ),
+            verifyCurrent: verifyCiRepairComparison(read, failure),
           }),
-          ({ state }) => ciSnapshot(state)
+          ({ state, managedRepair }) => ({ ...ciSnapshot(state), managedRepair })
         ),
       prBase: configuration.FACTORY_PR_BASE,
       base: configuration.FACTORY_BASE,

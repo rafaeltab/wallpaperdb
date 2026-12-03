@@ -62,6 +62,7 @@ export function publication(
   ciEvidence: {
     readonly read?: Effect.Effect<CiEvidence, Unavailable>;
     readonly record?: RecordCiFailure;
+    readonly revision?: () => number;
   } = {}
 ): Issues['pullRequest'] {
   return (intent, purpose, owningUrl) =>
@@ -70,9 +71,7 @@ export function publication(
         const fields = purpose ? comparisonFields : publicationFields;
         const managed = rebases.filter(({ branch }) => branch === intent.branch);
         const observedAfterRevision =
-          !purpose && ciEvidence.record && ciEvidence.read
-            ? (await runInContext(ciEvidence.read, signal)).revision
-            : undefined;
+          !purpose && ciEvidence.record ? ciEvidence.revision?.() : undefined;
         const prs = await (managed.length
           ? managedPublications(gh, {
               branch: intent.branch,
@@ -134,9 +133,7 @@ export function publication(
                 .map((check) => ('name' in check ? check.name : check.context))
             : [];
         const observedAtRevision =
-          failed.length && ciEvidence.record && ciEvidence.read
-            ? (await runInContext(ciEvidence.read, signal)).revision
-            : undefined;
+          failed.length && ciEvidence.record ? ciEvidence.revision?.() : undefined;
         const recordFailure = () =>
           ciEvidence.record && failed.length
             ? runInContext(
@@ -189,7 +186,7 @@ export function publication(
         const manual = publicationManual(pr, latest?.target ?? base, landing.landed);
         return {
           ...identity,
-          ...(latest && { number, managedRebase: true as const }),
+          ...((latest || recorded?.managedRepair) && { number, managedRebase: true as const }),
           ...(latest &&
             reviewedCommit && {
               reviewedCommit,
@@ -209,7 +206,7 @@ export function publication(
             failingNames,
             progress: await checkProgress(checks, workflow, signal),
           },
-          ready: ready(pr, passed) && !manual,
+          ready: ready(pr, passed) && !manual && !(recorded?.managedRepair && !latest),
           ...landing,
           ...manualPublication(manual, landing.lifecycle),
         };

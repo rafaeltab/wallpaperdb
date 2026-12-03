@@ -10,6 +10,7 @@ import {
   type CiFailureEvidence,
   type ObservedCiFailure,
   type RepairObservation,
+  type ScheduleState,
   type ScheduleStatus,
   type ScheduleStore,
 } from './contract.js';
@@ -684,7 +685,15 @@ export function retainCiFailure(
     scope?: RepairFailureScope;
     verifyCurrent?: Effect.Effect<boolean, Unavailable>;
   } = {}
-) {
+): Effect.Effect<
+  {
+    state: ScheduleState;
+    record: ActionRecord | undefined;
+    launchChecks: readonly string[];
+    managedRepair?: true;
+  },
+  Unavailable
+> {
   return Effect.gen(function* () {
     for (;;) {
       const state = yield* store.read();
@@ -745,10 +754,14 @@ export function retainCiFailure(
           matchesTarget && source.comparison.head === observation.head ? source : matchingHead;
         if (!known) return noRepair;
         const witness = matchingHead && probeRecord(plan, matchingHead);
+        const preserved = {
+          ...noRepair,
+          ...(stale && matchingHead && !matchingHead.retired && { managedRepair: true as const }),
+        };
         const actions = retainPublicationFailure(plan, known, checks, state.revision + 1, witness);
-        if (actions === plan) return noRepair;
+        if (actions === plan) return preserved;
         const next = { ...state, revision: state.revision + 1, actions };
-        if (yield* store.save(next)) return { ...noRepair, state: next };
+        if (yield* store.save(next)) return { ...preserved, state: next };
         continue;
       }
       if (!source || !matchesTarget) return noRepair;

@@ -79,6 +79,7 @@ export async function prerequisiteReadiness(
     prBase?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciEvidence?: Effect.Effect<CiEvidence, Unavailable>;
+    ciRevision?: () => number;
     recordCiFailure?: RecordCiFailure;
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
@@ -134,6 +135,7 @@ async function openPrerequisite(
     fetchIncludedCode?: boolean;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciEvidence?: Effect.Effect<CiEvidence, Unavailable>;
+    ciRevision?: () => number;
     recordCiFailure?: RecordCiFailure;
     prerequisites: readonly VerifiedPrerequisite[];
   },
@@ -147,10 +149,7 @@ async function openPrerequisite(
   if (new Set(assertions.map((item) => item.pr)).size !== 1) return null;
   const assertion = assertions[0];
   if (!assertion) return null;
-  const observedAfterRevision =
-    config.recordCiFailure && config.ciEvidence
-      ? (await runInContext(config.ciEvidence, signal)).revision
-      : undefined;
+  const observedAfterRevision = config.recordCiFailure ? config.ciRevision?.() : undefined;
   const current = pr.parse(
     await gh(
       [
@@ -189,9 +188,7 @@ async function openPrerequisite(
   ) {
     const failed = current.statusCheckRollup.filter(ciFailed);
     if (failed.length) {
-      const observedAtRevision = config.ciEvidence
-        ? (await runInContext(config.ciEvidence, signal)).revision
-        : undefined;
+      const observedAtRevision = config.ciRevision?.();
       ci = await runInContext(
         config.recordCiFailure({
           pr: assertion.pr,

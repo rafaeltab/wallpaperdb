@@ -4,6 +4,9 @@ import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
+import { gitRebaseSource } from '../src/adapters/git/index.js';
+import { t3RebaseResolver } from '../src/adapters/t3/index.js';
+import { managedRebase, type RebaseProgress } from '../src/capabilities/rebase/index.js';
 
 const fixture = async (options: Parameters<typeof joinFixture>[0] = {}) => {
   const f = await joinFixture({
@@ -38,6 +41,91 @@ exec ${quote(original)} "$@"
     { mode: 0o700 }
   );
 }
+
+it('settles a complex candidate that changes before focused review is delivered', async () => {
+  const f = await persistentFixture({ conflict: true, restack: { outcome: 'COMPLEX' } });
+  try {
+    const source = gitRebaseSource(f.host.repository);
+    const rebase = managedRebase(
+      {
+        observe: () =>
+          Effect.succeed({
+            pr: 104,
+            url: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
+            branch: 'C',
+            head: f.c,
+            target: 'A',
+            targetHead: f.git('rev-parse', 'A'),
+            open: true,
+            sameRepository: true,
+            checks: [],
+          }),
+        observeComparison: () => Effect.die('Unexpected publication comparison'),
+        targetHistory: () => Effect.succeed({ kind: 'observed', previousHeads: [] }),
+        retarget: () => Effect.die('Unexpected target change'),
+      },
+      source,
+      t3RebaseResolver({
+        binary: f.host.binary,
+        projectId: 'project-id',
+        project: f.host.repository,
+        directory: join(f.host.directory, 'managed-conflicts'),
+        ...f.host.mcp,
+      })
+    );
+    const request = {
+      actionId: 'move-104',
+      topic: { pr: 104, head: f.c },
+      destination: { kind: 'branch' as const, branch: 'D' },
+    };
+    const checkpoint = async (before?: RebaseProgress) => {
+      const advance = await Effect.runPromise(rebase.advance(request, before));
+      if (advance.kind !== 'checkpoint') throw new Error(JSON.stringify(advance));
+      return advance.progress;
+    };
+    const reviewing = await checkpoint(await checkpoint(await checkpoint()));
+    expect(reviewing.phase).toBe('reviewing');
+
+    // A follow-up in the same worker creates a valid replay at a new head
+    // while Factory holds the earlier candidate for review.
+    const path = join(f.host.directory, 'restacker.json');
+    const worker = JSON.parse(await readFile(path, 'utf8'));
+    const worktree = worker.thread.worktreePath;
+    await writeFile(join(worktree, 'shared.txt'), 'Follow-up resolution at a new head');
+    f.git('-C', worktree, 'commit', '-am', 'Revise the candidate before review');
+    const revised = f.git('-C', worktree, 'rev-parse', 'HEAD');
+    const runId = 'follow-up';
+    worker.thread.latestRunId = runId;
+    worker.thread.runCount += 1;
+    worker.messages.push({
+      role: 'assistant',
+      runId,
+      text:
+        '<RESTACK>COMPLEX</RESTACK>\n' +
+        JSON.stringify({
+          version: 1,
+          kind: 'state',
+          jobId: worker.operation,
+          implemented: '104',
+          base: f.d,
+          checked: revised,
+          checks: { format: true, lint: true, tests: true, coverage: true, crap: true },
+        }),
+    });
+    const updated = join(f.host.directory, 'restacker-updated.tmp');
+    await writeFile(updated, JSON.stringify(worker));
+    await rename(updated, path);
+
+    expect(await Effect.runPromise(rebase.advance(request, reviewing))).toEqual({
+      kind: 'failed',
+      reason: 'Resolution head changed before focused review',
+    });
+    expect(await Effect.runPromise(source.remoteHead('C'))).toBe(f.c);
+    expect(f.git('-C', worktree, 'rev-parse', 'HEAD')).toBe(revised);
+  } finally {
+    await f.close();
+  }
+});
 
 it('retries recovery preparation after a capability failure without claiming an external launch', async () => {
   const execution = {

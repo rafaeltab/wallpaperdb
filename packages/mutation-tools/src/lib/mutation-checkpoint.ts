@@ -159,6 +159,33 @@ export function restoreScheduling(root: string): CheckpointScheduling {
 	return { cursor: null, attempts: {} };
 }
 
+/** Rotate workspace visits without losing a runnable integration continuation. */
+export function orderWorkspaceStages<
+	Job extends { id: string; workspace: string; suite: string },
+>(
+	jobs: Job[],
+	cursor: string | null,
+	unitEvidenceReady: (unit: Job, integration: Job) => boolean,
+) {
+	const workspaces = [...new Set(jobs.map((job) => job.workspace))];
+	const scheduledWorkspace = jobs.find((job) => job.id === cursor)?.workspace;
+	const start =
+		scheduledWorkspace === undefined
+			? 0
+			: workspaces.indexOf(scheduledWorkspace);
+	return [...workspaces.slice(start), ...workspaces.slice(0, start)].flatMap(
+		(workspace) => {
+			const stages = jobs
+				.filter((job) => job.workspace === workspace)
+				.sort((a, b) => b.suite.localeCompare(a.suite));
+			const [unit, integration] = stages;
+			if (integration?.id === cursor && unitEvidenceReady(unit, integration))
+				return [integration, unit];
+			return stages;
+		},
+	);
+}
+
 export function publishCheckpoint(
 	root: string,
 	jobs: CheckpointJob[],

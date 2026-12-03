@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { constants, openSync, closeSync, fstatSync, lstatSync } from "node:fs";
-import { defaultDockerLock } from "./docker-queue.ts";
+import { defaultDockerLock } from "@wallpaperdb/scripts/docker-queue";
 
 /** Share the same host lock as ordinary Docker-heavy local validation. */
 export async function acquireMutationLock(

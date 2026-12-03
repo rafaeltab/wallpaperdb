@@ -1,0 +1,208 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "vitest";
+import { orderWorkspaceStages } from "../src/lib/mutation-checkpoint.ts";
+
+const web = { id: "apps/web:unit", workspace: "apps/web", suite: "unit" };
+const gatewayUnit = {
+	id: "apps/gateway:unit",
+	workspace: "apps/gateway",
+	suite: "unit",
+};
+const gatewayIntegration = {
+	id: "apps/gateway:integration",
+	workspace: "apps/gateway",
+	suite: "integration",
+};
+const auth = {
+	id: "packages/auth:unit",
+	workspace: "packages/auth",
+	suite: "unit",
+};
+const jobs = [web, gatewayIntegration, auth, gatewayUnit];
+
+test("a continuation cursor keeps the workspace together and resumes compatible integration", () => {
+	const ordered = orderWorkspaceStages(jobs, gatewayIntegration.id, () => true);
+	expect(ordered).toEqual([gatewayIntegration, gatewayUnit, auth, web]);
+});
+
+test("an integration cursor starts with unit when its evidence is incomplete", () => {
+	const ordered = orderWorkspaceStages(
+		jobs,
+		gatewayIntegration.id,
+		() => false,
+	);
+	expect(ordered).toEqual([gatewayUnit, gatewayIntegration, auth, web]);
+});
+
+function createFixture(root: string, names: string[], buildExitCode: number) {
+	const log = join(root, "builds.log");
+	const bin = join(root, "bin");
+	mkdirSync(bin);
+	writeFileSync(
+		join(bin, "make"),
+		`#!/bin/sh\necho "$*" >> "$MUTATION_BUILD_LOG"\nexit ${buildExitCode}\n`,
+		{ mode: 0o755 },
+	);
+	writeFileSync(join(root, ".gitignore"), "node_modules\nreports/\n");
+	writeFileSync(join(root, "package.json"), '{"name":"test-root"}');
+	const workspaces: Record<string, object> = {
+		".": { decision: "excluded", reason: "Tooling", followUp: "example" },
+	};
+	for (const name of names) {
+		const workspace = `packages/${name}`;
+		const cwd = join(root, workspace);
+		mkdirSync(join(cwd, "src"), { recursive: true });
+		mkdirSync(join(cwd, "test"));
+		writeFileSync(
+			join(cwd, "package.json"),
+			JSON.stringify({ name: `@wallpaperdb/${name}`, type: "module" }),
+		);
+		writeFileSync(
+			join(cwd, "mutation.config.json"),
+			'{"suites":{"unit":{"vitest":{"configFile":"vitest.config.js","related":false}}}}',
+		);
+		writeFileSync(
+			join(cwd, "src/index.js"),
+			"export function calculate() { return 1 + 2; }\n",
+		);
+		writeFileSync(
+			join(cwd, "test/index.test.js"),
+			`import { expect, test } from "vitest";
+import { calculate } from "../src/index.js";
+test("runs the calculation", () => { calculate(); expect(calculate).toBeTypeOf("function"); });\n`,
+		);
+		writeFileSync(
+			join(cwd, "vitest.config.js"),
+			"export default { test: { maxWorkers: 1, fileParallelism: false } };\n",
+		);
+		symlinkSync(
+			fileURLToPath(new URL("../node_modules", import.meta.url)),
+			join(cwd, "node_modules"),
+		);
+		workspaces[workspace] = { decision: "enabled", stages: ["unit"] };
+	}
+	writeFileSync(
+		join(root, "mutation.inventory.json"),
+		JSON.stringify({ workspaces }),
+	);
+	execFileSync("git", ["init", "-q"], { cwd: root });
+	execFileSync("git", ["add", "."], { cwd: root });
+	execFileSync(
+		"git",
+		[
+			"-c",
+			"user.name=Test",
+			"-c",
+			"user.email=test@example.com",
+			"-c",
+			"commit.gpgSign=false",
+			"commit",
+			"-qm",
+			"fixture",
+		],
+		{ cwd: root },
+	);
+	return {
+		log,
+		run(args: string[], ci: boolean) {
+			return spawnSync(
+				process.execPath,
+				[
+					fileURLToPath(new URL("../src/mutation.ts", import.meta.url)),
+					...args,
+				],
+				{
+					cwd: root,
+					env: {
+						...process.env,
+						GITHUB_ACTIONS: ci ? "true" : "",
+						PATH: `${bin}:${process.env.PATH}`,
+						MUTATION_BUILD_LOG: log,
+					},
+					encoding: "utf8",
+					timeout: 30_000,
+				},
+			);
+		},
+	};
+}
+
+test("a failed dependency build is reported for its workspace without blocking the next one", () => {
+	const root = mkdtempSync(join(tmpdir(), "mutation-preparation-"));
+	try {
+		const { log, run } = createFixture(root, ["alpha", "beta"], 3);
+		const result = run(["--scope", "all", "--offline"], true);
+		expect(result.status, result.stdout + result.stderr).toBe(1);
+		expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+			"build PACKAGE=alpha TURBO_FLAGS=--filter=@wallpaperdb/alpha^... --concurrency=1",
+			"build PACKAGE=beta TURBO_FLAGS=--filter=@wallpaperdb/beta^... --concurrency=1",
+		]);
+		const report = JSON.parse(
+			readFileSync(join(root, "reports/mutation/summary.json"), "utf8"),
+		);
+		expect(report.outcome).toBe("failed");
+		expect(report.stages).toEqual([]);
+		expect(report.selectedWorkspaces).toMatchObject([
+			{
+				workspace: "packages/alpha",
+				complete: false,
+				preparation: { outcome: "failed", code: 3 },
+			},
+			{
+				workspace: "packages/beta",
+				complete: false,
+				preparation: { outcome: "failed", code: 3 },
+			},
+		]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("the first-survivor command stops the installed runner and leaves shared checkpoints alone", () => {
+	const root = mkdtempSync(join(tmpdir(), "mutation-survivor-"));
+	try {
+		const { run } = createFixture(root, ["alpha"], 0);
+		const result = run(
+			["--package", "alpha", "--survivors", "1", "--budget", "20"],
+			false,
+		);
+		expect(result.status, result.stdout + result.stderr).toBe(0);
+		const report = JSON.parse(
+			readFileSync(
+				join(root, "packages/alpha/reports/mutation/survivors/summary.json"),
+				"utf8",
+			),
+		);
+		expect(report.outcome).toBe("survivor-limit-reached");
+		expect(report.processed).toBeLessThan(report.total);
+		expect(report.selectedScopeComplete).toBe(false);
+		expect(report.checkpointSaved).toBe(false);
+		expect(report.survivors.mutants).toHaveLength(1);
+		expect(report.survivors.mutants[0]).toMatchObject({
+			file: "src/index.js",
+			status: "Survived",
+		});
+		expect(report.stages[0]).toMatchObject({
+			outcome: "survivor-limit-reached",
+			executed: 1,
+			runnerTimingsComplete: true,
+		});
+		expect(existsSync(join(root, ".git/mutation"))).toBe(false);
+		expect(existsSync(join(root, "reports/mutation"))).toBe(false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

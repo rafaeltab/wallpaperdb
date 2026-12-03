@@ -8,6 +8,8 @@ import { relative } from "node:path";
 import { mutationId } from "./mutation-results.ts";
 import { strykerPlugins as vitestPlugins } from "@stryker-mutator/vitest-runner";
 import { timeMutationRunner } from "./mutation-timings.ts";
+import { SurvivorShortlist } from "./mutation-survivors.ts";
+import type { MutationReport, Mutant } from "./mutation-types.ts";
 
 const atomic = (file: PathLike | undefined, value: unknown) => {
 	if (!file) return;
@@ -39,9 +41,20 @@ class ProgressReporter {
 		deferred: 0,
 	};
 	runIds = new Set();
+	shortlist = process.env.WALLPAPERDB_MUTATION_SURVIVORS
+		? new SurvivorShortlist(
+				JSON.parse(
+					readFileSync(process.env.WALLPAPERDB_MUTATION_SURVIVORS, "utf8"),
+				),
+			)
+		: undefined;
+	files: MutationReport["files"] = {};
 	planningStart: number | undefined;
 	save() {
-		atomic(process.env.WALLPAPERDB_MUTATION_PROGRESS, this.progress);
+		atomic(process.env.WALLPAPERDB_MUTATION_PROGRESS, {
+			...this.progress,
+			survivorIds: this.shortlist?.ids,
+		});
 	}
 	onDryRunCompleted() {
 		this.planningStart = performance.now();
@@ -119,6 +132,7 @@ class ProgressReporter {
 				} else if (plan.plan === "EarlyResult") this.progress.reused++;
 			}
 			this.progress.total = mutantPlans.length;
+			if (this.shortlist) this.files = report.files;
 			atomic(process.env.WALLPAPERDB_MUTATION_PLAN, report);
 		} catch (caught) {
 			const error = caught as NodeJS.ErrnoException & { status?: number };
@@ -130,11 +144,28 @@ class ProgressReporter {
 		}
 		this.save();
 	}
-	onMutantTested(result: { id: unknown; status: string }) {
+	onMutantTested(result: Mutant & { fileName: string }) {
 		this.progress.completed++;
 		if (this.runIds.has(result.id)) this.progress.executed++;
 		if (result.status === "RuntimeError") this.progress.errors++;
+		let reachedLimit = false;
+		if (this.shortlist && ["Survived", "NoCoverage"].includes(result.status)) {
+			const file = relative(process.cwd(), result.fileName).replaceAll(
+				"\\",
+				"/",
+			);
+			reachedLimit = this.shortlist.consider({
+				...result,
+				file,
+				id: mutationId(file, this.files[file].source, result),
+			});
+		}
 		this.save();
+		if (reachedLimit && process.env.WALLPAPERDB_MUTATION_SURVIVOR_STOP) {
+			writeFileSync(process.env.WALLPAPERDB_MUTATION_SURVIVOR_STOP, "");
+			// The native handler saves incremental evidence before the bounded process exits.
+			process.kill(process.pid, "SIGINT");
+		}
 	}
 }
 const vitestPlugin = vitestPlugins.find(

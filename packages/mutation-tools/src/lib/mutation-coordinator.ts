@@ -11,6 +11,7 @@ import {
 	atomicJson,
 	atomicCopy,
 	importCheckpoint,
+	orderWorkspaceStages,
 	publishCheckpoint,
 	restoreScheduling,
 	type CheckpointScheduling,
@@ -26,12 +27,61 @@ import {
 import { downloadCheckpoint } from "./mutation-remote.ts";
 import { acquireMutationLock } from "./mutation-lock.ts";
 import { runBounded } from "./mutation-process.ts";
+import { parseSurvivorLimit } from "./mutation-survivors.ts";
 import type { Baseline } from "./mutation-types.ts";
 
+type WorkspacePreparation = Awaited<ReturnType<typeof runBounded>> & {
+	elapsedSeconds: number;
+	error?: string;
+};
+
+async function prepareWorkspace(
+	root: string,
+	workspace: string,
+	availableMs: number,
+): Promise<WorkspacePreparation> {
+	const start = performance.now();
+	const graceMs = Math.min(15_000, Math.max(0, Math.floor(availableMs / 4)));
+	const packageName = workspace.split("/").at(-1);
+	// The mutation sandbox instruments workspace source. Only dependencies need compiled output.
+	const filter = `--filter=@wallpaperdb/${packageName}^...`;
+	try {
+		const result =
+			availableMs - graceMs >= 500
+				? await runBounded(
+						"make",
+						[
+							"build",
+							`PACKAGE=${packageName}`,
+							`TURBO_FLAGS=${filter} --concurrency=1`,
+						],
+						{
+							cwd: root,
+							budgetMs: availableMs - graceMs,
+							graceMs,
+						},
+					)
+				: { outcome: "budget-exhausted", code: null, signal: null };
+		return { ...result, elapsedSeconds: (performance.now() - start) / 1000 };
+	} catch (error) {
+		return {
+			outcome: "failed",
+			code: null,
+			signal: null,
+			error: error instanceof Error ? error.message : String(error),
+			elapsedSeconds: (performance.now() - start) / 1000,
+		};
+	}
+}
+
 type MutationJob = ReturnType<typeof catalog>["jobs"][number];
+type StageEvidence = Pick<
+	Baseline,
+	"inputDigest" | "report" | "discovery" | "provenance"
+>;
 type ReadBaseline = (
 	context: ReturnType<typeof mutationContext>,
-) => Baseline | null;
+) => StageEvidence | null;
 type StageSummary = Awaited<ReturnType<typeof runStage>>["summary"];
 
 function current(job: MutationJob | undefined, readBaseline: ReadBaseline) {
@@ -146,7 +196,7 @@ export async function coordinate() {
 		options: {
 			package: { type: "string" },
 			suite: { type: "string" },
-			scope: { type: "string", default: "changed" },
+			scope: { type: "string" },
 			base: { type: "string", default: "origin/main" },
 			budget: {
 				type: "string",
@@ -157,15 +207,22 @@ export async function coordinate() {
 			offline: { type: "boolean", default: false },
 			inventory: { type: "boolean", default: false },
 			files: { type: "string" },
+			survivors: { type: "string" },
 		},
 	});
-	if (!["changed", "all"].includes(values.scope))
+	const packages = values.package?.split(",");
+	const survivorLimit = parseSurvivorLimit(values.survivors, packages);
+	const scope = values.scope ?? (survivorLimit ? "all" : "changed");
+	if (survivorLimit && (values.suite || values.baseline || values.inventory))
+		throw new Error(
+			"--survivors cannot be combined with --suite, --baseline or --inventory",
+		);
+	if (!["changed", "all"].includes(scope))
 		throw new Error("--scope must be changed or all");
 	if (values.suite && !["unit", "integration"].includes(values.suite))
 		throw new Error("Invalid --suite");
 	const budgetMs = Number(values.budget) * 1000,
 		quantumMs = Number(values.quantum) * 1000;
-	const packages = values.package?.split(",");
 	if (packages?.some((name) => !/^[a-z0-9-]+$/.test(name)))
 		throw new Error("Invalid --package selection");
 	if (!Number.isFinite(budgetMs) || budgetMs < 1000 || budgetMs > 3_600_000)
@@ -176,14 +233,15 @@ export async function coordinate() {
 	if (
 		!process.env.GITHUB_ACTIONS &&
 		!values.inventory &&
-		(!values.package || packages?.length !== 1 || budgetMs > 300_000)
+		(packages?.length !== 1 || budgetMs > 300_000)
 	)
 		throw new Error(
 			"Local diagnostics require --package and a budget of at most 300 seconds including shutdown. Build baselines in CI.",
 		);
 	const root = git(process.cwd(), "rev-parse", "--show-toplevel");
 	const full = catalog(root, {
-		scope: values.inventory ? "all" : values.scope,
+		package: survivorLimit ? packages?.[0] : undefined,
+		scope: values.inventory ? "all" : scope,
 		base: values.base,
 	});
 	if (values.inventory) {
@@ -203,7 +261,9 @@ export async function coordinate() {
 			"No enabled stages selected; consult make test-mutation ARGS=--inventory",
 		);
 
-	const output = join(root, "reports/mutation");
+	const output = survivorLimit
+		? join(root, jobs[0].workspace, "reports/mutation/survivors")
+		: join(root, "reports/mutation");
 	mkdirSync(output, { recursive: true });
 	const run = mkdtempSync(join(output, "run-"));
 	let scheduling: CheckpointScheduling = {
@@ -228,11 +288,15 @@ export async function coordinate() {
 		inventory: unknown;
 		commit: string;
 		inputIdentity: string;
-		preparation?: { outcome: string; elapsedSeconds: number };
 		diagnostic?: string;
 		error?: string;
 		workspaces?: ReturnType<typeof summarize>;
-		selectedWorkspaces?: ReturnType<typeof summarize>;
+		selectedWorkspaces?: Array<
+			ReturnType<typeof summarize>[number] & {
+				preparation?: WorkspacePreparation;
+			}
+		>;
+		survivors?: { limit: number; mutants: ReturnType<typeof combineStages> };
 		processed?: number;
 		total?: number;
 		fullBaselineComplete?: boolean;
@@ -244,7 +308,7 @@ export async function coordinate() {
 		elapsedSeconds?: number;
 	} = {
 		outcome: "completed",
-		scope: values.files ? "representative" : values.scope,
+		scope: values.files ? "representative" : scope,
 		budgetSeconds: budgetMs / 1000,
 		publicationReserveSeconds: publicationReserveMs / 1000,
 		workerLimit: 1,
@@ -261,13 +325,16 @@ export async function coordinate() {
 	};
 	let start = performance.now();
 	const baselines = new Map<string, Baseline | null>();
-	const readBaseline = (
-		context: ReturnType<typeof import("./mutation-state.ts").mutationContext>,
+	const diagnosticEvidence = new Map<string, StageEvidence>();
+	const readPublishedBaseline = (
+		context: ReturnType<typeof mutationContext>,
 	) => {
 		if (!baselines.has(context.key))
 			baselines.set(context.key, restoreBaseline(context));
 		return baselines.get(context.key) ?? null;
 	};
+	const readBaseline: ReadBaseline = (context) =>
+		diagnosticEvidence.get(context.key) ?? readPublishedBaseline(context);
 	let cancelled = false;
 	const cancellation = new AbortController();
 	const cancel = () => {
@@ -276,10 +343,12 @@ export async function coordinate() {
 	};
 	process.on("SIGINT", cancel);
 	process.on("SIGTERM", cancel);
-	let cursor = 0;
-	let preparationReady = true;
+	const preparation = new Map<string, WorkspacePreparation>();
+	const survivorIds: string[] = [];
+	const advancesSchedule =
+		!survivorLimit && jobs.length === full.jobs.length && !values.files;
 	try {
-		scheduling = restoreScheduling(root);
+		if (!survivorLimit) scheduling = restoreScheduling(root);
 
 		if (values.baseline) {
 			const imported = importCheckpoint(
@@ -291,7 +360,7 @@ export async function coordinate() {
 			remote = imported.importedStages
 				? "explicit-import"
 				: "incompatible-explicit-import-cold-fallback";
-		} else if (!values.offline) {
+		} else if (!values.offline && !survivorLimit) {
 			const imported = await downloadCheckpoint(
 				root,
 				full.jobs,
@@ -342,56 +411,48 @@ export async function coordinate() {
 		const deadline =
 			(process.env.GITHUB_ACTIONS ? start : invocationStart) + budgetMs;
 		const executionDeadline = deadline - publicationReserveMs;
-		cursor = Math.max(
-			0,
-			jobs.findIndex((job) => job.id === scheduling.cursor),
+		const ordered = orderWorkspaceStages(
+			jobs,
+			scheduling.cursor,
+			(unit, integration) => {
+				const state = current(unit, readBaseline);
+				const discoveredFiles = state?.discovery?.selected;
+				const selected = new Set(integration.mutate);
+				return Boolean(
+					state &&
+						discoveredFiles &&
+						integration.mutate.every((file) =>
+							discoveredFiles.includes(file),
+						) &&
+						[...resultIndex(state.report).values()].every(
+							(mutant) => !selected.has(mutant.file) || isProcessed(mutant),
+						),
+				);
+			},
 		);
-		const pending = jobs.map((_, offset) => (cursor + offset) % jobs.length);
-		if (
-			!cancelled &&
-			!process.env.GITHUB_ACTIONS &&
-			jobs.some((job) => job.mutate.length)
-		) {
-			const workspace = packages?.[0];
-			if (workspace === undefined)
-				throw new Error("Missing local diagnostic workspace");
-			const preparationStart = performance.now();
-			const remaining = executionDeadline - preparationStart;
-			const graceMs = Math.min(15_000, Math.max(0, Math.floor(remaining / 4)));
-			const result: { outcome: string } =
-				remaining - graceMs >= 500
-					? await runBounded(
-							"make",
-							[
-								"build",
-								`PACKAGE=${workspace}`,
-								`TURBO_FLAGS=--filter=@wallpaperdb/${workspace}^... --concurrency=1`,
-							],
-							{ cwd: root, budgetMs: remaining - graceMs, graceMs },
-						)
-					: { outcome: "budget-exhausted" };
-			summary.preparation = {
-				...result,
-				elapsedSeconds: (performance.now() - preparationStart) / 1000,
-			};
-			preparationReady = result.outcome === "completed";
-			if (result.outcome === "failed") summary.outcome = "failed";
-			if (result.outcome === "cancelled") cancelled = true;
-			if (!preparationReady)
-				summary.diagnostic =
-					"Dependency preparation ended before mutation stages could start";
-		}
-		// Visit each stage once, deferring integration with incomplete unit evidence
-		// until its selected unit stage can publish progress in this invocation.
-		while (
-			preparationReady &&
-			pending.length &&
-			performance.now() < executionDeadline &&
-			!cancelled
-		) {
-			const index = pending.shift();
-			if (index === undefined) break;
-			const job = jobs[index];
+		// Keep both stages together so integration can use the unit evidence and build.
+		for (const [index, job] of ordered.entries()) {
+			if (
+				cancelled ||
+				performance.now() >= executionDeadline ||
+				survivorIds.length === survivorLimit
+			)
+				break;
+			if (advancesSchedule)
+				scheduling.cursor = ordered[(index + 1) % ordered.length].id;
+			if (!job.mutate.length) continue;
+			if (!preparation.has(job.workspace)) {
+				const prepared = await prepareWorkspace(
+					root,
+					job.workspace,
+					Math.min(quantumMs, executionDeadline - performance.now()),
+				);
+				preparation.set(job.workspace, prepared);
+				if (prepared.outcome === "failed") summary.outcome = "failed";
+				if (prepared.outcome === "cancelled") cancelled = true;
+				if (cancelled) break;
+			}
+			if (preparation.get(job.workspace)?.outcome !== "completed") continue;
 			const unitJob = full.jobs.find(
 				(other) => other.workspace === job.workspace && other.suite === "unit",
 			);
@@ -400,33 +461,6 @@ export async function coordinate() {
 					? current(unitJob, readBaseline)
 					: null;
 			const unitMutants = [...resultIndex(unit?.report).values()];
-			const unitIncomplete =
-				!unit ||
-				job.mutate.some(
-					(file: string) => !unit.discovery?.selected.includes(file),
-				) ||
-				unitMutants.some(
-					(mutant) => job.mutate.includes(mutant.file) && !isProcessed(mutant),
-				);
-			if (
-				job.mutate.length &&
-				job.suite === "integration" &&
-				unitJob &&
-				unitIncomplete
-			) {
-				const unitIndex = pending.findIndex(
-					(other) => jobs[other].id === unitJob.id,
-				);
-				if (unitIndex !== -1) {
-					pending.splice(unitIndex + 1, 0, index);
-					continue;
-				}
-			}
-			cursor = (index + 1) % jobs.length;
-			// Subset diagnostics must not reset the next repository-wide visit.
-			if (jobs.length === full.jobs.length && !values.files)
-				scheduling.cursor = jobs[cursor].id;
-			if (!job.mutate.length) continue;
 			if (
 				job.suite === "integration" &&
 				unitJob &&
@@ -455,8 +489,7 @@ export async function coordinate() {
 				const visitMs = Math.min(quantumMs, remaining);
 				const graceMs = Math.min(15_000, Math.floor(visitMs / 4));
 				if (visitMs - graceMs < 500) {
-					if (jobs.length === full.jobs.length && !values.files)
-						scheduling.cursor = job.id;
+					if (advancesSchedule) scheduling.cursor = job.id;
 					break;
 				}
 				console.log(
@@ -470,7 +503,29 @@ export async function coordinate() {
 					signal: cancellation.signal,
 					budgetMs: visitMs - graceMs,
 					graceMs,
-					output: join(root, job.workspace, "reports/mutation", job.suite),
+					output: survivorLimit
+						? join(output, job.suite)
+						: join(root, job.workspace, "reports/mutation", job.suite),
+					survivors: survivorLimit
+						? {
+								limit: survivorLimit - survivorIds.length,
+								deferredFiles:
+									job.suite === "unit"
+										? jobs.find(
+												(other) =>
+													other.workspace === job.workspace &&
+													other.suite === "integration",
+											)?.sourceFiles
+										: undefined,
+								unitSurvivors: unitMutants
+									.filter(
+										(mutant) =>
+											mutant.status === "Survived" &&
+											(mutant.testsCompleted ?? 0) > 0,
+									)
+									.map((mutant) => mutant.id),
+							}
+						: undefined,
 				});
 			} catch (caught) {
 				const error = caught as NodeJS.ErrnoException & { status?: number };
@@ -480,10 +535,20 @@ export async function coordinate() {
 				releaseLock?.();
 			}
 			summary.stages.push(result.summary);
+			if (survivorLimit) {
+				// Keep diagnostic evidence for the next stage and summary in this process only.
+				if (result.evidence) {
+					diagnosticEvidence.set(job.context.key, result.evidence);
+					survivorIds.push(...(result.summary.survivorIds ?? []));
+				}
+				if (result.summary.outcome === "failed") summary.outcome = "failed";
+				if (result.summary.outcome === "cancelled") cancelled = true;
+				continue;
+			}
 			baselines.delete(job.context.key);
 			const after = current(job, readBaseline);
 			const unitResults = resultIndex(unit?.report);
-			const selectedEvidence = (state: Baseline | null) =>
+			const selectedEvidence = (state: StageEvidence | null) =>
 				[...resultIndex(state?.report)]
 					.filter(
 						([id, mutant]) =>
@@ -494,7 +559,7 @@ export async function coordinate() {
 								)),
 					)
 					.map(([, mutant]) => mutant);
-			const processed = (state: Baseline | null) =>
+			const processed = (state: StageEvidence | null) =>
 				selectedEvidence(state).filter(isProcessed).length;
 			const prior = scheduling.attempts[job.id];
 			const discoveredFiles = after?.discovery?.selected;
@@ -530,18 +595,30 @@ export async function coordinate() {
 		try {
 			const publicationStart = performance.now();
 			summary.workspaces = summarize(full.jobs, false, full.jobs, readBaseline);
-			const selected = summarize(jobs, true, full.jobs, readBaseline);
+			const selected = summarize(jobs, true, full.jobs, readBaseline).map(
+				(workspace) => {
+					const prepared = preparation.get(workspace.workspace);
+					return {
+						...workspace,
+						preparation: prepared,
+						complete:
+							workspace.complete &&
+							(!workspace.eligibleSourceFiles ||
+								prepared?.outcome === "completed"),
+					};
+				},
+			);
 			summary.selectedWorkspaces = selected;
 			summary.processed = selected.reduce((n, w) => n + w.processed, 0);
 			summary.total = selected.reduce((n, w) => n + w.total, 0);
-			summary.fullBaselineComplete = summary.workspaces.every(
-				(workspace) => workspace.complete,
-			);
-			summary.fullEligibleTotal = summary.workspaces.every(
-				(workspace) => workspace.discovered,
-			)
-				? summary.workspaces.reduce((n, workspace) => n + workspace.total, 0)
-				: null;
+			summary.fullBaselineComplete =
+				!survivorLimit &&
+				summary.workspaces.every((workspace) => workspace.complete);
+			summary.fullEligibleTotal =
+				!survivorLimit &&
+				summary.workspaces.every((workspace) => workspace.discovered)
+					? summary.workspaces.reduce((n, workspace) => n + workspace.total, 0)
+					: null;
 			summary.selectedScopeComplete = selected.every(
 				(workspace) => workspace.complete,
 			);
@@ -551,27 +628,56 @@ export async function coordinate() {
 				if (cancelled) summary.outcome = "cancelled";
 				else if (!jobs.some((job) => job.mutate.length))
 					summary.outcome = "no-changes";
-				else if (!preparationReady || !summary.selectedScopeComplete)
-					summary.outcome = "incomplete";
+				else if (!summary.selectedScopeComplete) summary.outcome = "incomplete";
 			}
-			summary.scheduling = scheduling;
-			try {
-				publishCheckpoint(
-					root,
-					full.jobs,
-					scheduling,
-					join(run, "checkpoint.json"),
-					readBaseline,
+			if (survivorLimit) {
+				const verified = new Map(
+					selected
+						.flatMap((workspace) => workspace.mutants)
+						.filter((mutant) => mutant.status === "Survived")
+						.map((mutant) => [mutant.id, mutant]),
 				);
-				atomicCopy(
-					join(run, "checkpoint.json"),
-					join(output, "checkpoint.json"),
-				);
-				summary.checkpointSaved = true;
-			} catch (caught) {
-				const error = caught as NodeJS.ErrnoException & { status?: number };
-				summary.outcome = "failed";
-				summary.publicationError = error.message;
+				const mutants = survivorIds.flatMap((id) => verified.get(id) ?? []);
+				summary.survivors = { limit: survivorLimit, mutants };
+				if (!["failed", "cancelled"].includes(summary.outcome)) {
+					if (mutants.length === survivorLimit)
+						summary.outcome = "survivor-limit-reached";
+					else if (
+						summary.stages.some((stage) => stage.outcome === "budget-exhausted")
+					)
+						summary.outcome = "incomplete";
+				}
+				if (summary.outcome === "incomplete") {
+					summary.diagnostic =
+						summary.stages.find(
+							(stage: { diagnostic?: string }) => stage.diagnostic,
+						)?.diagnostic ??
+						"The run ended before the selected mutation scope was complete";
+				}
+				if (summary.outcome !== "completed") {
+					for (const workspace of [...selected, ...summary.workspaces])
+						workspace.mutationScore = null;
+				}
+			} else {
+				summary.scheduling = scheduling;
+				try {
+					publishCheckpoint(
+						root,
+						full.jobs,
+						scheduling,
+						join(run, "checkpoint.json"),
+						readPublishedBaseline,
+					);
+					atomicCopy(
+						join(run, "checkpoint.json"),
+						join(output, "checkpoint.json"),
+					);
+					summary.checkpointSaved = true;
+				} catch (caught) {
+					const error = caught as NodeJS.ErrnoException & { status?: number };
+					summary.outcome = "failed";
+					summary.publicationError = error.message;
+				}
 			}
 			// Signals received during synchronous publication need an event-loop
 			// turn before their listeners can update the outcome.
@@ -592,9 +698,23 @@ export async function coordinate() {
 				atomicJson(join(run, "summary.json"), summary);
 				atomicCopy(join(run, "summary.json"), join(output, "summary.json"));
 			}
-			console.log(
-				`Mutation ${summary.outcome}: ${summary.processed}/${summary.total} discovered mutations processed; full baseline ${summary.fullBaselineComplete ? "complete" : "incomplete"}; checkpoint ${summary.checkpointSaved ? "saved" : "unavailable"}`,
-			);
+			if (summary.survivors) {
+				console.log(
+					`Mutation ${summary.outcome}. Found ${summary.survivors.mutants.length}/${survivorLimit} requested survivors in ${jobs[0].workspace}.`,
+				);
+				for (const { file, location, mutatorName, replacement } of summary
+					.survivors.mutants) {
+					console.log(
+						`  ${jobs[0].workspace}/${file}:${location.start.line}:${location.start.column} ${mutatorName} ${JSON.stringify(replacement)}`,
+					);
+				}
+				if (summary.diagnostic) console.log(summary.diagnostic);
+				console.log(`Report ${join(output, "summary.json")}`);
+			} else {
+				console.log(
+					`Mutation ${summary.outcome}: ${summary.processed}/${summary.total} discovered mutations processed; full baseline ${summary.fullBaselineComplete ? "complete" : "incomplete"}; checkpoint ${summary.checkpointSaved ? "saved" : "unavailable"}`,
+				);
+			}
 		} finally {
 			process.removeListener("SIGINT", cancel);
 			process.removeListener("SIGTERM", cancel);

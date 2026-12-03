@@ -153,11 +153,11 @@ Tag: `technique/fuzz`
 
 **Pending mutant:** A generated mutant without a completed evaluation, reported as `Pending`; it is neither killed nor surviving.
 
-**Mutation score:** The percentage of mutants counted as killed under the report's aggregation rules. Repository aggregation counts explicit kills in the numerator; timeouts and errors do not increase the score. The authoritative calculation is in [resultCounts](scripts/lib/mutation-results.ts).
+**Mutation score:** The percentage of mutants counted as killed under the report's aggregation rules. Repository aggregation counts explicit kills in the numerator; timeouts and errors do not increase the score. The authoritative calculation is in [resultCounts](packages/mutation-tools/src/lib/mutation-results.ts).
 
 **Mutation checkpoint:** Saved mutation results and their input identity that can be reused when compatible with the current evaluation. A saved checkpoint does not imply a complete evaluation.
 
-**Mutation evaluation scope:** The source files, mutation operators, and test suites selected for an evaluation. Completion of a selected scope does not establish completion of the full eligible baseline; the [coordinator](scripts/lib/mutation-coordinator.ts) reports these separately.
+**Mutation evaluation scope:** The source files, mutation operators, and test suites selected for an evaluation. Completion of a selected scope does not establish completion of the full eligible baseline; the [coordinator](packages/mutation-tools/src/lib/mutation-coordinator.ts) reports these separately.
 
 ## Boundaries
 

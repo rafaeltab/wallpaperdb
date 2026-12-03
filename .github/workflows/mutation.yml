@@ -98,9 +98,6 @@ jobs:
         continue-on-error: true
         with:
           team: ${{ vars.TURBO_TEAM }}
-      - name: Build
-        timeout-minutes: 15
-        run: make build
       - name: Import explicitly selected acceptance checkpoint
         if: github.event_name != 'pull_request' && inputs.import_run != ''
         timeout-minutes: 2
@@ -121,14 +118,13 @@ jobs:
             ' > /dev/null
           gh run download "$IMPORT_RUN" --repo "$GITHUB_REPOSITORY" --name mutation-checkpoint --dir /tmp/mutation-import
       - name: Run bounded advisory analysis
+        id: analysis
         timeout-minutes: 63
         shell: mise exec -- bash --noprofile --norc -eo pipefail {0}
         env:
           BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
           EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ github.event_name != 'pull_request' && github.token || '' }}
-          TURBO_TOKEN: ''
-          TURBO_TEAM: ''
         run: |
           [[ "$BUDGET" =~ ^[0-9]+$ ]] && (( BUDGET >= 1 && BUDGET <= 3600 )) || exit 1
           [[ "$QUANTUM" =~ ^[0-9]+$ ]] && (( QUANTUM >= 1 && QUANTUM <= 600 )) || exit 1
@@ -154,24 +150,35 @@ jobs:
           fi
           if [[ -n "$IMPORT_RUN" ]]; then args+=(--baseline /tmp/mutation-import/checkpoint.json --offline); fi
           if [[ "$RESET_FAILURE_INPUT" == true ]]; then export MUTATION_REDIS_RESET_FAILURE=1; fi
-          # Every forwarded value above is one validated shell word. Make owns
-          # dependency preparation and invokes the uncached coordinator directly.
+          # Every forwarded value is one validated shell word. The coordinator
+          # prepares each selected workspace and runs its stages within the budget.
           set +e
           make test-mutation ARGS="${args[*]}"
           status=$?
           set -e
           report=reports/mutation/summary.json
-          if [[ ! -f "$report" ]]; then exit 1; fi
-          jq '{runtime, runtimeDiagnostics}' "$report"
-          jq -r '"Mutation outcome: **\(.outcome)**\n\nProcessed \(.processed)/\(.total) discovered mutations. Full eligible baseline complete: \(.fullBaselineComplete). Selected scope complete: \(.selectedScopeComplete). Checkpoint saved: \(.checkpointSaved).\n\nExecution elapsed: \(.elapsedSeconds) seconds. Remote state: \(.remote).\n\nUndiscovered files, pending results and errors remain explicit in the JSON report. This pilot is advisory."' "$report" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '.stages[] | "- \(.workspace)/\(.suite): \(.outcome), \(.executed) executed, \(.reused // 0) reused, \(.selectedTests // 0) coverage-selected test invocations, \(.elapsedSeconds)s; fixture \(.fixture // {})"' "$report" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"\nInput identity: `\(.inputIdentity)`; scope: \(.scope). Full eligible mutation count: \(.fullEligibleTotal // "unknown until all source files are discovered").\n", (.workspaces[] | "- \(.workspace): \(.processed)/\(.total) discovered mutations processed; score \(.mutationScore // "unavailable")%; errors \(.errors); pending \(.pending); all eligible sources discovered: \(.discovered).")' "$report" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"\nExclusions and limitations:\n", (.inventory.workspaces | to_entries[] | select(.value.decision == "excluded" or .value.limitations) | "- \(.key): \(.value.reason // .value.limitations.reason) Follow-up: \(.value.followUp // .value.limitations.followUp)")' "$report" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$status" == 2 ]] && [[ "$(jq -r .outcome "$report")" == incomplete ]]; then
-            echo '::warning::Mutation analysis incomplete. Progress was saved for continuation; this pilot is advisory.'
-            exit 0
+          outcome=$(jq -er --argjson outcomeOnly true -f packages/mutation-tools/src/mutation-ci-summary.jq "$report")
+          case "$outcome:$status" in
+            completed:0|no-changes:0) exit 0 ;;
+            incomplete:2)
+              echo '::warning::Mutation analysis incomplete. See the workspace results for observed counts.'
+              exit 0
+              ;;
+            *:0) exit 1 ;;
+            *) exit "$status" ;;
+          esac
+      - name: Report workspace mutation results
+        if: always()
+        timeout-minutes: 1
+        shell: bash
+        env:
+          ANALYSIS_OUTCOME: ${{ steps.analysis.outcome || 'not run' }}
+        run: |
+          report=reports/mutation/summary.json
+          if [[ ! -f "$report" ]] || ! summary=$(jq -er -f packages/mutation-tools/src/mutation-ci-summary.jq "$report"); then
+            summary=$(printf '## Mutation testing\n\nAnalysis step **%s**. Surviving mutant counts are unavailable because no workspace report could be read.' "$ANALYSIS_OUTCOME")
           fi
-          exit "$status"
+          printf '%s\n' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Save cumulative checkpoint
         if: always()
         timeout-minutes: 3

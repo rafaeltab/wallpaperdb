@@ -21,7 +21,7 @@
     "lint": "biome lint --error-on-warnings .",
     "test": "vitest run",
     "test:unit": "vitest run",
-    "test:mutation": "node ../../scripts/mutation.ts --package profile-markdown",
+    "test:mutation": "node ../../packages/mutation-tools/src/mutation.ts --package profile-markdown",
     "test:watch": "turbo watch test --filter=@wallpaperdb/profile-markdown",
     "check-types": "tsc --noEmit",
     "build": "rm -rf dist && tsc --build tsconfig.coverage.json"

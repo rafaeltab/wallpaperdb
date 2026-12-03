@@ -1,0 +1,28 @@
+{
+	"name": "@wallpaperdb/mutation-tools",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"coverage": "pnpm --workspace-root exec wallpaperdb-coverage --workspace packages/mutation-tools coverage/workspace coverage/unit/coverage-final.json",
+		"format": "biome format --write .",
+		"format:check": "biome format .",
+		"lint": "biome lint --error-on-warnings .",
+		"test": "vitest run",
+		"test:unit": "vitest run",
+		"check-types": "tsc --project tsconfig.json"
+	},
+	"dependencies": {
+		"@stryker-mutator/core": "10.0.0",
+		"@stryker-mutator/vitest-runner": "10.0.0",
+		"@wallpaperdb/scripts": "workspace:*"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.2",
+		"@types/node": "^26.0.1",
+		"@vitest/coverage-v8": "5.0.2",
+		"@wallpaperdb/vitest-config": "workspace:*",
+		"typescript": "^5.7.2",
+		"vitest": "5.0.2"
+	}
+}

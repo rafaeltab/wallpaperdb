@@ -20,7 +20,7 @@ test("Vitest mutation selection detects nested assertions, static changes and su
 		mkdirSync(join(root, "src"));
 		mkdirSync(join(root, "test"));
 		symlinkSync(
-			fileURLToPath(new URL("./node_modules", import.meta.url)),
+			fileURLToPath(new URL("../node_modules", import.meta.url)),
 			join(root, "node_modules"),
 		);
 		writeFileSync(join(root, "package.json"), '{"type":"module"}');
@@ -60,13 +60,13 @@ describe('policy', () => { describe('boundary', () => {
 				"-e",
 				`import { Stryker } from ${JSON.stringify(import.meta.resolve("@stryker-mutator/core"))}; await new Stryker({configFile:'stryker.json'}).runMutationTest();`,
 			],
-			{ cwd: root, encoding: "utf8", timeout: 90_000 },
+			{ cwd: root, encoding: "utf8", timeout: 30_000 },
 		);
 		expect(result.status, result.stdout + result.stderr).toBe(0);
 		const mutants = Object.values(
 			JSON.parse(readFileSync(join(root, "report.json"), "utf8")).files,
 		).flatMap(
-			(f) => (f as import("./lib/mutation-types.ts").MutationFile).mutants,
+			(f) => (f as import("../src/lib/mutation-types.ts").MutationFile).mutants,
 		);
 		expect(mutants.length >= 5).toBeTruthy();
 		expect(

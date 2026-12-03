@@ -7,6 +7,8 @@ export default defineNativeConfig(
       globals: true,
       environment: "node",
       include: ["test/**/*.test.ts"],
+      // The public contract test imports this package's own export.
+      execArgv: ["--conditions=workspace-source"],
       testTimeout: 10000,
       hookTimeout: 10000,
     },

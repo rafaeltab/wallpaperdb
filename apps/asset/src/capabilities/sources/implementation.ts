@@ -78,6 +78,49 @@ function similarAspectRatios(facts: readonly SourceFacts[], tolerance: number): 
   const lower = BigInt(smallest.width) * BigInt(largest.height);
   return (upper - lower) * denominator <= lower * numerator;
 }
+function supportsAcceptanceOperation(
+  policy: SourcePolicy,
+  operation: Candidate['operation'],
+  assetType: string
+): boolean {
+  if (!policy.operations.includes(operation)) return false;
+  if (operation === 'replace-set') return assetType === 'picture';
+  if (operation === 'replace-one') return assetType !== 'picture';
+  return true;
+}
+
+function acceptanceRejection(
+  state: SourceState,
+  current: Candidate,
+  facts: SourceFacts,
+  policy: SourcePolicy,
+  now: number
+): string | undefined {
+  if (Date.parse(current.expiresAt) <= now) return 'candidate-expired';
+  return (
+    policyRejection(facts, policy) ??
+    (similarAspectRatios(
+      [...state.sources.map((source) => source.facts), facts],
+      policy.aspectRatioTolerance
+    )
+      ? undefined
+      : 'aspect-ratio-limit')
+  );
+}
+
+function sourcesToRetire(sources: SourceState['sources'], current: Candidate) {
+  switch (current.operation) {
+    case 'replace-set':
+      return sources;
+    case 'replace-one': {
+      const target = sources.find((source) => source.sourceId === current.targetSourceId);
+      return target ? [target] : undefined;
+    }
+    default:
+      return [];
+  }
+}
+
 export function sourcesLayer(configuration: {
   readonly revision: string;
   readonly types: Readonly<Record<string, SourcePolicy>>;
@@ -469,6 +512,73 @@ export function sourcesLayer(configuration: {
             found.context ?? {
               occurrence: { source: 'https://wallpaperdb/asset/authors', id: crypto.randomUUID() },
             };
+
+          function acceptReadyCandidate(
+            state: SourceState,
+            current: Candidate,
+            facts: SourceFacts,
+            policy: SourcePolicy
+          ) {
+            const reason = acceptanceRejection(state, current, facts, policy, now);
+            if (reason) {
+              current.status = 'rejected';
+              state.nonterminalCandidateCount--;
+              current.reason = reason;
+              return { state, result: result(current), cleanupContext: context };
+            }
+            if (state.sourceSetRevision !== intent.expectedSourceSetRevision)
+              return { state, result: reject('source-set-conflict') };
+            const retired = sourcesToRetire(state.sources, current);
+            if (!retired) return { state, result: reject('unavailable-source') };
+            if (state.sources.length - retired.length + 1 > policy.maxActiveSources)
+              return { state, result: reject('source-count-limit') };
+            if (retired.length > 0) {
+              state.sources = state.sources.filter(
+                (source) => !retired.some((prior) => prior.sourceId === source.sourceId)
+              );
+              if (retired.some((prior) => prior.sourceId === state.defaultSourceId))
+                state.defaultSourceId = current.sourceId;
+            }
+            state.sources.push({
+              sourceId: current.sourceId,
+              facts,
+              layout: current.layout,
+            });
+            state.defaultSourceId ??= current.sourceId;
+            state.initialAnalysisSourceId ??= current.sourceId;
+            state.sourceSetRevision = (BigInt(state.sourceSetRevision) + 1n).toString();
+            state.deliveryRevision = (BigInt(state.deliveryRevision) + 1n).toString();
+            current.status = 'accepted';
+            state.nonterminalCandidateCount--;
+            current.sourceSetRevision = state.sourceSetRevision;
+            return {
+              state,
+              result: result(current),
+              cleanupContext: context,
+              ...(retired.length > 0
+                ? {
+                    retirements: retired.map((source) => ({
+                      sourceId: source.sourceId,
+                      evidenceExpiresAt: new Date(now + policy.retention.evidenceMs).toISOString(),
+                    })),
+                  }
+                : {}),
+              confirmation: {
+                context,
+                id: `source-accepted:${current.sourceId}`,
+                applicationId: state.asset.applicationId,
+                assetId,
+                assetType: state.asset.assetType,
+                candidateId: id,
+                sourceId: current.sourceId,
+                defaultSourceId: state.defaultSourceId,
+                initialAnalysisSourceId: state.initialAnalysisSourceId,
+                sourceSetRevision: state.sourceSetRevision,
+                deliveryRevision: state.deliveryRevision,
+              },
+            };
+          }
+
           return yield* store.transact<SourceOutcome>(
             assetId,
             configuration.revision,
@@ -481,88 +591,9 @@ export function sourcesLayer(configuration: {
                 return { state, result: reject('candidate-not-ready') };
               const policy = configuration.types[state.asset.assetType];
               if (!policy) return { state, result: reject('unsupported-type') };
-              if (!policy.operations.includes(current.operation))
+              if (!supportsAcceptanceOperation(policy, current.operation, state.asset.assetType))
                 return { state, result: reject('unsupported-operation') };
-              if (
-                (current.operation === 'replace-set' && state.asset.assetType !== 'picture') ||
-                (current.operation === 'replace-one' && state.asset.assetType === 'picture')
-              )
-                return { state, result: reject('unsupported-operation') };
-              const reason =
-                Date.parse(current.expiresAt) <= now
-                  ? 'candidate-expired'
-                  : (policyRejection(current.facts, policy) ??
-                    (similarAspectRatios(
-                      [...state.sources.map((s) => s.facts), current.facts],
-                      policy.aspectRatioTolerance
-                    )
-                      ? undefined
-                      : 'aspect-ratio-limit'));
-              if (reason) {
-                current.status = 'rejected';
-                state.nonterminalCandidateCount--;
-                current.reason = reason;
-                return { state, result: result(current), cleanupContext: context };
-              }
-              if (state.sourceSetRevision !== intent.expectedSourceSetRevision)
-                return { state, result: reject('source-set-conflict') };
-              const replaced =
-                current.operation === 'replace-one'
-                  ? state.sources.find((source) => source.sourceId === current.targetSourceId)
-                  : undefined;
-              if (current.operation === 'replace-one' && !replaced)
-                return { state, result: reject('unavailable-source') };
-              const retired =
-                current.operation === 'replace-set' ? state.sources : replaced ? [replaced] : [];
-              if (state.sources.length - retired.length + 1 > policy.maxActiveSources)
-                return { state, result: reject('source-count-limit') };
-              if (retired.length > 0) {
-                state.sources = state.sources.filter(
-                  (source) => !retired.some((prior) => prior.sourceId === source.sourceId)
-                );
-                if (retired.some((prior) => prior.sourceId === state.defaultSourceId))
-                  state.defaultSourceId = current.sourceId;
-              }
-              state.sources.push({
-                sourceId: current.sourceId,
-                facts: current.facts,
-                layout: current.layout,
-              });
-              state.defaultSourceId ??= current.sourceId;
-              state.initialAnalysisSourceId ??= current.sourceId;
-              state.sourceSetRevision = (BigInt(state.sourceSetRevision) + 1n).toString();
-              state.deliveryRevision = (BigInt(state.deliveryRevision) + 1n).toString();
-              current.status = 'accepted';
-              state.nonterminalCandidateCount--;
-              current.sourceSetRevision = state.sourceSetRevision;
-              return {
-                state,
-                result: result(current),
-                cleanupContext: context,
-                ...(retired.length > 0
-                  ? {
-                      retirements: retired.map((source) => ({
-                        sourceId: source.sourceId,
-                        evidenceExpiresAt: new Date(
-                          now + policy.retention.evidenceMs
-                        ).toISOString(),
-                      })),
-                    }
-                  : {}),
-                confirmation: {
-                  context,
-                  id: `source-accepted:${current.sourceId}`,
-                  applicationId: state.asset.applicationId,
-                  assetId,
-                  assetType: state.asset.assetType,
-                  candidateId: id,
-                  sourceId: current.sourceId,
-                  defaultSourceId: state.defaultSourceId,
-                  initialAnalysisSourceId: state.initialAnalysisSourceId,
-                  sourceSetRevision: state.sourceSetRevision,
-                  deliveryRevision: state.deliveryRevision,
-                },
-              };
+              return acceptReadyCandidate(state, current, current.facts, policy);
             },
             { candidateId: id }
           );

@@ -138,24 +138,25 @@ export function translate(
     (value) => Option.getOrUndefined(decodeCloudMetadata(value))
   );
   if (!result.valid) return { _tag: 'Invalid' };
-  const metadata = Option.fromUndefinedOr(result.value);
+  const metadata = result.value;
   const occurrence: Occurrence = {
-    source: Option.isSome(metadata) ? metadata.value.source : legacySource(event.eventType),
+    source: metadata ? metadata.source : legacySource(event.eventType),
     id: event.eventId,
     occurredAt: occurrenceTime(event.timestamp),
   };
   return {
     _tag: 'Translated',
     change: toChange(event, occurrence),
-    ...(Option.isSome(metadata) && metadata.value.correlationid
-      ? { correlationId: metadata.value.correlationid }
-      : {}),
-    ...(Option.isSome(metadata) && metadata.value.causationid
-      ? { causationId: metadata.value.causationid }
-      : {}),
-    ...(Option.isSome(metadata) && metadata.value.causationsource
-      ? { causationSource: metadata.value.causationsource }
-      : {}),
+    ...projectionMetadata(metadata),
+  };
+}
+
+function projectionMetadata(metadata: typeof cloudMetadata.Type | undefined) {
+  if (!metadata) return {};
+  return {
+    ...(metadata.correlationid ? { correlationId: metadata.correlationid } : {}),
+    ...(metadata.causationid ? { causationId: metadata.causationid } : {}),
+    ...(metadata.causationsource ? { causationSource: metadata.causationsource } : {}),
   };
 }
 

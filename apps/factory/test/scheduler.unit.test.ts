@@ -81,6 +81,7 @@ function fixture(
       : undefined;
   });
   let failSelection = false;
+  let now = 0;
   let scheduleReads = 0;
   let beforeRelease: (() => Effect.Effect<void>) | undefined;
   let beforeSave: ((next: ScheduleState) => Effect.Effect<void>) | undefined;
@@ -382,7 +383,7 @@ function fixture(
     Layer.provide(repair ? Layer.succeed(CiRepair, repair) : Layer.empty),
     Layer.provide(Layer.succeed(StartupPermissions, assessPermissions(permissions))),
     Layer.provide(controlledPlanningSafetyLayer),
-    Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(0) })),
+    Layer.provide(Layer.succeed(Time, { now: () => Effect.sync(() => now) })),
     Layer.provideMerge(PlanLive.pipe(Layer.provideMerge(discoveryDeps))),
     Layer.provide(discoveryDeps)
   );
@@ -390,6 +391,9 @@ function fixture(
   return {
     get runtime() {
       return runtime;
+    },
+    setTime: (value: number) => {
+      now = value;
     },
     reopen: async () => {
       await runtime.dispose();
@@ -5566,11 +5570,86 @@ it('reactivates an unstarted repair when the same managed comparison reopens', a
     ]);
 
     closed = false;
-    const reopened = await observeFailure();
-    expect(reopened?.state).toBe('queued');
-    expect(reopened?.action.id).not.toBe(first?.action.id);
+    await f.reopen();
     await tick();
+    expect(launched).toEqual([]);
+    f.setTime(15 * 60 * 1000);
+    await tick();
+    const reopened = f.snapshot().actions?.at(-1);
+    expect(reopened?.state).toBe('running');
+    expect(reopened?.action.id).not.toBe(first?.action.id);
     expect(launched).toEqual([reopened?.action.id]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it('retains a distinct worker-owned failure for a new repair across restart', async () => {
+  const head = 'c'.repeat(40);
+  const advanced = 'd'.repeat(40);
+  const first = 'E2E Tests';
+  const second = 'Container E2E Tests';
+  let currentHead = head;
+  let passing = false;
+  const starts: string[] = [];
+  const f = fixture(undefined, {}, undefined, {
+    observe: () =>
+      Effect.sync(() =>
+        passing
+          ? { kind: 'passing' as const, head: currentHead }
+          : {
+              kind: 'failed' as const,
+              head: currentHead,
+              checks: [currentHead === head ? first : second],
+            }
+      ),
+    run: (repair, comparison) =>
+      Effect.sync(() => {
+        expect(comparison.head).toBe(repair.head);
+        if (repair.head === head && currentHead === advanced)
+          return { kind: 'stopped' as const, attemptedChecks: [first] };
+        starts.push(repair.head);
+        return 'pending';
+      }),
+  });
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [repairSource(head, 'moved', 'old-base', 'new-base', base, state.revision + 1)],
+        })
+      )
+    ).toBe(true);
+    await tick();
+    expect(starts).toEqual([head]);
+    currentHead = advanced;
+    await tick();
+    expect(f.snapshot().actions).toMatchObject([
+      { state: 'published', result: { head } },
+      { state: 'failed', action: { head }, advancedFailure: { head: advanced, checks: [second] } },
+      { state: 'queued', action: { kind: 'ci-repair', head: advanced }, failingChecks: [second] },
+    ]);
+    await f.reopen();
+    await tick();
+    expect(starts).toEqual([head, advanced]);
+    passing = true;
+    await tick();
+    expect(f.snapshot().actions?.at(-1)).toMatchObject({
+      state: 'published',
+      result: { head: advanced, rebase: { previousHead: head, classification: 'complex' } },
+    });
+    expect(ciFailureEvidence(f.snapshot().actions ?? [])).not.toContainEqual(
+      expect.objectContaining({ head: advanced })
+    );
   } finally {
     await f.runtime.dispose();
   }

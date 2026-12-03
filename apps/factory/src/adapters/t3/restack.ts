@@ -594,14 +594,16 @@ export function t3Restacker(
         };
       const phase = reviewDelivery ? ('review' as const) : ('resolve' as const);
       const response = head ? await receipt(observed, phase, head, signal) : null;
-      if (!head || !response)
+      if (!head || !response) {
         return { ...pending, ...(await reconcile(observed, observed.run, phase, signal)) };
-      return {
-        ...pending,
-        ...(saved
-          ? await savedResolution(saved, observed, head, phase, response.outcome, signal)
-          : await acceptResolution(observed, observed.run, head, signal)),
-      };
+      } else {
+        return {
+          ...pending,
+          ...(saved
+            ? await savedResolution(saved, observed, head, phase, response.outcome, signal)
+            : await acceptResolution(observed, observed.run, head, signal)),
+        };
+      }
     },
     review: async (commit: string, signal?: AbortSignal) => {
       const observed = await observe(signal);

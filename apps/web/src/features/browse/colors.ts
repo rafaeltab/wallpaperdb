@@ -3,10 +3,10 @@ import type { ColorSort, ColorTargetName } from '@/lib/graphql/types';
 export type MatchPreference = 'RELAXED' | 'FAVORITE' | 'STRICT';
 export const MATCH_PREFERENCES: readonly MatchPreference[] = ['RELAXED', 'FAVORITE', 'STRICT'];
 export const MATCH_LABELS = { RELAXED: 'Relaxed', FAVORITE: 'Balanced', STRICT: 'Strict' };
-export type ColorPreference = (
+type ColorPreferenceTarget =
   | { color: string; name?: never }
-  | { name: ColorTargetName; color?: never }
-) & {
+  | { name: ColorTargetName; color?: never };
+export type ColorPreference = ColorPreferenceTarget & {
   quality: MatchPreference;
   percent?: number;
 };
@@ -79,35 +79,54 @@ export function colorPreferenceKey(target: ColorPreference): string {
 export function isDistributionPreference(target: ColorPreference): boolean {
   return target.name === 'MONOCHROMATIC' || target.name === 'RAINBOW';
 }
+
+function readMatchPreference(value: object): MatchPreference | undefined {
+  const quality = ('quality' in value ? value.quality : undefined) ?? 'FAVORITE';
+  return quality === 'RELAXED' || quality === 'FAVORITE' || quality === 'STRICT'
+    ? quality
+    : undefined;
+}
+
+function isColorPercentage(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 100 &&
+    value % 10 === 0
+  );
+}
+
+function parsePreferenceTarget(color: unknown, name: unknown): ColorPreferenceTarget | undefined {
+  if ((color === undefined) === (name === undefined)) return undefined;
+  if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) {
+    return { color: color.toUpperCase() };
+  }
+  const option = COLOR_TARGETS.find((option) => option.name === name);
+  return option ? { name: option.name } : undefined;
+}
+
+function parseColorPreference(value: unknown): ColorPreference | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const quality = readMatchPreference(value);
+  if (quality === undefined) return undefined;
+  const percent = 'percent' in value ? value.percent : undefined;
+  const color = 'color' in value ? value.color : undefined;
+  const name = 'name' in value ? value.name : undefined;
+  if (percent !== undefined && !isColorPercentage(percent)) return undefined;
+  const target = parsePreferenceTarget(color, name);
+  if (!target) return undefined;
+  return { ...target, quality, ...(percent === undefined ? {} : { percent }) };
+}
+
 export function parseColorPreferences(input: unknown): ColorPreference[] | undefined {
   if (!Array.isArray(input) || input.length === 0 || input.length > 10) return undefined;
   const preferences: ColorPreference[] = [];
   const entries: unknown[] = input;
   for (const value of entries) {
-    if (typeof value !== 'object' || value === null) return undefined;
-    const quality = ('quality' in value ? value.quality : undefined) ?? 'FAVORITE';
-    if (quality !== 'RELAXED' && quality !== 'FAVORITE' && quality !== 'STRICT') return undefined;
-    const percent = 'percent' in value ? value.percent : undefined;
-    const color = 'color' in value ? value.color : undefined;
-    const name = 'name' in value ? value.name : undefined;
-    if (
-      percent !== undefined &&
-      (typeof percent !== 'number' ||
-        !Number.isInteger(percent) ||
-        percent < 0 ||
-        percent > 100 ||
-        percent % 10 !== 0)
-    )
-      return undefined;
-    if ((color === undefined) === (name === undefined)) return undefined;
-    const amount = percent === undefined ? {} : { percent };
-    if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) {
-      preferences.push({ color: color.toUpperCase(), quality, ...amount });
-    } else {
-      const option = COLOR_TARGETS.find((option) => option.name === name);
-      if (!option) return undefined;
-      preferences.push({ name: option.name, quality, ...amount });
-    }
+    const preference = parseColorPreference(value);
+    if (!preference) return undefined;
+    preferences.push(preference);
   }
   if (new Set(preferences.map(colorPreferenceKey)).size !== preferences.length) return undefined;
   return preferences.reduce((sum, target) => sum + (target.percent ?? 0), 0) <= 100

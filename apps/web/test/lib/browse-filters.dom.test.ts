@@ -143,4 +143,11 @@ describe('advanced browse color preferences', () => {
   )('does not admit malformed or over-budget URL preferences %j', ({ colors }) => {
     expect(parseBrowseSearch({ colors }).colors).toBeUndefined();
   });
+  it('rejects duplicate URL colors after normalizing hex case', () => {
+    const state = parseBrowseSearch({
+      colors: [{ color: '#004aff' }, { color: '#004AFF' }],
+    });
+
+    expect(state.colors).toBeUndefined();
+  });
 });

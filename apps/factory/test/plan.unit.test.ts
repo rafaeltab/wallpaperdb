@@ -780,6 +780,7 @@ it.each([
   'stale',
   'paused',
   'rejected',
+  'mixed-empty-additions',
   'unverifiable',
   'eligible',
   'no-eligible',
@@ -813,6 +814,8 @@ it.each([
                   );
                 if (outcome === 'stale' || outcome === 'paused')
                   return Effect.succeed({ kind: outcome });
+                if (outcome === 'mixed-empty-additions')
+                  return Effect.succeed({ ...proposal, additions: [] });
                 return Effect.succeed(
                   outcome === 'no-eligible'
                     ? { selected: [], deferred: [] }

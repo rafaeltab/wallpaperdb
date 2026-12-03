@@ -74,7 +74,6 @@ export function reconcileStages(
           yield* recoverLandedPublication(
             store,
             execution,
-            issues,
             intent,
             observation.threadId,
             authority,
@@ -327,14 +326,21 @@ function readiness(
 
 function retainPublication(
   store: JobStore,
-  pr: Extract<PullRequestObservation, { kind: 'found' }>
+  pr: Extract<PullRequestObservation, { kind: 'found' }>,
+  expectedClaimCount?: number
 ) {
   return Effect.gen(function* () {
     const number = pr.number;
     if (!number) return;
     for (;;) {
       const state = yield* store.readControl();
-      if (state.publication || state.released || state.cancelled) return;
+      if (
+        state.publication ||
+        state.released ||
+        state.cancelled ||
+        (expectedClaimCount !== undefined && state.claimed.length !== expectedClaimCount)
+      )
+        return;
       if (
         yield* store.saveControl({
           ...state,
@@ -363,7 +369,6 @@ function matchingPublication(
 function recoverLandedPublication(
   store: JobStore,
   execution: Execution,
-  issues: Issues,
   intent: Intent,
   threadId: string,
   authority: Control,
@@ -371,38 +376,51 @@ function recoverLandedPublication(
 ) {
   return Effect.gen(function* () {
     const waiting = yield* currentStage(store);
+    if (!waiting || waiting.threadId !== threadId) return;
+    const delivered = yield* claimedPublicationStage(store, waiting, authority);
+    if (!delivered) return;
+    const evidence = yield* execution.inspectStage(intent, delivered, 'settled-publication');
     if (
-      waiting?.stage !== 'publication' ||
-      waiting.ciRepair ||
-      waiting.threadId !== threadId ||
-      waiting.index < (authority.restart?.index ?? 0) ||
-      !authority.claimed.includes(stageDeliveryIndex(waiting))
+      completedEvidence(evidence) &&
+      !evidence.unexpectedBase &&
+      !evidence.dependencies &&
+      landed.comparisonTargetMatched &&
+      matchingPublication(landed, evidence, true) &&
+      (yield* associateStage(store, evidence, delivered, waiting.index))
     )
-      return;
-    const evidence = yield* execution.inspectStage(intent, waiting, 'settled-publication');
-    if (!completedEvidence(evidence) || evidence.unexpectedBase || evidence.dependencies) return;
-    const publication = yield* issues.pullRequest(intent, 'comparison');
-    if (
-      matchingPublication(publication, evidence, true) &&
-      publication.url === landed.url &&
-      publication.commit === landed.commit &&
-      (yield* associateStage(store, evidence, waiting))
-    )
-      yield* retainPublication(store, publication);
+      yield* retainPublication(store, landed, authority.claimed.length);
+  });
+}
+
+export function claimedPublicationStage(store: JobStore, latest: StageRequest, control: Control) {
+  return Effect.gen(function* () {
+    // An unsent continuation leaves the last claimed publication authoritative.
+    for (let index = latest.index; index >= (control.restart?.index ?? 0); index--) {
+      const request = index === latest.index ? latest : yield* store.readStage(index);
+      if (
+        request?.stage !== 'publication' ||
+        request.ciRepair ||
+        request.threadId !== latest.threadId
+      )
+        break;
+      if (control.claimed.includes(stageDeliveryIndex(request))) return request;
+    }
+    return null;
   });
 }
 
 export function associateStage(
   store: JobStore,
   evidence: StageEvidence | null,
-  request: StageRequest
+  request: StageRequest,
+  currentIndex = request.index
 ) {
   return Effect.gen(function* () {
     if (!associatedRun(evidence, request)) return null;
     const current = yield* currentStage(store);
     const control = yield* store.readControl();
     if (
-      current?.index !== request.index ||
+      current?.index !== currentIndex ||
       control.cancelled ||
       control.released ||
       !stageRunOrder(current, control, {

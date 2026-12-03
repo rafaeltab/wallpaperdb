@@ -575,6 +575,8 @@ export type PullRequestObservation =
       };
       readonly ready: boolean;
       readonly landed: boolean;
+      /** A landing read also verified the target expected for this job's comparison. */
+      readonly comparisonTargetMatched?: boolean;
       readonly lifecycle?: string;
       /** Explicit closure or external divergence. Never grants readiness. */
       readonly manualRecovery?: boolean;

@@ -747,6 +747,10 @@ it.each([
   'matching',
   'adopted-answer',
   'adopted-during-inspection',
+  'unsent-reconciliation',
+  'successor-claimed-during-inspection',
+  'comparison-absent-after-landing',
+  'different-target',
   'different-head',
   'missing',
   'unclaimed',
@@ -811,6 +815,21 @@ it.each([
         else f.state({ afterInspection: adoption });
         f.state({ run: 4 });
       }
+      if (
+        receipt === 'unsent-reconciliation' ||
+        receipt === 'successor-claimed-during-inspection'
+      ) {
+        f.state({ accepted: true, idle: true, publicationAbsent: true });
+        expect(await f.status()).toMatchObject({
+          delivery: { activity: 'continuation-pending' },
+        });
+        const successor = await Effect.runPromise(store.readStage(3));
+        if (!successor) throw new Error('Expected the reserved reconciliation');
+        expect(successor).toMatchObject({ stage: 'publication', reconciliation: 'state' });
+        f.state({ publicationAbsent: false });
+        if (receipt === 'successor-claimed-during-inspection')
+          f.state({ afterInspection: store.claimStage(successor.index) });
+      }
       const commit = 'b'.repeat(40);
       f.state({
         accepted: receipt !== 'missing' && receipt !== 'run-changed',
@@ -821,6 +840,9 @@ it.each([
           receipt === 'unverified-checkout' ||
           receipt === 'unclaimed',
         checkoutUnverified: receipt === 'unverified-checkout',
+        comparisonAbsent:
+          receipt === 'comparison-absent-after-landing' || receipt === 'different-target',
+        comparisonTargetMatched: receipt !== 'different-target',
         runAfterInspection: receipt === 'run-changed' ? 4 : undefined,
         prCommit: receipt === 'different-head' ? 'c'.repeat(40) : commit,
       });
@@ -842,6 +864,12 @@ it.each([
         expect((await Effect.runPromise(store.readControl())).retirement).toBeUndefined();
         f.state({ accepted: true });
       }
+      if (receipt === 'successor-claimed-during-inspection') {
+        expect(await f.status()).toMatchObject({ delivery: { landed: false, active: true } });
+        expect(f.releases).toEqual([]);
+        expect((await Effect.runPromise(store.readControl())).publication).toBeUndefined();
+        f.state({ run: 4 });
+      }
       const retired = await f.status();
       expect(retired).toMatchObject({ delivery: { landed: true, active: false } });
       expect(f.releases).toEqual([757]);
@@ -849,7 +877,10 @@ it.each([
         receipt === 'unclaimed' ? ['review'] : ['review', 'publication']
       );
       expect((await Effect.runPromise(store.readControl())).publication).toEqual(
-        receipt !== 'different-head' && receipt !== 'missing' && receipt !== 'unclaimed'
+        receipt !== 'different-head' &&
+          receipt !== 'different-target' &&
+          receipt !== 'missing' &&
+          receipt !== 'unclaimed'
           ? { pr: 999, url: 'https://github.com/rafaeltab/wallpaperdb/pull/999', commit }
           : undefined
       );

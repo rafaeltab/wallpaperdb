@@ -1693,7 +1693,9 @@ it('rejects a locally advertised main base absent from authenticated repository 
   }
 });
 
-it('retains the original review association when a managed rebase follows a legacy replay', async () => {
+it.each(['changes the comparison', 'keeps the comparison'] as const)(
+  'retains the original legacy review association when a managed rebase %s',
+  async (change) => {
   let managed: readonly CleanRebase[] = [];
   const f = await fixture({ managedRebases: Effect.sync(() => managed) });
   const intent = {
@@ -1714,22 +1716,17 @@ it('retains the original review association when a managed rebase follows a lega
     if (legacy.kind !== 'found' || !legacy.base) throw new Error('Missing legacy publication');
     expect(legacy).toMatchObject({ ready: true, reviewedCommit: f.c });
 
-    const head = f.git(
-      'commit-tree',
-      `${legacy.commit}^{tree}`,
-      '-p',
-      f.host.base,
-      '-m',
-      'Rebased'
-    );
-    f.git(
-      'push',
-      `--force-with-lease=refs/heads/C:${legacy.commit}`,
-      'origin',
-      `${head}:refs/heads/C`
-    );
-    if (!f.readGitHub) throw new Error('Missing fixture GitHub transport');
-    await f.readGitHub(['pr', 'edit', '104', '--repo', 'rafaeltab/wallpaperdb', '--base', 'main']);
+    const noChange = change === 'keeps the comparison';
+    const target = noChange ? legacy.base : 'main';
+    const head = noChange
+      ? legacy.commit
+      : f.git('commit-tree', `${legacy.commit}^{tree}`, '-p', f.host.base, '-m', 'Rebased');
+    if (!noChange) {
+      f.git('push', `--force-with-lease=refs/heads/C:${legacy.commit}`, 'origin', `${head}:refs/heads/C`);
+      if (!f.readGitHub) throw new Error('Missing fixture GitHub transport');
+      await f.readGitHub(['pr', 'edit', '104', '--repo', 'rafaeltab/wallpaperdb', '--base', target]);
+    }
+
     managed = [
       {
         pr: 104,
@@ -1739,17 +1736,18 @@ it('retains the original review association when a managed rebase follows a lega
         previousHead: legacy.commit,
         previousTarget: legacy.base,
         onto: f.host.base,
-        target: 'main',
+        target,
         previousChecks: [],
       },
     ];
     expect(await Effect.runPromise(f.issues.pullRequest(intent))).toMatchObject({
       kind: 'found',
       commit: head,
-      base: 'main',
+      base: target,
       reviewedCommit: f.c,
     });
   } finally {
     await f.close();
   }
-});
+  }
+);

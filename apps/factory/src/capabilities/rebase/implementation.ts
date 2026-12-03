@@ -44,6 +44,12 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       }
       if (target === topic.branch) return failed('A PR cannot target its own branch');
 
+      const observedHistory = yield* host.targetHistory(topic);
+      if (observedHistory.kind === 'changed') return pending;
+      if (observedHistory.kind === 'incomplete')
+        return failed('Could not establish the old target history');
+      if ((yield* git.remoteHead(topic.target)) !== topic.targetHead) return pending;
+
       const olderBaseHeads = history
         .filter((rebase) => rebase.branch === topic.target && rebase.head !== rebase.previousHead)
         .map((rebase) => rebase.previousHead);
@@ -57,6 +63,7 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         topic.targetHead,
         ...(oldTopicBase ? [oldTopicBase.onto] : []),
         ...olderBaseHeads,
+        ...observedHistory.previousHeads,
       ]);
       if (!boundary) return failed('Could not establish a unique old replay boundary');
       return checkpoint({
@@ -79,6 +86,20 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       if (request.destination.kind === 'branch') return remote;
       const pull = yield* host.observe(request.destination.pr);
       return writable(pull) && pull.branch === target && pull.head === remote ? remote : undefined;
+    });
+
+  const destinationStillValid = (
+    request: RebaseRequest,
+    target: string,
+    onto: string,
+    replayPublished: boolean
+  ) =>
+    Effect.gen(function* () {
+      const current = yield* destinationHead(request, target);
+      if (current === onto) return true;
+      return (
+        replayPublished && current !== undefined && (yield* git.boundary(current, [onto])) === onto
+      );
     });
 
   const publish = (
@@ -106,16 +127,12 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       if ((yield* git.remoteHead(branch)) !== head || current.head !== head) return pending;
       if (!writable(current) || current.branch !== branch)
         return failed('Published PR is no longer writable');
+      const replayPublished = head !== expectedHead;
+      if (!(yield* destinationStillValid(request, target, onto, replayPublished)))
+        return replayPublished ? pending : failed('Pinned destination comparison changed');
       if (current.target !== target) {
         if (current.target !== previousTarget)
           return failed('Published PR was retargeted by another writer');
-        const liveBase = yield* destinationHead(request, target);
-        if (liveBase !== onto) {
-          if (head === expectedHead) return failed('Pinned destination comparison changed');
-          // Our push is already visible. Keep reconciliation ownership if
-          // the destination diverged, and accept a forward move on the same ref.
-          if (!liveBase || (yield* git.boundary(liveBase, [onto])) !== onto) return pending;
-        }
         yield* host.retarget(current.pr, target);
         current = yield* host.observe(request.topic.pr);
         if (

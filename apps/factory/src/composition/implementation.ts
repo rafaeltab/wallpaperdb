@@ -62,6 +62,7 @@ import {
   Scheduler,
   SchedulerLive,
   capacityOccupied,
+  publishedRebases,
   JobPool,
   ScheduleStore,
   ScheduleObservations,
@@ -277,9 +278,14 @@ export async function startFactory(
     const readyPrerequisites = (numbers?: readonly number[]) =>
       Effect.gen(function* () {
         const result: VerifiedPrerequisite[] = [];
-        for (const admission of (yield* scheduleStore.read()).admissions) {
+        const state = yield* scheduleStore.read();
+        const rebases = publishedRebases(state.actions ?? []);
+        for (const admission of state.admissions) {
           if (numbers && !numbers.includes(admission.issue)) continue;
-          const assertion = readyAssertion(yield* (yield* pool.job(admission.issue)).status());
+          const assertion = readyAssertion(
+            yield* (yield* pool.job(admission.issue)).status(),
+            rebases
+          );
           if (assertion) result.push(assertion);
         }
         return result;
@@ -289,6 +295,9 @@ export async function startFactory(
       github(args, signal, 'background');
     let ciPolicyUrl: string | undefined;
     const scheduleStore = fileScheduleStore(configuration.FACTORY_STATE);
+    const managedRebases = scheduleStore
+      .read()
+      .pipe(Effect.map((state) => publishedRebases(state.actions ?? [])));
     const ignoredCiChecks = scheduleStore
       .read()
       .pipe(Effect.map((state) => state.ignoredCiChecks ?? []));
@@ -303,6 +312,7 @@ export async function startFactory(
       base: configuration.FACTORY_BASE,
       prerequisites: configuration.FACTORY_PREREQUISITES,
       readyPrerequisites: prerequisites,
+      managedRebases,
       admitRecovery: (issue) => recoveryAdmission(issue),
       joins: {
         observations: executionObservations,
@@ -899,10 +909,33 @@ export async function startFactory(
   }
 }
 
-function readyAssertion(status: Status): VerifiedPrerequisite | null {
+function readyAssertion(
+  status: Status,
+  rebases: ReturnType<typeof publishedRebases>
+): VerifiedPrerequisite | null {
   if (status.kind !== 'job') return null;
   const pr = status.prerequisite;
-  if (!pr) return null;
+  if (!pr) {
+    // An independently reviewed implementation can publish before its status
+    // observer saves ready CI. The managed rebase records the prior head's checks.
+    const receipt = status.publication;
+    if (
+      !receipt ||
+      !rebases.some(
+        (rebase) =>
+          rebase.pr === receipt.pr &&
+          rebase.branch === status.intent.branch &&
+          rebase.previousHead === receipt.commit
+      )
+    )
+      return null;
+    return {
+      issue: status.intent.issue,
+      pr: receipt.pr,
+      commit: receipt.commit,
+      branch: status.intent.branch,
+    };
+  }
   return {
     issue: status.intent.issue,
     pr: Number(pr.url.split('/').at(-1)),

@@ -146,6 +146,18 @@ export function actionRunner(
             : pullResult(action.destination, plan);
         if (!topic || !destination)
           return { kind: 'failed', reason: 'Published rebase input is unavailable' } as const;
+        const otherWriter = plan.some(
+          (record) =>
+            record.state === 'running' &&
+            record.action.kind === 'rebase' &&
+            record.action.id !== action.id &&
+            record.progress !== undefined &&
+            (pullResult(record.action.topic, plan)?.pr === topic.pr ||
+              (destination.kind === 'pr'
+                ? pullResult(record.action.topic, plan)?.pr === destination.pr
+                : record.progress.comparison.branch === destination.branch))
+        );
+        if (otherWriter) return { kind: 'pending' } as const;
         const outcome = yield* managedRebase.advance(
           { topic, destination },
           progress,

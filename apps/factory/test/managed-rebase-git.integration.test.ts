@@ -47,6 +47,32 @@ it('replays only the topic suffix in an isolated worktree', async () => {
   expect(await git(['worktree', 'list', '--porcelain'])).not.toContain('detached');
 });
 
+it('retains the old fork point when the parent PR has already been rebased', async () => {
+  const { git, main, boundary, expectedHead, onto, source } = await repository();
+  const parent = await Effect.runPromise(
+    source.replay({ boundary: main, expectedHead: boundary, onto })
+  );
+  if (parent.kind !== 'replayed') throw new Error('Parent replay failed');
+  expect(await Effect.runPromise(source.publish('old-base', boundary, parent.head))).toBe(
+    'published'
+  );
+  const oldForkPoint = await Effect.runPromise(
+    source.boundary(expectedHead, [parent.head, boundary])
+  );
+  expect(oldForkPoint).toBe(boundary);
+  if (!oldForkPoint) throw new Error('Fork point unavailable');
+  const child = await Effect.runPromise(
+    source.replay({
+      boundary: oldForkPoint,
+      expectedHead,
+      onto: parent.head,
+    })
+  );
+  if (child.kind !== 'replayed') throw new Error('Child replay failed');
+  expect(await git(['rev-parse', child.head + '^'])).toBe(parent.head);
+  expect(await git(['diff', '--name-only', parent.head, child.head])).toBe('topic');
+});
+
 it('preserves a concurrent push when the expected head lease is rejected', async () => {
   const { git, boundary, expectedHead, onto, commit, source } = await repository();
   const result = await Effect.runPromise(source.replay({ boundary, expectedHead, onto }));

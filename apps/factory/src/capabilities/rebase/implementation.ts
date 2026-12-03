@@ -74,7 +74,7 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
   const pin = (request: RebaseRequest, history: readonly CleanRebase[]) =>
     Effect.gen(function* () {
       const topic = yield* host.observe(request.topic.pr);
-      if (!writable(topic) || topic.head !== request.topic.head)
+      if (!writable(topic) || topic.branch === 'main' || topic.head !== request.topic.head)
         return failed('Topic PR no longer has the proposed open comparison');
       if ((yield* git.remoteHead(topic.branch)) !== topic.head) return pending;
       const destination = request.destination;
@@ -136,8 +136,11 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       if (remote !== topic.head) return pending;
       if (topic.target !== previousTarget && topic.target !== target)
         return failed('Topic PR was retargeted by another writer');
-      if (remote !== head) {
-        if (remote !== expectedHead) return failed('Topic head changed before publication');
+      if (remote !== head && remote !== expectedHead)
+        return failed('Topic head changed before publication');
+      // Validate the pinned destination before pushing or changing the target.
+      // An already reconciled publication remains complete if its base advances.
+      if (remote !== head || topic.target !== target) {
         if ((yield* git.remoteHead(target)) !== onto)
           return failed('Pinned destination head changed');
         if (request.destination.kind === 'pr') {
@@ -145,8 +148,9 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
           if (!writable(destination) || destination.branch !== target || destination.head !== onto)
             return failed('Destination PR changed before publication');
         }
-        if ((yield* git.publish(branch, expectedHead, head)) === 'lease-rejected') return pending;
       }
+      if (remote !== head && (yield* git.publish(branch, expectedHead, head)) === 'lease-rejected')
+        return pending;
 
       let current = yield* host.observe(request.topic.pr);
       if ((yield* git.remoteHead(branch)) !== head || current.head !== head) return pending;

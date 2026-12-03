@@ -9,3 +9,4 @@ export type {
   RebaseProgress,
   RebaseRequest,
 } from './implementation.js';
+export { rebaseLineage } from './history.js';

@@ -8,4 +8,6 @@ A clean rebase skips fresh local validation and review. The agent reports whethe
 
 Existing PRs can rebase as soon as the preceding rebase publishes. Native GitHub stack registration follows publication, and a registration-only failure can be reported while work continues on a valid base.
 
+During the [clean-rebase rollout](https://github.com/rafaeltab/wallpaperdb/issues/914), this policy applies to explicit rebase actions. Factory saves the pinned comparison and then the clean replay head before publishing. A later rebase can consume the published result after Git and GitHub confirm the head and target, even while the checks shown on the board are running. The existing CI policy still controls eligibility for new implementation. The retained join path follows its existing review policy until cutover.
+
 This replaces the managed-rebase review and CI rules in [ADR 0003](0003-linearize-verified-unmerged-prerequisites.md) and [ADR 0009](0009-verify-main-rebases-and-review-reconstructed-heads.md). The decision in ADR 0009 about an implementation agent incorporating newer main history remains separate.

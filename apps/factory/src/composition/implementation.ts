@@ -1,4 +1,9 @@
-import { ManagedRebaseLive, RebaseHosting, RebaseSource } from '../capabilities/rebase/index.js';
+import {
+  ManagedRebaseLive,
+  RebaseHosting,
+  RebaseResolver,
+  RebaseSource,
+} from '../capabilities/rebase/index.js';
 import { gitRebaseSource } from '../adapters/git/index.js';
 import { ExecutionConfiguration } from '../capabilities/job/index.js';
 import {
@@ -92,6 +97,7 @@ import {
   t3PermissionObservations,
   t3Observations,
   t3ObserverCredential,
+  t3RebaseResolver,
 } from '../adapters/t3/index.js';
 import { ReconciliationReset, ReconciliationResetLive } from '../capabilities/board/index.js';
 import { factoryServer } from '../http/index.js';
@@ -470,7 +476,22 @@ export async function startFactory(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(RebaseSource, gitRebaseSource(project)),
-            Layer.succeed(RebaseHosting, githubRebaseHosting(github))
+            Layer.succeed(RebaseHosting, githubRebaseHosting(github)),
+            Layer.succeed(
+              RebaseResolver,
+              t3RebaseResolver({
+                project,
+                directory: resolve(configuration.FACTORY_STATE, 'managed-conflicts'),
+                binary: configuration.FACTORY_T3_BINARY,
+                projectId: configuration.FACTORY_T3_PROJECT_ID,
+                mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
+                mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+                observations: executionObservations,
+                readExecution: async () =>
+                  (await Effect.runPromise(scheduleStore.read())).execution,
+                reconciliationLimit: configuration.FACTORY_AGENT_RECONCILIATION_LIMIT,
+              })
+            )
           )
         )
       ),

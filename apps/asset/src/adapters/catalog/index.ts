@@ -179,6 +179,37 @@ const observeProjection =
       observeQuery(original ? 'wallpapers' : 'variants', original ? 'upsert' : 'insert')
     );
   };
+type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
+
+async function projectProfilePicture(
+  tx: Transaction,
+  input: Extract<ReturnType<typeof resolveInput>, { kind: 'profile' }>
+) {
+  if (input.asset)
+    await tx
+      .insert(profilePictureAssets)
+      .values({
+        ...input.asset,
+        profileId: input.profile.id,
+        createdAt: new Date(input.asset.createdAt),
+      })
+      .onConflictDoNothing();
+  const head = {
+    profileId: input.profile.id,
+    version: input.profile.version,
+    pictureId: input.profile.pictureId,
+    updatedAt: new Date(input.profile.updatedAt),
+  };
+  await tx
+    .insert(profilePictureHeads)
+    .values(head)
+    .onConflictDoUpdate({
+      target: profilePictureHeads.profileId,
+      set: head,
+      setWhere: lt(profilePictureHeads.version, input.profile.version),
+    });
+}
+
 const implementations = Layer.effectContext(
   Effect.gen(function* () {
     const { pool, assetBuckets } = yield* CatalogResources;
@@ -201,29 +232,7 @@ const implementations = Layer.effectContext(
                   .returning();
                 if (inserted.length === 0) return;
                 if (input.kind === 'profile') {
-                  if (input.asset)
-                    await tx
-                      .insert(profilePictureAssets)
-                      .values({
-                        ...input.asset,
-                        profileId: input.profile.id,
-                        createdAt: new Date(input.asset.createdAt),
-                      })
-                      .onConflictDoNothing();
-                  const head = {
-                    profileId: input.profile.id,
-                    version: input.profile.version,
-                    pictureId: input.profile.pictureId,
-                    updatedAt: new Date(input.profile.updatedAt),
-                  };
-                  await tx
-                    .insert(profilePictureHeads)
-                    .values(head)
-                    .onConflictDoUpdate({
-                      target: profilePictureHeads.profileId,
-                      set: head,
-                      setWhere: lt(profilePictureHeads.version, input.profile.version),
-                    });
+                  await projectProfilePicture(tx, input);
                   return;
                 }
                 const target =

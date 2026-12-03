@@ -28,6 +28,84 @@ interface Options {
 }
 type Database = ReturnType<typeof drizzle>;
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+async function lockClaimableCleanup(
+  tx: Transaction,
+  candidate: Pick<typeof sourceCleanup.$inferSelect, 'id' | 'assetId'>,
+  now: Date
+) {
+  await tx.select().from(ownedAssets).where(eq(ownedAssets.id, candidate.assetId)).for('update');
+  const [row] = await tx
+    .select()
+    .from(sourceCleanup)
+    .where(eq(sourceCleanup.id, candidate.id))
+    .for('update', { skipLocked: true });
+  if (
+    !row ||
+    !['pending', 'reclaiming'].includes(row.status) ||
+    !row.dueAt ||
+    row.dueAt > now ||
+    row.availableAt > now
+  )
+    return null;
+  return row;
+}
+
+async function expireMatchingCandidates(
+  tx: Transaction,
+  row: typeof sourceCleanup.$inferSelect,
+  state: typeof assetSourceState.$inferSelect.state,
+  now: Date
+) {
+  const rows = await tx
+    .select()
+    .from(sourceCandidates)
+    .where(
+      and(
+        eq(sourceCandidates.assetId, row.assetId),
+        row.target.kind === 'candidate'
+          ? eq(sourceCandidates.candidateId, row.target.candidateId)
+          : row.target.kind === 'source'
+            ? eq(sourceCandidates.sourceId, row.target.sourceId)
+            : sql`false`
+      )
+    );
+  for (const { candidate: pending } of rows) {
+    if (
+      pending.candidateId !==
+        (row.target.kind === 'candidate' ? row.target.candidateId : undefined) &&
+      pending.sourceId !== (row.target.kind === 'source' ? row.target.sourceId : undefined)
+    )
+      continue;
+    if (!['accepted', 'rejected', 'cancelled'].includes(pending.status)) {
+      pending.status = 'rejected';
+      pending.reason =
+        Date.parse(pending.expiresAt) <= now.getTime()
+          ? 'candidate-expired'
+          : 'temporary-input-expired';
+      state.nonterminalCandidateCount--;
+      await tx
+        .update(sourceCandidates)
+        .set({ candidate: pending, terminal: true })
+        .where(
+          and(
+            eq(sourceCandidates.assetId, row.assetId),
+            eq(sourceCandidates.candidateId, pending.candidateId)
+          )
+        );
+      await tx
+        .update(sourceCleanup)
+        .set({ dueAt: sql`least(${sourceCleanup.dueAt}, ${now})` })
+        .where(
+          inArray(sourceCleanup.id, [
+            `candidate:${pending.candidateId}`,
+            `source:${pending.sourceId}`,
+          ])
+        );
+    }
+  }
+  await tx.update(assetSourceState).set({ state }).where(eq(assetSourceState.assetId, row.assetId));
+}
+
 async function finishDeletedAsset(tx: Transaction, assetId: string) {
   const [terminal] = await tx
     .select({ id: assetDeletions.assetId })
@@ -176,24 +254,8 @@ export function cleanupPostgresLayer(options: Options) {
               )[] = [];
               for (const candidate of candidates) {
                 const transition = await db.transaction(async (tx) => {
-                  await tx
-                    .select()
-                    .from(ownedAssets)
-                    .where(eq(ownedAssets.id, candidate.assetId))
-                    .for('update');
-                  const [row] = await tx
-                    .select()
-                    .from(sourceCleanup)
-                    .where(eq(sourceCleanup.id, candidate.id))
-                    .for('update', { skipLocked: true });
-                  if (
-                    !row ||
-                    !['pending', 'reclaiming'].includes(row.status) ||
-                    !row.dueAt ||
-                    row.dueAt > now ||
-                    row.availableAt > now
-                  )
-                    return null;
+                  const row = await lockClaimableCleanup(tx, candidate, now);
+                  if (!row) return null;
                   const target = row.target;
                   if (target.kind === 'source') {
                     const protectedReads = await tx
@@ -234,61 +296,7 @@ export function cleanupPostgresLayer(options: Options) {
                       .where(eq(sourceCleanup.id, row.id));
                     return { outcome: 'quarantined' as const, work: identity(row) };
                   }
-                  if (record) {
-                    const state = record.state;
-                    const rows = await tx
-                      .select()
-                      .from(sourceCandidates)
-                      .where(
-                        and(
-                          eq(sourceCandidates.assetId, row.assetId),
-                          row.target.kind === 'candidate'
-                            ? eq(sourceCandidates.candidateId, row.target.candidateId)
-                            : row.target.kind === 'source'
-                              ? eq(sourceCandidates.sourceId, row.target.sourceId)
-                              : sql`false`
-                        )
-                      );
-                    for (const { candidate: pending } of rows) {
-                      if (
-                        pending.candidateId !==
-                          (row.target.kind === 'candidate' ? row.target.candidateId : undefined) &&
-                        pending.sourceId !==
-                          (row.target.kind === 'source' ? row.target.sourceId : undefined)
-                      )
-                        continue;
-                      if (!['accepted', 'rejected', 'cancelled'].includes(pending.status)) {
-                        pending.status = 'rejected';
-                        pending.reason =
-                          Date.parse(pending.expiresAt) <= now.getTime()
-                            ? 'candidate-expired'
-                            : 'temporary-input-expired';
-                        state.nonterminalCandidateCount--;
-                        await tx
-                          .update(sourceCandidates)
-                          .set({ candidate: pending, terminal: true })
-                          .where(
-                            and(
-                              eq(sourceCandidates.assetId, row.assetId),
-                              eq(sourceCandidates.candidateId, pending.candidateId)
-                            )
-                          );
-                        await tx
-                          .update(sourceCleanup)
-                          .set({ dueAt: sql`least(${sourceCleanup.dueAt}, ${now})` })
-                          .where(
-                            inArray(sourceCleanup.id, [
-                              `candidate:${pending.candidateId}`,
-                              `source:${pending.sourceId}`,
-                            ])
-                          );
-                      }
-                    }
-                    await tx
-                      .update(assetSourceState)
-                      .set({ state })
-                      .where(eq(assetSourceState.assetId, row.assetId));
-                  }
+                  if (record) await expireMatchingCandidates(tx, row, record.state, now);
                   const leaseId = randomUUID();
                   await tx
                     .update(sourceCleanup)

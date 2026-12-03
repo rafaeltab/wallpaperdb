@@ -20,11 +20,11 @@ import {
   changedRebase,
   includedIssues,
   matchesImplementationBase,
+  repairComparison,
   unchangedRebaseBaseReason,
 } from './action-plan.js';
 import type { ManagedRebase, RebaseProgress } from '../rebase/index.js';
-import type { JobPool } from './contract.js';
-import type { CiRepair } from './contract.js';
+import type { CiRepair, JobPool } from './contract.js';
 
 type Resolution =
   | { readonly kind: 'resolved'; readonly command: Start }
@@ -181,11 +181,9 @@ export function actionRunner(
     observeRepair: (comparison, repair) =>
       ciRepair?.observe(comparison, repair) ?? Effect.succeed({ kind: 'pending' }),
     runRepair: (repair, plan, options) => {
-      const result = publicationFor(repair.dependsOn[0], plan);
-      if (!result?.rebase || result.pr !== repair.pr || result.head !== repair.head)
-        return Effect.succeed({ kind: 'stopped', attemptedChecks: [] });
-      const { rebase, ...pull } = result;
-      return ciRepair?.run(repair, { ...pull, ...rebase }, options) ?? Effect.succeed('pending');
+      const comparison = repairComparison(plan, repair);
+      if (!comparison) return Effect.succeed({ kind: 'stopped', attemptedChecks: [] });
+      return ciRepair?.run(repair, comparison, options) ?? Effect.succeed('pending');
     },
     canReleaseRepair: (repair, comparison) =>
       ciRepair?.canReleaseWorker?.(repair, comparison) ?? Effect.succeed(true),

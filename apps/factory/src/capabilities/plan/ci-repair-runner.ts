@@ -9,31 +9,35 @@ export const CiRepairLive = Layer.effect(
     const checks = yield* CiRepairChecks;
     const worker = yield* CiRepairWorker;
     const source = yield* RebaseSource;
+    const observe: CiRepair['observe'] = (comparison, repair) =>
+      Effect.gen(function* () {
+        const observed = yield* checks.observe(comparison, repair !== undefined);
+        if (
+          (observed.kind !== 'passing' && observed.kind !== 'failed') ||
+          observed.head === comparison.head
+        )
+          return observed;
+        if (!repair) return { kind: 'superseded' } as const;
+        const ownership = yield* worker.ownsHead(repair, comparison, observed.head);
+        if (ownership === 'verified') return observed;
+        return { kind: ownership === 'foreign' ? 'superseded' : 'pending' } as const;
+      });
     return {
-      observe: (comparison, repair) =>
-        Effect.gen(function* () {
-          const observed = yield* checks.observe(comparison, repair !== undefined);
-          if (
-            (observed.kind !== 'passing' && observed.kind !== 'failed') ||
-            observed.head === comparison.head
-          )
-            return observed;
-          if (!repair) return { kind: 'superseded' } as const;
-          const ownership = yield* worker.ownsHead(repair, comparison, observed.head);
-          if (ownership === 'verified') return observed;
-          return { kind: ownership === 'foreign' ? 'superseded' : 'pending' } as const;
-        }),
+      observe,
       run: (repair, comparison, { allowLaunch, retainFailures, authorizeLaunch }) =>
         Effect.gen(function* () {
           const preflight = Effect.gen(function* () {
             // Prepare the local object before the final head and policy observation.
             if (allowLaunch) yield* source.boundary(comparison.head, [comparison.head]);
-            const current = yield* checks.observe(comparison, true);
+            const current = yield* observe(comparison, repair);
             const failed = current.kind === 'failed' ? current : undefined;
-            const retained =
-              failed?.head === comparison.head ? yield* retainFailures(failed.checks) : false;
+            const retained = failed ? yield* retainFailures(failed.head, failed.checks) : false;
             return {
-              allowLaunch: allowLaunch && retained && (yield* authorizeLaunch()),
+              allowLaunch:
+                allowLaunch &&
+                failed?.head === comparison.head &&
+                retained &&
+                (yield* authorizeLaunch()),
               trustedHead: failed?.author !== undefined && trustedAuthor(failed.author),
               failingChecks: failed?.checks ?? [],
             };

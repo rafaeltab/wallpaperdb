@@ -376,7 +376,7 @@ it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
       });
     try {
       if (kind === 'unexecutable') await writeFile(binary, '#!/bin/sh\nexit 0\n', { mode: 0o600 });
-      await host.save({ lost: true, parallel: true });
+      await host.save({ lost: true, parallel: true, overrides: { status: 'running' } });
       const first = await open();
       if (kind === 'unconfirmed') {
         expect(await Effect.runPromise(Effect.flip(run(first)))).toMatchObject({
@@ -389,6 +389,36 @@ it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
         expect(
           (await host.calls()).filter((call) => call.binary === 't3' && call.args[1] === 'start')
         ).toHaveLength(1);
+        const git = (...args: string[]) =>
+          execFileSync('git', ['-C', host.repository, ...args], { encoding: 'utf8' }).trim();
+        const rewritten = git(
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.invalid',
+          'commit-tree',
+          git('rev-parse', `${host.base}^{tree}`),
+          '-p',
+          host.base,
+          '-m',
+          'repair'
+        );
+        const branch = git('for-each-ref', '--format=%(refname)', 'refs/heads/factory-ci-repair/');
+        expect(branch).toMatch(/^refs\/heads\/factory-ci-repair\//);
+        await vi.waitFor(async () =>
+          expect(await Effect.runPromise(first.ownsHead(action, comparison, host.base))).toBe(
+            'verified'
+          )
+        );
+        expect(await Effect.runPromise(first.ownsHead(action, comparison, rewritten))).toBe(
+          'pending'
+        );
+        git('update-ref', branch, rewritten, host.base);
+        await vi.waitFor(async () =>
+          expect(await Effect.runPromise(first.ownsHead(action, comparison, rewritten))).toBe(
+            'verified'
+          )
+        );
         await host.save({ lost: true, parallel: true, overrides: { status: 'completed' } });
       } else {
         expect(await Effect.runPromise(run(first))).toEqual({

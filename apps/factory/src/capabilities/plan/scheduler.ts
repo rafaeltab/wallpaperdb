@@ -781,8 +781,12 @@ export const SchedulerLive = Layer.effect(
           );
         }
         if (runner.repairEnabled)
-          yield* reconcileCiRepairs(store, runner, status, (snapshot) =>
-            continuationCapacity(snapshot, batchSlots(snapshot.state))
+          yield* reconcileCiRepairs(
+            store,
+            runner,
+            status,
+            (snapshot) => continuationCapacity(snapshot, batchSlots(snapshot.state)),
+            yield* time.now()
           );
         // Retained branch writers finish before the next receipt-driven pass.
         yield* reconcile();

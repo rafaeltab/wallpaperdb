@@ -1,5 +1,6 @@
 import type {
   ActionRecord,
+  CiRepairAction,
   PlanAction,
   ImplementationAction,
   ConcreteImplementationBase,
@@ -270,6 +271,7 @@ export function failAction(
       ? {
           action: record.action,
           ...(record.failingChecks && { failingChecks: record.failingChecks }),
+          ...(record.advancedFailure && { advancedFailure: record.advancedFailure }),
           ...(record.action.kind === 'ci-repair' &&
             record.state === 'running' && { repairSlot: true }),
           state: 'failed',
@@ -313,6 +315,26 @@ export function changedRebase({ pr, url, head, rebase }: PublishedActionResult) 
   if (!rebase) return undefined;
   const comparison = { pr, url, head, ...rebase };
   return comparisonChanged(comparison) ? comparison : undefined;
+}
+
+export function repairComparison(plan: readonly ActionRecord[], action: CiRepairAction) {
+  const [id] = action.dependsOn;
+  const source = plan.find((entry) => entry.action.id === id);
+  if (source?.state !== 'published' || !source.result.rebase || source.result.pr !== action.pr)
+    return undefined;
+  const { rebase, url, pr, head } = source.result;
+  if (
+    head !== action.head &&
+    !plan.some(
+      (record) =>
+        record.state === 'failed' &&
+        record.action.kind === 'ci-repair' &&
+        record.action.dependsOn[0] === id &&
+        record.advancedFailure?.head === action.head
+    )
+  )
+    return undefined;
+  return { pr, url, head: action.head, ...rebase };
 }
 
 export function reservedRebaseBranches(plan: readonly ActionRecord[]): ReadonlySet<string> {

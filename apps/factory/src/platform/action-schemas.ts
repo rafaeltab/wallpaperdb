@@ -130,6 +130,10 @@ const publishedRebase = z
 const actionFields = {
   action: planActionSchema,
   failingChecks: z.array(z.string()).optional(),
+  advancedFailure: z
+    .object({ head, checks: z.array(z.string()) })
+    .strict()
+    .optional(),
   repairSlot: z.literal(true).optional(),
 };
 export const actionRecordSchema = z.discriminatedUnion('state', [
@@ -148,6 +152,7 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
       state: z.literal('published'),
       publishedRevision: z.number().int().nonnegative().safe().optional(),
       repairRetired: z.literal(true).optional(),
+      repairRecheckAt: z.number().int().nonnegative().safe().optional(),
       result: z
         .object({
           kind: z.literal('published-pr'),

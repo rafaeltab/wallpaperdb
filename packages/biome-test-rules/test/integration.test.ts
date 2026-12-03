@@ -192,6 +192,48 @@ function makeRuleTests(directory: string) {
 	return result.stdout + result.stderr;
 }
 
+test.each(["turbo.json", "turbo.jsonc"])(
+	"root lint reports workspace task definitions in %s",
+	(file) => {
+		const directory = isolatedRepository();
+		try {
+			const originalPath = join(directory, "turbo.json");
+			const path = join(directory, file);
+			const config = JSON.parse(readFileSync(originalPath, "utf8"));
+			if (file === "turbo.jsonc") rmSync(originalPath);
+			const serialize = () => {
+				const json = JSON.stringify(config);
+				return file === "turbo.jsonc"
+					? "// Root Turbo configuration\n" + json.replace(/}$/, ",}")
+					: json;
+			};
+			writeFileSync(path, serialize());
+			mkdirSync(join(directory, "test"));
+			writeFileSync(
+				join(directory, "test/probe.ts"),
+				"export const probe = true;",
+			);
+			copyFileSync(
+				join(repository, "vitest.config.ts"),
+				join(directory, "vitest.config.ts"),
+			);
+			const clean = makeLint(directory, "root", false);
+			expect(clean.status, clean.output).toBe(0);
+
+			config.tasks["@wallpaperdb/asset#test"] = {};
+			writeFileSync(path, serialize());
+
+			const rejected = makeLint(directory, "root", false);
+			expect(rejected.status, rejected.output).toBe(2);
+			expect(rejected.output).toContain(
+				"Move this task definition to its workspace turbo.json.",
+			);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
 test("unit coverage combines with the CRAP TypeScript rule inventory", () => {
 	const directory = isolatedRepository();
 	try {

@@ -132,7 +132,7 @@
             "dependsOn": [
                 "^build",
                 "lint:architecture",
-                "//#lint:turbo-config"
+                "//#lint"
             ],
             "inputs": [
                 "$TURBO_DEFAULT$",
@@ -336,10 +336,11 @@
             "outputs": []
         },
         "//#lint": {
-            "dependsOn": ["//#lint:turbo-config"],
             "inputs": [
                 "test/**",
                 "vitest*.config*",
+                "turbo.json",
+                "turbo.jsonc",
                 "biome.json",
                 "packages/biome-test-rules/test-correctness.json",
                 "packages/biome-test-rules/src/**",
@@ -347,9 +348,6 @@
                 "pnpm-lock.yaml"
             ],
             "outputs": []
-        },
-        "//#lint:turbo-config": {
-            "inputs": ["turbo.json", "turbo.jsonc", "scripts/check-turbo-config.ts"]
         }
     }
 }

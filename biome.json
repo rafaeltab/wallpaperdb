@@ -1,6 +1,20 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.2/schema.json",
   "extends": ["./packages/biome-test-rules/test-correctness.json"],
+  "plugins": [
+    {
+      "path": "./packages/biome-test-rules/src/turbo-task-ownership.grit",
+      "includes": ["turbo.json", "turbo.jsonc"]
+    }
+  ],
+  "overrides": [
+    {
+      "includes": ["turbo.json", "turbo.jsonc"],
+      "json": {
+        "parser": { "allowComments": true, "allowTrailingCommas": true }
+      }
+    }
+  ],
   "vcs": {
     "enabled": true,
     "clientKind": "git",

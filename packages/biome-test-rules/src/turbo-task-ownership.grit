@@ -1,0 +1,18 @@
+engine biome(1.0)
+language json
+
+JsonMember(name = $key) as $member where {
+  $key <: r"\"[^\"]*#[^\"]*\"",
+  $key <: not r"\"//#.*\"",
+  $member <: within JsonRoot(value = JsonObjectValue(json_member_list = [
+    ..., JsonMember(name = $tasks, value = JsonObjectValue(json_member_list = [
+      ..., JsonMember(name = $key), ...
+    ])), ...
+  ])),
+  $tasks <: r"\"tasks\"",
+  register_diagnostic(
+    span = $key,
+    message = "Move this task definition to its workspace turbo.json.",
+    severity = "error"
+  )
+}

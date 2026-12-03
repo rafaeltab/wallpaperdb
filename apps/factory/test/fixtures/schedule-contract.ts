@@ -135,6 +135,9 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
             action: rebaseAction,
             state: 'published',
             publishedRevision: 1,
+            observedFailures: [
+              { head: 'd'.repeat(40), checks: ['Optional audit'], observedRevision: 1 },
+            ],
             result: {
               kind: 'published-pr',
               pr: 102,

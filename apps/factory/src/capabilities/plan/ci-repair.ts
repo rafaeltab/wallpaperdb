@@ -253,10 +253,22 @@ function recordFailure(
   plan: readonly ActionRecord[],
   source: RepairSource,
   observation: ObservedCiFailure,
-  revision: number
+  revision: number,
+  ignored: readonly string[]
 ) {
-  const { head, checks } = observation;
+  const { head } = observation;
   const passing = passingRevisions(plan);
+  const publication = plan.find(({ action }) => action.id === source.id);
+  const retained =
+    publication?.state === 'published'
+      ? failuresForPublication(publication, passing).flatMap((failure) =>
+          failure.head === head ? failure.checks : []
+        )
+      : [];
+  const checks = [...new Set([...observation.checks, ...retained])].filter(
+    (name) => !ignored.includes(name)
+  );
+  if (!checks.length) return { plan, record: undefined };
   const attempts = repairsFor(plan, source.id);
   const last = latestAttempt(attempts, head);
   const current = activeRepair(last);
@@ -353,7 +365,7 @@ function retainSupersededFailure(
     selected.comparison.branch === live.branch &&
     selected.comparison.url === url
   )
-    return recordFailure(plan, selected, { ...identity, checks }, revision).plan;
+    return recordFailure(plan, selected, { ...identity, checks }, revision, ignored).plan;
 
   const source = knownRepairSource(plan, identity);
   if (!source) return plan;
@@ -518,7 +530,8 @@ function stopRepair(
   action: CiRepairAction,
   attemptedChecks: readonly string[],
   observed: { readonly head: string; readonly checks: readonly string[] },
-  revision: number
+  revision: number,
+  ignored: readonly string[]
 ) {
   const active = activeRepair(plan.find((record) => record.action.id === action.id));
   if (!active) return plan;
@@ -537,7 +550,13 @@ function stopRepair(
   );
   const latest = repairSources(ended).get(action.pr);
   return latest?.id === action.dependsOn[0] && latest.comparison.head === observed.head
-    ? recordFailure(ended, latest, { ...latest.comparison, checks: observed.checks }, revision).plan
+    ? recordFailure(
+        ended,
+        latest,
+        { ...latest.comparison, checks: observed.checks },
+        revision,
+        ignored
+      ).plan
     : ended;
 }
 
@@ -550,8 +569,9 @@ export function retainCiFailure(
   return Effect.gen(function* () {
     for (;;) {
       const state = yield* store.read();
-      const checks = observation.checks.filter((name) => !state.ignoredCiChecks?.includes(name));
-      if (!checks.length) return { state, record: undefined };
+      if (!observation.checks.length) return { state, record: undefined };
+      const ignored = state.ignoredCiChecks ?? [];
+      const checks = observation.checks.filter((name) => !ignored.includes(name));
       const plan = state.actions ?? [];
       const selected = repairSources(plan).get(observation.pr);
       const source =
@@ -573,7 +593,7 @@ export function retainCiFailure(
       const applicable = { ...observation, checks };
       const { plan: actions, record } =
         source.comparison.head === observation.head
-          ? recordFailure(current, source, applicable, state.revision + 1)
+          ? recordFailure(current, source, applicable, state.revision + 1, ignored)
           : {
               plan: retainChangedHeadFailure(
                 current,
@@ -584,6 +604,7 @@ export function retainCiFailure(
               ),
               record: undefined,
             };
+      if (!checks.length && !record && actions === current) return { state, record: undefined };
       if (actions === plan) return { state, record };
       const next = { ...state, revision: state.revision + 1, actions };
       if (yield* store.save(next)) return { state: next, record };
@@ -743,9 +764,10 @@ export function reconcileCiRepairs(
           const last = latestAttempt(attempts, head);
           const existing = activeRepair(last);
           const active = existing?.action.kind === 'ci-repair' ? existing.action : undefined;
-          const verifyKnownHeadPass =
-            head !== publication.publishedHead ||
-            knownFailures.some((failure) => failure.pr === comparison.pr && failure.head === head);
+          const knownHeadFailure = knownFailures.some(
+            (failure) => failure.pr === comparison.pr && failure.head === head
+          );
+          const verifyKnownHeadPass = head !== publication.publishedHead || knownHeadFailure;
           const witness =
             last ?? (verifyKnownHeadPass ? probeRecord(plan, publication) : undefined);
           const probe =
@@ -781,23 +803,16 @@ export function reconcileCiRepairs(
                     if (restored && (restored.id !== source || restored.comparison.head !== head)) {
                       remaining = restoreRepairSource(remaining, restored, revision);
                       const raw = observedRepairFailure(observed);
-                      const saved = current.find((record) => record.action.id === restored.id);
-                      const retained =
-                        saved?.state === 'published'
-                          ? failuresForPublication(saved, passingRevisions(current)).flatMap(
-                              (failure) => (failure.head === live.head ? failure.checks : [])
-                            )
-                          : [];
-                      const checks = [
-                        ...new Set([...(raw?.head === live.head ? raw.checks : []), ...retained]),
-                      ].filter((name) => !ignored.includes(name));
-                      if (checks.length)
-                        remaining = recordFailure(
-                          remaining,
-                          restored,
-                          { ...restored.comparison, checks },
-                          revision
-                        ).plan;
+                      remaining = recordFailure(
+                        remaining,
+                        restored,
+                        {
+                          ...restored.comparison,
+                          checks: raw?.head === live.head ? raw.checks : [],
+                        },
+                        revision,
+                        ignored
+                      ).plan;
                     }
                   }
                   // Retirement and dependent failure must survive restart together.
@@ -837,9 +852,26 @@ export function reconcileCiRepairs(
             const saved = yield* acceptPass(publication, observed, probe);
             if (saved && active && existing?.state === 'queued')
               yield* runner.releaseRepair(active, comparison);
-            if (saved || existing?.state !== 'running') return;
+            if (saved) return;
           }
-          if (observed.kind === 'pending' && existing?.state !== 'running') return;
+          if (
+            (observed.kind === 'pending' || observed.kind === 'passing') &&
+            existing?.state !== 'running'
+          ) {
+            if (knownHeadFailure && !existing && !retained?.record)
+              yield* replace(source, (records, revision, _, ignored) =>
+                sameRepairSource(repairSources(records).get(comparison.pr), publication)
+                  ? recordFailure(
+                      records,
+                      publication,
+                      { ...comparison, checks: [] },
+                      revision,
+                      ignored
+                    ).plan
+                  : records
+              );
+            return;
+          }
           const readyToRepair =
             observed.kind === 'failed' && observed.head === head ? retained?.record : undefined;
           const current = readyToRepair ?? existing;
@@ -973,7 +1005,8 @@ export function reconcileCiRepairs(
             const failure = { head: finalFailure.head, checks };
             const retained =
               failure.head === head
-                ? recordFailure(records, publication, { ...comparison, checks }, revision).plan
+                ? recordFailure(records, publication, { ...comparison, checks }, revision, ignored)
+                    .plan
                 : recordAdvancedFailure(
                     records,
                     action,
@@ -982,7 +1015,7 @@ export function reconcileCiRepairs(
                     workerVerifiedCi(final)
                   );
             return stop
-              ? stopRepair(retained, action, outcome.attemptedChecks, failure, revision)
+              ? stopRepair(retained, action, outcome.attemptedChecks, failure, revision, ignored)
               : retained;
           };
           if (final?.kind === 'failed') {

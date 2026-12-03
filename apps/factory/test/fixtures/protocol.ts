@@ -83,6 +83,10 @@ export async function runProtocol(
     };
     const args = process.argv.slice(2);
     const apiResource = args[1]?.slice(args[1].lastIndexOf('/') + 1) ?? '';
+    const managedEdit =
+      args[0] === 'api' && args.includes('PATCH')
+        ? /^repos\/rafaeltab\/wallpaperdb\/pulls\/(\d+)$/.exec(args[1])
+        : null;
     // Manual-operation fixtures still serve the background observation queries.
     // Reuse the project protocol without inventing discoverable admissions.
     const observationQuery =
@@ -854,6 +858,7 @@ export async function runProtocol(
       basename(process.argv[1]) === 'gh' &&
       args[0] === 'api' &&
       args[1].includes('/pulls/') &&
+      !managedEdit &&
       (!config.landing ||
         (Number(apiResource) !== config.landing.pr &&
           !Object.hasOwn(config.landing.merges ?? {}, apiResource)))
@@ -872,6 +877,7 @@ export async function runProtocol(
       config.landing &&
       basename(process.argv[1]) === 'gh' &&
       args[0] === 'api' &&
+      !managedEdit &&
       (args[1] === 'repos/rafaeltab/wallpaperdb' ||
         args[1].includes('/compare/') ||
         (args[1].includes('/pulls/') &&
@@ -951,10 +957,6 @@ export async function runProtocol(
       const state = existsSync(statePath)
         ? JSON.parse(readFileSync(statePath, 'utf8'))
         : config.join;
-      const managedEdit =
-        args[0] === 'api' && args.includes('PATCH')
-          ? /^repos\/rafaeltab\/wallpaperdb\/pulls\/(\d+)$/.exec(args[1])
-          : null;
       const number = managedEdit
         ? Number(managedEdit[1])
         : args[0] === 'pr' && args[1] === 'list'

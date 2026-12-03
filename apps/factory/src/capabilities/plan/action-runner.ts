@@ -146,23 +146,27 @@ export function actionRunner(
             : pullResult(action.destination, plan);
         if (!topic || !destination)
           return { kind: 'failed', reason: 'Published rebase input is unavailable' } as const;
-        const otherWriter = plan.some(
-          (record) =>
-            record.state === 'running' &&
-            record.action.kind === 'rebase' &&
-            record.action.id !== action.id &&
-            record.progress !== undefined &&
-            (pullResult(record.action.topic, plan)?.pr === topic.pr ||
-              (destination.kind === 'pr'
-                ? pullResult(record.action.topic, plan)?.pr === destination.pr
-                : record.progress.comparison.branch === destination.branch))
-        );
-        if (otherWriter) return { kind: 'pending' } as const;
         const outcome = yield* managedRebase.advance(
           { topic, destination },
           progress,
           publishedRebases(plan)
         );
+        // Pinning only observes refs. Reserve the concrete comparison before any
+        // replay can publish, so only the earlier checkpoint needs to reconcile.
+        if (outcome.kind === 'checkpoint' && outcome.progress.phase === 'pinned') {
+          const { branch, target } = outcome.progress.comparison;
+          const overlaps = plan.some(
+            (record) =>
+              record.state === 'running' &&
+              record.action.kind === 'rebase' &&
+              record.action.id !== action.id &&
+              record.progress !== undefined &&
+              (record.progress.comparison.branch === branch ||
+                record.progress.comparison.branch === target ||
+                record.progress.comparison.target === branch)
+          );
+          if (overlaps) return { kind: 'pending' } as const;
+        }
         if (outcome.kind !== 'published') return outcome;
         const { pr, url, head, ...rebase } = outcome.result;
         return { kind: 'published-pr', pr, url, head, rebase } as const;

@@ -1,4 +1,4 @@
-import { ManagedRebase } from '../src/capabilities/rebase/index.js';
+import { ManagedRebase, type RebaseOutcome } from '../src/capabilities/rebase/index.js';
 import { controlledPlanningSafetyLayer } from './fixtures/planning-safety.js';
 import { Time, ExecutionConfiguration } from '../src/capabilities/job/index.js';
 import { Effect, Layer, ManagedRuntime, Deferred } from 'effect';
@@ -2268,6 +2268,125 @@ it('uses a published rebase result as the destination of the next PR before CI i
     await factory.runtime.dispose();
   }
 });
+
+it.each(['branch', 'pr'] as const)(
+  'reconciles an uncertain publication before rewriting its pinned %s destination',
+  async (kind) => {
+    const topicHead = 'b'.repeat(40);
+    const rewrittenBase = 'c'.repeat(40);
+    let recover = false;
+    const comparisons = {
+      expectedHead: base,
+      boundary: base,
+      previousTarget: 'old-base',
+      checks: [],
+    };
+    const factory = fixture(
+      undefined,
+      {},
+      {
+        advance: ({ topic, destination }, progress) =>
+          Effect.sync<RebaseOutcome>(() => {
+            if (!progress)
+              return {
+                kind: 'checkpoint',
+                progress: {
+                  phase: 'pinned',
+                  comparison: {
+                    ...comparisons,
+                    onto: base,
+                    branch: `topic-${topic.pr}`,
+                    target:
+                      destination.kind === 'branch'
+                        ? destination.branch
+                        : `topic-${destination.pr}`,
+                  },
+                },
+              };
+            if (progress.phase === 'pinned')
+              return {
+                kind: 'checkpoint',
+                progress: { ...progress, phase: 'replayed', head: rewrittenBase },
+              };
+            if (topic.pr === 42 && !recover) return { kind: 'pending' };
+            return {
+              kind: 'published',
+              result: {
+                pr: topic.pr,
+                url: `https://github.com/rafaeltab/wallpaperdb/pull/${topic.pr}`,
+                head: progress.head,
+                onto: progress.comparison.onto,
+                branch: progress.comparison.branch,
+                target: progress.comparison.target,
+                previousHead: base,
+                previousTarget: 'old-base',
+                previousChecks: [],
+              },
+            };
+          }),
+      }
+    );
+    const queuedRewrite = (pr: number, id: string) => ({
+      state: 'queued' as const,
+      action: {
+        kind: 'rebase' as const,
+        id,
+        reason: 'Move a published pull request',
+        dependsOn: [],
+        topic: { kind: 'pr' as const, pr, head: base },
+        destination: { kind: 'branch' as const, branch: 'main' },
+      },
+    });
+    const destination = kind === 'pr' ? { kind, pr: 43, head: base } : { kind, branch: 'topic-43' };
+    factory.setIssues([]);
+    try {
+      expect(
+        await Effect.runPromise(
+          factory.store.save({
+            ...factory.snapshot(),
+            revision: 0,
+            actions: [
+              {
+                state: 'running',
+                action: { ...queuedRewrite(42, 'uncertain').action, destination },
+                progress: {
+                  phase: 'replayed',
+                  comparison: {
+                    ...comparisons,
+                    onto: base,
+                    branch: 'topic-42',
+                    target: 'topic-43',
+                  },
+                  head: topicHead,
+                },
+              },
+              queuedRewrite(43, 'move-base'),
+              queuedRewrite(44, 'independent'),
+            ],
+          })
+        )
+      ).toBe(true);
+
+      const waiting = await factory.run((scheduler) => scheduler.tick(base));
+      expect(waiting.state.actions).toMatchObject([
+        { action: { id: 'uncertain' }, state: 'running' },
+        { action: { id: 'move-base' }, state: 'queued' },
+        { action: { id: 'independent' }, state: 'published' },
+      ]);
+
+      recover = true;
+      await factory.reopen();
+      const reconciled = await factory.run((scheduler) => scheduler.tick(base));
+      expect(reconciled.state.actions).toMatchObject([
+        { action: { id: 'uncertain' }, state: 'published', result: { head: topicHead } },
+        { action: { id: 'move-base' }, state: 'published', result: { head: rewrittenBase } },
+        { action: { id: 'independent' }, state: 'published' },
+      ]);
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
 
 it('starts on an eligible rebased stack while both included jobs wait for current CI', async () => {
   const lower = 'b'.repeat(40);

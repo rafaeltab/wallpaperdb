@@ -786,3 +786,61 @@ it('keeps ordinary CI repair identity for a rebase that changes neither head nor
     await host.cleanup();
   }
 });
+
+it('observes the recorded managed PR when its head branch has an older closed PR', async () => {
+  const { host, read, intent, pr, close } = await publicationScenario();
+  const rewritten = 'c'.repeat(40);
+  const rebases = [
+    {
+      pr: 999,
+      url: pr.url,
+      head: rewritten,
+      branch: intent.branch,
+      previousHead: host.base,
+      previousTarget: 'main',
+      target: 'factory/parent',
+      onto: 'd'.repeat(40),
+      previousChecks: [],
+    },
+  ];
+  const adapter = githubIssues({
+    project: host.repository,
+    base: host.base,
+    prerequisites: [],
+    read,
+    managedRebases: Effect.succeed(rebases),
+  });
+  try {
+    await host.save({
+      respectPRFilters: true,
+      prs: [
+        { ...pr, url: 'https://github.com/rafaeltab/wallpaperdb/pull/998', state: 'CLOSED' },
+        {
+          ...pr,
+          headRefOid: rewritten,
+          baseRefName: 'factory/parent',
+          statusCheckRollup: [
+            { name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null },
+          ],
+        },
+      ],
+    });
+    expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+      kind: 'found',
+      url: pr.url,
+      commit: rewritten,
+      base: 'factory/parent',
+      reviewedCommit: host.base,
+      ready: false,
+      ci: { failed: false },
+    });
+    expect(await Effect.runPromise(adapter.pullRequest(intent, 'comparison'))).toMatchObject({
+      kind: 'found',
+      number: 999,
+      url: pr.url,
+      commit: rewritten,
+    });
+  } finally {
+    await close();
+  }
+});

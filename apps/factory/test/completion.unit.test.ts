@@ -745,6 +745,8 @@ it('releases an explicit job with verified landing and no accepted publication r
 
 it.each([
   'matching',
+  'adopted-answer',
+  'adopted-during-inspection',
   'different-head',
   'missing',
   'unclaimed',
@@ -793,6 +795,22 @@ it.each([
         f.state({ accepted: true, idle: true });
         await f.status();
       }
+      if (receipt === 'adopted-answer' || receipt === 'adopted-during-inspection') {
+        const publication = f.sends.find(({ stage }) => stage === 'publication');
+        if (!publication) throw new Error('Expected the original publication delivery');
+        const adoption = store.saveStage({
+          ...publication,
+          index: publication.index + 1,
+          previousRunId: 'run-3',
+          ordinal: 4,
+          observedRunId: 'run-4',
+          deliveryIndex: publication.index,
+          resume: false,
+        });
+        if (receipt === 'adopted-answer') await Effect.runPromise(adoption);
+        else f.state({ afterInspection: adoption });
+        f.state({ run: 4 });
+      }
       const commit = 'b'.repeat(40);
       f.state({
         accepted: receipt !== 'missing' && receipt !== 'run-changed',
@@ -818,7 +836,7 @@ it.each([
         expect((await Effect.runPromise(store.readControl())).retirement).toBeUndefined();
         f.state({ inspectFailed: false, checkoutUnverified: false });
       }
-      if (receipt === 'run-changed') {
+      if (receipt === 'run-changed' || receipt === 'adopted-during-inspection') {
         expect(await f.status()).toMatchObject({ delivery: { landed: false } });
         expect(f.releases).toEqual([]);
         expect((await Effect.runPromise(store.readControl())).retirement).toBeUndefined();

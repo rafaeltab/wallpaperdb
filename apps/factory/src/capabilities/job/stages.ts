@@ -376,7 +376,7 @@ function recoverLandedPublication(
       waiting.ciRepair ||
       waiting.threadId !== threadId ||
       waiting.index < (authority.restart?.index ?? 0) ||
-      !authority.claimed.includes(waiting.index)
+      !authority.claimed.includes(stageDeliveryIndex(waiting))
     )
       return;
     const evidence = yield* execution.inspectStage(intent, waiting, 'settled-publication');

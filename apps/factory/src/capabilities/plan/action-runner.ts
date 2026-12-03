@@ -178,8 +178,9 @@ export function actionRunner(
   return {
     ...implementation,
     repairEnabled: ciRepair !== undefined,
-    observeRepair: (comparison, repair) =>
-      ciRepair?.observe(comparison, repair) ?? Effect.succeed({ kind: 'pending' }),
+    observeRepair: (comparison, repair, verifyKnownHeadPass) =>
+      ciRepair?.observe(comparison, repair, verifyKnownHeadPass) ??
+      Effect.succeed({ kind: 'pending' }),
     runRepair: (repair, plan, options) => {
       const comparison = repairComparison(plan, repair);
       if (!comparison) return Effect.succeed({ kind: 'stopped', attemptedChecks: [] });

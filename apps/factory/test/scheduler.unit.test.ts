@@ -5584,73 +5584,98 @@ it('reactivates an unstarted repair when the same managed comparison reopens', a
   }
 });
 
-it('retains a distinct worker-owned failure for a new repair across restart', async () => {
-  const head = 'c'.repeat(40);
-  const advanced = 'd'.repeat(40);
-  const first = 'E2E Tests';
-  const second = 'Container E2E Tests';
-  let currentHead = head;
-  let passing = false;
-  const starts: string[] = [];
-  const f = fixture(undefined, {}, undefined, {
-    observe: () =>
-      Effect.sync(() =>
-        passing
-          ? { kind: 'passing' as const, head: currentHead }
-          : {
-              kind: 'failed' as const,
-              head: currentHead,
-              checks: [currentHead === head ? first : second],
-            }
-      ),
-    run: (repair, comparison) =>
-      Effect.sync(() => {
-        expect(comparison.head).toBe(repair.head);
-        if (repair.head === head && currentHead === advanced)
-          return { kind: 'stopped' as const, attemptedChecks: [first] };
-        starts.push(repair.head);
-        return 'pending';
-      }),
-  });
-  const tick = () => f.run((scheduler) => scheduler.tick(base));
-  try {
-    await f.run((scheduler) =>
-      scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
-    );
-    f.setIssues([]);
-    f.proposeActions([]);
-    const state = f.snapshot();
-    expect(
-      await f.runtime.runPromise(
-        f.store.save({
-          ...state,
-          revision: state.revision + 1,
-          actions: [repairSource(head, 'moved', 'old-base', 'new-base', base, state.revision + 1)],
-        })
-      )
-    ).toBe(true);
-    await tick();
-    expect(starts).toEqual([head]);
-    currentHead = advanced;
-    await tick();
-    expect(f.snapshot().actions).toMatchObject([
-      { state: 'published', result: { head } },
-      { state: 'failed', action: { head }, advancedFailure: { head: advanced, checks: [second] } },
-      { state: 'queued', action: { kind: 'ci-repair', head: advanced }, failingChecks: [second] },
-    ]);
-    await f.reopen();
-    await tick();
-    expect(starts).toEqual([head, advanced]);
-    passing = true;
-    await tick();
-    expect(f.snapshot().actions?.at(-1)).toMatchObject({
-      state: 'published',
-      result: { head: advanced, rebase: { previousHead: head, classification: 'complex' } },
+it.each(['same', 'distinct'] as const)(
+  'reconciles an advanced repair head after restart with a %s failing check',
+  async (failure) => {
+    const head = 'c'.repeat(40);
+    const advanced = 'd'.repeat(40);
+    const first = 'E2E Tests';
+    const second = failure === 'distinct' ? 'Container E2E Tests' : first;
+    let currentHead = head;
+    let passing = false;
+    const starts: string[] = [];
+    const f = fixture(undefined, {}, undefined, {
+      observe: (_, repair, verifyKnownHeadPass) =>
+        Effect.sync(() =>
+          passing
+            ? repair || verifyKnownHeadPass
+              ? { kind: 'passing' as const, head: currentHead }
+              : { kind: 'pending' as const }
+            : {
+                kind: 'failed' as const,
+                head: currentHead,
+                checks: [currentHead === head ? first : second],
+              }
+        ),
+      run: (repair, comparison) =>
+        Effect.sync(() => {
+          expect(comparison.head).toBe(repair.head);
+          if (repair.head === head && currentHead === advanced)
+            return { kind: 'stopped' as const, attemptedChecks: [first] };
+          starts.push(repair.head);
+          return 'pending';
+        }),
     });
-    expect(ciFailureEvidence(f.snapshot().actions ?? [])).not.toContainEqual(
-      expect.objectContaining({ head: advanced })
-    );
-  } finally {
-    await f.runtime.dispose();
+    const tick = () => f.run((scheduler) => scheduler.tick(base));
+    try {
+      await f.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+      );
+      f.setIssues([]);
+      f.proposeActions([]);
+      const state = f.snapshot();
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...state,
+            revision: state.revision + 1,
+            actions: [
+              repairSource(head, 'moved', 'old-base', 'new-base', base, state.revision + 1),
+            ],
+          })
+        )
+      ).toBe(true);
+      await tick();
+      expect(starts).toEqual([head]);
+      currentHead = advanced;
+      await tick();
+      expect(f.snapshot().actions).toMatchObject([
+        { state: 'published', result: { head } },
+        {
+          state: 'failed',
+          action: { head },
+          advancedFailure: { head: advanced, checks: [second] },
+        },
+        ...(failure === 'distinct'
+          ? [
+              {
+                state: 'queued',
+                action: { kind: 'ci-repair', head: advanced },
+                failingChecks: [second],
+              },
+            ]
+          : []),
+      ]);
+      await f.reopen();
+      await tick();
+      expect(starts).toEqual(failure === 'distinct' ? [head, advanced] : [head]);
+      passing = true;
+      await tick();
+      const published = f.snapshot().actions;
+      expect(published?.at(-1)).toMatchObject({
+        state: 'published',
+        result: { head: advanced, rebase: { previousHead: head, classification: 'complex' } },
+      });
+      expect(published?.[1]).toMatchObject({ state: 'failed', action: { head } });
+      await tick();
+      expect(f.snapshot().actions?.map(({ action }) => action.id)).toEqual(
+        published?.map(({ action }) => action.id)
+      );
+      expect(ciFailureEvidence(f.snapshot().actions ?? [])).not.toContainEqual(
+        expect.objectContaining({ head: advanced })
+      );
+    } finally {
+      await f.runtime.dispose();
+    }
   }
-});
+);

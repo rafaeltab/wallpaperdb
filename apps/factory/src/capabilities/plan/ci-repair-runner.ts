@@ -9,9 +9,12 @@ export const CiRepairLive = Layer.effect(
     const checks = yield* CiRepairChecks;
     const worker = yield* CiRepairWorker;
     const source = yield* RebaseSource;
-    const observe: CiRepair['observe'] = (comparison, repair) =>
+    const observe: CiRepair['observe'] = (comparison, repair, verifyKnownHeadPass) =>
       Effect.gen(function* () {
-        const observed = yield* checks.observe(comparison, repair !== undefined);
+        const observed = yield* checks.observe(
+          comparison,
+          repair !== undefined || verifyKnownHeadPass === true
+        );
         if (
           (observed.kind !== 'passing' && observed.kind !== 'failed') ||
           observed.head === comparison.head

@@ -13,7 +13,7 @@ export function githubCiRepairChecks(
   source: Pick<RebaseSource, 'boundary' | 'remoteHead'>,
   ignoredChecks: Effect.Effect<readonly string[], Unavailable>
 ): CiRepairChecks {
-  const inspect = (comparison: PublishedRebase, repairing: boolean) =>
+  const inspect = (comparison: PublishedRebase, checkPassingHead: boolean) =>
     Effect.gen(function* () {
       const current = yield* hosting.observe(comparison.pr);
       if (!current.sameRepository || current.pr !== comparison.pr || current.url !== comparison.url)
@@ -22,7 +22,7 @@ export function githubCiRepairChecks(
       if (current.branch !== comparison.branch || current.target !== comparison.target)
         return { kind: 'superseded' } as const;
 
-      if (!repairing && (!current.failingNames?.length || current.head !== comparison.head))
+      if (!checkPassingHead && (!current.failingNames?.length || current.head !== comparison.head))
         return { kind: 'pending' } as const;
       if ((yield* source.remoteHead(current.branch)) !== current.head)
         return { kind: 'pending' } as const;

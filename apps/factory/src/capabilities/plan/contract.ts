@@ -423,7 +423,7 @@ export interface CiRepairChecks {
   /** Observe current applicable CI, verifying publication and ancestry on the pinned comparison. */
   observe(
     comparison: PublishedRebase,
-    repairing: boolean
+    checkPassingHead: boolean
   ): Effect.Effect<RepairObservation, Unavailable>;
 }
 export const CiRepairChecks = Context.Service<CiRepairChecks>('wallpaperdb.factory.CiRepairChecks');
@@ -472,7 +472,8 @@ export interface CiRepair {
   /** A changed head can report applicable CI only after verifying its worker provenance. */
   observe(
     comparison: PublishedRebase,
-    repair?: CiRepairAction
+    repair?: CiRepairAction,
+    verifyKnownHeadPass?: boolean
   ): Effect.Effect<RepairObservation, Unavailable>;
   /** Start or reconcile an isolated worker for this exact action. */
   run(

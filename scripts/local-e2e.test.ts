@@ -1254,7 +1254,7 @@ test("hosted browser and container selections enforce failures using their exter
 		"utf8",
 	);
 	expect(workflow).toMatch(/pull_request:/);
-	const steps = workflow.split(/^      - /m).slice(1);
+	const steps = workflow.split(/^ {6}- /m).slice(1);
 	for (const command of [
 		"make test-e2e PACKAGE=web-e2e",
 		"make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb/web-e2e'",

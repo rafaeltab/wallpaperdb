@@ -697,10 +697,31 @@ export function retainCiFailure(
   return Effect.gen(function* () {
     for (;;) {
       const state = yield* store.read();
-      const noRepair = { state, record: undefined, launchChecks: [] };
       const ignored = state.ignoredCiChecks ?? [];
       const plan = state.actions ?? [];
       const readAfter = observation.observedAfterRevision;
+      const selected = repairSources(plan).get(observation.pr);
+      const matchingHead =
+        selected && matchesFailureHead(selected, observation) ? selected : undefined;
+      const newerSelection =
+        selected &&
+        readAfter !== undefined &&
+        Math.max(
+          selected.revision,
+          selected.observedRevision ?? 0,
+          selected.advancedRevision ?? 0,
+          selected.confirmedRevision ?? 0
+        ) > readAfter;
+      const noRepair = {
+        state,
+        record: undefined,
+        launchChecks: [],
+        ...(newerSelection &&
+          matchingHead &&
+          (matchingHead.retired || matchingHead.comparison.target !== observation.target) && {
+            managedRepair: true as const,
+          }),
+      };
       const observedAt = observation.observedAtRevision;
       const passed = observedAt === undefined ? undefined : passingRevisions(plan);
       const checks = observation.checks.filter((name) => {
@@ -711,7 +732,6 @@ export function retainCiFailure(
         );
       });
       if (!checks.length) return noRepair;
-      const selected = repairSources(plan).get(observation.pr);
       const applicable = { ...observation, checks };
       if (scope) {
         const actions = retainScopedFailure(plan, selected, applicable, state.revision + 1, scope);
@@ -734,34 +754,22 @@ export function retainCiFailure(
         source.comparison.branch === observation.branch &&
         source.comparison.target === observation.target;
       const stale =
-        readAfter !== undefined &&
-        selected &&
-        (selected.retired || !matchesTarget || !sameRepairSource(selected, source)) &&
-        Math.max(
-          selected.revision,
-          selected.observedRevision ?? 0,
-          selected.advancedRevision ?? 0,
-          selected.confirmedRevision ?? 0
-        ) > readAfter;
+        newerSelection &&
+        (selected.retired || !matchesTarget || !sameRepairSource(selected, source));
       let confirmed = true;
       if (!stale && verifyCurrent && matchesTarget && !sameRepairSource(selected, source)) {
         confirmed = yield* verifyCurrent.pipe(Effect.catch(() => Effect.succeed(false)));
         if ((yield* store.read()).revision !== state.revision) continue;
       }
       if ((stale || !confirmed) && selected) {
-        const matchingHead = matchesFailureHead(selected, observation) ? selected : undefined;
         const known =
           matchesTarget && source.comparison.head === observation.head ? source : matchingHead;
         if (!known) return noRepair;
         const witness = matchingHead && probeRecord(plan, matchingHead);
-        const preserved = {
-          ...noRepair,
-          ...(stale && matchingHead && !matchingHead.retired && { managedRepair: true as const }),
-        };
         const actions = retainPublicationFailure(plan, known, checks, state.revision + 1, witness);
-        if (actions === plan) return preserved;
+        if (actions === plan) return noRepair;
         const next = { ...state, revision: state.revision + 1, actions };
-        if (yield* store.save(next)) return { ...preserved, state: next };
+        if (yield* store.save(next)) return { ...noRepair, state: next };
         continue;
       }
       if (!source || !matchesTarget) return noRepair;

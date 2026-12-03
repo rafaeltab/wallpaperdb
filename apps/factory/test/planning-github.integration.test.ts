@@ -112,7 +112,7 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
         base: head,
         prerequisites: [{ issue: 573, pr: 591, commit: head }],
         ciEvidence: Effect.sync(snapshot),
-        ciRevision: () => revision,
+        ciRevision: Effect.sync(() => revision),
         managedRebases: Effect.succeed([
           {
             pr: 591,
@@ -265,9 +265,10 @@ it('reports applicable CI and actual successes separately when checking a manage
   });
 });
 
-it.each([false, true])(
-  'retains failed checks for owning PR readiness (retargeted during read: %s)',
-  async (retargeted) => {
+it.each(['view', 'list', 'retargeted'] as const)(
+  'retains failed checks for owning PR readiness (%s)',
+  async (lookup) => {
+    const retargeted = lookup === 'retargeted';
     const head = 'a'.repeat(40);
     const onto = 'b'.repeat(40);
     const branch = 'topic';
@@ -298,7 +299,7 @@ it.each([false, true])(
         prerequisites: [],
         ignoredCiChecks: Effect.succeed([failed[0]]),
         ciEvidence: Effect.sync(() => ({ ignored, failures, revision })),
-        ciRevision: () => revision,
+        ciRevision: Effect.sync(() => revision),
         managedRebases: Effect.succeed([
           {
             pr: 591,
@@ -317,15 +318,20 @@ it.each([false, true])(
             recorded.push(failure);
             return {
               ignored: [],
-              failures: saved,
+              failures: retargeted ? [] : saved,
               managedRebases: [{ ...managed, target: retargeted ? 'new-base' : managed.target }],
               ...(retargeted && { managedRepair: true as const }),
             };
           }),
       },
-      async () => {
+      async ([, command]) => {
         revision += 1;
-        return {
+        queueMicrotask(() =>
+          queueMicrotask(() => {
+            revision += 1;
+          })
+        );
+        const response = {
           url,
           headRefOid: head,
           headRefName: branch,
@@ -341,6 +347,7 @@ it.each([false, true])(
             { name: 'Container E2E Tests', status: 'COMPLETED', conclusion: 'SUCCESS' },
           ],
         };
+        return command === 'list' ? [response] : response;
       }
     );
     const observe = () =>
@@ -357,7 +364,7 @@ it.each([false, true])(
             expectedStage: 'implementation',
           },
           undefined,
-          url
+          lookup === 'list' ? undefined : url
         )
       );
     expect(await observe()).toMatchObject({

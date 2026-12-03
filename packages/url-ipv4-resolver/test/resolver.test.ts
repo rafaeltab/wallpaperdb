@@ -27,6 +27,19 @@ describe('Resolver', () => {
     expect(result).toMatch(ipv4Regex);
   });
 
+  it.each([
+    '',
+    'foo..example',
+    'foo.example.',
+    '-foo.example',
+    'foo-.example',
+    'foo.123',
+    `${'a'.repeat(64)}.example`,
+    Array.from({ length: 5 }, () => 'a'.repeat(52)).join('.'),
+  ])('rejects invalid bare hostname %j as an invalid URL', async (input) => {
+    await expect(resolveUrlIpv4(input)).rejects.toMatchObject({ code: 'ERR_INVALID_URL' });
+  });
+
   it('Should resolve plain localhost to 127.0.0.1 inside a sql connectionstring', async () => {
     const given = 'postgres://username:password@localhost:5432/database_name?sslmode=disable';
 

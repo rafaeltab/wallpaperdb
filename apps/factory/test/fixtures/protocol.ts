@@ -1527,6 +1527,10 @@ export async function runProtocol(
         );
         const resourceExists = existsSync(path);
         const resource = resourceExists ? JSON.parse(readFileSync(path, 'utf8')) : {};
+        const ordinalMarker = join(config.directory, 'ordinal-omitted');
+        const omitOrdinal =
+          config.omitFirstOrdinal && input.limit === 1 && !existsSync(ordinalMarker);
+        if (omitOrdinal) writeFileSync(ordinalMarker, '');
         reply({
           structuredContent: {
             thread: {
@@ -1551,16 +1555,15 @@ export async function runProtocol(
                 config.overrides?.latestRunId ?? (resourceExists ? resource.latestRunId : null),
             },
             recentRuns:
-              config.recentRuns ??
-              (resourceExists
-                ? [
+              omitOrdinal || !resourceExists
+                ? []
+                : (config.recentRuns ?? [
                     {
                       runId: config.overrides?.latestRunId ?? resource.latestRunId,
                       ordinal: config.overrides?.runCount ?? resource.runCount,
                       startedAt: null,
                     },
-                  ]
-                : []),
+                  ]),
             items: config.activity ?? [],
             hasMore: false,
             nextPosition: null,

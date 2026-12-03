@@ -115,6 +115,8 @@ export function stageExecution(
         const intent = comparisonIntent(original, request);
         const binding = yield* observe(intent, request);
         if (binding.kind !== 'found' || binding.threadId !== request.threadId) return null;
+        const boundRun = binding.run;
+        if (!boundRun) return null;
         return yield* Effect.tryPromise({
           try: async (signal) => {
             const raw = await call(
@@ -123,7 +125,7 @@ export function stageExecution(
             );
             const detail = stageDetail.parse(raw);
             if (detail.thread.threadId !== request.threadId) return null;
-            if (binding.run && binding.run.id !== detail.thread.latestRunId) return null;
+            if (boundRun.id !== detail.thread.latestRunId) return null;
             // A manual instruction starts new work, not a new factory stage.
             // Keep the factory boundary while excluding receipts from before that work.
             if (binding.manual) {
@@ -145,7 +147,7 @@ export function stageExecution(
             )
               return null;
             const run = await latestRun(detail.thread, signal);
-            if (!run) return null;
+            if (!run || run.ordinal !== boundRun.ordinal) return null;
             const activity = await inactive(request.threadId, run.id, signal);
             if (activity !== 'idle') {
               if (activity !== 'waiting') return null;

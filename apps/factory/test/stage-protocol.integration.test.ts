@@ -96,6 +96,22 @@ it('observes the provider ordinal for a continuation whose ordinal exceeds the r
     });
   }));
 
+it('waits for a verified owning run before reading completion from a later snapshot', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    await host.save({
+      overrides: { status: 'completed' },
+      omitFirstOrdinal: true,
+      messages: [instruction(intent, request), response(intent, host.base)],
+    });
+
+    expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toBeNull();
+    expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toMatchObject({
+      accepted: true,
+      runId: 'run-1',
+      ordinal: 1,
+    });
+  }));
+
 it.each(['manual-run', 'run-1'])(
   'does not reuse a pre-manual receipt for %s, but accepts a fresh state without replaying the instruction',
   (manualRun) =>

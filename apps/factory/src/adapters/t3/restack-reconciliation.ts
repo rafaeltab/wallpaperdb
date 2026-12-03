@@ -16,7 +16,6 @@ const entry = z
     threadId: z.string(),
     runId: z.string().nullable(),
     ordinal: z.number().int().nonnegative(),
-    ordinalSource: z.literal('provider').optional(),
     progress: z.string(),
   })
   .strict();
@@ -62,13 +61,7 @@ export function recoveryReconciliation(
     if (value.kind === 'manual' || (await cancelled(signal))) return;
     if (!(await canSend(value.threadId, value.runId, ordinal))) return;
     if (await cancelled(signal)) return;
-    if (
-      !(await journal.write(`reconciliation-send-${value.index}.json`, {
-        ...value,
-        ordinal,
-        ordinalSource: 'provider',
-      }))
-    )
+    if (!(await journal.write(`reconciliation-send-${value.index}.json`, { ...value, ordinal })))
       return;
     // Cancellation after the claim cannot authorize a repeat delivery on restart.
     if (await cancelled(signal)) return;
@@ -108,11 +101,7 @@ export function recoveryReconciliation(
         const claimed = await journal.read(`reconciliation-send-${previous.index}.json`);
         if (claimed) return display(previous);
         // A legacy count can be replaced only for the same provider run.
-        if (
-          previous.runId === worker.runId &&
-          (previous.ordinal === worker.ordinal ||
-            (previous.ordinalSource === undefined && previous.ordinal < worker.ordinal))
-        ) {
+        if (previous.runId === worker.runId && previous.ordinal <= worker.ordinal) {
           await deliver(previous, worker.ordinal, signal);
           return display(previous);
         }
@@ -136,7 +125,6 @@ export function recoveryReconciliation(
         threadId: worker.threadId,
         runId: worker.runId,
         ordinal: worker.ordinal,
-        ordinalSource: 'provider',
         progress: exhausted
           ? migration || failedMigration
             ? 'Recovery response migration failed; manual intervention required'

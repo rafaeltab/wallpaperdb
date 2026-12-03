@@ -116,6 +116,7 @@ function fixture(
   const preparations: number[] = [];
   let recoveries: NonNullable<ScheduleStatus['recoveries']> = [];
   let recoveryGate: Effect.Effect<void> = Effect.void;
+  let readRecoveries = () => recoveryGate.pipe(Effect.andThen(Effect.sync(() => recoveries)));
   let retainedBranches: readonly string[] = [];
   let prepared = false;
   let reconciliation: () => void = () => {};
@@ -265,7 +266,7 @@ function fixture(
             }),
     }),
     Layer.succeed(Issues, {
-      recoveries: () => recoveryGate.pipe(Effect.andThen(Effect.sync(() => recoveries))),
+      recoveries: () => readRecoveries(),
       retainedPublicationPending: (branches) =>
         Effect.sync(() => branches.some((branch) => retainedBranches.includes(branch))),
       reconcile: (_, observe) =>
@@ -385,6 +386,9 @@ function fixture(
     },
     setRecoveries: (values: NonNullable<ScheduleStatus['recoveries']>) => {
       recoveries = values;
+    },
+    readRecoveries: (read: typeof readRecoveries) => {
+      readRecoveries = read;
     },
     gateRecoveries: (gate: Effect.Effect<void>) => {
       recoveryGate = gate;
@@ -3531,6 +3535,92 @@ it('reserves one durable concurrency slot for an unresolved conflict', async () 
     expect(runningAgents.size).toBe(1);
     expect(runningAgents.has(completedPr ?? 0)).toBe(false);
     expect(factory.launches).toEqual([]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('rechecks live recovery capacity when a legacy recovery replaces its durable claim', async () => {
+  const reading = Effect.runSync(Deferred.make<void>());
+  const releaseStale = Effect.runSync(Deferred.make<void>());
+  const recovery = {
+    issue: 7,
+    active: true,
+    pr: 'https://github.com/rafaeltab/wallpaperdb/pull/70',
+    progress: 'Reviewing a retained recovery',
+  };
+  let launches = 0;
+  let reads = 0;
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: () =>
+        Effect.sync(() => {
+          launches++;
+          return { kind: 'pending' } as const;
+        }),
+    }
+  );
+  factory.readRecoveries(() =>
+    Effect.suspend(() =>
+      ++reads === 1
+        ? Deferred.succeed(reading, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseStale)),
+            Effect.as([])
+          )
+        : Effect.succeed([recovery])
+    )
+  );
+  try {
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          concurrency: 1,
+          recovering: [recovery.issue],
+          actions: [
+            {
+              state: 'running',
+              action: {
+                kind: 'rebase',
+                id: 'move',
+                reason: 'Connect the stack',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+              progress: {
+                phase: 'conflicted',
+                id: 'move',
+                comparison: {
+                  branch: 'topic',
+                  target: 'main',
+                  previousTarget: 'old-base',
+                  expectedHead: base,
+                  boundary: base,
+                  onto: base,
+                  checks: [],
+                },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await Effect.runPromise(Deferred.await(reading).pipe(Effect.timeout('2 seconds')));
+      const observed = await factory.run((scheduler) => scheduler.status());
+      expect(observed.recoveries).toEqual([recovery]);
+      expect(observed.state.recovering).toEqual([]);
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseStale, undefined));
+      await ticking;
+    }
+    expect(launches).toBe(0);
   } finally {
     await factory.runtime.dispose();
   }

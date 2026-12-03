@@ -2,7 +2,7 @@ import { actionRunner } from './action-runner.js';
 import { hasRebaseInputs, isImplementation } from './action-plan.js';
 import { ManagedRebase } from '../rebase/index.js';
 import { actionScheduler } from './action-scheduler.js';
-import { Effect, Layer, Option, Semaphore, Random } from 'effect';
+import { Deferred, Effect, Layer, Option, Semaphore, Random } from 'effect';
 import {
   Issues,
   Time,
@@ -281,6 +281,25 @@ export const SchedulerLive = Layer.effect(
       reserve,
       hasCapacity: (snapshot) => available(snapshot, batchSlots(snapshot.state)),
     });
+    const withReceiptDispatch = <A>(work: Effect.Effect<A, Unavailable>) =>
+      Effect.gen(function* () {
+        const state = yield* store.read();
+        if (
+          !state.actions?.some(
+            ({ action, state }) => action.kind === 'rebase' && state === 'queued'
+          )
+        )
+          return yield* work;
+        const done = yield* Deferred.make<void>();
+        const [result] = yield* Effect.all(
+          [
+            Effect.exit(work).pipe(Effect.ensuring(Deferred.succeed(done, undefined))),
+            advanceActions({ state, jobs: [] }, { kind: 'receipts', until: Deferred.await(done) }),
+          ],
+          { concurrency: 'unbounded' }
+        );
+        return yield* result;
+      });
     const commandJob = (id: string) =>
       Effect.gen(function* () {
         if (permissions?.automationBlocked) {
@@ -442,33 +461,14 @@ export const SchedulerLive = Layer.effect(
         )
           yield* saveCycle(state, undefined);
       });
-    const tick = () =>
+    const planCycle = () =>
       Effect.gen(function* () {
-        const state = yield* store.read();
-        if (
-          state.actions?.some((record) => record.state === 'queued' || record.state === 'running')
-        ) {
-          // Unobserved admissions still occupy a slot. Rebases do not use
-          // implementation capacity and can advance during recovery observation.
-          yield* advanceActions(
-            {
-              state,
-              jobs: state.admissions.map(() => ({ kind: 'empty' })),
-            },
-            true,
-            issues.recoveries?.()
-          );
-        }
-        yield* reconcile();
         let snapshot = yield* status();
         if (snapshot.state.paused) return snapshot;
         let cycle = snapshot.state.cycle;
         if (cycle?.selected !== undefined) {
           if (cycle.modelAttemptId) yield* planningSafety.accepted(cycle.modelAttemptId);
-          if (cycle.selected.length) {
-            yield* dispatch(cycle);
-            return yield* status();
-          }
+          if (cycle.selected.length) return { kind: 'dispatch-legacy' as const, cycle };
           const input = yield* source.read();
           if (
             requirementsIdentity(input, []) === cycle.scope &&
@@ -595,8 +595,7 @@ export const SchedulerLive = Layer.effect(
               revision: acceptedState.revision + 1,
               cycle: undefined,
             });
-          yield* advanceActions({ ...snapshot, state: yield* store.read() }, false);
-          return yield* status();
+          return { kind: 'dispatch-actions' as const, snapshot };
         }
         // Retain selection before acceptance bookkeeping or base/launch effects. Exact request ownership
         // also replays a completed proposal after a crash or failed local publication.
@@ -609,9 +608,35 @@ export const SchedulerLive = Layer.effect(
         if (!(yield* saveCycle(snapshot.state, accepted))) return yield* status();
         if (preview.modelAttemptId) yield* planningSafety.accepted(preview.modelAttemptId);
         lastInput = planningInputIdentity({ ...preview.input, scheduleRevision: undefined });
-        if (accepted.selected?.length) yield* dispatch(accepted);
-        else yield* saveCycle(yield* store.read(), undefined);
+        if (accepted.selected?.length) return { kind: 'dispatch-legacy' as const, cycle: accepted };
+        yield* saveCycle(yield* store.read(), undefined);
         return yield* status();
+      });
+    const tick = () =>
+      Effect.gen(function* () {
+        const state = yield* store.read();
+        if (
+          state.actions?.some((record) => record.state === 'queued' || record.state === 'running')
+        ) {
+          // Unobserved admissions still occupy a slot. Rebases do not use
+          // implementation capacity and can advance during recovery observation.
+          yield* advanceActions(
+            { state, jobs: state.admissions.map(() => ({ kind: 'empty' })) },
+            { kind: 'refresh', readRecoveries: issues.recoveries?.() }
+          );
+        }
+        // Retained branch writers finish before the next receipt-driven pass.
+        yield* reconcile();
+        const next = yield* withReceiptDispatch(planCycle());
+        if (!('kind' in next)) return { ...next, state: yield* store.read() };
+        if (next.kind === 'dispatch-legacy') yield* dispatch(next.cycle);
+        else
+          yield* advanceActions(
+            { ...next.snapshot, state: yield* store.read() },
+            { kind: 'ready' }
+          );
+        const observed = yield* withReceiptDispatch(status());
+        return { ...observed, state: yield* store.read() };
       });
     const owned = <A>(
       work: Effect.Effect<A, Unavailable>,

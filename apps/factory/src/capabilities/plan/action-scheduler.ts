@@ -18,6 +18,16 @@ type DispatchEvent =
   | { readonly kind: 'changed' | 'observations-settled' }
   | { readonly kind: 'finished'; readonly id: string };
 type ImplementationPreparation = Start | 'waiting-for-admission' | undefined;
+type DispatchMode =
+  | {
+      readonly kind: 'refresh';
+      readonly readRecoveries?: Effect.Effect<
+        NonNullable<ScheduleStatus['recoveries']>,
+        Unavailable
+      >;
+    }
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'receipts'; readonly until: Effect.Effect<void> };
 type InFlight =
   | {
       readonly kind: 'preparing';
@@ -96,17 +106,24 @@ export function actionScheduler({
           return;
       }
     });
-  return (
-    observed: ScheduleStatus,
-    refreshJobs: boolean,
-    readRecoveries?: Effect.Effect<NonNullable<ScheduleStatus['recoveries']>, Unavailable>
-  ) =>
+  return (observed: ScheduleStatus, mode: DispatchMode) =>
     Effect.gen(function* () {
       const reservations = yield* Semaphore.make(1);
       const continuations = yield* Semaphore.make(4);
       const events = yield* Queue.unbounded<DispatchEvent>();
       const admissions = observed.state.admissions;
       const records = observed.state.actions ?? [];
+      const refreshJobs = mode.kind === 'refresh';
+      const readRecoveries = mode.kind === 'refresh' ? mode.readRecoveries : undefined;
+      const observedPublications = new Set<string>();
+      const rebasesAtStart =
+        mode.kind === 'receipts'
+          ? new Set(
+              records
+                .filter(({ action }) => action.kind === 'rebase')
+                .map(({ action }) => action.id)
+            )
+          : undefined;
       let recoveries = readRecoveries ? undefined : (observed.recoveries ?? []);
       const jobsByIssue = new Map<number, { admission: Start; job?: Status }>(
         admissions.map((admission, index) => [
@@ -218,6 +235,7 @@ export function actionScheduler({
           );
           if (!publication) return false;
           yield* updateAction(action.id, publication);
+          observedPublications.add(action.id);
           yield* changed;
           return true;
         });
@@ -261,6 +279,10 @@ export function actionScheduler({
           }).pipe(Effect.as(true))
         )
       );
+      const observeLateReceipts =
+        mode.kind === 'receipts'
+          ? mode.until.pipe(Effect.andThen(scanWaitingReceipts), Effect.asVoid)
+          : Effect.void;
       const refresh = Effect.forEach(
         observedAdmissions,
         ({ admission, implementation }) =>
@@ -382,7 +404,11 @@ export function actionScheduler({
                 deferred.add(action.id);
                 return;
               }
-              if (outcome.kind !== 'checkpoint') return yield* updateAction(action.id, outcome);
+              if (outcome.kind !== 'checkpoint') {
+                yield* updateAction(action.id, outcome);
+                if (outcome.kind === 'published-pr') observedPublications.add(action.id);
+                return;
+              }
               const progress = outcome.progress;
               for (;;) {
                 const current = yield* store.read();
@@ -440,6 +466,12 @@ export function actionScheduler({
                 )
                   continue;
                 if (action.kind === 'rebase') {
+                  if (
+                    rebasesAtStart &&
+                    (!rebasesAtStart.has(action.id) ||
+                      !action.dependsOn.some((id) => observedPublications.has(id)))
+                  )
+                    continue;
                   if (rebasing >= 4 || deferred.has(action.id)) continue;
                   const comparison = blocked.get(action.id);
                   if (comparison && rebaseOverlaps(plan, action.id, comparison)) continue;
@@ -451,6 +483,7 @@ export function actionScheduler({
                   active.set(action.id, { kind: 'rebasing', fiber });
                   rebasing++;
                 } else if (
+                  mode.kind !== 'receipts' &&
                   state === 'queued' &&
                   capacity &&
                   preparing < 4 &&
@@ -495,7 +528,14 @@ export function actionScheduler({
         })
       );
       const observeDispatchInputs = Effect.all(
-        [observeRecoveryCapacity, readReceipts, refresh, resumeAdmissions, released],
+        [
+          observeRecoveryCapacity,
+          readReceipts,
+          refresh,
+          resumeAdmissions,
+          released,
+          observeLateReceipts,
+        ],
         { concurrency: 'unbounded', discard: true }
       ).pipe(
         Effect.ensuring(Queue.offer(events, { kind: 'observations-settled' }).pipe(Effect.asVoid))

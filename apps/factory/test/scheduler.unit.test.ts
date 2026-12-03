@@ -3109,7 +3109,7 @@ it('retries an implementation after observing that another job has freed a slot'
   }
 });
 
-it.each(['after launch', 'during status'] as const)(
+it.each(['after launch', 'during status', 'during the final status sweep'] as const)(
   'dispatches a dependent rebase when its implementation receipt becomes durable %s',
   async (timing) => {
     const receiptRead = Effect.runSync(Deferred.make<void>());
@@ -3146,7 +3146,8 @@ it.each(['after launch', 'during status'] as const)(
     );
     try {
       const state = factory.snapshot();
-      const existing = timing === 'during status';
+      const finalStatus = timing === 'during the final status sweep';
+      const existing = timing !== 'after launch';
       const admission = {
         issue: 1,
         base,
@@ -3168,15 +3169,28 @@ it.each(['after launch', 'during status'] as const)(
           elapsedMs: 0,
           execution: { kind: 'absent' },
         });
-        factory.afterPublicationRead(() =>
-          Deferred.succeed(receiptRead, undefined).pipe(Effect.asVoid)
-        );
-        factory.gateStatus(() =>
-          Deferred.await(receiptRead).pipe(
-            Effect.andThen(Deferred.succeed(ownerInFlight, undefined)),
-            Effect.andThen(Deferred.await(releaseStatus))
-          )
-        );
+        if (finalStatus) {
+          let reads = 0;
+          factory.gateStatus(() =>
+            Effect.suspend(() =>
+              ++reads === 2
+                ? Deferred.succeed(ownerInFlight, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseStatus))
+                  )
+                : Effect.void
+            )
+          );
+        } else {
+          factory.afterPublicationRead(() =>
+            Deferred.succeed(receiptRead, undefined).pipe(Effect.asVoid)
+          );
+          factory.gateStatus(() =>
+            Deferred.await(receiptRead).pipe(
+              Effect.andThen(Deferred.succeed(ownerInFlight, undefined)),
+              Effect.andThen(Deferred.await(releaseStatus))
+            )
+          );
+        }
       } else {
         factory.gateLaunch(() => Deferred.succeed(ownerInFlight, undefined).pipe(Effect.asVoid));
       }
@@ -3191,17 +3205,21 @@ it.each(['after launch', 'during status'] as const)(
                 state: existing ? 'running' : 'queued',
                 action: implementationAction('owner', 1),
               },
-              {
-                state: 'queued',
-                action: {
-                  kind: 'rebase',
-                  id: 'unrelated',
-                  reason: 'Move an unrelated PR',
-                  dependsOn: [],
-                  topic: { kind: 'pr', pr: 41, head: base },
-                  destination: { kind: 'branch', branch: 'main' },
-                },
-              },
+              ...(finalStatus
+                ? []
+                : [
+                    {
+                      state: 'queued',
+                      action: {
+                        kind: 'rebase',
+                        id: 'unrelated',
+                        reason: 'Move an unrelated PR',
+                        dependsOn: [],
+                        topic: { kind: 'pr', pr: 41, head: base },
+                        destination: { kind: 'branch', branch: 'main' },
+                      },
+                    } as const,
+                  ]),
               {
                 state: 'queued',
                 action: {
@@ -3229,7 +3247,7 @@ it.each(['after launch', 'during status'] as const)(
         await vi.waitFor(() => {
           expect(factory.snapshot().actions).toMatchObject([
             { action: { id: 'owner' }, state: 'published' },
-            { action: { id: 'unrelated' }, state: 'queued' },
+            ...(finalStatus ? [] : [{ action: { id: 'unrelated' }, state: 'queued' }]),
             { action: { id: 'dependent' }, state: 'published', result: { pr: 42, head } },
           ]);
         });

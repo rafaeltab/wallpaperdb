@@ -457,12 +457,13 @@ function stopRepair(
     : ended;
 }
 
-/** Record an authoritative failure on the current managed comparison before a rerun can hide it. */
+/** Record an authoritative failure under the policy of the saved revision. */
 export function retainCiFailure(store: ScheduleStore, observation: ObservedCiFailure) {
   return Effect.gen(function* () {
     for (;;) {
       const state = yield* store.read();
-      if (!observation.checks.length) return undefined;
+      const checks = observation.checks.filter((name) => !state.ignoredCiChecks?.includes(name));
+      if (!checks.length) return { state, record: undefined };
       const plan = state.actions ?? [];
       const selected = repairSources(plan).get(observation.pr);
       const source =
@@ -476,23 +477,22 @@ export function retainCiFailure(store: ScheduleStore, observation: ObservedCiFai
         source.comparison.branch !== observation.branch ||
         source.comparison.target !== observation.target
       )
-        return undefined;
+        return { state, record: undefined };
       const current =
         source.id === selected?.id && source.comparison.head === selected.comparison.head
           ? plan
           : restoreRepairSource(plan, source, state.revision + 1);
+      const applicable = { ...observation, checks };
       const { plan: actions, record } =
         source.comparison.head === observation.head
-          ? recordFailure(current, source, observation, state.revision + 1)
+          ? recordFailure(current, source, applicable, state.revision + 1)
           : {
-              plan: retainChangedHeadFailure(current, source, observation, state.revision + 1),
+              plan: retainChangedHeadFailure(current, source, applicable, state.revision + 1),
               record: undefined,
             };
-      if (
-        actions === plan ||
-        (yield* store.save({ ...state, revision: state.revision + 1, actions }))
-      )
-        return record;
+      if (actions === plan) return { state, record };
+      const next = { ...state, revision: state.revision + 1, actions };
+      if (yield* store.save(next)) return { state: next, record };
     }
   }).pipe(
     Effect.withSpan('factory.plan.retain-ci-failure', { attributes: { pr: observation.pr } })
@@ -641,9 +641,9 @@ export function reconcileCiRepairs(
           const last = latestAttempt(attempts, head);
           const existing = activeRepair(last);
           const active = existing?.action.kind === 'ci-repair' ? existing.action : undefined;
-          const verifyKnownHeadPass = knownFailures.some(
-            (failure) => failure.pr === comparison.pr && failure.head === head
-          );
+          const verifyKnownHeadPass =
+            head !== publication.publishedHead ||
+            knownFailures.some((failure) => failure.pr === comparison.pr && failure.head === head);
           const witness =
             last ?? (verifyKnownHeadPass ? probeRecord(plan, publication) : undefined);
           const probe =
@@ -706,7 +706,7 @@ export function reconcileCiRepairs(
           if (observed.kind === 'pending' && existing?.state !== 'running') return;
           const current =
             observed.kind === 'failed' && observed.head === head
-              ? yield* retainCiFailure(store, { ...comparison, checks: observed.checks })
+              ? (yield* retainCiFailure(store, { ...comparison, checks: observed.checks })).record
               : existing;
           if (current?.action.kind !== 'ci-repair') return;
           const action = current.action;
@@ -714,7 +714,7 @@ export function reconcileCiRepairs(
             failedHead === head
               ? Effect.map(
                   retainCiFailure(store, { ...comparison, checks }),
-                  (record) => record?.state === 'running' && record.action.id === action.id
+                  ({ record }) => record?.state === 'running' && record.action.id === action.id
                 )
               : Effect.map(
                   replace(

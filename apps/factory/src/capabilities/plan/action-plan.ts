@@ -15,11 +15,7 @@ export function hasRebaseInputs(input: PlanningInput) {
     input.issues.some((issue) =>
       issue.metadata?.pullRequests.some((pull) => pull.state === 'OPEN')
     ) ||
-    input.actionPlan?.some(
-      (record) =>
-        record.state === 'published' ||
-        (record.state !== 'failed' && isImplementation(record.action))
-    )
+    input.actionPlan?.some((record) => record.state !== 'failed')
   );
 }
 

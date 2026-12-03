@@ -507,11 +507,7 @@ function validatePictureMetadata(metadata: Metadata, limits: PictureLimits): voi
   validateSourceFormat(metadata);
   if (!limits.policy.acceptedSourceFormats.includes(`image/${metadata.format}`))
     throw new InvalidProfilePictureError('Picture format is unavailable');
-  if (
-    !['srgb', 'rgb', 'rgb16', 'b-w', 'grey16', 'cmyk'].includes(metadata.space ?? '') ||
-    ['float', 'double'].includes(metadata.depth ?? '')
-  )
-    throw new InvalidProfilePictureError('Picture color interpretation is unsupported');
+  validatePictureColor(metadata);
   const pixels = Number(metadata.width) * Number(metadata.pageHeight ?? metadata.height);
   const totalPixels = pixels * (metadata.pages ?? 1);
   if (!(pixels > 0) || pixels > limits.maxPixels)
@@ -520,6 +516,24 @@ function validatePictureMetadata(metadata: Metadata, limits: PictureLimits): voi
     metadata.format === 'gif' || (metadata.pages ?? 1) > 1 ? totalPixels * 4 : 0;
   if (Math.max(decodedByteCount(metadata, totalPixels), composedBytes) > limits.maxDecodedBytes)
     throw new InvalidProfilePictureError('Picture exceeds the decoded byte limit');
+}
+
+function validatePictureColor(metadata: Metadata): void {
+  if (
+    !['srgb', 'rgb', 'rgb16', 'b-w', 'grey16', 'cmyk'].includes(metadata.space ?? '') ||
+    ['float', 'double'].includes(metadata.depth ?? '')
+  )
+    throw new InvalidProfilePictureError('Picture color interpretation is unsupported');
+}
+
+function hasRetainedMetadata(metadata: Metadata): boolean {
+  return Boolean(
+    metadata.orientation !== undefined ||
+      metadata.exif ||
+      metadata.xmp ||
+      metadata.icc ||
+      metadata.iptc
+  );
 }
 
 function isCanonical(
@@ -534,11 +548,7 @@ function isCanonical(
     (metadata.pageHeight ?? metadata.height) !== output.height ||
     metadata.space !== 'srgb' ||
     metadata.depth !== 'uchar' ||
-    metadata.orientation !== undefined ||
-    metadata.exif ||
-    metadata.xmp ||
-    metadata.icc ||
-    metadata.iptc
+    hasRetainedMetadata(metadata)
   )
     return false;
   return Boolean(
@@ -546,13 +556,7 @@ function isCanonical(
   );
 }
 
-async function encodeAnimatedPicture(
-  decoder: Sharp,
-  metadata: Metadata,
-  limits: PictureLimits,
-  durations: readonly number[] | undefined,
-  gifLoop: number | undefined
-): Promise<Buffer> {
+function validateAnimationControls(metadata: Metadata): void {
   if (metadata.orientation !== undefined)
     throw new InvalidProfilePictureError(
       'Animated picture orientation cannot be normalized. Process the source in the editor.'
@@ -563,6 +567,16 @@ async function encodeAnimatedPicture(
     (metadata.loop ?? 1) > 65535
   )
     throw new InvalidProfilePictureError('Picture animation controls cannot be preserved');
+}
+
+async function encodeAnimatedPicture(
+  decoder: Sharp,
+  metadata: Metadata,
+  limits: PictureLimits,
+  durations: readonly number[] | undefined,
+  gifLoop: number | undefined
+): Promise<Buffer> {
+  validateAnimationControls(metadata);
   const width = Number(metadata.width);
   const height = Number(metadata.pageHeight ?? metadata.height);
   const pages = metadata.pages ?? 1;
@@ -612,6 +626,34 @@ function pictureProcessingError(error: unknown): Error {
   return new InvalidProfilePictureError('Picture could not be decoded', { cause: error });
 }
 
+function validateFrameTiming(durations: readonly number[] | undefined, pages: number): void {
+  if (
+    !durations ||
+    durations.length !== pages ||
+    durations.some((duration) => !Number.isInteger(duration) || duration < 0 || duration > 0xffffff)
+  )
+    throw new InvalidProfilePictureError('Picture frame timing is invalid');
+}
+
+function resolveAnimationPlan(
+  structure: WebpStructure | undefined,
+  gif: GifStructure | undefined,
+  metadata: Metadata,
+  limits: PictureLimits
+) {
+  const animated = structure?.animated ?? gif?.animated ?? false;
+  if (animated && !limits.policy.animation.available)
+    throw new InvalidProfilePictureError('Animated pictures are not accepted');
+  const durations = gif?.durations ?? metadata.delay;
+  if (animated) validateFrameTiming(durations, metadata.pages ?? 1);
+  return { animated, durations };
+}
+
+function validateOutputSize(bytes: Buffer, limits: PictureLimits): void {
+  if (bytes.length > limits.policy.maxOutputBytes)
+    throw new ProfilePictureTooLargeError('Picture exceeds the processed output byte limit');
+}
+
 async function processProfilePicture(
   input: Buffer,
   limits: PictureLimits
@@ -629,23 +671,10 @@ async function processProfilePicture(
     });
     const metadata = await decoder.metadata();
     validatePictureMetadata(metadata, limits);
-    const animated = structure?.animated ?? gif?.animated ?? false;
-    if (animated && !limits.policy.animation.available)
-      throw new InvalidProfilePictureError('Animated pictures are not accepted');
-    const durations = gif?.durations ?? metadata.delay;
-    if (
-      animated &&
-      (!durations ||
-        durations.length !== (metadata.pages ?? 1) ||
-        durations.some(
-          (duration) => !Number.isInteger(duration) || duration < 0 || duration > 0xffffff
-        ))
-    )
-      throw new InvalidProfilePictureError('Picture frame timing is invalid');
+    const { animated, durations } = resolveAnimationPlan(structure, gif, metadata, limits);
     if (isCanonical(metadata, limits, structure)) {
       await decoder.clone().raw().timeout({ seconds: 10 }).toBuffer();
-      if (input.length > limits.policy.maxOutputBytes)
-        throw new ProfilePictureTooLargeError('Picture exceeds the processed output byte limit');
+      validateOutputSize(input, limits);
       return {
         bytes: input,
         mimeType: 'image/webp',
@@ -665,8 +694,7 @@ async function processProfilePicture(
         .timeout({ seconds: 10 })
         .toBuffer();
     }
-    if (output.length > limits.policy.maxOutputBytes)
-      throw new ProfilePictureTooLargeError('Picture exceeds the processed output byte limit');
+    validateOutputSize(output, limits);
     const normalized = inspectWebp(output, limits);
     if (animated && !normalized?.animated)
       throw new InvalidProfilePictureError(

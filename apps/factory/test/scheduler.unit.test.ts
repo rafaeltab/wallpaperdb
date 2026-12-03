@@ -17,6 +17,8 @@ import {
   Scheduler,
   SchedulerLive,
   CiRepair,
+  ciFailureEvidence,
+  type ActionRecord,
   StartupPermissions,
   assessPermissions,
   publishedRebases,
@@ -5087,7 +5089,7 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
       run: ({ id }) =>
         Effect.sync(() => {
           repairs.add(id);
-          return 'pending';
+          return observation.kind === 'pending' ? 'parked' : 'pending';
         }),
     }
   );
@@ -5174,7 +5176,7 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
     f.proposeActions([]);
     observation = { kind: 'pending' };
     await tick();
-    expect(repair()?.state).toBe('running');
+    expect(repair()?.state).toBe('queued');
     expect(f.launches).toEqual([]);
 
     // A settings change can make the original comparison usable again while
@@ -5197,7 +5199,7 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
       },
     ]);
     await tick();
-    expect(repair()?.state).toBe('running');
+    expect(repair()?.state).toBe('queued');
     expect(f.launches).toEqual([3]);
 
     observation = { kind: 'passing', head: repaired };
@@ -5226,6 +5228,108 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
     await f.reopen();
     expect(repair()).toMatchObject({ state: 'published', result: { head: repaired } });
     expect([...repairs]).toEqual([id]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it('retains failed checks across a same-head retarget, repairs distinct failures, and stops watching a closed PR', async () => {
+  const head = 'c'.repeat(40);
+  const checks = ['E2E Tests', 'Container E2E Tests'];
+  type Observation = Effect.Success<ReturnType<CiRepair['observe']>>;
+  let observation: Observation = { kind: 'failed', head, checks: [checks[0]] };
+  let observations = 0;
+  const f = fixture(undefined, {}, undefined, {
+    observe: () =>
+      Effect.sync(() => {
+        observations++;
+        return observation;
+      }),
+    run: () => Effect.succeed('stopped'),
+  });
+  const published = (
+    id: string,
+    previousTarget: string,
+    target: string,
+    previousHead: string,
+    revision: number
+  ): ActionRecord => ({
+    state: 'published',
+    publishedRevision: revision,
+    action: {
+      id,
+      kind: 'rebase',
+      reason: 'Move topic',
+      dependsOn: [],
+      topic: { kind: 'pr', pr: 42, head: previousHead },
+      destination: { kind: 'branch', branch: target },
+    },
+    result: {
+      kind: 'published-pr',
+      pr: 42,
+      url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+      head,
+      rebase: {
+        branch: 'topic',
+        target,
+        previousTarget,
+        previousHead,
+        onto: base,
+        previousChecks: [],
+      },
+    },
+  });
+  const save = async (action: Parameters<typeof published>) => {
+    const current = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...current,
+          revision: current.revision + 1,
+          actions: [...(current.actions ?? []), published(...action)],
+        })
+      )
+    ).toBe(true);
+  };
+  const repairs = () =>
+    f.snapshot().actions?.filter(({ action }) => action.kind === 'ci-repair') ?? [];
+  const evidence = () => ciFailureEvidence(f.snapshot().actions ?? []);
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 1,
+        allowance: 1,
+        paused: false,
+      })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    await save(['first', 'old-base', 'first-base', base, 1]);
+    await tick();
+    expect(repairs()).toMatchObject([{ state: 'failed', failingChecks: [checks[0]] }]);
+    // The operator ignores the original failed check. A distinct failure still needs repair.
+    observation = { kind: 'failed', head, checks: [checks[1]] };
+    await tick();
+    expect(repairs()).toMatchObject([
+      { state: 'failed', failingChecks: [checks[0]] },
+      { state: 'failed', failingChecks: [checks[1]] },
+    ]);
+    await tick();
+    expect(repairs()).toHaveLength(2);
+
+    observation = { kind: 'pending' };
+    await save(['retargeted', 'first-base', 'second-base', head, f.snapshot().revision + 1]);
+    await tick();
+    expect(evidence()).toEqual(checks.map((name) => ({ pr: 42, head, checks: [name] })));
+
+    observation = { kind: 'closed' };
+    await tick();
+    const closedReads = observations;
+    await f.reopen();
+    await tick();
+    expect(observations).toBe(closedReads);
   } finally {
     await f.runtime.dispose();
   }

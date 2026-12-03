@@ -4,7 +4,7 @@ import type { CiFailureEvidence } from '../../capabilities/plan/index.js';
 import type { Unavailable } from '../../capabilities/job/index.js';
 import { runInContext } from './context.js';
 import { command } from '../../platform/index.js';
-import { checkRollup, rebaseChecks, usableChecks } from './checks.js';
+import { checkRollup, ciFailed, eligibleChecks, rebaseChecks, usableChecks } from './checks.js';
 import {
   rebaseLineage,
   reusableChecks,
@@ -67,6 +67,9 @@ export async function prerequisiteReadiness(
     prBase?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciFailures?: Effect.Effect<readonly CiFailureEvidence[], Unavailable>;
+    recordCiFailure?: (
+      evidence: CiFailureEvidence & { readonly branch: string; readonly target: string }
+    ) => Effect.Effect<void, Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
   },
@@ -121,6 +124,9 @@ async function openPrerequisite(
     fetchIncludedCode?: boolean;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciFailures?: Effect.Effect<readonly CiFailureEvidence[], Unavailable>;
+    recordCiFailure?: (
+      evidence: CiFailureEvidence & { readonly branch: string; readonly target: string }
+    ) => Effect.Effect<void, Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
   },
   number: number,
@@ -158,6 +164,21 @@ async function openPrerequisite(
           target: current.baseRefName,
         })
       : [];
+  const managed = lineage[0];
+  if (config.recordCiFailure && managed?.url === current.url) {
+    const failed = eligibleChecks(current.statusCheckRollup, ignored).filter(ciFailed);
+    if (failed.length)
+      await runInContext(
+        config.recordCiFailure({
+          pr: managed.pr,
+          head: managed.head,
+          branch: managed.branch,
+          target: managed.target,
+          checks: failed.map((check) => ('name' in check ? check.name : check.context)),
+        }),
+        signal
+      );
+  }
   const failures = await runInContext(config.ciFailures ?? Effect.succeed([]), signal);
   const knownFailure = failures.some(
     ({ pr, head, checks }) =>

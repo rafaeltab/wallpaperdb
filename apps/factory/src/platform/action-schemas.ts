@@ -5,7 +5,7 @@ const head = z.string().regex(/^[a-f0-9]{40}$/);
 const number = z.number().int().positive().safe();
 export const actionId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 const conflictId = z.string().regex(/^conflict:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
-const repairId = z.string().regex(/^repair:[1-9][0-9]*:[a-f0-9]{40}:[0-9]+$/);
+const repairId = z.string().regex(/^repair:[1-9][0-9]*:[a-f0-9]{40}:[0-9]+(?::[1-9][0-9]*)?$/);
 const referenceId = z.union([actionId, conflictId, repairId]);
 const includedCode = {
   issue: number,
@@ -143,6 +143,7 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
       ...actionFields,
       state: z.literal('published'),
       publishedRevision: z.number().int().nonnegative().safe().optional(),
+      repairRetired: z.literal(true).optional(),
       result: z
         .object({
           kind: z.literal('published-pr'),

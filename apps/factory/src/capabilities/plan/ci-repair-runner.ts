@@ -4,7 +4,7 @@ import { RebaseSource, type PublishedRebase } from '../rebase/index.js';
 import type { CiRepairAction } from './action-contract.js';
 
 type RepairObservation =
-  | { readonly kind: 'pending' | 'superseded' }
+  | { readonly kind: 'pending' | 'superseded' | 'closed' }
   | { readonly kind: 'passing'; readonly head: string }
   | {
       readonly kind: 'failed';
@@ -32,7 +32,7 @@ export interface CiRepairWorker {
       readonly trustedHead: boolean;
       readonly failingChecks: readonly string[];
     }
-  ): Effect.Effect<'pending' | 'stopped', Unavailable>;
+  ): Effect.Effect<'pending' | 'stopped' | 'parked', Unavailable>;
   /** Bind a changed publication to the scoped worker's durable claim and local branch. */
   ownsHead(
     action: CiRepairAction,
@@ -43,6 +43,11 @@ export interface CiRepairWorker {
 }
 export const CiRepairWorker = Context.Service<CiRepairWorker>('wallpaperdb.factory.CiRepairWorker');
 
+export interface RepairDispatchOptions {
+  readonly allowLaunch: boolean;
+  readonly retainFailures: (checks: readonly string[]) => Effect.Effect<void, Unavailable>;
+}
+
 export interface CiRepair {
   observe(
     comparison: PublishedRebase,
@@ -51,8 +56,9 @@ export interface CiRepair {
   /** Start or reconcile an isolated worker for this exact action. */
   run(
     action: CiRepairAction,
-    comparison: PublishedRebase
-  ): Effect.Effect<'pending' | 'stopped', Unavailable>;
+    comparison: PublishedRebase,
+    options: RepairDispatchOptions
+  ): Effect.Effect<'pending' | 'stopped' | 'parked', Unavailable>;
   release?(action: CiRepairAction, comparison: PublishedRebase): Effect.Effect<void>;
 }
 export const CiRepair = Context.Service<CiRepair>('wallpaperdb.factory.CiRepair');
@@ -77,17 +83,18 @@ export const CiRepairLive = Layer.effect(
           if (ownership === 'verified') return observed;
           return { kind: ownership === 'foreign' ? 'superseded' : 'pending' } as const;
         }),
-      run: (repair, comparison) =>
+      run: (repair, comparison, { allowLaunch, retainFailures }) =>
         Effect.gen(function* () {
           // Prepare the local object before the final head and policy observation.
-          yield* source.boundary(comparison.head, [comparison.head]);
+          if (allowLaunch) yield* source.boundary(comparison.head, [comparison.head]);
           const current = yield* checks.observe(comparison, true);
-          if (current.kind !== 'failed') return 'pending';
-          const allowLaunch = current.head === comparison.head;
+          const failed = current.kind === 'failed' ? current : undefined;
+          const pinnedFailure = failed?.head === comparison.head;
+          if (pinnedFailure) yield* retainFailures(failed.checks);
           return yield* worker.run(repair, comparison, {
-            allowLaunch,
-            trustedHead: current.author !== undefined && trustedAuthor(current.author),
-            failingChecks: current.checks,
+            allowLaunch: allowLaunch && pinnedFailure,
+            trustedHead: failed?.author !== undefined && trustedAuthor(failed.author),
+            failingChecks: failed?.checks ?? [],
           });
         }),
       release: worker.release,

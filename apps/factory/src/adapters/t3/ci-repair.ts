@@ -19,6 +19,7 @@ const workerThread = z.object({
 const terminal = ['idle', 'completed', 'interrupted', 'failed', 'cancelled', 'rolled_back'];
 const launchClaim = 'launch.json';
 const spawnFailed = 'launch-not-started.json';
+const cliUnavailable = { kind: 'cli-unavailable' } as const;
 
 export function t3CiRepair(
   config: Parameters<typeof prepareExecution>[0] & {
@@ -110,13 +111,14 @@ export function t3CiRepair(
             terminal.includes(binding.status) &&
             config.observations.inactive(binding.threadId, binding.latestRunId) === 'idle'
           )
-            return 'stopped';
-          return allowLaunch && binding.kind === 'absent' && !claim ? 'launch' : 'pending';
+            return failingChecks.length ? 'stopped' : 'parked';
+          if (claim) return 'pending';
+          return allowLaunch && binding.kind === 'absent' ? 'launch' : 'parked';
         });
         if (decision !== 'launch') return decision;
 
         const ignored = yield* config.ignoredChecks;
-        if (failingChecks.every((name) => ignored.includes(name))) return 'pending';
+        if (failingChecks.every((name) => ignored.includes(name))) return 'parked';
         const prepared = yield* operation('prepare-ci-repair-worker', async (signal) => {
           const settings = await config.readExecution();
           const message = [
@@ -149,8 +151,8 @@ export function t3CiRepair(
           };
         });
         const currentIgnored = yield* config.ignoredChecks;
-        if (failingChecks.every((name) => currentIgnored.includes(name))) return 'pending';
-        return yield* operation('launch-ci-repair-worker', async (signal) => {
+        if (failingChecks.every((name) => currentIgnored.includes(name))) return 'parked';
+        const launched = yield* operation('launch-ci-repair-worker', async (signal) => {
           signal.throwIfAborted();
           const write = publisher(owner.directory);
           if (!(await write(launchClaim, { action, comparison, branch: owner.branch })))
@@ -164,11 +166,17 @@ export function t3CiRepair(
               !(cause instanceof Error && 'code' in cause && cause.code === 'ENOENT')
             )
               throw cause;
-            await write(spawnFailed, { reason: 'Repair CLI could not start' });
-            return 'stopped';
+            await write(spawnFailed, { reason: 'Repair CLI could not start', code: 'ENOENT' });
+            return cliUnavailable;
           }
           return 'pending';
         });
+        if (typeof launched === 'string') return launched;
+        yield* Effect.logWarning('Repair CLI executable or working directory unavailable', {
+          code: 'ENOENT',
+          actionId: action.id,
+        });
+        return 'stopped';
       }),
   };
 }

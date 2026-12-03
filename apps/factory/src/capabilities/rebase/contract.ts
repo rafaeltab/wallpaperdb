@@ -68,7 +68,8 @@ export interface ReplayComparison {
 export interface RebaseSource {
   remoteHead(branch: string): Effect.Effect<string | undefined, Unavailable>;
   /** Return the unique most recent common ancestor of the topic and any known
-   * old base head. Return undefined for missing or incomparable boundaries. */
+   * old base head. Return undefined for missing or incomparable boundaries.
+   * Make referenced commits available in the local repository before resolving them. */
   boundary(
     topic: string,
     oldBaseHeads: readonly string[]

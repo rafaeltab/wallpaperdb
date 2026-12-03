@@ -17,7 +17,7 @@ const request = {
   topic: { pr: 42, head: old },
   destination: { kind: 'branch' as const, branch: 'main' },
 };
-function fixture() {
+function fixture(replayHead = replayed) {
   let topic: PullComparison = {
     pr: 42,
     url,
@@ -51,7 +51,7 @@ function fixture() {
   const source: RebaseSource = {
     remoteHead: (branch) => Effect.sync(() => remote.get(branch)),
     boundary: (_head, heads) => Effect.succeed(heads[0]),
-    replay: () => Effect.succeed({ kind: 'replayed', head: replayed }),
+    replay: () => Effect.succeed({ kind: 'replayed', head: replayHead }),
     publish: (branch, expected, next) =>
       Effect.sync(() => {
         pushes++;
@@ -73,6 +73,7 @@ function fixture() {
     concurrentPush: (head: string) => {
       externalHead = head;
     },
+    moveDestination: (head: string) => remote.set('main', head),
     get: () => ({ topic, pushes, edits }),
   };
 }
@@ -113,4 +114,14 @@ it('re-observes a rejected lease and preserves the other writer’s head and tar
     pushes: 1,
     edits: 0,
   });
+});
+
+it('preserves the target when the pinned destination moves before a metadata-only rebase', async () => {
+  const f = fixture(old);
+  const staged = await prepare(f.service());
+  f.moveDestination(commit('e'));
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+    kind: 'failed',
+  });
+  expect(f.get()).toMatchObject({ topic: { head: old, target: 'old-base' }, pushes: 0, edits: 0 });
 });

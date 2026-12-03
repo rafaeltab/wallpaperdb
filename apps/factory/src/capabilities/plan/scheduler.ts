@@ -495,7 +495,7 @@ export const SchedulerLive = Layer.effect(
           const input = yield* discovery?.poll() ?? source.poll?.() ?? source.read();
           if (
             !input ||
-            (!hasFrontier(input, snapshot.state) &&
+            ((!available(snapshot) || !hasFrontier(input, snapshot.state)) &&
               !(managedRebase && hasPublishedPulls(input, snapshot.state)))
           )
             return snapshot;

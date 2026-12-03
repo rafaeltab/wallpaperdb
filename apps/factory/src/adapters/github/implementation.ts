@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
+import type { CleanRebase } from '../../capabilities/rebase/index.js';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { contextualPromise as githubPromise, runInContext } from './context.js';
 import { command } from '../../platform/index.js';
@@ -29,6 +30,7 @@ export function githubIssues(
     joins?: JoinConfiguration;
     prBase?: string;
     prerequisites: readonly VerifiedPrerequisite[];
+    managedRebases?: Effect.Effect<readonly CleanRebase[], Unavailable>;
     readyPrerequisites?: (
       issues?: readonly number[]
     ) => Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
@@ -45,6 +47,7 @@ export function githubIssues(
       command('gh', args, config.project, signal).then((text) =>
         ['edit', 'comment'].includes(args[1]) ? null : text.trim() ? JSON.parse(text) : null
       ));
+  const managedRebases = config.managedRebases ?? Effect.succeed([]);
   const joins = config.joins
     ? prerequisiteJoin(
         config.project,
@@ -391,13 +394,14 @@ export function githubIssues(
           const dynamic = config.readyPrerequisites
             ? await runInContext(config.readyPrerequisites(), signal)
             : [];
+          const rebases = await runInContext(managedRebases, signal);
           await joins?.maintain(
             [
               ...dynamic,
               ...config.prerequisites.filter(
                 (item) => !dynamic.some((current) => current.issue === item.issue)
               ),
-            ],
+            ].map((assertion) => projectedAssertion(assertion, rebases)),
             signal
           );
         },
@@ -432,13 +436,26 @@ export function githubIssues(
           Effect.tapError((error) => Effect.logError(error)),
           Effect.withSpan('factory.github.replay-publication')
         );
+        const rebases = yield* managedRebases;
         const observed = yield* publication(
           gh,
           replay?.comparison ?? targetBase(intent.prBase, config.prBase),
           replay ?? undefined,
-          config.ignoredCiChecks
+          config.ignoredCiChecks,
+          rebases
         )(intent, purpose);
-        if (purpose) return observed;
+        if (
+          purpose ||
+          (observed.kind === 'found' &&
+            rebases.some(
+              ({ url, head, branch, target }) =>
+                url === observed.url &&
+                head === observed.commit &&
+                branch === intent.branch &&
+                target === observed.base
+            ))
+        )
+          return observed;
         const blocked = yield* contextualPromise({
           try: (signal) =>
             observed.kind === 'found'
@@ -509,6 +526,31 @@ function replayAssertions(
     );
     return changed ? { ...item, commit: changed.next } : item;
   });
+}
+
+/** The retained maintenance path sees the already published comparison,
+ * so it does not mistake a managed rebase for an untracked target change. */
+function projectedAssertion(assertion: VerifiedPrerequisite, rebases: readonly CleanRebase[]) {
+  let current = assertion;
+  const candidates = rebases.filter((rebase) => rebase.pr === assertion.pr);
+  for (;;) {
+    const index = candidates.findIndex(
+      (rebase) =>
+        rebase.previousHead === current.commit &&
+        (!current.branch || rebase.branch === current.branch) &&
+        (!current.prBase || rebase.previousTarget === current.prBase)
+    );
+    if (index < 0) return current;
+    const [rebase] = candidates.splice(index, 1);
+    current = {
+      ...current,
+      commit: rebase.head,
+      branch: rebase.branch,
+      prBase: rebase.target,
+      parent: rebase.onto,
+      reviewedCommit: current.reviewedCommit ?? current.commit,
+    };
+  }
 }
 
 type Replay = Awaited<ReturnType<ReturnType<typeof prerequisiteJoin>['replayFor']>>;

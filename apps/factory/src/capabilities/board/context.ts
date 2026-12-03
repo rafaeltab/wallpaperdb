@@ -1,3 +1,4 @@
+import { publishedRebases } from '../plan/index.js';
 import type { ObservedLabel, ObservedUser, ScheduleSnapshot } from '../observe/index.js';
 import type { Decision, Fact, ItemDetails, Source, Tables } from './model.js';
 import { entity, issueId, known, timestamp, unknown } from './values.js';
@@ -125,6 +126,7 @@ export function projectionContext(input: ScheduleSnapshot, at: string) {
     addLabel,
     ensureIssue,
     facts: input.observations.facts,
+    rebases: publishedRebases(input.state.actions ?? []),
   };
 }
 export type ProjectionContext = ReturnType<typeof projectionContext>;

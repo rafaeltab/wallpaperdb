@@ -33,17 +33,20 @@ export function normalizeChecks(
     | { context: string; state: string }
   )[]
 ) {
-  return checks.map((check) =>
-    'name' in check
-      ? {
-          name: check.name,
-          success: check.status === 'COMPLETED' && check.conclusion === 'SUCCESS',
-          skipped:
-            check.status === 'COMPLETED' &&
-            (check.conclusion === 'SKIPPED' || check.conclusion === 'NEUTRAL'),
-        }
-      : { name: check.context, success: check.state === 'SUCCESS', skipped: false }
-  );
+  return checks.map(normalizeCheck);
+}
+
+type Check = z.infer<typeof checkRollup>[number];
+function normalizeCheck(check: Check) {
+  return 'name' in check
+    ? {
+        name: check.name,
+        success: check.status === 'COMPLETED' && check.conclusion === 'SUCCESS',
+        skipped:
+          check.status === 'COMPLETED' &&
+          (check.conclusion === 'SKIPPED' || check.conclusion === 'NEUTRAL'),
+      }
+    : { name: check.context, success: check.state === 'SUCCESS', skipped: false };
 }
 
 export const checkRollup = z.array(
@@ -54,7 +57,7 @@ export const checkRollup = z.array(
 );
 export function rebaseChecks(checks: z.infer<typeof checkRollup>): readonly CheckEvidence[] {
   return checks.map((check) => {
-    const [normalized] = normalizeChecks([check]);
+    const normalized = normalizeCheck(check);
     return {
       name: normalized.name,
       state: normalized.success
@@ -70,4 +73,34 @@ export function rebaseChecks(checks: z.infer<typeof checkRollup>): readonly Chec
             : 'failed',
     };
   });
+}
+
+/** Prior passing checks can qualify unchanged code while its current check set is incomplete. */
+export function usableChecks(
+  current: readonly CheckEvidence[],
+  previous: readonly (readonly CheckEvidence[])[],
+  ignored: readonly string[]
+) {
+  for (const checks of [current, ...previous]) {
+    const applicable = eligibleChecks(checks, ignored);
+    if (
+      applicable.some(
+        (check) =>
+          check.state === 'failed' || (check.state === 'skipped' && checkMustPass(check.name))
+      )
+    )
+      return false;
+    if (
+      passingChecks(
+        applicable.map(({ name, state }) => ({
+          name,
+          success: state === 'passed',
+          skipped: state === 'skipped',
+        })),
+        ignored
+      )
+    )
+      return true;
+  }
+  return false;
 }

@@ -1,7 +1,12 @@
 import { Deferred, Effect, Fiber, Semaphore } from 'effect';
 import type { Start, Status, Unavailable } from '../job/index.js';
 import type { ActionRecord, ImplementationAction } from './action-contract.js';
-import { failAction, includedIssues, isImplementation } from './action-plan.js';
+import {
+  failAction,
+  filterRebasedCiWait,
+  includedIssues,
+  isImplementation,
+} from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
 import type { ScheduleStatus, ScheduleStore } from './contract.js';
 import { locallyBlocked } from './implementation.js';
@@ -226,7 +231,10 @@ export function actionScheduler({
                   if (
                     !hasCapacity(current) ||
                     included.some((issue) => unknown.has(issue)) ||
-                    locallyBlocked(included, current.jobs) ||
+                    locallyBlocked(
+                      included,
+                      filterRebasedCiWait(current.jobs, action.base, current.state.actions ?? [])
+                    ) ||
                     !(yield* reserve(resolved.command, current))
                   )
                     return undefined;

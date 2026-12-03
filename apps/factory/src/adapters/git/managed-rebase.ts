@@ -17,7 +17,7 @@ export function gitRebaseSource(project: string): RebaseSource {
       catch: (cause) => new Unavailable({ operation: name, cause }),
     }).pipe(Effect.withSpan(`factory.git.${name}`));
   const git = (args: string[], signal?: AbortSignal, cwd = project) =>
-    command('git', args, cwd, signal, { GIT_TERMINAL_PROMPT: '0' });
+    command('git', args, cwd, signal, { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
   const ref = async (branch: string, signal: AbortSignal) => {
     if (!validBranchName(branch)) throw new Error('Invalid branch');
     const name = `refs/heads/${branch}`;
@@ -90,6 +90,8 @@ export function gitRebaseSource(project: string): RebaseSource {
                 'rebase.autoStash=false',
                 'rebase',
                 '--rebase-merges',
+                '--no-verify',
+                '--no-gpg-sign',
                 '--onto',
                 onto,
                 boundary,

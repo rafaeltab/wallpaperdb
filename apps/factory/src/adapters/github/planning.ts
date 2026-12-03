@@ -10,6 +10,7 @@ import {
 import { contextualPromise, runInContext } from './context.js';
 import { observeIssue } from './observations.js';
 import { command } from '../../platform/index.js';
+import { prerequisiteReadiness } from './prerequisites.js';
 import { githubIssues, blockerNumbers } from './implementation.js';
 const trusted = (author: string) => ['rafaeltab', 'zero-two-rafaeltab'].includes(author);
 const issueSchema = z.object({
@@ -220,9 +221,42 @@ export function githubPlanning(
             }),
           { concurrency: 4 }
         );
+        const rebases = yield* config.managedRebases ?? Effect.succeed([]);
+        const rewritten = new Set(rebases.map(({ pr }) => pr));
+        const availableCode = yield* Effect.forEach(
+          currentCode,
+          (assertion) =>
+            rewritten.has(assertion.pr)
+              ? contextualPromise({
+                  try: async (signal) => {
+                    const verified = await prerequisiteReadiness(
+                      {
+                        ...config,
+                        prerequisites: currentCode,
+                        managedRebases: Effect.succeed(rebases),
+                      },
+                      [assertion.issue],
+                      read,
+                      signal
+                    );
+                    return verified.prerequisite?.pullRequest === assertion.pr
+                      ? {
+                          issue: assertion.issue,
+                          pr: assertion.pr,
+                          commit: verified.prerequisite.base,
+                        }
+                      : undefined;
+                  },
+                  catch: (cause) => new Unavailable({ operation: 'planning-rebased-code', cause }),
+                })
+              : Effect.succeed(assertion),
+          { concurrency: 4 }
+        );
         return {
           issues: enriched,
-          availableCode: currentCode.map(({ issue, pr, commit }) => ({ issue, pr, commit })),
+          availableCode: availableCode.flatMap((code) =>
+            code ? [{ issue: code.issue, pr: code.pr, commit: code.commit }] : []
+          ),
           job: yield* job.status(),
           capacity: { concurrency: 1 as const, admission: 1 as const },
         };

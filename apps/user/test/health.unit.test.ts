@@ -40,4 +40,35 @@ describe('User availability', () => {
       await runtime.dispose();
     }
   });
+
+  it('reports readiness from initialization and shutdown without probing dependencies', async () => {
+    const runtime = ManagedRuntime.make(
+      availabilityLayer.pipe(
+        Layer.provide(
+          Layer.succeed(AvailabilityProbe, {
+            inspect: () => Effect.die('Readiness must not probe dependencies'),
+          })
+        )
+      )
+    );
+    try {
+      const read = (shuttingDown: boolean, initialized: boolean) =>
+        runtime.runPromise(Availability.use((service) => service.ready(shuttingDown, initialized)));
+      expect(await read(false, false)).toMatchObject({
+        ready: false,
+        reason: 'Service is not yet initialized',
+      });
+      const initialized = await read(false, true);
+      expect(initialized).toEqual({
+        ready: true,
+        timestamp: new Date(initialized.timestamp).toISOString(),
+      });
+      expect(await read(true, true)).toMatchObject({
+        ready: false,
+        reason: 'Service is shutting down',
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
 });

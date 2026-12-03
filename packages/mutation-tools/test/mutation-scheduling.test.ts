@@ -183,37 +183,62 @@ test("a failed Turbo task is reported without blocking the next workspace", () =
 	}
 });
 
-test("CI signals Turbo at the shared deadline and reports an incomplete run", () => {
-	const root = mkdtempSync(join(tmpdir(), "mutation-deadline-"));
-	try {
-		const { log, run } = createFixture(root, ["alpha", "beta"]);
-		installTurboProbe(
-			root,
-			`
+test.skipIf(process.platform !== "linux")(
+	"CI reports its deadline and reaps a worker left behind by Turbo",
+	async () => {
+		const root = mkdtempSync(join(tmpdir(), "mutation-deadline-"));
+		try {
+			const { log, run } = createFixture(root, ["alpha", "beta"]);
+			installTurboProbe(
+				root,
+				`
+const { spawn } = require("node:child_process");
+const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 8000)"], {
+  detached: true,
+  stdio: "ignore"
+});
+child.unref();
+fs.writeFileSync(process.env.MUTATION_DISPATCH_LOG + ".pid", String(child.pid));
 process.on("SIGTERM", () => {
   fs.appendFileSync(process.env.MUTATION_DISPATCH_LOG, "SIGTERM\\n");
   process.exit(0);
 });
 setInterval(() => {}, 1000);`,
-		);
-		const result = run(["--scope", "all", "--offline", "--budget", "2"], true);
-		expect(result.status, result.stdout + result.stderr).toBe(2);
-		expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
-			"--filter=@wallpaperdb/alpha",
-			"SIGTERM",
-		]);
-		const report = JSON.parse(
-			readFileSync(join(root, "reports/mutation/summary.json"), "utf8"),
-		);
-		expect(report).toMatchObject({
-			outcome: "incomplete",
-			checkpointSaved: true,
-			stages: [{ workspace: "packages/alpha", outcome: "ci-deadline" }],
-		});
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
-});
+			);
+			const result = run(
+				["--scope", "all", "--offline", "--budget", "2"],
+				true,
+			);
+			expect(result.status, result.stdout + result.stderr).toBe(2);
+			expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+				"--filter=@wallpaperdb/alpha",
+				"SIGTERM",
+			]);
+			const report = JSON.parse(
+				readFileSync(join(root, "reports/mutation/summary.json"), "utf8"),
+			);
+			expect(report).toMatchObject({
+				outcome: "incomplete",
+				checkpointSaved: true,
+				stages: [{ workspace: "packages/alpha", outcome: "ci-deadline" }],
+			});
+			const pid = readFileSync(`${log}.pid`, "utf8");
+			const stat = `/proc/${pid}/stat`;
+			await expect
+				.poll(() => {
+					try {
+						return readFileSync(stat, "utf8").includes(") Z ");
+					} catch (error) {
+						if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+						throw error;
+					}
+				})
+				.toBe(true);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	},
+);
 
 test("the catalog narrows source changes and widens a workspace when its tests change", () => {
 	const root = mkdtempSync(join(tmpdir(), "mutation-catalog-"));

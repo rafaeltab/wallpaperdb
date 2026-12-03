@@ -63,6 +63,7 @@ export interface Coverage {
 
 /** hit counts: a number for statements/functions, a number[] for branches */
 type Hits = number | number[];
+type MergeItems<T> = Record<string, [Hits | null, T]>;
 
 // returns a data object that represents empty coverage
 function emptyCoverage(filePath: string, reportLogic: boolean): FileCoverageData {
@@ -228,10 +229,11 @@ const mergeProp = <H extends Hits, T>(
   bHits: Record<string, H>,
   bMap: Record<string, T>,
   itemKey: (item: T) => string = keyFromLoc as unknown as (item: T) => string,
+  reconcile?: (a: MergeItems<T>, b: MergeItems<T>) => void,
 ): [Record<string, H>, Record<string, T>] => {
   let hasUnknownEndColumns = false;
 
-  let aItems: Record<string, [Hits | null, T]> = {};
+  let aItems: MergeItems<T> = {};
   for (const [key, itemHits] of Object.entries(aHits)) {
     const item = aMap[key];
     const itemKeyStr = itemKey(item);
@@ -239,7 +241,7 @@ const mergeProp = <H extends Hits, T>(
     aItems[itemKeyStr] = [itemHits, item];
   }
 
-  let bItems: Record<string, [Hits | null, T]> = {};
+  let bItems: MergeItems<T> = {};
   for (const [key, itemHits] of Object.entries(bHits)) {
     const item = bMap[key];
     const itemKeyStr = itemKey(item);
@@ -250,6 +252,7 @@ const mergeProp = <H extends Hits, T>(
   if (hasUnknownEndColumns) {
     aItems = resolveUnknownEndColumns(aItems, bItems);
     bItems = resolveUnknownEndColumns(bItems, aItems);
+    reconcile?.(aItems, bItems);
   }
 
   const mergedItems: Record<string, [Hits | null, T]> = {};
@@ -288,6 +291,49 @@ const mergeProp = <H extends Hits, T>(
 };
 
 const ANONYMOUS_FN_NAME = /^\(anonymous_(\d+)\)$/;
+
+function functionBodiesByDeclaration(items: MergeItems<FunctionMapping>) {
+  const bodies = new Map<string, string | null>();
+
+  for (const [bodyKey, [, fn]] of Object.entries(items)) {
+    const declaration = fn.decl?.start;
+    if (!declaration) continue;
+
+    // Numbered anonymous names are assigned independently by each run.
+    const name = ANONYMOUS_FN_NAME.test(fn.name) ? "anonymous" : `named:${fn.name}`;
+    const key = `${declaration.line}|${declaration.column}|${fn.loc.start.line}|${fn.loc.end.line}|${name}`;
+    bodies.set(key, bodies.has(key) ? null : bodyKey);
+  }
+
+  return bodies;
+}
+
+function reconcileShiftedFunctionStarts(
+  aItems: MergeItems<FunctionMapping>,
+  bItems: MergeItems<FunctionMapping>,
+) {
+  const bBodies = functionBodiesByDeclaration(bItems);
+
+  for (const [declaration, aKey] of functionBodiesByDeclaration(aItems)) {
+    const bKey = bBodies.get(declaration);
+    if (!aKey || !bKey || aKey in bItems || bKey in aItems) continue;
+
+    const [, aFunction] = aItems[aKey];
+    const [, bFunction] = bItems[bKey];
+    // A transform can shift the body boundary by one column and leave the
+    // end column unresolved. Use the complete range for this unique pair.
+    if (Math.abs(aFunction.loc.start.column - bFunction.loc.start.column) !== 1) continue;
+
+    const aUnknown = hasUnknownEndColumn(aKey);
+    if (aUnknown === hasUnknownEndColumn(bKey)) continue;
+
+    const [unknownItems, unknownKey, resolvedKey, resolvedFunction] = aUnknown
+      ? [aItems, aKey, bKey, bFunction] as const
+      : [bItems, bKey, aKey, aFunction] as const;
+    unknownItems[resolvedKey] = [unknownItems[unknownKey][0], resolvedFunction];
+    delete unknownItems[unknownKey];
+  }
+}
 
 function renameConflictingFns(fnMap: Record<string, FunctionMapping>) {
   const usedNames = new Set<string>();
@@ -466,7 +512,14 @@ class FileCoverage {
     const keyFromLocProp = (x: FunctionMapping) => keyFromLoc(x.loc);
     const keyFromLocationsProp = (x: BranchMapping) => keyFromLoc(x.locations[0]);
 
-    const [f, fnMap] = mergeProp(this.f, this.fnMap, other.f, other.fnMap, keyFromLocProp);
+    const [f, fnMap] = mergeProp(
+      this.f,
+      this.fnMap,
+      other.f,
+      other.fnMap,
+      keyFromLocProp,
+      reconcileShiftedFunctionStarts,
+    );
     renameConflictingFns(fnMap);
     this.data.f = f;
     this.data.fnMap = fnMap;

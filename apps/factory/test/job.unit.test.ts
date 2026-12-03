@@ -126,12 +126,13 @@ it('persists stage intent before launch, keeps uncertainty reserved, and reconci
 });
 
 it.each([
-  { adopted: false, renumbered: false },
-  { adopted: true, renumbered: false },
-  { adopted: false, renumbered: true },
+  { adoption: false, correction: undefined, scenario: 'unchanged ordinal' },
+  { adoption: true, correction: undefined, scenario: 'adopted successor' },
+  { adoption: false, correction: 'count', scenario: 'retained run count' },
+  { adoption: false, correction: 'provider', scenario: 'rescheduled provider run' },
 ])(
-  'retains a closed request across unavailable observations, adopted=$adopted, corrected ordinal=$renumbered',
-  async ({ adopted, renumbered }) => {
+  'retains a closed request across unavailable observations with $scenario',
+  async ({ adoption: adopted, correction }) => {
     const store = controlledStore();
     let corrected = false;
     let closed = false;
@@ -170,7 +171,9 @@ it.each([
                   run: {
                     id: adopted && closed ? 'run-2' : 'run-1',
                     ordinal: corrected ? 38 : adopted && closed ? 2 : 1,
-                    ...(corrected ? { ordinalSource: 'provider' as const } : {}),
+                    ...(corrected || correction === 'provider'
+                      ? { ordinalSource: 'provider' as const }
+                      : {}),
                   },
                   ...(closed
                     ? { closedQuestions: [adopted ? 'q2' : 'q1'] }
@@ -190,7 +193,7 @@ it.each([
     expect((await Effect.runPromise(store.readControl())).parked).toMatchObject({
       question: { id: 'q1' },
     });
-    if (renumbered) {
+    if (correction) {
       expect((await Effect.runPromise(store.readControl())).answerWait).toMatchObject({
         run: { id: 'run-1', ordinal: 1 },
         question: { id: 'q1' },
@@ -222,7 +225,7 @@ it.each([
       closed: true,
       question: { id: adopted ? 'q2' : 'q1' },
     });
-    if (renumbered)
+    if (correction)
       expect((await Effect.runPromise(store.readControl())).answerWait).toMatchObject({
         run: { id: 'run-1', ordinal: 38 },
         question: { id: 'q1' },

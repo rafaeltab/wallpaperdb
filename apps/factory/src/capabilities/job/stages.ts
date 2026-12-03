@@ -518,17 +518,17 @@ export function runNotOlder(
   );
 }
 
-/** A provider ordinal may correct an older, count-based observation of the same run. */
+/** T3 can move a queued run forward. Only a provider ordinal can supersede an earlier value for the same run. */
 export function answerRunCurrent(
   prior: import('./contract.js').RunOrder | undefined,
-  run: import('./contract.js').RunOrder
+  run: import('./contract.js').ObservedRun
 ) {
   return (
     runNotOlder(prior, run) &&
     (!prior ||
       prior.id !== run.id ||
       prior.ordinal === run.ordinal ||
-      (prior.ordinalSource === undefined && run.ordinalSource === 'provider'))
+      run.ordinalSource === 'provider')
   );
 }
 

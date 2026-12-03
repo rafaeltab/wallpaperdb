@@ -32,7 +32,6 @@ export function UploadActionButtons({
 }: UploadActionButtonsProps) {
   const showStopButton = isRunning || isPaused;
   const showResumeButton = isStopped;
-  const showClearAllButton = isStopped || (!isRunning && !isPaused);
 
   return (
     <div className="flex gap-2">
@@ -75,7 +74,7 @@ export function UploadActionButtons({
           Resume uploading
         </Button>
       )}
-      {showClearAllButton && !showStopButton && (
+      {!showStopButton && (
         <Button data-testid="clear-all-button" variant="ghost" onClick={onClearAll}>
           <Trash2 className="mr-2 h-4 w-4" />
           Clear all

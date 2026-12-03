@@ -2,8 +2,10 @@ import {
   ManagedRebase,
   RebaseSource,
   rebaseLineage,
+  type CheckEvidence,
   type RebaseOutcome,
 } from '../src/capabilities/rebase/index.js';
+import { githubCiRepairChecks } from '../src/adapters/github/index.js';
 import { controlledPlanningSafetyLayer } from './fixtures/planning-safety.js';
 import { Time, ExecutionConfiguration } from '../src/capabilities/job/index.js';
 import { Effect, Layer, ManagedRuntime, Deferred } from 'effect';
@@ -5583,6 +5585,110 @@ it('reactivates an unstarted repair when the same managed comparison reopens', a
     await f.runtime.dispose();
   }
 });
+
+it.each(['passed', 'pending'] as const)(
+  'reconciles an owned head published during worker shutdown with %s CI',
+  async (initial) => {
+    const head = 'c'.repeat(40);
+    const advanced = 'd'.repeat(40);
+    const failed = 'E2E Tests';
+    let remoteHead = head;
+    let ci: CheckEvidence['state'] = 'failed';
+    const launches: string[] = [];
+    const source: RebaseSource = {
+      boundary: (_, [boundary]) => Effect.succeed(boundary),
+      remoteHead: () => Effect.sync(() => remoteHead),
+      replay: () => Effect.die('Unexpected replay'),
+      retainResolution: () => Effect.die('Unexpected resolution'),
+      publish: () => Effect.die('Unexpected publication'),
+    };
+    const checks = githubCiRepairChecks(
+      {
+        observe: () =>
+          Effect.sync(() => ({
+            pr: 42,
+            url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+            branch: 'topic',
+            target: 'new-base',
+            targetHead: base,
+            open: true,
+            sameRepository: true,
+            head: remoteHead,
+            checks: [
+              { name: failed, state: ci },
+              { name: 'Build, Lint, and Test', state: 'passed' },
+              { name: 'Container E2E Tests', state: 'passed' },
+            ],
+            failingNames: ci === 'failed' ? [failed] : [],
+          })),
+      },
+      source,
+      Effect.succeed([])
+    );
+    const workers: CiRepairWorker = {
+      run: (repair, _, { allowLaunch }) =>
+        Effect.sync(() => {
+          if (!allowLaunch) return 'parked';
+          launches.push(repair.head);
+          remoteHead = advanced;
+          ci = initial;
+          return { kind: 'stopped' as const, attemptedChecks: [failed] };
+        }),
+      ownsHead: (_, __, published) =>
+        Effect.succeed(published === advanced ? 'verified' : 'foreign'),
+      release: () => Effect.void,
+    };
+    const runtime = CiRepairLive.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RebaseSource, source),
+          Layer.succeed(CiRepairChecks, checks),
+          Layer.succeed(CiRepairWorker, workers)
+        )
+      )
+    );
+    const repair = await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* CiRepair;
+      }).pipe(Effect.provide(runtime))
+    );
+    const f = fixture(undefined, {}, undefined, repair);
+    const tick = () => f.run((scheduler) => scheduler.tick(base));
+    try {
+      await f.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+      );
+      f.setIssues([]);
+      f.proposeActions([]);
+      const state = f.snapshot();
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...state,
+            revision: state.revision + 1,
+            actions: [
+              repairSource(head, 'moved', 'old-base', 'new-base', base, state.revision + 1),
+            ],
+          })
+        )
+      ).toBe(true);
+      expect(capacityOccupied(await tick())).toBe(0);
+      if (initial === 'pending') {
+        expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'queued' });
+        await f.reopen();
+        ci = 'passed';
+        await tick();
+      }
+      expect(f.snapshot().actions).toMatchObject([
+        { state: 'published', result: { head } },
+        { state: 'published', action: { head }, result: { head: advanced } },
+      ]);
+      expect(launches).toEqual([head]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
 
 it.each(['same', 'distinct'] as const)(
   'reconciles an advanced repair head after restart with a %s failing check',

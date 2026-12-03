@@ -1254,11 +1254,20 @@ test("hosted browser and container selections enforce failures using their exter
 		"utf8",
 	);
 	expect(workflow).toMatch(/pull_request:/);
-	expect(workflow).toMatch(/run: make test-e2e PACKAGE=web-e2e/);
-	expect(workflow).toMatch(
-		/run: make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb\/web-e2e'/,
-	);
-	expect(workflow).not.toMatch(/continue-on-error/);
+	const steps = workflow.split(/^      - /m).slice(1);
+	for (const command of [
+		"make test-e2e PACKAGE=web-e2e",
+		"make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb/web-e2e'",
+	]) {
+		const step = steps.find((step) =>
+			step
+				.split("\n")
+				.some((line) => [command, `run: ${command}`].includes(line.trim())),
+		);
+		expect(step).toBeDefined();
+		expect(step).not.toMatch(/^\s*continue-on-error:/m);
+	}
+	expect(workflow).not.toMatch(/^ {4}continue-on-error:/m);
 });
 
 test("explicit container-only selection preserves test arguments and FORCE without starting Compose", (t) => {

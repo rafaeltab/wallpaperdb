@@ -1,4 +1,4 @@
-import { Effect, Fiber, Queue, Semaphore } from 'effect';
+import { Deferred, Effect, Fiber, Queue, Semaphore } from 'effect';
 import type { Start, Status, Unavailable } from '../job/index.js';
 import type { ActionRecord, ImplementationAction, RebaseAction } from './action-contract.js';
 import {
@@ -24,6 +24,23 @@ type InFlight =
       readonly fiber: Fiber.Fiber<Start | undefined, Unavailable>;
     }
   | { readonly kind: 'launching' | 'rebasing'; readonly fiber: Fiber.Fiber<void, Unavailable> };
+
+function rebaseOverlaps(
+  plan: readonly ActionRecord[],
+  id: string,
+  { branch, target }: { readonly branch: string; readonly target: string }
+) {
+  return plan.some(
+    (record) =>
+      record.state === 'running' &&
+      record.action.kind === 'rebase' &&
+      record.action.id !== id &&
+      record.progress !== undefined &&
+      (record.progress.comparison.branch === branch ||
+        record.progress.comparison.branch === target ||
+        record.progress.comparison.target === branch)
+  );
+}
 
 export function actionScheduler({
   store,
@@ -81,6 +98,7 @@ export function actionScheduler({
   return (observed: ScheduleStatus, refreshJobs: boolean) =>
     Effect.gen(function* () {
       const reservations = yield* Semaphore.make(1);
+      const continuations = yield* Semaphore.make(4);
       const events = yield* Queue.unbounded<DispatchEvent>();
       const admissions = observed.state.admissions;
       const records = observed.state.actions ?? [];
@@ -136,25 +154,45 @@ export function actionScheduler({
           state === 'running' && isImplementation(action) ? [[action.id, action] as const] : []
         )
       );
-      const refresh = Effect.forEach(
-        refreshJobs ? admissions : [],
-        (admission) =>
+      const observedAdmissions = yield* Effect.forEach(refreshJobs ? admissions : [], (admission) =>
+        Effect.gen(function* () {
+          const action = admission.actionId ? runningById.get(admission.actionId) : undefined;
+          const implementation = action
+            ? {
+                action,
+                receipt: yield* Deferred.make<boolean>(),
+                status: yield* Deferred.make<Status | undefined>(),
+              }
+            : undefined;
+          return { admission, implementation };
+        })
+      );
+      const readReceipts = Effect.forEach(
+        observedAdmissions,
+        ({ implementation }) =>
           Effect.gen(function* () {
-            const action = admission.actionId ? runningById.get(admission.actionId) : undefined;
-            const publication = action
-              ? yield* runner.readPublication(action).pipe(
-                  Effect.catch((error) =>
-                    Effect.logWarning('Accepted publication is unavailable', {
-                      id: action.id,
-                      operation: error.operation,
-                    }).pipe(Effect.as(undefined))
-                  )
-                )
-              : undefined;
-            if (action && publication) {
+            if (!implementation) return;
+            const { action, receipt } = implementation;
+            const publication = yield* runner.readPublication(action).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning('Accepted publication is unavailable', {
+                  id: action.id,
+                  operation: error.operation,
+                }).pipe(Effect.as(undefined))
+              )
+            );
+            if (publication) {
               yield* updateAction(action.id, publication);
               yield* changed;
             }
+            yield* Deferred.succeed(receipt, publication !== undefined);
+          }),
+        { concurrency: 4, discard: true }
+      );
+      const refresh = Effect.forEach(
+        observedAdmissions,
+        ({ admission, implementation }) =>
+          Effect.gen(function* () {
             const job = yield* observeJob(admission).pipe(
               Effect.catch((error) =>
                 Effect.logWarning('Admission observation remains unavailable', {
@@ -164,13 +202,24 @@ export function actionScheduler({
               )
             );
             jobsByIssue.set(admission.issue, { admission, job });
+            if (implementation) yield* Deferred.succeed(implementation.status, job);
             yield* changed;
-            if (action && job && !publication) {
-              yield* run(action, admission, job);
-              yield* changed;
-            }
           }),
         { concurrency: 4, discard: true }
+      );
+      const resumeAdmissions = Effect.forEach(
+        observedAdmissions,
+        ({ admission, implementation }) =>
+          Effect.gen(function* () {
+            if (!implementation || (yield* Deferred.await(implementation.receipt))) return;
+            const job = yield* Deferred.await(implementation.status);
+            if (job)
+              yield* run(implementation.action, admission, job).pipe(
+                continuations.withPermits(1),
+                Effect.andThen(changed)
+              );
+          }),
+        { concurrency: 'unbounded', discard: true }
       );
       const released = Effect.forEach(
         refreshJobs
@@ -216,6 +265,7 @@ export function actionScheduler({
       const dispatch = Effect.scoped(
         Effect.gen(function* () {
           const deferred = new Set<string>();
+          const blocked = new Map<string, { readonly branch: string; readonly target: string }>();
           const attempted = new Set<string>();
           const active = new Map<string, InFlight>();
           let observingJobs = true;
@@ -254,21 +304,11 @@ export function actionScheduler({
                   return;
                 // Pinning only observes refs. Check the current owners in the same
                 // revision that saves the reservation, before replay can publish.
-                const { branch, target } = progress.comparison;
                 if (
                   progress.phase === 'pinned' &&
-                  actions.some(
-                    (record) =>
-                      record.state === 'running' &&
-                      record.action.kind === 'rebase' &&
-                      record.action.id !== action.id &&
-                      record.progress !== undefined &&
-                      (record.progress.comparison.branch === branch ||
-                        record.progress.comparison.branch === target ||
-                        record.progress.comparison.target === branch)
-                  )
+                  rebaseOverlaps(actions, action.id, progress.comparison)
                 ) {
-                  deferred.add(action.id);
+                  blocked.set(action.id, progress.comparison);
                   return;
                 }
                 if (
@@ -310,6 +350,9 @@ export function actionScheduler({
                   continue;
                 if (action.kind === 'rebase') {
                   if (rebasing >= 4 || deferred.has(action.id)) continue;
+                  const comparison = blocked.get(action.id);
+                  if (comparison && rebaseOverlaps(plan, action.id, comparison)) continue;
+                  blocked.delete(action.id);
                   const fiber = yield* advance({ ...record, action }, plan).pipe(
                     Effect.ensuring(finished(action.id)),
                     Effect.forkScoped
@@ -355,7 +398,7 @@ export function actionScheduler({
           }
         })
       );
-      const observeAdmissions = Effect.all([refresh, released], {
+      const observeAdmissions = Effect.all([readReceipts, refresh, resumeAdmissions, released], {
         concurrency: 'unbounded',
         discard: true,
       }).pipe(

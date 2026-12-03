@@ -1270,13 +1270,14 @@ it('observes comparison history and retargets through the production request bud
           number === '--method' && args.includes('PATCH')) {
         fs.writeFileSync(target, args.find(arg => arg.startsWith('base=')).slice(5));
         console.log('{}');
-      } else if (noun === 'api' && operation === 'graphql' && args.includes('topic=42')) {
+      } else if (noun === 'api' && operation === 'graphql' &&
+          args.some(arg => arg.includes('query FactoryRebaseWrite'))) {
         const prefix = 'qualified=refs/heads/';
         const target = args.find(arg => arg.startsWith(prefix)).slice(prefix.length);
-        const topic = {
+        const topic = args.includes('topic=42') ? {
           number: 42, state: 'OPEN', isCrossRepository: false,
           headRefName: 'topic+checks', headRefOid: 'a'.repeat(40), baseRefName,
-        };
+        } : null;
         console.log(JSON.stringify({ data: { repository: {
           topic,
           target: ['release/2.0+hotfix', 'main'].includes(target) ? { target: { oid: 'b'.repeat(40) } } : null,

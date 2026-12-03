@@ -1,0 +1,162 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Effect } from 'effect';
+import { Unavailable } from '../../capabilities/job/index.js';
+import { branchName, type RebaseSource } from '../../capabilities/rebase/index.js';
+import { command } from '../../platform/index.js';
+
+const sha = /^[a-f0-9]{40}$/;
+const status = (cause: unknown, code: number) =>
+  cause instanceof Error && 'code' in cause && cause.code === code;
+
+export function gitRebaseSource(project: string): RebaseSource {
+  const operation = <A>(name: string, run: (signal: AbortSignal) => Promise<A>) =>
+    Effect.tryPromise({
+      try: run,
+      catch: (cause) => new Unavailable({ operation: name, cause }),
+    }).pipe(Effect.withSpan(`factory.git.${name}`));
+  const git = (args: string[], signal?: AbortSignal, cwd = project) =>
+    command('git', args, cwd, signal, { GIT_TERMINAL_PROMPT: '0' });
+  const ref = async (branch: string, signal: AbortSignal) => {
+    if (!branchName.test(branch)) throw new Error('Invalid branch');
+    const name = `refs/heads/${branch}`;
+    await git(['check-ref-format', name], signal);
+    return name;
+  };
+  const retain = (head: string, signal: AbortSignal) =>
+    git(['update-ref', `refs/factory/managed-rebases/${head}`, head], signal);
+  const fetch = async (head: string, signal: AbortSignal) => {
+    if (!sha.test(head)) throw new Error('Invalid commit identity');
+    try {
+      await git(['cat-file', '-e', `${head}^{commit}`], signal);
+    } catch (cause) {
+      if (!status(cause, 128)) throw cause;
+      await git(['fetch', '--no-write-fetch-head', '--no-tags', 'origin', head], signal);
+    }
+  };
+  return {
+    remoteHead: (branch) =>
+      operation('observe-rebase-branch', async (signal) => {
+        const name = await ref(branch, signal);
+        const output = (await git(['ls-remote', '--refs', 'origin', name], signal)).trim();
+        if (!output) return undefined;
+        const [head, observed, extra] = output.split(/\s+/);
+        if (!sha.test(head) || observed !== name || extra) throw new Error('Unexpected branch');
+        return head;
+      }),
+    boundary: (topic, oldBaseHeads) =>
+      operation('pin-rebase-boundary', async (signal) => {
+        await fetch(topic, signal);
+        const candidates = new Set<string>();
+        for (const head of new Set(oldBaseHeads)) {
+          await fetch(head, signal);
+          try {
+            const output = await git(['merge-base', '--all', topic, head], signal);
+            for (const boundary of output.trim().split('\n')) candidates.add(boundary);
+          } catch (cause) {
+            if (!status(cause, 1)) throw cause;
+          }
+        }
+        let best: string | undefined;
+        for (const candidate of candidates) {
+          if (!best || (await isAncestor(best, candidate, signal))) best = candidate;
+        }
+        if (!best) return undefined;
+        for (const candidate of candidates) {
+          if (!(await isAncestor(candidate, best, signal))) return undefined;
+        }
+        return best;
+      }),
+    replay: ({ expectedHead, boundary, onto }) =>
+      operation('replay-topic', async (signal) => {
+        await fetch(expectedHead, signal);
+        await fetch(boundary, signal);
+        await fetch(onto, signal);
+        if (!(await isAncestor(boundary, expectedHead, signal)))
+          throw new Error('Replay boundary is outside the topic history');
+        const directory = await mkdtemp(join(tmpdir(), 'factory-managed-rebase-'));
+        const worktree = join(directory, 'topic');
+        try {
+          await git(['worktree', 'add', '--detach', worktree, expectedHead], signal);
+          try {
+            await git(
+              [
+                '-c',
+                'rerere.enabled=false',
+                '-c',
+                'rebase.updateRefs=false',
+                '-c',
+                'rebase.autoStash=false',
+                'rebase',
+                '--rebase-merges',
+                '--onto',
+                onto,
+                boundary,
+              ],
+              signal,
+              worktree
+            );
+          } catch (cause) {
+            if (signal.aborted || !(await git(['ls-files', '-u'], signal, worktree)).trim())
+              throw cause;
+            await git(['rebase', '--abort'], signal, worktree);
+            return { kind: 'conflict' };
+          }
+          const head = (await git(['rev-parse', 'HEAD'], signal, worktree)).trim();
+          // The checkpoint may outlive this worktree and a later rebase may need its old head.
+          await retain(expectedHead, signal);
+          await retain(head, signal);
+          return { kind: 'replayed', head };
+        } finally {
+          try {
+            await git(['worktree', 'remove', '--force', worktree]);
+          } catch (cause) {
+            if (!status(cause, 128)) throw cause;
+            const registered = await git(['worktree', 'list', '--porcelain']);
+            if (registered.split('\n').includes(`worktree ${worktree}`)) throw cause;
+          }
+          await rm(directory, { recursive: true, force: true });
+        }
+      }),
+    publish: (branch, expected, head) =>
+      operation('publish-rebase-head', async (signal) => {
+        if (!sha.test(expected) || !sha.test(head)) throw new Error('Invalid publication SHA');
+        const name = await ref(branch, signal);
+        try {
+          await git(
+            [
+              'push',
+              '--porcelain',
+              `--force-with-lease=${name}:${expected}`,
+              'origin',
+              `${head}:${name}`,
+            ],
+            signal
+          );
+          return 'published';
+        } catch (cause) {
+          if (
+            cause instanceof Error &&
+            'stdout' in cause &&
+            typeof cause.stdout === 'string' &&
+            cause.stdout
+              .split('\n')
+              .some((line) => line.startsWith('!\t') && line.endsWith('(stale info)'))
+          )
+            return 'lease-rejected';
+          throw cause;
+        }
+      }),
+  };
+  async function isAncestor(parent: string, child: string, signal: AbortSignal) {
+    if (parent === child) return true;
+    try {
+      await git(['merge-base', '--is-ancestor', parent, child], signal);
+      return true;
+    } catch (cause) {
+      if (status(cause, 1)) return false;
+      throw cause;
+    }
+  }
+}

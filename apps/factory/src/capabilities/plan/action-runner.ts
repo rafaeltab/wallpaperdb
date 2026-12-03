@@ -46,7 +46,8 @@ export interface ActionRunner {
   observeRepair: CiRepair['observe'];
   runRepair(
     repair: Parameters<CiRepair['run']>[0],
-    plan: readonly ActionRecord[]
+    plan: readonly ActionRecord[],
+    options: Parameters<CiRepair['run']>[2]
   ): ReturnType<CiRepair['run']>;
   releaseRepair: NonNullable<CiRepair['release']>;
   rebase(
@@ -178,12 +179,12 @@ export function actionRunner(
     repairEnabled: ciRepair !== undefined,
     observeRepair: (comparison, repair) =>
       ciRepair?.observe(comparison, repair) ?? Effect.succeed({ kind: 'pending' }),
-    runRepair: (repair, plan) => {
+    runRepair: (repair, plan, options) => {
       const result = publicationFor(repair.dependsOn[0], plan);
       if (!result?.rebase || result.pr !== repair.pr || result.head !== repair.head)
         return Effect.succeed('stopped');
       const { rebase, ...pull } = result;
-      return ciRepair?.run(repair, { ...pull, ...rebase }) ?? Effect.succeed('pending');
+      return ciRepair?.run(repair, { ...pull, ...rebase }, options) ?? Effect.succeed('pending');
     },
     releaseRepair: (repair, comparison) => ciRepair?.release?.(repair, comparison) ?? Effect.void,
     rebase: (action, plan, progress) =>

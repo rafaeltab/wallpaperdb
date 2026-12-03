@@ -131,12 +131,14 @@ it.each([
   { adoption: false, correction: 'count', scenario: 'retained run count' },
   { adoption: false, correction: 'lower', scenario: 'retained count above the provider ordinal' },
   { adoption: false, correction: 'provider', scenario: 'rescheduled provider run' },
+  { adoption: false, correction: 'race', scenario: 'a stale read after provider verification' },
 ])(
-  'retains a closed request across unavailable observations with $scenario',
+  'retains the parked question and its verified ordering after successive observations with $scenario',
   async ({ adoption: adopted, correction }) => {
     const store = controlledStore();
     const [originalOrdinal, providerOrdinal] = correction === 'lower' ? [38, 1] : [1, 38];
     let corrected = false;
+    let correctionReads = 0;
     let repeatQuestion = false;
     let closed = false;
     let unavailable = false;
@@ -160,31 +162,41 @@ it.each([
         interrupt: () => Effect.void,
         sendStage: () => Effect.die('Closing a request must not send a continuation'),
         inspectStage: () => Effect.succeed(null),
-        observe: (intent) =>
-          Effect.succeed(
+        observe: (intent) => {
+          const stale = correction === 'race' && corrected && correctionReads++ > 0;
+          return Effect.succeed(
             unavailable
               ? { kind: 'unverified' as const, threadId: 'thread-729', status: 'unknown' }
               : {
                   kind: 'found' as const,
                   threadId: 'thread-729',
-                  status: 'waiting',
+                  status: stale ? 'running' : 'waiting',
                   worktree: '/worker',
                   branch: intent.branch,
                   model: 'gpt-6.1-sol',
                   run: {
-                    id: adopted && closed ? 'run-2' : 'run-1',
-                    ordinal: corrected ? providerOrdinal : adopted && closed ? 2 : originalOrdinal,
+                    id: stale ? 'stale-run' : adopted && closed ? 'run-2' : 'run-1',
+                    ordinal: stale
+                      ? providerOrdinal - 1
+                      : corrected
+                        ? providerOrdinal
+                        : adopted && closed
+                          ? 2
+                          : originalOrdinal,
                     ...(corrected || correction === 'provider'
                       ? { ordinalSource: 'provider' as const }
                       : {}),
                   },
-                  ...(closed
-                    ? { closedQuestions: [adopted ? 'q2' : 'q1'] }
-                    : corrected && !repeatQuestion
-                      ? {}
-                      : { question: { id: 'q1', text: 'Choose?', startedAt: 500 } }),
+                  ...(stale
+                    ? { answeredQuestions: ['q1'] }
+                    : closed
+                      ? { closedQuestions: [adopted ? 'q2' : 'q1'] }
+                      : corrected && !repeatQuestion
+                        ? {}
+                        : { question: { id: 'q1', text: 'Choose?', startedAt: 500 } }),
                 }
-          ),
+          );
+        },
       })
     );
     const run = <A, E>(effect: Effect.Effect<A, E, Job>) =>
@@ -212,6 +224,11 @@ it.each([
         run: { id: 'run-1', ordinal: providerOrdinal },
         question: { id: 'q1' },
       });
+      if (correction === 'race') {
+        expect(correctionReads).toBeGreaterThan(1);
+        expect(await Effect.runPromise(store.readStage(1))).toBeNull();
+        return;
+      }
       repeatQuestion = true;
       await run(Effect.flatMap(Job, (job) => job.status()));
       expect((await Effect.runPromise(store.readControl())).parked).toMatchObject({

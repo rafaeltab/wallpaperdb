@@ -124,7 +124,7 @@ export const JobLive = Layer.effect(
           const observation = yield* execution.observe(activeIntent, owningStage ?? undefined);
           executionKnown = observation.kind === 'found';
           yield* retainQuestionClosure(store, observation);
-          yield* retainAnswerWait(store, owningStage, observation);
+          yield* retainQuestionObservation(store, owningStage, observation);
           const owner = observation.kind === 'found' ? observation.threadId : owningStage?.threadId;
           if (owner) observedOwnership = { threadId: owner };
           // Execution is an observed fact even if subsequent receipt validation fails.
@@ -204,7 +204,7 @@ export const JobLive = Layer.effect(
           // Publish adopted-stage question retention even before another found observation.
           const reportedStage = yield* currentStage(store);
           if (reportedStage) yield* controlForStage(store, reportedStage);
-          yield* retainAnswerWait(store, reportedStage, observation);
+          yield* retainQuestionObservation(store, reportedStage, observation);
           // Reconciliation can restore a question from an adopted immutable stage.
           yield* retainQuestionClosure(store, observation);
           yield* retainPrerequisite(store, delivery);
@@ -827,7 +827,7 @@ function retainQuestionClosure(
   });
 }
 
-function retainAnswerWait(
+function retainQuestionObservation(
   store: import('./contract.js').JobStore,
   stage: import('./contract.js').StageRequest | null,
   observation: import('./contract.js').Observation
@@ -874,9 +874,23 @@ function retainAnswerWait(
       } else if (previous && replacesRunOrder(previous.run, run)) {
         next = { ...previous, run };
       }
-      if (JSON.stringify(next) === JSON.stringify(previous)) return;
+      const parked = control.parked;
+      // Re-observation after this revision must also see the corrected adoption boundary.
+      const nextParked =
+        parked?.index === stage.index &&
+        parked.run?.id === run?.id &&
+        (!observation.question || observation.question.id === parked.question.id) &&
+        replacesRunOrder(parked.run, run)
+          ? { ...parked, run }
+          : parked;
+      if (nextParked === parked && JSON.stringify(next) === JSON.stringify(previous)) return;
       if (
-        yield* store.saveControl({ ...control, revision: control.revision + 1, answerWait: next })
+        yield* store.saveControl({
+          ...control,
+          revision: control.revision + 1,
+          answerWait: next,
+          parked: nextParked,
+        })
       )
         return;
     }

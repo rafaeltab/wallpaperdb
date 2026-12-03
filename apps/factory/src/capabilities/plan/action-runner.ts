@@ -165,7 +165,11 @@ export function actionRunner(
                 record.progress.comparison.branch === target ||
                 record.progress.comparison.target === branch)
           );
-          if (overlaps) return { kind: 'pending' } as const;
+          if (
+            overlaps ||
+            (yield* issues.retainedPublicationPending?.([branch, target]) ?? Effect.succeed(false))
+          )
+            return { kind: 'pending' } as const;
         }
         if (outcome.kind !== 'published') return outcome;
         const { pr, url, head, ...rebase } = outcome.result;

@@ -237,6 +237,14 @@ export function actionScheduler({
           }
           return result;
         });
+      const refreshActiveRecoveries = () =>
+        observeRecoveries(readActiveRecoveries()).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning('Recovery capacity remains unavailable', {
+              operation: error.operation,
+            }).pipe(Effect.as(undefined))
+          )
+        );
       const observeRecoveryCapacity = readRecoveries
         ? observeRecoveries(readRecoveries).pipe(
             Effect.asVoid,
@@ -456,13 +464,7 @@ export function actionScheduler({
                 )
                   return 'waiting-for-admission' as const;
                 // A live recovery can replace its durable claim between dispatch and admission.
-                const activeRecoveries = yield* observeRecoveries(readActiveRecoveries()).pipe(
-                  Effect.catch((error) =>
-                    Effect.logWarning('Recovery capacity remains unavailable', {
-                      operation: error.operation,
-                    }).pipe(Effect.as(undefined))
-                  )
-                );
+                const activeRecoveries = yield* refreshActiveRecoveries();
                 if (!activeRecoveries) return undefined;
                 const latest = yield* snapshot();
                 if (latest.state.revision !== current.state.revision) {
@@ -523,6 +525,15 @@ export function actionScheduler({
                 if (record?.state !== 'running' || current.state.paused) return false;
                 if (record.conflictSlot) return true;
                 if (!canReserveConflict(current)) return false;
+                // Status can replace a durable legacy claim with a live worker.
+                // Observe both capacity representations against the same revision.
+                if (!(yield* refreshActiveRecoveries())) {
+                  deferred.add(id);
+                  return false;
+                }
+                const latest = yield* snapshot();
+                if (latest.state.revision !== current.state.revision) continue;
+                if (!canReserveConflict(latest)) return false;
                 if (
                   yield* store.save({
                     ...current.state,

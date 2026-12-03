@@ -312,7 +312,8 @@ export interface Issues {
    * New issue admissions are never performed by this operation. When supplied,
    * admitRecovery authorizes resumed review before capacity reservation and delivery. */
   reconcile?(admitRecovery?: RecoveryAdmission): Effect.Effect<void, Unavailable>;
-  /** Check whether retained work still owes a branch publication on this comparison. */
+  /** Check whether retained work still owes a branch publication.
+   * Retain observed completion before allowing a newer comparison to publish. */
   retainedPublicationPending?(branches: readonly string[]): Effect.Effect<boolean, Unavailable>;
   /** Prepare the exact included verified code, or legacy explicit prerequisites when absent.
    * Retain the selected default root through leased, writer-coordinated replay.

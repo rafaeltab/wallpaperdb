@@ -322,6 +322,9 @@ it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
     const directory = join(host.directory, 'state');
     initializeState(directory);
     const binary = kind === 'unconfirmed' ? host.binary : join(host.directory, 'nonrunning-cli');
+    const audit = 'Optional audit';
+    let applyExclusionDuringPreparation = kind === 'unconfirmed';
+    let ignored: string[] = [];
     let observation: Awaited<ReturnType<typeof t3Observations>> | undefined;
     const open = async () => {
       const current = await t3Observations({
@@ -342,8 +345,14 @@ it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
         directory: join(directory, 'repair'),
         trustedBase: host.base,
         observations: current,
-        readExecution: async () => undefined,
-        ignoredChecks: Effect.succeed([]),
+        readExecution: async () => {
+          if (applyExclusionDuringPreparation) {
+            ignored = [audit];
+            applyExclusionDuringPreparation = false;
+          }
+          return undefined;
+        },
+        ignoredChecks: Effect.sync(() => ignored),
         policyUrl: () => undefined,
       });
     };
@@ -371,7 +380,7 @@ it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
       worker.run(action, comparison, {
         allowLaunch: true,
         trustedHead: true,
-        failingChecks: checks,
+        failingChecks: kind === 'unconfirmed' ? [...checks, audit] : checks,
         authorizeLaunch: () => Effect.succeed(true),
       });
     try {
@@ -379,6 +388,7 @@ it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
       await host.save({ lost: true, parallel: true, overrides: { status: 'running' } });
       const first = await open();
       if (kind === 'unconfirmed') {
+        expect(await Effect.runPromise(run(first))).toBe('parked');
         expect(await Effect.runPromise(Effect.flip(run(first)))).toMatchObject({
           operation: 'launch-ci-repair-worker',
         });

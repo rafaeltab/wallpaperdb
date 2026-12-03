@@ -30,6 +30,7 @@ APPS_COMPOSE  = docker compose -p $(COMPOSE_PROJECT_NAME) -f infra/docker-compos
 
 TURBO := "$(CURDIR)/node_modules/.bin/turbo"
 CI_CONCURRENCY ?= 4
+CI_OUTPUT_LOGS ?= errors-only
 
 # PACKAGE is a workspace basename or root; SERVICE selects a Compose app; DB selects a database.
 PACKAGE ?=
@@ -63,6 +64,7 @@ help: ## Show commands and selectors
 	@echo "WallpaperDB — project=$(COMPOSE_PROJECT_NAME), ingress=http://localhost:$(INGRESS_PORT)"
 	@echo "Usage: make build PACKAGE=web | make apps-start SERVICE=ingestor | make psql DB=asset"
 	@echo "Workspace tasks default to all packages. FORCE=1 bypasses Turbo cache."
+	@echo "Local CI shows failed Turbo task logs by default. For all task logs, run make ci CI_OUTPUT_LOGS=full."
 	@echo "One-off scripts: make run PACKAGE=web SCRIPT=preview ARGS='--host 0.0.0.0'"
 	@echo ""
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-z0-9-]*:.*## / {printf "  %-22s %s\n", $$1, $$2}' Makefile
@@ -246,8 +248,8 @@ ci: ## Run local checks excluding E2E (FORCE=1 bypasses cache; always all packag
 	@echo "E2E excluded (browser and container). GitHub Actions enforces E2E; opt in locally with make test-e2e."
 	@set -e; \
 	start_time=$$(date +%s); \
-	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types format:check --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force); \
-	node scripts/docker-validation.ts --label coverage -- $(TURBO) run coverage --filter=// $(if $(filter 1,$(FORCE)),--force) --concurrency=1; \
+	node scripts/docker-validation.ts --label ci -- $(TURBO) run build lint check-types format:check --concurrency=$(CI_CONCURRENCY) $(if $(filter 1,$(FORCE)),--force) --output-logs="$(CI_OUTPUT_LOGS)"; \
+	node scripts/docker-validation.ts --label coverage -- $(TURBO) run coverage --filter=// $(if $(filter 1,$(FORCE)),--force) --concurrency=1 --output-logs="$(CI_OUTPUT_LOGS)"; \
 	end_time=$$(date +%s); \
 	duration=$$((end_time - start_time)); \
 	echo ""; \

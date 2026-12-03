@@ -1,4 +1,4 @@
-import type { CreationApi, CreationOutcome, WallpaperStatus } from './contract';
+import type { CandidateStatus, CreationApi, CreationOutcome, WallpaperStatus } from './contract';
 export async function uploadFirstSource<TFile>(
   api: CreationApi<TFile>,
   file: { readonly value: TFile; readonly size: number },
@@ -24,12 +24,14 @@ export async function uploadFirstSource<TFile>(
   if (!(await waitFor((w) => w.assetId !== null))) return { kind: 'pending', wallpaper };
   const asset = wallpaper.assetId;
   if (!asset) return { kind: 'pending', wallpaper };
-  let candidate = await api.candidate(asset, `${wallpaper.wallpaperId}-first-source`, signal);
-  for (let i = 0; i < 30 && ['inspecting', 'accepting'].includes(candidate.status); i++) {
-    await api.wait(signal);
-    candidate = await api.candidateStatus(asset, candidate.candidateId, signal);
-  }
-  if (['inspecting', 'accepting'].includes(candidate.status)) return { kind: 'pending', wallpaper };
+  let candidate = await pollCandidate(
+    api,
+    asset,
+    await api.candidate(asset, `${wallpaper.wallpaperId}-first-source`, signal),
+    awaitingInspectionOrAcceptance,
+    signal
+  );
+  if (awaitingInspectionOrAcceptance(candidate)) return { kind: 'pending', wallpaper };
   if (candidate.status === 'rejected' || candidate.status === 'cancelled')
     throw new Error(
       'The retained upload candidate cannot be accepted. Select the file again to start a new creation.'
@@ -38,14 +40,7 @@ export async function uploadFirstSource<TFile>(
   // Register intent durably before any acceptance can generate its confirmation.
   await api.expectSource(wallpaper.wallpaperId, candidate.candidateId, intent, signal);
   if (candidate.status === 'awaiting-bytes') {
-    const uploaded = await api.upload(asset, candidate.candidateId, file.value, signal);
-    if (uploaded.status === 'rejected' || uploaded.status === 'cancelled')
-      throw new Error('Asset rejected this image. Check its supported format and dimensions.');
-    candidate = uploaded;
-    for (let i = 0; i < 30 && candidate.status === 'inspecting'; i++) {
-      await api.wait(signal);
-      candidate = await api.candidateStatus(asset, candidate.candidateId, signal);
-    }
+    candidate = await uploadCandidate(api, asset, candidate.candidateId, file.value, signal);
     if (candidate.status !== 'ready' && candidate.status !== 'accepted')
       return { kind: 'pending', wallpaper };
   }
@@ -61,4 +56,35 @@ export async function uploadFirstSource<TFile>(
   if (accepted.status !== 'accepted') return { kind: 'pending', wallpaper };
   if (!(await waitFor((w) => w.state === 'published'))) return { kind: 'pending', wallpaper };
   return { kind: 'published', wallpaper };
+}
+
+function awaitingInspectionOrAcceptance(candidate: CandidateStatus) {
+  return candidate.status === 'inspecting' || candidate.status === 'accepting';
+}
+
+async function uploadCandidate<TFile>(
+  api: CreationApi<TFile>,
+  asset: string,
+  candidateId: string,
+  file: TFile,
+  signal: AbortSignal
+): Promise<CandidateStatus> {
+  const uploaded = await api.upload(asset, candidateId, file, signal);
+  if (uploaded.status === 'rejected' || uploaded.status === 'cancelled')
+    throw new Error('Asset rejected this image. Check its supported format and dimensions.');
+  return pollCandidate(api, asset, uploaded, (current) => current.status === 'inspecting', signal);
+}
+
+async function pollCandidate<TFile>(
+  api: CreationApi<TFile>,
+  asset: string,
+  candidate: CandidateStatus,
+  shouldWait: (candidate: CandidateStatus) => boolean,
+  signal: AbortSignal
+): Promise<CandidateStatus> {
+  for (let i = 0; i < 30 && shouldWait(candidate); i++) {
+    await api.wait(signal);
+    candidate = await api.candidateStatus(asset, candidate.candidateId, signal);
+  }
+  return candidate;
 }

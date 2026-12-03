@@ -1,5 +1,72 @@
 import { expect, it } from 'vitest';
-import { createWallpaperSourceBatch, type SourceBatchApi } from '@/features/wallpaper-creation';
+import {
+  createWallpaperSourceBatch,
+  SourceIntakeError,
+  type SourceBatchApi,
+} from '@/features/wallpaper-creation';
+
+it('keeps later files pending when the failed initial candidate could not be cancelled', async () => {
+  const wallpaper = {
+    wallpaperId: 'wallpaper',
+    assetId: 'asset',
+    sourceId: null,
+    state: 'awaiting-source' as const,
+    createdAt: 'now',
+  };
+  const candidate = {
+    candidateId: 'initial-candidate',
+    status: 'awaiting-bytes',
+    expectedSourceSetRevision: '0',
+  };
+  const uploaded: string[] = [];
+  const cancelled: string[] = [];
+  let nextId = 0;
+  const api: SourceBatchApi<string> = {
+    identifier: () => String(++nextId),
+    begin: async () => wallpaper,
+    wallpaper: async () => wallpaper,
+    list: async () => ({
+      sourceSetRevision: '0',
+      hasPendingCandidates: false,
+      sources: [],
+      candidates: [],
+    }),
+    create: async () => candidate,
+    status: async () => candidate,
+    upload: async (_asset, _candidate, file) => {
+      uploaded.push(file);
+      throw new SourceIntakeError('Retry this file.', true);
+    },
+    expectSource: async () => {},
+    accept: async () => {
+      throw new Error('Rejected bytes cannot be accepted');
+    },
+    cancel: async (_asset, id) => {
+      cancelled.push(id);
+      throw new Error('Cancellation response lost');
+    },
+    wait: async () => {},
+  };
+  const batch = createWallpaperSourceBatch(api, { creationKey: 'one-request' });
+  batch.addFiles([
+    { value: 'first', name: 'first.png' },
+    { value: 'second', name: 'second.png' },
+  ]);
+  const signal = new AbortController().signal;
+  await batch.run(signal);
+  await batch.run(signal);
+
+  expect(batch.getSnapshot()).toMatchObject({
+    busy: false,
+    canResume: false,
+    rows: [
+      { status: 'failed', message: 'Retry this file.', receipt: { candidate } },
+      { status: 'pending' },
+    ],
+  });
+  expect(uploaded).toEqual(['first']);
+  expect(cancelled).toEqual(['initial-candidate']);
+});
 
 it('keeps one initial Wallpaper through independent rejection and retry without uploading successful Sources again', async () => {
   let revision = 0;

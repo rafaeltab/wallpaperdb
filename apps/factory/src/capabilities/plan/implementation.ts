@@ -453,10 +453,24 @@ export function comparable(input: PlanningInput) {
   return {
     ...input,
     actionPlan: input.actionPlan?.length
-      ? input.actionPlan.map(({ ciPassProbe: _probe, ...record }) =>
-          record.state === 'published'
-            ? { ...record, repairObservedRevision: undefined, repairRecheckAt: undefined }
-            : record
+      ? input.actionPlan.map(
+          ({
+            ciPassProbe: _probe,
+            failureObservedRevision: _failure,
+            advancedFailure,
+            ...record
+          }) => ({
+            ...record,
+            advancedFailure: advancedFailure && {
+              head: advancedFailure.head,
+              checks: advancedFailure.checks,
+            },
+            ...(record.state === 'published' && {
+              repairObservedRevision: undefined,
+              repairObservedHead: undefined,
+              repairRecheckAt: undefined,
+            }),
+          })
         )
       : undefined,
     job: normalize(input.job),

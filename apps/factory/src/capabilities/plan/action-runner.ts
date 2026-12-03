@@ -232,16 +232,22 @@ function repairPending(pr: number, plan: readonly ActionRecord[]) {
 function implementationPublication(id: string, plan: readonly ActionRecord[]) {
   const producer = plan.find(({ action }) => action.id === id);
   if (producer?.state !== 'published') return undefined;
-  let previous = producer.action.kind === 'conflict-resolution' ? producer.action.rebase : id;
+  const origin = producer.action.kind === 'conflict-resolution' ? producer.action.rebase : id;
+  const reachable = new Set([origin]);
+  let latest = producer.repairObservedRevision ?? producer.publishedRevision ?? 0;
   let result = producer.result;
   for (const record of plan) {
     if (
       record.state === 'published' &&
       record.action.kind === 'ci-repair' &&
-      record.action.dependsOn[0] === previous
+      reachable.has(record.action.dependsOn[0])
     ) {
-      result = record.result;
-      previous = record.action.id;
+      reachable.add(record.action.id);
+      const revision = record.repairObservedRevision ?? record.publishedRevision ?? 0;
+      if (revision >= latest) {
+        result = record.result;
+        latest = revision;
+      }
     }
   }
   return result;

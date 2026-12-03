@@ -30,7 +30,7 @@ export function githubIssues(
     read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
     base: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
-    prerequisiteCi?: Parameters<typeof prerequisiteReadiness>[0]['prerequisiteCi'];
+    ciEvidence?: Parameters<typeof prerequisiteReadiness>[0]['ciEvidence'];
     recordCiFailure?: Parameters<typeof prerequisiteReadiness>[0]['recordCiFailure'];
     selection?: { readonly included: readonly number[]; readonly explicit?: boolean };
     joins?: JoinConfiguration;
@@ -461,7 +461,7 @@ export function githubIssues(
           replay ?? undefined,
           config.ignoredCiChecks,
           rebases,
-          config.recordCiFailure
+          { read: config.ciEvidence, record: config.recordCiFailure }
         )(intent, purpose, owningUrl);
         if (purpose) return observed;
         if (observed.kind === 'found') {

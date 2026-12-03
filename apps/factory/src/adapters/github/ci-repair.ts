@@ -21,7 +21,13 @@ export function githubCiRepairChecks(
       if (!current.open) return { kind: 'closed' } as const;
       const { branch, head, target } = current;
       const changedTarget = branch !== comparison.branch || target !== comparison.target;
-      const superseded = { kind: 'superseded', live: { branch, head, target } } as const;
+      const observedFailures = current.failingNames ?? [];
+      const rawFailure = observedFailures.length ? { head, checks: observedFailures } : undefined;
+      const superseded = {
+        kind: 'superseded',
+        live: { branch, head, target },
+        rawFailure,
+      } as const;
       if (
         !changedTarget &&
         !checkPassingHead &&
@@ -38,9 +44,7 @@ export function githubCiRepairChecks(
         return superseded;
       const ignored = yield* ignoredChecks;
       const passing = usableChecks(current.checks, [], ignored);
-      const observedFailures = current.failingNames ?? [];
       const failures = observedFailures.filter((name) => !ignored.includes(name));
-      const rawFailure = observedFailures.length ? { head, checks: observedFailures } : undefined;
       if (passing)
         return {
           kind: 'passing',

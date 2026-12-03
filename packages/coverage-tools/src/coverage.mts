@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 import { createCoverageMap, publishReports } from "./publish-reports.mjs";
 import { coverageWorkspaces } from "./inventory.mjs";
+import { reconcileFunctionRanges } from "./reconcile-functions.mjs";
 import { reportInput } from "./report-input.mjs";
 import { workspaceArguments } from "./workspace.mjs";
 
@@ -27,7 +28,12 @@ assert(inputs.length, "No coverage reports selected");
 const merged = createCoverageMap();
 for (const input of inputs) {
 	const data: unknown = JSON.parse(await readFile(input, "utf8"));
-	merged.merge(reportInput(data, root));
+	const report = reportInput(data, root);
+	const previous = merged.toJSON();
+	for (const [path, file] of Object.entries(report)) {
+		if (previous[path]) await reconcileFunctionRanges(previous[path], file);
+	}
+	merged.merge(report);
 }
 
 const portable = Object.fromEntries(

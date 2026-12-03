@@ -55,6 +55,21 @@ it('observes a valid remote branch containing a plus sign', async () => {
   expect(await Effect.runPromise(source.remoteHead(branch))).toBe(expectedHead);
 });
 
+it('preserves significant Unicode whitespace in a remote branch name', async () => {
+  const { git, expectedHead, source } = await repository();
+  const branch = 'release/non\u00a0breaking';
+  await git(['push', 'origin', `${expectedHead}:refs/heads/${branch}`]);
+  expect(await Effect.runPromise(source.remoteHead(branch))).toBe(expectedHead);
+});
+
+it('selects the exact branch when Git also returns a suffix match', async () => {
+  const { git, expectedHead, onto, source } = await repository();
+  await git(['push', 'origin', `${onto}:refs/heads/archive/refs/heads/topic`]);
+  expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(expectedHead);
+  await git(['push', 'origin', ':refs/heads/topic']);
+  expect(await Effect.runPromise(source.remoteHead('topic'))).toBeUndefined();
+});
+
 it('retains the old fork point when the parent PR has already been rebased', async () => {
   const { git, main, boundary, expectedHead, onto, source } = await repository();
   const parent = await Effect.runPromise(

@@ -4,7 +4,11 @@ import type { Unavailable } from '../../capabilities/job/index.js';
 import { runInContext } from './context.js';
 import { command } from '../../platform/index.js';
 import { checkRollup, rebaseChecks, usableChecks } from './checks.js';
-import { rebaseLineage, type CleanRebase } from '../../capabilities/rebase/index.js';
+import {
+  rebaseLineage,
+  validBranchName,
+  type CleanRebase,
+} from '../../capabilities/rebase/index.js';
 import { ancestor } from './ancestry.js';
 import { containsRequired, type JoinBoundary } from './join-boundary.js';
 import { landedPrerequisite, type LandedPrerequisite } from './landed-prerequisite.js';
@@ -278,7 +282,9 @@ function valid(
     current.state !== 'CLOSED' &&
     current.mergeable === 'MERGEABLE' &&
     current.url === `https://github.com/rafaeltab/wallpaperdb/pull/${assertion.pr}` &&
-    /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName) &&
+    (lineage.length > 0
+      ? validBranchName(current.headRefName)
+      : /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName)) &&
     (recordedEvidence(body, current.url, assertion.commit) ||
       (lineage.length > 0 && recordedEvidence(body, current.url, reviewed))) &&
     usableChecks(

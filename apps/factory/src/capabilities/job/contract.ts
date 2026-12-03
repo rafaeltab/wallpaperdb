@@ -266,6 +266,12 @@ export type RecoveryAdmission = (
   issue: number,
   continuation?: ContinuationReceipt
 ) => Effect.Effect<boolean, Unavailable>;
+export type ObserveAdmission = (admission: Start, job: Status) => Effect.Effect<void>;
+/** Lets the scheduler advance accepted dependencies during prerequisite reads.
+ * The retained branch writers remain outside the observation phase. */
+export type ObservePrerequisites = <A>(
+  read: (observeAdmission?: ObserveAdmission) => Effect.Effect<A, Unavailable>
+) => Effect.Effect<A, Unavailable>;
 export interface Issues {
   /** Authoritative PR identity check. Unavailable observations do not prove a changed base. */
   observeImplementationBase?(
@@ -311,7 +317,10 @@ export interface Issues {
    * before external changes; coordinate affected writers and expected-head leases.
    * New issue admissions are never performed by this operation. When supplied,
    * admitRecovery authorizes resumed review before capacity reservation and delivery. */
-  reconcile?(admitRecovery?: RecoveryAdmission): Effect.Effect<void, Unavailable>;
+  reconcile?(
+    admitRecovery?: RecoveryAdmission,
+    observePrerequisites?: ObservePrerequisites
+  ): Effect.Effect<void, Unavailable>;
   /** Check whether retained work still owes a branch publication.
    * Retain observed completion before allowing a newer comparison to publish. */
   retainedPublicationPending?(branches: readonly string[]): Effect.Effect<boolean, Unavailable>;

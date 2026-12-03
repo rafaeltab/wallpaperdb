@@ -49,10 +49,17 @@ export function gitRebaseSource(project: string): RebaseSource {
     remoteHead: (branch) =>
       operation('observe-rebase-branch', async (signal) => {
         const name = await ref(branch, signal);
-        const output = (await git(['ls-remote', '--refs', 'origin', name], signal)).trim();
-        if (!output) return undefined;
-        const [head, observed, extra] = output.split(/\s+/);
-        if (!sha.test(head) || observed !== name || extra) throw new Error('Unexpected branch');
+        const output = await git(['ls-remote', '--refs', 'origin', name], signal);
+        let head: string | undefined;
+        for (const line of output.split('\n')) {
+          if (!line) continue;
+          const [commit, observed, extra] = line.split('\t');
+          if (!sha.test(commit) || !observed || extra !== undefined)
+            throw new Error('Unexpected branch record');
+          if (observed !== name) continue;
+          if (head) throw new Error('Duplicate branch record');
+          head = commit;
+        }
         return head;
       }),
     boundary: (topic, oldBaseHeads) =>

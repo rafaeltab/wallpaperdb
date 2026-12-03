@@ -35,6 +35,7 @@ import {
   Unavailable,
   type Status,
   type RecoveryAdmission,
+  type ObserveAdmission,
 } from '../capabilities/job/index.js';
 import { systemTime } from '../adapters/clock/index.js';
 import {
@@ -276,17 +277,16 @@ export async function startFactory(
       report: observerReport,
     });
     startupCleanup.push(() => executionObservations.close());
-    const readyPrerequisites = (numbers?: readonly number[]) =>
+    const readyPrerequisites = (numbers?: readonly number[], observeAdmission?: ObserveAdmission) =>
       Effect.gen(function* () {
         const result: VerifiedPrerequisite[] = [];
         const state = yield* scheduleStore.read();
         const rebases = publishedRebases(state.actions ?? []);
         for (const admission of state.admissions) {
           if (numbers && !numbers.includes(admission.issue)) continue;
-          const assertion = readyAssertion(
-            yield* (yield* pool.job(admission.issue)).status(),
-            rebases
-          );
+          const job = yield* (yield* pool.job(admission.issue)).status();
+          yield* observeAdmission?.(admission, job) ?? Effect.void;
+          const assertion = readyAssertion(job, rebases);
           if (assertion) result.push(assertion);
         }
         return result;

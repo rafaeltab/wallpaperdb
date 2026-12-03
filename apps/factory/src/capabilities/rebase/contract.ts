@@ -79,8 +79,9 @@ export interface RebaseSource {
     { kind: 'replayed'; head: string } | { kind: 'conflict' } | { kind: 'unsupported-history' },
     Unavailable
   >;
-  /** Keep an agent-produced commit available after its worktree is closed. */
-  retain(head: string): Effect.Effect<void, Unavailable>;
+  /** Retain a resolved candidate that excludes dropped target history and
+   * descends from the pinned destination. Return false for a wrong comparison. */
+  retainResolution(comparison: ReplayComparison, head: string): Effect.Effect<boolean, Unavailable>;
   /** Atomically replace the remote branch only when its head equals expected.
    * Lease rejection preserves the remote head for re-observation. */
   publish(

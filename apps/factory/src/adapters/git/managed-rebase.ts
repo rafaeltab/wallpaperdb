@@ -139,8 +139,19 @@ export function gitRebaseSource(project: string): RebaseSource {
           await removeWorktree(directory, worktree);
         }
       }),
-    retain: (head) =>
-      operation('retain-resolved-rebase', (signal) => retain(head, signal)).pipe(Effect.asVoid),
+    retainResolution: ({ expectedHead, boundary, onto }, head) =>
+      operation('retain-resolved-rebase', async (signal) => {
+        if (![head, boundary, onto, expectedHead].every((value) => sha.test(value)))
+          throw new Error('Invalid resolution comparison SHA');
+        if (head === expectedHead || !(await isAncestor(onto, head, signal))) return false;
+        if (
+          !(await isAncestor(boundary, onto, signal)) &&
+          (await isAncestor(boundary, head, signal))
+        )
+          return false;
+        await retain(head, signal);
+        return true;
+      }),
     publish: (branch, expected, head, classification) =>
       operation('publish-rebase-head', async (signal) => {
         if (!sha.test(expected) || !sha.test(head)) throw new Error('Invalid publication SHA');

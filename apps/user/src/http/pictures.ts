@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import multipart from '@fastify/multipart';
+import multipart, { type Multipart } from '@fastify/multipart';
 import { Effect } from 'effect';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -11,6 +11,15 @@ import { sendProfile } from './profile.js';
 
 const remove = z.object({ expectedVersion: z.number().int().positive().safe() });
 const pictureParams = z.object({ pictureId: z.string() });
+function expectedVersionPart(part: Multipart): number | undefined {
+  return part.type === 'field' &&
+    part.fieldname === 'expectedVersion' &&
+    typeof part.value === 'string' &&
+    /^[1-9]\d*$/.test(part.value)
+    ? Number(part.value)
+    : undefined;
+}
+
 function isPictureRejection(
   outcome: ProfileOutcome | PictureRejection
 ): outcome is PictureRejection {
@@ -153,15 +162,13 @@ export async function registerPictureRoutes(
     let bytes: Buffer | undefined;
     let expectedVersion: number | undefined;
     for await (const part of request.parts()) {
-      if (part.type === 'file' && part.fieldname === 'picture') bytes = await part.toBuffer();
-      else if (
-        part.type === 'field' &&
-        part.fieldname === 'expectedVersion' &&
-        typeof part.value === 'string' &&
-        /^[1-9]\d*$/.test(part.value)
-      )
-        expectedVersion = Number(part.value);
-      else return malformed(reply);
+      if (part.type === 'file' && part.fieldname === 'picture') {
+        bytes = await part.toBuffer();
+        continue;
+      }
+      const version = expectedVersionPart(part);
+      if (version === undefined) return malformed(reply);
+      expectedVersion = version;
     }
     if (!bytes || expectedVersion === undefined || !Number.isSafeInteger(expectedVersion))
       return malformed(reply);

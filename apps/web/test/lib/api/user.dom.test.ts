@@ -13,6 +13,14 @@ const profile = {
   updatedAt: '2026-07-12T12:00:00.000Z',
 };
 
+const policy = {
+  output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
+  maxOutputBytes: 123456,
+  acceptedSourceFormats: ['image/png'],
+  animation: { available: false },
+  encoding: { staticQuality: 85, animationQuality: 85 },
+};
+
 describe('User API client', () => {
   it.each([
     undefined,
@@ -36,13 +44,6 @@ describe('User API client', () => {
     }
   );
   it('retrieves effective picture rules with the current token and cancellable authenticated request', async () => {
-    const policy = {
-      output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
-      maxOutputBytes: 123456,
-      acceptedSourceFormats: ['image/png'],
-      animation: { available: false },
-      encoding: { staticQuality: 85, animationQuality: 85 },
-    };
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(policy)));
     vi.stubGlobal('fetch', fetch);
     const tokenProvider = vi.fn().mockResolvedValue('fresh-token');
@@ -59,6 +60,8 @@ describe('User API client', () => {
     {},
     { output: null },
     { output: {}, animation: {}, encoding: {}, maxOutputBytes: 0 },
+    { ...policy, encoding: { ...policy.encoding, animationQuality: 101 } },
+    { ...policy, acceptedSourceFormats: [] },
   ])('rejects malformed picture rules instead of inventing defaults: %j', async (value) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(value))));
     const client = createUserApiClient({ baseUrl: '/user', tokenProvider: async () => 'token' });

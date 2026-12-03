@@ -71,7 +71,7 @@ def collect_cache_settings(directory, expected_step, warn):
                 steps.append(snapshot)
     except FileNotFoundError:
         pass
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         warn("Could not read all Turbo cache step settings.")
         status = "partial"
     settings = {"job": cache_settings(), "step_overrides": steps}
@@ -100,7 +100,7 @@ def collect_summaries(workspace, destination, warn):
             if not isinstance(run, dict) or not isinstance(run.get("tasks"), list):
                 raise ValueError("Expected a Turbo run summary")
             runs.append(json.dumps(run, separators=(",", ":"), allow_nan=False))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             warn("Could not read a Turbo run summary. Keeping the available summaries.")
             partial = True
     if not runs:

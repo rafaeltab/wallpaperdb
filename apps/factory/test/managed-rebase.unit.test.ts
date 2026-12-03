@@ -1,4 +1,4 @@
-import { rebaseHostingContract, rebaseLeaseContract } from './fixtures/rebase-contract.js';
+import { rebaseHostingContract, rebaseSourceContract } from './fixtures/rebase-contract.js';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import type {
@@ -13,6 +13,9 @@ const commit = (digit: string) => digit.repeat(40);
 const old = commit('a');
 const base = commit('b');
 const replayed = commit('c');
+const oldBase = commit('d');
+const conflictBase = commit('9');
+const root = commit('1');
 const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
 const request = {
   topic: { pr: 42, head: old },
@@ -25,7 +28,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
     branch: 'topic',
     head: old,
     target: sameTarget ? 'main' : 'old-base',
-    targetHead: sameTarget ? base : commit('d'),
+    targetHead: sameTarget ? base : oldBase,
     open: true,
     sameRepository: true,
     checks: [{ name: 'Build, Lint, and Test', state: 'passed' }],
@@ -36,9 +39,11 @@ function fixture(replayHead = replayed, sameTarget = false) {
     ['old-base', topic.targetHead],
   ]);
   const parents = new Map([
-    [old, topic.targetHead],
-    [base, commit('d')],
+    [oldBase, root],
+    [old, replayHead === old ? base : topic.targetHead],
+    [base, replayHead === old ? oldBase : root],
     [replayed, base],
+    [conflictBase, base],
   ]);
   const ancestors = (head: string) => {
     const chain = [];
@@ -87,7 +92,14 @@ function fixture(replayHead = replayed, sameTarget = false) {
         const known = new Set(otherHeads.flatMap(ancestors));
         return ancestors(head).find((ancestor) => known.has(ancestor));
       }),
-    replay: () => Effect.succeed({ kind: 'replayed', head: replayHead }),
+    replay: ({ expectedHead, boundary, onto }) =>
+      Effect.sync(() => {
+        expect(expectedHead).toBe(old);
+        expect(boundary).toBe(sameTarget ? base : oldBase);
+        if (onto === conflictBase) return { kind: 'conflict' };
+        expect(onto).toBe(base);
+        return { kind: 'replayed', head: replayHead };
+      }),
     publish: (branch, expected, next) =>
       Effect.gen(function* () {
         pushes++;
@@ -117,7 +129,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
       retargetLost = true;
     },
     moveDestinationOnRetarget: (head: string) => {
-      parents.set(head, commit('d'));
+      parents.set(head, oldBase);
       destinationAfterRetarget = head;
     },
     setTargetHistory: (previousHeads: string[]) => {
@@ -130,7 +142,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
       externalHead = head;
     },
     losePushWhileDestinationMoves: (head: string, forward: boolean) => {
-      parents.set(head, forward ? base : commit('d'));
+      parents.set(head, forward ? base : oldBase);
       advanceOnPush = head;
     },
     moveDestination: (head: string) => {
@@ -189,13 +201,15 @@ it('preserves the target when the pinned destination moves before a metadata-onl
   expect(f.get()).toMatchObject({ topic: { head: old, target: 'old-base' }, pushes: 0, edits: 0 });
 });
 
-rebaseLeaseContract(async () => {
+rebaseSourceContract(async () => {
   const f = fixture();
   return {
     source: f.source,
     branch: 'topic',
-    old,
-    replayed,
+    expectedHead: old,
+    oldBase,
+    onto: base,
+    conflictingDestination: async () => conflictBase,
     concurrentPush: async () => {
       const current = commit('e');
       f.updateTopic(current);

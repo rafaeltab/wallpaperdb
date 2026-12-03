@@ -127,6 +127,180 @@ export function createWallpaperSourceBatch<TFile>(
   };
   let running: Promise<void> | undefined;
   let blockedInitial: string | undefined;
+  async function prepareReceipt(
+    row: SourceUploadRow<TFile>,
+    asset: string,
+    signal: AbortSignal
+  ): Promise<Receipt> {
+    const saved = await api.list(asset, signal);
+    if (saved.sources.length === 0 && saved.hasPendingCandidates)
+      throw new Error(
+        'An initial Source is still pending. Resume its saved candidate before selecting another file.'
+      );
+    if (
+      row.targetSourceId &&
+      !saved.sources.some((source) => source.sourceId === row.targetSourceId)
+    )
+      throw new Error(
+        'The Source to replace is no longer active. Select a current Source to replace.'
+      );
+    return {
+      mutation: row.targetSourceId
+        ? { operation: 'replace-one', targetSourceId: row.targetSourceId }
+        : { operation: 'add' },
+      key: api.identifier(),
+      revision: saved.sourceSetRevision,
+      initial: saved.sources.length === 0,
+    };
+  }
+
+  async function inspectCandidate(
+    asset: string,
+    receipt: Receipt,
+    file: TFile,
+    signal: AbortSignal
+  ): Promise<ManagedCandidate> {
+    let candidate = await (receipt.candidate
+      ? api.status(asset, receipt.candidate.candidateId, signal)
+      : api.create(asset, receipt.key, receipt.revision, signal, receipt.mutation));
+    receipt.candidate = candidate;
+    if (candidate.status === 'awaiting-bytes' || candidate.status === 'inspecting') {
+      candidate = await api.upload(asset, candidate.candidateId, file, signal);
+      receipt.candidate = candidate;
+    }
+    for (let i = 0; i < 30 && ['inspecting', 'accepting'].includes(candidate.status); i++) {
+      await api.wait(signal);
+      candidate = await api.status(asset, candidate.candidateId, signal);
+      receipt.candidate = candidate;
+    }
+    return candidate;
+  }
+
+  async function acceptCandidate(
+    wallpaperId: string,
+    asset: string,
+    candidateId: string,
+    receipt: Receipt,
+    signal: AbortSignal
+  ): Promise<ManagedCandidate> {
+    if (receipt.initial) {
+      // Do not replace an in-flight initial intent after another tab won acceptance.
+      const saved = await api.list(asset, signal);
+      if (saved.sourceSetRevision !== receipt.revision)
+        throw new SourceIntakeError(
+          'Sources changed. Retry this file against the current set.',
+          true
+        );
+      await api.expectSource(wallpaperId, candidateId, candidateId, signal);
+    }
+    const candidate = await api.accept(
+      asset,
+      candidateId,
+      receipt.revision,
+      candidateId,
+      signal,
+      receipt.mutation
+    );
+    receipt.candidate = candidate;
+    return candidate;
+  }
+
+  async function waitForPublication(currentWallpaper: WallpaperStatus, signal: AbortSignal) {
+    for (let i = 0; i < 30 && currentWallpaper.state !== 'published'; i++) {
+      await api.wait(signal);
+      currentWallpaper = await api.wallpaper(currentWallpaper.wallpaperId, signal);
+      wallpaper = currentWallpaper;
+    }
+    return currentWallpaper.state === 'published';
+  }
+
+  async function processRow(
+    row: SourceUploadRow<TFile>,
+    asset: string,
+    currentWallpaper: WallpaperStatus,
+    signal: AbortSignal
+  ): Promise<'continue' | 'stop'> {
+    update(row.id, { status: 'uploading' });
+    let receipt = row.receipt;
+    let definitiveFailure = false;
+
+    async function recordFailure(error: unknown): Promise<'continue' | 'stop'> {
+      const restart = error instanceof SourceIntakeError && error.restartCandidate;
+      if (restart && receipt?.initial && receipt.candidate && !signal.aborted) {
+        try {
+          await api.cancel(asset, receipt.candidate.candidateId, signal);
+          receipt.candidate = { ...receipt.candidate, status: 'cancelled' };
+          definitiveFailure = true;
+          if (blockedInitial === row.id) blockedInitial = undefined;
+        } catch {
+          /* An ambiguous cancellation must retain the initial intake fence. */
+        }
+      }
+      update(row.id, {
+        status: signal.aborted ? 'confirming' : 'failed',
+        restart,
+        message: signal.aborted
+          ? 'Upload interrupted. Reselect the same file after refresh or retry here.'
+          : error instanceof Error
+            ? error.message
+            : 'Source progress is saved. Retry this file.',
+      });
+      const blockIntake = receipt?.initial && !definitiveFailure;
+      if (blockIntake) blockedInitial = row.id;
+      return signal.aborted || blockIntake ? 'stop' : 'continue';
+    }
+
+    try {
+      if (row.restart && receipt?.candidate)
+        await api.cancel(asset, receipt.candidate.candidateId, signal);
+      if (!receipt || row.restart) {
+        receipt = await prepareReceipt(row, asset, signal);
+        update(row.id, { receipt, restart: false });
+      }
+      let candidate = await inspectCandidate(asset, receipt, row.value, signal);
+      if (candidate.status === 'ready') {
+        candidate = await acceptCandidate(
+          currentWallpaper.wallpaperId,
+          asset,
+          candidate.candidateId,
+          receipt,
+          signal
+        );
+      }
+      if (candidate.status === 'rejected' || candidate.status === 'cancelled') {
+        definitiveFailure = true;
+        if (blockedInitial === row.id) blockedInitial = undefined;
+        update(row.id, {
+          status: 'failed',
+          restart: true,
+          message: candidate.reason ?? 'Source rejected. Retry this file independently.',
+        });
+        return 'continue';
+      }
+      if (candidate.status !== 'accepted') {
+        update(row.id, {
+          status: 'confirming',
+          message: 'Progress is saved. Check again to resume this file.',
+        });
+        if (receipt.initial) {
+          blockedInitial = row.id;
+          return 'stop';
+        }
+        return 'continue';
+      }
+      if (blockedInitial === row.id) blockedInitial = undefined;
+      update(row.id, {
+        status: 'accepted',
+        sourceId: candidate.sourceId,
+        message: undefined,
+      });
+      if (receipt.initial && !(await waitForPublication(currentWallpaper, signal))) return 'stop';
+      return 'continue';
+    } catch (error) {
+      return recordFailure(error);
+    }
+  }
+
   const batch = {
     getSnapshot: () => current,
     subscribe(listener: () => void) {
@@ -215,150 +389,7 @@ export function createWallpaperSourceBatch<TFile>(
             }
             if (blockedInitial && row.id !== blockedInitial) continue;
             signal.throwIfAborted();
-            update(row.id, { status: 'uploading' });
-            let receipt = row.receipt;
-            let definitiveFailure = false;
-            try {
-              if (row.restart && receipt?.candidate)
-                await api.cancel(asset, receipt.candidate.candidateId, signal);
-              if (!receipt || row.restart) {
-                const saved = await api.list(asset, signal);
-                if (saved.sources.length === 0 && saved.hasPendingCandidates)
-                  throw new Error(
-                    'An initial Source is still pending. Resume its saved candidate before selecting another file.'
-                  );
-                if (
-                  row.targetSourceId &&
-                  !saved.sources.some((source) => source.sourceId === row.targetSourceId)
-                )
-                  throw new Error(
-                    'The Source to replace is no longer active. Select a current Source to replace.'
-                  );
-                receipt = {
-                  mutation: row.targetSourceId
-                    ? { operation: 'replace-one', targetSourceId: row.targetSourceId }
-                    : { operation: 'add' },
-                  key: api.identifier(),
-                  revision: saved.sourceSetRevision,
-                  initial: saved.sources.length === 0,
-                };
-                update(row.id, { receipt, restart: false });
-              }
-              let candidate = await (receipt.candidate
-                ? api.status(asset, receipt.candidate.candidateId, signal)
-                : api.create(asset, receipt.key, receipt.revision, signal, receipt.mutation));
-              receipt.candidate = candidate;
-              const currentReceipt = receipt;
-              const waitForInspection = async () => {
-                for (
-                  let i = 0;
-                  i < 30 && ['inspecting', 'accepting'].includes(candidate.status);
-                  i++
-                ) {
-                  await api.wait(signal);
-                  candidate = await api.status(asset, candidate.candidateId, signal);
-                  currentReceipt.candidate = candidate;
-                }
-              };
-              if (candidate.status === 'awaiting-bytes' || candidate.status === 'inspecting') {
-                candidate = await api.upload(asset, candidate.candidateId, row.value, signal);
-                receipt.candidate = candidate;
-              }
-              await waitForInspection();
-              if (['rejected', 'cancelled'].includes(candidate.status)) {
-                definitiveFailure = true;
-                if (blockedInitial === row.id) blockedInitial = undefined;
-                update(row.id, {
-                  status: 'failed',
-                  restart: true,
-                  message: candidate.reason ?? 'Source rejected. Retry this file independently.',
-                });
-                continue;
-              }
-              if (candidate.status === 'ready') {
-                if (receipt.initial) {
-                  // Do not replace an in-flight initial intent after another tab won acceptance.
-                  const saved = await api.list(asset, signal);
-                  if (saved.sourceSetRevision !== receipt.revision)
-                    throw new SourceIntakeError(
-                      'Sources changed. Retry this file against the current set.',
-                      true
-                    );
-                  await api.expectSource(
-                    wallpaper.wallpaperId,
-                    candidate.candidateId,
-                    candidate.candidateId,
-                    signal
-                  );
-                }
-                candidate = await api.accept(
-                  asset,
-                  candidate.candidateId,
-                  receipt.revision,
-                  candidate.candidateId,
-                  signal,
-                  receipt.mutation
-                );
-                receipt.candidate = candidate;
-              }
-              if (candidate.status === 'rejected' || candidate.status === 'cancelled') {
-                definitiveFailure = true;
-                if (blockedInitial === row.id) blockedInitial = undefined;
-                update(row.id, {
-                  status: 'failed',
-                  restart: true,
-                  message: candidate.reason ?? 'Source rejected. Retry this file independently.',
-                });
-                continue;
-              }
-              if (candidate.status !== 'accepted') {
-                update(row.id, {
-                  status: 'confirming',
-                  message: 'Progress is saved. Check again to resume this file.',
-                });
-                if (receipt.initial) {
-                  blockedInitial = row.id;
-                  break;
-                }
-                continue;
-              }
-              if (blockedInitial === row.id) blockedInitial = undefined;
-              update(row.id, {
-                status: 'accepted',
-                sourceId: candidate.sourceId,
-                message: undefined,
-              });
-              if (receipt.initial) {
-                for (let i = 0; i < 30 && wallpaper.state !== 'published'; i++) {
-                  await api.wait(signal);
-                  wallpaper = await api.wallpaper(wallpaper.wallpaperId, signal);
-                }
-                if (wallpaper.state !== 'published') break;
-              }
-            } catch (error) {
-              const restart = error instanceof SourceIntakeError && error.restartCandidate;
-              if (restart && receipt?.initial && receipt.candidate && !signal.aborted) {
-                try {
-                  await api.cancel(asset, receipt.candidate.candidateId, signal);
-                  receipt.candidate = { ...receipt.candidate, status: 'cancelled' };
-                  definitiveFailure = true;
-                  if (blockedInitial === row.id) blockedInitial = undefined;
-                } catch {
-                  /* An ambiguous cancellation must retain the initial intake fence. */
-                }
-              }
-              update(row.id, {
-                status: signal.aborted ? 'confirming' : 'failed',
-                restart,
-                message: signal.aborted
-                  ? 'Upload interrupted. Reselect the same file after refresh or retry here.'
-                  : error instanceof Error
-                    ? error.message
-                    : 'Source progress is saved. Retry this file.',
-              });
-              if (receipt?.initial && !definitiveFailure) blockedInitial = row.id;
-              if (signal.aborted || (receipt?.initial && !definitiveFailure)) break;
-            }
+            if ((await processRow(row, asset, wallpaper, signal)) === 'stop') break;
           }
         } catch (error) {
           for (const row of rows)

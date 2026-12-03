@@ -192,12 +192,84 @@ it('reports applicable CI and actual successes separately when checking a manage
     head,
     checks: required,
     ignored: [name],
+    rawFailure: { head, checks: [name] },
   });
   expect(await observe('skipped')).toMatchObject({ kind: 'passing', head, checks: required });
   expect(await observe('passed')).toMatchObject({
     kind: 'passing',
     head,
     checks: [...required, name],
+  });
+});
+
+it('records all failures on the owning managed PR before applying its saved policy', async () => {
+  const head = 'a'.repeat(40);
+  const onto = 'b'.repeat(40);
+  const branch = 'topic';
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
+  const failed = ['Optional audit', 'E2E Tests'];
+  const adapter = githubIssues(
+    {
+      project: '/unused',
+      base: onto,
+      prerequisites: [],
+      ignoredCiChecks: Effect.succeed([failed[0]]),
+      managedRebases: Effect.succeed([
+        {
+          pr: 591,
+          url,
+          head,
+          branch,
+          target: 'main',
+          previousTarget: 'old-base',
+          previousHead: 'c'.repeat(40),
+          onto,
+          previousChecks: [],
+        },
+      ]),
+      recordCiFailure: (failure) =>
+        Effect.sync(() => {
+          expect(failure).toEqual({ pr: 591, url, head, branch, target: 'main', checks: failed });
+          return { ignored: [], failures: [{ pr: 591, head, checks: failed }] };
+        }),
+    },
+    async () => ({
+      url,
+      headRefOid: head,
+      headRefName: branch,
+      baseRefName: 'main',
+      baseRefOid: onto,
+      mergeable: 'MERGEABLE',
+      state: 'OPEN',
+      isDraft: false,
+      statusCheckRollup: failed.map((name) => ({
+        name,
+        status: 'COMPLETED',
+        conclusion: 'FAILURE',
+      })),
+    })
+  );
+  const observed = await Effect.runPromise(
+    adapter.pullRequest(
+      {
+        id: 'job',
+        issue: 573,
+        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/573',
+        base: onto,
+        branch,
+        createdAt: 1,
+        context: '',
+        expectedStage: 'implementation',
+      },
+      undefined,
+      url
+    )
+  );
+  expect(observed).toMatchObject({
+    kind: 'found',
+    commit: head,
+    ready: false,
+    ci: { failed: true, failingNames: failed },
   });
 });
 

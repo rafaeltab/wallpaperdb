@@ -409,12 +409,8 @@ export const PlanningDiscovery = Context.Service<PlanningDiscovery>(
   'wallpaperdb.factory.PlanningDiscovery'
 );
 
-export type RepairObservation =
-  | { readonly kind: 'pending' | 'closed' }
-  | {
-      readonly kind: 'superseded';
-      readonly live?: Pick<PublishedRebase, 'branch' | 'head' | 'target'>;
-    }
+type RepairCheckObservation =
+  | { readonly kind: 'pending' }
   | {
       readonly kind: 'passing';
       readonly head: string;
@@ -426,9 +422,26 @@ export type RepairObservation =
   | {
       readonly kind: 'failed';
       readonly head: string;
+      /** Applicable failed names under the observed policy. */
       readonly checks: readonly string[];
       readonly author?: string;
     };
+
+export type RepairObservation =
+  | { readonly kind: 'closed' }
+  | {
+      readonly kind: 'superseded';
+      readonly live?: Pick<PublishedRebase, 'branch' | 'head' | 'target'>;
+    }
+  | (RepairCheckObservation & {
+      /** Authenticated failed names before applying any exclusions. */
+      readonly rawFailure?: Pick<ObservedCiFailure, 'head' | 'checks'>;
+    });
+
+export function observedRepairFailure(observed?: RepairObservation) {
+  if (!observed || observed.kind === 'closed' || observed.kind === 'superseded') return undefined;
+  return observed.rawFailure ?? (observed.kind === 'failed' ? observed : undefined);
+}
 
 export interface CiRepairChecks {
   /** Observe current applicable CI, verifying publication and ancestry on the pinned comparison. */
@@ -472,15 +485,18 @@ export const CiRepairWorker = Context.Service<CiRepairWorker>('wallpaperdb.facto
 
 export interface RepairDispatchOptions {
   readonly allowLaunch: boolean;
+  /** Save the raw names and confirm whether this running repair can use them to launch. */
   readonly retainFailures: (
     head: string,
-    checks: readonly string[]
+    checks: readonly string[],
+    verified?: boolean
   ) => Effect.Effect<boolean, Unavailable>;
   readonly authorizeLaunch: () => Effect.Effect<boolean, Unavailable>;
 }
 
 export interface CiRepair {
-  /** A changed head can report applicable CI only after verifying its worker provenance. */
+  /** A changed head can report applicable CI only after verifying its worker provenance.
+   * Pending observations can retain raw failures while ownership is unresolved. */
   observe(
     comparison: PublishedRebase,
     repair?: CiRepairAction,

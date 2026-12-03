@@ -460,23 +460,11 @@ export function githubIssues(
           replay?.comparison ?? targetBase(intent.prBase, config.prBase),
           replay ?? undefined,
           config.ignoredCiChecks,
-          rebases
+          rebases,
+          config.recordCiFailure
         )(intent, purpose, owningUrl);
         if (purpose) return observed;
         if (observed.kind === 'found') {
-          const comparison = rebases.find(
-            ({ url, branch, target }) =>
-              url === observed.url && branch === intent.branch && target === observed.base
-          );
-          if (comparison && config.recordCiFailure && observed.ci?.failingNames?.length)
-            yield* config.recordCiFailure({
-              pr: comparison.pr,
-              url: observed.url,
-              head: observed.commit,
-              branch: comparison.branch,
-              target: comparison.target,
-              checks: observed.ci.failingNames,
-            });
           if (rebases.some((rebase) => matchesRebasedPull(rebase, intent.branch, observed)))
             return observed;
         }

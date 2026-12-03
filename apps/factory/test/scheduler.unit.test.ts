@@ -5657,6 +5657,71 @@ it.each(['adding', 'removing'] as const)(
   }
 );
 
+it('preserves raw scheduler observations when exclusions change before recording', async () => {
+  const head = 'c'.repeat(40);
+  const failed = ['Optional audit', 'E2E Tests'];
+  let observation: Effect.Success<ReturnType<CiRepair['observe']>> = {
+    kind: 'failed',
+    head,
+    checks: [failed[1]],
+    rawFailure: { head, checks: failed },
+  };
+  let policyChanges = false;
+  const f = fixture(undefined, {}, undefined, {
+    observe: () =>
+      Effect.gen(function* () {
+        if (policyChanges) {
+          policyChanges = false;
+          yield* Effect.promise(() => configure([]));
+        }
+        return observation;
+      }),
+    run: () => Effect.succeed('pending'),
+  });
+  const configure = (ignoredCiChecks: readonly string[]) =>
+    f.run((scheduler) =>
+      scheduler.configure({
+        revision: f.snapshot().controlsRevision ?? f.snapshot().revision,
+        concurrency: 1,
+        allowance: 1,
+        paused: false,
+        ignoredCiChecks,
+      })
+    );
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  try {
+    expect(await configure([failed[0]])).toBe('saved');
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [repairSource(head, 'moved', 'main', 'new-base', base, state.revision + 1)],
+        })
+      )
+    ).toBe(true);
+    policyChanges = true;
+    await tick();
+    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
+      pr: 42,
+      head,
+      checks: failed,
+    });
+    observation = {
+      kind: 'passing',
+      head,
+      checks: ['Build, Lint, and Test', failed[1], 'Container E2E Tests'],
+    };
+    await tick();
+    expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'running' });
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it('verifies a restored worker head on its original target after it passed on another target', async () => {
   const head = 'c'.repeat(40);
   const advanced = 'd'.repeat(40);

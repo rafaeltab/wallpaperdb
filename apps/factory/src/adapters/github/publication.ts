@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
+import { rebaseLineage, type CleanRebase } from '../../capabilities/rebase/index.js';
 import { observeLanding } from './landing.js';
 import { contextualPromise, runInContext } from './context.js';
 import { checkMustPass, eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
@@ -37,18 +38,32 @@ export function publication(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   base: string,
   known?: { readonly url: string },
-  ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([])
+  ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([]),
+  rebases: readonly CleanRebase[] = []
 ): Issues['pullRequest'] {
   return (intent, purpose) =>
     contextualPromise({
       try: async (signal) => {
         const fields = purpose ? comparisonFields : publicationFields;
-        const prs = await findPublications(gh, intent.branch, base, known, fields, signal);
+        const managed = rebases.find(({ branch }) => branch === intent.branch);
+        const binding = managed ?? known;
+        const prs = await findPublications(gh, intent.branch, base, binding, fields, signal);
         if (prs.length === 0) return { kind: 'absent' as const };
         if (prs.length !== 1) return { kind: 'ambiguous' as const };
         const target = comparisonSchema.parse(prs[0]);
-        if (!matches(target, intent.branch) || unexpectedTarget(target, base, known))
+        if (!matches(target, intent.branch) || unexpectedTarget(target, base, binding))
           return { kind: 'ambiguous' as const };
+        const lineage =
+          managed && target.url === managed.url
+            ? rebaseLineage(rebases, {
+                pr: managed.pr,
+                branch: intent.branch,
+                head: target.headRefOid,
+                target: target.baseRefName,
+              })
+            : [];
+        const latest = lineage[0];
+        const comparisonBase = latest?.target ?? base;
         const identity = {
           kind: 'found' as const,
           ...(intent.actionId || purpose
@@ -66,7 +81,7 @@ export function publication(
           base: target.baseRefName,
         };
         if (purpose === 'comparison')
-          return target.state !== 'CLOSED' && target.baseRefName === base
+          return target.state !== 'CLOSED' && target.baseRefName === comparisonBase
             ? { ...identity, ready: false, landed: false }
             : { kind: 'ambiguous' as const };
         if (purpose === 'landing') {
@@ -75,7 +90,7 @@ export function publication(
             ...identity,
             ready: false,
             ...landing,
-            comparisonTargetMatched: landing.landed && target.baseRefName === base,
+            comparisonTargetMatched: landing.landed && target.baseRefName === comparisonBase,
           };
         }
         const pr = schema.parse(prs[0]);
@@ -95,9 +110,14 @@ export function publication(
           pr.state === 'OPEN'
             ? checks.filter(ciFailed).map((check) => ('name' in check ? check.name : check.context))
             : [];
-        const manual = publicationManual(pr, base, landing.landed);
+        const manual = publicationManual(pr, comparisonBase, landing.landed);
         return {
           ...identity,
+          ...(latest && {
+            reviewedCommit: lineage.at(-1)?.previousHead,
+            previousHead: latest.previousHead,
+            parent: latest.onto,
+          }),
           mergeability:
             pr.mergeable === 'MERGEABLE'
               ? ('clean' as const)

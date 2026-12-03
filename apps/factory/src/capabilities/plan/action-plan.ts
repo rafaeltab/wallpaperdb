@@ -6,6 +6,7 @@ import type {
   PullInput,
 } from './action-contract.js';
 import { validBranchName } from '../rebase/index.js';
+import type { Status } from '../job/index.js';
 import type { PlanningInput, Proposal } from './contract.js';
 
 export function validateAdditions(proposal: Proposal, input: PlanningInput): string | undefined {
@@ -176,4 +177,34 @@ export function publishedRebases(plan: readonly ActionRecord[]) {
     const { pr, url, head, rebase } = record.result;
     return rebase ? [{ pr, url, head, ...rebase }] : [];
   });
+}
+
+/** A passive wait for the new head's CI is compatible with independently
+ * verified prerequisite eligibility. All other owning-job gates still apply. */
+export function filterRebasedCiWait(
+  jobs: readonly Status[],
+  base: ImplementationBase,
+  plan: readonly ActionRecord[]
+) {
+  if (
+    base.kind === 'main' ||
+    !plan.some(
+      (record) =>
+        record.state === 'published' &&
+        record.action.kind === 'rebase' &&
+        record.result.pr === base.pr &&
+        record.result.head === base.head &&
+        record.result.rebase
+    )
+  )
+    return jobs;
+  return jobs.filter(
+    (job) =>
+      job.kind !== 'job' ||
+      job.intent.issue !== base.issue ||
+      job.delivery?.activity !== 'waiting-for-ci' ||
+      job.delivery.pr?.kind !== 'found' ||
+      job.delivery.pr.commit !== base.head ||
+      job.delivery.pr.ci?.failed
+  );
 }

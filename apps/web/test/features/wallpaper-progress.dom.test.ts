@@ -78,7 +78,12 @@ it('projects committed Source dimensions while preserving the default and revisi
   };
   const fetchSources = vi
     .fn()
-    .mockResolvedValueOnce(Response.json(response))
+    .mockResolvedValueOnce(
+      Response.json({
+        ...response,
+        sources: [{ sourceId: 'source-committed', facts: { ...facts, mimeType: 'image/webp' } }],
+      })
+    )
     .mockResolvedValueOnce(
       Response.json({
         ...response,

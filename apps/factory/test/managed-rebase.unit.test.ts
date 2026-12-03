@@ -138,7 +138,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
       }),
   };
   const source: RebaseSource = {
-    retain: () => Effect.void,
+    retainResolution: ({ expectedHead }, head) => Effect.succeed(head !== expectedHead),
     remoteHead: (branch) =>
       Effect.sync(() => {
         if (branch === 'main' && onDestinationRead) {
@@ -327,6 +327,21 @@ it.each(['simple', 'complex'] as const)(
     expect(ids.size).toBe(1);
   }
 );
+
+it('does not publish an aborted replay reported as resolved by the agent', async () => {
+  const f = fixture();
+  f.moveDestination(conflictBase);
+  const service = managedRebase(f.host, f.source, {
+    resolve: () => Effect.succeed({ kind: 'resolved', head: old, classification: 'simple' }),
+    review: () => Effect.die('Simple resolution should skip focused review'),
+  });
+  const conflicted = await prepare(service);
+  expect(await Effect.runPromise(service.advance(request, conflicted))).toEqual({
+    kind: 'failed',
+    reason: 'Resolved head does not match the pinned replay boundary',
+  });
+  expect(f.get()).toMatchObject({ topic: { head: old, target: 'old-base' }, pushes: 0, edits: 0 });
+});
 
 it('re-observes a rejected lease and preserves the other writer’s head and target', async () => {
   const f = fixture();

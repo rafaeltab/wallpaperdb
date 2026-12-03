@@ -18,7 +18,14 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
     resuming: [{ issue: 1, index: 0, questionId: 'q', run: { id: 'run-1', ordinal: 1 } }],
     admissions: [
       { issue: 1, actionId: 'published-action', base: 'a'.repeat(40), context: 'Approved scope' },
-      { issue: 6, actionId: 'running-action', base: 'a'.repeat(40), context: '' },
+      {
+        issue: 6,
+        actionId: 'running-action',
+        base: 'b'.repeat(40),
+        basePullRequest: 102,
+        prBase: 'factory/published-action',
+        context: '',
+      },
     ],
     actions: [
       {
@@ -55,7 +62,7 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
           kind: 'implement',
           issue: 6,
           reason: 'Independent work',
-          base: { kind: 'main' },
+          base: { kind: 'pr', issue: 1, pr: 102, head: 'b'.repeat(40) },
           dependsOn: [],
         },
         state: 'running',
@@ -133,9 +140,14 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
       await Effect.runPromise(reopen().withCycle(Effect.succeed('after-failure')))
     )
   ).toBe('after-failure');
-  const retry = {
+  const retry: ScheduleState = {
     ...read,
     revision: 2,
+    actions: read.actions?.map((record) =>
+      record.state === 'queued'
+        ? { action: record.action, state: 'failed', reason: 'Issue authorization was withdrawn' }
+        : record
+    ),
     resuming: [
       { issue: 1, index: 1, runId: 'failed-review', run: { id: 'failed-review', ordinal: 2 } },
     ],

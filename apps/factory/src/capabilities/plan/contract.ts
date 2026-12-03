@@ -461,11 +461,15 @@ export const CiRepairWorker = Context.Service<CiRepairWorker>('wallpaperdb.facto
 
 export interface RepairDispatchOptions {
   readonly allowLaunch: boolean;
-  readonly retainFailures: (checks: readonly string[]) => Effect.Effect<boolean, Unavailable>;
+  readonly retainFailures: (
+    head: string,
+    checks: readonly string[]
+  ) => Effect.Effect<boolean, Unavailable>;
   readonly authorizeLaunch: () => Effect.Effect<boolean, Unavailable>;
 }
 
 export interface CiRepair {
+  /** A changed head can report applicable CI only after verifying its worker provenance. */
   observe(
     comparison: PublishedRebase,
     repair?: CiRepairAction

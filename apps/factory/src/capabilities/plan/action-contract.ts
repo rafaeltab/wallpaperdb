@@ -77,6 +77,8 @@ export type ActionRecord = {
   readonly action: PlanAction;
   /** Failed check names retained on the CI repair's pinned head while checks rerun. */
   readonly failingChecks?: readonly string[];
+  /** Latest applicable failure on a descendant verified against this repair's worker. */
+  readonly advancedFailure?: { readonly head: string; readonly checks: readonly string[] };
   /** A terminal CI repair may still have an active worker to reconcile. */
   readonly repairSlot?: true;
 } & (
@@ -91,8 +93,9 @@ export type ActionRecord = {
       readonly state: 'published';
       readonly result: PublishedActionResult;
       readonly publishedRevision?: number;
-      /** CI monitoring ended when this publication's PR closed. */
+      /** The PR closed. Check for reopening separately from active repairs. */
       readonly repairRetired?: true;
+      readonly repairRecheckAt?: number;
     }
   | {
       readonly state: 'failed';

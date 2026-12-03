@@ -7,11 +7,8 @@ export async function uploadFirstSource<TFile>(
 ): Promise<CreationOutcome> {
   signal.throwIfAborted();
   const policy = await api.policy(signal);
-  if (file.size > policy.maxBytes)
-    throw new Error('Image exceeds the current Asset upload policy.');
-  let wallpaper = await (typeof request === 'string'
-    ? api.begin(request, signal)
-    : api.status(request.wallpaperId, signal));
+  requireUploadSize(file.size, policy.maxBytes);
+  let wallpaper = await beginOrResumeWallpaper(api, request, signal);
   const waitFor = async (predicate: (w: WallpaperStatus) => boolean) => {
     for (let i = 0; i < 30 && !predicate(wallpaper); i++) {
       if (wallpaper.state === 'failed') throw new Error('Wallpaper creation was rejected.');
@@ -31,31 +28,60 @@ export async function uploadFirstSource<TFile>(
     awaitingInspectionOrAcceptance,
     signal
   );
-  if (awaitingInspectionOrAcceptance(candidate)) return { kind: 'pending', wallpaper };
-  if (candidate.status === 'rejected' || candidate.status === 'cancelled')
-    throw new Error(
-      'The retained upload candidate cannot be accepted. Select the file again to start a new creation.'
-    );
+  if (!canContinueRetainedCandidate(candidate)) return { kind: 'pending', wallpaper };
   const intent = wallpaper.wallpaperId;
   // Register intent durably before any acceptance can generate its confirmation.
   await api.expectSource(wallpaper.wallpaperId, candidate.candidateId, intent, signal);
   if (candidate.status === 'awaiting-bytes') {
     candidate = await uploadCandidate(api, asset, candidate.candidateId, file.value, signal);
-    if (candidate.status !== 'ready' && candidate.status !== 'accepted')
-      return { kind: 'pending', wallpaper };
+    if (!isReadyForAcceptance(candidate)) return { kind: 'pending', wallpaper };
   }
-  const accepted =
-    candidate.status === 'accepted'
-      ? candidate
-      : await api.accept(asset, candidate.candidateId, intent, signal);
-  if (accepted.status === 'rejected' || accepted.status === 'cancelled') {
+  let accepted = candidate;
+  if (candidate.status !== 'accepted')
+    accepted = await api.accept(asset, candidate.candidateId, intent, signal);
+  if (!canWaitForPublication(accepted)) return { kind: 'pending', wallpaper };
+  return publicationOutcome(await waitFor((w) => w.state === 'published'), wallpaper);
+}
+
+function beginOrResumeWallpaper<TFile>(
+  api: CreationApi<TFile>,
+  request: string | { readonly wallpaperId: string },
+  signal: AbortSignal
+): Promise<WallpaperStatus> {
+  return typeof request === 'string'
+    ? api.begin(request, signal)
+    : api.status(request.wallpaperId, signal);
+}
+
+function requireUploadSize(size: number, maxBytes: number): void {
+  if (size > maxBytes) throw new Error('Image exceeds the current Asset upload policy.');
+}
+
+function canContinueRetainedCandidate(candidate: CandidateStatus): boolean {
+  if (awaitingInspectionOrAcceptance(candidate)) return false;
+  if (isRejectedCandidate(candidate))
+    throw new Error(
+      'The retained upload candidate cannot be accepted. Select the file again to start a new creation.'
+    );
+  return true;
+}
+
+function canWaitForPublication(candidate: CandidateStatus): boolean {
+  if (isRejectedCandidate(candidate))
     throw new Error('This image could not be accepted. Check its format and size before retrying.');
-  } else {
-    // Keep the continuation path explicit for V8 coverage.
-  }
-  if (accepted.status !== 'accepted') return { kind: 'pending', wallpaper };
-  if (!(await waitFor((w) => w.state === 'published'))) return { kind: 'pending', wallpaper };
-  return { kind: 'published', wallpaper };
+  return candidate.status === 'accepted';
+}
+
+function publicationOutcome(published: boolean, wallpaper: WallpaperStatus): CreationOutcome {
+  return { kind: published ? 'published' : 'pending', wallpaper };
+}
+
+function isRejectedCandidate(candidate: CandidateStatus): boolean {
+  return candidate.status === 'rejected' || candidate.status === 'cancelled';
+}
+
+function isReadyForAcceptance(candidate: CandidateStatus): boolean {
+  return candidate.status === 'ready' || candidate.status === 'accepted';
 }
 
 function awaitingInspectionOrAcceptance(candidate: CandidateStatus) {
@@ -70,7 +96,7 @@ async function uploadCandidate<TFile>(
   signal: AbortSignal
 ): Promise<CandidateStatus> {
   const uploaded = await api.upload(asset, candidateId, file, signal);
-  if (uploaded.status === 'rejected' || uploaded.status === 'cancelled')
+  if (isRejectedCandidate(uploaded))
     throw new Error('Asset rejected this image. Check its supported format and dimensions.');
   return pollCandidate(api, asset, uploaded, (current) => current.status === 'inspecting', signal);
 }

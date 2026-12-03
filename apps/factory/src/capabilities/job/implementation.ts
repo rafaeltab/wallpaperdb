@@ -94,7 +94,12 @@ export const JobLive = Layer.effect(
         if (claim === 'claimed') return undefined;
         if (claim === 'rejected' || (yield* store.claimLaunch('rejected'))) return intent;
         return undefined;
-      });
+      }).pipe(
+        Effect.tap((intent) =>
+          Effect.annotateCurrentSpan('outcome', intent ? 'retired' : 'declined')
+        ),
+        Effect.withSpan('factory.job.reject-unclaimed-launch')
+      );
     const launchOwned = (intent: Intent, index: number, launch: ReturnType<Execution['launch']>) =>
       Effect.gen(function* () {
         // A new attempt has no established execution, even if its predecessor did.

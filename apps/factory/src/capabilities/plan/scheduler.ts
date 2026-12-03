@@ -1,5 +1,10 @@
 import { actionRunner } from './action-runner.js';
-import { filterRebasedCiWait, hasRebaseInputs, isImplementation } from './action-plan.js';
+import {
+  filterRebasedCiWait,
+  hasRebaseInputs,
+  isImplementation,
+  publishedRebases,
+} from './action-plan.js';
 import { ManagedRebase } from '../rebase/index.js';
 import { actionScheduler, type ObserveRecoveries } from './action-scheduler.js';
 import { Deferred, Effect, Exit, Layer, Option, Semaphore, Random } from 'effect';
@@ -216,8 +221,8 @@ export const SchedulerLive = Layer.effect(
       Effect.gen(function* () {
         const result = yield* job.start(admission);
         if (result.kind !== 'rejected') return result;
-        // A definite rejection precedes job reservation. Keep the saved selection
-        // available for a fresh comparison and return this unused slot.
+        // A rejected managed-base selection can use a fresh comparison.
+        // Ordinary retained reservations keep their existing recovery path.
         for (;;) {
           const state = yield* store.read();
           const current = state.admissions.find((candidate) => candidate.issue === admission.issue);
@@ -227,7 +232,10 @@ export const SchedulerLive = Layer.effect(
             current.generation !== admission.generation ||
             current.base !== admission.base ||
             current.prBase !== admission.prBase ||
-            current.selectionBase !== admission.selectionBase
+            current.selectionBase !== admission.selectionBase ||
+            !publishedRebases(state.actions ?? []).some(
+              (rebase) => rebase.head === current.base && rebase.branch === current.prBase
+            )
           )
             return result;
           if (

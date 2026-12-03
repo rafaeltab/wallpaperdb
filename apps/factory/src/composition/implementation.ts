@@ -284,8 +284,8 @@ export async function startFactory(
         const rebases = publishedRebases(state.actions ?? []);
         for (const admission of state.admissions) {
           if (numbers && !numbers.includes(admission.issue)) continue;
-          const job = yield* (yield* pool.job(admission.issue)).status();
-          yield* observeAdmission?.(admission, job) ?? Effect.void;
+          const read = (yield* pool.job(admission.issue)).status();
+          const job = yield* observeAdmission?.(admission, read) ?? read;
           const assertion = readyAssertion(job, rebases);
           if (assertion) result.push(assertion);
         }

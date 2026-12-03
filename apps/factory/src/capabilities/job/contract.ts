@@ -266,7 +266,10 @@ export type RecoveryAdmission = (
   issue: number,
   continuation?: ContinuationReceipt
 ) => Effect.Effect<boolean, Unavailable>;
-export type ObserveAdmission = (admission: Start, job: Status) => Effect.Effect<void>;
+export type ObserveAdmission = (
+  admission: Start,
+  read: Effect.Effect<Status, Unavailable>
+) => Effect.Effect<Status, Unavailable>;
 /** Lets the scheduler advance accepted dependencies during prerequisite reads.
  * The retained branch writers remain outside the observation phase. */
 export type ObservePrerequisites = <A>(

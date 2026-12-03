@@ -4,7 +4,7 @@ import type { CiFailureEvidence, ObservedCiFailure } from '../../capabilities/pl
 import type { Unavailable } from '../../capabilities/job/index.js';
 import { runInContext } from './context.js';
 import { command } from '../../platform/index.js';
-import { checkRollup, ciFailed, eligibleChecks, rebaseChecks, usableChecks } from './checks.js';
+import { checkRollup, ciFailed, rebaseChecks, usableChecks } from './checks.js';
 import {
   rebaseLineage,
   reusableChecks,
@@ -29,6 +29,10 @@ interface PrerequisiteCi {
   readonly ignored: readonly string[];
   readonly failures: readonly CiFailureEvidence[];
 }
+/** Return the policy and retained failures from the revision used to record the raw observation. */
+type RecordCiFailure = (
+  observation: ObservedCiFailure
+) => Effect.Effect<PrerequisiteCi, Unavailable>;
 const issue = z.object({
   number: z.number(),
   state: z.enum(['OPEN', 'CLOSED']),
@@ -71,7 +75,7 @@ export async function prerequisiteReadiness(
     prBase?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     prerequisiteCi?: Effect.Effect<PrerequisiteCi, Unavailable>;
-    recordCiFailure?: (evidence: ObservedCiFailure) => Effect.Effect<void, Unavailable>;
+    recordCiFailure?: RecordCiFailure;
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
   },
@@ -126,7 +130,7 @@ async function openPrerequisite(
     fetchIncludedCode?: boolean;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     prerequisiteCi?: Effect.Effect<PrerequisiteCi, Unavailable>;
-    recordCiFailure?: (evidence: ObservedCiFailure) => Effect.Effect<void, Unavailable>;
+    recordCiFailure?: RecordCiFailure;
     prerequisites: readonly VerifiedPrerequisite[];
   },
   number: number,
@@ -159,7 +163,7 @@ async function openPrerequisite(
       ignored,
       failures: [],
     }));
-  let ci = await runInContext(readCi, signal);
+  let ci: PrerequisiteCi | undefined;
   const lineage =
     current.baseRefName && current.state === 'OPEN'
       ? rebaseLineage(rebases, {
@@ -181,9 +185,9 @@ async function openPrerequisite(
         target === current.baseRefName
     )
   ) {
-    const failed = eligibleChecks(current.statusCheckRollup, ci.ignored).filter(ciFailed);
+    const failed = current.statusCheckRollup.filter(ciFailed);
     if (failed.length) {
-      await runInContext(
+      ci = await runInContext(
         config.recordCiFailure({
           pr: assertion.pr,
           url: current.url,
@@ -194,10 +198,9 @@ async function openPrerequisite(
         }),
         signal
       );
-      ci = await runInContext(readCi, signal);
     }
   }
-  const { ignored, failures } = ci;
+  const { ignored, failures } = ci ?? (await runInContext(readCi, signal));
   const knownFailures = failures.flatMap(({ pr, head, checks }) =>
     pr === assertion.pr && head === current.headRefOid
       ? checks.filter((name) => !ignored.includes(name))

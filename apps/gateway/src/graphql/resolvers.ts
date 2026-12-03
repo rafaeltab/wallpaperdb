@@ -99,39 +99,53 @@ function parse<A>(schema: Schema.ConstraintDecoder<A>, input: unknown): A {
     throw new GraphQLError('Invalid query arguments', { extensions: { code: 'BAD_USER_INPUT' } });
   return result.value;
 }
+type SearchArguments = typeof searchArguments.Type;
+const colorRankingModes = { VIBE: 'vibe', PROPORTIONS: 'proportions' } as const;
+const colorRankingQualities = {
+  RELAXED: 'relaxed',
+  FAVORITE: 'favorite',
+  STRICT: 'strict',
+} as const;
+
+function variantFilters(
+  variants: NonNullable<SearchArguments['filter']>['variants']
+): SearchWallpapers['variants'] {
+  if (!variants) return undefined;
+  return {
+    width: variants.width ?? undefined,
+    height: variants.height ?? undefined,
+    aspectRatio: variants.aspectRatio ?? undefined,
+    format: variants.format ?? undefined,
+  };
+}
+
+function colorSort(
+  color: NonNullable<SearchArguments['sort']>['color']
+): SearchWallpapers['color'] {
+  if (!color) return undefined;
+  return {
+    mode: color.mode ? colorRankingModes[color.mode] : undefined,
+    quality: color.quality ? colorRankingQualities[color.quality] : undefined,
+    targets: color.targets.map((target) => ({
+      ...(target.mode ? { mode: colorRankingModes[target.mode] } : {}),
+      ...(target.quality ? { quality: colorRankingQualities[target.quality] } : {}),
+      color: target.color ?? undefined,
+      name: target.name?.toLowerCase(),
+      percent: target.percent ?? undefined,
+    })),
+  };
+}
+
 function searchInput(input: unknown): SearchWallpapers {
   const args = parse(searchArguments, input);
-  const variants = args.filter?.variants;
-  const color = args.sort?.color;
-  const modes = { VIBE: 'vibe', PROPORTIONS: 'proportions' } as const;
-  const qualities = { RELAXED: 'relaxed', FAVORITE: 'favorite', STRICT: 'strict' } as const;
   return {
     first: args.first ?? undefined,
     last: args.last ?? undefined,
     after: args.after ?? undefined,
     before: args.before ?? undefined,
     profileId: args.filter?.profileId ?? args.filter?.userId ?? undefined,
-    variants: variants
-      ? {
-          width: variants.width ?? undefined,
-          height: variants.height ?? undefined,
-          aspectRatio: variants.aspectRatio ?? undefined,
-          format: variants.format ?? undefined,
-        }
-      : undefined,
-    color: color
-      ? {
-          mode: color.mode ? modes[color.mode] : undefined,
-          quality: color.quality ? qualities[color.quality] : undefined,
-          targets: color.targets.map((target) => ({
-            ...(target.mode ? { mode: modes[target.mode] } : {}),
-            ...(target.quality ? { quality: qualities[target.quality] } : {}),
-            color: target.color ?? undefined,
-            name: target.name?.toLowerCase(),
-            percent: target.percent ?? undefined,
-          })),
-        }
-      : undefined,
+    variants: variantFilters(args.filter?.variants),
+    color: colorSort(args.sort?.color),
   };
 }
 function wallpaperView(wallpaper: Wallpaper): WallpaperView {
@@ -335,11 +349,14 @@ function requestOrigin(context?: GraphqlContext): string | undefined {
   if (!request) return undefined;
   const origin = firstHeader(request.headers.origin);
   if (origin && isHttpOrigin(origin)) return trimTrailingSlash(origin);
-  const protocol = firstHeader(request.headers['x-forwarded-proto'])?.split(',')[0]?.trim();
-  const host = firstHeader(request.headers['x-forwarded-host'])?.split(',')[0]?.trim();
+  const protocol = firstForwardedHeader(request.headers['x-forwarded-proto']);
+  const host = firstForwardedHeader(request.headers['x-forwarded-host']);
   if (!protocol || !host) return undefined;
   const forwardedOrigin = `${protocol}://${host}`;
   return isHttpOrigin(forwardedOrigin) ? forwardedOrigin : undefined;
+}
+function firstForwardedHeader(value: string | string[] | undefined): string | undefined {
+  return firstHeader(value)?.split(',')[0]?.trim();
 }
 function firstHeader(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;

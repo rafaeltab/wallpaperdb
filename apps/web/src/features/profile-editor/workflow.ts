@@ -150,18 +150,25 @@ export function createProfileEditor(
     scheduleCooldown();
     publish();
   }
+  function canSubmit(
+    command: ProfileDraft | null,
+    state: ProfileEditorSnapshot
+  ): command is ProfileDraft {
+    return (
+      enabled &&
+      command !== null &&
+      command.value !== command.baseValue &&
+      !fieldError(field, command.value, profile, displayNameMaxLength) &&
+      state.phase === 'idle' &&
+      !state.coolingDown &&
+      !state.busy
+    );
+  }
+  function ownsRequest(requestGeneration: number) {
+    return enabled && generation === requestGeneration;
+  }
   async function submit(command: ProfileDraft | null, confirmed: boolean) {
-    const state = getState();
-    if (
-      !enabled ||
-      !command ||
-      command.value === command.baseValue ||
-      fieldError(field, command.value, profile, displayNameMaxLength) ||
-      state.phase !== 'idle' ||
-      state.coolingDown ||
-      state.busy
-    )
-      return;
+    if (!canSubmit(command, getState())) return;
     const aliases = field === 'handle' ? aliasesToSchedule(command.baseProfile, command.value) : [];
     if (!confirmed && aliases.length) {
       confirmation = { command, aliases };
@@ -182,7 +189,7 @@ export function createProfileEditor(
         error: { message: cause instanceof Error ? cause.message : `Unable to save ${label}.` },
       };
     }
-    if (!enabled || generation !== requestGeneration) return;
+    if (!ownsRequest(requestGeneration)) return;
     if (result.success) succeed(command, result.profile);
     else fail(result);
   }
@@ -194,7 +201,7 @@ export function createProfileEditor(
     const requestGeneration = generation;
     try {
       const updated = await dependencies.refresh();
-      if (!enabled || generation !== requestGeneration) return;
+      if (!ownsRequest(requestGeneration)) return;
       profile = updated;
       if (edit)
         edit = {
@@ -207,11 +214,11 @@ export function createProfileEditor(
       phase = 'idle';
       scheduleCooldown();
     } catch {
-      if (!enabled || generation !== requestGeneration) return;
+      if (!ownsRequest(requestGeneration)) return;
       error = 'Unable to refresh profile. Try again.';
       dependencies.notify({ kind: 'error', message: 'Unable to refresh profile' });
     } finally {
-      if (enabled && generation === requestGeneration) {
+      if (ownsRequest(requestGeneration)) {
         refreshing = false;
         publish();
       }

@@ -64,6 +64,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
   let historyIncomplete = false;
   let previousTargetHeads: string[] = [];
   let pushes = 0;
+  let publishedClassification: Parameters<RebaseSource['publish']>[3];
   let edits = 0;
   let destinationOpen = true;
   const destination = () => ({
@@ -169,9 +170,10 @@ function fixture(replayHead = replayed, sameTarget = false) {
         expect(onto).toBe(base);
         return { kind: 'replayed', head: replayHead };
       }),
-    publish: (branch, expected, next) =>
+    publish: (branch, expected, next, classification) =>
       Effect.gen(function* () {
         pushes++;
+        publishedClassification = classification;
         if (externalHead) {
           remote.set(branch, externalHead);
           topic = { ...topic, head: externalHead };
@@ -239,7 +241,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
     duringTopicRefRead: (change: () => void) => {
       onTopicRefRead = change;
     },
-    get: () => ({ topic, pushes, edits }),
+    get: () => ({ topic, pushes, edits, publishedClassification }),
   };
 }
 async function prepare(service: ReturnType<typeof managedRebase>, input: RebaseRequest = request) {
@@ -323,7 +325,7 @@ it.each(['simple', 'complex'] as const)(
       kind: 'published',
       result: { pr: 42, head: resolvedHead, target: 'main', classification },
     });
-    expect(f.get()).toMatchObject({ pushes: 1, edits: 1 });
+    expect(f.get()).toMatchObject({ pushes: 1, edits: 1, publishedClassification: classification });
     expect(ids.size).toBe(1);
   }
 );

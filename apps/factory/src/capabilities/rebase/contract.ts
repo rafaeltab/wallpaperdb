@@ -83,7 +83,8 @@ export interface RebaseSource {
    * descends from the pinned destination. Return false for a wrong comparison. */
   retainResolution(comparison: ReplayComparison, head: string): Effect.Effect<boolean, Unavailable>;
   /** Atomically replace the remote branch only when its head equals expected.
-   * Lease rejection preserves the remote head for re-observation. */
+   * Lease rejection preserves the remote head for re-observation.
+   * Only a clean replay (absent classification) may bypass the pre-push hook. */
   publish(
     branch: string,
     expected: string,

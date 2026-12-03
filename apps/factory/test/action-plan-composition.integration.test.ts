@@ -9,7 +9,7 @@ import type { ImplementationAction, ProposedAction } from '../src/capabilities/p
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from './fixtures/setup.js';
 
-async function exercise(classification: 'clean' | 'simple' | 'complex') {
+async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclassified') {
   const host = await protocol();
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;
@@ -24,6 +24,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex') {
     FACTORY_T3_BINARY: host.binary,
     FACTORY_STATE: state,
     FACTORY_PORT: '0',
+    ...(classification === 'unclassified' && { FACTORY_AGENT_RECONCILIATION_LIMIT: '1' }),
   };
   const git = (directory: string, ...args: string[]) =>
     execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' }).trim();
@@ -188,12 +189,13 @@ async function exercise(classification: 'clean' | 'simple' | 'complex') {
         ? {}
         : {
             restack: {
-              outcome: classification === 'simple' ? 'SIMPLE' : 'COMPLEX',
+              outcome: classification === 'complex' ? 'COMPLEX' : 'SIMPLE',
               review: true,
               loseLaunch: true,
               repair: classification === 'complex',
             },
             loseInitialReviewSend: true,
+            omitRecoveryClassification: classification === 'unclassified',
           }),
       overrides: { status: 'completed' },
       pendingChecks: { 101: 'always' as const, 102: 'rewritten' as const },
@@ -228,6 +230,25 @@ async function exercise(classification: 'clean' | 'simple' | 'complex') {
     await publishedB.recordReceipt();
     running = await startFactory(configuration);
     const final = running;
+    if (classification === 'unclassified') {
+      await vi.waitFor(async () => {
+        expect(await action('stack')).toMatchObject({
+          state: 'failed',
+          reason: expect.stringContaining('Recovery reconciliation attempt limit reached'),
+        });
+        expect(await action('conflict:stack')).toMatchObject({ state: 'failed' });
+        expect(await action('consumer')).toMatchObject({ state: 'failed' });
+      }, options);
+      expect(git(host.repository, 'ls-remote', 'origin', publishedB.branch)).toContain(
+        publishedB.commit
+      );
+      const starts = (await host.calls()).filter(
+        (call) =>
+          call.binary === 't3' && call.args[1] === 'start' && call.args.includes('--worktree')
+      );
+      expect(starts).toHaveLength(3);
+      return;
+    }
     const rewritten = await vi.waitFor(async () => {
       const record = await action('stack');
       if (record?.state !== 'published') throw new Error(JSON.stringify(record));
@@ -347,5 +368,11 @@ async function exercise(classification: 'clean' | 'simple' | 'complex') {
 it.each(['clean', 'simple', 'complex'] as const)(
   'restores a sibling stack plan and starts downstream work after a %s rebase',
   exercise,
+  60000
+);
+
+it(
+  'fails a conflict when the latest receipt omits classification after reconciliation',
+  () => exercise('unclassified'),
   60000
 );

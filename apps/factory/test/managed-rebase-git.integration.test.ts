@@ -199,6 +199,7 @@ it('retains the resolved head without retaining a discarded target as topic hist
   const { git, main, boundary, commit, source } = await repository();
   await git(['switch', 'topic']);
   const expectedHead = await commit('old-base', 'topic edits the file added by the old target');
+  await git(['push', 'origin', 'topic']);
   const comparison = { boundary, expectedHead, onto: main };
   expect(await Effect.runPromise(source.replay(comparison))).toEqual({ kind: 'conflict' });
 
@@ -209,6 +210,15 @@ it('retains the resolved head without retaining a discarded target as topic hist
   expect(await Effect.runPromise(source.retainResolution(comparison, expectedHead))).toBe(false);
   expect(await Effect.runPromise(source.retainResolution(comparison, stillOnOldBase))).toBe(false);
   expect(await Effect.runPromise(source.retainResolution(comparison, resolvedHead))).toBe(true);
+  await git(['switch', 'main']);
+  await git(['branch', '-D', 'resolved']);
+  await git(['reflog', 'expire', '--expire=now', '--all']);
+  await git(['gc', '--prune=now']);
+
+  expect(
+    await Effect.runPromise(source.publish('topic', expectedHead, resolvedHead, 'simple'))
+  ).toBe('published');
+  expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(resolvedHead);
 });
 
 it.each(['simple', 'complex'] as const)(

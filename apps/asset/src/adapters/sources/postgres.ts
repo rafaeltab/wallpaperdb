@@ -42,6 +42,252 @@ function decide<A>(change: () => A): A {
     throw new SourceDecisionDefect(cause);
   }
 }
+type SourceTransaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
+type SourceSelection = Parameters<SourceStorePort['transact']>[3];
+type SourceChange = ReturnType<Parameters<SourceStorePort['transact']>[2]>;
+
+interface CleanupIdentity {
+  assetId: string;
+  applicationId: string;
+}
+
+async function loadCandidateWindow(
+  tx: SourceTransaction,
+  initial: SourceState,
+  assetId: string,
+  selection: SourceSelection
+) {
+  const base = eq(sourceCandidates.assetId, assetId);
+  let valid = true;
+  let before: number | undefined;
+  if (selection?.cursor !== undefined) {
+    const match =
+      new TextEncoder().encode(selection.cursor).length <= 256
+        ? /^(0|[1-9][0-9]*):(.+)$/.exec(selection.cursor)
+        : null;
+    const position = Number(match?.[1]);
+    const [anchor] =
+      match && Number.isSafeInteger(position)
+        ? await tx
+            .select({ position: sourceCandidates.position })
+            .from(sourceCandidates)
+            .where(
+              and(
+                base,
+                eq(sourceCandidates.candidateId, match[2]),
+                eq(sourceCandidates.position, position)
+              )
+            )
+        : [];
+    valid = !!anchor;
+    before = anchor?.position;
+  }
+  const keyed = selection?.candidateId !== undefined || selection?.idempotencyKey !== undefined;
+  const key =
+    selection?.candidateId !== undefined
+      ? eq(sourceCandidates.candidateId, selection.candidateId)
+      : eq(sourceCandidates.idempotencyKey, selection?.idempotencyKey ?? '');
+  const selected = valid
+    ? await tx
+        .select()
+        .from(sourceCandidates)
+        .where(
+          and(
+            base,
+            keyed ? key : before === undefined ? undefined : lt(sourceCandidates.position, before)
+          )
+        )
+        .orderBy(desc(sourceCandidates.position))
+        .limit(keyed ? 1 : sourceCandidatePageSize + 1)
+    : [];
+  initial.candidates = selected
+    .slice(0, keyed ? 1 : sourceCandidatePageSize)
+    .map((row) => row.candidate);
+  if (selection?.pendingAfter !== undefined) {
+    const pending = await tx
+      .select()
+      .from(sourceCandidates)
+      .where(
+        and(
+          base,
+          eq(sourceCandidates.terminal, false),
+          gt(sourceCandidates.expiresAt, new Date(selection.pendingAfter))
+        )
+      )
+      .limit(Math.max(1, selection.pendingLimit ?? 1));
+    for (const row of pending)
+      if (!initial.candidates.some((c) => c.candidateId === row.candidateId))
+        initial.candidates.push(row.candidate);
+  }
+  if (!keyed) {
+    const last = selected[sourceCandidatePageSize - 1];
+    initial.candidatePage = {
+      valid,
+      ...(selected.length > sourceCandidatePageSize && last
+        ? { nextCursor: `${last.position}:${last.candidateId}` }
+        : {}),
+    };
+  }
+}
+
+async function persistCandidateChanges(
+  tx: SourceTransaction,
+  state: SourceState,
+  { assetId, applicationId }: CleanupIdentity,
+  priorCandidates: ReadonlyMap<string, SourceState['candidates'][number]>,
+  cleanupContext: SourceChange['cleanupContext']
+) {
+  for (const candidate of state.candidates) {
+    const prior = priorCandidates.get(candidate.candidateId);
+    if (isDeepStrictEqual(prior, candidate)) continue;
+    const terminal = ['accepted', 'rejected', 'cancelled'].includes(candidate.status);
+    await tx
+      .insert(sourceCandidates)
+      .values({
+        assetId,
+        candidateId: candidate.candidateId,
+        idempotencyKey: candidate.idempotencyKey,
+        sourceId: candidate.sourceId,
+        expiresAt: new Date(candidate.expiresAt),
+        terminal,
+        candidate,
+      })
+      .onConflictDoUpdate({
+        target: [sourceCandidates.assetId, sourceCandidates.candidateId],
+        set: { candidate, terminal },
+      });
+    if (prior?.status === candidate.status) continue;
+    const context = cleanupContext ?? candidate.context;
+    const inputExpiry = Math.min(
+      Date.parse(candidate.expiresAt),
+      Date.parse(candidate.temporaryExpiresAt ?? candidate.expiresAt)
+    );
+    const inputDue = new Date(terminal ? Math.min(Date.now(), inputExpiry) : inputExpiry);
+    await tx
+      .insert(sourceCleanup)
+      .values({
+        id: `candidate:${candidate.candidateId}`,
+        context,
+        assetId,
+        applicationId,
+        target: { kind: 'candidate', candidateId: candidate.candidateId },
+        dueAt: inputDue,
+      })
+      .onConflictDoUpdate({
+        target: sourceCleanup.id,
+        set: {
+          dueAt: sql`least(${sourceCleanup.dueAt}, ${inputDue})`,
+          ...(terminal ? { context } : {}),
+        },
+      });
+    const sourceDue =
+      candidate.status === 'accepted'
+        ? null
+        : new Date(
+            terminal
+              ? Math.min(Date.now(), Date.parse(candidate.orphanExpiresAt))
+              : candidate.orphanExpiresAt
+          );
+    const sourceWork = tx.insert(sourceCleanup).values({
+      id: `source:${candidate.sourceId}`,
+      context,
+      assetId,
+      applicationId,
+      target: { kind: 'source', assetId, sourceId: candidate.sourceId },
+      dueAt: sourceDue,
+    });
+    if (state.sources.some((source) => source.sourceId === candidate.sourceId))
+      await sourceWork.onConflictDoUpdate({
+        target: sourceCleanup.id,
+        set: { dueAt: null, context },
+      });
+    else if (candidate.status === 'accepted') await sourceWork.onConflictDoNothing();
+    else
+      await sourceWork.onConflictDoUpdate({
+        target: sourceCleanup.id,
+        set: {
+          dueAt: sql`least(${sourceCleanup.dueAt}, ${sourceDue})`,
+          ...(terminal ? { context } : {}),
+        },
+      });
+  }
+}
+
+async function ensureImmutableSources(tx: SourceTransaction, state: SourceState, assetId: string) {
+  for (const source of state.sources) {
+    const [fence] = await tx
+      .select({ status: sourceCleanup.status })
+      .from(sourceCleanup)
+      .where(eq(sourceCleanup.id, `source:${source.sourceId}`));
+    if (fence && fence.status !== 'pending')
+      throw new Error('Reclaimed Source cannot regain membership');
+    const [existing] = await tx
+      .select()
+      .from(immutableSources)
+      .where(eq(immutableSources.id, source.sourceId));
+    if (
+      existing &&
+      (existing.evidenceExpiresAt !== null ||
+        existing.assetId !== assetId ||
+        !isDeepStrictEqual(existing.facts, source.facts) ||
+        existing.layout !== source.layout)
+    )
+      throw new Error('Immutable Source conflict');
+    if (!existing)
+      await tx.insert(immutableSources).values({
+        id: source.sourceId,
+        assetId,
+        facts: source.facts,
+        layout: source.layout,
+      });
+  }
+}
+
+async function persistRetirements(
+  tx: SourceTransaction,
+  state: SourceState,
+  { assetId, applicationId }: CleanupIdentity,
+  priorSources: readonly string[],
+  changed: Pick<SourceChange, 'retirement' | 'retirements' | 'cleanupContext'>
+) {
+  for (const { sourceId, evidenceExpiresAt } of [
+    ...(changed.retirement ? [changed.retirement] : []),
+    ...(changed.retirements ?? []),
+  ]) {
+    if (
+      !priorSources.includes(sourceId) ||
+      state.sources.some((source) => source.sourceId === sourceId)
+    )
+      throw new Error('Invalid Source retirement');
+    const retired = await tx
+      .update(immutableSources)
+      .set({ evidenceExpiresAt: new Date(evidenceExpiresAt) })
+      .where(
+        and(
+          eq(immutableSources.id, sourceId),
+          eq(immutableSources.assetId, assetId),
+          isNull(immutableSources.evidenceExpiresAt)
+        )
+      )
+      .returning({ id: immutableSources.id });
+    if (retired.length !== 1) throw new Error('Source already retired');
+    await tx
+      .insert(sourceCleanup)
+      .values({
+        id: `source:${sourceId}`,
+        context: changed.cleanupContext,
+        assetId,
+        applicationId,
+        target: { kind: 'source', assetId, sourceId },
+        dueAt: new Date(evidenceExpiresAt),
+      })
+      .onConflictDoUpdate({
+        target: sourceCleanup.id,
+        set: { dueAt: new Date(evidenceExpiresAt), context: changed.cleanupContext },
+      });
+  }
+}
+
 export function sourcePostgresLayer(options: Options) {
   return Layer.effectContext(
     Effect.gen(function* () {
@@ -152,84 +398,7 @@ export function sourcePostgresLayer(options: Options) {
                       nonterminalCandidateCount: 0,
                     })
                   : null;
-              if (initial) {
-                const base = eq(sourceCandidates.assetId, assetId);
-                let valid = true;
-                let before: number | undefined;
-                if (selection?.cursor !== undefined) {
-                  const match =
-                    new TextEncoder().encode(selection.cursor).length <= 256
-                      ? /^(0|[1-9][0-9]*):(.+)$/.exec(selection.cursor)
-                      : null;
-                  const position = Number(match?.[1]);
-                  const [anchor] =
-                    match && Number.isSafeInteger(position)
-                      ? await tx
-                          .select({ position: sourceCandidates.position })
-                          .from(sourceCandidates)
-                          .where(
-                            and(
-                              base,
-                              eq(sourceCandidates.candidateId, match[2]),
-                              eq(sourceCandidates.position, position)
-                            )
-                          )
-                      : [];
-                  valid = !!anchor;
-                  before = anchor?.position;
-                }
-                const keyed =
-                  selection?.candidateId !== undefined || selection?.idempotencyKey !== undefined;
-                const key =
-                  selection?.candidateId !== undefined
-                    ? eq(sourceCandidates.candidateId, selection.candidateId)
-                    : eq(sourceCandidates.idempotencyKey, selection?.idempotencyKey ?? '');
-                const selected = valid
-                  ? await tx
-                      .select()
-                      .from(sourceCandidates)
-                      .where(
-                        and(
-                          base,
-                          keyed
-                            ? key
-                            : before === undefined
-                              ? undefined
-                              : lt(sourceCandidates.position, before)
-                        )
-                      )
-                      .orderBy(desc(sourceCandidates.position))
-                      .limit(keyed ? 1 : sourceCandidatePageSize + 1)
-                  : [];
-                initial.candidates = selected
-                  .slice(0, keyed ? 1 : sourceCandidatePageSize)
-                  .map((row) => row.candidate);
-                if (selection?.pendingAfter !== undefined) {
-                  const pending = await tx
-                    .select()
-                    .from(sourceCandidates)
-                    .where(
-                      and(
-                        base,
-                        eq(sourceCandidates.terminal, false),
-                        gt(sourceCandidates.expiresAt, new Date(selection.pendingAfter))
-                      )
-                    )
-                    .limit(Math.max(1, selection.pendingLimit ?? 1));
-                  for (const row of pending)
-                    if (!initial.candidates.some((c) => c.candidateId === row.candidateId))
-                      initial.candidates.push(row.candidate);
-                }
-                if (!keyed) {
-                  const last = selected[sourceCandidatePageSize - 1];
-                  initial.candidatePage = {
-                    valid,
-                    ...(selected.length > sourceCandidatePageSize && last
-                      ? { nextCursor: `${last.position}:${last.candidateId}` }
-                      : {}),
-                  };
-                }
-              }
+              if (initial) await loadCandidateWindow(tx, initial, assetId, selection);
               const priorSources = initial?.sources.map((source) => source.sourceId) ?? [];
               const priorCandidates = new Map(
                 initial?.candidates.map((candidate) => [
@@ -259,147 +428,16 @@ export function sourcePostgresLayer(options: Options) {
                 });
               }
               if (changed.state && asset) {
-                for (const candidate of changed.state.candidates) {
-                  const prior = priorCandidates.get(candidate.candidateId);
-                  if (isDeepStrictEqual(prior, candidate)) continue;
-                  const terminal = ['accepted', 'rejected', 'cancelled'].includes(candidate.status);
-                  await tx
-                    .insert(sourceCandidates)
-                    .values({
-                      assetId,
-                      candidateId: candidate.candidateId,
-                      idempotencyKey: candidate.idempotencyKey,
-                      sourceId: candidate.sourceId,
-                      expiresAt: new Date(candidate.expiresAt),
-                      terminal,
-                      candidate,
-                    })
-                    .onConflictDoUpdate({
-                      target: [sourceCandidates.assetId, sourceCandidates.candidateId],
-                      set: { candidate, terminal },
-                    });
-                  if (prior?.status === candidate.status) continue;
-                  const context = changed.cleanupContext ?? candidate.context;
-                  const inputExpiry = Math.min(
-                    Date.parse(candidate.expiresAt),
-                    Date.parse(candidate.temporaryExpiresAt ?? candidate.expiresAt)
-                  );
-                  const inputDue = new Date(
-                    terminal ? Math.min(Date.now(), inputExpiry) : inputExpiry
-                  );
-                  await tx
-                    .insert(sourceCleanup)
-                    .values({
-                      id: `candidate:${candidate.candidateId}`,
-                      context,
-                      assetId,
-                      applicationId: asset.applicationId,
-                      target: { kind: 'candidate', candidateId: candidate.candidateId },
-                      dueAt: inputDue,
-                    })
-                    .onConflictDoUpdate({
-                      target: sourceCleanup.id,
-                      set: {
-                        dueAt: sql`least(${sourceCleanup.dueAt}, ${inputDue})`,
-                        ...(terminal ? { context } : {}),
-                      },
-                    });
-                  const sourceDue =
-                    candidate.status === 'accepted'
-                      ? null
-                      : new Date(
-                          terminal
-                            ? Math.min(Date.now(), Date.parse(candidate.orphanExpiresAt))
-                            : candidate.orphanExpiresAt
-                        );
-                  const sourceWork = tx.insert(sourceCleanup).values({
-                    id: `source:${candidate.sourceId}`,
-                    context,
-                    assetId,
-                    applicationId: asset.applicationId,
-                    target: { kind: 'source', assetId, sourceId: candidate.sourceId },
-                    dueAt: sourceDue,
-                  });
-                  if (
-                    changed.state.sources.some((source) => source.sourceId === candidate.sourceId)
-                  )
-                    await sourceWork.onConflictDoUpdate({
-                      target: sourceCleanup.id,
-                      set: { dueAt: null, context },
-                    });
-                  else if (candidate.status === 'accepted') await sourceWork.onConflictDoNothing();
-                  else
-                    await sourceWork.onConflictDoUpdate({
-                      target: sourceCleanup.id,
-                      set: {
-                        dueAt: sql`least(${sourceCleanup.dueAt}, ${sourceDue})`,
-                        ...(terminal ? { context } : {}),
-                      },
-                    });
-                }
-                for (const source of changed.state.sources) {
-                  const [fence] = await tx
-                    .select({ status: sourceCleanup.status })
-                    .from(sourceCleanup)
-                    .where(eq(sourceCleanup.id, `source:${source.sourceId}`));
-                  if (fence && fence.status !== 'pending')
-                    throw new Error('Reclaimed Source cannot regain membership');
-                  const [existing] = await tx
-                    .select()
-                    .from(immutableSources)
-                    .where(eq(immutableSources.id, source.sourceId));
-                  if (
-                    existing &&
-                    (existing.evidenceExpiresAt !== null ||
-                      existing.assetId !== assetId ||
-                      !isDeepStrictEqual(existing.facts, source.facts) ||
-                      existing.layout !== source.layout)
-                  )
-                    throw new Error('Immutable Source conflict');
-                  if (!existing)
-                    await tx.insert(immutableSources).values({
-                      id: source.sourceId,
-                      assetId,
-                      facts: source.facts,
-                      layout: source.layout,
-                    });
-                }
-                for (const { sourceId, evidenceExpiresAt } of [
-                  ...(changed.retirement ? [changed.retirement] : []),
-                  ...(changed.retirements ?? []),
-                ]) {
-                  if (
-                    !priorSources.includes(sourceId) ||
-                    changed.state.sources.some((source) => source.sourceId === sourceId)
-                  )
-                    throw new Error('Invalid Source retirement');
-                  const retired = await tx
-                    .update(immutableSources)
-                    .set({ evidenceExpiresAt: new Date(evidenceExpiresAt) })
-                    .where(
-                      and(
-                        eq(immutableSources.id, sourceId),
-                        eq(immutableSources.assetId, assetId),
-                        isNull(immutableSources.evidenceExpiresAt)
-                      )
-                    )
-                    .returning({ id: immutableSources.id });
-                  if (retired.length !== 1) throw new Error('Source already retired');
-                  await tx
-                    .insert(sourceCleanup)
-                    .values({
-                      id: `source:${sourceId}`,
-                      context: changed.cleanupContext,
-                      assetId,
-                      applicationId: asset.applicationId,
-                      target: { kind: 'source', assetId, sourceId },
-                      dueAt: new Date(evidenceExpiresAt),
-                    })
-                    .onConflictDoUpdate({
-                      target: sourceCleanup.id,
-                      set: { dueAt: new Date(evidenceExpiresAt), context: changed.cleanupContext },
-                    });
-                }
+                const cleanupIdentity = { assetId, applicationId: asset.applicationId };
+                await persistCandidateChanges(
+                  tx,
+                  changed.state,
+                  cleanupIdentity,
+                  priorCandidates,
+                  changed.cleanupContext
+                );
+                await ensureImmutableSources(tx, changed.state, assetId);
+                await persistRetirements(tx, changed.state, cleanupIdentity, priorSources, changed);
                 const { candidatePage: _page, ...aggregate } = changed.state;
                 const state = { ...aggregate, candidates: [] };
                 await tx.insert(assetSourceState).values({ assetId, state }).onConflictDoUpdate({

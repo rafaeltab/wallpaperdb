@@ -5282,84 +5282,108 @@ const repairSource = (
   },
 });
 
-it('retains same-head failure evidence and repairs a distinct check after the earlier worker stops', async () => {
-  const head = 'c'.repeat(40);
-  const checks = ['E2E Tests', 'Container E2E Tests'];
-  type Observation = Effect.Success<ReturnType<CiRepair['observe']>>;
-  let observation: Observation = { kind: 'failed', head, checks: [checks[0]] };
-  let firstRepair: string | undefined;
-  let firstWorkerStops = false;
-  const f = fixture(undefined, {}, undefined, {
-    observe: () => Effect.sync(() => observation),
-    run: (repair) =>
-      Effect.sync(() => {
-        firstRepair ??= repair.id;
-        if (repair.id === firstRepair && !firstWorkerStops) return 'pending';
-        const attemptedChecks = repair.id === firstRepair ? [checks[0]] : [checks[1]];
-        return { kind: 'stopped' as const, attemptedChecks };
-      }),
-  });
-  const save = async (action: Parameters<typeof repairSource>) => {
-    const current = f.snapshot();
-    expect(
-      await f.runtime.runPromise(
-        f.store.save({
-          ...current,
-          revision: current.revision + 1,
-          actions: [...(current.actions ?? []), repairSource(...action)],
+it.each([false, true])(
+  'queues a distinct failure after the earlier worker stops (check absent: %s)',
+  async (absent) => {
+    const head = 'c'.repeat(40);
+    const checks = ['E2E Tests', 'Container E2E Tests'];
+    type Observation = Effect.Success<ReturnType<CiRepair['observe']>>;
+    let observation: Observation = { kind: 'failed', head, checks: [checks[0]] };
+    let firstRepair: string | undefined;
+    let firstWorkerStops = false;
+    const f = fixture(undefined, {}, undefined, {
+      observe: () => Effect.sync(() => observation),
+      run: (repair) =>
+        Effect.sync(() => {
+          firstRepair ??= repair.id;
+          if (repair.id === firstRepair && !firstWorkerStops) return 'pending';
+          const attemptedChecks = repair.id === firstRepair ? [checks[0]] : [checks[1]];
+          return { kind: 'stopped' as const, attemptedChecks };
+        }),
+    });
+    const save = async (action: Parameters<typeof repairSource>) => {
+      const current = f.snapshot();
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...current,
+            revision: current.revision + 1,
+            actions: [...(current.actions ?? []), repairSource(...action)],
+          })
+        )
+      ).toBe(true);
+    };
+    const repairs = () =>
+      f.snapshot().actions?.filter(({ action }) => action.kind === 'ci-repair') ?? [];
+    const evidence = () => ciFailureEvidence(f.snapshot().actions ?? []);
+    const tick = () => f.run((scheduler) => scheduler.tick(base));
+    try {
+      await f.run((scheduler) =>
+        scheduler.configure({
+          revision: -1,
+          concurrency: 1,
+          allowance: 1,
+          paused: false,
         })
-      )
-    ).toBe(true);
-  };
-  const repairs = () =>
-    f.snapshot().actions?.filter(({ action }) => action.kind === 'ci-repair') ?? [];
-  const evidence = () => ciFailureEvidence(f.snapshot().actions ?? []);
-  const tick = () => f.run((scheduler) => scheduler.tick(base));
-  try {
-    await f.run((scheduler) =>
-      scheduler.configure({
-        revision: -1,
-        concurrency: 1,
-        allowance: 1,
-        paused: false,
-      })
-    );
-    f.setIssues([]);
-    f.proposeActions([]);
-    await save([head, 'first', 'old-base', 'first-base', base, 1]);
-    await tick();
-    expect(repairs()).toMatchObject([{ state: 'running', failingChecks: [checks[0]] }]);
-    // B becomes applicable just as A's worker goes idle. A's attempt never took B.
-    firstWorkerStops = true;
-    observation = { kind: 'failed', head, checks: [checks[1]] };
-    await tick();
-    expect(repairs()).toMatchObject([
-      {
-        state: 'failed',
-        failingChecks: checks,
-        attemptedChecks: [checks[0]],
-      },
-      { state: 'queued', failingChecks: [checks[1]] },
-    ]);
-    await tick();
-    expect(repairs()).toMatchObject([
-      { state: 'failed', failingChecks: checks, attemptedChecks: [checks[0]] },
-      { state: 'failed', failingChecks: [checks[1]], attemptedChecks: [checks[1]] },
-    ]);
-    await tick();
-    expect(repairs()).toHaveLength(2);
+      );
+      f.setIssues([]);
+      f.proposeActions([]);
+      await save([head, 'first', 'old-base', 'first-base', base, 1]);
+      await tick();
+      expect(repairs()).toMatchObject([{ state: 'running', failingChecks: [checks[0]] }]);
+      // B becomes applicable just as A's worker goes idle. A's attempt never took B.
+      firstWorkerStops = true;
+      if (absent) {
+        await f.runtime.runPromise(
+          retainCiFailure(f.store, {
+            pr: 42,
+            url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+            branch: 'topic',
+            target: 'first-base',
+            head,
+            checks: [checks[1]],
+          })
+        );
+      } else {
+        observation = { kind: 'failed', head, checks: [checks[1]] };
+      }
+      await tick();
+      expect(repairs()).toMatchObject([
+        {
+          state: 'failed',
+          failingChecks: checks,
+          attemptedChecks: [checks[0]],
+        },
+        { state: 'queued', failingChecks: [checks[1]] },
+      ]);
+      observation = { kind: 'failed', head, checks: [checks[1]] };
+      await tick();
+      expect(repairs()).toMatchObject([
+        { state: 'failed', failingChecks: checks, attemptedChecks: [checks[0]] },
+        { state: 'failed', failingChecks: [checks[1]], attemptedChecks: [checks[1]] },
+      ]);
+      await tick();
+      expect(repairs()).toHaveLength(2);
 
-    observation = { kind: 'pending' };
-    await save([head, 'retargeted', 'first-base', 'second-base', head, f.snapshot().revision + 1]);
-    await tick();
-    expect(evidence()).toEqual([
-      { pr: 42, head, checks },
-      { pr: 42, head, checks: [checks[1]] },
-    ]);
-  } finally {
-    await f.runtime.dispose();
+      observation = { kind: 'pending' };
+      await save([
+        head,
+        'retargeted',
+        'first-base',
+        'second-base',
+        head,
+        f.snapshot().revision + 1,
+      ]);
+      await tick();
+      expect(evidence()).toEqual([
+        { pr: 42, head, checks },
+        { pr: 42, head, checks: [checks[1]] },
+      ]);
+    } finally {
+      await f.runtime.dispose();
+    }
   }
-});
+);
 
 it('retires a closed PR, its active repair and dependents in the same durable update', async () => {
   const head = 'c'.repeat(40);
@@ -6157,97 +6181,117 @@ it('queues the exact retained failure on a same-head retarget while CI is pendin
   }
 });
 
-it('dispatches only currently failing unattempted checks for a queued repair', async () => {
-  const head = 'c'.repeat(40);
-  const exhausted = 'E2E Tests';
-  const audit = 'Optional audit';
-  let names = [exhausted];
-  const launches: (readonly string[])[] = [];
-  const checks: CiRepairChecks = {
-    observe: () => Effect.sync(() => ({ kind: 'failed' as const, head, checks: names })),
-  };
-  const workers: CiRepairWorker = {
-    run: (_, __, { allowLaunch, failingChecks }) =>
-      Effect.sync(() => {
-        if (!allowLaunch) return 'parked';
-        launches.push(failingChecks);
-        return 'pending';
-      }),
-    ownsHead: () => Effect.die('The repair has not changed the head'),
-    release: () => Effect.void,
-  };
-  const source: RebaseSource = {
-    boundary: (_, [pinned]) => Effect.succeed(pinned),
-    remoteHead: () => Effect.die('Unexpected remote head read'),
-    replay: () => Effect.die('Unexpected replay'),
-    retainResolution: () => Effect.die('Unexpected resolution'),
-    publish: () => Effect.die('Unexpected publication'),
-  };
-  const repair = await Effect.runPromise(
-    CiRepair.pipe(
-      Effect.provide(
-        CiRepairLive.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(RebaseSource, source),
-              Layer.succeed(CiRepairChecks, checks),
-              Layer.succeed(CiRepairWorker, workers)
+it.each(['current', 'retargeted with current attempt', 'retargeted with earlier attempt'] as const)(
+  'dispatches only currently failing unattempted checks (%s)',
+  async (scenario) => {
+    const head = 'c'.repeat(40);
+    const exhausted = 'E2E Tests';
+    const audit = 'Optional audit';
+    let names = [exhausted];
+    const launches: (readonly string[])[] = [];
+    const checks: CiRepairChecks = {
+      observe: () => Effect.sync(() => ({ kind: 'failed' as const, head, checks: names })),
+    };
+    const workers: CiRepairWorker = {
+      run: (_, __, { allowLaunch, failingChecks }) =>
+        Effect.sync(() => {
+          if (!allowLaunch) return 'parked';
+          launches.push(failingChecks);
+          return 'pending';
+        }),
+      ownsHead: () => Effect.die('The repair has not changed the head'),
+      release: () => Effect.void,
+    };
+    const source: RebaseSource = {
+      boundary: (_, [pinned]) => Effect.succeed(pinned),
+      remoteHead: () => Effect.die('Unexpected remote head read'),
+      replay: () => Effect.die('Unexpected replay'),
+      retainResolution: () => Effect.die('Unexpected resolution'),
+      publish: () => Effect.die('Unexpected publication'),
+    };
+    const repair = await Effect.runPromise(
+      CiRepair.pipe(
+        Effect.provide(
+          CiRepairLive.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(RebaseSource, source),
+                Layer.succeed(CiRepairChecks, checks),
+                Layer.succeed(CiRepairWorker, workers)
+              )
             )
           )
         )
       )
-    )
-  );
-  const f = fixture(undefined, {}, undefined, repair);
-  const tick = () => f.run((scheduler) => scheduler.tick(base));
-  try {
-    await f.run((scheduler) =>
-      scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
     );
-    f.setIssues([]);
-    f.proposeActions([]);
-    const state = f.snapshot();
-    const revision = state.revision + 1;
-    expect(
-      await f.runtime.runPromise(
-        f.store.save({
-          ...state,
-          revision,
-          actions: [
-            {
-              ...repairSource(head, 'moved', 'main', 'new-base', base, revision),
-              observedFailures: [{ head, checks: [audit], observedRevision: revision }],
-            },
-            {
-              state: 'failed',
-              action: {
-                id: 'exhausted',
-                kind: 'ci-repair',
-                pr: 42,
-                head,
-                reason: 'Repair E2E',
-                dependsOn: ['moved'],
+    const f = fixture(undefined, {}, undefined, repair);
+    const tick = () => f.run((scheduler) => scheduler.tick(base));
+    try {
+      await f.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+      );
+      f.setIssues([]);
+      f.proposeActions([]);
+      const state = f.snapshot();
+      const revision = state.revision + 1;
+      const retargeted = scenario !== 'current';
+      const current = repairSource(
+        head,
+        'moved',
+        retargeted ? 'base-a' : 'main',
+        'new-base',
+        retargeted ? head : base,
+        revision
+      );
+      const failedPublication = retargeted
+        ? repairSource(head, 'earlier', 'main', 'base-a', base, revision - 1)
+        : current;
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...state,
+            revision,
+            actions: [
+              {
+                ...failedPublication,
+                observedFailures: [{ head, checks: [audit], observedRevision: revision }],
               },
-              reason: 'Worker stopped',
-              failingChecks: [exhausted],
-              failureObservedRevision: revision,
-              attemptedChecks: [exhausted],
-            },
-          ],
-        })
-      )
-    ).toBe(true);
-    await tick();
-    await tick();
-    expect(launches).toEqual([]);
-    expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'queued' });
-    names = [exhausted, audit];
-    await tick();
-    expect(launches).toEqual([[audit]]);
-  } finally {
-    await f.runtime.dispose();
+              ...(retargeted ? [current] : []),
+              {
+                state: 'failed',
+                action: {
+                  id: 'exhausted',
+                  kind: 'ci-repair',
+                  pr: 42,
+                  head,
+                  reason: 'Repair E2E',
+                  dependsOn: [scenario === 'retargeted with earlier attempt' ? 'earlier' : 'moved'],
+                },
+                reason: 'Worker stopped',
+                failingChecks: [exhausted],
+                failureObservedRevision: revision,
+                attemptedChecks: [exhausted],
+              },
+            ],
+          })
+        )
+      ).toBe(true);
+      await tick();
+      await tick();
+      expect(launches).toEqual([]);
+      expect(f.snapshot().actions?.at(-1)).toMatchObject({
+        state: 'queued',
+        action: { dependsOn: ['moved'] },
+        failingChecks: expect.arrayContaining([audit]),
+      });
+      names = [exhausted, audit];
+      await tick();
+      expect(launches).toEqual([[audit]]);
+    } finally {
+      await f.runtime.dispose();
+    }
   }
-});
+);
 
 it.each([false, true])(
   'preserves a reopened failure recorded during a closed read (already queued: %s)',

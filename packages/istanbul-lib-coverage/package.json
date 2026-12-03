@@ -1,0 +1,31 @@
+{
+  "name": "@wallpaperdb/istanbul-lib-coverage",
+  "version": "2.1.1",
+  "private": true,
+  "description": "WallpaperDB's vendored copy of Vitest's Istanbul coverage library",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check-types": "tsc -p tsconfig.json",
+    "lint": "biome lint --error-on-warnings *.json vitest.config.ts",
+    "format": "biome format --write *.json vitest.config.ts",
+    "format:check": "biome format *.json vitest.config.ts",
+    "test": "vitest run",
+    "test:unit": "vitest run"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@types/node": "^26.0.1",
+    "@wallpaperdb/vitest-config": "workspace:*",
+    "typescript": "^5.7.2",
+    "vitest": "5.0.2"
+  }
+}

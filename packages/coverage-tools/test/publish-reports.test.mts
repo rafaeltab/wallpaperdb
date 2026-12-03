@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { reportSchema } from "../dist/json.mjs";
 import { createCoverageMap, publishReports } from "../dist/publish-reports.mjs";
+import { reportInput } from "../dist/report-input.mjs";
 
 test("publish-reports preserves the coverage contract", async () => {
 	const directory = await mkdtemp(resolve(tmpdir(), "coverage-publication-"));
@@ -34,6 +35,7 @@ test("publish-reports preserves the coverage contract", async () => {
 				b: { 0: [1, 0] },
 			},
 		});
+		await writeFile(path, "first();\nsecond();\n");
 		await publishReports(merged, `${directory}/merged`);
 		const output = JSON.parse(
 			await readFile(`${directory}/merged/coverage-final.json`, "utf8"),
@@ -44,6 +46,10 @@ test("publish-reports preserves the coverage contract", async () => {
 		assert.match(lcov, /DA:1,3/);
 		assert.match(lcov, /DA:2,0/);
 		assert.match(lcov, /BRDA:1,0,1,0/);
+		assert.match(
+			await readFile(`${directory}/merged/index.html`, "utf8"),
+			/original\.ts/,
+		);
 		const unexecuted = {
 			...measured,
 			s: { 0: 0, 1: 0 },
@@ -88,4 +94,36 @@ test("publish-reports preserves the coverage contract", async () => {
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}
+});
+
+test("merges an unknown end column with the measured end column", () => {
+	const root = resolve("/repository");
+	const path = "src/original.ts";
+	const known = { start: { line: 1, column: 0 }, end: { line: 1, column: 10 } };
+	const report = {
+		path,
+		statementMap: { 0: known },
+		s: { 0: 2 },
+		fnMap: {},
+		f: {},
+		branchMap: {},
+		b: {},
+	};
+	const merged = createCoverageMap(reportInput({ [path]: report }, root));
+	merged.merge(
+		reportInput(
+			{
+				[path]: {
+					...report,
+					statementMap: { 0: { ...known, end: { line: 1, column: null } } },
+					s: { 0: 3 },
+				},
+			},
+			root,
+		),
+	);
+
+	const file = merged.fileCoverageFor(resolve(root, path));
+	expect(file.statementMap).toEqual({ 0: known });
+	expect(file.s).toEqual({ 0: 5 });
 });

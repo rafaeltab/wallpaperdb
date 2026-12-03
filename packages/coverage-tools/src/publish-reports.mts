@@ -1,15 +1,17 @@
-import type { CoverageMap } from "istanbul-lib-coverage";
+import {
+	createCoverageMap,
+	type CoverageMap,
+} from "@wallpaperdb/istanbul-lib-coverage";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const istanbul: typeof import("istanbul-lib-coverage") = require("istanbul-lib-coverage");
 const report: {
 	createContext(options: { dir: string; coverageMap: CoverageMap }): object;
 } = require("@vitest/istanbul-lib-report");
 const reporters: { create(name: string): { execute(context: object): void } } =
 	require("istanbul-reports");
-export const { createCoverageMap } = istanbul;
+export { createCoverageMap };
 export async function publishReports(
 	map: CoverageMap,
 	directory: string,

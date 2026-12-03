@@ -589,7 +589,10 @@ export async function runProtocol(
         const prompt = args[3];
         const operation = matchProtocol(prompt, /Operation ([a-f0-9]+)\./)[1];
         const managedConflict = prompt.includes('the PR number');
-        const implemented = matchProtocol(prompt, managedConflict ? /pull\/(\d+)/ : /issues\/(\d+)/)[1];
+        const implemented = matchProtocol(
+          prompt,
+          managedConflict ? /pull\/(\d+)/ : /issues\/(\d+)/
+        )[1];
         const [onto, parent] = matchProtocol(prompt, /--onto ([a-f0-9]+) ([a-f0-9]+)/).slice(1);
         const worktree = join(config.directory, `recovery-worker-${operation}`);
         git(

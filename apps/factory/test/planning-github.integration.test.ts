@@ -10,6 +10,8 @@ import {
 import type { CheckEvidence } from '../src/capabilities/rebase/index.js';
 import type { CiFailureEvidence, ObservedCiFailure } from '../src/capabilities/plan/index.js';
 import { joinFixture } from './fixtures/join.js';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { protocol } from './fixtures/setup.js';
@@ -93,23 +95,28 @@ it('collects full trusted scope, fallback blockers, parent context and job state
   }
 });
 
-it('holds a prerequisite when its retained optional check is missing or skipped', async () => {
+async function observePrerequisite({
+  conclusion,
+  ignored = [],
+  scenario = 'baseline',
+}: {
+  conclusion?: 'SKIPPED' | 'SUCCESS' | 'FAILURE';
+  ignored?: readonly string[];
+  scenario?:
+    | 'baseline'
+    | 'repair head'
+    | 'failure before receipt'
+    | 'failure after receipt'
+    | 'fresh pass'
+    | 'saved lineage';
+}) {
   const host = await protocol();
   const head = host.base;
   const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
   const name = 'Optional audit';
   const required = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
-  const recorded: unknown[] = [];
-  const verify = (
-    conclusion?: 'SKIPPED' | 'SUCCESS' | 'FAILURE',
-    ignored: readonly string[] = [],
-    scenario?:
-      | 'repair head'
-      | 'failure before receipt'
-      | 'failure after receipt'
-      | 'fresh pass'
-      | 'saved lineage'
-  ) => {
+  const recorded: ObservedCiFailure[] = [];
+  try {
     const assertedHead = scenario === 'saved lineage' ? 'c'.repeat(40) : head;
     const advanced = 'd'.repeat(40);
     let revision = scenario === 'fresh pass' ? 2 : 1;
@@ -120,38 +127,42 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
       'failure after receipt': 3,
       'fresh pass': 2,
       'saved lineage': 1,
-    }[scenario ?? 'baseline'];
+    }[scenario];
     const snapshot = () => {
-      if (scenario === 'failure after receipt') revision = 3;
+      if (scenario === 'failure after receipt' && revision === 2) revision = 3;
       return {
         ignored,
-        failures: [
-          {
-            pr: 591,
-            head: scenario === 'repair head' ? advanced : head,
-            checks: [name],
-            recordedRevision,
-          },
-        ],
+        failures:
+          recordedRevision <= revision
+            ? [
+                {
+                  pr: 591,
+                  head: scenario === 'repair head' ? advanced : head,
+                  checks: [name],
+                  recordedRevision,
+                },
+              ]
+            : [],
         repairComparisons:
-          scenario === 'repair head'
+          scenario === 'repair head' && revision >= 2
             ? [{ pr: 591, url, head: advanced, branch: 'topic', target: 'main', revision: 2 }]
             : [],
-        ...(scenario === 'saved lineage' && {
-          managedRebases: [
-            {
-              pr: 591,
-              url,
-              head,
-              branch: 'topic',
-              target: 'main',
-              previousTarget: 'old-base',
-              previousHead: assertedHead,
-              onto: head,
-              previousChecks: [],
-            },
-          ],
-        }),
+        ...(scenario === 'saved lineage' &&
+          revision >= 2 && {
+            managedRebases: [
+              {
+                pr: 591,
+                url,
+                head,
+                branch: 'topic',
+                target: 'main',
+                previousTarget: 'old-base',
+                previousHead: assertedHead,
+                onto: head,
+                previousChecks: [],
+              },
+            ],
+          }),
       };
     };
     const adapter = githubIssues(
@@ -206,110 +217,188 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
         };
       }
     );
-    return Effect.runPromise(adapter.inspect(580));
-  };
-  try {
-    expect(await verify()).toMatchObject({ blockersReady: false });
-    expect(await verify('SKIPPED')).toMatchObject({ blockersReady: false });
-    expect(await verify('SKIPPED', [name])).toMatchObject({ blockersReady: true });
-    expect(await verify('SUCCESS')).toMatchObject({ blockersReady: true });
-    expect(await verify('SUCCESS', [], 'repair head')).toMatchObject({ blockersReady: false });
-    expect(await verify('SUCCESS', [], 'failure before receipt')).toMatchObject({
-      blockersReady: false,
-    });
-    expect(await verify('SUCCESS', [], 'failure after receipt')).toMatchObject({
-      blockersReady: false,
-    });
-    expect(await verify('SUCCESS', [name], 'failure before receipt')).toMatchObject({
-      blockersReady: true,
-    });
-    expect(await verify('SUCCESS', [], 'fresh pass')).toMatchObject({ blockersReady: true });
-    expect(await verify('SUCCESS', [], 'saved lineage')).toMatchObject({
-      blockersReady: true,
-      prerequisite: { base: head },
-    });
-    expect(await verify('FAILURE')).toMatchObject({ blockersReady: false });
-    expect(recorded).toEqual([
-      {
-        pr: 591,
-        url,
-        head,
-        branch: 'topic',
-        target: 'main',
-        checks: [name],
-        observedAfterRevision: 1,
-        observedAtRevision: 2,
-      },
-    ]);
+    return { readiness: await Effect.runPromise(adapter.inspect(580)), recorded, head, url };
   } finally {
     await host.cleanup();
   }
+}
+
+it.each([
+  ['missing', undefined, [], false],
+  ['skipped', 'SKIPPED', [], false],
+  ['ignored', 'SKIPPED', ['Optional audit'], true],
+  ['passed', 'SUCCESS', [], true],
+] as const)(
+  'checks retained prerequisite failures when the check is %s',
+  async (_, conclusion, ignored, ready) => {
+    const { readiness } = await observePrerequisite({ conclusion, ignored });
+    expect(readiness.blockersReady).toBe(ready);
+  }
+);
+
+it.each([
+  ['repair head', [], false],
+  ['failure before receipt', [], false],
+  ['failure after receipt', [], false],
+  ['failure before receipt', ['Optional audit'], true],
+  ['fresh pass', [], true],
+] as const)(
+  'checks freshness of prerequisite evidence (%s, ignored: %j)',
+  async (scenario, ignored, ready) => {
+    const { readiness } = await observePrerequisite({ conclusion: 'SUCCESS', ignored, scenario });
+    expect(readiness.blockersReady).toBe(ready);
+  }
+);
+
+it('accepts a repaired prerequisite using the lineage saved after discovery', async () => {
+  const { readiness, head } = await observePrerequisite({
+    conclusion: 'SUCCESS',
+    scenario: 'saved lineage',
+  });
+  expect(readiness).toMatchObject({ blockersReady: true, prerequisite: { base: head } });
 });
 
-it('holds the selected base if an earlier prerequisite fails while checking a later one', async () => {
-  const host = await protocol();
-  const head = host.base;
-  const firstUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
-  const secondUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/592';
-  const required = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
-  const inspect = (lateFailure: boolean) => {
-    let revision = 7;
-    let failures: CiFailureEvidence[] = [];
-    const adapter = githubIssues(
-      {
-        project: host.repository,
-        base: head,
-        prerequisites: [
-          { issue: 573, pr: 591, commit: head },
-          { issue: 574, pr: 592, commit: head },
-        ],
-        ciEvidence: Effect.sync(() => ({ ignored: [], failures })),
-        ciRevision: Effect.sync(() => revision),
-      },
-      async ([resource, , number]) => {
-        if (resource === 'api') return [[{ number: 573 }, { number: 574 }]];
-        if (resource === 'issue')
-          return {
-            number: Number(number),
-            state: 'OPEN',
-            url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
-            author: { login: 'rafaeltab' },
-            labels: [],
-            body: number === '573' ? `${firstUrl} ${head}` : `${secondUrl} ${head}`,
-          };
-        if (number === '592' && lateFailure) {
-          revision = 8;
-          failures = [{ pr: 591, head, checks: ['E2E Tests'], recordedRevision: revision }];
-        }
-        return {
-          url: number === '591' ? firstUrl : secondUrl,
-          headRefOid: head,
-          headRefName: number === '591' ? 'first' : 'second',
-          baseRefName: 'main',
-          state: 'OPEN',
-          mergeable: 'MERGEABLE',
-          statusCheckRollup: required.map((name) => ({
-            name,
-            status: 'COMPLETED',
-            conclusion: 'SUCCESS',
-          })),
-        };
-      }
-    );
-    return Effect.runPromise(adapter.inspect(580));
-  };
-  try {
-    expect(await inspect(false)).toMatchObject({
-      blockersReady: true,
-      prerequisite: { base: head, pullRequest: 591 },
-    });
-    const blocked = await inspect(true);
-    expect(blocked.blockersReady).toBe(false);
-    expect(blocked.prerequisite).toBeUndefined();
-  } finally {
-    await host.cleanup();
-  }
+it('records raw prerequisite failure names with the start and receipt revisions', async () => {
+  const { readiness, recorded, head, url } = await observePrerequisite({ conclusion: 'FAILURE' });
+  expect(readiness.blockersReady).toBe(false);
+  expect(recorded).toEqual([
+    {
+      pr: 591,
+      url,
+      head,
+      branch: 'topic',
+      target: 'main',
+      checks: ['Optional audit'],
+      observedAfterRevision: 1,
+      observedAtRevision: 2,
+    },
+  ]);
 });
+
+it.each(['unchanged', 'later prerequisite', 'ancestry', 'changed parent'] as const)(
+  'rechecks the accepted prerequisites before returning their containing base (%s)',
+  async (change) => {
+    const host = await protocol();
+    const head = host.base;
+    const firstUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
+    const secondUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/592';
+    const required = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
+    const previousPath = process.env.PATH;
+    const marker = join(host.directory, 'ancestry-read');
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', host.repository, ...args], { encoding: 'utf8' }).trim();
+    try {
+      git(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'parent'
+      );
+      const updatedParent = git('rev-parse', 'HEAD');
+      git(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'tip'
+      );
+      const tip = git('rev-parse', 'HEAD');
+      const gitPath = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+      await host.nodeCommand(
+        'git',
+        `const fs = require('node:fs'); const args = process.argv.slice(2);
+      if (args.includes('merge-base')) fs.writeFileSync(${JSON.stringify(marker)}, '');
+      const result = require('node:child_process').spawnSync(${JSON.stringify(gitPath)}, args, { stdio: 'inherit' });
+      process.exit(result.status ?? 1);`
+      );
+      process.env.PATH = `${host.directory}:${previousPath}`;
+      let failed = false;
+      const second = {
+        pr: 592,
+        url: secondUrl,
+        head: tip,
+        branch: 'second',
+        target: 'main',
+        previousTarget: 'old-base',
+        previousHead: tip,
+        onto: head,
+        previousChecks: [],
+      };
+      const adapter = githubIssues(
+        {
+          project: host.repository,
+          base: head,
+          prerequisites: [
+            { issue: 573, pr: 591, commit: head },
+            { issue: 574, pr: 592, commit: tip },
+          ],
+          ciEvidence: Effect.sync(() => {
+            const duringAncestry = existsSync(marker);
+            const failedNow = failed || (duringAncestry && change === 'ancestry');
+            return {
+              ignored: [],
+              failures: failedNow
+                ? [{ pr: 591, head, checks: ['E2E Tests'], recordedRevision: 8 }]
+                : [],
+              managedRebases: [
+                duringAncestry && change === 'changed parent'
+                  ? { ...second, onto: updatedParent }
+                  : second,
+              ],
+            };
+          }),
+          ciRevision: Effect.sync(() => (failed ? 8 : 7)),
+        },
+        async ([resource, , number]) => {
+          if (resource === 'api') return [[{ number: 573 }, { number: 574 }]];
+          if (resource === 'issue')
+            return {
+              number: Number(number),
+              state: 'OPEN',
+              url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
+              author: { login: 'rafaeltab' },
+              labels: [],
+              body: number === '573' ? `${firstUrl} ${head}` : `${secondUrl} ${tip}`,
+            };
+          if (number === '592' && change === 'later prerequisite') failed = true;
+          return {
+            url: number === '591' ? firstUrl : secondUrl,
+            headRefOid: number === '591' ? head : tip,
+            headRefName: number === '591' ? 'first' : 'second',
+            baseRefName: 'main',
+            state: 'OPEN',
+            mergeable: 'MERGEABLE',
+            statusCheckRollup: required.map((name) => ({
+              name,
+              status: 'COMPLETED',
+              conclusion: 'SUCCESS',
+            })),
+          };
+        }
+      );
+      const readiness = await Effect.runPromise(adapter.inspect(580));
+      if (change === 'unchanged')
+        expect(readiness).toMatchObject({
+          blockersReady: true,
+          prerequisite: { base: tip, pullRequest: 592 },
+        });
+      else {
+        expect(readiness.blockersReady).toBe(false);
+        expect(readiness.prerequisite).toBeUndefined();
+      }
+    } finally {
+      process.env.PATH = previousPath;
+      await host.cleanup();
+    }
+  }
+);
 
 it('reports applicable CI and actual successes separately when checking a managed repair', async () => {
   const head = 'a'.repeat(40);
@@ -406,6 +495,7 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
     let e2e: 'FAILURE' | 'SUCCESS' = 'FAILURE';
     let ignored: readonly string[] = [failed[0]];
     let failures: readonly CiFailureEvidence[] = [];
+    let failuresDuringLookup: readonly CiFailureEvidence[] | undefined;
     let revision = 7;
     let savedIgnored: readonly string[] = [];
     const recorded: ObservedCiFailure[] = [];
@@ -421,7 +511,7 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
       onto,
       previousChecks: [],
     };
-    const repairComparisons = superseded
+    const supersedingComparisons = superseded
       ? [
           {
             ...managed,
@@ -432,6 +522,7 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
           },
         ]
       : [];
+    let repairComparisons: typeof supersedingComparisons = [];
     const adapter = githubIssues(
       {
         project: '/unused',
@@ -466,6 +557,11 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
       },
       async ([, command]) => {
         revision += 1;
+        repairComparisons = supersedingComparisons;
+        if (failuresDuringLookup) {
+          failures = failuresDuringLookup;
+          failuresDuringLookup = undefined;
+        }
         queueMicrotask(() =>
           queueMicrotask(() => {
             revision += 1;
@@ -532,6 +628,7 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
       savedIgnored = ignored;
       for (audit of [undefined, 'FAILURE'] as const) {
         revision = 7;
+        repairComparisons = [];
         expect(await observe()).toMatchObject({
           ready: false,
           managedRebase: true,
@@ -553,7 +650,8 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
     expect(await observe()).toMatchObject({ ready: true });
     if (!superseded) {
       revision = 7;
-      failures = [{ pr: 591, head, checks: failed, recordedRevision: 8 }];
+      failures = [];
+      failuresDuringLookup = [{ pr: 591, head, checks: failed, recordedRevision: 8 }];
       expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
       expect(await observe()).toMatchObject({ ready: true, ci: { failed: false } });
     }

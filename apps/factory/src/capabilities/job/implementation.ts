@@ -645,18 +645,20 @@ export const JobLive = Layer.effect(
           const command = existing ?? requested;
           const rejected = existing ? { kind: 'occupied' as const } : { kind: 'rejected' as const };
           if (!validCommand(command)) return rejected;
-          const issue = yield* issues.inspect(command.issue, {
-            ...(command.actionId ? { explicit: true } : {}),
-            base: command.base,
-            includeCodeFromIssues: command.includeCodeFromIssues,
-            selectionBase: command.selectionBase,
-            prBase: command.prBase,
-          });
-          if (
-            !eligible(issue) ||
-            !matchesExplicitBase(command, issue.prerequisite) ||
-            !matchesPrerequisite(command, issue.prerequisite)
-          ) {
+          const inspect = () =>
+            issues.inspect(command.issue, {
+              ...(command.actionId ? { explicit: true } : {}),
+              base: command.base,
+              includeCodeFromIssues: command.includeCodeFromIssues,
+              selectionBase: command.selectionBase,
+              prBase: command.prBase,
+            });
+          const canLaunch = (issue: Effect.Success<ReturnType<Issues['inspect']>>) =>
+            eligible(issue) &&
+            matchesExplicitBase(command, issue.prerequisite) &&
+            matchesPrerequisite(command, issue.prerequisite);
+          const issue = yield* inspect();
+          if (!canLaunch(issue)) {
             if (!command.actionId) return rejected;
             const terminal =
               !eligible({ ...issue, blockersReady: true }) ||
@@ -690,6 +692,9 @@ export const JobLive = Layer.effect(
             };
           }
           const prepared = yield* prepareLaunch(intent);
+          // Provider preparation can outlive a passing CI observation on the PR base.
+          if (issue.prerequisite?.pullRequest !== undefined && !canLaunch(yield* inspect()))
+            return command.actionId ? { kind: 'occupied' as const } : rejected;
           if (!existing && !(yield* store.reserve(intent))) return { kind: 'occupied' as const };
           if (yield* store.claimLaunch()) {
             const control = yield* store.readControl();

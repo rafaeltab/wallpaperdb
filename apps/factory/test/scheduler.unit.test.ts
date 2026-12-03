@@ -116,6 +116,7 @@ function fixture(
   let duringPlan: (() => void) | undefined;
   const statuses = new Map<number, Status>();
   const launches: number[] = [];
+  const rejectedStarts = new Set<number>();
   const resumed: number[] = [];
   const jobs = new Map<number, Job>();
   const pool: JobPool = {
@@ -147,6 +148,7 @@ function fixture(
                   (prior.intent.generation ?? 0) === (command.generation ?? 0)
                 )
                   return { kind: 'occupied' as const };
+                if (rejectedStarts.has(number)) return { kind: 'rejected' as const };
                 launches.push(number);
                 const status: Status = {
                   kind: 'job',
@@ -383,6 +385,9 @@ function fixture(
     },
     captureStatusBeforeGate: (capture: typeof captureBeforeStatusGate) => {
       captureBeforeStatusGate = capture;
+    },
+    rejectStart: (number: number) => {
+      rejectedStarts.add(number);
     },
     duringRetainedObservation: (work: typeof retainedObservation) => {
       retainedObservation = work;
@@ -3620,9 +3625,14 @@ it('preserves a current recovery claim after receipt capacity has been observed'
   }
 });
 
-it.each(['an explicit action', 'a retained selection'])(
-  'starts %s on an eligible rebased stack while both included jobs wait for current CI',
-  async (kind) => {
+it.each([
+  { kind: 'an explicit action', lateFailure: false, rejectedStart: false },
+  { kind: 'a retained selection', lateFailure: false, rejectedStart: false },
+  { kind: 'a retained selection', lateFailure: true, rejectedStart: false },
+  { kind: 'a retained selection', lateFailure: false, rejectedStart: true },
+])(
+  'checks $kind on a rebased stack (late CI failure: $lateFailure, rejected start: $rejectedStart)',
+  async ({ kind, lateFailure, rejectedStart }) => {
     const lower = 'b'.repeat(40);
     const tip = 'c'.repeat(40);
     const factory = fixture(
@@ -3766,7 +3776,40 @@ it.each(['an explicit action', 'a retained selection'])(
           )
         ).toBe(true);
       }
+      if (lateFailure) {
+        let inspected = false;
+        factory.gateInspection((number) =>
+          Effect.sync(() => {
+            if (number === 1) inspected = true;
+          })
+        );
+        factory.gateStatus((number) =>
+          Effect.sync(() => {
+            if (number !== 4 || !inspected) return;
+            const job = factory.statuses.get(number);
+            if (job?.kind !== 'job' || job.delivery?.pr?.kind !== 'found')
+              throw new Error('Missing published comparison');
+            factory.statuses.set(number, {
+              ...job,
+              delivery: {
+                ...job.delivery,
+                pr: { ...job.delivery.pr, ci: { failed: true, progress: 'CI failed' } },
+              },
+            });
+          })
+        );
+      }
+      if (rejectedStart) factory.rejectStart(1);
       const result = await tick();
+      if (lateFailure || rejectedStart) {
+        expect(result.state.admissions.map(({ issue }) => issue).sort((a, b) => a - b)).toEqual([
+          3, 4,
+        ]);
+        expect(result.state.cycle?.selected).toEqual([
+          { issue: 1, reason: 'Use the verified stack', includeCodeFromIssues: [4, 3] },
+        ]);
+        return;
+      }
       expect(result.state.admissions).toContainEqual(
         expect.objectContaining({
           issue: 1,

@@ -12,6 +12,7 @@ import {
   eligible,
   eligibleToPrepare,
   type Start,
+  type Job,
   type Status,
   type ObserveAdmission,
 } from '../job/index.js';
@@ -211,6 +212,34 @@ export const SchedulerLive = Layer.effect(
           ],
         });
       });
+    const startRetained = (job: Job, admission: Start) =>
+      Effect.gen(function* () {
+        const result = yield* job.start(admission);
+        if (result.kind !== 'rejected') return result;
+        // A definite rejection precedes job reservation. Keep the saved selection
+        // available for a fresh comparison and return this unused slot.
+        for (;;) {
+          const state = yield* store.read();
+          const current = state.admissions.find((candidate) => candidate.issue === admission.issue);
+          if (
+            !current ||
+            current.actionId !== undefined ||
+            current.generation !== admission.generation ||
+            current.base !== admission.base ||
+            current.prBase !== admission.prBase ||
+            current.selectionBase !== admission.selectionBase
+          )
+            return result;
+          if (
+            yield* store.save({
+              ...state,
+              revision: state.revision + 1,
+              admissions: state.admissions.filter((candidate) => candidate !== current),
+            })
+          )
+            return result;
+        }
+      });
     const admitRecovery = (
       issue: number,
       continuation?: import('../job/index.js').ContinuationReceipt
@@ -281,7 +310,7 @@ export const SchedulerLive = Layer.effect(
             const read = job.status();
             return observe?.(admission, read) ?? read;
           });
-          if (current.kind === 'empty') yield* job.start(admission);
+          if (current.kind === 'empty') yield* startRetained(job, admission);
         }
       });
     const advanceActions = actionScheduler({
@@ -519,8 +548,8 @@ export const SchedulerLive = Layer.effect(
           if (snapshot.state.revision !== inspectedRevision) {
             inspected = yield* inspect();
             if (!inspected) return;
-            if (!dispatchable(inspected, prerequisiteJobs(inspected))) continue;
           }
+          if (!dispatchable(inspected, prerequisiteJobs(inspected))) continue;
           if (!inspected.prerequisite)
             return yield* Effect.fail(
               new Unavailable({ operation: 'selection-comparison-missing', cause: selection.issue })
@@ -535,10 +564,12 @@ export const SchedulerLive = Layer.effect(
             context: '',
           };
           if (!(yield* reserve(command, snapshot))) return;
-          const result = yield* (yield* pool.job(selection.issue)).start(
-            (yield* store.read()).admissions.find((item) => item.issue === command.issue) ?? command
+          const admission = (yield* store.read()).admissions.find(
+            (item) => item.issue === command.issue
           );
-          if (result.kind === 'rejected' || result.kind === 'occupied')
+          if (!admission) return;
+          const result = yield* startRetained(yield* pool.job(selection.issue), admission);
+          if (result.kind === 'occupied')
             yield* Effect.logWarning(
               'Reserved admission did not report a new started job; retained for reconciliation',
               { issue: selection.issue, result: result.kind }

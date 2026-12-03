@@ -5522,10 +5522,13 @@ it.each(['finished', 'parked', 'unsettled', 'restored', 'distinct', 'advanced'] 
   }
 );
 
-it('retires a closed PR, its active repair and dependents in the same durable update', async () => {
+it.each([false, true])('settles a repair after PR closure (reopens: %s)', async (reopens) => {
   const head = 'c'.repeat(40);
+  const audit = 'Optional audit';
   let observations = 0;
   let closed = false;
+  let auditFailed = false;
+  let pending = false;
   let workerActive = true;
   const f = fixture(undefined, {}, undefined, {
     observe: () =>
@@ -5533,7 +5536,9 @@ it('retires a closed PR, its active repair and dependents in the same durable up
         observations++;
         return closed
           ? { kind: 'closed' as const }
-          : { kind: 'failed' as const, head, checks: ['E2E Tests'] };
+          : pending
+            ? { kind: 'pending' as const }
+            : { kind: 'failed' as const, head, checks: [auditFailed ? audit : 'E2E Tests'] };
       }),
     run: () => Effect.succeed('pending'),
     finishedWorkerChecks: () => Effect.sync(() => (workerActive ? undefined : ['E2E Tests'])),
@@ -5598,13 +5603,110 @@ it('retires a closed PR, its active repair and dependents in the same durable up
     const reads = observations;
     await f.reopen();
     expect(capacityOccupied(await tick())).toBe(1);
+    if (reopens) {
+      closed = false;
+      auditFailed = true;
+      f.setTime(30 * 60 * 1000);
+      await tick();
+      expect(f.snapshot().actions?.filter(({ state }) => state === 'queued')).toEqual([]);
+      pending = true;
+    }
     workerActive = false;
     expect(capacityOccupied(await tick())).toBe(0);
-    expect(observations).toBe(reads);
+    if (reopens) {
+      expect(f.snapshot().actions?.[0]).toMatchObject({ repairRetired: undefined });
+      expect(f.snapshot().actions?.at(-1)).toMatchObject({
+        state: 'queued',
+        failingChecks: [audit],
+        action: { dependsOn: ['moved'] },
+      });
+    } else {
+      expect(observations).toBe(reads);
+    }
   } finally {
     await f.runtime.dispose();
   }
 });
+
+it.each(['pinned', 'advanced', 'stopped'] as const)(
+  'keeps red evidence from a superseded %s read',
+  async (scenario) => {
+    const head = 'c'.repeat(40);
+    const advances = scenario !== 'pinned';
+    const publishedHead = advances ? 'd'.repeat(40) : head;
+    const audit = 'Optional audit';
+    let interposePublication = false;
+    let workerStopped = false;
+    const f = fixture(undefined, {}, undefined, {
+      observe: (comparison) =>
+        Effect.gen(function* () {
+          if (comparison.target === 'base-b') return { kind: 'pending' as const };
+          if (!interposePublication || (scenario === 'stopped' && !workerStopped))
+            return { kind: 'failed' as const, head, checks: ['E2E Tests'] };
+          const state = yield* f.store.read();
+          const revision = state.revision + 1;
+          expect(
+            yield* f.store.save({
+              ...state,
+              revision,
+              actions: [
+                ...(state.actions ?? []),
+                repairSource(publishedHead, 'next', 'base-a', 'base-b', publishedHead, revision),
+              ],
+            })
+          ).toBe(true);
+          return {
+            kind: 'failed' as const,
+            head: publishedHead,
+            checks: [audit],
+            workerVerified: advances || undefined,
+          };
+        }),
+      run: () =>
+        Effect.sync(() => {
+          if (scenario !== 'stopped' || !interposePublication) return 'pending';
+          workerStopped = true;
+          return { kind: 'stopped', attemptedChecks: ['E2E Tests'] };
+        }),
+    });
+    const tick = () => f.run((scheduler) => scheduler.tick(base));
+    try {
+      await f.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+      );
+      f.setIssues([]);
+      f.proposeActions([]);
+      const state = f.snapshot();
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...state,
+            revision: state.revision + 1,
+            actions: [repairSource(head, 'first', 'main', 'base-a', base, state.revision + 1)],
+          })
+        )
+      ).toBe(true);
+      if (advances) await tick();
+      interposePublication = true;
+      await tick();
+      expect(f.snapshot().actions?.[0]).not.toHaveProperty('repairObservedRevision');
+      expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
+        pr: 42,
+        head: publishedHead,
+        checks: [audit],
+      });
+      await f.reopen();
+      await tick();
+      expect(f.snapshot().actions?.at(-1)).toMatchObject({
+        state: 'queued',
+        action: { dependsOn: ['next'], head: publishedHead },
+        failingChecks: [audit],
+      });
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
 
 it.each(['unavailable', 'paused', 'allowed'] as const)(
   'reconciles instead of launching unless the repair preflight remains authorized (%s)',

@@ -186,3 +186,9 @@ Tag: `boundary/e2e`
 **Vitest test runner:** A test runner that supports the *node test runtime* and the *browser test runtime*, including simulated DOM environments in Node and real-browser interactions in Browser Mode.
 
 **Playwright test runner:** A test runner that executes test code in the *node test runtime* and can control separate real browsers through browser automation.
+
+## CI performance
+
+**Performance capture:** The bundle of timestamped resource measurements, workload events, and runner metadata collected for one GitHub Actions job attempt.
+
+**Performance timeline:** A view that places events and measurements from a performance capture on a shared time axis.

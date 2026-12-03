@@ -1,5 +1,6 @@
 import {
   ManagedRebase,
+  RebaseSource,
   rebaseLineage,
   type RebaseOutcome,
 } from '../src/capabilities/rebase/index.js';
@@ -17,7 +18,11 @@ import {
   Scheduler,
   SchedulerLive,
   CiRepair,
+  CiRepairChecks,
+  CiRepairLive,
+  CiRepairWorker,
   ciFailureEvidence,
+  retainCiFailure,
   capacityOccupied,
   type ActionRecord,
   StartupPermissions,
@@ -5425,6 +5430,147 @@ it('retires a closed PR, its active repair and dependents in the same durable up
     workerActive = false;
     expect(capacityOccupied(await tick())).toBe(0);
     expect(observations).toBe(reads);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it.each(['unavailable', 'paused', 'allowed'] as const)(
+  'reconciles instead of launching unless the repair preflight remains authorized (%s)',
+  async (scenario) => {
+    const head = 'c'.repeat(40);
+    const checks = ['E2E Tests'];
+    let paused = false;
+    const dispatches: boolean[] = [];
+    const layer = CiRepairLive.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RebaseSource, {
+            boundary: () =>
+              Effect.gen(function* () {
+                if (scenario === 'unavailable')
+                  return yield* Effect.fail(
+                    new Unavailable({ operation: 'git-boundary', cause: null })
+                  );
+                paused = scenario === 'paused';
+                return head;
+              }),
+            remoteHead: () => Effect.die('Unexpected remote head read'),
+            replay: () => Effect.die('Unexpected replay'),
+            retainResolution: () => Effect.die('Unexpected resolution'),
+            publish: () => Effect.die('Unexpected publication'),
+          }),
+          Layer.succeed(CiRepairChecks, {
+            observe: () => Effect.succeed({ kind: 'failed', head, checks }),
+          }),
+          Layer.succeed(CiRepairWorker, {
+            run: (_, __, { allowLaunch }) =>
+              Effect.sync(() => {
+                dispatches.push(allowLaunch);
+                return allowLaunch ? 'pending' : 'parked';
+              }),
+            ownsHead: () => Effect.die('Unexpected worker provenance read'),
+            release: () => Effect.void,
+          })
+        )
+      )
+    );
+    const expected = scenario === 'allowed';
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const repair = yield* CiRepair;
+        return yield* repair.run(
+          {
+            id: 'repair',
+            kind: 'ci-repair',
+            reason: 'Failed CI',
+            dependsOn: ['rebase'],
+            pr: 42,
+            head,
+          },
+          {
+            pr: 42,
+            url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+            branch: 'topic',
+            head,
+            target: 'new-base',
+            previousTarget: 'old-base',
+            previousHead: base,
+            onto: base,
+            previousChecks: [],
+          },
+          {
+            allowLaunch: true,
+            retainFailures: () => Effect.succeed(true),
+            authorizeLaunch: () => Effect.sync(() => !paused),
+          }
+        );
+      }).pipe(Effect.provide(layer))
+    );
+    expect(result).toBe(expected ? 'pending' : 'parked');
+    expect(dispatches).toEqual([expected]);
+  }
+);
+
+it('reactivates an unstarted repair when the same managed comparison reopens', async () => {
+  const head = 'c'.repeat(40);
+  const failure = { pr: 42, head, branch: 'topic', target: 'new-base', checks: ['E2E Tests'] };
+  let closed = true;
+  const launched: string[] = [];
+  const f = fixture(undefined, {}, undefined, {
+    observe: () =>
+      Effect.sync(() =>
+        closed
+          ? { kind: 'closed' as const }
+          : { kind: 'failed' as const, head, checks: failure.checks }
+      ),
+    run: ({ id }) =>
+      Effect.sync(() => {
+        launched.push(id);
+        return 'pending';
+      }),
+  });
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 1,
+        allowance: 1,
+        paused: false,
+      })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    const current = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...current,
+          revision: current.revision + 1,
+          actions: [
+            repairSource(head, 'moved', 'old-base', 'new-base', base, current.revision + 1),
+          ],
+        })
+      )
+    ).toBe(true);
+    const observeFailure = () => f.runtime.runPromise(retainCiFailure(f.store, failure));
+    const first = await observeFailure();
+    expect(first?.state).toBe('queued');
+
+    await tick();
+    expect(launched).toEqual([]);
+    expect(f.snapshot().actions).toMatchObject([
+      { state: 'published', repairRetired: true },
+      { state: 'failed' },
+    ]);
+
+    closed = false;
+    const reopened = await observeFailure();
+    expect(reopened?.state).toBe('queued');
+    expect(reopened?.action.id).not.toBe(first?.action.id);
+    await tick();
+    expect(launched).toEqual([reopened?.action.id]);
   } finally {
     await f.runtime.dispose();
   }

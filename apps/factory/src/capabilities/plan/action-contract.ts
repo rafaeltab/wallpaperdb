@@ -79,6 +79,8 @@ export interface AdvancedCiFailure {
   readonly head: string;
   readonly checks: readonly string[];
   readonly observedRevision?: number;
+  /** The managed worker owns this head. Only verified heads can supply lineage. */
+  readonly verified: boolean;
 }
 
 export type ActionRecord = {
@@ -88,7 +90,7 @@ export type ActionRecord = {
   readonly failureObservedRevision?: number;
   /** Schedule revision at the start of a CI observation that could publish a passing result. */
   readonly ciPassProbe?: number;
-  /** Applicable failures on descendants verified against this repair's worker. */
+  /** Applicable failures observed on heads other than the repair's original head. */
   readonly advancedFailures?: readonly AdvancedCiFailure[];
   /** A terminal CI repair may still have an active worker to reconcile. */
   readonly repairSlot?: true;

@@ -462,7 +462,7 @@ export function comparable(input: PlanningInput) {
           }) => ({
             ...record,
             advancedFailures: advancedFailures
-              ?.map(({ head, checks }) => ({ head, checks }))
+              ?.map(({ head, checks, verified }) => ({ head, checks, verified }))
               .sort((left, right) => left.head.localeCompare(right.head)),
             ...(record.state === 'published' && {
               repairObservedRevision: undefined,

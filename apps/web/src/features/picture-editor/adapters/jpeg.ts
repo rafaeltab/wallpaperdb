@@ -17,6 +17,10 @@ function declaresGainMap(marker: number, payload: Uint8Array) {
   );
 }
 
+function isStandaloneJpegMarker(marker: number, entropy: boolean): boolean {
+  return (marker === 0 && entropy) || marker === 1 || (marker >= 208 && marker <= 215);
+}
+
 /** Inspect all JPEG APP declarations, including between scans, with one bounded byte window. */
 export async function validateJpegColor(file: Blob, signal: AbortSignal): Promise<void> {
   const windowSize = 65536;
@@ -42,6 +46,20 @@ export async function validateJpegColor(file: Blob, signal: AbortSignal): Promis
     }
     throw invalid();
   }
+  async function readSegmentEnd(marker: number, offset: number): Promise<number> {
+    if (marker === 216 || marker === 0) throw invalid();
+    const lengthBytes = await read(offset, 2);
+    const length = lengthBytes[0] * 256 + lengthBytes[1];
+    if (length < 2 || offset + length > file.size) throw invalid();
+    if (
+      (marker === 225 || marker === 226) &&
+      declaresGainMap(marker, await read(offset + 2, length - 2))
+    )
+      throw new Error(
+        "This picture's color interpretation is not supported. Choose another picture."
+      );
+    return offset + length;
+  }
   let offset = 2;
   let entropy = false;
   while (offset < file.size) {
@@ -55,19 +73,8 @@ export async function validateJpegColor(file: Blob, signal: AbortSignal): Promis
     }
     offset += 2;
     if (marker === 217) return;
-    if ((marker === 0 && entropy) || marker === 1 || (marker >= 208 && marker <= 215)) continue;
-    if (marker === 216 || marker === 0) throw invalid();
-    const lengthBytes = await read(offset, 2);
-    const length = lengthBytes[0] * 256 + lengthBytes[1];
-    if (length < 2 || offset + length > file.size) throw invalid();
-    if (
-      (marker === 225 || marker === 226) &&
-      declaresGainMap(marker, await read(offset + 2, length - 2))
-    )
-      throw new Error(
-        "This picture's color interpretation is not supported. Choose another picture."
-      );
-    offset += length;
+    if (isStandaloneJpegMarker(marker, entropy)) continue;
+    offset = await readSegmentEnd(marker, offset);
     if (marker === 218) entropy = true;
   }
   throw invalid();

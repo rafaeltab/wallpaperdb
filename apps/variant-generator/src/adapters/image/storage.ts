@@ -26,27 +26,46 @@ const sourceIdentity = (input: StoredOriginal) =>
     .update(JSON.stringify([input.storage.bucket, input.storage.key]))
     .digest('hex');
 
-function storedMetadata(
+function storedContentLength(
   stored: HeadObjectCommandOutput,
-  input: StoredOriginal,
-  candidate: GeneratedVariant
-): GeneratedVariant {
+  format: GeneratedVariant['format']
+): number {
   const length = stored.ContentLength;
   if (
     length === undefined ||
     !Number.isSafeInteger(length) ||
     length <= 0 ||
     length > 64 * 1024 * 1024 ||
-    stored.ContentType !== candidate.format
+    stored.ContentType !== format
   ) {
     throw new Error('Existing variant has invalid size or content type');
   }
+  return length;
+}
+
+function parseStoredDimension(value: string | undefined, maximum: number): number {
+  if (value === undefined || !/^[1-9]\d*$/.test(value)) {
+    throw new Error('Existing variant has invalid dimension metadata');
+  }
+  const dimension = Number(value);
+  if (!Number.isSafeInteger(dimension) || dimension > maximum) {
+    throw new Error('Existing variant has invalid dimension metadata');
+  }
+  return dimension;
+}
+
+function storedMetadata(
+  stored: HeadObjectCommandOutput,
+  input: StoredOriginal,
+  candidate: GeneratedVariant
+): GeneratedVariant {
+  const length = storedContentLength(stored, candidate.format);
   const metadata = stored.Metadata ?? {};
   const source = metadata[sourceField];
   const created = metadata[createdField];
-  const width = metadata[widthField];
-  const height = metadata[heightField];
-  const legacyDimensions = width === undefined && height === undefined;
+  const storedWidth = metadata[widthField];
+  const storedHeight = metadata[heightField];
+  const legacyDimensions = storedWidth === undefined && storedHeight === undefined;
   const nominal = {
     width: candidate.target.width,
     height: candidate.target.height,
@@ -67,23 +86,13 @@ function storedMetadata(
   if (legacyDimensions) {
     return { ...candidate, ...nominal, fileSizeBytes: length, createdAt: new Date(created) };
   }
-  if (
-    width === undefined ||
-    height === undefined ||
-    !/^[1-9]\d*$/.test(width) ||
-    !/^[1-9]\d*$/.test(height) ||
-    !Number.isSafeInteger(Number(width)) ||
-    !Number.isSafeInteger(Number(height)) ||
-    Number(width) > candidate.target.width ||
-    Number(height) > candidate.target.height
-  ) {
-    throw new Error('Existing variant has invalid dimension metadata');
-  }
+  const width = parseStoredDimension(storedWidth, candidate.target.width);
+  const height = parseStoredDimension(storedHeight, candidate.target.height);
   return {
     ...candidate,
-    width: Number(width),
-    height: Number(height),
-    aspectRatio: Number(width) / Number(height),
+    width,
+    height,
+    aspectRatio: width / height,
     fileSizeBytes: length,
     createdAt: new Date(created),
   };

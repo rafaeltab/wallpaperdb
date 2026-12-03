@@ -45,8 +45,42 @@ function nearestAnchor(hex: string): string {
   }
   return `r${String(nearest.index).padStart(4, '0')}`;
 }
+const reject = (reason: string): InvalidSearch => ({ _tag: 'InvalidSearch', reason });
+
+function resolveTargetUtilityKey(
+  target: ColorQuery['targets'][number],
+  mode: NonNullable<ColorQuery['mode']>,
+  quality: NonNullable<ColorQuery['quality']>
+): string | InvalidSearch {
+  const targetMode = target.mode ?? mode;
+  const targetQuality = target.quality ?? quality;
+  if (targetMode !== 'vibe' && targetMode !== 'proportions')
+    return reject('Unknown color query mode');
+  if (!['relaxed', 'favorite', 'strict'].includes(targetQuality))
+    return reject('Unknown color quality');
+  if ((target.color === undefined) === (target.name === undefined))
+    return reject('Each target requires exactly one color or name');
+  if (target.color !== undefined && !/^#[0-9a-f]{6}$/i.test(target.color))
+    return reject('Color must be a six-digit sRGB hex');
+  if (target.name !== undefined && !COLOR_FEATURE_NAMES.some((name) => name === target.name))
+    return reject('Unknown named color target');
+  if (
+    targetMode === 'proportions' &&
+    (!Number.isInteger(target.percent) ||
+      target.percent === undefined ||
+      target.percent < 0 ||
+      target.percent > 100 ||
+      target.percent % 10 !== 0)
+  )
+    return reject('Proportions require whole-image percentages from 0 through 100 in steps of ten');
+  if (targetMode === 'vibe' && target.percent !== undefined)
+    return reject('Vibe targets do not take percentages');
+  const hex = target.color ?? (target.name === undefined ? undefined : namedSwatches[target.name]);
+  const resolved = hex === undefined ? `n_${target.name}` : nearestAnchor(hex);
+  return colorUtilityKey(resolved, target.percent, targetQuality);
+}
+
 export function resolveColorRanking(query: ColorQuery): ColorRanking | InvalidSearch {
-  const reject = (reason: string): InvalidSearch => ({ _tag: 'InvalidSearch', reason });
   const mode = query.mode ?? 'vibe',
     quality = query.quality ?? 'favorite';
   if (mode !== 'vibe' && mode !== 'proportions') return reject('Unknown color query mode');
@@ -55,35 +89,8 @@ export function resolveColorRanking(query: ColorQuery): ColorRanking | InvalidSe
     return reject('Color search accepts one through ten targets');
   const groups = new Map<string, number>();
   for (const target of query.targets) {
-    const targetMode = target.mode ?? mode;
-    const targetQuality = target.quality ?? quality;
-    if (targetMode !== 'vibe' && targetMode !== 'proportions')
-      return reject('Unknown color query mode');
-    if (!['relaxed', 'favorite', 'strict'].includes(targetQuality))
-      return reject('Unknown color quality');
-    if ((target.color === undefined) === (target.name === undefined))
-      return reject('Each target requires exactly one color or name');
-    if (target.color !== undefined && !/^#[0-9a-f]{6}$/i.test(target.color))
-      return reject('Color must be a six-digit sRGB hex');
-    if (target.name !== undefined && !COLOR_FEATURE_NAMES.some((name) => name === target.name))
-      return reject('Unknown named color target');
-    if (
-      targetMode === 'proportions' &&
-      (!Number.isInteger(target.percent) ||
-        target.percent === undefined ||
-        target.percent < 0 ||
-        target.percent > 100 ||
-        target.percent % 10 !== 0)
-    )
-      return reject(
-        'Proportions require whole-image percentages from 0 through 100 in steps of ten'
-      );
-    if (targetMode === 'vibe' && target.percent !== undefined)
-      return reject('Vibe targets do not take percentages');
-    const hex =
-      target.color ?? (target.name === undefined ? undefined : namedSwatches[target.name]);
-    const resolved = hex === undefined ? `n_${target.name}` : nearestAnchor(hex);
-    const key = colorUtilityKey(resolved, target.percent, targetQuality);
+    const key = resolveTargetUtilityKey(target, mode, quality);
+    if (typeof key !== 'string') return key;
     groups.set(key, (groups.get(key) ?? 0) + 1);
   }
   return {

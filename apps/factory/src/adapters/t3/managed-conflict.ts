@@ -68,7 +68,7 @@ export function t3RebaseResolver(
         if (observation.kind === 'failed') return observation;
         const { result } = observation;
         if (!result.commit || !result.classification) return pending;
-        if (result.classification === 'SIMPLE') release();
+        release();
         return {
           kind: 'resolved',
           head: result.commit,

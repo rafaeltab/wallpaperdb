@@ -3446,45 +3446,47 @@ it('lets a later plan consume the stable conflict action only after publication'
 it('reserves one durable concurrency slot for an unresolved conflict', async () => {
   const runningAgents = new Set<number>();
   let completedPr: number | undefined;
-  const factory = fixture(
-    undefined,
-    {},
-    {
-      advance: ({ topic, actionId, destination }, progress) => {
-        if (!actionId || destination.kind !== 'branch')
-          return Effect.die('Expected an explicit branch rebase');
-        if (!progress)
-          return Effect.succeed({
-            kind: 'checkpoint',
-            progress: {
-              phase: 'pinned',
-              comparison: {
-                branch: `topic-${topic.pr}`,
-                previousTarget: 'old-base',
-                target: destination.branch,
-                expectedHead: topic.head,
-                boundary: base,
-                onto: base,
-                checks: [],
+  const scheduler = () =>
+    fixture(
+      undefined,
+      {},
+      {
+        advance: ({ topic, actionId, destination }, progress) => {
+          if (!actionId || destination.kind !== 'branch')
+            return Effect.die('Expected an explicit branch rebase');
+          if (!progress)
+            return Effect.succeed({
+              kind: 'checkpoint',
+              progress: {
+                phase: 'pinned',
+                comparison: {
+                  branch: `topic-${topic.pr}`,
+                  previousTarget: 'old-base',
+                  target: destination.branch,
+                  expectedHead: topic.head,
+                  boundary: base,
+                  onto: base,
+                  checks: [],
+                },
               },
-            },
+            });
+          if (progress.phase === 'pinned')
+            return Effect.succeed({
+              kind: 'checkpoint',
+              progress: { ...progress, phase: 'conflicted', id: actionId },
+            });
+          return Effect.sync(() => {
+            if (topic.pr === completedPr) {
+              runningAgents.delete(topic.pr);
+              return { kind: 'failed', reason: 'Resolution cancelled' } as const;
+            }
+            runningAgents.add(topic.pr);
+            return { kind: 'pending' } as const;
           });
-        if (progress.phase === 'pinned')
-          return Effect.succeed({
-            kind: 'checkpoint',
-            progress: { ...progress, phase: 'conflicted', id: actionId },
-          });
-        return Effect.sync(() => {
-          if (topic.pr === completedPr) {
-            runningAgents.delete(topic.pr);
-            return { kind: 'failed', reason: 'Resolution cancelled' } as const;
-          }
-          runningAgents.add(topic.pr);
-          return { kind: 'pending' } as const;
-        });
-      },
-    }
-  );
+        },
+      }
+    );
+  let factory = scheduler();
   const tick = () => factory.run((scheduler) => scheduler.tick(base));
   try {
     const state = factory.snapshot();
@@ -3516,6 +3518,13 @@ it('reserves one durable concurrency slot for an unresolved conflict', async () 
     await tick();
     expect(runningAgents.size).toBe(1);
     expect(factory.launches).toEqual([]);
+
+    const retained = factory.snapshot();
+    await factory.runtime.dispose();
+    factory = scheduler();
+    expect(await Effect.runPromise(factory.store.save({ ...retained, revision: 0 }))).toBe(true);
+    await tick();
+    expect(runningAgents.size).toBe(1);
 
     [completedPr] = runningAgents;
     await tick();

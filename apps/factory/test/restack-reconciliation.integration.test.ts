@@ -42,47 +42,52 @@ exec ${quote(original)} "$@"
   );
 }
 
+function managedConflictOperation(f: Awaited<ReturnType<typeof persistentFixture>>) {
+  const source = gitRebaseSource(f.host.repository);
+  const rebase = managedRebase(
+    {
+      observe: () =>
+        Effect.succeed({
+          pr: 104,
+          url: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
+          branch: 'C',
+          head: f.c,
+          target: 'A',
+          targetHead: f.git('rev-parse', 'A'),
+          open: true,
+          sameRepository: true,
+          checks: [],
+        }),
+      observeComparison: () => Effect.die('Unexpected publication comparison'),
+      targetHistory: () => Effect.succeed({ kind: 'observed', previousHeads: [] }),
+      retarget: () => Effect.die('Unexpected target change'),
+    },
+    source,
+    t3RebaseResolver({
+      binary: f.host.binary,
+      projectId: 'project-id',
+      project: f.host.repository,
+      directory: join(f.host.directory, 'managed-conflicts'),
+      ...f.host.mcp,
+    })
+  );
+  const request = {
+    actionId: 'move-104',
+    topic: { pr: 104, head: f.c },
+    destination: { kind: 'branch' as const, branch: 'D' },
+  };
+  const checkpoint = async (before?: RebaseProgress) => {
+    const advance = await Effect.runPromise(rebase.advance(request, before));
+    if (advance.kind !== 'checkpoint') throw new Error(JSON.stringify(advance));
+    return advance.progress;
+  };
+  return { source, rebase, request, checkpoint };
+}
+
 it('settles a complex candidate that changes before focused review is delivered', async () => {
   const f = await persistentFixture({ conflict: true, restack: { outcome: 'COMPLEX' } });
   try {
-    const source = gitRebaseSource(f.host.repository);
-    const rebase = managedRebase(
-      {
-        observe: () =>
-          Effect.succeed({
-            pr: 104,
-            url: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
-            branch: 'C',
-            head: f.c,
-            target: 'A',
-            targetHead: f.git('rev-parse', 'A'),
-            open: true,
-            sameRepository: true,
-            checks: [],
-          }),
-        observeComparison: () => Effect.die('Unexpected publication comparison'),
-        targetHistory: () => Effect.succeed({ kind: 'observed', previousHeads: [] }),
-        retarget: () => Effect.die('Unexpected target change'),
-      },
-      source,
-      t3RebaseResolver({
-        binary: f.host.binary,
-        projectId: 'project-id',
-        project: f.host.repository,
-        directory: join(f.host.directory, 'managed-conflicts'),
-        ...f.host.mcp,
-      })
-    );
-    const request = {
-      actionId: 'move-104',
-      topic: { pr: 104, head: f.c },
-      destination: { kind: 'branch' as const, branch: 'D' },
-    };
-    const checkpoint = async (before?: RebaseProgress) => {
-      const advance = await Effect.runPromise(rebase.advance(request, before));
-      if (advance.kind !== 'checkpoint') throw new Error(JSON.stringify(advance));
-      return advance.progress;
-    };
+    const { source, rebase, request, checkpoint } = managedConflictOperation(f);
     const reviewing = await checkpoint(await checkpoint(await checkpoint()));
     expect(reviewing.phase).toBe('reviewing');
 
@@ -122,6 +127,30 @@ it('settles a complex candidate that changes before focused review is delivered'
     });
     expect(await Effect.runPromise(source.remoteHead('C'))).toBe(f.c);
     expect(f.git('-C', worktree, 'rev-parse', 'HEAD')).toBe(revised);
+  } finally {
+    await f.close();
+  }
+});
+
+it('settles a cancelled managed worker while Git is stopped at a conflict', async () => {
+  const f = await persistentFixture({ conflict: true, restack: { outcome: 'COMPLEX' } });
+  try {
+    const settings = JSON.parse(await readFile(f.host.configFile, 'utf8'));
+    await f.host.save({
+      ...settings,
+      stopManagedRebaseAtConflict: true,
+      recoveryStatus: 'cancelled',
+    });
+    const { source, rebase, request, checkpoint } = managedConflictOperation(f);
+    const conflict = await checkpoint(await checkpoint());
+    expect(await Effect.runPromise(rebase.advance(request, conflict))).toMatchObject({
+      kind: 'failed',
+      reason: expect.stringContaining('Recovery cancelled'),
+    });
+    const { thread } = JSON.parse(await readFile(join(f.host.directory, 'restacker.json'), 'utf8'));
+    expect(f.git('-C', thread.worktreePath, 'branch', '--show-current')).toBe('');
+    expect(f.git('-C', thread.worktreePath, 'ls-files', '-u')).toContain('shared.txt');
+    expect(await Effect.runPromise(source.remoteHead('C'))).toBe(f.c);
   } finally {
     await f.close();
   }

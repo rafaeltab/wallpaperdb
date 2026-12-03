@@ -1,4 +1,4 @@
-import { Deferred, Effect, Fiber, Queue, Semaphore } from 'effect';
+import { Deferred, Effect, Fiber, Queue, Schedule, Semaphore } from 'effect';
 import type { Start, Status, Unavailable } from '../job/index.js';
 import type { ActionRecord, ImplementationAction, RebaseAction } from './action-contract.js';
 import {
@@ -169,16 +169,21 @@ export function actionScheduler({
         ) ?? Effect.void;
       const run = (action: ImplementationAction, admission: Start, observedJob?: Status) =>
         Effect.gen(function* () {
-          const result = yield* runner
-            .run(action, admission, !(yield* store.read()).paused, observedJob)
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning('Implementation outcome remains uncertain', {
-                  id: action.id,
-                  operation: error.operation,
-                }).pipe(Effect.as({ kind: 'pending' as const }))
-              )
-            );
+          const current = yield* store.read();
+          if (
+            !current.actions?.some(
+              ({ action: entry, state }) => entry.id === action.id && state === 'running'
+            )
+          )
+            return;
+          const result = yield* runner.run(action, admission, !current.paused, observedJob).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning('Implementation outcome remains uncertain', {
+                id: action.id,
+                operation: error.operation,
+              }).pipe(Effect.as({ kind: 'pending' as const }))
+            )
+          );
           if (result.kind !== 'pending') {
             yield* updateAction(action.id, result);
           }
@@ -201,27 +206,60 @@ export function actionScheduler({
           return { admission, implementation };
         })
       );
+      const readReceipt = (action: ImplementationAction) =>
+        Effect.gen(function* () {
+          const publication = yield* runner.readPublication(action).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning('Accepted publication is unavailable', {
+                id: action.id,
+                operation: error.operation,
+              }).pipe(Effect.as(undefined))
+            )
+          );
+          if (!publication) return false;
+          yield* updateAction(action.id, publication);
+          yield* changed;
+          return true;
+        });
       const readReceipts = Effect.forEach(
         observedAdmissions,
         ({ implementation }) =>
           Effect.gen(function* () {
             if (!implementation) return;
             const { action, receipt } = implementation;
-            const publication = yield* runner.readPublication(action).pipe(
-              Effect.catch((error) =>
-                Effect.logWarning('Accepted publication is unavailable', {
-                  id: action.id,
-                  operation: error.operation,
-                }).pipe(Effect.as(undefined))
-              )
-            );
-            if (publication) {
-              yield* updateAction(action.id, publication);
-              yield* changed;
-            }
-            yield* Deferred.succeed(receipt, publication !== undefined);
+            yield* Deferred.succeed(receipt, yield* readReceipt(action));
           }),
         { concurrency: 4, discard: true }
+      );
+      const queuedRebaseDependencies = (plan: readonly ActionRecord[]) =>
+        new Set(
+          plan.flatMap(({ action, state }) =>
+            state === 'queued' && action.kind === 'rebase' ? action.dependsOn : []
+          )
+        );
+      const scanWaitingReceipts = Effect.gen(function* () {
+        const { actions = [], admissions } = yield* store.read();
+        const waiting = queuedRebaseDependencies(actions);
+        const admitted = new Set(admissions.map(({ actionId }) => actionId));
+        const pending = actions.flatMap(({ action, state }) =>
+          (state === 'queued' || state === 'running') &&
+          isImplementation(action) &&
+          waiting.has(action.id)
+            ? [action]
+            : []
+        );
+        yield* Effect.forEach(
+          pending.filter((action) => admitted.has(action.id)),
+          readReceipt,
+          { concurrency: 4, discard: true }
+        );
+        return pending.length > 0;
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning('Waiting publication receipts remain unavailable', {
+            operation: error.operation,
+          }).pipe(Effect.as(true))
+        )
       );
       const refresh = Effect.forEach(
         observedAdmissions,
@@ -301,6 +339,22 @@ export function actionScheduler({
         });
       const dispatch = Effect.scoped(
         Effect.gen(function* () {
+          if (queuedRebaseDependencies(records).size > 0) {
+            // Read only local receipts while a queued rebase needs them. The dispatch
+            // scope stops the scan when this pass finishes.
+            const interval = '250 millis';
+            yield* Effect.sleep(interval).pipe(
+              Effect.andThen(
+                scanWaitingReceipts.pipe(
+                  Effect.repeat({
+                    schedule: Schedule.spaced(interval),
+                    while: (waiting) => waiting,
+                  })
+                )
+              ),
+              Effect.forkScoped
+            );
+          }
           const deferred = new Set<string>();
           const blocked = new Map<string, { readonly branch: string; readonly target: string }>();
           const attempted = new Set<string>();

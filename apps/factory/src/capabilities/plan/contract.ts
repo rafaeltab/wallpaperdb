@@ -484,3 +484,14 @@ export interface CiRepair {
   release?(action: CiRepairAction, comparison: PublishedRebase): Effect.Effect<void>;
 }
 export const CiRepair = Context.Service<CiRepair>('wallpaperdb.factory.CiRepair');
+
+export interface CiFailureEvidence {
+  readonly pr: number;
+  readonly head: string;
+  readonly checks: readonly string[];
+}
+
+export interface ObservedCiFailure extends CiFailureEvidence {
+  readonly branch: string;
+  readonly target: string;
+}

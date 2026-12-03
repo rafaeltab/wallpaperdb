@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import type { CiFailureEvidence } from '../../capabilities/plan/index.js';
+import type { CiFailureEvidence, ObservedCiFailure } from '../../capabilities/plan/index.js';
 import type { Unavailable } from '../../capabilities/job/index.js';
 import { runInContext } from './context.js';
 import { command } from '../../platform/index.js';
@@ -67,9 +67,7 @@ export async function prerequisiteReadiness(
     prBase?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciFailures?: Effect.Effect<readonly CiFailureEvidence[], Unavailable>;
-    recordCiFailure?: (
-      evidence: CiFailureEvidence & { readonly branch: string; readonly target: string }
-    ) => Effect.Effect<void, Unavailable>;
+    recordCiFailure?: (evidence: ObservedCiFailure) => Effect.Effect<void, Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
   },
@@ -124,9 +122,7 @@ async function openPrerequisite(
     fetchIncludedCode?: boolean;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciFailures?: Effect.Effect<readonly CiFailureEvidence[], Unavailable>;
-    recordCiFailure?: (
-      evidence: CiFailureEvidence & { readonly branch: string; readonly target: string }
-    ) => Effect.Effect<void, Unavailable>;
+    recordCiFailure?: (evidence: ObservedCiFailure) => Effect.Effect<void, Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
   },
   number: number,

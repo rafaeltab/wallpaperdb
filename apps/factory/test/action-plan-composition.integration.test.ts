@@ -319,14 +319,19 @@ async function exercise(
     }, postRestartOptions);
     let downstreamHead = rewritten.head;
     if (repairing) {
-      const configure = async (ignoredCiChecks: string[], allowance: number, concurrency = 2) => {
+      const configure = async (
+        ignoredCiChecks: string[],
+        allowance: number,
+        concurrency = 2,
+        paused = false
+      ) => {
         const current = await readState();
         expect(
           await final.configure({
             revision: current.controlsRevision ?? current.revision,
             concurrency,
             allowance,
-            paused: false,
+            paused,
             ignoredCiChecks,
           })
         ).toBe('saved');
@@ -397,6 +402,26 @@ async function exercise(
       expect(await activeRepair()).toBeUndefined();
       expect(await repairStarts()).toEqual([]);
 
+      if (!foreign) {
+        await configure([], 3, 4, true);
+        await vi.waitFor(async () => {
+          expect(await activeRepair()).toMatchObject({
+            state: 'queued',
+            failingChecks: ['E2E Tests'],
+          });
+        }, options);
+        expect(await repairStarts()).toEqual([]);
+        await setChecks('PENDING');
+        await configure([], 3, 4);
+        const resumedReads = await repairReads();
+        await vi.waitFor(async () => {
+          expect(await repairReads()).toBeGreaterThanOrEqual(resumedReads + 2);
+          expect(await activeRepair()).toMatchObject({ state: 'queued' });
+        }, options);
+        expect(await action('consumer')).toMatchObject({ state: 'queued' });
+        expect(await repairStarts()).toEqual([]);
+        await setChecks('FAILURE');
+      }
       await configure([], 3, foreign ? 1 : 2);
       await vi.waitFor(async () => {
         expect(await activeRepair()).toMatchObject({

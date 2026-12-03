@@ -176,23 +176,25 @@ export function t3CiRepair(
           try {
             await prepared.launch(signal);
           } catch (cause) {
-            // execFile reports ENOENT only before the CLI process could send a launch.
-            if (
-              !prepared.local ||
-              !(cause instanceof Error && 'code' in cause && cause.code === 'ENOENT')
-            )
+            // A spawn error proves the CLI never ran. A CLI exit or lost reply
+            // can still follow successful T3 delivery, so keep its claim.
+            const spawn = z.object({ code: z.string(), syscall: z.string() }).safeParse(cause);
+            if (!prepared.local || !spawn.success || !spawn.data.syscall.startsWith('spawn '))
               throw cause;
-            await write(spawnFailed, { reason: 'Repair CLI could not start', code: 'ENOENT' });
-            return stopped(checks);
+            await write(spawnFailed, {
+              reason: 'Repair CLI could not start',
+              code: spawn.data.code,
+            });
+            return { outcome: stopped(checks), code: spawn.data.code };
           }
           return 'pending';
         });
         if (typeof launched === 'string') return launched;
-        yield* Effect.logWarning('Repair CLI executable or working directory unavailable', {
-          code: 'ENOENT',
+        yield* Effect.logWarning('Repair CLI could not start', {
+          code: launched.code,
           actionId: action.id,
         });
-        return launched;
+        return launched.outcome;
       }),
   };
 }

@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
+import type { Unavailable } from '../../src/capabilities/job/index.js';
 import type { RebaseHosting, RebaseSource } from '../../src/capabilities/rebase/index.js';
 
 export function rebaseSourceContract(
@@ -72,15 +73,22 @@ export async function rebaseHostingContract(
     topic: expect.objectContaining({ branch: topic.branch, head, target: originalTarget }),
     destinationHead: topic.targetHead,
   });
-  await expect(
-    Effect.runPromise(host.observeComparison(pr + 1000, originalTarget))
-  ).rejects.toMatchObject({ operation: 'observe-rebase-comparison' });
-  await expect(
-    Effect.runPromise(host.observeComparison(pr, originalTarget, pr + 1000))
-  ).rejects.toMatchObject({ operation: 'observe-rebase-comparison' });
-  await expect(Effect.runPromise(host.observe(pr + 1000))).rejects.toMatchObject({
-    operation: 'observe-rebase-pull',
-  });
+  const missing = pr + 1000;
+  const expectUnavailable = async (
+    observation: Effect.Effect<unknown, Unavailable>,
+    operation: string
+  ) => {
+    expect(await Effect.runPromise(Effect.flip(observation))).toMatchObject({ operation });
+  };
+  await expectUnavailable(
+    host.observeComparison(missing, originalTarget),
+    'observe-rebase-comparison'
+  );
+  await expectUnavailable(
+    host.observeComparison(pr, originalTarget, missing),
+    'observe-rebase-comparison'
+  );
+  await expectUnavailable(host.observe(missing), 'observe-rebase-pull');
   expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({
     kind: 'observed',
     previousHeads: [previousHead],
@@ -89,18 +97,23 @@ export async function rebaseHostingContract(
   expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({ kind: 'incomplete' });
   const destination = await Effect.runPromise(host.observeComparison(pr, 'main'));
   if (!destination?.destinationHead) throw new Error('Missing destination head');
-  expect(
-    await Effect.runPromise(
-      host.retarget({
-        pr,
-        branch: topic.branch,
-        head: topic.head,
-        previousTarget: topic.target,
-        target: 'main',
-        destinationHead: destination.destinationHead,
-      })
-    )
-  ).toBe(true);
+  const retarget = {
+    pr,
+    branch: topic.branch,
+    head: topic.head,
+    previousTarget: topic.target,
+    target: 'main',
+    destinationHead: destination.destinationHead,
+  };
+  await expectUnavailable(
+    host.retarget({ ...retarget, destinationPr: missing }),
+    'retarget-rebase-pull'
+  );
+  expect(await Effect.runPromise(host.retarget({ ...retarget, previousTarget: 'different' }))).toBe(
+    false
+  );
+  expect(await Effect.runPromise(host.observe(pr))).toMatchObject({ head, target: originalTarget });
+  expect(await Effect.runPromise(host.retarget(retarget))).toBe(true);
   expect(await Effect.runPromise(host.observe(pr))).toMatchObject({ pr, head, target: 'main' });
   expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({ kind: 'changed' });
 }

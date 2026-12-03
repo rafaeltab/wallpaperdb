@@ -13,7 +13,11 @@ import { describe, expect, it } from "vitest";
 
 const makefile = readFileSync(new URL("../Makefile", import.meta.url), "utf8");
 
-function runCi(force: string, failingStage: string) {
+function runCi(
+	force: string,
+	failingStage: string,
+	...makeOverrides: string[]
+) {
 	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-ci-test-"));
 	try {
 		writeFileSync(join(directory, "Makefile"), makefile);
@@ -26,7 +30,7 @@ function runCi(force: string, failingStage: string) {
 			`#!/bin/sh
 stage=workspace
 case "$*" in *test:e2e*) stage=e2e ;; *"run coverage"*) stage=coverage ;; esac
-echo "$stage" >> "$CI_TEST_LOG"
+printf '%s\\t%s\\n' "$stage" "$*" >> "$CI_TEST_LOG"
 test "$stage" != "$CI_TEST_FAILURE"
 `,
 			{ mode: 0o700 },
@@ -40,7 +44,9 @@ test "$stage" != "$CI_TEST_FAILURE"
 				"ci",
 				"SHELL=/bin/sh", // Isolate CI-stage failures from toolchain selection.
 				`FORCE=${force}`,
+				"CI_CONCURRENCY=4",
 				`TURBO=${join(directory, "turbo")}`,
+				...makeOverrides,
 			],
 			{
 				cwd: directory,
@@ -51,6 +57,7 @@ test "$stage" != "$CI_TEST_FAILURE"
 					PATH: `${directory}:${process.env.PATH}`,
 					MAKEFLAGS: "",
 					MFLAGS: "",
+					CI_OUTPUT_LOGS: undefined,
 					CI_TEST_LOG: log,
 					DOCKER_VALIDATION_LOCK_FILE: join(directory, "host.lock"),
 					DOCKER_VALIDATION_TIMEOUT: "5",
@@ -62,7 +69,13 @@ test "$stage" != "$CI_TEST_FAILURE"
 		return {
 			status: result.status,
 			output: `${result.stdout}${result.stderr}`,
-			calls: readFileSync(log, "utf8").trim().split("\n"),
+			calls: readFileSync(log, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => {
+					const [stage, args] = line.split("\t");
+					return { stage, args };
+				}),
 		};
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
@@ -78,7 +91,7 @@ describe.each(["", "1"])("ci FORCE=%s failure propagation", (force) => {
 		({ stage, calls }) => {
 			const result = runCi(force, stage);
 			expect(result.status).not.toBe(0);
-			expect(result.calls).toEqual(calls);
+			expect(result.calls.map(({ stage }) => stage)).toEqual(calls);
 			expect(result.output).not.toContain("All local CI checks passed");
 			expect(result.output).not.toContain("Coverage report:");
 		},
@@ -87,10 +100,31 @@ describe.each(["", "1"])("ci FORCE=%s failure propagation", (force) => {
 	it("reports success only after every stage succeeds", () => {
 		const result = runCi(force, "none");
 		expect(result.status).toBe(0);
-		expect(result.calls).toEqual(["workspace", "coverage"]);
+		expect(result.calls.map(({ stage }) => stage)).toEqual([
+			"workspace",
+			"coverage",
+		]);
 		expect(result.output).toMatch(/All local CI checks passed in \d+s/);
 		expect(result.output).toContain("Coverage report: coverage/lcov.info");
 		expect(result.output).toContain("E2E excluded");
 		expect(result.output).toContain("make test-e2e");
 	});
+});
+
+it.each([
+	{ overrides: [], mode: "errors-only" },
+	{ overrides: ["CI_OUTPUT_LOGS=full"], mode: "full" },
+])("sets $mode output for both CI stages", ({ overrides, mode }) => {
+	const result = runCi("", "none", ...overrides);
+	expect(result.status).toBe(0);
+	expect(result.calls).toEqual([
+		{
+			stage: "workspace",
+			args: `run build lint check-types format:check --concurrency=4 --output-logs=${mode}`,
+		},
+		{
+			stage: "coverage",
+			args: `run coverage --filter=// --concurrency=1 --output-logs=${mode}`,
+		},
+	]);
 });

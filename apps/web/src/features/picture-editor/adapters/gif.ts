@@ -3,6 +3,7 @@ import {
   encodePictureAnimation,
   pictureAnimationFramePlan,
   type PictureEncodedFrame,
+  type PictureGifStep,
   type PictureDimensions,
 } from '../index';
 import { withoutPictureMetadata } from './webp';
@@ -51,6 +52,35 @@ async function gifFrameDurations(
   }
 }
 
+async function encodeGifResult(
+  job: Extract<PictureJob, { action: 'process' }>,
+  output: PictureCanvas,
+  frames: PictureEncodedFrame[],
+  { animated, loop }: { animated: boolean; loop: number },
+  quality: number | undefined,
+  signal: AbortSignal
+): Promise<Blob> {
+  let blob: Blob;
+  if (!animated) {
+    const staticFrame =
+      quality === job.policy.encoding.staticQuality
+        ? new Blob([new Uint8Array(frames[0].bytes)], { type: 'image/webp' })
+        : await encode(output, 'image/webp', job.policy.encoding.staticQuality / 100);
+    signal.throwIfAborted();
+    if (staticFrame.type !== 'image/webp')
+      throw new Error('This browser cannot encode WebP pictures. Try another browser.');
+    blob = await withoutPictureMetadata(staticFrame);
+  } else {
+    blob = new Blob(
+      encodePictureAnimation(frames, job.policy.output, loop, Number.MAX_SAFE_INTEGER),
+      {
+        type: 'image/webp',
+      }
+    );
+  }
+  return blob;
+}
+
 async function gifPictureAttempt(
   job: Extract<PictureJob, { action: 'process' }>,
   signal: AbortSignal,
@@ -69,6 +99,39 @@ async function gifPictureAttempt(
   let output: PictureCanvas | undefined;
   let sourceContext: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null;
   let outputContext: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null;
+  async function renderFrame(value: Extract<PictureGifStep, { kind: 'frame' }>) {
+    if (!source || !output || !sourceContext || !outputContext)
+      throw new Error('Invalid GIF canvas.');
+    const rows = Math.max(1, Math.floor(16384 / value.width));
+    for (let y = 0; y < value.height; y += rows) {
+      await yieldPictureWork(signal, offscreen);
+      const height = Math.min(rows, value.height - y);
+      const pixels = new Uint8ClampedArray(
+        value.pixels.buffer,
+        value.pixels.byteOffset + y * value.width * 4,
+        height * value.width * 4
+      );
+      sourceContext.putImageData(new ImageData(pixels, value.width, height), 0, y);
+    }
+    outputContext.clearRect(0, 0, output.width, output.height);
+    const crop = job.crop;
+    for (let y = 0; y < output.height; y += 64) {
+      await yieldPictureWork(signal, offscreen);
+      const rows = Math.min(64, output.height - y);
+      outputContext.drawImage(
+        source,
+        crop.x,
+        crop.y + (crop.size * y) / output.height,
+        crop.size,
+        (crop.size * rows) / output.height,
+        0,
+        y,
+        output.width,
+        rows
+      );
+    }
+    return output;
+  }
   const frames: PictureEncodedFrame[] = [];
   const durations: number[] = [];
   let encodedBytes = 0;
@@ -99,38 +162,10 @@ async function gifPictureAttempt(
             limits.maxDecodedBytes
         )
           throw new OutputFrameLimitError('This GIF exceeds the decoded byte limit.');
-        if (!source || !output || !sourceContext || !outputContext)
-          throw new Error('Invalid GIF canvas.');
-        const rows = Math.max(1, Math.floor(16384 / value.width));
-        for (let y = 0; y < value.height; y += rows) {
-          await yieldPictureWork(signal, offscreen);
-          const height = Math.min(rows, value.height - y);
-          const pixels = new Uint8ClampedArray(
-            value.pixels.buffer,
-            value.pixels.byteOffset + y * value.width * 4,
-            height * value.width * 4
-          );
-          sourceContext.putImageData(new ImageData(pixels, value.width, height), 0, y);
-        }
-        outputContext.clearRect(0, 0, output.width, output.height);
-        const crop = job.crop;
-        for (let y = 0; y < output.height; y += 64) {
-          await yieldPictureWork(signal, offscreen);
-          const rows = Math.min(64, output.height - y);
-          outputContext.drawImage(
-            source,
-            crop.x,
-            crop.y + (crop.size * y) / output.height,
-            crop.size,
-            (crop.size * rows) / output.height,
-            0,
-            y,
-            output.width,
-            rows
-          );
-        }
+        const frameCanvas = await renderFrame(value);
+        signal.throwIfAborted();
         const blob = await encode(
-          output,
+          frameCanvas,
           'image/webp',
           quality === undefined ? undefined : quality / 100
         );
@@ -162,24 +197,7 @@ async function gifPictureAttempt(
         limits.maxDecodedBytes
     )
       throw new OutputFrameLimitError('This GIF exceeds the decoded byte limit.');
-    let blob: Blob;
-    if (!step.value.animated) {
-      const staticFrame =
-        quality === job.policy.encoding.staticQuality
-          ? new Blob([new Uint8Array(frames[0].bytes)], { type: 'image/webp' })
-          : await encode(output, 'image/webp', job.policy.encoding.staticQuality / 100);
-      signal.throwIfAborted();
-      if (staticFrame.type !== 'image/webp')
-        throw new Error('This browser cannot encode WebP pictures. Try another browser.');
-      blob = await withoutPictureMetadata(staticFrame);
-    } else {
-      blob = new Blob(
-        encodePictureAnimation(frames, job.policy.output, step.value.loop, Number.MAX_SAFE_INTEGER),
-        {
-          type: 'image/webp',
-        }
-      );
-    }
+    const blob = await encodeGifResult(job, output, frames, step.value, quality, signal);
     signal.throwIfAborted();
     return {
       result: { ok: true, blob, width: source.width, height: source.height },

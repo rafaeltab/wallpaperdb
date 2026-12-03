@@ -121,6 +121,51 @@ it('rejects combined canvas backing stores before allocating native canvases', a
 beforeEach(() => vi.stubGlobal('Blob', NativeBlob));
 afterEach(() => vi.unstubAllGlobals());
 
+it('does not start a native GIF frame encode after cancellation', async () => {
+  const operation = new AbortController();
+  const encode = vi.fn();
+  vi.stubGlobal('Worker', undefined);
+  vi.stubGlobal('ImageData', class {});
+  vi.stubGlobal('document', {
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        putImageData() {},
+        clearRect() {},
+        drawImage: () => queueMicrotask(() => operation.abort()),
+      }),
+      toBlob(callback: (value: Blob) => void) {
+        encode(operation.signal.aborted);
+        callback(new Blob(['frame'], { type: 'image/webp' }));
+      },
+    }),
+  });
+  const bytes = Buffer.from(
+    '47494638396101000100800000000000ffffff2c00000000010001000002024401003b',
+    'hex'
+  );
+  const source = await openPictureSource(new Blob([bytes]), operation.signal, resolvedLimits);
+  try {
+    await expect(
+      source.process(
+        initialPictureCrop(source),
+        {
+          output: { width: 1, height: 1, mimeType: 'image/webp', colorSpace: 'srgb' },
+          maxOutputBytes: 5242880,
+          animation: { available: true },
+          encoding: { staticQuality: 85, animationQuality: 85 },
+        },
+        operation.signal
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(operation.signal.aborted).toBe(true);
+    expect(encode).not.toHaveBeenCalledWith(true);
+  } finally {
+    source.dispose();
+  }
+});
+
 it('requires resolved GIF limits before copying source bytes or allocating a canvas', async () => {
   vi.stubGlobal('Worker', undefined);
   const allocate = vi.fn(() => {

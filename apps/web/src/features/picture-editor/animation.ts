@@ -162,23 +162,27 @@ export function* decodePictureGif(
     }
     return data;
   }
-  if (!['GIF87a', 'GIF89a'].includes(text(6))) invalid();
-  const width = word();
-  const height = word();
-  if (!width || !height) invalid();
-  if (width * height > limits.maxPixels) throw new Error('This GIF exceeds the pixel limit.');
-  const retainedBytes = retainedPixelBytes(width, height);
-  if (!Number.isSafeInteger(retainedBytes) || retainedBytes < 0) invalid();
-  if (width * height * 4 + retainedBytes > limits.maxDecodedBytes)
-    throw new Error('This GIF exceeds the decoded byte limit.');
-  const flags = byte();
-  const backgroundIndex = byte();
-  const aspect = byte();
-  if (aspect !== 0 && aspect !== 49)
-    throw new Error('This GIF pixel aspect ratio cannot be preserved. Choose another picture.');
-  const global = flags & 128 ? take(3 * (1 << ((flags & 7) + 1))) : undefined;
-  if (global && backgroundIndex * 3 + 2 >= global.length) invalid();
-  const background = global?.subarray(backgroundIndex * 3, backgroundIndex * 3 + 3);
+  function readHeader() {
+    if (!['GIF87a', 'GIF89a'].includes(text(6))) invalid();
+    const width = word();
+    const height = word();
+    if (!width || !height) invalid();
+    if (width * height > limits.maxPixels) throw new Error('This GIF exceeds the pixel limit.');
+    const retainedBytes = retainedPixelBytes(width, height);
+    if (!Number.isSafeInteger(retainedBytes) || retainedBytes < 0) invalid();
+    if (width * height * 4 + retainedBytes > limits.maxDecodedBytes)
+      throw new Error('This GIF exceeds the decoded byte limit.');
+    const flags = byte();
+    const backgroundIndex = byte();
+    const aspect = byte();
+    if (aspect !== 0 && aspect !== 49)
+      throw new Error('This GIF pixel aspect ratio cannot be preserved. Choose another picture.');
+    const global = flags & 128 ? take(3 * (1 << ((flags & 7) + 1))) : undefined;
+    if (global && backgroundIndex * 3 + 2 >= global.length) invalid();
+    const background = global?.subarray(backgroundIndex * 3, backgroundIndex * 3 + 3);
+    return { width, height, retainedBytes, global, background };
+  }
+  const { width, height, retainedBytes, global, background } = readHeader();
   yield { kind: 'size', width, height };
   const canvas = new Uint8ClampedArray(width * height * 4);
   function* restoreBackground(
@@ -207,45 +211,35 @@ export function* decodePictureGif(
   let delay = 0;
   let disposal = 0;
   let transparent: number | undefined;
-  for (;;) {
-    yield { kind: 'progress' };
-    const marker = byte();
-    if (marker === 0x3b) {
-      if (!frameCount || offset !== bytes.length) invalid();
-      return {
-        loop: pictureAnimationTiming([], repetitions).loop,
-        frameCount,
-        animated: frameCount > 1 || repetitions !== undefined,
-      };
-    }
-    if (marker === 0x21) {
-      const label = byte();
-      if (label === 0xf9) {
-        if (byte() !== 4) invalid();
-        const control = byte();
-        if (control & 0xe2 || ((control >>> 2) & 7) > 3)
-          throw new Error('This GIF frame control cannot be preserved.');
-        disposal = (control >>> 2) & 7;
-        delay = word();
-        const index = byte();
-        transparent = control & 1 ? index : undefined;
-        if (byte() !== 0) invalid();
-      } else if (label === 0xff) {
-        const application = text(byte());
-        const data = yield* blocks(['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application) ? 3 : 0);
-        if (application === 'ICCRGBG1012')
-          throw new Error('This GIF color profile cannot be normalized. Choose another picture.');
-        if (['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application)) {
-          if (data.length !== 3 || data[0] !== 1) invalid();
-          repetitions = data[1] | (data[2] << 8);
-          pictureAnimationTiming([], repetitions);
-        }
-      } else if (label === 0x01)
-        throw new Error('GIF text frames cannot be preserved. Choose another picture.');
-      else yield* blocks(0);
-      continue;
-    }
-    if (marker !== 0x2c) invalid();
+
+  function* readExtension(): Generator<PictureGifStep, void> {
+    const label = byte();
+    if (label === 0xf9) {
+      if (byte() !== 4) invalid();
+      const control = byte();
+      if (control & 0xe2 || ((control >>> 2) & 7) > 3)
+        throw new Error('This GIF frame control cannot be preserved.');
+      disposal = (control >>> 2) & 7;
+      delay = word();
+      const index = byte();
+      transparent = control & 1 ? index : undefined;
+      if (byte() !== 0) invalid();
+    } else if (label === 0xff) {
+      const application = text(byte());
+      const data = yield* blocks(['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application) ? 3 : 0);
+      if (application === 'ICCRGBG1012')
+        throw new Error('This GIF color profile cannot be normalized. Choose another picture.');
+      if (['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application)) {
+        if (data.length !== 3 || data[0] !== 1) invalid();
+        repetitions = data[1] | (data[2] << 8);
+        pictureAnimationTiming([], repetitions);
+      }
+    } else if (label === 0x01)
+      throw new Error('GIF text frames cannot be preserved. Choose another picture.');
+    else yield* blocks(0);
+  }
+
+  function readFrameDescriptor() {
     const left = word();
     const top = word();
     const frameWidth = word();
@@ -268,6 +262,69 @@ export function* decodePictureGif(
     // LZW retains one index byte per frame pixel alongside the live RGBA buffers.
     if (canvas.byteLength + snapshotBytes + framePixels + retainedBytes > limits.maxDecodedBytes)
       throw new Error('This GIF exceeds the decoded byte limit.');
+    return { left, top, frameWidth, frameHeight, frameFlags, palette, framePixels, snapshotBytes };
+  }
+
+  function* compositeFrame(
+    {
+      left,
+      top,
+      frameWidth,
+      frameHeight,
+      frameFlags,
+      palette,
+    }: ReturnType<typeof readFrameDescriptor>,
+    indices: Uint8Array
+  ): Generator<PictureGifStep, void> {
+    const rows: number[] = [];
+    if (frameFlags & 64) {
+      for (const [start, step] of [
+        [0, 8],
+        [4, 8],
+        [2, 4],
+        [1, 2],
+      ])
+        for (let row = start; row < frameHeight; row += step) rows.push(row);
+    }
+    let work = 0;
+    for (let row = 0; row < frameHeight; row++) {
+      const y = frameFlags & 64 ? rows[row] : row;
+      for (let x = 0; x < frameWidth; x++) {
+        const index = indices[row * frameWidth + x];
+        if (index !== transparent) {
+          if (index * 3 + 2 >= palette.length) invalid();
+          const target = ((top + y) * width + left + x) * 4;
+          canvas[target] = palette[index * 3];
+          canvas[target + 1] = palette[index * 3 + 1];
+          canvas[target + 2] = palette[index * 3 + 2];
+          canvas[target + 3] = 255;
+        }
+        if (++work === 16384) {
+          work = 0;
+          yield { kind: 'progress' };
+        }
+      }
+    }
+  }
+
+  for (;;) {
+    yield { kind: 'progress' };
+    const marker = byte();
+    if (marker === 0x3b) {
+      if (!frameCount || offset !== bytes.length) invalid();
+      return {
+        loop: pictureAnimationTiming([], repetitions).loop,
+        frameCount,
+        animated: frameCount > 1 || repetitions !== undefined,
+      };
+    }
+    if (marker === 0x21) {
+      yield* readExtension();
+      continue;
+    }
+    if (marker !== 0x2c) invalid();
+    const frame = readFrameDescriptor();
+    const { left, top, frameWidth, frameHeight, framePixels, snapshotBytes } = frame;
     if (!frameCount && transparent === undefined && background)
       yield* restoreBackground(0, 0, width, height, true);
     const minimum = byte();
@@ -298,35 +355,7 @@ export function* decodePictureGif(
           yield { kind: 'progress' };
         }
     }
-    const rows: number[] = [];
-    if (frameFlags & 64) {
-      for (const [start, step] of [
-        [0, 8],
-        [4, 8],
-        [2, 4],
-        [1, 2],
-      ])
-        for (let row = start; row < frameHeight; row += step) rows.push(row);
-    }
-    let work = 0;
-    for (let row = 0; row < frameHeight; row++) {
-      const y = frameFlags & 64 ? rows[row] : row;
-      for (let x = 0; x < frameWidth; x++) {
-        const index = indices[row * frameWidth + x];
-        if (index !== transparent) {
-          if (index * 3 + 2 >= palette.length) invalid();
-          const target = ((top + y) * width + left + x) * 4;
-          canvas[target] = palette[index * 3];
-          canvas[target + 1] = palette[index * 3 + 1];
-          canvas[target + 2] = palette[index * 3 + 2];
-          canvas[target + 3] = 255;
-        }
-        if (++work === 16384) {
-          work = 0;
-          yield { kind: 'progress' };
-        }
-      }
-    }
+    yield* compositeFrame(frame, indices);
     frameCount++;
     yield {
       kind: 'frame',

@@ -34,10 +34,17 @@ const schema = comparisonSchema.extend({
 const comparisonFields = 'url,headRefName,baseRefName,headRefOid,state';
 const publicationFields =
   'url,headRefName,baseRefName,headRefOid,baseRefOid,state,mergeable,isDraft,statusCheckRollup';
+interface KnownPublication {
+  readonly url: string;
+  readonly commit?: string;
+  readonly reviewedCommit?: string;
+  readonly owningHeads?: readonly string[];
+}
+
 export function publication(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   base: string,
-  known?: { readonly url: string },
+  known?: KnownPublication,
   ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([]),
   rebases: readonly CleanRebase[] = []
 ): Issues['pullRequest'] {
@@ -63,6 +70,14 @@ export function publication(
               })
             : [];
         const latest = lineage[0];
+        const origin = lineage.at(-1)?.previousHead;
+        const priorReview =
+          origin && known?.url === target.url && known.owningHeads?.includes(origin)
+            ? (known.reviewedCommit ?? known.commit)
+            : undefined;
+        const reviewedCommit = lineage.some((rebase) => rebase.head !== rebase.previousHead)
+          ? (priorReview ?? origin)
+          : priorReview;
         const comparisonBase = latest?.target ?? base;
         const identity = {
           kind: 'found' as const,
@@ -113,11 +128,12 @@ export function publication(
         const manual = publicationManual(pr, comparisonBase, landing.landed);
         return {
           ...identity,
-          ...(latest && {
-            reviewedCommit: lineage.at(-1)?.previousHead,
-            previousHead: latest.previousHead,
-            parent: latest.onto,
-          }),
+          ...(latest &&
+            reviewedCommit && {
+              reviewedCommit,
+              previousHead: latest.previousHead,
+              parent: latest.onto,
+            }),
           mergeability:
             pr.mergeable === 'MERGEABLE'
               ? ('clean' as const)

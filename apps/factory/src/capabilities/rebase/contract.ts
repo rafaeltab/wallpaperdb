@@ -38,7 +38,10 @@ export interface RebaseSource {
   ): Effect.Effect<string | undefined, Unavailable>;
   replay(
     comparison: ReplayComparison
-  ): Effect.Effect<{ kind: 'replayed'; head: string } | { kind: 'conflict' }, Unavailable>;
+  ): Effect.Effect<
+    { kind: 'replayed'; head: string } | { kind: 'conflict' } | { kind: 'unsupported-history' },
+    Unavailable
+  >;
   publish(
     branch: string,
     expected: string,
@@ -47,12 +50,53 @@ export interface RebaseSource {
 }
 export const RebaseSource = Context.Service<RebaseSource>('wallpaperdb.factory.RebaseSource');
 
-export function validBranchName(value: string) {
-  return (
-    value.length <= 255 &&
-    /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(value) &&
-    !value.includes('..') &&
-    !value.endsWith('.') &&
-    value.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'))
-  );
+export interface PublishedPull {
+  readonly pr: number;
+  readonly head: string;
 }
+
+export type RebaseDestination =
+  | { readonly kind: 'branch'; readonly branch: string }
+  | ({ readonly kind: 'pr' } & PublishedPull);
+
+export interface RebaseRequest {
+  readonly topic: PublishedPull;
+  readonly destination: RebaseDestination;
+}
+
+interface PinnedComparison extends ReplayComparison {
+  readonly branch: string;
+  readonly previousTarget: string;
+  readonly target: string;
+  readonly checks: readonly CheckEvidence[];
+}
+
+export type RebaseProgress =
+  | { readonly phase: 'pinned'; readonly comparison: PinnedComparison }
+  | { readonly phase: 'replayed'; readonly comparison: PinnedComparison; readonly head: string };
+
+export interface CleanRebase extends PublishedPull {
+  readonly url: string;
+  readonly branch: string;
+  readonly previousHead: string;
+  readonly previousTarget: string;
+  readonly target: string;
+  readonly onto: string;
+  readonly previousChecks: readonly CheckEvidence[];
+}
+
+export type RebaseOutcome =
+  | { readonly kind: 'checkpoint'; readonly progress: RebaseProgress }
+  | { readonly kind: 'pending' }
+  | { readonly kind: 'failed'; readonly reason: string }
+  | { readonly kind: 'published'; readonly result: CleanRebase };
+
+export interface ManagedRebase {
+  /** Persist checkpoints before calling again. Remote effects can have an uncertain outcome. */
+  advance(
+    request: RebaseRequest,
+    progress?: RebaseProgress,
+    history?: readonly CleanRebase[]
+  ): Effect.Effect<RebaseOutcome, Unavailable>;
+}
+export const ManagedRebase = Context.Service<ManagedRebase>('wallpaperdb.factory.ManagedRebase');

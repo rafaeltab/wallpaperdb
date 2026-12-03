@@ -4,7 +4,13 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { inspect } from 'node:util';
 import { expect, it, vi } from 'vitest';
-import { githubIssues, githubObservations, githubRequests } from '../src/adapters/github/index.js';
+import {
+  githubIssues,
+  githubObservations,
+  githubRebaseHosting,
+  githubRequests,
+} from '../src/adapters/github/index.js';
+import { rebaseHostingContract } from './fixtures/rebase-contract.js';
 import { protocol } from './fixtures/setup.js';
 
 async function withGithub(
@@ -1243,4 +1249,48 @@ it('creates fresh shared prerequisite evidence once per metadata collection', as
     const second = await Effect.runPromise(source.read());
     expect(second.issues.map((issue) => issue.evaluation?.verifiedAt)).toEqual([2, 2]);
     expect(proofsRead).toBe(2);
+  }));
+
+it('observes and retargets a managed rebase through the production request budget', () =>
+  withGithub(async (host, stop) => {
+    await host.nodeCommand(
+      'gh',
+      `
+      const fs = require('node:fs');
+      const target = ${JSON.stringify(host.directory + '/rebase-target')};
+      const [, , noun, operation, number, ...args] = process.argv;
+      if (noun === 'api' && operation === 'rate_limit') {
+        console.log(JSON.stringify({ resources: Object.fromEntries(['core', 'graphql'].map(name =>
+          [name, { limit: 7200, remaining: 7200, reset: Math.floor(Date.now()/1000) + 3600 }]
+        )) }));
+      } else if (noun === 'pr' && number === '42' &&
+        args[args.indexOf('--repo') + 1] === 'rafaeltab/wallpaperdb') {
+        if (operation === 'edit') {
+          fs.writeFileSync(target, args[args.indexOf('--base') + 1]);
+        } else if (operation === 'view') {
+          const values = {
+            number: 42, url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+            state: 'OPEN', isCrossRepository: false, headRefName: 'topic',
+            headRefOid: 'a'.repeat(40), baseRefOid: 'b'.repeat(40),
+            baseRefName: fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : 'old-base',
+            statusCheckRollup: [],
+          };
+          const fields = args[args.indexOf('--json') + 1].split(',');
+          console.log(JSON.stringify(Object.fromEntries(fields.map(field => [field, values[field]]))));
+        }
+      } else {
+        process.exitCode = 1;
+      }
+    `
+    );
+    const requests = githubRequests({
+      project: host.repository,
+      directory: host.directory + '/state',
+      signal: stop.signal,
+    });
+    try {
+      await rebaseHostingContract(githubRebaseHosting(requests), 42, 'a'.repeat(40));
+    } finally {
+      await requests.drain();
+    }
   }));

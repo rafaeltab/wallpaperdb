@@ -1,10 +1,11 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect } from 'effect';
-import { expect, it, onTestFinished } from 'vitest';
+import { Deferred, Effect, Fiber } from 'effect';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { gitRebaseSource } from '../src/adapters/git/index.js';
-import { command } from '../src/platform/index.js';
+import { rebaseLeaseContract } from './fixtures/rebase-contract.js';
+import { command, commands } from '../src/platform/index.js';
 
 async function repository() {
   const directory = await mkdtemp(join(tmpdir(), 'factory-rebase-test-'));
@@ -73,17 +74,66 @@ it('retains the old fork point when the parent PR has already been rebased', asy
   expect(await git(['diff', '--name-only', parent.head, child.head])).toBe('topic');
 });
 
-it('preserves a concurrent push when the expected head lease is rejected', async () => {
+rebaseLeaseContract(async () => {
   const { git, boundary, expectedHead, onto, commit, source } = await repository();
   const result = await Effect.runPromise(source.replay({ boundary, expectedHead, onto }));
   if (result.kind !== 'replayed') throw new Error('Replay failed');
+  return {
+    source,
+    branch: 'topic',
+    old: expectedHead,
+    replayed: result.head,
+    concurrentPush: async () => {
+      await git(['switch', 'topic']);
+      const otherHead = await commit('another-writer');
+      await git(['push', 'origin', 'topic']);
+      return otherHead;
+    },
+  };
+});
+
+it('preserves a non-linear topic with merge-only edits for reconciliation', async () => {
+  const { git, boundary, onto, commit, source } = await repository();
+  await git(['switch', '-c', 'side', 'topic']);
+  await commit('side');
   await git(['switch', 'topic']);
-  const otherHead = await commit('another-writer');
+  await git(['merge', '--no-ff', '--no-commit', 'side']);
+  const expectedHead = await commit('merge-only');
   await git(['push', 'origin', 'topic']);
-  expect(await Effect.runPromise(source.publish('topic', expectedHead, result.head))).toBe(
-    'lease-rejected'
-  );
-  expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(otherHead);
+
+  expect(await Effect.runPromise(source.replay({ boundary, expectedHead, onto }))).toEqual({
+    kind: 'unsupported-history',
+  });
+  expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(expectedHead);
+  expect(await git(['show', 'topic:merge-only'])).toBe('merge-only');
+});
+
+it('waits for the owned worktree cleanup when replay is interrupted', async () => {
+  const { git, source, boundary, expectedHead, onto } = await repository();
+  const entered = Effect.runSync(Deferred.make<void>());
+  const release = Effect.runSync(Deferred.make<void>());
+  const original = commands.run;
+  const spy = vi.spyOn(commands, 'run').mockImplementation(async (...args) => {
+    if (args[1][0] === 'worktree' && args[1][1] === 'remove') {
+      await Effect.runPromise(Deferred.succeed(entered, undefined));
+      await Effect.runPromise(Deferred.await(release));
+    }
+    return original(...args);
+  });
+  const replay = Effect.runFork(source.replay({ boundary, expectedHead, onto }));
+  try {
+    await Effect.runPromise(Deferred.await(entered));
+    const interrupted = Effect.runFork(Fiber.interrupt(replay));
+    await Effect.runPromise(Effect.yieldNow);
+    expect(interrupted.pollUnsafe()).toBeUndefined();
+    await Effect.runPromise(Deferred.succeed(release, undefined));
+    await Effect.runPromise(Fiber.join(interrupted));
+    expect(await git(['worktree', 'list', '--porcelain'])).not.toContain('detached');
+  } finally {
+    await Effect.runPromise(Deferred.succeed(release, undefined));
+    await Effect.runPromise(Fiber.interrupt(replay));
+    spy.mockRestore();
+  }
 });
 
 it('aborts and removes a conflicted worktree without publishing the partial replay', async () => {

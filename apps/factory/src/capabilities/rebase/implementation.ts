@@ -1,63 +1,13 @@
-import { Context, Effect, Layer } from 'effect';
-import type { Unavailable } from '../job/index.js';
+import { Effect, Layer } from 'effect';
 import {
+  ManagedRebase,
   RebaseHosting,
   RebaseSource,
-  type CheckEvidence,
+  type CleanRebase,
   type PullComparison,
-  type ReplayComparison,
+  type RebaseProgress,
+  type RebaseRequest,
 } from './contract.js';
-
-export interface PublishedPull {
-  readonly pr: number;
-  readonly head: string;
-}
-
-export type RebaseDestination =
-  | { readonly kind: 'branch'; readonly branch: string }
-  | ({ readonly kind: 'pr' } & PublishedPull);
-
-export interface RebaseRequest {
-  readonly topic: PublishedPull;
-  readonly destination: RebaseDestination;
-}
-
-interface PinnedComparison extends ReplayComparison {
-  readonly branch: string;
-  readonly previousTarget: string;
-  readonly target: string;
-  readonly checks: readonly CheckEvidence[];
-}
-
-export type RebaseProgress =
-  | { readonly phase: 'pinned'; readonly comparison: PinnedComparison }
-  | { readonly phase: 'replayed'; readonly comparison: PinnedComparison; readonly head: string };
-
-export interface CleanRebase extends PublishedPull {
-  readonly url: string;
-  readonly branch: string;
-  readonly previousHead: string;
-  readonly previousTarget: string;
-  readonly target: string;
-  readonly onto: string;
-  readonly previousChecks: readonly CheckEvidence[];
-}
-
-export type RebaseOutcome =
-  | { readonly kind: 'checkpoint'; readonly progress: RebaseProgress }
-  | { readonly kind: 'pending' }
-  | { readonly kind: 'failed'; readonly reason: string }
-  | { readonly kind: 'published'; readonly result: CleanRebase };
-
-export interface ManagedRebase {
-  /** Persist checkpoints before calling again. Remote effects can have an uncertain outcome. */
-  advance(
-    request: RebaseRequest,
-    progress?: RebaseProgress,
-    history?: readonly CleanRebase[]
-  ): Effect.Effect<RebaseOutcome, Unavailable>;
-}
-export const ManagedRebase = Context.Service<ManagedRebase>('wallpaperdb.factory.ManagedRebase');
 
 export const ManagedRebaseLive = Layer.effect(
   ManagedRebase,
@@ -123,6 +73,14 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       });
     });
 
+  const destinationHead = (request: RebaseRequest, target: string) =>
+    Effect.gen(function* () {
+      const remote = yield* git.remoteHead(target);
+      if (request.destination.kind === 'branch') return remote;
+      const pull = yield* host.observe(request.destination.pr);
+      return writable(pull) && pull.branch === target && pull.head === remote ? remote : undefined;
+    });
+
   const publish = (
     request: RebaseRequest,
     { comparison, head }: Extract<RebaseProgress, { phase: 'replayed' }>
@@ -138,19 +96,11 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         return failed('Topic PR was retargeted by another writer');
       if (remote !== head && remote !== expectedHead)
         return failed('Topic head changed before publication');
-      // Validate the pinned destination before pushing or changing the target.
-      // An already reconciled publication remains complete if its base advances.
-      if (remote !== head || topic.target !== target) {
-        if ((yield* git.remoteHead(target)) !== onto)
-          return failed('Pinned destination head changed');
-        if (request.destination.kind === 'pr') {
-          const destination = yield* host.observe(request.destination.pr);
-          if (!writable(destination) || destination.branch !== target || destination.head !== onto)
-            return failed('Destination PR changed before publication');
-        }
+      if (remote !== head) {
+        if ((yield* destinationHead(request, target)) !== onto)
+          return failed('Pinned destination comparison changed before publication');
+        if ((yield* git.publish(branch, expectedHead, head)) === 'lease-rejected') return pending;
       }
-      if (remote !== head && (yield* git.publish(branch, expectedHead, head)) === 'lease-rejected')
-        return pending;
 
       let current = yield* host.observe(request.topic.pr);
       if ((yield* git.remoteHead(branch)) !== head || current.head !== head) return pending;
@@ -159,6 +109,13 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       if (current.target !== target) {
         if (current.target !== previousTarget)
           return failed('Published PR was retargeted by another writer');
+        const liveBase = yield* destinationHead(request, target);
+        if (liveBase !== onto) {
+          if (head === expectedHead) return failed('Pinned destination comparison changed');
+          // Our push is already visible. Keep reconciliation ownership if
+          // the destination diverged, and accept a forward move on the same ref.
+          if (!liveBase || (yield* git.boundary(liveBase, [onto])) !== onto) return pending;
+        }
         yield* host.retarget(current.pr, target);
         current = yield* host.observe(request.topic.pr);
         if (
@@ -188,11 +145,16 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
   const advance: ManagedRebase['advance'] = (request, progress, history = []) => {
     if (!progress) return pin(request, history);
     if (progress.phase === 'replayed') return publish(request, progress);
-    return Effect.map(git.replay(progress.comparison), (replay) =>
-      replay.kind === 'conflict'
-        ? failed('Git could not replay the topic cleanly')
-        : checkpoint({ ...progress, phase: 'replayed', head: replay.head })
-    );
+    return Effect.map(git.replay(progress.comparison), (replay) => {
+      switch (replay.kind) {
+        case 'conflict':
+          return failed('Git could not replay the topic cleanly');
+        case 'unsupported-history':
+          return failed('Topic contains merge commits and needs reconciliation');
+        case 'replayed':
+          return checkpoint({ ...progress, phase: 'replayed', head: replay.head });
+      }
+    });
   };
   return {
     advance: (...args) => advance(...args).pipe(Effect.withSpan('factory.managed-rebase.advance')),
@@ -201,4 +163,14 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
 
 function writable(pr: PullComparison) {
   return pr.open && pr.sameRepository;
+}
+
+export function validBranchName(value: string) {
+  return (
+    value.length <= 255 &&
+    /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(value) &&
+    !value.includes('..') &&
+    !value.endsWith('.') &&
+    value.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'))
+  );
 }

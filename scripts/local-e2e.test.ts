@@ -1260,11 +1260,13 @@ test("hosted browser and container selections enforce failures using their exter
 		"make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb/web-e2e'",
 	]) {
 		expect(
-			steps.some((step) =>
-				step
-					.split("\n")
-					.some((line) => [command, `run: ${command}`].includes(line.trim())),
-			),
+			steps.some((step) => {
+				const script = step.match(/^ {8}run: \|\n(?: {10}[^\n]*\n)*/m)?.[0];
+				return (
+					step.split("\n").includes(`        run: ${command}`) ||
+					script?.endsWith(`          fi\n          ${command}\n`)
+				);
+			}),
 		).toBe(true);
 	}
 	const workflowWithoutCaptureErrorHandling = workflow.replace(

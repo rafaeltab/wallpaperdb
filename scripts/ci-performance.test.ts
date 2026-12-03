@@ -140,6 +140,10 @@ it("keeps complete Turbo summaries and reports an interrupted summary after a fa
 			join(runs, "non-finite.json"),
 			'{"id":"non-finite","tasks":[],"execution":{"startTime":NaN}}',
 		);
+		writeFileSync(
+			join(runs, "too-deep.json"),
+			`{"tasks":${"[".repeat(10_000)}0${"]".repeat(10_000)}}`,
+		);
 		const { files, stdout } = await finishWithJobApi(
 			directory,
 			(response) => response.writeHead(404).end(),
@@ -299,6 +303,7 @@ it("packages a failed job's available sources and reports those that never start
 				CI_PERFORMANCE_CAPTURE_DIR: directory,
 				CAPTURE_GITHUB_TOKEN: undefined,
 				CAPTURE_SOURCE_FILES: "start.json omitted.json",
+				CAPTURE_TURBO_SUMMARIES: undefined,
 			},
 		});
 		expect(result.status, result.stderr).toBe(0);
@@ -436,6 +441,8 @@ it("saves live CPU and memory samples with the actual sampling bounds", async ()
 			GITHUB_ENV: join(directory, "env"),
 			GITHUB_OUTPUT: join(directory, "outputs"),
 			CAPTURE_GITHUB_TOKEN: undefined,
+			CAPTURE_SOURCE_FILES: undefined,
+			CAPTURE_TURBO_SUMMARIES: undefined,
 		};
 		const start = spawnSync("python3", ["-B", capture, "start", "full"], {
 			encoding: "utf8",

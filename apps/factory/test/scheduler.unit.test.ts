@@ -3277,7 +3277,7 @@ it.each(['after launch', 'during status', 'during the final status sweep'] as co
   }
 );
 
-it.each(['retained prerequisites', 'the final status sweep'] as const)(
+it.each(['retained prerequisites', 'a retained admission', 'the final status sweep'] as const)(
   'advances the late publication chain while observing %s',
   async (phase) => {
     const observingUnrelatedJob = Effect.runSync(Deferred.make<void>());
@@ -3285,6 +3285,8 @@ it.each(['retained prerequisites', 'the final status sweep'] as const)(
     const head = 'b'.repeat(40);
     const rebasedHead = 'c'.repeat(40);
     const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+    const retainedAdmission = phase === 'a retained admission';
+    let comparison = { head, target: 'old-base' };
     const factory = fixture(
       undefined,
       {},
@@ -3292,6 +3294,7 @@ it.each(['retained prerequisites', 'the final status sweep'] as const)(
         advance: ({ topic }) =>
           Effect.sync(() => {
             expect(topic).toEqual({ kind: 'pr', pr: 42, head });
+            comparison = { head: rebasedHead, target: 'main' };
             return {
               kind: 'published',
               result: {
@@ -3312,7 +3315,7 @@ it.each(['retained prerequisites', 'the final status sweep'] as const)(
     const implementations = [1, 2].map((number) => implementationAction(`work-${number}`, number));
     const admissions = implementations.map(({ issue, id }) => ({
       issue,
-      actionId: id,
+      actionId: retainedAdmission && issue === 2 ? undefined : id,
       base,
       context: '',
       includeCodeFromIssues: [],
@@ -3360,7 +3363,9 @@ it.each(['retained prerequisites', 'the final status sweep'] as const)(
             allowance: 4,
             admissions,
             actions: [
-              ...implementations.map((action) => ({ state: 'running' as const, action })),
+              ...implementations
+                .filter((action) => !retainedAdmission || action.issue === 1)
+                .map((action) => ({ state: 'running' as const, action })),
               {
                 state: 'queued',
                 action: {
@@ -3393,14 +3398,14 @@ it.each(['retained prerequisites', 'the final status sweep'] as const)(
             stage: 'ci',
             activity: 'waiting-for-ci',
             active: true,
-            commit: rebasedHead,
+            commit: comparison.head,
             ready: false,
             landed: false,
             pr: {
               kind: 'found',
               url,
-              commit: rebasedHead,
-              base: 'main',
+              commit: comparison.head,
+              base: comparison.target,
               ready: false,
               landed: false,
             },
@@ -3422,17 +3427,24 @@ it.each(['retained prerequisites', 'the final status sweep'] as const)(
               })
             ) ?? Effect.void
         );
-      } else {
-        const reads = new Map<number, number>();
-        factory.gateStatus((number) =>
-          Effect.suspend(() => {
-            const count = (reads.get(number) ?? 0) + 1;
-            reads.set(number, count);
-            if (count !== 2) return Effect.void;
-            return number === 1 ? Effect.sync(() => void saveReceipt()) : hold;
-          })
-        );
       }
+      const reads = new Map<number, number>();
+      factory.gateStatus((number) =>
+        Effect.gen(function* () {
+          const count = (reads.get(number) ?? 0) + 1;
+          reads.set(number, count);
+          if (number === 1 && comparison.head === rebasedHead) {
+            saveReceipt();
+            return;
+          }
+          if (phase === 'retained prerequisites' || count !== 2) return;
+          if (number === 1 && !retainedAdmission) saveReceipt();
+          if (number === 2) {
+            if (retainedAdmission) saveReceipt();
+            yield* hold;
+          }
+        })
+      );
       const ticking = factory.run((scheduler) => scheduler.tick(base));
       try {
         await Effect.runPromise(
@@ -3441,7 +3453,7 @@ it.each(['retained prerequisites', 'the final status sweep'] as const)(
         await vi.waitFor(() => {
           expect(factory.snapshot().actions).toMatchObject([
             { action: { id: 'work-1' }, state: 'published' },
-            { action: { id: 'work-2' }, state: 'running' },
+            ...(retainedAdmission ? [] : [{ action: { id: 'work-2' }, state: 'running' }]),
             { action: { id: 'rebase' }, state: 'published', result: { pr: 42, head: rebasedHead } },
             { action: { id: 'consumer' }, state: 'running' },
           ]);
@@ -3458,6 +3470,98 @@ it.each(['retained prerequisites', 'the final status sweep'] as const)(
     }
   }
 );
+
+it('preserves a current recovery claim after receipt capacity has been observed', async () => {
+  const capacityRead = Effect.runSync(Deferred.make<void>());
+  const statusHeld = Effect.runSync(Deferred.make<void>());
+  const releaseStatus = Effect.runSync(Deferred.make<void>());
+  const factory = fixture(undefined, {}, { advance: () => Effect.succeed({ kind: 'pending' }) });
+  try {
+    const admission = { issue: 1, actionId: 'owner', base, context: '', includeCodeFromIssues: [] };
+    factory.statuses.set(1, {
+      kind: 'job',
+      intent: {
+        ...admission,
+        id: '1',
+        branch: 'factory/1',
+        issueUrl: issue(1).url,
+        expectedStage: 'implementation',
+        createdAt: 0,
+      },
+      elapsedMs: 0,
+      execution: { kind: 'unverified', threadId: 'thread-1', status: 'running' },
+    });
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          concurrency: 2,
+          allowance: 2,
+          admissions: [admission],
+          recovering: [42],
+          actions: [
+            { state: 'running', action: implementationAction('owner', 1) },
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'rebase',
+                reason: 'Move the newly published implementation',
+                dependsOn: ['owner'],
+                topic: { kind: 'action', id: 'owner' },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    const recovery = {
+      issue: 42,
+      pr: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+      active: true,
+      progress: 'Running',
+    };
+    factory.setRecoveries([recovery]);
+    let statusReads = 0;
+    factory.gateStatus(() =>
+      Effect.suspend(() =>
+        ++statusReads === 2
+          ? Deferred.succeed(statusHeld, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseStatus))
+            )
+          : Effect.void
+      )
+    );
+    let recoveryReads = 0;
+    factory.gateRecoveries(
+      Effect.suspend(() =>
+        ++recoveryReads === 2
+          ? Deferred.succeed(capacityRead, undefined).pipe(Effect.asVoid)
+          : Effect.void
+      )
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await Effect.runPromise(
+        Effect.all([Deferred.await(capacityRead), Deferred.await(statusHeld)], {
+          concurrency: 'unbounded',
+        }).pipe(Effect.timeout('2 seconds'))
+      );
+      factory.setRecoveries([{ ...recovery, active: false, progress: 'Waiting to start' }]);
+      expect(await factory.run((scheduler) => scheduler.authorizeRecovery(42))).toBe(true);
+      expect(factory.snapshot().recovering).toEqual([42]);
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseStatus, undefined));
+      await ticking;
+    }
+    expect(factory.snapshot().recovering).toEqual([42]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
 
 it('starts on an eligible rebased stack while both included jobs wait for current CI', async () => {
   const lower = 'b'.repeat(40);

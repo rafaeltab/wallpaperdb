@@ -14,7 +14,6 @@ import {
   type Start,
   type Status,
   type ObserveAdmission,
-  type RecoveryStatus,
 } from '../job/index.js';
 import {
   StartupPermissions,
@@ -148,15 +147,12 @@ export const SchedulerLive = Layer.effect(
       });
     const retainedStatus = (): Effect.Effect<ScheduleStatus, Unavailable> =>
       observations?.retained?.() ?? Effect.map(store.read(), (state) => ({ state, jobs: [] }));
-    const status = (
-      observeAdmission?: ObserveAdmission,
-      readRecoveries = issues.recoveries?.() ?? Effect.succeed([])
-    ) =>
+    const status = (observeAdmission?: ObserveAdmission) =>
       permissions?.automationBlocked
         ? retainedStatus()
         : Effect.gen(function* () {
             const snapshot = yield* observe(yield* store.read(), observeAdmission);
-            const recoveries = yield* readRecoveries;
+            const recoveries = yield* issues.recoveries?.() ?? Effect.succeed([]);
             const remaining = snapshot.state.recovering?.filter(
               (number) => !recoveries.some((item) => item.issue === number && item.active !== false)
             );
@@ -279,7 +275,12 @@ export const SchedulerLive = Layer.effect(
         for (const admission of state.admissions) {
           if (admission.actionId) continue;
           const job = yield* pool.job(admission.issue);
-          if ((yield* job.status()).kind === 'empty') yield* job.start(admission);
+          const current = yield* withReceiptDispatch((record) =>
+            job
+              .status()
+              .pipe(Effect.tap((observed) => record?.(admission, observed) ?? Effect.void))
+          );
+          if (current.kind === 'empty') yield* job.start(admission);
         }
       });
     const advanceActions = actionScheduler({
@@ -290,10 +291,7 @@ export const SchedulerLive = Layer.effect(
       hasCapacity: (snapshot) => available(snapshot, batchSlots(snapshot.state)),
     });
     const withReceiptDispatch = <A>(
-      work: (
-        observeAdmission?: ObserveAdmission,
-        readRecoveries?: Effect.Effect<readonly RecoveryStatus[], Unavailable>
-      ) => Effect.Effect<A, Unavailable>
+      work: (observeAdmission?: ObserveAdmission) => Effect.Effect<A, Unavailable>
     ) =>
       Effect.gen(function* () {
         const state = yield* store.read();
@@ -304,14 +302,13 @@ export const SchedulerLive = Layer.effect(
         )
           return yield* work();
         const result = yield* Deferred.make<Exit.Exit<A, Unavailable>>();
-        const readRecoveries = yield* Effect.cached(issues.recoveries?.() ?? Effect.succeed([]));
         yield* advanceActions(
           { state, jobs: [] },
           {
             kind: 'receipts',
-            readRecoveries,
+            readRecoveries: issues.recoveries?.() ?? Effect.succeed([]),
             observe: (observeAdmission) =>
-              Effect.exit(work(observeAdmission, readRecoveries)).pipe(
+              Effect.exit(work(observeAdmission)).pipe(
                 Effect.flatMap((outcome) => Deferred.succeed(result, outcome)),
                 Effect.asVoid
               ),
@@ -505,12 +502,9 @@ export const SchedulerLive = Layer.effect(
         )
           yield* saveCycle(state, undefined);
       });
-    const planCycle = (
-      observeAdmission?: ObserveAdmission,
-      readRecoveries?: Effect.Effect<readonly RecoveryStatus[], Unavailable>
-    ) =>
+    const planCycle = (observeAdmission?: ObserveAdmission) =>
       Effect.gen(function* () {
-        const readStatus = () => status(observeAdmission, readRecoveries);
+        const readStatus = () => status(observeAdmission);
         let snapshot = yield* readStatus();
         if (snapshot.state.paused) return snapshot;
         let cycle = snapshot.state.cycle;

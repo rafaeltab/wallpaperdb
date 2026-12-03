@@ -315,7 +315,8 @@ export interface Issues {
    * reserve downstream maintenance from retained accepted publications, even
    * while admissions are paused or capacity is occupied. Record operation intent
    * before external changes; coordinate affected writers and expected-head leases.
-   * New issue admissions are never performed by this operation. When supplied,
+   * The adapter never originates new issue admissions. The scheduler may dispatch
+   * previously accepted actions while the adapter observes prerequisites.
    * admitRecovery authorizes resumed review before capacity reservation and delivery. */
   reconcile?(
     admitRecovery?: RecoveryAdmission,

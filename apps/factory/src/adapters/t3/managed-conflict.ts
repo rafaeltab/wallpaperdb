@@ -36,29 +36,37 @@ export function t3RebaseResolver(
       },
       journal
     );
+    const release = () => config.observations?.releaseIdentity(restackTitle(key));
+    const observe = Effect.gen(function* () {
+      const result = yield* agent.resolve();
+      if (result.phase !== 'manual-recovery') return { kind: 'observed', result } as const;
+      release();
+      return {
+        kind: 'failed',
+        reason: result.progress ?? 'Managed conflict recovery ended without a usable result',
+      } as const;
+    });
     return {
       agent,
+      observe,
       read: (name: string) => readJournal(() => journal.read(name)),
-      release: () => config.observations?.releaseIdentity(restackTitle(key)),
+      release,
     };
   }
   const readJournal = (read: () => Promise<unknown>) =>
     Effect.tryPromise({
       try: read,
       catch: (cause) => new Unavailable({ operation: 'read-managed-conflict', cause }),
-    });
+    }).pipe(Effect.tapError((error) => Effect.logError(error)));
   const pending = { kind: 'pending' } as const;
-  const cancelled = { kind: 'failed', reason: 'Conflict resolution was cancelled' } as const;
 
   return {
     resolve: (request) =>
       Effect.gen(function* () {
-        const { agent, read, release } = recovery(request);
-        const result = yield* agent.resolve();
-        if (yield* read('cancelled.json')) {
-          release();
-          return cancelled;
-        }
+        const { observe, release } = recovery(request);
+        const observation = yield* observe;
+        if (observation.kind === 'failed') return observation;
+        const { result } = observation;
         if (!result.commit || !result.classification) return pending;
         if (result.classification === 'SIMPLE') release();
         return {
@@ -69,20 +77,13 @@ export function t3RebaseResolver(
       }),
     review: (request, head) =>
       Effect.gen(function* () {
-        const { agent, read, release } = recovery(request);
+        const { agent, observe, read, release } = recovery(request);
         if (!(yield* read('review-delivery.json'))) yield* agent.review(head);
-        if (yield* read('cancelled.json')) {
-          release();
-          return cancelled;
-        }
-        // After the review delivery is claimed, resolve only yields a commit
-        // when the review receipt matches the worker's current head.
+        const observation = yield* observe;
+        if (observation.kind === 'failed') return observation;
+        // A resolution receipt can still be visible before review delivery.
         if (!(yield* read('review-delivery.json'))) return pending;
-        const result = yield* agent.resolve();
-        if (yield* read('cancelled.json')) {
-          release();
-          return cancelled;
-        }
+        const { result } = observation;
         if (!result.commit) return pending;
         release();
         return { kind: 'reviewed', head: result.commit };

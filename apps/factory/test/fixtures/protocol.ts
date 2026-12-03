@@ -604,17 +604,19 @@ export async function runProtocol(
         try {
           git(worktree, 'rebase', '--onto', onto, parent);
         } catch {
-          writeFileSync(
-            join(worktree, 'shared.txt'),
-            config.restack.outcome === 'COMPLEX'
-              ? `export const behavior = () => 'resolved D and C behavior${state?.operation && state.operation !== operation ? ` ${operation}` : ''}';`
-              : `resolved D and C behavior${state?.operation && state.operation !== operation ? ` ${operation}` : ''}`
-          );
-          git(worktree, 'add', 'shared.txt');
-          execFileSync('git', ['-c', 'core.editor=true', 'rebase', '--continue'], {
-            cwd: worktree,
-            stdio: 'pipe',
-          });
+          if (!managedConflict || !config.stopManagedRebaseAtConflict) {
+            writeFileSync(
+              join(worktree, 'shared.txt'),
+              config.restack.outcome === 'COMPLEX'
+                ? `export const behavior = () => 'resolved D and C behavior${state?.operation && state.operation !== operation ? ` ${operation}` : ''}';`
+                : `resolved D and C behavior${state?.operation && state.operation !== operation ? ` ${operation}` : ''}`
+            );
+            git(worktree, 'add', 'shared.txt');
+            execFileSync('git', ['-c', 'core.editor=true', 'rebase', '--continue'], {
+              cwd: worktree,
+              stdio: 'pipe',
+            });
+          }
         }
         const head = git(worktree, 'rev-parse', 'HEAD');
         const conflictCount = records.filter(({ state }) => !state.automatic).length;

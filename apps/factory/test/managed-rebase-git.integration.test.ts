@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Deferred, Effect, Fiber } from 'effect';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { gitRebaseSource } from '../src/adapters/git/index.js';
-import { rebaseSourceContract } from './fixtures/rebase-contract.js';
+import { assertResolvedComparison, rebaseSourceContract } from './fixtures/rebase-contract.js';
 import { command, commands } from '../src/platform/index.js';
 
 async function repository() {
@@ -196,29 +196,37 @@ it.each([false, true])(
 );
 
 it('retains the resolved head without retaining a discarded target as topic history', async () => {
-  const { git, main, boundary, commit, source } = await repository();
-  await git(['switch', 'topic']);
+  const { git, main, boundary: olderTarget, commit, source } = await repository();
+  await git(['switch', '-c', 'conflict-topic', olderTarget]);
+  const boundary = await commit('former-only');
   const expectedHead = await commit('old-base', 'topic edits the file added by the old target');
-  await git(['push', 'origin', 'topic']);
+  await git(['push', 'origin', 'conflict-topic']);
   const comparison = { boundary, expectedHead, onto: main };
   expect(await Effect.runPromise(source.replay(comparison))).toEqual({ kind: 'conflict' });
 
-  const stillOnOldBase = await commit('attempted-resolution');
+  await git(['switch', '-c', 'partial', olderTarget]);
+  const droppedHistory = await commit('attempted-resolution');
+  await git(['switch', '--orphan', 'unrelated']);
+  const otherHistory = await commit('unrelated');
   await git(['switch', '-c', 'resolved', main]);
   const resolvedHead = await commit('old-base', 'topic edits the file added by the old target');
 
-  expect(await Effect.runPromise(source.retainResolution(comparison, expectedHead))).toBe(false);
-  expect(await Effect.runPromise(source.retainResolution(comparison, stillOnOldBase))).toBe(false);
-  expect(await Effect.runPromise(source.retainResolution(comparison, resolvedHead))).toBe(true);
+  await assertResolvedComparison({
+    source,
+    comparison,
+    droppedHistory,
+    otherHistory,
+    resolved: resolvedHead,
+  });
   await git(['switch', 'main']);
   await git(['branch', '-D', 'resolved']);
   await git(['reflog', 'expire', '--expire=now', '--all']);
   await git(['gc', '--prune=now']);
 
   expect(
-    await Effect.runPromise(source.publish('topic', expectedHead, resolvedHead, 'simple'))
+    await Effect.runPromise(source.publish('conflict-topic', expectedHead, resolvedHead, 'simple'))
   ).toBe('published');
-  expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(resolvedHead);
+  expect(await Effect.runPromise(source.remoteHead('conflict-topic'))).toBe(resolvedHead);
 });
 
 it.each(['simple', 'complex'] as const)(

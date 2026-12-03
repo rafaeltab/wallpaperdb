@@ -1,7 +1,11 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import type { Unavailable } from '../../src/capabilities/job/index.js';
-import type { RebaseHosting, RebaseSource } from '../../src/capabilities/rebase/index.js';
+import type {
+  RebaseHosting,
+  RebaseSource,
+  ReplayComparison,
+} from '../../src/capabilities/rebase/index.js';
 
 export function rebaseSourceContract(
   setup: () => Promise<{
@@ -51,6 +55,24 @@ export function rebaseSourceContract(
     ).toEqual({ kind: 'conflict' });
     expect(await Effect.runPromise(source.remoteHead(branch))).toBe(expectedHead);
   });
+}
+
+export async function assertResolvedComparison({
+  source,
+  comparison,
+  droppedHistory,
+  otherHistory,
+  resolved,
+}: {
+  source: RebaseSource;
+  comparison: ReplayComparison;
+  droppedHistory: string;
+  otherHistory: string;
+  resolved: string;
+}) {
+  for (const rejected of [comparison.expectedHead, droppedHistory, otherHistory])
+    expect(await Effect.runPromise(source.retainResolution(comparison, rejected))).toBe(false);
+  expect(await Effect.runPromise(source.retainResolution(comparison, resolved))).toBe(true);
 }
 
 interface HostingFixture {

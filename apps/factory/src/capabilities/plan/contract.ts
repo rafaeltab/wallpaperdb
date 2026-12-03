@@ -211,7 +211,8 @@ export interface ScheduleState {
   /** Durable active-slot claims for resumption or completed-stage continuation,
    * including uncertain sends, without another distinct admission. */
   readonly resuming?: readonly ResumeClaim[];
-  /** Reservations survive uncertain starts; only verified dependency handback releases them. */
+  /** Reservations survive uncertain starts. Release requires verified dependency handback
+   * or a definitive pre-launch rejection of a comparison affected by a managed rebase. */
   readonly admissions: readonly import('../job/index.js').Start[];
 }
 /** Atomic revision compare-and-set of controls and all admission reservations.

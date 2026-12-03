@@ -3707,6 +3707,67 @@ it('preserves a current recovery claim after receipt capacity has been observed'
   }
 });
 
+const rewrittenBase = 'c'.repeat(40);
+const managedBranch = 'factory/previous-pr';
+
+it.each([
+  { head: base, branch: managedBranch, release: true },
+  { head: rewrittenBase, branch: managedBranch, release: true },
+  { head: rewrittenBase, branch: 'different-branch', release: false },
+  { head: 'd'.repeat(40), branch: managedBranch, release: false },
+])('reconciles an unused reservation for $branch at $head', async ({ head, branch, release }) => {
+  const factory = fixture();
+  try {
+    factory.setIssues([]);
+    factory.rejectStart(1);
+    const admission = { issue: 1, base: head, prBase: branch, context: '' };
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          paused: false,
+          concurrency: 1,
+          allowance: 1,
+          admissions: [admission],
+          actions: [
+            {
+              state: 'published',
+              action: {
+                id: 'previous-rebase',
+                kind: 'rebase',
+                reason: 'Move the prerequisite onto main',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 43, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+              result: {
+                kind: 'published-pr',
+                pr: 43,
+                url: 'https://github.com/rafaeltab/wallpaperdb/pull/43',
+                head: rewrittenBase,
+                rebase: {
+                  branch: managedBranch,
+                  previousHead: base,
+                  previousTarget: 'old-base',
+                  target: 'main',
+                  onto: 'b'.repeat(40),
+                  previousChecks: [],
+                },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    const result = await factory.run((scheduler) => scheduler.tick(base));
+    expect(result.state.admissions).toEqual(release ? [] : [admission]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
 it.each([
   { kind: 'an explicit action', lateFailure: false, rejectedStart: false, optional: false },
   { kind: 'a retained selection', lateFailure: false, rejectedStart: false, optional: false },

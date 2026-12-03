@@ -1,4 +1,8 @@
-import { ManagedRebase, type RebaseOutcome } from '../src/capabilities/rebase/index.js';
+import {
+  ManagedRebase,
+  rebaseLineage,
+  type RebaseOutcome,
+} from '../src/capabilities/rebase/index.js';
 import { controlledPlanningSafetyLayer } from './fixtures/planning-safety.js';
 import { Time, ExecutionConfiguration } from '../src/capabilities/job/index.js';
 import { Effect, Layer, ManagedRuntime, Deferred } from 'effect';
@@ -14,6 +18,7 @@ import {
   SchedulerLive,
   StartupPermissions,
   assessPermissions,
+  publishedRebases,
   type PermissionObservations,
   ScheduleStore,
   ScheduleObservations,
@@ -3528,6 +3533,83 @@ it.each([
       const result = await ticking;
       expect(result.jobs).toHaveLength(result.state.admissions.length);
     }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('retains the publication order of reverse-listed retarget actions', async () => {
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+  let target = 'main';
+  const checks: ('failed' | 'pending' | 'passed')[] = ['failed', 'pending', 'passed'];
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, destination }) =>
+        Effect.sync(() => {
+          expect(topic).toEqual({ kind: 'pr', pr: 42, head: base });
+          if (destination.kind !== 'branch') throw new Error('Expected branch destination');
+          const previousTarget = target;
+          target = destination.branch;
+          const state = checks.shift();
+          if (!state) throw new Error('Unexpected retarget');
+          return {
+            kind: 'published',
+            result: {
+              pr: 42,
+              url,
+              branch: 'topic',
+              head: base,
+              previousHead: base,
+              previousTarget,
+              target,
+              onto: base,
+              previousChecks: [{ name: 'CI', state }],
+            },
+          } as const;
+        }),
+    }
+  );
+  factory.setAvailableCode([{ issue: 4, pr: 42, commit: base }], 42);
+  factory.proposeActions([
+    {
+      kind: 'rebase',
+      id: 'third',
+      reason: 'Return to the requested target',
+      dependsOn: ['second'],
+      topic: { kind: 'action', id: 'second' },
+      destination: { kind: 'branch', branch: 'alternate' },
+    },
+    {
+      kind: 'rebase',
+      id: 'second',
+      reason: 'Return to main for the comparison',
+      dependsOn: ['first'],
+      topic: { kind: 'action', id: 'first' },
+      destination: { kind: 'branch', branch: 'main' },
+    },
+    {
+      kind: 'rebase',
+      id: 'first',
+      reason: 'Move the existing PR onto the requested target',
+      dependsOn: [],
+      topic: { kind: 'pr', pr: 42, head: base },
+      destination: { kind: 'branch', branch: 'alternate' },
+    },
+  ]);
+  try {
+    const result = await factory.run((scheduler) => scheduler.tick(base));
+    const history = publishedRebases(result.state.actions ?? []);
+    expect(history).toHaveLength(3);
+    expect(
+      rebaseLineage(history, { pr: 42, branch: 'topic', head: base, target: 'alternate' })
+    ).toEqual([...history].reverse());
+    expect(history.map((publication) => publication.previousChecks[0]?.state)).toEqual([
+      'failed',
+      'pending',
+      'passed',
+    ]);
   } finally {
     await factory.runtime.dispose();
   }

@@ -125,16 +125,18 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         if (source.target !== previousTarget && source.target !== target)
           return failed('Topic PR was retargeted by another writer');
         if (source.head !== expectedHead) return pending;
-        if (source.target === target && source.targetHead !== onto)
+        const latestDestination =
+          source.target === target ? source.targetHead : yield* destinationHead(request, target);
+        if (latestDestination !== onto)
           return failed('Pinned destination comparison changed before publication');
         if ((yield* git.publish(branch, expectedHead, head)) === 'lease-rejected') return pending;
       }
 
       const readPublishedTopic = () =>
         Effect.gen(function* () {
+          if ((yield* git.remoteHead(branch)) !== head) return undefined;
           const current = yield* host.observe(request.topic.pr);
-          const remote = yield* git.remoteHead(branch);
-          return current.head === head && remote === head ? current : undefined;
+          return current.head === head ? current : undefined;
         });
       let current = yield* readPublishedTopic();
       if (!current) return pending;
@@ -158,6 +160,7 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       if (current.target !== target) {
         if (current.target !== previousTarget)
           return failed('Published PR was retargeted by another writer');
+        if ((yield* destinationHead(request, target)) !== verifiedDestination) return pending;
         yield* host.retarget(current.pr, target);
         verifiedDestination = yield* verifiedDestinationHead(request, target, onto, true);
         if (!verifiedDestination) return pending;

@@ -114,7 +114,13 @@ export function stageExecution(
       Effect.gen(function* () {
         const intent = comparisonIntent(original, request);
         const binding = yield* observe(intent, request);
-        if (binding.kind !== 'found' || binding.threadId !== request.threadId) return null;
+        if (binding.kind !== 'found' || binding.threadId !== request.threadId) {
+          if (intent.actionId && request.stage === 'publication' && !request.ciRepair)
+            return yield* Effect.fail(
+              new Unavailable({ operation: 'inspect-stage-binding', cause: binding.kind })
+            );
+          return null;
+        }
         const boundRun = binding.run;
         if (!boundRun) return null;
         return yield* Effect.tryPromise({

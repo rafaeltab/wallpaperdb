@@ -857,6 +857,31 @@ it('leaves a running-to-idle snapshot transition unverified until its completed 
       accepted: true,
     });
   }));
+
+it('reports unavailable first publication bindings separately from missing receipts', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const publication = { ...request, stage: 'publication' as const };
+    const explicit = { ...intent, actionId: 'explicit-action' };
+    const messages = [instruction(explicit, publication), response(explicit, host.base)];
+    await host.save({
+      overrides: { status: 'completed', worktreePath: join(host.directory, 'unavailable') },
+      messages,
+    });
+    expect(await Effect.runPromise(adapter.observe(explicit, publication))).toMatchObject({
+      kind: 'unverified',
+      status: 'completed',
+    });
+    expect(await Effect.runPromise(adapter.inspectStage(intent, publication))).toBeNull();
+    await expect(
+      Effect.runPromise(adapter.inspectStage(explicit, publication))
+    ).rejects.toMatchObject({
+      operation: 'inspect-stage-binding',
+    });
+    await host.save({ overrides: { status: 'completed' }, messages });
+    expect(await Effect.runPromise(adapter.inspectStage(explicit, publication))).toMatchObject({
+      accepted: true,
+    });
+  }));
 it.each([
   { stage: 'implementation' as const, skill: '$implement' },
   { stage: 'review' as const, skill: '$review-loop' },

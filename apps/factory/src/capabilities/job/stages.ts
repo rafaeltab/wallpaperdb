@@ -70,7 +70,7 @@ export function reconcileStages(
           .isIdle(observation.threadId, observation.run?.id ?? null)
           .pipe(Effect.catch(() => Effect.succeed(false)));
         // Receipt read or write failures leave the job available for another reconciliation.
-        if (idle && intent.actionId && observation.kind === 'found' && !authority.publication)
+        if (idle && intent.actionId && !authority.publication)
           yield* recoverLandedPublication(
             store,
             execution,

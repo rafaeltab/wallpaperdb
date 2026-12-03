@@ -743,7 +743,14 @@ it('releases an explicit job with verified landing and no accepted publication r
   }
 });
 
-it.each(['matching', 'different-head', 'missing', 'inspect-stage', 'save-control'] as const)(
+it.each([
+  'matching',
+  'different-head',
+  'missing',
+  'inspect-stage',
+  'save-control',
+  'unverified-checkout',
+] as const)(
   'reconciles an explicit job that lands before its receipt is observed, %s',
   async (receipt) => {
     const persisted = controlledStore();
@@ -785,14 +792,21 @@ it.each(['matching', 'different-head', 'missing', 'inspect-stage', 'save-control
         accepted: receipt !== 'missing',
         idle: true,
         landed: true,
-        inspectFailed: receipt === 'inspect-stage',
+        inspectFailed: receipt === 'inspect-stage' || receipt === 'unverified-checkout',
+        checkoutUnverified: receipt === 'unverified-checkout',
         prCommit: receipt === 'different-head' ? 'c'.repeat(40) : commit,
       });
-      if (receipt === 'inspect-stage' || receipt === 'save-control') {
-        await expect(f.status()).rejects.toMatchObject({ operation: receipt });
+      if (
+        receipt === 'inspect-stage' ||
+        receipt === 'save-control' ||
+        receipt === 'unverified-checkout'
+      ) {
+        await expect(f.status()).rejects.toMatchObject({
+          operation: receipt === 'save-control' ? 'save-control' : 'inspect-stage',
+        });
         expect(f.releases).toEqual([]);
         expect((await Effect.runPromise(store.readControl())).retirement).toBeUndefined();
-        f.state({ inspectFailed: false });
+        f.state({ inspectFailed: false, checkoutUnverified: false });
       }
       const retired = await f.status();
       expect(retired).toMatchObject({ delivery: { landed: true, active: false } });

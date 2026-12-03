@@ -100,16 +100,6 @@ export function actionRunner(
           const { pr, head } = result;
           expected = { kind: 'pr', pr, head, issue: reference.issue, includes: reference.includes };
         }
-        if (
-          expected.kind === 'pr' &&
-          plan.some(
-            ({ action, state }) =>
-              action.kind === 'ci-repair' &&
-              action.pr === expected.pr &&
-              (state === 'queued' || state === 'running')
-          )
-        )
-          return { kind: 'blocked' } as const;
         const includeCodeFromIssues = includedIssues(action);
         const facts = yield* issues.inspect(action.issue, {
           includeCodeFromIssues,
@@ -128,6 +118,7 @@ export function actionRunner(
         if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase) {
           if (
             expected.kind === 'pr' &&
+            !repairPending(expected.pr, plan) &&
             (yield* implementationBaseSuperseded(issues, expected.pr, expected.head))
           )
             return { kind: 'failed', reason: 'Proposed PR base was superseded' } as const;
@@ -210,6 +201,13 @@ function pullResult(reference: PullInput, plan: readonly ActionRecord[]) {
   if (reference.kind === 'pr') return reference;
   const result = publicationFor(reference.id, plan);
   return result && { kind: 'pr' as const, pr: result.pr, head: result.head };
+}
+
+function repairPending(pr: number, plan: readonly ActionRecord[]) {
+  return plan.some(
+    ({ action, state }) =>
+      action.kind === 'ci-repair' && action.pr === pr && (state === 'queued' || state === 'running')
+  );
 }
 
 function implementationPublication(id: string, plan: readonly ActionRecord[]) {

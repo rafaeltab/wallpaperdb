@@ -5096,7 +5096,7 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
       scheduler.configure({
         revision: -1,
         concurrency: 2,
-        allowance: 1,
+        allowance: 2,
         paused: false,
       })
     );
@@ -5176,6 +5176,29 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
     expect(repair()?.state).toBe('running');
     expect(f.launches).toEqual([]);
 
+    // A settings change can make the original comparison usable again while
+    // the repair still waits for a new passing result on its own dependency.
+    f.setIssues([
+      issue(1),
+      { ...issue(2), blockers: [1], blockersReady: false },
+      {
+        ...issue(3),
+        blockers: [1],
+        prerequisite: { base: failed, prBase: 'topic', evidence: 'Reusable passing CI' },
+      },
+    ]);
+    f.setAvailableCode([{ issue: 1, pr: 42, commit: failed }], 42);
+    f.setObservedBase({ open: true, head: failed });
+    f.proposeActions([
+      {
+        ...implementationAction('previous-pass', 3, ['moved']),
+        base: { kind: 'action', id: 'moved', issue: 1 },
+      },
+    ]);
+    await tick();
+    expect(repair()?.state).toBe('running');
+    expect(f.launches).toEqual([3]);
+
     observation = { kind: 'passing', head: repaired };
     f.setObservedBase({ open: true, head: repaired });
     f.setAvailableCode([{ issue: 1, pr: 42, commit: repaired }], 42);
@@ -5194,7 +5217,10 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
       result: { pr: 42, head: repaired },
     });
     await tick();
-    expect(f.snapshot().admissions).toMatchObject([{ issue: 2, base: repaired }]);
+    expect(f.snapshot().admissions).toMatchObject([
+      { issue: 3, base: failed },
+      { issue: 2, base: repaired },
+    ]);
 
     await f.reopen();
     expect(repair()).toMatchObject({ state: 'published', result: { head: repaired } });

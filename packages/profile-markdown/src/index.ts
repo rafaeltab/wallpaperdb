@@ -1,4 +1,4 @@
-import type { Definition, Nodes, Root } from "mdast";
+import type { Definition, Image, ImageReference, Link, LinkReference, Nodes, Root } from "mdast";
 import { defaultSchema, type Options as SanitizeSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -100,46 +100,64 @@ function validateTree(root: Root): ProfileMarkdownValidation {
   const nodes = flatten(root);
   const definitions = definitionsIn(nodes);
   for (const node of nodes) {
-    if (!allowedNodes.has(node.type)) {
-      errors.push({
-        code: "unsupported-syntax",
-        message: "This Markdown syntax is not supported.",
-      });
-    }
-    const definition =
-      node.type === "linkReference" || node.type === "imageReference"
-        ? definitions.get(node.identifier.toUpperCase())
-        : undefined;
-    const target = "url" in node ? node.url : definition?.url;
-    if (
-      (node.type === "link" || node.type === "linkReference") &&
-      flatten(node).some((child) => child.type === "image" || child.type === "imageReference")
-    ) {
-      errors.push({
-        code: "unsupported-syntax",
-        message: "Wallpaper images cannot be used as link labels. Add a separate text link.",
-      });
-    }
-    if (
-      (node.type === "link" || node.type === "linkReference") &&
-      (!target || !normalizeProfileLink(target))
-    ) {
-      errors.push({
-        code: "invalid-link",
-        message: "Links must use absolute HTTPS URLs without credentials.",
-      });
-    }
-    if (
-      node.type === "definition" &&
-      !normalizeProfileLink(node.url) &&
-      !wallpaperTarget(node.url)
-    ) {
-      errors.push({
-        code: "invalid-link",
-        message: "Links must use absolute HTTPS URLs without credentials.",
-      });
-    }
-    if (node.type === "image" || node.type === "imageReference") {
+    validateNode(node, definitions, errors, wallpaperIds);
+  }
+  return errors.length > 0
+    ? { valid: false, errors }
+    : { valid: true, wallpaperIds: [...wallpaperIds] };
+}
+
+function validationTarget(
+  node: Link | LinkReference | Image | ImageReference,
+  definitions: ReadonlyMap<string, Definition>
+): string | undefined {
+  const definition =
+    node.type === "linkReference" || node.type === "imageReference"
+      ? definitions.get(node.identifier.toUpperCase())
+      : undefined;
+  return "url" in node ? node.url : definition?.url;
+}
+
+function invalidLinkIssue(): ProfileMarkdownIssue {
+  return {
+    code: "invalid-link",
+    message: "Links must use absolute HTTPS URLs without credentials.",
+  };
+}
+
+function validateLink(
+  node: Link | LinkReference,
+  target: string | undefined,
+  errors: ProfileMarkdownIssue[]
+): void {
+  if (flatten(node).some((child) => child.type === "image" || child.type === "imageReference")) {
+    errors.push({
+      code: "unsupported-syntax",
+      message: "Wallpaper images cannot be used as link labels. Add a separate text link.",
+    });
+  }
+  if (!target || !normalizeProfileLink(target)) errors.push(invalidLinkIssue());
+}
+
+function validateNode(
+  node: Nodes,
+  definitions: ReadonlyMap<string, Definition>,
+  errors: ProfileMarkdownIssue[],
+  wallpaperIds: Set<string>
+): void {
+  switch (node.type) {
+    case "link":
+    case "linkReference":
+      validateLink(node, validationTarget(node, definitions), errors);
+      break;
+    case "definition":
+      if (!normalizeProfileLink(node.url) && !wallpaperTarget(node.url)) {
+        errors.push(invalidLinkIssue());
+      }
+      break;
+    case "image":
+    case "imageReference": {
+      const target = validationTarget(node, definitions);
       const id = target ? wallpaperTarget(target) : null;
       if (id) wallpaperIds.add(id);
       else
@@ -148,11 +166,16 @@ function validateTree(root: Root): ProfileMarkdownValidation {
           message:
             "Images must reference your published wallpapers using wallpaper:<wallpaper-id>.",
         });
+      break;
     }
+    default:
+      if (!allowedNodes.has(node.type)) {
+        errors.push({
+          code: "unsupported-syntax",
+          message: "This Markdown syntax is not supported.",
+        });
+      }
   }
-  return errors.length > 0
-    ? { valid: false, errors }
-    : { valid: true, wallpaperIds: [...wallpaperIds] };
 }
 
 export interface ProfileLinkDestination {
@@ -160,12 +183,16 @@ export interface ProfileLinkDestination {
   hostname: string;
 }
 
-export function normalizeProfileLink(target: string): ProfileLinkDestination | null {
-  if (!/^https:\/\//i.test(target)) return null;
+function hasInvalidLinkCharacter(target: string): boolean {
   for (const character of target) {
     const code = character.charCodeAt(0);
-    if (code <= 32 || (code >= 127 && code <= 159) || character === "\\") return null;
+    if (code <= 32 || (code >= 127 && code <= 159) || character === "\\") return true;
   }
+  return false;
+}
+
+export function normalizeProfileLink(target: string): ProfileLinkDestination | null {
+  if (!/^https:\/\//i.test(target) || hasInvalidLinkCharacter(target)) return null;
   // Even empty credentials are misleading when displayed as an external destination.
   if (target.slice(8).split(/[/?#]/, 1)[0]?.includes("@")) return null;
   try {
@@ -198,6 +225,21 @@ export const profileMarkdownSanitizeSchema: SanitizeSchema = {
   protocols: { ...defaultSchema.protocols, href: ["https"] },
 };
 
+function annotateWallpaperImage(
+  node: Image | ImageReference,
+  definitions: ReadonlyMap<string, Definition>
+): void {
+  const target =
+    node.type === "image" ? node.url : definitions.get(node.identifier.toUpperCase())?.url;
+  const id = target ? wallpaperTarget(target) : null;
+  if (!id) return; // validateTree has already rejected invalid image targets.
+  node.data = {
+    hName: "span",
+    hProperties: { dataWallpaperId: id },
+    hChildren: [{ type: "text", value: node.alt ?? "" }],
+  };
+}
+
 /** Apply after remark-gfm. Public rendering validates syntax without an authoring length limit. */
 export const remarkProfileMarkdown: Plugin<[], Root> = () => (tree) => {
   const result = validateTree(tree);
@@ -210,15 +252,7 @@ export const remarkProfileMarkdown: Plugin<[], Root> = () => (tree) => {
       if (destination) node.url = destination.href;
     }
     if (node.type === "image" || node.type === "imageReference") {
-      const target =
-        node.type === "image" ? node.url : definitions.get(node.identifier.toUpperCase())?.url;
-      const id = target ? wallpaperTarget(target) : null;
-      if (!id) continue; // validateTree has already rejected invalid image targets.
-      node.data = {
-        hName: "span",
-        hProperties: { dataWallpaperId: id },
-        hChildren: [{ type: "text", value: node.alt ?? "" }],
-      };
+      annotateWallpaperImage(node, definitions);
     }
   }
 };

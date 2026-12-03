@@ -6,6 +6,15 @@ import {
 } from "../src/index.js";
 
 describe("Profile Markdown policy", () => {
+  it("reports all violations in an invalid link with an image label in document order", () => {
+    const result = validateProfileMarkdown("[![cover](photo:one)](http://example.com)");
+
+    expect(result).toMatchObject({
+      valid: false,
+      errors: [{ code: "unsupported-syntax" }, { code: "invalid-link" }, { code: "invalid-image" }],
+    });
+  });
+
   it("checks only rendered image references against the first case-insensitive definition", () => {
     const source =
       "![photo][WALL]\n\n[wall]: wallpaper:first\n\n[wall]: wallpaper:second\n\n[unused]: wallpaper:third";

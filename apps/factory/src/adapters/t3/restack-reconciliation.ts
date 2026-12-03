@@ -100,8 +100,8 @@ export function recoveryReconciliation(
       if (previous?.phase === phase && !worker.acknowledged) {
         const claimed = await journal.read(`reconciliation-send-${previous.index}.json`);
         if (claimed) return display(previous);
-        // A legacy count can be replaced only for the same provider run.
-        if (previous.runId === worker.runId && previous.ordinal <= worker.ordinal) {
+        // The fresh provider ordinal may differ from a legacy count for the same run.
+        if (previous.runId === worker.runId) {
           await deliver(previous, worker.ordinal, signal);
           return display(previous);
         }

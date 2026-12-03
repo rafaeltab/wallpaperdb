@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { mcpCall } from './questions.js';
 
 const ordinal = z.number().int().positive();
+const maxRecentRuns = 50;
 export const latestRunFields = {
   latestRunId: z.string().nullable(),
   latestRunOrdinal: ordinal.nullish(),
@@ -27,20 +28,26 @@ export async function readLatestRun(
   if (!config.mcpEndpoint || !config.mcpAuthorizationFile) return undefined;
 
   // The CLI summary carries the thread's run count; MCP carries the per-run ordinal.
-  const details = runDetails.safeParse(
-    await mcpCall(
-      config,
-      't3_thread_read',
-      { threadId, view: 'activity', limit: 1, runLimit: 1, maxCharsPerItem: 1 },
-      signal
-    )
-  );
-  if (
-    !details.success ||
-    details.data.thread.threadId !== threadId ||
-    details.data.thread.latestRunId !== latestRunId
-  )
-    return undefined;
-  const run = details.data.recentRuns.find((entry) => entry.runId === latestRunId);
+  const recent = async (runLimit: number) => {
+    const details = runDetails.parse(
+      await mcpCall(
+        config,
+        't3_thread_read',
+        { threadId, view: 'activity', limit: 1, runLimit, maxCharsPerItem: 1 },
+        signal
+      )
+    );
+    return details.thread.threadId === threadId && details.thread.latestRunId === latestRunId
+      ? details.recentRuns
+      : [];
+  };
+  const first = await recent(1);
+  const matching = first.find((entry) => entry.runId === latestRunId);
+  // Hidden runs can rank above the shell's latest run in the raw ordinal window.
+  const run =
+    matching ??
+    (first.length
+      ? (await recent(maxRecentRuns)).find((entry) => entry.runId === latestRunId)
+      : undefined);
   return run && { id: run.runId, ordinal: run.ordinal };
 }

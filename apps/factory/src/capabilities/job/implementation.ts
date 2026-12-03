@@ -9,6 +9,8 @@ import {
   hasAnsweredQuestion,
   stageRunOrder,
   answerRunCurrent,
+  replacesRunOrder,
+  retainedRunOrder,
   retainInitialStage,
 } from './stages.js';
 import {
@@ -163,7 +165,11 @@ export const JobLive = Layer.effect(
           if ((yield* store.readControl()).revision !== before.revision)
             return yield* observe(intent, investigationOwned);
           const cancelled = (yield* store.readControl()).cancelled;
-          if (cancelled && observation.kind === 'found')
+          if (
+            cancelled &&
+            (observation.kind === 'found' ||
+              (observation.kind === 'unverified' && observation.ownershipVerified))
+          )
             yield* execution.interrupt(activeIntent, observation.threadId);
           // Backfill existing publications from the issue adapter, including failed CI.
           // This association is ownership evidence and does not assert readiness.
@@ -831,7 +837,7 @@ function retainAnswerWait(
       const previous = control.answerWait;
       const observedRun = observation.run;
       if (observedRun && !currentAnswerRun(stage, control, observedRun)) return;
-      const run = observedRun && { id: observedRun.id, ordinal: observedRun.ordinal };
+      const run = retainedRunOrder(observedRun);
       const isClosed = (id: string) =>
         observation.closedQuestions?.includes(id) || observation.answeredQuestions?.includes(id);
       let next = previous;
@@ -860,11 +866,7 @@ function retainAnswerWait(
           question: previous?.index === stage.index ? previous.question : undefined,
           closed: true,
         };
-      } else if (
-        observedRun?.ordinalSource === 'provider' &&
-        previous?.run?.id === observedRun.id &&
-        observedRun.ordinal > previous.run.ordinal
-      ) {
+      } else if (previous && replacesRunOrder(previous.run, run)) {
         next = { ...previous, run };
       }
       if (JSON.stringify(next) === JSON.stringify(previous)) return;

@@ -98,6 +98,11 @@ const waitSchema = z
     continuation: stageSchema.optional(),
   })
   .strict();
+const runOrder = z.object({
+  id: z.string(),
+  ordinal: z.number().int().positive(),
+  ordinalSource: z.literal('provider').optional(),
+});
 const controlSchema = z
   .object({
     retirement: z
@@ -183,7 +188,7 @@ const controlSchema = z
     answerWait: z
       .object({
         index: z.number().int().nonnegative(),
-        run: z.object({ id: z.string(), ordinal: z.number().int().positive() }).optional(),
+        run: runOrder.optional(),
         question: z
           .object({
             id: z.string(),
@@ -198,7 +203,7 @@ const controlSchema = z
       .object({
         closed: z.boolean().optional(),
         index: z.number().int().nonnegative(),
-        run: z.object({ id: z.string(), ordinal: z.number().int().positive() }).optional(),
+        run: runOrder.optional(),
         question: z.object({
           id: z.string(),
           text: z.string(),

@@ -202,6 +202,17 @@ ${receiptInstructions(intent, 'implementation')}`,
             ).trim();
             await verifyObservedHead(worktree, intent, thread.threadId, repair, signal);
             if (branch !== intent.branch) return unverified();
+            if (
+              thread.latestRunId &&
+              !run &&
+              (config.observations || (config.mcpEndpoint && config.mcpAuthorizationFile))
+            )
+              return {
+                kind: 'unverified',
+                ownershipVerified: true,
+                threadId: thread.threadId,
+                status: thread.status,
+              };
             const questions = await questionObservation(config, thread, signal, intent.id);
             return {
               ...questions,

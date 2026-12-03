@@ -10,7 +10,9 @@ import {
   type Issues,
   type JobStore,
   type Observation,
+  type ObservedRun,
   type PullRequestObservation,
+  type RunOrder,
   type StageEvidence,
   type StageRequest,
   type Time,
@@ -313,7 +315,11 @@ export function associateStage(
       current?.index !== request.index ||
       control.cancelled ||
       control.released ||
-      !stageRunOrder(current, control, { id: evidence.runId, ordinal: evidence.ordinal })
+      !stageRunOrder(current, control, {
+        id: evidence.runId,
+        ordinal: evidence.ordinal,
+        ordinalSource: evidence.ordinalSource,
+      })
     )
       return null;
     if (!(yield* store.bindRun(request, evidence.runId, evidence.ordinal))) return null;
@@ -484,7 +490,7 @@ function associatedRun(
 export function stageRunOrder(
   waiting: StageRequest,
   control: import('./contract.js').Control,
-  run: { readonly id: string; readonly ordinal: number }
+  run: RunOrder
 ) {
   const retained =
     waiting.ordinal === undefined
@@ -509,20 +515,30 @@ export function stageRunOrder(
   );
 }
 
-export function runNotOlder(
-  prior: { readonly id: string; readonly ordinal: number } | undefined,
-  run: { readonly id: string; readonly ordinal: number }
-) {
+export function runNotOlder(prior: RunOrder | undefined, run: RunOrder) {
   return (
-    !prior || run.ordinal > prior.ordinal || (run.ordinal === prior.ordinal && run.id === prior.id)
+    !prior ||
+    run.ordinal > prior.ordinal ||
+    (run.id === prior.id && (run.ordinal === prior.ordinal || replacesRunOrder(prior, run)))
   );
 }
 
-/** T3 can move a queued run forward. Only a provider ordinal can supersede an earlier value for the same run. */
-export function answerRunCurrent(
-  prior: import('./contract.js').RunOrder | undefined,
-  run: import('./contract.js').ObservedRun
-) {
+export function retainedRunOrder(run: ObservedRun | undefined): RunOrder | undefined {
+  if (!run) return undefined;
+  const { id, ordinal, ordinalSource } = run;
+  return { id, ordinal, ...(ordinalSource && { ordinalSource }) };
+}
+
+/** A provider ordinal corrects a legacy count for the same run. Verified ordinals only move forward. */
+export function replacesRunOrder(prior: RunOrder | undefined, run: RunOrder | undefined) {
+  return (
+    run?.ordinalSource === 'provider' &&
+    (!prior ||
+      (run.id === prior.id && (prior.ordinalSource === undefined || run.ordinal > prior.ordinal)))
+  );
+}
+
+export function answerRunCurrent(prior: RunOrder | undefined, run: RunOrder) {
   return (
     runNotOlder(prior, run) &&
     (!prior ||
@@ -572,11 +588,23 @@ function suspension(
     const repaired = yield* adoptManualRepair(store, waiting, observation, control);
     if (repaired) return adoptedDelivery(repaired, observation);
     if (observation.question) {
-      if (changedPark(control, waiting, observation.question))
+      const changed = changedPark(control, waiting, observation.question);
+      const run = retainedRunOrder(observation.run);
+      if (changed || replacesRunOrder(control.parked?.run, run))
         yield* store.saveControl({
           ...control,
           revision: control.revision + 1,
-          parked: { index: waiting.index, run: observation.run, question: observation.question },
+          parked: {
+            index: waiting.index,
+            run,
+            question: {
+              ...observation.question,
+              startedAt:
+                observation.question.startedAt ??
+                (changed ? undefined : control.parked?.question.startedAt),
+            },
+            closed: changed ? undefined : control.parked?.closed,
+          },
         });
       return {
         stage: waiting.stage,

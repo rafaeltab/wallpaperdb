@@ -34,7 +34,7 @@ export function githubCiRepairChecks(
         head === comparison.head &&
         !current.failingNames?.length
       )
-        return { kind: 'pending' } as const;
+        return { kind: 'pending', comparisonOpen: true } as const;
       if ((yield* source.remoteHead(branch)) !== head) return { kind: 'pending' } as const;
       if (changedTarget || (!checkPassingHead && head !== comparison.head)) return superseded;
       if (
@@ -63,7 +63,11 @@ export function githubCiRepairChecks(
             author: current.author,
             rawFailure,
           } as const)
-        : ({ kind: 'pending', rawFailure } as const);
+        : ({
+            kind: 'pending',
+            rawFailure,
+            comparisonOpen: head === comparison.head ? true : undefined,
+          } as const);
     }).pipe(
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.observe-ci-repair')

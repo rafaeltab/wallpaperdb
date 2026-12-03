@@ -112,6 +112,8 @@ export type ActionRecord = {
       /** Latest authoritative observation restoring this previously managed comparison. */
       readonly repairObservedRevision?: number;
       readonly repairObservedHead?: string;
+      /** Latest authoritative observation of the comparison's open or closed state. */
+      readonly repairConfirmedRevision?: number;
       /** Failures on known comparisons observed without selecting them for repair. */
       readonly observedFailures?: readonly CiFailureObservation[];
       /** The PR closed. Check for reopening separately from active repairs. */

@@ -90,6 +90,7 @@ async function finishWithJobApi(
 					CAPTURE_SOURCE_FILES: undefined,
 					CAPTURE_TURBO_SUMMARIES: undefined,
 					CAPTURE_TURBO_CACHE_OVERRIDE_STEP: undefined,
+					CAPTURE_DOCKER_BUILDS: undefined,
 					CI_PERFORMANCE_CAPTURE_DIR: undefined,
 					no_proxy: "127.0.0.1",
 					...env,
@@ -104,6 +105,198 @@ async function finishWithJobApi(
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 	}
 }
+
+it("archives Docker build and layer timings even when a build fails", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+	const started = "2026-12-03T17:00:04.100Z";
+	const completed = "2026-12-03T17:00:04.300Z";
+	const old = {
+		ref: "default/default/old-build",
+		created_at: "2026-12-03T16:59:59Z",
+		status: "Completed",
+	};
+	const success = {
+		ref: "default/default/asset-build",
+		name: "apps/asset/Dockerfile.dev (testing)",
+		created_at: "2026-12-03T17:00:04Z",
+		completed_at: "2026-12-03T17:00:05Z",
+		status: "Completed",
+		total_steps: 2,
+		completed_steps: 2,
+		cached_steps: 1,
+	};
+	const failure = {
+		ref: "default/default/web-build",
+		name: "apps/web/Dockerfile.dev (testing)",
+		created_at: "2026-12-03T17:00:05Z",
+		completed_at: "2026-12-03T17:00:06Z",
+		status: "Error",
+		total_steps: 2,
+		completed_steps: 1,
+		cached_steps: 0,
+	};
+	try {
+		writeFileSync(
+			join(directory, ".start.json"),
+			JSON.stringify({
+				clock: { timestamp: "2026-12-03T17:00:00.001Z", monotonic_us: 123 },
+				profile: "full",
+			}),
+		);
+		writeFileSync(join(directory, ".sampler-stopped"), "");
+		writeFileSync(
+			join(directory, "history"),
+			[old, success, failure]
+				.map((record) => JSON.stringify(record))
+				.join("\n"),
+		);
+		writeFileSync(
+			join(directory, "asset-build"),
+			[
+				{
+					vertexes: [
+						{ digest: "sha256:cached", name: "COPY package.json .", started },
+						{
+							digest: "sha256:executed",
+							name: "RUN pnpm install",
+							started,
+							completed,
+						},
+					],
+				},
+				{
+					vertexes: [{ digest: "sha256:cached", completed, cached: true }],
+					logs: [{ data: "build output should not be archived" }],
+				},
+			]
+				.map((event) => JSON.stringify(event))
+				.join("\n"),
+		);
+		writeFileSync(
+			join(directory, "web-build"),
+			JSON.stringify({
+				vertexes: [
+					{
+						digest: "sha256:failed",
+						name: "RUN exit 9",
+						started: "2026-12-03T17:00:05.001Z",
+						completed: "2026-12-03T17:00:05.005Z",
+						error: "process failed with secret-bearing error details",
+					},
+				],
+			}),
+		);
+		writeFileSync(
+			join(directory, "docker"),
+			`#!/bin/sh
+case "$3" in
+  ls) cat "$DOCKER_FIXTURE/history" ;;
+  logs)
+    for arg in "$@"; do ref=$arg; done
+    cat "$DOCKER_FIXTURE/$ref" >&2
+    [ "$ref" != web-build ] || exit 1
+    ;;
+  *) exit 2 ;;
+esac
+`,
+			{ mode: 0o755 },
+		);
+		const { files } = await finishWithJobApi(
+			directory,
+			(response) => response.writeHead(404).end(),
+			{
+				CI_PERFORMANCE_CAPTURE_DIR: directory,
+				CAPTURE_DOCKER_BUILDS: "true",
+				CAPTURE_WORKLOAD_STATUS: "failure",
+				DOCKER_FIXTURE: directory,
+				PATH: `${directory}:${process.env.PATH}`,
+			},
+		);
+		expect(files["manifest.json"]).toMatchObject({
+			workload_status: "failure",
+			sources: { "docker-builds.json": "partial" },
+		});
+		expect(files["docker-builds.json"].builds).toEqual([
+			{
+				...success,
+				vertices: [
+					{
+						digest: "sha256:cached",
+						name: "COPY package.json .",
+						started_at: started,
+						completed_at: completed,
+						cached: true,
+						failed: false,
+					},
+					{
+						digest: "sha256:executed",
+						name: "RUN pnpm install",
+						started_at: started,
+						completed_at: completed,
+						cached: false,
+						failed: false,
+					},
+				],
+				vertices_status: "available",
+			},
+			{
+				...failure,
+				vertices: [
+					{
+						digest: "sha256:failed",
+						name: "RUN exit 9",
+						started_at: "2026-12-03T17:00:05.001Z",
+						completed_at: "2026-12-03T17:00:05.005Z",
+						cached: null,
+						failed: true,
+					},
+				],
+				vertices_status: "partial",
+			},
+		]);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+it("keeps runner data when the Docker builder has no available history", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+	const metadata = { visible_vcpus: 4 };
+	try {
+		writeFileSync(
+			join(directory, ".start.json"),
+			JSON.stringify({
+				clock: { timestamp: "2026-12-03T17:00:00Z", monotonic_us: 123 },
+				profile: "full",
+			}),
+		);
+		writeFileSync(join(directory, ".sampler-stopped"), "");
+		writeFileSync(
+			join(directory, "runner-metadata.json"),
+			JSON.stringify(metadata),
+		);
+		writeFileSync(join(directory, "docker"), "#!/bin/sh\nexit 1\n", {
+			mode: 0o755,
+		});
+		const { files, stdout } = await finishWithJobApi(
+			directory,
+			(response) => response.writeHead(404).end(),
+			{
+				CI_PERFORMANCE_CAPTURE_DIR: directory,
+				CAPTURE_DOCKER_BUILDS: "true",
+				PATH: `${directory}:${process.env.PATH}`,
+			},
+		);
+		expect(stdout).toContain("No Docker build history was available");
+		expect(files["manifest.json"].sources["docker-builds.json"]).toBe(
+			"missing",
+		);
+		expect(files["docker-builds.json"]).toBeUndefined();
+		expect(files["runner-metadata.json"]).toEqual(metadata);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
 
 it("keeps complete Turbo summaries and reports an interrupted summary after a failed workload", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));

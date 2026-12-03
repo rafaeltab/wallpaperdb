@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import type { CleanRebase } from '../../capabilities/rebase/index.js';
+import { comparisonChanged, type CleanRebase } from '../../capabilities/rebase/index.js';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { contextualPromise as githubPromise, runInContext } from './context.js';
 import { command } from '../../platform/index.js';
@@ -47,7 +47,9 @@ export function githubIssues(
       command('gh', args, config.project, signal).then((text) =>
         ['edit', 'comment'].includes(args[1]) ? null : text.trim() ? JSON.parse(text) : null
       ));
-  const managedRebases = config.managedRebases ?? Effect.succeed([]);
+  const managedRebases = (config.managedRebases ?? Effect.succeed([])).pipe(
+    Effect.map((rebases) => rebases.filter(comparisonChanged))
+  );
   const joins = config.joins
     ? prerequisiteJoin(
         config.project,

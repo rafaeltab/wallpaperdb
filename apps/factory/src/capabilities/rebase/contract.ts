@@ -18,8 +18,15 @@ export interface PullComparison {
   readonly checks: readonly CheckEvidence[];
 }
 
+export type TargetHistory =
+  | { readonly kind: 'observed'; readonly previousHeads: readonly string[] }
+  | { readonly kind: 'changed' }
+  | { readonly kind: 'incomplete' };
+
 export interface RebaseHosting {
   observe(pr: number): Effect.Effect<PullComparison, Unavailable>;
+  /** Observe old target rewrites tied to this exact PR comparison and target assignment. */
+  targetHistory(topic: PullComparison): Effect.Effect<TargetHistory, Unavailable>;
   retarget(pr: number, branch: string): Effect.Effect<void, Unavailable>;
 }
 export const RebaseHosting = Context.Service<RebaseHosting>('wallpaperdb.factory.RebaseHosting');
@@ -32,6 +39,8 @@ export interface ReplayComparison {
 
 export interface RebaseSource {
   remoteHead(branch: string): Effect.Effect<string | undefined, Unavailable>;
+  /** Return the unique most recent common ancestor of the topic and any known
+   * old base head. Return undefined for missing or incomparable boundaries. */
   boundary(
     topic: string,
     oldBaseHeads: readonly string[]

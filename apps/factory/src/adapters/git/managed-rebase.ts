@@ -148,6 +148,7 @@ export function gitRebaseSource(project: string): RebaseSource {
               '--porcelain',
               '--no-follow-tags',
               '--no-recurse-submodules',
+              '--no-verify',
               `--force-with-lease=${name}:${expected}`,
               'origin',
               `${head}:${name}`,

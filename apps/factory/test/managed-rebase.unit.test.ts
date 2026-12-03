@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import type {
   PullComparison,
   RebaseHosting,
+  RebaseRequest,
   RebaseSource,
 } from '../src/capabilities/rebase/index.js';
 import { managedRebase } from '../src/capabilities/rebase/index.js';
@@ -57,12 +58,21 @@ function fixture(replayHead = replayed, sameTarget = false) {
   let externalHead: string | undefined;
   let onDestinationRead: (() => void) | undefined;
   let onTopicRead: (() => void) | undefined;
+  let onEditGuard: (() => void) | undefined;
   let onBoundaryRead: (() => void) | undefined;
   let onTopicRefRead: (() => void) | undefined;
   let historyIncomplete = false;
   let previousTargetHeads: string[] = [];
   let pushes = 0;
   let edits = 0;
+  let destinationOpen = true;
+  const destination = () => ({
+    ...topic,
+    pr: 43,
+    branch: 'main',
+    head: remote.get('main') ?? base,
+    open: destinationOpen,
+  });
   const observeTopic = Effect.sync(() => {
     const change = onTopicRead;
     onTopicRead = undefined;
@@ -70,9 +80,15 @@ function fixture(replayHead = replayed, sameTarget = false) {
     return topic;
   });
   const host: RebaseHosting = {
-    observe: () => observeTopic,
-    observeForWrite: (_pr, target) =>
-      Effect.map(observeTopic, (topic) => ({ topic, destinationHead: remote.get(target) })),
+    observe: (pr) => (pr === 43 ? Effect.sync(destination) : observeTopic),
+    observeComparison: (_pr, target, destinationPr) =>
+      Effect.map(observeTopic, (topic) => ({
+        topic,
+        destinationHead:
+          destinationPr === undefined || (destinationPr === 43 && destinationOpen)
+            ? remote.get(target)
+            : undefined,
+      })),
     targetHistory: (observed) =>
       Effect.sync(() => {
         if (
@@ -86,15 +102,25 @@ function fixture(replayHead = replayed, sameTarget = false) {
         if (historyIncomplete) return { kind: 'incomplete' };
         return { kind: 'observed', previousHeads: previousTargetHeads };
       }),
-    retarget: (_pr, branch) =>
+    retarget: ({ branch, head, previousTarget, target, destinationHead, destinationPr }) =>
       Effect.gen(function* () {
+        onEditGuard?.();
+        if (
+          topic.branch !== branch ||
+          topic.head !== head ||
+          topic.target !== previousTarget ||
+          remote.get(target) !== destinationHead ||
+          (destinationPr !== undefined && !destinationOpen)
+        )
+          return false;
         edits++;
-        if (destinationAfterRetarget) remote.set(branch, destinationAfterRetarget);
-        topic = { ...topic, target: branch, targetHead: remote.get(branch) ?? base };
+        if (destinationAfterRetarget) remote.set(target, destinationAfterRetarget);
+        topic = { ...topic, target, targetHead: remote.get(target) ?? base };
         previousTargetHeads = [];
         historyIncomplete = false;
         if (retargetLost)
           yield* new Unavailable({ operation: 'lost-retarget-response', cause: null });
+        return true;
       }),
   };
   const source: RebaseSource = {
@@ -186,6 +212,12 @@ function fixture(replayHead = replayed, sameTarget = false) {
     duringTopicRead: (change: () => void) => {
       onTopicRead = change;
     },
+    beforeGuardedEdit: (change: () => void) => {
+      onEditGuard = change;
+    },
+    closeDestinationPr: () => {
+      destinationOpen = false;
+    },
     duringBoundaryRead: (change: () => void) => {
       onBoundaryRead = change;
     },
@@ -195,10 +227,10 @@ function fixture(replayHead = replayed, sameTarget = false) {
     get: () => ({ topic, pushes, edits }),
   };
 }
-async function prepare(service: ReturnType<typeof managedRebase>) {
-  const pinned = await Effect.runPromise(service.advance(request));
+async function prepare(service: ReturnType<typeof managedRebase>, input: RebaseRequest = request) {
+  const pinned = await Effect.runPromise(service.advance(input));
   if (pinned.kind !== 'checkpoint') throw new Error('Missing pin');
-  const staged = await Effect.runPromise(service.advance(request, pinned.progress));
+  const staged = await Effect.runPromise(service.advance(input, pinned.progress));
   if (staged.kind !== 'checkpoint') throw new Error('Missing replay');
   return staged.progress;
 }
@@ -361,15 +393,11 @@ it.each(['retarget', 'push', 'destination'])(
   async (movement) => {
     const f = fixture();
     const staged = await prepare(f.service());
-    f.duringDestinationRead(() =>
-      f.duringDestinationRead(() =>
-        f.duringDestinationRead(() => {
-          if (movement === 'retarget') f.retargetTopic('external-target');
-          if (movement === 'push') f.updateTopic(conflictBase);
-          if (movement === 'destination') f.moveDestination(conflictBase);
-        })
-      )
-    );
+    f.beforeGuardedEdit(() => {
+      if (movement === 'retarget') f.retargetTopic('external-target');
+      if (movement === 'push') f.updateTopic(conflictBase);
+      if (movement === 'destination') f.moveDestination(conflictBase);
+    });
     expect(await Effect.runPromise(f.service().advance(request, staged))).toEqual({
       kind: 'pending',
     });
@@ -383,6 +411,22 @@ it.each(['retarget', 'push', 'destination'])(
     });
   }
 );
+
+it('holds publication when the destination PR closes while the final topic is read', async () => {
+  const f = fixture();
+  const input = {
+    topic: request.topic,
+    destination: { kind: 'pr' as const, pr: 43, head: base },
+  };
+  const staged = await prepare(f.service(), input);
+  f.beforeGuardedEdit(() => f.duringTopicRead(f.closeDestinationPr));
+  expect(await Effect.runPromise(f.service().advance(input, staged))).toEqual({ kind: 'pending' });
+  expect(f.get()).toMatchObject({
+    topic: { head: replayed, target: 'main' },
+    pushes: 1,
+    edits: 1,
+  });
+});
 
 it.each([
   { advances: true, movement: 'none', expected: 'published' },

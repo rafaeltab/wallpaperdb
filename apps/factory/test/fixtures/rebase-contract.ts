@@ -68,7 +68,7 @@ export async function rebaseHostingContract(
     open: true,
     sameRepository: true,
   });
-  expect(await Effect.runPromise(host.observeForWrite(pr, originalTarget))).toEqual({
+  expect(await Effect.runPromise(host.observeComparison(pr, originalTarget))).toEqual({
     topic: expect.objectContaining({ branch: topic.branch, head, target: originalTarget }),
     destinationHead: topic.targetHead,
   });
@@ -78,7 +78,18 @@ export async function rebaseHostingContract(
   });
   await hideEarlierHistory();
   expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({ kind: 'incomplete' });
-  await Effect.runPromise(host.retarget(pr, 'main'));
+  expect(
+    await Effect.runPromise(
+      host.retarget({
+        pr,
+        branch: topic.branch,
+        head: topic.head,
+        previousTarget: topic.target,
+        target: 'main',
+        destinationHead: topic.targetHead,
+      })
+    )
+  ).toBe(true);
   expect(await Effect.runPromise(host.observe(pr))).toMatchObject({ pr, head, target: 'main' });
   expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({ kind: 'changed' });
 }

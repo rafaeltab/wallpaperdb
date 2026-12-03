@@ -30,7 +30,7 @@ interface PrerequisiteCi {
   readonly failures: readonly CiFailureEvidence[];
 }
 /** Return the policy and retained failures from the revision used to record the raw observation. */
-type RecordCiFailure = (
+export type RecordCiFailure = (
   observation: ObservedCiFailure
 ) => Effect.Effect<PrerequisiteCi, Unavailable>;
 const issue = z.object({

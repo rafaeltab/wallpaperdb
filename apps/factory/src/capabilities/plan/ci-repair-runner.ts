@@ -1,7 +1,7 @@
 import { Effect, Layer } from 'effect';
 import { trustedAuthor } from '../job/index.js';
 import { RebaseSource } from '../rebase/index.js';
-import { CiRepair, CiRepairChecks, CiRepairWorker } from './contract.js';
+import { CiRepair, CiRepairChecks, CiRepairWorker, observedRepairFailure } from './contract.js';
 
 export const CiRepairLive = Layer.effect(
   CiRepair,
@@ -15,18 +15,17 @@ export const CiRepairLive = Layer.effect(
           comparison,
           repair !== undefined || verifyKnownHeadPass === true
         );
-        if (
-          (observed.kind !== 'passing' && observed.kind !== 'failed') ||
-          observed.head === comparison.head
-        )
-          return observed;
+        const failure = observedRepairFailure(observed);
+        const head =
+          observed.kind === 'passing' || observed.kind === 'failed' ? observed.head : failure?.head;
+        if (!head || head === comparison.head) return observed;
         if (repair) {
-          const ownership = yield* worker.ownsHead(repair, comparison, observed.head);
+          const ownership = yield* worker.ownsHead(repair, comparison, head);
           if (ownership === 'verified') return observed;
-          if (ownership === 'pending') return { kind: 'pending' } as const;
+          if (ownership === 'pending') return { kind: 'pending', rawFailure: failure } as const;
         }
         const { branch, target } = comparison;
-        return { kind: 'superseded', live: { branch, target, head: observed.head } } as const;
+        return { kind: 'superseded', live: { branch, target, head } } as const;
       });
     return {
       observe,
@@ -37,7 +36,14 @@ export const CiRepairLive = Layer.effect(
             if (allowLaunch) yield* source.boundary(comparison.head, [comparison.head]);
             const current = yield* observe(comparison, repair);
             const failed = current.kind === 'failed' ? current : undefined;
-            const retained = failed ? yield* retainFailures(failed.head, failed.checks) : false;
+            const evidence = observedRepairFailure(current);
+            const retained = evidence
+              ? yield* retainFailures(
+                  evidence.head,
+                  evidence.checks,
+                  current.kind === 'failed' || current.kind === 'passing'
+                )
+              : false;
             return {
               allowLaunch:
                 allowLaunch &&

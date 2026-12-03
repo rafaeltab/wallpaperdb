@@ -13,6 +13,9 @@ inputs:
   turbo-summaries:
     description: Include native Turbo run summaries from the checked-out workspace.
     default: 'false'
+  turbo-cache-override-step:
+    description: Display name of the workload step expected to snapshot its Turbo cache overrides.
+    default: ''
   turbo-cache-eligible:
     description: Whether the workflow allowed remote Turbo cache setup.
     default: ''
@@ -31,6 +34,7 @@ runs:
         CAPTURE_WORKLOAD_STATUS: ${{ job.status }}
         CAPTURE_SOURCE_FILES: ${{ inputs.source-files }}
         CAPTURE_TURBO_SUMMARIES: ${{ inputs.turbo-summaries }}
+        CAPTURE_TURBO_CACHE_OVERRIDE_STEP: ${{ inputs.turbo-cache-override-step }}
         CAPTURE_TURBO_CACHE_ELIGIBLE: ${{ inputs.turbo-cache-eligible }}
         CAPTURE_TURBO_CACHE_SETUP_OUTCOME: ${{ inputs.turbo-cache-setup-outcome }}
       run: |

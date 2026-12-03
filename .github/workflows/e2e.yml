@@ -202,6 +202,7 @@ jobs:
         with:
           job-name: E2E Tests
           turbo-summaries: 'true'
+          turbo-cache-override-step: *browser-test-step
           turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
           turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}
 
@@ -275,5 +276,6 @@ jobs:
         with:
           job-name: Container E2E Tests
           turbo-summaries: 'true'
+          turbo-cache-override-step: *container-test-step
           turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
           turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}

@@ -92,6 +92,7 @@ import {
   githubRequests,
   githubPermissionObservations,
   githubRebaseHosting,
+  observeRebasePull,
   githubCiRepairChecks,
   gitPermissionObservations,
   type VerifiedPrerequisite,
@@ -326,7 +327,6 @@ export async function startFactory(
       managedRebases: publishedRebases(state.actions ?? []),
     });
     const ciEvidence = scheduleStore.read().pipe(Effect.map(ciSnapshot));
-    const rebaseHosting = githubRebaseHosting(github);
     const githubConfig = (
       read: Parameters<typeof githubIssues>[0]['read'] = github,
       prerequisites = readyPrerequisites
@@ -338,20 +338,18 @@ export async function startFactory(
       recordCiFailure: (failure) =>
         Effect.map(
           retainCiFailure(scheduleStore, failure, {
-            verifyCurrent: (read === github ? rebaseHosting : githubRebaseHosting(read))
-              .observe(failure.pr)
-              .pipe(
-                Effect.map(
-                  (current) =>
-                    current.open &&
-                    current.sameRepository &&
-                    current.pr === failure.pr &&
-                    current.url === failure.url &&
-                    current.branch === failure.branch &&
-                    current.head === failure.head &&
-                    current.target === failure.target
-                )
-              ),
+            verifyCurrent: observeRebasePull(read, failure.pr).pipe(
+              Effect.map(
+                (current) =>
+                  current.open &&
+                  current.sameRepository &&
+                  current.pr === failure.pr &&
+                  current.url === failure.url &&
+                  current.branch === failure.branch &&
+                  current.head === failure.head &&
+                  current.target === failure.target
+              )
+            ),
           }),
           ({ state }) => ciSnapshot(state)
         ),
@@ -508,6 +506,7 @@ export async function startFactory(
         })
       )
     );
+    const rebaseHosting = githubRebaseHosting(github);
     const rebaseSource = gitRebaseSource(project);
     const schedulerDeps = Layer.mergeAll(
       CiRepairLive.pipe(

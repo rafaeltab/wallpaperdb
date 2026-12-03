@@ -135,48 +135,51 @@ function observedComparison(value: unknown, pr: number, target: string, destinat
   };
 }
 
+export function observeRebasePull(
+  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  pr: number
+): ReturnType<RebaseHosting['observe']> {
+  return contextualPromise({
+    try: async (signal) => {
+      const pull = comparison.parse(
+        await gh(
+          [
+            'pr',
+            'view',
+            String(pr),
+            '--repo',
+            'rafaeltab/wallpaperdb',
+            '--json',
+            Object.keys(comparison.shape).join(','),
+          ],
+          signal
+        )
+      );
+      if (pull.number !== pr || pull.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
+        throw new Error('Mismatched managed rebase PR');
+      return {
+        pr,
+        url: pull.url,
+        open: pull.state === 'OPEN',
+        sameRepository: !pull.isCrossRepository,
+        branch: pull.headRefName,
+        head: pull.headRefOid,
+        target: pull.baseRefName,
+        targetHead: pull.baseRefOid,
+        checks: rebaseChecks(pull.statusCheckRollup),
+        author: pull.author?.login,
+        failingNames: pull.statusCheckRollup
+          .filter(ciFailed)
+          .map((check) => ('name' in check ? check.name : check.context)),
+      };
+    },
+    catch: (cause) => new Unavailable({ operation: 'observe-rebase-pull', cause }),
+  }).pipe(Effect.withSpan('factory.github.observe-rebase-pull'));
+}
+
 export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): RebaseHosting {
   return {
-    observe: (pr) =>
-      contextualPromise({
-        try: async (signal) => {
-          const pull = comparison.parse(
-            await gh(
-              [
-                'pr',
-                'view',
-                String(pr),
-                '--repo',
-                'rafaeltab/wallpaperdb',
-                '--json',
-                Object.keys(comparison.shape).join(','),
-              ],
-              signal
-            )
-          );
-          if (
-            pull.number !== pr ||
-            pull.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`
-          )
-            throw new Error('Mismatched managed rebase PR');
-          return {
-            pr,
-            url: pull.url,
-            open: pull.state === 'OPEN',
-            sameRepository: !pull.isCrossRepository,
-            branch: pull.headRefName,
-            head: pull.headRefOid,
-            target: pull.baseRefName,
-            targetHead: pull.baseRefOid,
-            checks: rebaseChecks(pull.statusCheckRollup),
-            author: pull.author?.login,
-            failingNames: pull.statusCheckRollup
-              .filter(ciFailed)
-              .map((check) => ('name' in check ? check.name : check.context)),
-          };
-        },
-        catch: (cause) => new Unavailable({ operation: 'observe-rebase-pull', cause }),
-      }).pipe(Effect.withSpan('factory.github.observe-rebase-pull')),
+    observe: (pr) => observeRebasePull(gh, pr),
     observeComparison: (pr, target, destinationPr) =>
       contextualPromise({
         try: async (signal) =>

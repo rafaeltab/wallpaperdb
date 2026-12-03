@@ -14,7 +14,8 @@ export function detailShortcut(
   state: { panelOpen: boolean; index: number; count: number }
 ): DetailCommand | undefined {
   if (typing) return;
-  switch (key.toLowerCase()) {
+  const normalizedKey = key.toLowerCase();
+  switch (normalizedKey) {
     case 'i':
       return { kind: 'toggle-panel' };
     case 'escape':
@@ -23,6 +24,16 @@ export function detailShortcut(
       return state.count > 0 ? { kind: 'download' } : undefined;
     case 's':
       return state.count > 0 ? { kind: 'share' } : undefined;
+    default:
+      return moveVariantSelection(normalizedKey, state);
+  }
+}
+
+function moveVariantSelection(
+  key: string,
+  state: { index: number; count: number }
+): DetailCommand | undefined {
+  switch (key) {
     case 'arrowleft':
       return state.index > 0 ? { kind: 'select', index: state.index - 1 } : undefined;
     case 'arrowright':

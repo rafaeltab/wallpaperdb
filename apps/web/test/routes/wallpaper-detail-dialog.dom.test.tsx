@@ -6,7 +6,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
@@ -108,6 +108,7 @@ describe('Wallpaper detail action feedback', () => {
 
 describe('Wallpaper detail dialog', () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     localStorage.clear();
   });
@@ -167,6 +168,7 @@ describe('Wallpaper detail dialog', () => {
     fireEvent.load(original);
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     fireEvent.load(await screen.findByAltText('Wallpaper 640×360'));
+    expect(screen.queryByTestId('wallpaper-skeleton')).not.toBeInTheDocument();
     for (const id of ['b', 'a']) {
       await act(async () => {
         await router.navigate({ to: '/wallpapers/$wallpaperId', params: { wallpaperId: id } });
@@ -175,6 +177,76 @@ describe('Wallpaper detail dialog', () => {
       expect(image).toHaveAttribute('src', `https://asset.example/${id}-original.webp`);
       expect(screen.getByTestId('wallpaper-skeleton')).toBeInTheDocument();
       fireEvent.load(image);
+    }
+  });
+
+  it('downloads the selected variant when the shortcut is outside a text field', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      media,
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    localStorage.setItem('wallpaper-detail-panel-open', 'false');
+    const download = vi.fn(async () => new Response('image bytes'));
+    vi.stubGlobal('fetch', download);
+    vi.stubGlobal('caches', {
+      open: async () => ({ match: async () => undefined, put: async () => {} }),
+    });
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = () => 'blob:selected-variant';
+        static revokeObjectURL = () => {};
+      }
+    );
+    const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const smaller = {
+      ...wallpaper.variants[0],
+      width: 640,
+      height: 360,
+      url: 'https://asset.example/small.webp',
+    };
+    const client = new QueryClient();
+    client.setQueryData(['wallpaper', wallpaper.wallpaperId], {
+      ...wallpaper,
+      variants: [wallpaper.variants[0], smaller],
+    });
+    const root = createRootRoute();
+    const route = createRoute({
+      getParentRoute: () => root,
+      path: '/wallpapers/$wallpaperId',
+      component: WallpaperDetailPage,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([route]),
+      history: createMemoryHistory({ initialEntries: [`/wallpapers/${wallpaper.wallpaperId}`] }),
+    });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <input aria-label="Search" />
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+    try {
+      await screen.findByAltText('Wallpaper 1920×1080');
+      const search = screen.getByRole('textbox', { name: 'Search' });
+      search.focus();
+      expect(fireEvent.keyDown(search, { key: 'ArrowRight' })).toBe(true);
+      expect(screen.getByAltText('Wallpaper 1920×1080')).toBeInTheDocument();
+      expect(fireEvent.keyDown(search, { key: 'D' })).toBe(true);
+      expect(download).not.toHaveBeenCalled();
+
+      const share = screen.getByRole('button', { name: 'Share' });
+      share.focus();
+      expect(fireEvent.keyDown(share, { key: 'ArrowRight' })).toBe(false);
+      await screen.findByAltText('Wallpaper 640×360');
+      expect(fireEvent.keyDown(share, { key: 'D' })).toBe(false);
+      await waitFor(() => expect(save).toHaveBeenCalledOnce());
+      expect(download).toHaveBeenCalledExactlyOnceWith(smaller.url);
+    } finally {
+      view.unmount();
+      client.clear();
     }
   });
 

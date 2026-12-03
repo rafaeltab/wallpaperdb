@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { WallpaperGrid } from '@/components/WallpaperGrid';
 import { useWallpaperInfiniteQuery } from '@/hooks/useWallpaperInfiniteQuery';
+import type { Wallpaper } from '@/lib/graphql/types';
 import {
   BROWSE_ASPECT_RATIO_OPTIONS,
   BROWSE_FORMAT_OPTIONS,
@@ -127,8 +128,6 @@ export function HomePage() {
     isFetchNextPageError,
     isFetchingNextPage,
   });
-  const { error } = feed;
-
   return (
     <div>
       <BrowseFilterPanel
@@ -144,44 +143,81 @@ export function HomePage() {
         onFormatChange={handleFormatChange}
         onAspectRatioChange={handleAspectRatioChange}
       />
-      {feed.initialError ? (
-        <div className="max-w-2xl mx-auto px-4 py-12">
+      <WallpaperFeed
+        feed={feed}
+        wallpapers={wallpapers}
+        hasCursor={Boolean(after)}
+        hasFilters={Boolean(profileId || format || aspectRatio || preferences.length)}
+        isLoading={isLoading}
+        isFetchingNextPage={isFetchingNextPage}
+        isFetching={isFetching}
+        hasNextPage={hasNextPage}
+        refetch={refetch}
+        fetchNextPage={fetchNextPage}
+        handleLoadMore={handleLoadMore}
+      />
+    </div>
+  );
+}
+
+type WallpaperQuery = ReturnType<typeof useWallpaperInfiniteQuery>;
+
+function WallpaperFeed({
+  feed,
+  wallpapers,
+  hasCursor,
+  hasFilters,
+  isLoading,
+  isFetchingNextPage,
+  isFetching,
+  hasNextPage,
+  refetch,
+  fetchNextPage,
+  handleLoadMore,
+}: Pick<
+  WallpaperQuery,
+  'isLoading' | 'isFetchingNextPage' | 'isFetching' | 'hasNextPage' | 'refetch' | 'fetchNextPage'
+> & {
+  feed: ReturnType<typeof feedPresentation<Error>>;
+  wallpapers: Wallpaper[];
+  hasCursor: boolean;
+  hasFilters: boolean;
+  handleLoadMore: () => void;
+}) {
+  const { error } = feed;
+  return feed.initialError ? (
+    <div className="max-w-2xl mx-auto px-4 py-12">
+      <GraphQLError
+        error={error}
+        retry={refetch}
+        retrying={isFetching}
+        title="Failed to load wallpapers"
+      />
+    </div>
+  ) : isLoading ? (
+    <LoadingState />
+  ) : wallpapers.length === 0 ? (
+    <EmptyState hasCursor={hasCursor} hasFilters={hasFilters} />
+  ) : (
+    <>
+      <WallpaperGrid wallpapers={wallpapers} isLoadingMore={isFetchingNextPage} />
+      {error ? (
+        <div className="max-w-2xl mx-auto px-4 py-6">
           <GraphQLError
             error={error}
-            retry={refetch}
+            retry={feed.retryTarget === 'next-page' ? fetchNextPage : refetch}
             retrying={isFetching}
-            title="Failed to load wallpapers"
+            title="Could not load more wallpapers"
           />
         </div>
-      ) : isLoading ? (
-        <LoadingState />
-      ) : wallpapers.length === 0 ? (
-        <EmptyState
-          hasCursor={!!after}
-          hasFilters={Boolean(profileId || format || aspectRatio || preferences.length)}
-        />
       ) : (
-        <>
-          <WallpaperGrid wallpapers={wallpapers} isLoadingMore={isFetchingNextPage} />
-          {error ? (
-            <div className="max-w-2xl mx-auto px-4 py-6">
-              <GraphQLError
-                error={error}
-                retry={feed.retryTarget === 'next-page' ? fetchNextPage : refetch}
-                retrying={isFetching}
-                title="Could not load more wallpapers"
-              />
-            </div>
-          ) : (
-            <LoadMoreTrigger
-              onLoadMore={handleLoadMore}
-              hasMore={hasNextPage ?? false}
-              isLoading={isFetchingNextPage}
-            />
-          )}
-        </>
+        <LoadMoreTrigger
+          onLoadMore={handleLoadMore}
+          hasMore={hasNextPage ?? false}
+          isLoading={isFetchingNextPage}
+        />
       )}
-    </div>
+    </>
   );
 }
 

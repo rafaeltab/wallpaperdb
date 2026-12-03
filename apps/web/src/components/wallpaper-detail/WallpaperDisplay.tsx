@@ -1,6 +1,7 @@
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Variant } from '@/lib/graphql/types';
+import { formatMimeSubtype } from '@/lib/utils/wallpaper';
 
 interface WallpaperDisplayProps {
   variant: Variant;
@@ -20,8 +21,7 @@ export function WallpaperDisplay({
   showIndicator = false,
   isOriginal = false,
 }: WallpaperDisplayProps) {
-  // Extract format name from MIME type (e.g., "image/jpeg" -> "JPEG")
-  const formatName = variant.format.split('/')[1]?.toUpperCase() || 'UNKNOWN';
+  const formatName = formatMimeSubtype(variant.format);
 
   return (
     <div

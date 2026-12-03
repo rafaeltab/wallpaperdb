@@ -90,7 +90,10 @@ export function decodeAssetCommand(
   const parsed = envelope.safeParse(input);
   if (!parsed.success || parsed.data.type !== `asset.command.${route.operation}`)
     return { kind: 'invalid' };
-  const value = parsed.data;
+  return decodeRoutedCommand(route, parsed.data);
+}
+
+function decodeRoutedCommand(route: CommandRoute, value: z.infer<typeof envelope>): Decoded {
   const context: CommandContext = {
     occurrence: { id: value.id, source: value.source },
     ...(value.correlationid ? { correlationId: value.correlationid } : {}),

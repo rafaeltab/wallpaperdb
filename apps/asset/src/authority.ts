@@ -125,19 +125,7 @@ function canonical(value: unknown): string {
       .join(',')}}`;
   return JSON.stringify(value);
 }
-export function parseAuthority(input: unknown) {
-  const parsed = schema.parse(input);
-  const picture = parsed.assetTypes.picture;
-  if (
-    picture &&
-    (picture.maxActiveSources !== 1 ||
-      picture.operations.some((operation) => !['add', 'replace-set'].includes(operation)) ||
-      picture.admission.squareSize === undefined ||
-      picture.admission.sourceModels.some(
-        (model) => !['sdr-webp', 'animated-sdr-webp'].includes(model)
-      ))
-  )
-    throw new Error('Picture policy requires one canonical WebP Source and full-set replacement');
+function validateAuthorityRelationships(parsed: z.infer<typeof schema>) {
   const namespaces = new Set(
     Object.values(parsed.identityProviders).map((entry) => entry.ownerNamespace)
   );
@@ -164,6 +152,23 @@ export function parseAuthority(input: unknown) {
     )
       throw new Error('Application references an unknown type or Owner namespace');
   }
+  return users;
+}
+
+export function parseAuthority(input: unknown) {
+  const parsed = schema.parse(input);
+  const picture = parsed.assetTypes.picture;
+  if (
+    picture &&
+    (picture.maxActiveSources !== 1 ||
+      picture.operations.some((operation) => !['add', 'replace-set'].includes(operation)) ||
+      picture.admission.squareSize === undefined ||
+      picture.admission.sourceModels.some(
+        (model) => !['sdr-webp', 'animated-sdr-webp'].includes(model)
+      ))
+  )
+    throw new Error('Picture policy requires one canonical WebP Source and full-set replacement');
+  const users = validateAuthorityRelationships(parsed);
   const applications = Object.fromEntries(
     Object.entries(parsed.applications).map(([id, entry]) => [
       id,

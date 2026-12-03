@@ -75,6 +75,12 @@ export interface PublishedActionResult {
   readonly passingChecks?: readonly string[];
 }
 
+export interface AdvancedCiFailure {
+  readonly head: string;
+  readonly checks: readonly string[];
+  readonly observedRevision?: number;
+}
+
 export type ActionRecord = {
   readonly action: PlanAction;
   /** Failed check names retained on the CI repair's pinned head while checks rerun. */
@@ -82,12 +88,8 @@ export type ActionRecord = {
   readonly failureObservedRevision?: number;
   /** Schedule revision at the start of a CI observation that could publish a passing result. */
   readonly ciPassProbe?: number;
-  /** Latest applicable failure on a descendant verified against this repair's worker. */
-  readonly advancedFailure?: {
-    readonly head: string;
-    readonly checks: readonly string[];
-    readonly observedRevision?: number;
-  };
+  /** Applicable failures on descendants verified against this repair's worker. */
+  readonly advancedFailures?: readonly AdvancedCiFailure[];
   /** A terminal CI repair may still have an active worker to reconcile. */
   readonly repairSlot?: true;
 } & (
@@ -114,5 +116,7 @@ export type ActionRecord = {
       readonly reason: string;
       /** Check names assigned to a repair worker before its attempt stopped. */
       readonly attemptedChecks?: readonly string[];
+      /** Verified advanced head on which the worker's attempt ended. */
+      readonly failedHead?: string;
     }
 );

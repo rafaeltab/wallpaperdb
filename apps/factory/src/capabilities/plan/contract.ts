@@ -409,13 +409,19 @@ export const PlanningDiscovery = Context.Service<PlanningDiscovery>(
   'wallpaperdb.factory.PlanningDiscovery'
 );
 
-type RepairObservation =
+export type RepairObservation =
   | { readonly kind: 'pending' | 'closed' }
   | {
       readonly kind: 'superseded';
       readonly live?: Pick<PublishedRebase, 'branch' | 'head' | 'target'>;
     }
-  | { readonly kind: 'passing'; readonly head: string; readonly checks: readonly string[] }
+  | {
+      readonly kind: 'passing';
+      readonly head: string;
+      /** Checks that actually passed on this head. */
+      readonly checks: readonly string[];
+      readonly ignored?: readonly string[];
+    }
   | {
       readonly kind: 'failed';
       readonly head: string;

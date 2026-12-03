@@ -86,6 +86,58 @@ it('collects full trusted scope, fallback blockers, parent context and job state
   }
 });
 
+it('holds a prerequisite when its retained optional check is missing or skipped', async () => {
+  const host = await protocol();
+  const head = host.base;
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
+  const name = 'Optional audit';
+  const required = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
+  const verify = (conclusion?: 'SKIPPED' | 'SUCCESS', ignored: readonly string[] = []) => {
+    const adapter = githubIssues(
+      {
+        project: host.repository,
+        base: head,
+        prerequisites: [{ issue: 573, pr: 591, commit: head }],
+        ignoredCiChecks: Effect.succeed(ignored),
+        ciFailures: Effect.succeed([{ pr: 591, head, checks: [name] }]),
+      },
+      async ([resource, , number]) => {
+        if (resource === 'api') return [[{ number: 573 }]];
+        if (resource === 'issue')
+          return {
+            number: Number(number),
+            state: 'OPEN',
+            url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
+            author: { login: 'rafaeltab' },
+            labels: [],
+            body: number === '573' ? `${url} ${head}` : '',
+          };
+        return {
+          url,
+          headRefOid: head,
+          headRefName: 'topic',
+          baseRefName: 'main',
+          state: 'OPEN',
+          mergeable: 'MERGEABLE',
+          statusCheckRollup: [
+            ...required.map((name) => ({ name, status: 'COMPLETED', conclusion: 'SUCCESS' })),
+            ...(conclusion ? [{ name, status: 'COMPLETED', conclusion }] : []),
+          ],
+        };
+      }
+    );
+    return Effect.runPromise(adapter.inspect(580));
+  };
+  try {
+    expect(await verify()).toMatchObject({ blockersReady: false });
+    expect(await verify('SKIPPED')).toMatchObject({ blockersReady: false });
+    expect(await verify('SKIPPED', [name])).toMatchObject({ blockersReady: true });
+    expect(await verify('SUCCESS')).toMatchObject({ blockersReady: true });
+  } finally {
+    await host.cleanup();
+  }
+});
+
 it('keeps accepted PR ownership in discovery while rewritten CI is pending', async () => {
   const host = await protocol();
   const commit = host.base;

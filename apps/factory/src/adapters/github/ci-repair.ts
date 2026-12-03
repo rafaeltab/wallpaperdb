@@ -43,7 +43,10 @@ export function githubCiRepairChecks(
         return {
           kind: 'passing',
           head,
-          checks: eligibleChecks(current.checks, ignored).map(({ name }) => name),
+          checks: eligibleChecks(current.checks, ignored)
+            .filter(({ state }) => state === 'passed')
+            .map(({ name }) => name),
+          ignored,
         } as const;
       return failures.length
         ? ({

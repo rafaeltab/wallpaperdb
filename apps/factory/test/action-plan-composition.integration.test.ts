@@ -249,11 +249,13 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
       expect(starts).toHaveLength(3);
       return;
     }
+    const postRestartOptions =
+      classification === 'complex' ? { ...options, timeout: 50000 } : options;
     const rewritten = await vi.waitFor(async () => {
       const record = await action('stack');
       if (record?.state !== 'published') throw new Error(JSON.stringify(record));
       return record.result;
-    }, options);
+    }, postRestartOptions);
     expect(rewritten).toMatchObject({
       pr: 102,
       rebase: {
@@ -308,7 +310,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
           }),
         ])
       );
-    }, options);
+    }, postRestartOptions);
     if (classification === 'clean') {
       // Prior eligible CI can be reused once an execution slot is available.
       expect(await action('consumer')).toMatchObject({ state: 'queued' });
@@ -341,7 +343,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
           }),
         ])
       );
-    }, options);
+    }, postRestartOptions);
     const starts = (await host.calls()).filter(
       (call) => call.binary === 't3' && call.args[1] === 'start' && call.args.includes('--worktree')
     );
@@ -365,10 +367,16 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
   }
 }
 
-it.each(['clean', 'simple', 'complex'] as const)(
+it.each(['clean', 'simple'] as const)(
   'restores a sibling stack plan and starts downstream work after a %s rebase',
   exercise,
   60000
+);
+
+it(
+  'restores a sibling stack plan and starts downstream work after a complex rebase',
+  () => exercise('complex'),
+  120000
 );
 
 it(

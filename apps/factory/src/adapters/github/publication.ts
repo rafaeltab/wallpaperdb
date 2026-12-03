@@ -70,7 +70,7 @@ export function publication(
         const fields = purpose ? comparisonFields : publicationFields;
         const managed = rebases.filter(({ branch }) => branch === intent.branch);
         const observedAfterRevision =
-          !purpose && managed.length && ciEvidence.record && ciEvidence.read
+          !purpose && ciEvidence.record && ciEvidence.read
             ? (await runInContext(ciEvidence.read, signal)).revision
             : undefined;
         const prs = await (managed.length
@@ -88,8 +88,15 @@ export function publication(
         if (prs.length !== 1) return { kind: 'ambiguous' as const };
         const target = comparisonSchema.parse(prs[0]);
         const rebase = managed.find(({ url }) => url === target.url);
-        if (!matches(target, intent.branch) || unexpectedTarget(target, base, rebase ?? known))
-          return { kind: 'ambiguous' as const };
+        if (!matches(target, intent.branch)) return { kind: 'ambiguous' as const };
+        const targetChanged = unexpectedTarget(target, base, rebase ?? known);
+        if (purpose && targetChanged) return { kind: 'ambiguous' as const };
+        const number = z
+          .number()
+          .int()
+          .positive()
+          .safe()
+          .parse(Number(pullUrl.exec(target.url)?.[1]));
         const lineage = rebase
           ? rebaseLineage(rebases, {
               pr: rebase.pr,
@@ -108,16 +115,7 @@ export function publication(
         const comparisonBase = latest?.target ?? base;
         const identity = {
           kind: 'found' as const,
-          ...(intent.actionId || purpose || latest
-            ? {
-                number: z
-                  .number()
-                  .int()
-                  .positive()
-                  .safe()
-                  .parse(Number(target.url.split('/').at(-1))),
-              }
-            : {}),
+          ...(intent.actionId || purpose || latest ? { number } : {}),
           url: target.url,
           commit: target.headRefOid,
           base: target.baseRefName,
@@ -136,28 +134,17 @@ export function publication(
           };
         }
         const pr = schema.parse(prs[0]);
-        const ignoredAtStart = await runInContext(ignoredCiChecks, signal);
-        const workflow = await observeWorkflowJobs(
-          pr.headRefOid,
-          eligibleChecks(pr.statusCheckRollup, ignoredAtStart),
-          gh,
-          signal
-        );
-        const landing = await observeLanding(gh, pr, intent.issue, signal);
         const failed =
           pr.state === 'OPEN'
             ? pr.statusCheckRollup
                 .filter(ciFailed)
                 .map((check) => ('name' in check ? check.name : check.context))
             : [];
-        const managedComparison = managed.find(
-          ({ url, target }) => url === pr.url && target === pr.baseRefName
-        );
-        const recorded =
-          ciEvidence.record && managedComparison && failed.length
-            ? await runInContext(
+        const recordFailure = () =>
+          ciEvidence.record && failed.length
+            ? runInContext(
                 ciEvidence.record({
-                  pr: managedComparison.pr,
+                  pr: number,
                   url: pr.url,
                   head: pr.headRefOid,
                   branch: pr.headRefName,
@@ -167,19 +154,26 @@ export function publication(
                 }),
                 signal
               )
-            : undefined;
+            : Promise.resolve(undefined);
+        if (targetChanged) {
+          await recordFailure();
+          return { kind: 'ambiguous' as const };
+        }
+        const ignoredAtStart = await runInContext(ignoredCiChecks, signal);
+        const workflow = await observeWorkflowJobs(
+          pr.headRefOid,
+          eligibleChecks(pr.statusCheckRollup, ignoredAtStart),
+          gh,
+          signal
+        );
+        const landing = await observeLanding(gh, pr, intent.issue, signal);
+        const recorded = await recordFailure();
         // Provider reads may outlive a settings save. Use the same rules as the recorder.
         const evidence =
-          recorded ??
-          (ciEvidence.read && managedComparison
-            ? await runInContext(ciEvidence.read, signal)
-            : undefined);
+          recorded ?? (ciEvidence.read ? await runInContext(ciEvidence.read, signal) : undefined);
         const ignored = evidence?.ignored ?? (await runInContext(ignoredCiChecks, signal));
         const checks = eligibleChecks(pr.statusCheckRollup, ignored);
-        const retained =
-          evidence && managedComparison
-            ? retainedApplicableChecks(evidence, managedComparison.pr, pr.headRefOid)
-            : [];
+        const retained = evidence ? retainedApplicableChecks(evidence, number, pr.headRefOid) : [];
         const passed =
           passingChecks(normalizeChecks(checks), ignored) &&
           (!retained.length || retainedChecksPassed(rebaseChecks(checks), retained));

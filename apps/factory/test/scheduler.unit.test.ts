@@ -2759,7 +2759,6 @@ it('extends running siblings with a rebase and starts its consumer only on eligi
     expect(actions()?.find(({ action }) => action.id === 'stack')?.state).toBe('queued');
 
     publish(2, 42, headB);
-    await factory.reopen();
     factory.setObservedBase({ open: true, head: rewritten });
     await tick();
     expect(actions()?.find(({ action }) => action.id === 'stack')).toMatchObject({
@@ -2789,6 +2788,14 @@ it('extends running siblings with a rebase and starts its consumer only on eligi
         },
       },
     });
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: factory.snapshot().controlsRevision ?? factory.snapshot().revision,
+        concurrency: 3,
+        allowance: 3,
+        paused: false,
+      })
+    );
     await tick();
     expect(factory.launches).toHaveLength(2);
 
@@ -2802,14 +2809,6 @@ it('extends running siblings with a rebase and starts its consumer only on eligi
         prerequisite: { base: rewritten, prBase: 'B', evidence: 'Eligible rewritten code' },
       },
     ]);
-    await factory.run((scheduler) =>
-      scheduler.configure({
-        revision: factory.snapshot().controlsRevision ?? factory.snapshot().revision,
-        concurrency: 3,
-        allowance: 3,
-        paused: false,
-      })
-    );
     await tick();
     expect(factory.statuses.get(3)).toMatchObject({
       intent: { base: rewritten, prBase: 'B', basePullRequest: 42 },

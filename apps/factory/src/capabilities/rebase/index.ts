@@ -9,4 +9,4 @@ export type {
   RebaseProgress,
   RebaseRequest,
 } from './contract.js';
-export { comparisonChanged, rebaseLineage } from './history.js';
+export { comparisonChanged, matchesRebasedPull, rebaseLineage } from './history.js';

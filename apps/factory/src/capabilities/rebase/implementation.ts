@@ -92,13 +92,15 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
     request: RebaseRequest,
     target: string,
     onto: string,
-    replayPublished: boolean
+    publicationObserved: boolean
   ) =>
     Effect.gen(function* () {
       const current = yield* destinationHead(request, target);
       if (current === onto) return true;
       return (
-        replayPublished && current !== undefined && (yield* git.boundary(current, [onto])) === onto
+        publicationObserved &&
+        current !== undefined &&
+        (yield* git.boundary(current, [onto])) === onto
       );
     });
 
@@ -127,9 +129,10 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
       if ((yield* git.remoteHead(branch)) !== head || current.head !== head) return pending;
       if (!writable(current) || current.branch !== branch)
         return failed('Published PR is no longer writable');
-      const replayPublished = head !== expectedHead;
-      if (!(yield* destinationStillValid(request, target, onto, replayPublished)))
-        return replayPublished ? pending : failed('Pinned destination comparison changed');
+      const publicationObserved =
+        head !== expectedHead || (previousTarget !== target && current.target === target);
+      if (!(yield* destinationStillValid(request, target, onto, publicationObserved)))
+        return publicationObserved ? pending : failed('Pinned destination comparison changed');
       if (current.target !== target) {
         if (current.target !== previousTarget)
           return failed('Published PR was retargeted by another writer');
@@ -140,7 +143,8 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
           current.branch !== branch ||
           current.target !== target ||
           current.head !== head ||
-          (yield* git.remoteHead(branch)) !== head
+          (yield* git.remoteHead(branch)) !== head ||
+          !(yield* destinationStillValid(request, target, onto, true))
         )
           return pending;
       }

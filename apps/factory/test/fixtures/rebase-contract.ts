@@ -25,14 +25,28 @@ export function rebaseLeaseContract(
   });
 }
 
-export async function rebaseHostingContract(host: RebaseHosting, pr: number, head: string) {
-  expect(await Effect.runPromise(host.observe(pr))).toMatchObject({
+export async function rebaseHostingContract(
+  host: RebaseHosting,
+  pr: number,
+  head: string,
+  previousHead: string,
+  hideEarlierHistory: () => Promise<void>
+) {
+  const topic = await Effect.runPromise(host.observe(pr));
+  expect(topic).toMatchObject({
     pr,
     head,
     target: 'old-base',
     open: true,
     sameRepository: true,
   });
+  expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({
+    kind: 'observed',
+    previousHeads: [previousHead],
+  });
+  await hideEarlierHistory();
+  expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({ kind: 'incomplete' });
   await Effect.runPromise(host.retarget(pr, 'main'));
   expect(await Effect.runPromise(host.observe(pr))).toMatchObject({ pr, head, target: 'main' });
+  expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({ kind: 'changed' });
 }

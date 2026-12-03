@@ -143,6 +143,15 @@ function restoreRepairSource(
   );
 }
 
+function reopenRepairSource(plan: readonly ActionRecord[], source: RepairSource) {
+  if (!source.retired) return plan;
+  return plan.map((record) =>
+    record.state === 'published' && record.action.id === source.id
+      ? { ...record, repairRetired: undefined, repairRecheckAt: undefined }
+      : record
+  );
+}
+
 const checkKey = (pr: number, head: string, name: string) => `${pr}:${head}:${name}`;
 
 function passingRevisions(plan: readonly ActionRecord[]) {
@@ -305,6 +314,7 @@ function recordFailure(
   const checks = [...new Set([...observation.checks, ...retained])].filter(
     (name) => !ignored.includes(name)
   );
+  const observedApplicable = observation.checks.some((name) => !ignored.includes(name));
   if (!checks.length) return { plan, record: undefined };
   const unattempted = checks.filter((name) => !attempted.has(name));
   const attempts = repairsFor(plan, source.id);
@@ -338,14 +348,15 @@ function recordFailure(
         repairFailureOnHead(record, head)
     );
     if (!unattempted.length || unsettled) {
+      const observed = retainPublicationFailure(
+        plan,
+        source,
+        checks.filter((name) => !known.has(name)),
+        revision,
+        observedApplicable ? probeRecord(plan, source) : undefined
+      );
       return {
-        plan: retainPublicationFailure(
-          plan,
-          source,
-          checks.filter((name) => !known.has(name)),
-          revision,
-          observation.checks.length ? probeRecord(plan, source) : undefined
-        ),
+        plan: observedApplicable ? reopenRepairSource(observed, source) : observed,
         record: undefined,
       };
     }
@@ -363,16 +374,7 @@ function recordFailure(
   const updated = current
     ? plan.map((record) => (record === current ? repaired : record))
     : [...plan, repaired];
-  return {
-    plan: source.retired
-      ? updated.map((record) =>
-          record.state === 'published' && record.action.id === source.id
-            ? { ...record, repairRetired: undefined, repairRecheckAt: undefined }
-            : record
-        )
-      : updated,
-    record: repaired,
-  };
+  return { plan: reopenRepairSource(updated, source), record: repaired };
 }
 
 function retainSupersededFailure(
@@ -510,7 +512,7 @@ function publishPassingRepair(
 function recordAdvancedFailure(
   plan: readonly ActionRecord[],
   action: CiRepairAction,
-  { head, checks }: Pick<ObservedCiFailure, 'head' | 'checks'>,
+  failure: Pick<ObservedCiFailure, 'head' | 'checks'>,
   revision: number,
   workerVerified: boolean
 ) {
@@ -518,12 +520,24 @@ function recordAdvancedFailure(
   if (source?.id !== action.dependsOn[0] || source.comparison.head !== action.head) return plan;
   const active = activeRepair(plan.find((record) => record.action.id === action.id));
   if (!active) return plan;
-  const history = active.advancedFailures ?? [];
+  return retainAdvancedFailure(plan, active, source, failure, revision, workerVerified);
+}
+
+function retainAdvancedFailure(
+  plan: readonly ActionRecord[],
+  repair: ActionRecord,
+  source: RepairSource,
+  { head, checks }: Pick<ObservedCiFailure, 'head' | 'checks'>,
+  revision: number,
+  workerVerified: boolean,
+  witness?: ActionRecord
+) {
+  const history = repair.advancedFailures ?? [];
   const previous = history.find((entry) => entry.head === head);
   const retained = previous
     ? uncoveredChecks(
         passingRevisions(plan),
-        action.pr,
+        source.comparison.pr,
         head,
         previous.checks,
         previous.observedRevision ?? source.revision
@@ -534,18 +548,21 @@ function recordAdvancedFailure(
   if (
     retained.length === combined.length &&
     verified === previous?.verified &&
-    active.ciPassProbe === undefined
+    repair.ciPassProbe === undefined &&
+    witness?.ciPassProbe === undefined
   )
     return plan;
   const evidence = { head, checks: combined, observedRevision: revision, verified };
   return plan.map((record) =>
-    record === active
+    record === repair
       ? {
           ...record,
           advancedFailures: [...history.filter((entry) => entry.head !== head), evidence],
           ciPassProbe: undefined,
         }
-      : record
+      : record === witness
+        ? { ...record, ciPassProbe: undefined }
+        : record
   );
 }
 
@@ -553,19 +570,49 @@ function retainChangedHeadFailure(
   plan: readonly ActionRecord[],
   source: RepairSource,
   { head, checks }: ObservedCiFailure,
-  revision: number,
-  verifiedAction?: string
+  revision: number
 ) {
   const active = activeRepair(latestAttempt(repairsFor(plan, source.id), source.comparison.head));
   if (active?.action.kind !== 'ci-repair') return plan;
   // Keep the failure before the scheduler learns whether this head belongs to the worker.
-  return recordAdvancedFailure(
-    plan,
-    active.action,
-    { head, checks },
-    revision,
-    active.action.id === verifiedAction
-  );
+  return retainAdvancedFailure(plan, active, source, { head, checks }, revision, false);
+}
+
+type RepairFailureScope = { source: RepairSource; verifiedAction?: string };
+
+function retainScopedFailure(
+  plan: readonly ActionRecord[],
+  selected: RepairSource | undefined,
+  failure: ObservedCiFailure,
+  revision: number,
+  { source, verifiedAction }: RepairFailureScope
+) {
+  const { pr, head, url, branch, target } = source.comparison;
+  if (
+    failure.pr !== pr ||
+    failure.url !== url ||
+    failure.branch !== branch ||
+    failure.target !== target
+  )
+    return plan;
+  const witness =
+    selected?.comparison.head === failure.head ? probeRecord(plan, selected) : undefined;
+  if (verifiedAction && failure.head !== head) {
+    const repair = plan.find(
+      ({ action }) =>
+        action.kind === 'ci-repair' &&
+        action.id === verifiedAction &&
+        action.pr === pr &&
+        action.dependsOn[0] === source.id &&
+        action.head === head
+    );
+    if (!repair) return plan;
+    return retainAdvancedFailure(plan, repair, source, failure, revision, true, witness);
+  }
+  if (sameRepairSource(selected, source)) return undefined;
+  return failure.head === head
+    ? retainPublicationFailure(plan, source, failure.checks, revision, witness)
+    : plan;
 }
 
 function stopRepair(
@@ -607,7 +654,7 @@ function stopRepair(
 export function retainCiFailure(
   store: ScheduleStore,
   observation: ObservedCiFailure,
-  verifiedAction?: string
+  scope?: RepairFailureScope
 ) {
   return Effect.gen(function* () {
     for (;;) {
@@ -618,9 +665,20 @@ export function retainCiFailure(
       if (!checks.length) return noRepair;
       const plan = state.actions ?? [];
       const selected = repairSources(plan).get(observation.pr);
+      const applicable = { ...observation, checks };
+      if (scope) {
+        const actions = retainScopedFailure(plan, selected, applicable, state.revision + 1, scope);
+        if (actions) {
+          if (actions === plan) return noRepair;
+          const next = { ...state, revision: state.revision + 1, actions };
+          if (yield* store.save(next)) return { ...noRepair, state: next };
+          continue;
+        }
+      }
       const source =
-        selected?.comparison.head === observation.head &&
-        selected.comparison.target === observation.target
+        scope ||
+        (selected?.comparison.head === observation.head &&
+          selected.comparison.target === observation.target)
           ? selected
           : (knownRepairSource(plan, observation) ?? selected);
       if (
@@ -634,18 +692,11 @@ export function retainCiFailure(
         source.id === selected?.id && source.comparison.head === selected.comparison.head
           ? plan
           : restoreRepairSource(plan, source, state.revision + 1);
-      const applicable = { ...observation, checks };
       const { plan: actions, record } =
         source.comparison.head === observation.head
           ? recordFailure(current, source, applicable, state.revision + 1, ignored)
           : {
-              plan: retainChangedHeadFailure(
-                current,
-                source,
-                applicable,
-                state.revision + 1,
-                verifiedAction
-              ),
+              plan: retainChangedHeadFailure(current, source, applicable, state.revision + 1),
               record: undefined,
             };
       const attempted = record
@@ -900,7 +951,7 @@ export function reconcileCiRepairs(
             ? yield* retainCiFailure(
                 store,
                 { ...comparison, ...failure },
-                workerVerifiedCi(observed) ? id : undefined
+                { source: publication, verifiedAction: workerVerifiedCi(observed) ? id : undefined }
               )
             : undefined;
           if (observed.kind === 'passing') {
@@ -955,7 +1006,10 @@ export function reconcileCiRepairs(
               retainCiFailure(
                 store,
                 { ...comparison, ...raw },
-                workerVerifiedCi(observation) ? action.id : undefined
+                {
+                  source: publication,
+                  verifiedAction: workerVerifiedCi(observation) ? action.id : undefined,
+                }
               ),
               ({ record, launchChecks }) =>
                 record?.state === 'running' && record.action.id === action.id ? launchChecks : []
@@ -1054,17 +1108,30 @@ export function reconcileCiRepairs(
             ignored: readonly string[],
             stop: boolean
           ) => {
+            if (!finalFailure) return records;
+            const checks = finalFailure.checks.filter((name) => !ignored.includes(name));
+            if (!checks.length) return records;
             const selected = repairSources(records).get(action.pr);
             const attempt = probeRecord(records, publication);
             if (
-              !finalFailure ||
               !sameRepairSource(selected, publication) ||
               attempt?.state !== 'running' ||
               attempt.action.id !== action.id
-            )
-              return records;
-            const checks = finalFailure.checks.filter((name) => !ignored.includes(name));
-            if (!checks.length) return records;
+            ) {
+              if (stop) return records;
+              return (
+                retainScopedFailure(
+                  records,
+                  selected,
+                  { ...comparison, ...finalFailure, checks },
+                  revision,
+                  {
+                    source: publication,
+                    verifiedAction: workerVerifiedCi(final) ? action.id : undefined,
+                  }
+                ) ?? records
+              );
+            }
             const failure = { head: finalFailure.head, checks };
             const retained =
               failure.head === head

@@ -306,6 +306,7 @@ it('translates a bound assistant proposal and rejects malformed or user messages
         adapter.propose({
           ...input,
           maximumSelections: 0,
+          publicationSources: [{ issue: 578, pr: 702 }],
           actionPlan: [
             ...history,
             active,
@@ -328,7 +329,12 @@ it('translates a bound assistant proposal and rejects malformed or user messages
     const explicitPrompt = JSON.parse(
       await readFile(`${host.directory}/planner.json`, 'utf8')
     ).prompt;
-    expect(explicitPrompt).toContain('"maximumSelections":0');
+    const request = explicitPrompt.match(/^Request: (.+)$/m)?.[1];
+    expect(JSON.parse(request ?? '{}')).toMatchObject({
+      maximumSelections: 0,
+      publicationSources: [{ issue: 578, pr: 702 }],
+      availableCode: [],
+    });
     expect(explicitPrompt).toContain(
       'Count retained selections and explicit implementations with a concrete main or PR base toward maximumSelections.'
     );

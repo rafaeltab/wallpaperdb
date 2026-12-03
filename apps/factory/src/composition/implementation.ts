@@ -63,6 +63,7 @@ import {
   SchedulerLive,
   capacityOccupied,
   publishedRebases,
+  reservedRebaseBranches,
   JobPool,
   ScheduleStore,
   ScheduleObservations,
@@ -298,6 +299,9 @@ export async function startFactory(
     const managedRebases = scheduleStore
       .read()
       .pipe(Effect.map((state) => publishedRebases(state.actions ?? [])));
+    const managedRebaseBranches = scheduleStore
+      .read()
+      .pipe(Effect.map((state) => reservedRebaseBranches(state.actions ?? [])));
     const ignoredCiChecks = scheduleStore
       .read()
       .pipe(Effect.map((state) => state.ignoredCiChecks ?? []));
@@ -315,6 +319,7 @@ export async function startFactory(
       managedRebases,
       admitRecovery: (issue) => recoveryAdmission(issue),
       joins: {
+        managedRebaseBranches,
         observations: executionObservations,
         readExecution: async () => (await runtime.runPromise(scheduleStore.read())).execution,
         reconciliationLimit: configuration.FACTORY_AGENT_RECONCILIATION_LIMIT,

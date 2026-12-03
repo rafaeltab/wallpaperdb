@@ -433,7 +433,7 @@ export function githubIssues(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.github.replay-repair')
       ),
-    pullRequest: (intent, purpose) =>
+    pullRequest: (intent, purpose, owningUrl) =>
       Effect.gen(function* () {
         const replay = yield* Effect.tryPromise({
           try: (signal) => joins?.replayFor(intent.issue, signal) ?? Promise.resolve(null),
@@ -449,7 +449,7 @@ export function githubIssues(
           replay ?? undefined,
           config.ignoredCiChecks,
           rebases
-        )(intent, purpose);
+        )(intent, purpose, owningUrl);
         if (
           purpose ||
           (observed.kind === 'found' &&

@@ -10,6 +10,8 @@ Existing PRs can rebase as soon as the preceding rebase publishes. Native GitHub
 
 During the [clean-rebase rollout](https://github.com/rafaeltab/wallpaperdb/issues/914), this policy applies to explicit rebase actions. Factory leaves a topic with merge commits in the replay range for reconciliation because Git can drop edits made in a merge commit. Factory saves the pinned comparison and then the clean replay head before publishing. A later rebase can consume the published result after Git and GitHub confirm the head and target, even while the checks shown on the board are running. The existing CI policy still controls eligibility for new implementation. The retained join path follows its existing review policy until cutover.
 
+An active managed checkpoint reserves its topic and target against conflicting managed rebases and retained maintenance claims. Independent branch work can continue while Factory reconciles a partial publication.
+
 When a target branch is force-pushed, Factory uses the earlier base heads recorded in the PR's timeline to pin the topic's old fork point. Git verifies the boundary against the topic's pinned head. Incomplete history leaves the PR for reconciliation. [GitHub base-ref force-push events](https://docs.github.com/en/graphql/reference/pulls#baserefforcepushedevent)
 
 This replaces the managed-rebase review and CI rules in [ADR 0003](0003-linearize-verified-unmerged-prerequisites.md) and [ADR 0009](0009-verify-main-rebases-and-review-reconstructed-heads.md). The decision in ADR 0009 about an implementation agent incorporating newer main history remains separate.

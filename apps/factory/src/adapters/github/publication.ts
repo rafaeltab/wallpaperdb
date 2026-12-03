@@ -34,6 +34,7 @@ const schema = comparisonSchema.extend({
 const comparisonFields = 'url,headRefName,baseRefName,headRefOid,state';
 const publicationFields =
   'url,headRefName,baseRefName,headRefOid,baseRefOid,state,mergeable,isDraft,statusCheckRollup';
+const pullUrl = /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/pull\/(\d+)$/;
 interface KnownPublication {
   readonly url: string;
   readonly commit?: string;
@@ -48,38 +49,31 @@ export function publication(
   ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([]),
   rebases: readonly CleanRebase[] = []
 ): Issues['pullRequest'] {
-  return (intent, purpose) =>
+  return (intent, purpose, owningUrl) =>
     contextualPromise({
       try: async (signal) => {
         const fields = purpose ? comparisonFields : publicationFields;
-        const managed = rebases.find(({ branch }) => branch === intent.branch);
-        const prs = managed
-          ? [
-              await gh(
-                [
-                  'pr',
-                  'view',
-                  String(managed.pr),
-                  '--repo',
-                  'rafaeltab/wallpaperdb',
-                  '--json',
-                  fields,
-                ],
-                signal
-              ),
-            ]
+        const managed = rebases.filter(({ branch }) => branch === intent.branch);
+        const prs = managed.length
+          ? await managedPublications(gh, {
+              branch: intent.branch,
+              base,
+              fields,
+              signal,
+              owner: owningUrl ?? known?.url,
+              urls: [...new Set(managed.map(({ url }) => url))],
+            })
           : await findPublications(gh, intent.branch, base, known, fields, signal);
+        if (!prs) return { kind: 'ambiguous' as const };
         if (prs.length === 0) return { kind: 'absent' as const };
         if (prs.length !== 1) return { kind: 'ambiguous' as const };
         const target = comparisonSchema.parse(prs[0]);
-        if (
-          !matches(target, intent.branch) ||
-          (managed ? target.url !== managed.url : unexpectedTarget(target, base, known))
-        )
+        const rebase = managed.find(({ url }) => url === target.url);
+        if (!matches(target, intent.branch) || unexpectedTarget(target, base, rebase ?? known))
           return { kind: 'ambiguous' as const };
-        const lineage = managed
+        const lineage = rebase
           ? rebaseLineage(rebases, {
-              pr: managed.pr,
+              pr: rebase.pr,
               branch: intent.branch,
               head: target.headRefOid,
               target: target.baseRefName,
@@ -178,10 +172,7 @@ export function publication(
 // The pinned stage comparison stays in the intent; an independent target-head
 // advance preserves validation when head/target and conflict freedom still match.
 function matches(pr: z.infer<typeof comparisonSchema>, branch: string) {
-  return (
-    pr.headRefName === branch &&
-    /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/pull\/\d+$/.test(pr.url)
-  );
+  return pr.headRefName === branch && pullUrl.test(pr.url);
 }
 function ready(pr: z.infer<typeof schema>, passed: boolean) {
   return pr.state === 'OPEN' && !pr.isDraft && pr.mergeable === 'MERGEABLE' && passed;
@@ -301,6 +292,43 @@ function publicationManual(
   landed: boolean
 ) {
   return pr.state === 'CLOSED' || (pr.baseRefName !== base && !landed);
+}
+
+async function managedPublications(
+  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  options: {
+    branch: string;
+    base: string;
+    fields: string;
+    signal: AbortSignal;
+    owner?: string;
+    urls: readonly string[];
+  }
+) {
+  const { branch, base, fields, signal, owner, urls } = options;
+  if (!owner) {
+    const planned = (await publicationCandidates(gh, branch, base, fields, signal)).filter(
+      (value) => {
+        const pr = comparisonSchema.parse(value);
+        return matches(pr, branch) && pr.baseRefName === base && pr.state !== 'CLOSED';
+      }
+    );
+    if (planned.length) return planned;
+    if (urls.length !== 1) return null;
+  }
+  const url = owner ?? urls[0];
+  const number = z
+    .number()
+    .int()
+    .positive()
+    .safe()
+    .parse(Number(pullUrl.exec(url)?.[1]));
+  const pr = await gh(
+    ['pr', 'view', String(number), '--repo', 'rafaeltab/wallpaperdb', '--json', fields],
+    signal
+  );
+  if (comparisonSchema.parse(pr).url !== url) throw new Error('Mismatched managed publication PR');
+  return [pr];
 }
 
 async function findPublications(

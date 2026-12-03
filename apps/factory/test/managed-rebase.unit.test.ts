@@ -307,11 +307,18 @@ rebaseSourceContract(async () => {
   };
 });
 
-it('observes the comparison, its history, and retargeting through the controlled hosting port', () => {
+rebaseHostingContract(async (exercise) => {
   const f = fixture();
   const previousHead = commit('f');
   f.setTargetHistory([previousHead]);
-  return rebaseHostingContract(f.host, 42, old, previousHead, f.hideEarlierHistory);
+  await exercise({
+    host: f.host,
+    pr: 42,
+    head: old,
+    previousHead,
+    hideEarlierHistory: f.hideEarlierHistory,
+    originalTarget: 'old-base',
+  });
 });
 
 it('reconciles an already-pushed head when the destination advances during an uncertain push', async () => {

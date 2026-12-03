@@ -134,7 +134,10 @@ export function stageExecution(
               signal
             );
             const detail = stageDetail.parse(raw);
-            if (detail.thread.threadId !== request.threadId || boundRun.id !== detail.thread.latestRunId)
+            if (
+              detail.thread.threadId !== request.threadId ||
+              boundRun.id !== detail.thread.latestRunId
+            )
               return unsettled('T3 publication history changed before receipt verification');
             const instruction =
               purpose || binding.manual

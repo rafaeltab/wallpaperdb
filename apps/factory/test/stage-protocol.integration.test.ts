@@ -898,10 +898,14 @@ it('retries settled publication inspection when provider snapshots disagree', ()
     await expect(
       Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
     ).rejects.toMatchObject({ operation: 'inspect-stage' });
-    await host.save({ overrides: current, messages });
+    await host.save({
+      overrides: current,
+      recentRuns: [{ runId: current.latestRunId, ordinal: 38, startedAt: null }],
+      messages,
+    });
     expect(
       await Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
-    ).toMatchObject({ accepted: true, runId: current.latestRunId });
+    ).toMatchObject({ accepted: true, runId: current.latestRunId, ordinal: 38 });
   }));
 
 it('keeps a claimed publication unsettled while only its predecessor is visible', () =>

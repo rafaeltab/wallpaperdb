@@ -85,7 +85,8 @@ function fixture(replayHead = replayed, sameTarget = false) {
       Effect.map(observeTopic, (topic) => ({
         topic,
         destinationHead:
-          destinationPr === undefined || (destinationPr === 43 && destinationOpen)
+          destinationPr === undefined ||
+          (destinationPr === 43 && destinationOpen && target === 'main')
             ? remote.get(target)
             : undefined,
       })),
@@ -102,15 +103,19 @@ function fixture(replayHead = replayed, sameTarget = false) {
         if (historyIncomplete) return { kind: 'incomplete' };
         return { kind: 'observed', previousHeads: previousTargetHeads };
       }),
-    retarget: ({ branch, head, previousTarget, target, destinationHead, destinationPr }) =>
+    retarget: ({ pr, branch, head, previousTarget, target, destinationHead, destinationPr }) =>
       Effect.gen(function* () {
         onEditGuard?.();
         if (
+          topic.pr !== pr ||
+          !topic.open ||
+          !topic.sameRepository ||
           topic.branch !== branch ||
           topic.head !== head ||
           topic.target !== previousTarget ||
           remote.get(target) !== destinationHead ||
-          (destinationPr !== undefined && !destinationOpen)
+          (destinationPr !== undefined &&
+            (destinationPr !== 43 || !destinationOpen || target !== 'main'))
         )
           return false;
         edits++;

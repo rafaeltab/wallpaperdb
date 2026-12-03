@@ -102,10 +102,28 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
   const recorded: unknown[] = [];
   const verify = (
     conclusion?: 'SKIPPED' | 'SUCCESS' | 'FAILURE',
-    ignored: readonly string[] = []
+    ignored: readonly string[] = [],
+    changedDuringRead?: 'repair head' | 'check failure'
   ) => {
     let revision = 1;
-    const snapshot = () => ({ revision, ignored, failures: [{ pr: 591, head, checks: [name] }] });
+    const snapshot = () => {
+      if (changedDuringRead) revision = 3;
+      return {
+        ignored,
+        failures: [
+          {
+            pr: 591,
+            head: changedDuringRead === 'repair head' ? 'd'.repeat(40) : head,
+            checks: [name],
+            recordedRevision: revision,
+          },
+        ],
+        repairComparisons:
+          changedDuringRead === 'repair head'
+            ? [{ pr: 591, url, head: 'd'.repeat(40), branch: 'topic', target: 'main', revision }]
+            : [],
+      };
+    };
     const adapter = githubIssues(
       {
         project: host.repository,
@@ -165,6 +183,9 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
     expect(await verify('SKIPPED')).toMatchObject({ blockersReady: false });
     expect(await verify('SKIPPED', [name])).toMatchObject({ blockersReady: true });
     expect(await verify('SUCCESS')).toMatchObject({ blockersReady: true });
+    expect(await verify('SUCCESS', [], 'repair head')).toMatchObject({ blockersReady: false });
+    expect(await verify('SUCCESS', [], 'check failure')).toMatchObject({ blockersReady: false });
+    expect(await verify('SUCCESS', [name], 'check failure')).toMatchObject({ blockersReady: true });
     expect(await verify('FAILURE')).toMatchObject({ blockersReady: false });
     expect(recorded).toEqual([
       {
@@ -265,10 +286,10 @@ it('reports applicable CI and actual successes separately when checking a manage
   });
 });
 
-it.each(['view', 'list', 'retargeted', 'advanced'] as const)(
+it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
   'retains failed checks for owning PR readiness (%s)',
   async (lookup) => {
-    const retargeted = lookup === 'retargeted' || lookup === 'advanced';
+    const superseded = lookup !== 'view' && lookup !== 'list';
     const head = 'a'.repeat(40);
     const onto = 'b'.repeat(40);
     const branch = 'topic';
@@ -293,12 +314,13 @@ it.each(['view', 'list', 'retargeted', 'advanced'] as const)(
       onto,
       previousChecks: [],
     };
-    const repairComparisons = retargeted
+    const repairComparisons = superseded
       ? [
           {
             ...managed,
             head: lookup === 'advanced' ? 'd'.repeat(40) : head,
-            target: 'new-base',
+            target: lookup === 'retargeted' ? 'new-base' : managed.target,
+            ...(lookup === 'retired' && { retired: true as const }),
             revision: 9,
           },
         ]
@@ -329,8 +351,8 @@ it.each(['view', 'list', 'retargeted', 'advanced'] as const)(
             recorded.push(failure);
             return {
               ignored: savedIgnored,
-              failures: retargeted ? [] : saved,
-              managedRebases: [{ ...managed, target: retargeted ? 'new-base' : managed.target }],
+              failures: superseded ? [] : saved,
+              managedRebases: [managed],
               repairComparisons,
             };
           }),
@@ -397,7 +419,7 @@ it.each(['view', 'list', 'retargeted', 'advanced'] as const)(
         observedAtRevision: 8,
       },
     ]);
-    if (retargeted) {
+    if (superseded) {
       e2e = 'SUCCESS';
       ignored = [failed[0]];
       savedIgnored = ignored;
@@ -422,6 +444,12 @@ it.each(['view', 'list', 'retargeted', 'advanced'] as const)(
     ignored = [];
     audit = 'SUCCESS';
     expect(await observe()).toMatchObject({ ready: true });
+    if (!superseded) {
+      revision = 7;
+      failures = [{ pr: 591, head, checks: failed, recordedRevision: 9 }];
+      expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
+      expect(await observe()).toMatchObject({ ready: true, ci: { failed: false } });
+    }
   }
 );
 

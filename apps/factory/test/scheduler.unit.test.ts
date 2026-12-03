@@ -5230,11 +5230,13 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
       action: { id },
       result: { pr: 42, head: repaired },
     });
-    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
-      pr: 42,
-      head: failed,
-      checks: ['E2E Tests'],
-    });
+    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+      expect.objectContaining({
+        pr: 42,
+        head: failed,
+        checks: ['E2E Tests'],
+      })
+    );
     await tick();
     expect(f.snapshot().admissions).toMatchObject([
       { issue: 3, base: failed },
@@ -5376,7 +5378,7 @@ it.each([false, true])(
         f.snapshot().revision + 1,
       ]);
       await tick();
-      expect(evidence()).toEqual([
+      expect(evidence()).toMatchObject([
         { pr: 42, head, checks },
         { pr: 42, head, checks: [checks[1]] },
       ]);
@@ -5624,11 +5626,13 @@ it.each(['closed', 'red', 'pending', 'delayed'] as const)(
           retainCiFailure(f.store, { ...auditFailure, observedAfterRevision: readAfter })
         );
         expect(f.snapshot().actions?.[0]).toMatchObject({ repairRetired: true });
-        expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
-          pr: 42,
-          head,
-          checks: [audit],
-        });
+        expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+          expect.objectContaining({
+            pr: 42,
+            head,
+            checks: [audit],
+          })
+        );
       }
       const reopens = scenario === 'red' || scenario === 'pending';
       if (reopens) {
@@ -5782,11 +5786,13 @@ it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance', 'passed re
         await tick();
       }
       expect(f.snapshot().actions?.[0]).not.toHaveProperty('repairObservedRevision');
-      expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
-        pr: 42,
-        head: publishedHead,
-        checks: [audit],
-      });
+      expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+        expect.objectContaining({
+          pr: 42,
+          head: publishedHead,
+          checks: [audit],
+        })
+      );
       await f.reopen();
       await tick();
       expect(f.snapshot().actions?.at(-1)).toMatchObject({
@@ -5895,11 +5901,13 @@ it.each(['passing checks', 'target confirmation', 'target recheck'] as const)(
         );
         expect(stale.record).toBeUndefined();
         expect(f.snapshot().actions?.[0]).not.toHaveProperty('repairObservedRevision');
-        expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
-          pr: 42,
-          head: olderHead,
-          checks: [audit],
-        });
+        expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+          expect.objectContaining({
+            pr: 42,
+            head: olderHead,
+            checks: [audit],
+          })
+        );
         if (scenario === 'target recheck') {
           const restored = await f.runtime.runPromise(
             retainCiFailure(
@@ -6125,7 +6133,7 @@ it.each(['adding', 'removing'] as const)(
     );
     expect(retained.state.ignoredCiChecks).toEqual(adding ? [excluded] : []);
     expect(ciFailureEvidence(retained.state.actions ?? [])).toEqual(
-      adding ? [] : [{ pr: 42, head, checks: observed }]
+      adding ? [] : [{ pr: 42, head, checks: observed, recordedRevision: retained.state.revision }]
     );
     if (adding) {
       expect(retained.record).toBeUndefined();
@@ -6184,11 +6192,13 @@ it('preserves raw scheduler observations when exclusions change before recording
     ).toBe(true);
     policyChanges = true;
     await tick();
-    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
-      pr: 42,
-      head,
-      checks: failed,
-    });
+    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+      expect.objectContaining({
+        pr: 42,
+        head,
+        checks: failed,
+      })
+    );
     observation = {
       kind: 'passing',
       head,
@@ -6400,11 +6410,13 @@ it.each(['scheduler probe', 'owning read'] as const)(
       });
       rerunning = true;
       await tick();
-      expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
-        pr: 42,
-        head,
-        checks,
-      });
+      expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+        expect.objectContaining({
+          pr: 42,
+          head,
+          checks,
+        })
+      );
     } finally {
       await f.runtime.dispose();
     }
@@ -6986,7 +6998,7 @@ it('retains a failed check excluded at publication until that check passes on th
     current = { kind: 'passing', head, checks: passed };
     await tick();
     expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'queued' });
-    expect(failures()).toEqual([{ pr: 42, head, checks: [name] }]);
+    expect(failures()).toMatchObject([{ pr: 42, head, checks: [name] }]);
     expect(await updatePolicy([name])).toBe('saved');
     current = { ...current, ignored: [name] };
     await tick();
@@ -6994,7 +7006,7 @@ it('retains a failed check excluded at publication until that check passes on th
       state: 'published',
       result: { passingChecks: passed },
     });
-    expect(failures()).toEqual([{ pr: 42, head, checks: [name] }]);
+    expect(failures()).toMatchObject([{ pr: 42, head, checks: [name] }]);
     expect(await updatePolicy([])).toBe('saved');
     current = { kind: 'pending' };
     await tick();
@@ -7199,11 +7211,13 @@ it('retains a failed check on a changed head before worker ownership is verified
       })
     );
     await f.reopen();
-    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
-      pr: 42,
-      head: advanced,
-      checks: [optional],
-    });
+    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+      expect.objectContaining({
+        pr: 42,
+        head: advanced,
+        checks: [optional],
+      })
+    );
     observation = { kind: 'passing', head: advanced, checks: required };
     await tick();
     expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'running' });
@@ -7420,11 +7434,13 @@ it.each(['same', 'distinct', 'excluded', 'retargeted'] as const)(
         passing = true;
         await tick();
         expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'running' });
-        expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
-          pr: 42,
-          head: advanced,
-          checks: [audit],
-        });
+        expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+          expect.objectContaining({
+            pr: 42,
+            head: advanced,
+            checks: [audit],
+          })
+        );
         return;
       }
       await f.reopen();
@@ -7456,7 +7472,7 @@ it.each(['same', 'distinct', 'excluded', 'retargeted'] as const)(
       );
       expect(
         ciFailureEvidence(f.snapshot().actions ?? []).filter(({ head }) => head === advanced)
-      ).toEqual(ignored.length ? [{ pr: 42, head: advanced, checks: [second] }] : []);
+      ).toMatchObject(ignored.length ? [{ pr: 42, head: advanced, checks: [second] }] : []);
     } finally {
       await f.runtime.dispose();
     }
@@ -7524,11 +7540,13 @@ it('recognizes each verified repair head after restart when the PR returns to an
       ],
     });
     await f.reopen();
-    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
-      pr: 42,
-      head: earlier,
-      checks: [second],
-    });
+    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual(
+      expect.objectContaining({
+        pr: 42,
+        head: earlier,
+        checks: [second],
+      })
+    );
     currentHead = earlier;
     passing = false;
     await tick();
@@ -7635,11 +7653,13 @@ it.each(['same check', 'distinct check', 'changed policy', 'advanced head'] as c
       expect(plan.at(-1)).toMatchObject({
         state: advanced ? 'running' : kind === 'distinct check' ? 'queued' : 'failed',
       });
-      expect(ciFailureEvidence(plan)).toContainEqual({
-        pr: 42,
-        head: changedHead,
-        checks: advanced ? [first, newer] : [newer],
-      });
+      expect(ciFailureEvidence(plan)).toContainEqual(
+        expect.objectContaining({
+          pr: 42,
+          head: changedHead,
+          checks: advanced ? [first, newer] : [newer],
+        })
+      );
     } finally {
       await f.runtime.dispose();
     }

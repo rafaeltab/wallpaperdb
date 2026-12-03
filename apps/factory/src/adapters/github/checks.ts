@@ -12,6 +12,46 @@ export interface CiEvidence {
   readonly repairComparisons?: readonly CiRepairComparisonEvidence[];
 }
 
+export function supersededCiComparison(
+  ci: CiEvidence | undefined,
+  pr: number,
+  current: { url: string; headRefName: string; headRefOid: string; baseRefName?: string },
+  startedAt: number | undefined
+) {
+  return (
+    startedAt !== undefined &&
+    (ci?.repairComparisons?.some(
+      (comparison) =>
+        comparison.pr === pr &&
+        comparison.url === current.url &&
+        comparison.branch === current.headRefName &&
+        comparison.revision > startedAt &&
+        (comparison.retired ||
+          comparison.head !== current.headRefOid ||
+          comparison.target !== current.baseRefName)
+    ) ??
+      false)
+  );
+}
+
+export function hasNewerApplicableFailure(
+  ci: CiEvidence,
+  pr: number,
+  head: string,
+  receivedAt: number | undefined
+) {
+  return (
+    receivedAt !== undefined &&
+    ci.failures.some(
+      (failure) =>
+        failure.pr === pr &&
+        failure.head === head &&
+        (failure.recordedRevision ?? 0) > receivedAt &&
+        failure.checks.some((name) => !ci.ignored.includes(name))
+    )
+  );
+}
+
 export function retainedApplicableChecks(ci: CiEvidence, pr: number, head: string) {
   return ci.failures.flatMap((failure) =>
     failure.pr === pr && failure.head === head

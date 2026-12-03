@@ -440,21 +440,6 @@ function installRequestLifecycle(
   let closing = false;
   app.decorateRequest('gatewaySignal');
   app.addHook('onRequest', async (request, reply) => {
-    if (closing) {
-      if (isGraphql(request.routeOptions.url ?? request.url))
-        return reply
-          .code(503)
-          .header('Retry-After', '1')
-          .send(
-            graphqlError('GATEWAY_OVERLOADED', 'The gateway is restarting. Please try again.', {
-              reason: 'shutdown',
-            })
-          );
-      return reply
-        .code(503)
-        .type('application/problem+json')
-        .send(problem(503, 'service-unavailable', 'Service unavailable'));
-    }
     const controller = new AbortController();
     request.gatewaySignal = controller.signal;
     controllers.set(request, controller);

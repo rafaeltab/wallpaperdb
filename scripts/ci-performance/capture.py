@@ -15,6 +15,7 @@ import time
 import urllib.request
 import zipfile
 
+import docker_builds
 import runner
 import turbo
 
@@ -173,7 +174,7 @@ def capture_job(directory):
 def extra_sources():
     for name in os.environ.get("CAPTURE_SOURCE_FILES", "").split():
         if re.fullmatch(r"[a-z0-9][a-z0-9._-]*\.jsonl?", name) and name not in (
-            *BASE_SOURCES, "manifest.json", turbo.RUNS_SOURCE, turbo.CACHE_SOURCE
+            *BASE_SOURCES, "manifest.json", turbo.RUNS_SOURCE, turbo.CACHE_SOURCE, docker_builds.SOURCE
         ):
             yield name
         else:
@@ -206,6 +207,8 @@ def finish():
         source_states[turbo.CACHE_SOURCE] = turbo.collect_cache_settings(
             directory, os.environ.get("CAPTURE_TURBO_CACHE_OVERRIDE_STEP"), warn
         )
+    if os.environ.get("CAPTURE_DOCKER_BUILDS") == "true":
+        source_states[docker_builds.SOURCE] = docker_builds.collect(directory / docker_builds.SOURCE, start_clock, warn)
     sources = {
         name: status if status == "missing" else source_status(directory, name, status)
         for name, status in source_states.items()

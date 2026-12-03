@@ -140,11 +140,16 @@ it.each(['upload', 'prepare'] as const)(
     const held = new Promise<void>((resolve) => {
       entered = resolve;
     });
-    let delayed = false,
-      lost = false;
+    let delayed = false;
+    let lost = false;
+    let reconciled = false;
     const candidateId = `delayed-${phase}`,
       sourceId = `late-${phase}`;
+    const inputSuffix = `/candidates/${candidateId}/input`;
     const proxy = createServer((incoming, outgoing) => {
+      const path = incoming.url?.split('?')[0];
+      const isInput = path?.endsWith(inputSuffix);
+      if (lost && isInput && incoming.method === 'HEAD') reconciled = true;
       const forward = () => {
         const forwarded = request(
           {
@@ -156,9 +161,10 @@ it.each(['upload', 'prepare'] as const)(
           },
           (response) => {
             if (
+              isInput &&
               incoming.headers['x-amz-meta-reclaimed'] === 'true' &&
               response.statusCode === 200 &&
-              !lost
+              !reconciled
             ) {
               lost = true;
               response.resume();
@@ -172,13 +178,12 @@ it.each(['upload', 'prepare'] as const)(
         forwarded.on('error', () => outgoing.destroy());
         incoming.pipe(forwarded);
       };
-      const suffix =
-        phase === 'upload' ? `/candidates/${candidateId}/input` : `/sources/${sourceId}/original`;
+      const suffix = phase === 'upload' ? inputSuffix : `/sources/${sourceId}/original`;
       if (
         !delayed &&
         incoming.method === 'PUT' &&
         incoming.headers['if-none-match'] === '*' &&
-        incoming.url?.split('?')[0]?.endsWith(suffix)
+        path?.endsWith(suffix)
       ) {
         delayed = true;
         release = forward;
@@ -234,7 +239,7 @@ it.each(['upload', 'prepare'] as const)(
           cleanup.reclaim({ kind: 'source', assetId: 'asset', sourceId })
         )
       );
-      expect(lost).toBe(true);
+      expect(reconciled).toBe(true);
       release();
       await expect(pending).rejects.toBeDefined();
       for (const key of [
@@ -256,6 +261,90 @@ it.each(['upload', 'prepare'] as const)(
     } finally {
       release();
       await pending?.catch(() => undefined);
+      await runtime.dispose();
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
+  }
+);
+
+it.each([
+  { name: 'nonempty marker', bytes: new Uint8Array([5]), metadata: { reclaimed: 'true' } },
+  { name: 'empty unmarked object', bytes: new Uint8Array(), metadata: undefined },
+])(
+  'keeps reclamation retryable after a denied write leaves an $name',
+  async ({ name, bytes, metadata }) => {
+    const s3 = tester.getS3();
+    const upstream = new URL(s3.endpoints.fromHost);
+    const target = {
+      kind: 'source' as const,
+      assetId: 'asset',
+      sourceId: name.replaceAll(' ', '-'),
+    };
+    const key = `asset-layout-1/assets/asset/sources/${target.sourceId}/original`;
+    const bucket = 'cleanup-private';
+    const client = tester.s3.getS3Client();
+    await client.send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: bytes,
+        Metadata: metadata,
+      })
+    );
+    let denyFence = true;
+    const proxy = createServer((incoming, outgoing) => {
+      if (
+        denyFence &&
+        incoming.method === 'PUT' &&
+        incoming.headers['x-amz-meta-reclaimed'] === 'true'
+      ) {
+        incoming.resume();
+        outgoing.writeHead(403, { 'content-type': 'application/xml' });
+        outgoing.end('<Error><Code>AccessDenied</Code><Message>Fence denied</Message></Error>');
+        return;
+      }
+      const forwarded = request(
+        {
+          hostname: upstream.hostname,
+          port: upstream.port,
+          path: incoming.url,
+          method: incoming.method,
+          headers: incoming.headers,
+        },
+        (response) => {
+          outgoing.writeHead(response.statusCode ?? 502, response.headers);
+          response.pipe(outgoing);
+        }
+      );
+      forwarded.on('error', () => outgoing.destroy());
+      incoming.pipe(forwarded);
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    const address = proxy.address();
+    if (!address || typeof address === 'string') throw new Error('Missing proxy');
+    const runtime = ManagedRuntime.make(
+      sourceStorageLayer({
+        endpoint: `http://127.0.0.1:${address.port}`,
+        region: 'us-east-1',
+        accessKeyId: s3.options.accessKey,
+        secretAccessKey: s3.options.secretKey,
+        bucket,
+      })
+    );
+    const reclaim = CleanupBytes.use((cleanup) => cleanup.reclaim(target));
+    try {
+      const failure = await runtime.runPromise(Effect.flip(reclaim));
+      expect(failure.operation).toBe('reclaim');
+      const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+      expect(head.ContentLength).toBe(bytes.length);
+
+      denyFence = false;
+      await runtime.runPromise(reclaim);
+      const fenced = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+      expect(fenced.ContentLength).toBe(0);
+      expect(fenced.Metadata).toEqual({ reclaimed: 'true' });
+    } finally {
       await runtime.dispose();
       proxy.closeAllConnections();
       await new Promise<void>((resolve) => proxy.close(() => resolve()));

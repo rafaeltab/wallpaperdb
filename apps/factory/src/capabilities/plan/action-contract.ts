@@ -89,6 +89,8 @@ export type ActionRecord = {
       readonly state: 'published';
       readonly result: PublishedActionResult;
       readonly publishedRevision?: number;
+      /** CI monitoring ended when this publication's PR closed. */
+      readonly repairRetired?: true;
     }
   | { readonly state: 'failed'; readonly reason: string }
 );

@@ -10,9 +10,11 @@ import { startFactory } from '../src/composition/index.js';
 import { protocol } from './fixtures/setup.js';
 
 async function exercise(
-  classification: 'clean' | 'simple' | 'complex' | 'unclassified' | 'ci-repair'
+  classification: 'clean' | 'simple' | 'complex' | 'unclassified' | 'ci-repair' | 'ci-foreign'
 ) {
-  const clean = classification === 'clean' || classification === 'ci-repair';
+  const foreign = classification === 'ci-foreign';
+  const repairing = classification === 'ci-repair' || foreign;
+  const clean = classification === 'clean' || repairing;
   const host = await protocol();
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;
@@ -316,7 +318,7 @@ async function exercise(
       );
     }, postRestartOptions);
     let downstreamHead = rewritten.head;
-    if (classification === 'ci-repair') {
+    if (repairing) {
       const configure = async (ignoredCiChecks: string[], allowance: number, concurrency = 2) => {
         const current = await readState();
         expect(
@@ -395,15 +397,32 @@ async function exercise(
       expect(await activeRepair()).toBeUndefined();
       expect(await repairStarts()).toEqual([]);
 
-      await configure([], 3);
+      await configure([], 3, foreign ? 1 : 2);
       await vi.waitFor(async () => {
         expect(await activeRepair()).toMatchObject({
           action: { pr: 102, head: rewritten.head, dependsOn: ['stack'] },
-          state: 'running',
+          state: foreign ? 'queued' : 'running',
         });
-        expect(await repairStarts()).toHaveLength(1);
+        expect(await repairStarts()).toHaveLength(foreign ? 0 : 1);
       }, options);
       expect(await action('consumer')).toMatchObject({ state: 'queued' });
+      if (foreign) {
+        const writer = join(host.directory, 'foreign-writer');
+        git(host.repository, 'worktree', 'add', '--detach', writer, rewritten.head);
+        await writeFile(join(writer, 'outside.txt'), 'Foreign code');
+        git(writer, 'add', 'outside.txt');
+        git(writer, 'commit', '-m', 'Append outside Factory repair');
+        const advanced = git(writer, 'rev-parse', 'HEAD');
+        git(writer, 'push', 'origin', `HEAD:refs/heads/${publishedB.branch}`);
+        await setChecks('SUCCESS');
+        await vi.waitFor(async () => {
+          expect(await activeRepair()).toMatchObject({ state: 'failed' });
+        }, options);
+        expect(await repairStarts()).toHaveLength(0);
+        expect((await readState()).admissions.map(({ issue }) => issue).sort()).toEqual([a, b]);
+        expect(git(host.repository, 'ls-remote', 'origin', publishedB.branch)).toContain(advanced);
+        return;
+      }
 
       await configure([], 3, 4);
       await setChecks('PENDING');
@@ -539,5 +558,11 @@ it(
 it(
   'ignores a configured failure, then repairs it when applicable and starts downstream on the passing head',
   () => exercise('ci-repair'),
+  90000
+);
+
+it(
+  'preserves a passing external append and rejects it as the result of an unstarted repair',
+  () => exercise('ci-foreign'),
   90000
 );

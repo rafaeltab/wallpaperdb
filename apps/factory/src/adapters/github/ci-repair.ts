@@ -16,14 +16,10 @@ export function githubCiRepairChecks(
   const inspect = (comparison: PublishedRebase, repairing: boolean) =>
     Effect.gen(function* () {
       const current = yield* hosting.observe(comparison.pr);
-      if (
-        !current.open ||
-        !current.sameRepository ||
-        current.pr !== comparison.pr ||
-        current.url !== comparison.url ||
-        current.branch !== comparison.branch ||
-        current.target !== comparison.target
-      )
+      if (!current.sameRepository || current.pr !== comparison.pr || current.url !== comparison.url)
+        return { kind: 'superseded' } as const;
+      if (!current.open) return { kind: 'closed' } as const;
+      if (current.branch !== comparison.branch || current.target !== comparison.target)
         return { kind: 'superseded' } as const;
 
       if (!repairing && (!current.failingNames?.length || current.head !== comparison.head))

@@ -14,6 +14,7 @@ import {
   type SourceState,
   type SourceFacts,
   type SourcesPort,
+  type SourceStorePort,
 } from './contract.js';
 import { resolveSourceOperations, type SourcePolicy } from './policy.js';
 const unavailable = { kind: 'unavailable' } as const;
@@ -78,7 +79,7 @@ function similarAspectRatios(facts: readonly SourceFacts[], tolerance: number): 
   const lower = BigInt(smallest.width) * BigInt(largest.height);
   return (upper - lower) * denominator <= lower * numerator;
 }
-function supportsAcceptanceOperation(
+function supportsSourceOperation(
   policy: SourcePolicy,
   operation: Candidate['operation'],
   assetType: string
@@ -119,6 +120,114 @@ function sourcesToRetire(sources: SourceState['sources'], current: Candidate) {
     default:
       return [];
   }
+}
+
+function changeActiveSourceSet(
+  state: SourceState,
+  sourceId: string,
+  operation: 'select-default' | 'withdraw',
+  now: number,
+  evidenceMs: number,
+  context: CommandContext | undefined
+): ReturnType<Parameters<SourceStorePort['transact']>[2]> & { result: SourceChangeOutcome } {
+  if (operation === 'withdraw') {
+    if (state.sources.length === 1)
+      return { state, result: { kind: 'rejected', reason: 'last-source-withdrawal' } };
+    if (state.defaultSourceId === sourceId)
+      return { state, result: { kind: 'rejected', reason: 'default-source-withdrawal' } };
+    state.sources = state.sources.filter((source) => source.sourceId !== sourceId);
+  } else if (state.defaultSourceId === sourceId) {
+    return {
+      state,
+      result: {
+        kind: 'changed',
+        sourceSetRevision: state.sourceSetRevision,
+        deliveryRevision: state.deliveryRevision,
+        defaultSourceId: sourceId,
+      },
+    };
+  } else state.defaultSourceId = sourceId;
+  state.sourceSetRevision = (BigInt(state.sourceSetRevision) + 1n).toString();
+  state.deliveryRevision = (BigInt(state.deliveryRevision) + 1n).toString();
+  if (!state.defaultSourceId) throw new Error('Active Source set requires a Default');
+  return {
+    state,
+    result: {
+      kind: 'changed',
+      sourceSetRevision: state.sourceSetRevision,
+      deliveryRevision: state.deliveryRevision,
+      defaultSourceId: state.defaultSourceId,
+    },
+    ...(operation === 'withdraw'
+      ? {
+          cleanupContext: context,
+          retirement: {
+            sourceId,
+            evidenceExpiresAt: new Date(now + evidenceMs).toISOString(),
+          },
+        }
+      : {}),
+  };
+}
+
+function candidateHistoryEnd(candidates: SourceState['candidates'], cursor: string | undefined) {
+  if (cursor === undefined) return candidates.length;
+  if (typeof cursor !== 'string' || new TextEncoder().encode(cursor).length > 256) return undefined;
+  const split = cursor.indexOf(':');
+  const position = cursor.slice(0, split);
+  const index = Number(position);
+  if (
+    split < 1 ||
+    !/^(0|[1-9][0-9]*)$/.test(position) ||
+    !Number.isSafeInteger(index) ||
+    candidates[index]?.candidateId !== cursor.slice(split + 1)
+  )
+    return undefined;
+  return index;
+}
+
+function sourceCandidatePage(state: SourceState, cursor: string | undefined) {
+  if (state.candidatePage)
+    return state.candidatePage.valid
+      ? { candidates: state.candidates, nextCandidateCursor: state.candidatePage.nextCursor }
+      : undefined;
+  const end = candidateHistoryEnd(state.candidates, cursor);
+  if (end === undefined) return undefined;
+  // Appending history preserves existing index/identity cursors.
+  const start = Math.max(0, end - sourceCandidatePageSize);
+  const next = start > 0 ? state.candidates[start] : undefined;
+  return {
+    candidates: state.candidates.slice(start, end).reverse(),
+    nextCandidateCursor: next ? `${start}:${next.candidateId}` : undefined,
+  };
+}
+
+function candidateAdmissionRejection(
+  state: SourceState,
+  input: CandidateIntent,
+  policy: SourcePolicy,
+  now: number
+): string | undefined {
+  if (input.expectedSourceSetRevision !== state.sourceSetRevision) return 'source-set-conflict';
+  if (
+    input.operation === 'replace-one' &&
+    !state.sources.some((source) => source.sourceId === input.targetSourceId)
+  )
+    return 'unavailable-source';
+  if (
+    (input.operation === 'replace-set'
+      ? 1
+      : state.sources.length + (input.operation === 'add' ? 1 : 0)) > policy.maxActiveSources
+  )
+    return 'source-count-limit';
+  if (
+    state.candidates.filter(
+      (c) =>
+        !['accepted', 'rejected', 'cancelled'].includes(c.status) && Date.parse(c.expiresAt) > now
+    ).length >= policy.maxCandidates
+  )
+    return 'candidate-count-limit';
+  return undefined;
 }
 
 export function sourcesLayer(configuration: {
@@ -198,44 +307,14 @@ export function sourcesLayer(configuration: {
               return { state, result: { kind: 'rejected', reason: 'source-set-conflict' } };
             if (!state.sources.some((source) => source.sourceId === sourceId))
               return { state, result: { kind: 'rejected', reason: 'unavailable-source' } };
-            if (operation === 'withdraw') {
-              if (state.sources.length === 1)
-                return { state, result: { kind: 'rejected', reason: 'last-source-withdrawal' } };
-              if (state.defaultSourceId === sourceId)
-                return { state, result: { kind: 'rejected', reason: 'default-source-withdrawal' } };
-              state.sources = state.sources.filter((source) => source.sourceId !== sourceId);
-            } else if (state.defaultSourceId === sourceId) {
-              return {
-                state,
-                result: {
-                  kind: 'changed',
-                  sourceSetRevision: state.sourceSetRevision,
-                  deliveryRevision: state.deliveryRevision,
-                  defaultSourceId: sourceId,
-                },
-              };
-            } else state.defaultSourceId = sourceId;
-            state.sourceSetRevision = (BigInt(state.sourceSetRevision) + 1n).toString();
-            state.deliveryRevision = (BigInt(state.deliveryRevision) + 1n).toString();
-            if (!state.defaultSourceId) throw new Error('Active Source set requires a Default');
-            return {
+            return changeActiveSourceSet(
               state,
-              result: {
-                kind: 'changed',
-                sourceSetRevision: state.sourceSetRevision,
-                deliveryRevision: state.deliveryRevision,
-                defaultSourceId: state.defaultSourceId,
-              },
-              ...(operation === 'withdraw'
-                ? {
-                    cleanupContext: context,
-                    retirement: {
-                      sourceId,
-                      evidenceExpiresAt: new Date(now + policy.retention.evidenceMs).toISOString(),
-                    },
-                  }
-                : {}),
-            };
+              sourceId,
+              operation,
+              now,
+              policy.retention.evidenceMs,
+              context
+            );
           }
         );
       });
@@ -260,33 +339,9 @@ export function sourcesLayer(configuration: {
             null,
             (state) => {
               if (!owns(owner, state)) return { state, result: unavailable };
-              let candidates = state.candidates;
-              let nextCandidateCursor = state.candidatePage?.nextCursor;
-              if (state.candidatePage) {
-                if (!state.candidatePage.valid) return { state, result: unavailable };
-              } else {
-                let end = state.candidates.length;
-                if (cursor !== undefined) {
-                  if (typeof cursor !== 'string' || new TextEncoder().encode(cursor).length > 256)
-                    return { state, result: unavailable };
-                  const split = cursor.indexOf(':');
-                  const position = cursor.slice(0, split);
-                  const index = Number(position);
-                  if (
-                    split < 1 ||
-                    !/^(0|[1-9][0-9]*)$/.test(position) ||
-                    !Number.isSafeInteger(index) ||
-                    state.candidates[index]?.candidateId !== cursor.slice(split + 1)
-                  )
-                    return { state, result: unavailable };
-                  end = index;
-                }
-                // Appending history preserves existing index/identity cursors.
-                const start = Math.max(0, end - sourceCandidatePageSize);
-                const next = start > 0 ? state.candidates[start] : undefined;
-                candidates = state.candidates.slice(start, end).reverse();
-                nextCandidateCursor = next ? `${start}:${next.candidateId}` : undefined;
-              }
+              const page = sourceCandidatePage(state, cursor);
+              if (!page) return { state, result: unavailable };
+              const { candidates, nextCandidateCursor } = page;
               return {
                 state,
                 result: {
@@ -331,35 +386,13 @@ export function sourcesLayer(configuration: {
               const old = state.candidates.find((c) => c.idempotencyKey === input.idempotencyKey);
               if (old) return sameIntent(old, input) ? result(old) : reject('idempotency-conflict');
               const policy = configuration.types[state.asset.assetType];
-              if (!policy?.operations.includes(input.operation))
-                return reject('unsupported-operation');
               if (
-                (input.operation === 'replace-set' && state.asset.assetType !== 'picture') ||
-                (input.operation === 'replace-one' && state.asset.assetType === 'picture')
+                !policy ||
+                !supportsSourceOperation(policy, input.operation, state.asset.assetType)
               )
                 return reject('unsupported-operation');
-              if (input.expectedSourceSetRevision !== state.sourceSetRevision)
-                return reject('source-set-conflict');
-              if (
-                input.operation === 'replace-one' &&
-                !state.sources.some((source) => source.sourceId === input.targetSourceId)
-              )
-                return reject('unavailable-source');
-              if (
-                (input.operation === 'replace-set'
-                  ? 1
-                  : state.sources.length + (input.operation === 'add' ? 1 : 0)) >
-                policy.maxActiveSources
-              )
-                return reject('source-count-limit');
-              if (
-                state.candidates.filter(
-                  (c) =>
-                    !['accepted', 'rejected', 'cancelled'].includes(c.status) &&
-                    Date.parse(c.expiresAt) > now
-                ).length >= policy.maxCandidates
-              )
-                return reject('candidate-count-limit');
+              const refusal = candidateAdmissionRejection(state, input, policy, now);
+              if (refusal) return reject(refusal);
               const created: Candidate = {
                 ...input,
                 candidateId,
@@ -591,7 +624,7 @@ export function sourcesLayer(configuration: {
                 return { state, result: reject('candidate-not-ready') };
               const policy = configuration.types[state.asset.assetType];
               if (!policy) return { state, result: reject('unsupported-type') };
-              if (!supportsAcceptanceOperation(policy, current.operation, state.asset.assetType))
+              if (!supportsSourceOperation(policy, current.operation, state.asset.assetType))
                 return { state, result: reject('unsupported-operation') };
               return acceptReadyCandidate(state, current, current.facts, policy);
             },

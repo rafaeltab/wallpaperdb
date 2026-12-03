@@ -537,6 +537,12 @@ export interface CiFailureEvidence {
   readonly checks: readonly string[];
 }
 
+export interface CiRepairComparisonEvidence
+  extends Pick<PublishedRebase, 'pr' | 'url' | 'branch' | 'head' | 'target'> {
+  readonly revision: number;
+  readonly retired?: true;
+}
+
 export interface ObservedCiFailure extends CiFailureEvidence {
   readonly url: string;
   readonly branch: string;

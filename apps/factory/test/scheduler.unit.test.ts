@@ -22,6 +22,7 @@ import {
   CiRepairLive,
   CiRepairWorker,
   ciFailureEvidence,
+  currentCiRepairComparisons,
   retainCiFailure,
   capacityOccupied,
   type ActionRecord,
@@ -5766,7 +5767,9 @@ it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance', 'passed re
           observedAtRevision: snapshot.revision,
         };
         const recorded = await f.runtime.runPromise(retainCiFailure(f.store, failure));
-        expect(recorded).toMatchObject({ managedRepair: true });
+        expect(currentCiRepairComparisons(recorded.state.actions ?? [])).toContainEqual(
+          expect.objectContaining({ pr: 42, head: publishedHead, target: 'base-b', revision })
+        );
         if (scenario === 'passed retarget') {
           expect(recorded.record).toBeUndefined();
           expect(recorded.state.revision).toBe(revision);

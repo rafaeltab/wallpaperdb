@@ -65,7 +65,7 @@ export const CiRepairLive = Layer.effect(
             authorizeLaunch,
           });
         }),
-      canReleaseWorker: (repair, comparison) =>
+      finishedWorkerChecks: (repair, comparison) =>
         worker
           .run(repair, comparison, {
             allowLaunch: false,
@@ -73,7 +73,11 @@ export const CiRepairLive = Layer.effect(
             failingChecks: [],
             authorizeLaunch: () => Effect.succeed(false),
           })
-          .pipe(Effect.map((result) => result !== 'pending')),
+          .pipe(
+            Effect.map((result) =>
+              result === 'pending' ? undefined : result === 'parked' ? [] : result.attemptedChecks
+            )
+          ),
       release: worker.release,
     } satisfies CiRepair;
   })

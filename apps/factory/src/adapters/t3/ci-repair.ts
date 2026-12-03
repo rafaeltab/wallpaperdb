@@ -111,10 +111,10 @@ export function t3CiRepair(
         const decision = yield* operation('observe-ci-repair-worker', async () => {
           const claim = claimRecord.parse(await readRecord(owner.directory, launchClaim));
           const attempted = claim?.checks ?? failingChecks;
-          if (await readRecord(owner.directory, spawnFailed)) return stopped(attempted);
-          const binding = locate(owner);
-          if (claim && binding.kind === 'owned' && idle(binding))
+          if (await readRecord(owner.directory, spawnFailed))
             return failingChecks.length ? stopped(attempted) : 'parked';
+          const binding = locate(owner);
+          if (claim && binding.kind === 'owned' && idle(binding)) return stopped(attempted);
           if (claim) return 'pending';
           return allowLaunch && binding.kind === 'absent' ? 'launch' : 'parked';
         });

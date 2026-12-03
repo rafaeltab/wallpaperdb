@@ -5385,6 +5385,99 @@ it.each([false, true])(
   }
 );
 
+it.each([false, true])('retains a superseded worker assignment (parked: %s)', async (parked) => {
+  const head = 'c'.repeat(40);
+  const names = ['E2E Tests'];
+  const launches = new Set<string>();
+  let pending = false;
+  let workerStopped = false;
+  const repair = await Effect.runPromise(
+    CiRepair.pipe(
+      Effect.provide(
+        CiRepairLive.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(RebaseSource, {
+                boundary: () => Effect.succeed(head),
+                remoteHead: () => Effect.die('Unexpected remote head read'),
+                replay: () => Effect.die('Unexpected replay'),
+                retainResolution: () => Effect.die('Unexpected resolution'),
+                publish: () => Effect.die('Unexpected publication'),
+              }),
+              Layer.succeed(CiRepairChecks, {
+                observe: () =>
+                  Effect.sync(() =>
+                    pending ? { kind: 'pending' } : { kind: 'failed', head, checks: names }
+                  ),
+              }),
+              Layer.succeed(CiRepairWorker, {
+                run: (action, _, { allowLaunch }) =>
+                  Effect.sync(() => {
+                    if (launches.has(action.id))
+                      return workerStopped
+                        ? { kind: 'stopped', attemptedChecks: names }
+                        : 'pending';
+                    if (!allowLaunch) return 'parked';
+                    launches.add(action.id);
+                    return 'pending';
+                  }),
+                ownsHead: () => Effect.die('The repair has not changed the head'),
+                release: () => Effect.void,
+              })
+            )
+          )
+        )
+      )
+    )
+  );
+  const f = fixture(undefined, {}, undefined, repair);
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  const publish = async (id: string, previous: string, target: string, previousHead: string) => {
+    const state = f.snapshot();
+    const revision = state.revision + 1;
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision,
+          actions: [
+            ...(state.actions ?? []),
+            repairSource(head, id, previous, target, previousHead, revision),
+          ],
+        })
+      )
+    ).toBe(true);
+  };
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    await publish('first', 'main', 'base-a', base);
+    await tick();
+    expect(launches.size).toBe(1);
+    workerStopped = true;
+    if (parked) {
+      pending = true;
+      await tick();
+      expect(f.snapshot().actions?.at(-1)?.state).toBe('queued');
+      pending = false;
+    }
+    await publish('next', 'base-a', 'base-b', head);
+    await tick();
+    await f.reopen();
+    await tick();
+    await tick();
+    expect(launches.size).toBe(1);
+    expect(f.snapshot().actions?.filter(({ action }) => action.kind === 'ci-repair')).toMatchObject(
+      [{ state: 'failed', attemptedChecks: names }]
+    );
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it('retires a closed PR, its active repair and dependents in the same durable update', async () => {
   const head = 'c'.repeat(40);
   let observations = 0;
@@ -5399,7 +5492,7 @@ it('retires a closed PR, its active repair and dependents in the same durable up
           : { kind: 'failed' as const, head, checks: ['E2E Tests'] };
       }),
     run: () => Effect.succeed('pending'),
-    canReleaseWorker: () => Effect.sync(() => !workerActive),
+    finishedWorkerChecks: () => Effect.sync(() => (workerActive ? undefined : ['E2E Tests'])),
   });
   const tick = () => f.run((scheduler) => scheduler.tick(base));
   try {
@@ -6861,12 +6954,13 @@ it.each(['passed', 'pending'] as const)(
   }
 );
 
-it.each(['same', 'distinct', 'excluded'] as const)(
+it.each(['same', 'distinct', 'excluded', 'retargeted'] as const)(
   'reconciles an advanced repair head after restart when the failure is %s',
   async (failure) => {
     const head = 'c'.repeat(40);
     const advanced = 'd'.repeat(40);
     const first = 'E2E Tests';
+    const audit = 'Optional audit';
     const second = failure === 'distinct' ? 'Container E2E Tests' : first;
     const ignored = failure === 'excluded' ? [second] : [];
     const passingChecks = ignored.length
@@ -6874,6 +6968,8 @@ it.each(['same', 'distinct', 'excluded'] as const)(
       : [second];
     let currentHead = head;
     let passing = false;
+    let restoredTarget = false;
+    const assigned = failure === 'retargeted' ? [first, audit] : [first];
     const starts: string[] = [];
     const f = fixture(undefined, {}, undefined, {
       observe: (_, repair, verifyKnownHeadPass) =>
@@ -6885,14 +6981,14 @@ it.each(['same', 'distinct', 'excluded'] as const)(
             : {
                 kind: 'failed' as const,
                 head: currentHead,
-                checks: [currentHead === head ? first : second],
+                checks: currentHead === head ? assigned : restoredTarget ? [audit] : [second],
               }
         ),
       run: (repair, comparison) =>
         Effect.sync(() => {
           expect(comparison.head).toBe(repair.head);
           if (repair.head === head && currentHead === advanced)
-            return { kind: 'stopped' as const, attemptedChecks: [first] };
+            return { kind: 'stopped' as const, attemptedChecks: assigned };
           starts.push(repair.head);
           return 'pending';
         }),
@@ -6937,6 +7033,39 @@ it.each(['same', 'distinct', 'excluded'] as const)(
             ]
           : []),
       ]);
+      if (failure === 'retargeted') {
+        restoredTarget = true;
+        const state = f.snapshot();
+        const revision = state.revision + 1;
+        expect(
+          await f.runtime.runPromise(
+            f.store.save({
+              ...state,
+              revision,
+              actions: [
+                ...(state.actions ?? []),
+                repairSource(advanced, 'retarget', 'new-base', 'next-base', advanced, revision),
+              ],
+            })
+          )
+        ).toBe(true);
+        await f.reopen();
+        await tick();
+        expect(f.snapshot().actions?.at(-1)).toMatchObject({
+          state: 'running',
+          action: { head: advanced, dependsOn: ['retarget'] },
+          failingChecks: [audit],
+        });
+        passing = true;
+        await tick();
+        expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'running' });
+        expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
+          pr: 42,
+          head: advanced,
+          checks: [audit],
+        });
+        return;
+      }
       await f.reopen();
       await tick();
       expect(starts).toEqual(failure === 'distinct' ? [head, advanced] : [head]);

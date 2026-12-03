@@ -518,11 +518,11 @@ export interface CiRepair {
     comparison: PublishedRebase,
     options: RepairDispatchOptions
   ): Effect.Effect<RepairWork, Unavailable>;
-  /** Reconcile a terminal action's worker without launching or reading hosted CI. */
-  canReleaseWorker?(
+  /** Reconcile a terminal worker without launching or reading CI. Undefined means the claim is still uncertain. */
+  finishedWorkerChecks?(
     action: CiRepairAction,
     comparison: PublishedRebase
-  ): Effect.Effect<boolean, Unavailable>;
+  ): Effect.Effect<readonly string[] | undefined, Unavailable>;
   release?(action: CiRepairAction, comparison: PublishedRebase): Effect.Effect<void>;
 }
 export const CiRepair = Context.Service<CiRepair>('wallpaperdb.factory.CiRepair');

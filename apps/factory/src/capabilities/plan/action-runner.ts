@@ -49,7 +49,7 @@ export interface ActionRunner {
     plan: readonly ActionRecord[],
     options: Parameters<CiRepair['run']>[2]
   ): ReturnType<CiRepair['run']>;
-  canReleaseRepair: NonNullable<CiRepair['canReleaseWorker']>;
+  finishedRepairChecks: NonNullable<CiRepair['finishedWorkerChecks']>;
   releaseRepair: NonNullable<CiRepair['release']>;
   rebase(
     action: RebaseAction,
@@ -186,8 +186,8 @@ export function actionRunner(
       if (!comparison) return Effect.succeed({ kind: 'stopped', attemptedChecks: [] });
       return ciRepair?.run(repair, comparison, options) ?? Effect.succeed('pending');
     },
-    canReleaseRepair: (repair, comparison) =>
-      ciRepair?.canReleaseWorker?.(repair, comparison) ?? Effect.succeed(true),
+    finishedRepairChecks: (repair, comparison) =>
+      ciRepair?.finishedWorkerChecks?.(repair, comparison) ?? Effect.succeed([]),
     releaseRepair: (repair, comparison) => ciRepair?.release?.(repair, comparison) ?? Effect.void,
     rebase: (action, plan, progress) =>
       Effect.gen(function* () {

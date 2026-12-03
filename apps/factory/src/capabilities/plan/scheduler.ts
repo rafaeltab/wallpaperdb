@@ -7,7 +7,7 @@ import {
 } from './action-plan.js';
 import { ManagedRebase } from '../rebase/index.js';
 import { actionScheduler, type ObserveRecoveries } from './action-scheduler.js';
-import { Deferred, Effect, Exit, Layer, Option, Semaphore, Random } from 'effect';
+import { Deferred, Effect, type Exit, Layer, Option, Semaphore, Random } from 'effect';
 import {
   Issues,
   Time,

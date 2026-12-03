@@ -11,6 +11,73 @@ import {
   JobReporting,
 } from '../src/capabilities/job/index.js';
 import { controlledStore } from './fixtures/store.js';
+
+it('holds a new implementation when its PR base fails CI during provider preparation', async () => {
+  const store = controlledStore();
+  const base = 'a'.repeat(40);
+  const issue = 576;
+  const prBase = 'managed-base';
+  let passing = true;
+  let failDuringPreparation = true;
+  let launches = 0;
+  const launch = Effect.sync(() => {
+    launches++;
+    return { kind: 'uncertain' as const };
+  });
+  const dependencies = Layer.mergeAll(
+    Layer.succeed(Time, { now: () => Clock.currentTimeMillis }),
+    Layer.succeed(JobStore, store),
+    Layer.succeed(Issues, {
+      inspect: () =>
+        Effect.sync(() => ({
+          open: true,
+          author: 'rafaeltab',
+          labels: ['ready-for-agent'],
+          blockers: [575],
+          blockersReady: passing,
+          url: `https://github.com/rafaeltab/wallpaperdb/issues/${issue}`,
+          ...(passing && { prerequisite: { base, prBase, pullRequest: 591, evidence: '[]' } }),
+        })),
+      pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
+    }),
+    Layer.succeed(Execution, {
+      prepareLaunch: () =>
+        Effect.sync(() => {
+          if (failDuringPreparation) passing = false;
+          return launch;
+        }),
+      launch: () => Effect.die('Expected prepared launch'),
+      observe: () => Effect.succeed({ kind: 'absent' as const }),
+      interrupt: () => Effect.void,
+      inspectStage: () => Effect.succeed(null),
+      sendStage: () => Effect.void,
+    })
+  );
+  const start = () =>
+    Effect.runPromise(
+      Effect.flatMap(Job, (job) =>
+        job.start({
+          issue,
+          actionId: 'implementation',
+          base,
+          prBase,
+          basePullRequest: 591,
+          context: '',
+        })
+      ).pipe(Effect.provide(JobLive.pipe(Layer.provide(dependencies))))
+    );
+  expect((await start()).kind).toBe('occupied');
+  expect(launches).toBe(0);
+  expect(await Effect.runPromise(store.read())).toBeNull();
+  expect(await Effect.runPromise(store.launchClaim())).toBe('unclaimed');
+
+  passing = true;
+  failDuringPreparation = false;
+  expect((await start()).kind).toBe('job');
+  expect(launches).toBe(1);
+  expect(await Effect.runPromise(store.launchClaim())).toBe('claimed');
+});
+
 it('persists stage intent before launch, keeps uncertainty reserved, and reconciles without relaunch', async () => {
   const store = controlledStore();
   let launches = 0;

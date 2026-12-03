@@ -154,6 +154,35 @@ export function actionScheduler({
           return;
       }
     });
+  const deferAdmission = (admission: Start) =>
+    Effect.gen(function* () {
+      for (;;) {
+        const state = yield* store.read();
+        const reserved = state.admissions.find(
+          (entry) =>
+            entry.actionId === admission.actionId &&
+            entry.issue === admission.issue &&
+            entry.generation === admission.generation &&
+            entry.base === admission.base &&
+            entry.basePullRequest === admission.basePullRequest &&
+            entry.prBase === admission.prBase &&
+            entry.selectionBase === admission.selectionBase
+        );
+        const record = state.actions?.find(({ action }) => action.id === admission.actionId);
+        if (!reserved || record?.state !== 'running') return;
+        if (
+          yield* store.save({
+            ...state,
+            revision: state.revision + 1,
+            actions: state.actions?.map((entry) =>
+              entry === record ? { ...entry, state: 'queued' as const } : entry
+            ),
+            admissions: state.admissions.filter((entry) => entry !== reserved),
+          })
+        )
+          return;
+      }
+    });
   return (observed: ScheduleStatus, mode: DispatchMode) =>
     Effect.gen(function* () {
       const reservations = yield* Semaphore.make(1);
@@ -272,7 +301,9 @@ export function actionScheduler({
               }).pipe(Effect.as({ kind: 'pending' as const }))
             )
           );
-          if (result.kind !== 'pending') {
+          if (result.kind === 'admission-deferred') {
+            yield* deferAdmission(admission);
+          } else if (result.kind !== 'pending') {
             yield* updateAction(action.id, result);
             if (result.kind === 'published-pr') observedPublications.add(action.id);
           }

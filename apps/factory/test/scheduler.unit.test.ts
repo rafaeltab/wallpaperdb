@@ -138,6 +138,7 @@ function fixture(
   const statuses = new Map<number, Status>();
   const launches: number[] = [];
   const rejectedStarts = new Set<number>();
+  const occupiedStarts = new Map<number, { kind: 'occupied'; launchDeferred?: true }>();
   const resumed: number[] = [];
   const jobs = new Map<number, Job>();
   const pool: JobPool = {
@@ -170,6 +171,8 @@ function fixture(
                 )
                   return { kind: 'occupied' as const };
                 if (rejectedStarts.has(number)) return { kind: 'rejected' as const };
+                const occupied = occupiedStarts.get(number);
+                if (occupied) return occupied;
                 launches.push(number);
                 const status: Status = {
                   kind: 'job',
@@ -417,6 +420,12 @@ function fixture(
     },
     rejectStart: (number: number) => {
       rejectedStarts.add(number);
+    },
+    occupyStart: (number: number, launchDeferred: boolean) => {
+      occupiedStarts.set(number, {
+        kind: 'occupied',
+        ...(launchDeferred && { launchDeferred: true }),
+      });
     },
     duringRetainedObservation: (work: typeof retainedObservation) => {
       retainedObservation = work;
@@ -5070,6 +5079,107 @@ it.each([
       );
     } finally {
       await factory.runtime.dispose();
+    }
+  }
+);
+
+it.each([true, false])(
+  'retains only an uncertain implementation slot when its PR needs repair (deferred=%s)',
+  async (launchDeferred) => {
+    const head = 'c'.repeat(40);
+    const target = 'main';
+    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+    const checks = ['E2E Tests'];
+    let failed = false;
+    let repairLaunches = 0;
+    const f = fixture(undefined, {}, undefined, {
+      observe: () =>
+        Effect.sync(() =>
+          failed
+            ? { kind: 'failed' as const, head, checks }
+            : { kind: 'pending' as const, comparisonOpen: true }
+        ),
+      run: (_action, _comparison, { allowLaunch }) =>
+        Effect.sync(() => {
+          if (allowLaunch) repairLaunches++;
+          return 'pending' as const;
+        }),
+    });
+    try {
+      const source = {
+        state: 'published' as const,
+        publishedRevision: 0,
+        action: {
+          id: 'moved',
+          kind: 'rebase' as const,
+          reason: 'Moved base',
+          dependsOn: [],
+          topic: { kind: 'pr' as const, pr: 42, head: base },
+          destination: { kind: 'branch' as const, branch: target },
+        },
+        result: {
+          kind: 'published-pr' as const,
+          pr: 42,
+          url,
+          head,
+          rebase: {
+            branch: 'topic',
+            target,
+            previousTarget: 'old-base',
+            previousHead: base,
+            onto: base,
+            previousChecks: [],
+          },
+        },
+      };
+      const action: ImplementationAction = {
+        ...implementationAction('consumer', 2, ['moved']),
+        base: { kind: 'action', id: 'moved', issue: 1 },
+      };
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...f.snapshot(),
+            revision: 0,
+            concurrency: 1,
+            paused: false,
+            actions: [source, { action, state: 'queued' }],
+          })
+        )
+      ).toBe(true);
+      f.setAvailableCode([{ issue: 1, pr: 42, commit: head }], 42);
+      f.setObservedBase({ open: true, head });
+      f.setIssues([
+        issue(1),
+        {
+          ...issue(2),
+          blockers: [1],
+          prerequisite: { base: head, prBase: 'topic', evidence: 'Previous usable CI' },
+        },
+      ]);
+      f.proposeActions([]);
+      f.occupyStart(2, launchDeferred);
+      f.gateLaunch(() =>
+        Effect.gen(function* () {
+          if (failed) return;
+          failed = true;
+          f.setIssues([issue(1), { ...issue(2), blockers: [1], blockersReady: false }]);
+          yield* retainCiFailure(f.store, { pr: 42, url, head, branch: 'topic', target, checks });
+        })
+      );
+      await f.run((scheduler) => scheduler.tick(base));
+      expect(failed).toBe(true);
+      expect(f.launches).toEqual([]);
+      expect(f.snapshot().admissions).toHaveLength(launchDeferred ? 0 : 1);
+      expect(f.snapshot().actions?.find(({ action }) => action.id === 'consumer')?.state).toBe(
+        launchDeferred ? 'queued' : 'running'
+      );
+      expect(f.snapshot().actions?.find(({ action }) => action.kind === 'ci-repair')?.state).toBe(
+        launchDeferred ? 'running' : 'queued'
+      );
+      expect(repairLaunches).toBe(launchDeferred ? 1 : 0);
+    } finally {
+      await f.runtime.dispose();
     }
   }
 );

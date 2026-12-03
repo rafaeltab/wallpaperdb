@@ -298,9 +298,8 @@ export const PlanLive = Layer.effect(
               };
             // An empty validated selection is not evidence of an empty proposal.
             // Invalid or unverifiable selected work must remain unknown.
-            if (
-              validated.selected.length === (proposal.additions?.length ?? proposal.selected.length)
-            )
+            const proposedCount = proposal.selected.length + (proposal.additions?.length ?? 0);
+            if (validated.selected.length === proposedCount)
               activity = {
                 assessment: {
                   outcome: validated.selected.length ? 'eligible' : 'no-eligible',

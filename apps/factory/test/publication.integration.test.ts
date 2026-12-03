@@ -664,6 +664,7 @@ it('verifies authenticated default landing and exposes missing lifecycle automat
       ready: false,
       number: 999,
       commit: f.pr.headRefOid,
+      comparisonTargetMatched: true,
     });
     await f.host.save({ prs: [merged], landing: { ...landing, status: 'Released' } });
     expect(await Effect.runPromise(f.adapter.pullRequest(f.intent))).toMatchObject({
@@ -708,6 +709,10 @@ it('observes actual default landing after external retarget while keeping featur
     expect(await Effect.runPromise(f.adapter.pullRequest(intent))).toMatchObject({
       ready: false,
       landed: true,
+    });
+    expect(await Effect.runPromise(f.adapter.pullRequest(intent, 'landing'))).toMatchObject({
+      landed: true,
+      comparisonTargetMatched: false,
     });
     await f.host.save({
       respectPRFilters: true,

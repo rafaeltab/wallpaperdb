@@ -69,12 +69,15 @@ export function publication(
           return target.state !== 'CLOSED' && target.baseRefName === base
             ? { ...identity, ready: false, landed: false }
             : { kind: 'ambiguous' as const };
-        if (purpose === 'landing')
+        if (purpose === 'landing') {
+          const landing = await observeLanding(gh, target, intent.issue, signal);
           return {
             ...identity,
             ready: false,
-            ...(await observeLanding(gh, target, intent.issue, signal)),
+            ...landing,
+            comparisonTargetMatched: landing.landed && target.baseRefName === base,
           };
+        }
         const pr = schema.parse(prs[0]);
         const ignoredAtStart = await runInContext(ignoredCiChecks, signal);
         const workflow = await observeWorkflowJobs(

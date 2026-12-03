@@ -50,6 +50,8 @@ export async function completionFixture(
   let checkoutUnverified = false;
   let publicationUnavailable = false;
   let publicationAbsent = false;
+  let comparisonAbsent = false;
+  let comparisonTargetMatched = true;
   const sends: StageRequest[] = [];
   const interrupts: string[] = [];
   const releases: number[] = [];
@@ -79,7 +81,7 @@ export async function completionFixture(
                 url: 'https://github.com/rafaeltab/wallpaperdb/issues/757',
               }),
             pullRequest: (_intent, purpose) =>
-              publicationAbsent
+              publicationAbsent || (purpose === 'comparison' && comparisonAbsent)
                 ? Effect.succeed({ kind: 'absent' as const })
                 : publicationUnavailable && purpose === undefined
                   ? Effect.fail(
@@ -88,6 +90,7 @@ export async function completionFixture(
                   : Effect.succeed({
                       kind: 'found' as const,
                       ...(purpose ? { number: 999 } : {}),
+                      ...(purpose === 'landing' ? { comparisonTargetMatched } : {}),
                       url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
                       commit: prCommit,
                       ready,
@@ -223,6 +226,8 @@ export async function completionFixture(
       checkoutUnverified?: boolean;
       publicationUnavailable?: boolean;
       publicationAbsent?: boolean;
+      comparisonAbsent?: boolean;
+      comparisonTargetMatched?: boolean;
       run?: number;
       runAfterInspection?: number;
       afterInspection?: Effect.Effect<unknown, Unavailable>;
@@ -256,6 +261,8 @@ export async function completionFixture(
       checkoutUnverified = change.checkoutUnverified ?? checkoutUnverified;
       publicationUnavailable = change.publicationUnavailable ?? publicationUnavailable;
       publicationAbsent = change.publicationAbsent ?? publicationAbsent;
+      comparisonAbsent = change.comparisonAbsent ?? comparisonAbsent;
+      comparisonTargetMatched = change.comparisonTargetMatched ?? comparisonTargetMatched;
       run = change.run ?? run;
       runAfterInspection = change.runAfterInspection ?? runAfterInspection;
       afterInspection = change.afterInspection ?? afterInspection;

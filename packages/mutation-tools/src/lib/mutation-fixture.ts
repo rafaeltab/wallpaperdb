@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import { createRequire } from "node:module";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -16,6 +16,80 @@ export class FixtureCleanupError extends AggregateError {
 			`Owned Redis startup cleanup failed: ${cleanupError.message}`,
 			{ cause: startupError },
 		);
+	}
+}
+
+type DockerCommand = (...args: string[]) => Promise<string>;
+
+function stageTimeRemaining(deadline: number, signal: AbortSignal) {
+	signal.throwIfAborted();
+	const remaining = Math.floor(deadline - performance.now());
+	if (remaining <= 0) throw new Error("Mutation Redis stage deadline expired");
+	return remaining;
+}
+
+function dockerTimeout(command: string, remainingMs: () => number) {
+	const remaining = remainingMs();
+	return command === "pull" ? remaining : Math.min(10_000, remaining);
+}
+
+function ownedDockerCommands(
+	remainingMs: () => number,
+	cleanupMs: number,
+	operationSignal: AbortSignal,
+	isClosing: () => boolean,
+) {
+	const activeCommands = new Set<Promise<unknown>>();
+	const docker: DockerCommand = async (...args) => {
+		const cleanup = isClosing();
+		if (cleanup && args[0] !== "rm")
+			throw new Error("Owned mutation fixture is closing");
+		const request = execute("docker", args, {
+			encoding: "utf8",
+			timeout: cleanup
+				? Math.max(1, Math.floor(cleanupMs))
+				: dockerTimeout(args[0], remainingMs),
+			signal: cleanup ? undefined : operationSignal,
+			killSignal: "SIGKILL",
+		});
+		// Abort can reject before close. Reap the CLI before owned cleanup starts.
+		const closed = new Promise((resolve) =>
+			request.child.once("close", resolve),
+		);
+		if (!cleanup) activeCommands.add(closed);
+		try {
+			return (await request).stdout.trim();
+		} finally {
+			await closed;
+			activeCommands.delete(closed);
+		}
+	};
+	return { docker, waitForCommands: () => Promise.all([...activeCommands]) };
+}
+
+async function removeOwnedContainer(docker: DockerCommand, name: string) {
+	try {
+		await docker("rm", "--force", "--volumes", name);
+	} catch (error) {
+		if (
+			!(error as Error & { stderr?: string }).stderr?.includes(
+				"No such container",
+			)
+		)
+			throw error;
+	}
+}
+
+async function ensureRedisImage(docker: DockerCommand, image: string) {
+	try {
+		await docker("image", "inspect", image);
+	} catch (error) {
+		if (
+			!(error as Error & { stderr?: string }).stderr?.includes("No such image")
+		)
+			throw error;
+		// Image acquisition cannot leave a late-created container after abort.
+		await docker("pull", image);
 	}
 }
 
@@ -38,40 +112,13 @@ export async function redisFixture(
 	const operationSignal = signal
 		? AbortSignal.any([signal, lifetime.signal])
 		: lifetime.signal;
-	const activeCommands = new Set();
-	const remainingMs = () => {
-		operationSignal.throwIfAborted();
-		const remaining = Math.floor(deadline - performance.now());
-		if (remaining <= 0)
-			throw new Error("Mutation Redis stage deadline expired");
-		return remaining;
-	};
-	const docker = async (...args: string[]) => {
-		if (closing && args[0] !== "rm")
-			throw new Error("Owned mutation fixture is closing");
-		const cleanup = closing;
-		const request = execute("docker", args, {
-			encoding: "utf8",
-			timeout: closing
-				? Math.max(1, Math.floor(cleanupMs))
-				: args[0] === "pull"
-					? remainingMs()
-					: Math.min(10_000, remainingMs()),
-			signal: cleanup ? undefined : operationSignal,
-			killSignal: "SIGKILL",
-		});
-		// Abort can reject before close. Reap the CLI before owned cleanup starts.
-		const closed = new Promise((resolve) =>
-			request.child.once("close", resolve),
-		);
-		if (!cleanup) activeCommands.add(closed);
-		try {
-			return (await request).stdout.trim();
-		} finally {
-			await closed;
-			activeCommands.delete(closed);
-		}
-	};
+	const remainingMs = () => stageTimeRemaining(deadline, operationSignal);
+	const { docker, waitForCommands } = ownedDockerCommands(
+		remainingMs,
+		cleanupMs,
+		operationSignal,
+		() => closing,
+	);
 	const timings = {
 		startupSeconds: 0,
 		resets: 0,
@@ -87,7 +134,7 @@ export async function redisFixture(
 			flushall: (mode: "SYNC") => Promise<"OK">;
 			dbsize: () => Promise<number>;
 		},
-		server: import("node:http").Server,
+		server: Server,
 		failure: Error | undefined;
 	const containerIds = new Set<string>();
 	const isolated = process.env.MUTATION_REDIS_ISOLATED === "1";
@@ -158,35 +205,30 @@ export async function redisFixture(
 		if (server?.listening)
 			await new Promise((resolve) => server.close(resolve));
 		client?.disconnect();
-		await Promise.all([...activeCommands]);
-		try {
-			await docker("rm", "--force", "--volumes", name);
-		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
-			if (
-				!(error as Error & { stderr?: string }).stderr?.includes(
-					"No such container",
-				)
-			)
-				throw error;
-		}
+		await waitForCommands();
+		await removeOwnedContainer(docker, name);
 		timings.teardownSeconds = (performance.now() - start) / 1000;
 	};
 	try {
-		try {
-			await docker("image", "inspect", image);
-		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
-			if (
-				!(error as Error & { stderr?: string }).stderr?.includes(
-					"No such image",
-				)
-			)
-				throw error;
-			// Image acquisition cannot leave a late-created container after abort.
-			await docker("pull", image);
-		}
+		await ensureRedisImage(docker, image);
 		const port = await create();
+		const reset = async () => {
+			if (failure) throw failure;
+			if (process.env.MUTATION_REDIS_RESET_FAILURE === "1")
+				throw new Error("Requested reset-failure diagnostic");
+			const clients = (await client.client("LIST")).trim().split("\n");
+			if (clients.length !== 1)
+				throw new Error(
+					`Previous mutation leaked ${clients.length - 1} Redis clients`,
+				);
+			if (isolated) {
+				client.disconnect();
+				await docker("rm", "--force", "--volumes", name);
+				await create(String(port));
+			} else await client.flushall("SYNC");
+			if ((await client.dbsize()) !== 0)
+				throw new Error("Redis reset left mutable data");
+		};
 		server = createServer(async (request, response) => {
 			if (closing) {
 				response.writeHead(503).end("Owned mutation fixture is closing");
@@ -198,21 +240,7 @@ export async function redisFixture(
 			}
 			const start = performance.now();
 			try {
-				if (failure) throw failure;
-				if (process.env.MUTATION_REDIS_RESET_FAILURE === "1")
-					throw new Error("Requested reset-failure diagnostic");
-				const clients = (await client.client("LIST")).trim().split("\n");
-				if (clients.length !== 1)
-					throw new Error(
-						`Previous mutation leaked ${clients.length - 1} Redis clients`,
-					);
-				if (isolated) {
-					client.disconnect();
-					await docker("rm", "--force", "--volumes", name);
-					await create(String(port));
-				} else await client.flushall("SYNC");
-				if ((await client.dbsize()) !== 0)
-					throw new Error("Redis reset left mutable data");
+				await reset();
 				timings.resets++;
 				timings.resetSeconds += (performance.now() - start) / 1000;
 				response.writeHead(200).end();

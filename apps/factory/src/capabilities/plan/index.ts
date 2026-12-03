@@ -39,5 +39,10 @@ export { StartupPermissions } from './contract.js';
 export { assessPermissions, permissionBlockedMessage } from './permissions.js';
 export type { PermissionObservations, PermissionReport, PermissionState } from './contract.js';
 
-export type { ProposedAction, ActionRecord, PublishedActionResult } from './action-contract.js';
+export type {
+  ImplementationAction,
+  ProposedAction,
+  ActionRecord,
+  PublishedActionResult,
+} from './action-contract.js';
 export { matchesImplementationBase } from './action-plan.js';

@@ -15,11 +15,20 @@ function actionSection(plan: readonly ActionRecord[] | undefined, available: num
   ];
   const entries: string[] = [];
   for (const record of ordered) {
-    const { id, kind, issue, dependsOn, base } = record.action;
+    const { reason: _reason, ...action } = record.action;
     const entry = JSON.stringify({
-      action: { id, kind, issue, dependsOn, base },
+      action,
       state: record.state,
-      ...(record.state === 'published' ? { result: record.result } : {}),
+      ...(record.state === 'published'
+        ? {
+            result: {
+              kind: record.result.kind,
+              pr: record.result.pr,
+              url: record.result.url,
+              head: record.result.head,
+            },
+          }
+        : {}),
     });
     const length = entry.length + (entries.length ? 1 : 0);
     if (length > remaining) continue;
@@ -100,7 +109,7 @@ export function plannerMessage(input: PlanningInput, requestId: string) {
 Project status, priority, size and assignees are informational, not execution ownership. Select at most maximumSelections distinct authorized Candidate issues, excluding every existing admission, including cancelled admissions. Select only a mutually executable batch. Prefer user-facing bugs, thin end-to-end experiments, polish, then refactors. Consider active and parked owning work and retained commitments; unselected backlog overlap alone is not a prohibition. Choose fewer rather than filler work. Explicit blockers cannot be waived; reject cycles, future-work and specs without implementation tickets.
 Each selection must name includeCodeFromIssues as numeric issue numbers of existing verified code needed in its execution base. Empty means freshly fetched origin/main and a PR targeting main. Do not include itself, another new selection, unfinished work, ambiguous PR identities or unverified changes. Include mandatory open prerequisites explicitly. The factory verifies these exact references, prepares containing bases and automatically joins verified divergent code under its verification policy within this cycle. An already constructed containing branch or human merge is not required before selecting work. Never schedule future prerequisite implementation. Explanations of unselected work remain advisory.
 Return one JSON object as the entire final assistant response. For retained selections use {requestId, selected:[{issue,reason,includeCodeFromIssues:[issue numbers]}],deferred:[{issue,reason}]}. A retained selection has no dependsOn or conflicts fields.
-When an Action plan section is present, prefer the explicit response {requestId, selected:[], additions:[{id,kind:"implement",issue,reason,dependsOn:[],base:{kind:"main"}}],deferred:[{issue,reason}]}. Pick unique IDs based on the request ID (letters, digits, underscores or hyphens). Existing IDs never change. A known eligible PR base is {kind:"pr",issue,pr,head}, with head equal to its commit in availableCode. Use includes on a PR base to name any other verified prerequisite issue code already contained in that exact head. Do not mix additions with selected. Use retained selections for work requiring a legacy join. Only implement actions are authorized in this rollout. Direct implementation dependencies are forbidden, including dependencies on existing implementations.
+When an Action plan section is present, prefer the explicit response {requestId, selected:[], additions:[{id,kind:"implement",issue,reason,dependsOn:[],base:{kind:"main"}}],deferred:[{issue,reason}]}. Pick unique IDs based on the request ID (letters, digits, underscores or hyphens). Existing IDs never change. A known eligible PR base is {kind:"pr",issue,pr,head}, with head equal to its commit in availableCode. Use includes on a PR base to name any other verified prerequisite issue code already contained in that exact head. Do not mix additions with selected. Use retained selections for work requiring a legacy join. For an existing PR that must move, propose {id,kind:"rebase",reason,dependsOn,topic,destination}. Use {kind:"pr",pr,head} for an observed open PR, {kind:"action",id} for a published result to consume (include that ID in dependsOn), or {kind:"branch",branch} for a branch destination. Confirm the full SHA of a direct PR input. A rebase can proceed as soon as its inputs publish. An implementation still requires eligible CI evidence on its exact resolved base. Direct dependencies between implementation actions are forbidden.
 Request: ${JSON.stringify({ requestId, capacity: input.capacity, maximumSelections: input.maximumSelections, admissions: input.admissions ?? [], availableCode: input.availableCode ?? [] })}
 
 

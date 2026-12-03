@@ -1,4 +1,6 @@
 import { actionRunner } from './action-runner.js';
+import { isImplementation } from './action-plan.js';
+import { ManagedRebase } from '../rebase/index.js';
 import { actionScheduler } from './action-scheduler.js';
 import { Effect, Layer, Option, Semaphore, Random } from 'effect';
 import {
@@ -74,7 +76,8 @@ export const SchedulerLive = Layer.effect(
     const plan = yield* Plan;
     const planner = Option.getOrUndefined(yield* Effect.serviceOption(IPlanner));
     const issues = yield* Issues;
-    const runner = actionRunner(issues, pool);
+    const managedRebase = Option.getOrUndefined(yield* Effect.serviceOption(ManagedRebase));
+    const runner = actionRunner(issues, pool, managedRebase);
     const source = yield* PlanningSource;
     const discovery = Option.getOrUndefined(yield* Effect.serviceOption(PlanningDiscovery));
     const time = yield* Time;
@@ -166,7 +169,9 @@ export const SchedulerLive = Layer.effect(
         const action = command.actionId
           ? state.actions?.find(
               (record) =>
-                record.action.id === command.actionId && record.action.issue === command.issue
+                record.action.id === command.actionId &&
+                isImplementation(record.action) &&
+                record.action.issue === command.issue
             )
           : undefined;
         if (command.actionId && action?.state !== 'queued') return false;
@@ -483,12 +488,17 @@ export const SchedulerLive = Layer.effect(
           snapshot = yield* status();
           cycle = undefined;
         }
-        if (!available(snapshot)) return snapshot;
+        if (!available(snapshot) && !managedRebase) return snapshot;
         let gathered: PlanningInput | undefined;
         if (!cycle) {
           const gatheredAt = yield* time.now();
           const input = yield* discovery?.poll() ?? source.poll?.() ?? source.read();
-          if (!input || !hasFrontier(input, snapshot.state)) return snapshot;
+          if (
+            !input ||
+            (!hasFrontier(input, snapshot.state) &&
+              !(managedRebase && hasPublishedPulls(input, snapshot.state)))
+          )
+            return snapshot;
           const signature = planningInputIdentity({
             ...input,
             actionPlan: snapshot.state.actions,
@@ -733,7 +743,10 @@ export const SchedulerLive = Layer.effect(
             before.state.cycle ||
             !available(before) ||
             before.state.actions?.some(
-              (record) => record.state === 'queued' && record.action.issue === command.issue
+              (record) =>
+                record.state === 'queued' &&
+                isImplementation(record.action) &&
+                record.action.issue === command.issue
             )
           )
             return { kind: 'occupied' as const };
@@ -805,8 +818,21 @@ function hasFrontier(input: PlanningInput, state: ScheduleState) {
       issue.labels.includes('ready-for-agent') &&
       !state.admissions.some((a) => a.issue === issue.number) &&
       !state.actions?.some(
-        (record) => record.state !== 'failed' && record.action.issue === issue.number
+        (record) =>
+          record.state !== 'failed' &&
+          isImplementation(record.action) &&
+          record.action.issue === issue.number
       )
+  );
+}
+
+function hasPublishedPulls(input: PlanningInput, state: ScheduleState) {
+  return (
+    !!input.availableCode?.length ||
+    input.issues.some((issue) =>
+      issue.metadata?.pullRequests.some((pull) => pull.state === 'OPEN')
+    ) ||
+    state.actions?.some((record) => record.state === 'published')
   );
 }
 

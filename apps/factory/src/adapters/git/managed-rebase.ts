@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { Unavailable } from '../../capabilities/job/index.js';
-import { branchName, type RebaseSource } from '../../capabilities/rebase/index.js';
+import { validBranchName, type RebaseSource } from '../../capabilities/rebase/index.js';
 import { command } from '../../platform/index.js';
 
 const sha = /^[a-f0-9]{40}$/;
@@ -19,7 +19,7 @@ export function gitRebaseSource(project: string): RebaseSource {
   const git = (args: string[], signal?: AbortSignal, cwd = project) =>
     command('git', args, cwd, signal, { GIT_TERMINAL_PROMPT: '0' });
   const ref = async (branch: string, signal: AbortSignal) => {
-    if (!branchName.test(branch)) throw new Error('Invalid branch');
+    if (!validBranchName(branch)) throw new Error('Invalid branch');
     const name = `refs/heads/${branch}`;
     await git(['check-ref-format', name], signal);
     return name;
@@ -109,14 +109,7 @@ export function gitRebaseSource(project: string): RebaseSource {
           await retain(head, signal);
           return { kind: 'replayed', head };
         } finally {
-          try {
-            await git(['worktree', 'remove', '--force', worktree]);
-          } catch (cause) {
-            if (!status(cause, 128)) throw cause;
-            const registered = await git(['worktree', 'list', '--porcelain']);
-            if (registered.split('\n').includes(`worktree ${worktree}`)) throw cause;
-          }
-          await rm(directory, { recursive: true, force: true });
+          await removeWorktree(directory, worktree);
         }
       }),
     publish: (branch, expected, head) =>
@@ -149,6 +142,16 @@ export function gitRebaseSource(project: string): RebaseSource {
         }
       }),
   };
+  async function removeWorktree(directory: string, worktree: string) {
+    try {
+      await git(['worktree', 'remove', '--force', worktree]);
+    } catch (cause) {
+      if (!status(cause, 128)) throw cause;
+      const registered = await git(['worktree', 'list', '--porcelain']);
+      if (registered.split('\n').includes(`worktree ${worktree}`)) throw cause;
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
   async function isAncestor(parent: string, child: string, signal: AbortSignal) {
     if (parent === child) return true;
     try {

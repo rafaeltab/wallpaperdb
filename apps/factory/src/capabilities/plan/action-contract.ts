@@ -1,3 +1,5 @@
+import type { CleanRebase, PublishedPull, RebaseProgress } from '../rebase/index.js';
+
 /** A plan names existing, CI-eligible code by its exact published comparison. */
 export type ImplementationBase =
   | { readonly kind: 'main' }
@@ -19,17 +21,32 @@ export interface ImplementationAction {
   readonly base: ImplementationBase;
 }
 
-export type ProposedAction = ImplementationAction;
+export type PullInput =
+  | ({ readonly kind: 'pr' } & PublishedPull)
+  | { readonly kind: 'action'; readonly id: string };
+
+export interface RebaseAction {
+  readonly id: string;
+  readonly kind: 'rebase';
+  readonly reason: string;
+  readonly dependsOn: readonly string[];
+  readonly topic: PullInput;
+  readonly destination: PullInput | { readonly kind: 'branch'; readonly branch: string };
+}
+
+export type ProposedAction = ImplementationAction | RebaseAction;
 
 export interface PublishedActionResult {
   readonly kind: 'published-pr';
   readonly pr: number;
   readonly url: string;
   readonly head: string;
+  readonly rebase?: Omit<CleanRebase, 'pr' | 'url' | 'head'>;
 }
 
 export type ActionRecord = { readonly action: ProposedAction } & (
-  | { readonly state: 'queued' | 'running' }
+  | { readonly state: 'queued' }
+  | { readonly state: 'running'; readonly progress?: RebaseProgress }
   | { readonly state: 'published'; readonly result: PublishedActionResult }
   | { readonly state: 'failed'; readonly reason: string }
 );

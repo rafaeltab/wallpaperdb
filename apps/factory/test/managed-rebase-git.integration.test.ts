@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it, onTestFinished } from 'vitest';
-import { gitRebaseSource } from '../src/adapters/git/managed-rebase.js';
+import { gitRebaseSource } from '../src/adapters/git/index.js';
 import { command } from '../src/platform/index.js';
 
 async function repository() {

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import type { CheckEvidence } from '../../capabilities/rebase/index.js';
 const requiredChecks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
 export function eligibleChecks<T extends { name: string } | { context: string }>(
   checks: readonly T[],
@@ -42,4 +44,30 @@ export function normalizeChecks(
         }
       : { name: check.context, success: check.state === 'SUCCESS', skipped: false }
   );
+}
+
+export const checkRollup = z.array(
+  z.union([
+    z.object({ name: z.string(), status: z.string(), conclusion: z.string().nullable() }),
+    z.object({ context: z.string(), state: z.string() }),
+  ])
+);
+export function rebaseChecks(checks: z.infer<typeof checkRollup>): readonly CheckEvidence[] {
+  return checks.map((check) => {
+    const [normalized] = normalizeChecks([check]);
+    return {
+      name: normalized.name,
+      state: normalized.success
+        ? 'passed'
+        : normalized.skipped
+          ? 'skipped'
+          : (
+                'name' in check
+                  ? check.status !== 'COMPLETED'
+                  : check.state === 'PENDING' || check.state === 'EXPECTED'
+              )
+            ? 'pending'
+            : 'failed',
+    };
+  });
 }

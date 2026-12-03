@@ -82,6 +82,7 @@ async function finishWithJobApi(
 					GITHUB_OUTPUT: output,
 					GITHUB_API_URL: `http://127.0.0.1:${address.port}`,
 					GITHUB_REPOSITORY: "owner/repo",
+					GITHUB_WORKSPACE: directory,
 					GITHUB_RUN_ID: "12345",
 					GITHUB_RUN_ATTEMPT: "2",
 					CAPTURE_JOB_NAME: "CI job",
@@ -149,6 +150,77 @@ it("keeps complete Turbo summaries and reports an interrupted summary after a fa
 			sources: { "turbo-runs.json": "partial" },
 		});
 		expect(files["turbo-runs.json"]).toEqual({ runs: [summary] });
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+it("records local-only E2E test cache settings even when remote caching is configured for the job", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+	const token = "test-token-must-stay-out-of-the-archive";
+	const team = "test-team-must-stay-out-of-the-archive";
+	const cacheEnv = {
+		TURBO_CACHE: "local:rw,remote:r",
+		TURBO_FORCE: undefined,
+		TURBO_REMOTE_ONLY: undefined,
+		TURBO_REMOTE_CACHE_READ_ONLY: undefined,
+		TURBO_TEAMID: undefined,
+	};
+	try {
+		const result = spawnSync(
+			"python3",
+			["-B", capture, "turbo-cache", "Run E2E tests"],
+			{
+				encoding: "utf8",
+				timeout: 5000,
+				env: {
+					...process.env,
+					...cacheEnv,
+					CI_PERFORMANCE_CAPTURE_DIR: directory,
+					TURBO_TOKEN: "",
+					TURBO_TEAM: "",
+				},
+			},
+		);
+		expect(result.status, result.stderr).toBe(0);
+		const { files } = await finishWithJobApi(
+			directory,
+			(response) => response.writeHead(404).end(),
+			{
+				...cacheEnv,
+				CI_PERFORMANCE_CAPTURE_DIR: directory,
+				CAPTURE_TURBO_SUMMARIES: "true",
+				CAPTURE_TURBO_CACHE_ELIGIBLE: "true",
+				CAPTURE_TURBO_CACHE_SETUP_OUTCOME: "success",
+				TURBO_TOKEN: token,
+				TURBO_TEAM: team,
+			},
+		);
+		expect(files["manifest.json"]).toMatchObject({
+			sources: {
+				"turbo-cache.json": "available",
+				"turbo-runs.json": "missing",
+			},
+			turbo_remote_cache: { eligible: true, setup_outcome: "success" },
+		});
+		expect(files["turbo-cache.json"]).toMatchObject({
+			job: {
+				local: "rw",
+				remote: "r",
+				credentials_configured: true,
+			},
+			step_overrides: [
+				{
+					step: "Run E2E tests",
+					clock: { timestamp: expect.stringMatching(/Z$/) },
+					local: "rw",
+					remote: "",
+					credentials_configured: false,
+				},
+			],
+		});
+		expect(JSON.stringify(files)).not.toContain(token);
+		expect(JSON.stringify(files)).not.toContain(team);
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}

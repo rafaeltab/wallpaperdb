@@ -3713,6 +3713,7 @@ const managedBranch = 'factory/previous-pr';
 it.each([
   { head: base, branch: managedBranch, release: true },
   { head: rewrittenBase, branch: managedBranch, release: true },
+  { head: base, branch: 'different-branch', release: false },
   { head: rewrittenBase, branch: 'different-branch', release: false },
   { head: 'd'.repeat(40), branch: managedBranch, release: false },
 ])('reconciles an unused reservation for $branch at $head', async ({ head, branch, release }) => {

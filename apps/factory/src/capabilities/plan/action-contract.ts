@@ -49,8 +49,9 @@ export interface ConflictResolutionAction {
   readonly id: string;
   readonly kind: 'conflict-resolution';
   readonly reason: string;
+  readonly dependsOn: readonly [];
   /** Managed rebase that owns this resolution and publishes its result. */
-  readonly dependsOn: readonly [string];
+  readonly rebase: string;
 }
 
 export type PlanAction = ProposedAction | ConflictResolutionAction;

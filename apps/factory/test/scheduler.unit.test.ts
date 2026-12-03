@@ -3372,7 +3372,10 @@ it('lets a later plan consume the stable conflict action only after publication'
       factory.snapshot().actions?.find(({ action }) => action.kind === 'conflict-resolution');
     const id = resolution()?.action.id;
     if (!id) throw new Error('Missing Factory conflict action');
-    expect(resolution()?.state).toBe('running');
+    expect(resolution()).toMatchObject({
+      action: { rebase: 'move', dependsOn: [] },
+      state: 'running',
+    });
     factory.setIssues([issue(1), issue(3)]);
     factory.proposeActions([
       {

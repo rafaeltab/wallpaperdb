@@ -78,6 +78,8 @@ export async function rebaseHostingContract(
   });
   await hideEarlierHistory();
   expect(await Effect.runPromise(host.targetHistory(topic))).toEqual({ kind: 'incomplete' });
+  const destination = await Effect.runPromise(host.observeComparison(pr, 'main'));
+  if (!destination?.destinationHead) throw new Error('Missing destination head');
   expect(
     await Effect.runPromise(
       host.retarget({
@@ -86,7 +88,7 @@ export async function rebaseHostingContract(
         head: topic.head,
         previousTarget: topic.target,
         target: 'main',
-        destinationHead: topic.targetHead,
+        destinationHead: destination.destinationHead,
       })
     )
   ).toBe(true);

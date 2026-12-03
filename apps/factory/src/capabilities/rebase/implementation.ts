@@ -248,17 +248,16 @@ export function managedRebase(
         git
           .retain(head)
           .pipe(Effect.as(checkpoint({ phase: 'replayed', comparison, head, classification })));
-      if (progress.phase === 'reviewing')
-        return Effect.flatMap(resolver.review(conflict, progress.head), (review) =>
-          review.kind === 'reviewed' ? stage(review.head, 'complex') : Effect.succeed(review)
-        );
-      return Effect.flatMap(resolver.resolve(conflict), (resolution) => {
-        if (resolution.kind !== 'resolved') return Effect.succeed(resolution);
+      return Effect.gen(function* () {
+        if (progress.phase === 'reviewing') {
+          const review = yield* resolver.review(conflict, progress.head);
+          return review.kind === 'reviewed' ? yield* stage(review.head, 'complex') : review;
+        }
+        const resolution = yield* resolver.resolve(conflict);
+        if (resolution.kind !== 'resolved') return resolution;
         if (resolution.classification === 'complex')
-          return Effect.succeed(
-            checkpoint({ ...progress, phase: 'reviewing', head: resolution.head })
-          );
-        return stage(resolution.head, 'simple');
+          return checkpoint({ ...progress, phase: 'reviewing', head: resolution.head });
+        return yield* stage(resolution.head, 'simple');
       });
     }
     return Effect.map(git.replay(comparison), (replay) => {

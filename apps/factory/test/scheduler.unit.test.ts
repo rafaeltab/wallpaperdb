@@ -5835,6 +5835,11 @@ it.each(['passing checks', 'target confirmation'] as const)(
           state: 'queued',
           action: { dependsOn: ['current'] },
         });
+        const confirmedRevision = f.snapshot().revision;
+        await f.runtime.runPromise(
+          retainCiFailure(f.store, { ...comparison, observedAfterRevision: confirmedRevision })
+        );
+        expect(f.snapshot().revision).toBe(confirmedRevision);
         await f.reopen();
         const stale = await f.runtime.runPromise(
           retainCiFailure(f.store, {

@@ -110,6 +110,20 @@ it('launches a new dependent with remotely landed code after the configured base
     ).toThrow();
     await writeFile(join(f.host.repository, '.git', 'FETCH_HEAD'), 'operator fetch marker\n');
     const job = await worker.runPromise(Job);
+    expect(
+      await worker.runPromise(
+        job.start({
+          actionId: 'stale-main',
+          issue: 574,
+          base: f.host.base,
+          selectionBase: f.host.base,
+          prBase: 'main',
+          includeCodeFromIssues: [],
+          context: 'Only B',
+        })
+      )
+    ).toEqual({ kind: 'rejected' });
+    expect(await worker.runPromise(job.status())).toEqual({ kind: 'empty' });
     runtime = ManagedRuntime.make(
       SchedulerLive.pipe(
         Layer.provide(controlledPlanningSafetyLayer),

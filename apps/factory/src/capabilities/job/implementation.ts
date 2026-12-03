@@ -637,6 +637,7 @@ export const JobLive = Layer.effect(
             if (!command.actionId) return rejected;
             const terminal =
               !eligible({ ...issue, blockersReady: true }) ||
+              issue.comparisonInvalid ||
               issue.joinRequired ||
               (issue.blockersReady && issue.prerequisite !== undefined) ||
               (yield* implementationBaseSuperseded(

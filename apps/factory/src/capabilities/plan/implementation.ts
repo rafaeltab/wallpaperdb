@@ -468,6 +468,9 @@ export function comparable(input: PlanningInput) {
               repairObservedRevision: undefined,
               repairObservedHead: undefined,
               repairRecheckAt: undefined,
+              observedFailures: record.observedFailures
+                ?.map(({ head, checks }) => ({ head, checks }))
+                .sort((left, right) => left.head.localeCompare(right.head)),
             }),
           })
         )

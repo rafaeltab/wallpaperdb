@@ -127,14 +127,14 @@ const publishedRebase = z
   })
   .strict();
 
-const advancedCiFailure = z
+const ciFailure = z
   .object({
     head,
     checks: z.array(z.string()),
     observedRevision: z.number().int().nonnegative().safe().optional(),
-    verified: z.boolean(),
   })
   .strict();
+const advancedCiFailure = ciFailure.extend({ verified: z.boolean() });
 const actionFields = {
   action: planActionSchema,
   failingChecks: z.array(z.string()).optional(),
@@ -160,6 +160,7 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
       publishedRevision: z.number().int().nonnegative().safe().optional(),
       repairObservedRevision: z.number().int().nonnegative().safe().optional(),
       repairObservedHead: head.optional(),
+      observedFailures: z.array(ciFailure).optional(),
       repairRetired: z.literal(true).optional(),
       repairRecheckAt: z.number().int().nonnegative().safe().optional(),
       result: z

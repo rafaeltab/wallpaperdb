@@ -498,10 +498,7 @@ export const CiRepairWorker = Context.Service<CiRepairWorker>('wallpaperdb.facto
 export interface RepairDispatchOptions {
   readonly allowLaunch: boolean;
   /** Save the raw names and confirm whether this running repair can use them to launch. */
-  readonly retainFailures: (
-    failure: ObservedCiFailure,
-    verified?: boolean
-  ) => Effect.Effect<boolean, Unavailable>;
+  readonly retainFailures: (observation: RepairObservation) => Effect.Effect<boolean, Unavailable>;
   readonly authorizeLaunch: () => Effect.Effect<boolean, Unavailable>;
 }
 

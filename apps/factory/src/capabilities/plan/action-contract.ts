@@ -75,10 +75,13 @@ export interface PublishedActionResult {
   readonly passingChecks?: readonly string[];
 }
 
-export interface AdvancedCiFailure {
+export interface CiFailureObservation {
   readonly head: string;
   readonly checks: readonly string[];
   readonly observedRevision?: number;
+}
+
+export interface AdvancedCiFailure extends CiFailureObservation {
   /** The managed worker owns this head. Only verified heads can supply lineage. */
   readonly verified: boolean;
 }
@@ -109,6 +112,8 @@ export type ActionRecord = {
       /** Latest authoritative observation restoring this previously managed comparison. */
       readonly repairObservedRevision?: number;
       readonly repairObservedHead?: string;
+      /** Failures on known comparisons observed without selecting them for repair. */
+      readonly observedFailures?: readonly CiFailureObservation[];
       /** The PR closed. Check for reopening separately from active repairs. */
       readonly repairRetired?: true;
       readonly repairRecheckAt?: number;

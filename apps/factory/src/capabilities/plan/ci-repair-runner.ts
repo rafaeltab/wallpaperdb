@@ -1,13 +1,7 @@
 import { Effect, Layer } from 'effect';
 import { trustedAuthor } from '../job/index.js';
 import { RebaseSource } from '../rebase/index.js';
-import {
-  CiRepair,
-  CiRepairChecks,
-  CiRepairWorker,
-  observedRepairFailure,
-  workerVerifiedCi,
-} from './contract.js';
+import { CiRepair, CiRepairChecks, CiRepairWorker, observedRepairFailure } from './contract.js';
 
 export const CiRepairLive = Layer.effect(
   CiRepair,
@@ -43,15 +37,9 @@ export const CiRepairLive = Layer.effect(
             if (allowLaunch) yield* source.boundary(comparison.head, [comparison.head]);
             const current = yield* observe(comparison, repair);
             const failed = current.kind === 'failed' ? current : undefined;
-            const evidence = observedRepairFailure(current);
-            const live = current.kind === 'superseded' ? current.live : comparison;
-            const retained =
-              evidence && live
-                ? yield* retainFailures(
-                    { ...comparison, ...live, ...evidence },
-                    workerVerifiedCi(current)
-                  )
-                : false;
+            const retained = observedRepairFailure(current)
+              ? yield* retainFailures(current)
+              : false;
             return {
               allowLaunch:
                 allowLaunch &&

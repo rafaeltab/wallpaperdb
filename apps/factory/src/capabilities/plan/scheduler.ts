@@ -405,7 +405,14 @@ export const SchedulerLive = Layer.effect(
       );
     const dispatch = (cycle: ExecutionCycle) =>
       Effect.gen(function* () {
-        const readStatus = () => Effect.flatMap(withReceiptDispatch(status), currentStatus);
+        const readStatus = () =>
+          Effect.gen(function* () {
+            for (;;) {
+              const observed = yield* withReceiptDispatch(status);
+              // Keep capacity evidence tied to the revision that the reserve will compare.
+              if ((yield* store.read()).revision === observed.state.revision) return observed;
+            }
+          });
         for (const selection of cycle.selected ?? []) {
           let snapshot = yield* readStatus();
           if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
@@ -424,10 +431,15 @@ export const SchedulerLive = Layer.effect(
           let selectionBase = snapshot.state.cycle?.bases?.find(
             (item) => item.issue === selection.issue
           )?.base;
-          let inspected = yield* issues.inspect(selection.issue, {
-            includeCodeFromIssues: selection.includeCodeFromIssues,
-            selectionBase,
-          });
+          const inspect = () =>
+            withReceiptDispatch(() =>
+              issues.inspect(selection.issue, {
+                includeCodeFromIssues: selection.includeCodeFromIssues,
+                selectionBase,
+              })
+            );
+          let inspectedRevision = snapshot.state.revision;
+          let inspected = yield* inspect();
           if (
             !eligible({
               ...inspected,
@@ -470,15 +482,17 @@ export const SchedulerLive = Layer.effect(
               includeCodeFromIssues: selection.includeCodeFromIssues,
               selectionBase,
             }) ?? Effect.void;
-            inspected = yield* issues.inspect(selection.issue, {
-              includeCodeFromIssues: selection.includeCodeFromIssues,
-              selectionBase,
-            });
+            inspectedRevision = (yield* store.read()).revision;
+            inspected = yield* inspect();
           }
           // Retain blocked preparation for retry while independent selections can proceed.
           if (!dispatchable(inspected, snapshot.jobs)) continue;
           snapshot = yield* readStatus();
           if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
+          if (snapshot.state.revision !== inspectedRevision) {
+            inspected = yield* inspect();
+            if (!dispatchable(inspected, snapshot.jobs)) continue;
+          }
           if (!inspected.prerequisite)
             return yield* Effect.fail(
               new Unavailable({ operation: 'selection-comparison-missing', cause: selection.issue })

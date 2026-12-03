@@ -11,6 +11,12 @@ import {
   type SaveResult,
 } from '../index';
 
+const fieldLabels = {
+  handle: 'profile handle',
+  displayName: 'display name',
+  biographyMarkdown: 'biography',
+};
+
 function editableProfile(profile: Profile): EditableProfile {
   return {
     ...profile,
@@ -66,7 +72,7 @@ export function useProfileEditor(
                   message:
                     cause instanceof Error
                       ? cause.message
-                      : `Unable to save ${field === 'handle' ? 'profile handle' : field === 'displayName' ? 'display name' : 'biography'}.`,
+                      : `Unable to save ${fieldLabels[field]}.`,
                   versionConflict:
                     cause instanceof UserApiError &&
                     Boolean(cause.type?.endsWith('/profile-version-conflict')),

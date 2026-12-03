@@ -1454,17 +1454,19 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
         )
       );
   };
+  const samePull = (current: Awaited<ReturnType<typeof prState>>, item: Layer) =>
+    current.url === item.url && current.headRefName === item.branch;
+  const branchComparisonPublished = async (item: Intent['replay'][number], signal?: AbortSignal) => {
+    const current = await prState(item, signal);
+    return (
+      samePull(current, item) &&
+      currentComparison(current, item) &&
+      (await remote(item.branch, signal)) === item.next
+    );
+  };
   const branchComparisonsPublished = async (operation: Intent, signal?: AbortSignal) => {
-    for (const item of operation.replay) {
-      const current = await prState(item, signal);
-      if (
-        !currentComparison(current, item) ||
-        current.url !== item.url ||
-        current.headRefName !== item.branch ||
-        (await remote(item.branch, signal)) !== item.next
-      )
-        return false;
-    }
+    for (const item of operation.replay)
+      if (!(await branchComparisonPublished(item, signal))) return false;
     return true;
   };
   const publicationPending = async (branches: readonly string[], signal?: AbortSignal) => {
@@ -1492,7 +1494,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
   };
   const publishLayer = async (item: Intent['replay'][number], signal?: AbortSignal) => {
     const before = await prState(item, signal);
-    if (!allowedPublication(before, item)) return false;
+    if (!samePull(before, item) || !allowedPublication(before, item)) return false;
     if ((await remote(item.branch, signal)) !== item.next) {
       await git(
         [
@@ -1506,13 +1508,18 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     }
     if ((await remote(item.branch, signal)) !== item.next) return false;
     const current = await prState(item, signal);
-    if (current.headRefOid !== item.next || !allowedPublication(current, item)) return false;
-    if (current.baseRefName !== item.target)
-      await gh(
-        ['pr', 'edit', String(item.pr), '--repo', 'rafaeltab/wallpaperdb', '--base', item.target],
-        signal
-      );
-    return true;
+    if (
+      !samePull(current, item) ||
+      current.headRefOid !== item.next ||
+      !allowedPublication(current, item)
+    )
+      return false;
+    if (current.baseRefName === item.target) return true;
+    await gh(
+      ['pr', 'edit', String(item.pr), '--repo', 'rafaeltab/wallpaperdb', '--base', item.target],
+      signal
+    );
+    return branchComparisonPublished(item, signal);
   };
   const groupsFor = async (numbers: readonly number[], signal?: AbortSignal) => {
     const result: z.infer<typeof group>[] = [];
@@ -1756,10 +1763,12 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     return publicationSafe(operation, dir, signal);
   };
   const publishComparisons = async (operation: Intent, signal?: AbortSignal) => {
+    const dir = directory(operation.numbers);
     for (const item of operation.replay) {
-      await restackActivity(directory(operation.numbers), item, 'publishing');
+      await restackActivity(dir, item, 'publishing');
       if (!(await publishLayer(item, signal))) return false;
     }
+    await publish(dir, publishedBranchesName(operation), { published: true });
     return true;
   };
   const refreshAssertions = async (operation: Intent, dir: string, signal?: AbortSignal) => {

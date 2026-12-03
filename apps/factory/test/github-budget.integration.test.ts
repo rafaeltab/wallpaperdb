@@ -1267,16 +1267,22 @@ it('observes comparison history and retargets through the production request bud
           [name, { limit: 7200, remaining: 7200, reset: Math.floor(Date.now()/1000) + 3600 }]
         )) }));
       } else if (noun === 'api' && operation === 'graphql' && args.includes('number=42')) {
+        const hasPreviousPage = fs.existsSync(incomplete);
+        const forcePush = (digit) => ({
+          __typename: 'BaseRefForcePushedEvent',
+          ref: { prefix: 'refs/heads/', name: 'old-base' },
+          beforeCommit: { oid: digit.repeat(40) },
+        });
         console.log(JSON.stringify({ data: { repository: { pullRequest: {
           number: 42, state: 'OPEN', headRefOid: 'a'.repeat(40),
           baseRefName, baseRefOid: 'b'.repeat(40),
           timelineItems: {
-            pageInfo: { hasPreviousPage: fs.existsSync(incomplete) },
-            nodes: [{
-              __typename: 'BaseRefForcePushedEvent',
-              ref: { prefix: 'refs/heads/', name: 'old-base' },
-              beforeCommit: { oid: 'f'.repeat(40) },
-            }],
+            pageInfo: { hasPreviousPage },
+            nodes: [
+              forcePush('e'),
+              ...(hasPreviousPage ? [] : [{ __typename: 'BaseRefChangedEvent' }]),
+              forcePush('f'),
+            ],
           },
         } } } }));
       } else if (noun === 'pr' && number === '42' &&

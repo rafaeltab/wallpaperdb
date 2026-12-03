@@ -31,7 +31,7 @@ export function githubIssues(
     base: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciEvidence?: Parameters<typeof prerequisiteReadiness>[0]['ciEvidence'];
-    ciRevision?: () => number;
+    ciRevision?: Effect.Effect<number, Unavailable>;
     recordCiFailure?: Parameters<typeof prerequisiteReadiness>[0]['recordCiFailure'];
     selection?: { readonly included: readonly number[]; readonly explicit?: boolean };
     joins?: JoinConfiguration;

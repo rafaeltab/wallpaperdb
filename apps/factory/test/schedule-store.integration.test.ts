@@ -10,9 +10,9 @@ it('durably reserves and compares revisions across independent filesystem store 
   const directory = await mkdtemp(join(tmpdir(), 'factory-schedule-'));
   try {
     const store = fileScheduleStore(directory);
-    expect(store.revision()).toBe(-1);
+    expect(Effect.runSync(store.revision)).toBe(-1);
     await scheduleContract(store, () => fileScheduleStore(directory));
-    expect(store.revision()).toBe(
+    expect(Effect.runSync(store.revision)).toBe(
       (await Effect.runPromise(fileScheduleStore(directory).read())).revision
     );
   } finally {

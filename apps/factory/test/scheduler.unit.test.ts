@@ -5657,7 +5657,7 @@ it.each(['closed', 'red', 'pending', 'delayed'] as const)(
   }
 );
 
-it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance'] as const)(
+it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance', 'passed retarget'] as const)(
   'keeps red evidence from a superseded %s read',
   async (scenario) => {
     const head = 'c'.repeat(40);
@@ -5716,18 +5716,42 @@ it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance'] as const)(
           })
         )
       ).toBe(true);
-      if (scenario === 'owning' || scenario === 'owning advance') {
+      if (
+        scenario === 'owning' ||
+        scenario === 'owning advance' ||
+        scenario === 'passed retarget'
+      ) {
         const snapshot = f.snapshot();
         const revision = snapshot.revision + 1;
+        const next = repairSource(
+          publishedHead,
+          'next',
+          'base-a',
+          'base-b',
+          publishedHead,
+          revision
+        );
+        const publication: ActionRecord =
+          scenario === 'passed retarget'
+            ? {
+                ...next,
+                action: {
+                  kind: 'ci-repair',
+                  id: 'next',
+                  pr: 42,
+                  head,
+                  dependsOn: ['first'],
+                  reason: 'CI passed after retargeting',
+                },
+                result: { ...next.result, passingChecks: [audit] },
+              }
+            : next;
         expect(
           await f.runtime.runPromise(
             f.store.save({
               ...snapshot,
               revision,
-              actions: [
-                ...(snapshot.actions ?? []),
-                repairSource(publishedHead, 'next', 'base-a', 'base-b', publishedHead, revision),
-              ],
+              actions: [...(snapshot.actions ?? []), publication],
             })
           )
         ).toBe(true);
@@ -5739,9 +5763,16 @@ it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance'] as const)(
           head: publishedHead,
           checks: [audit],
           observedAfterRevision: snapshot.revision,
+          observedAtRevision: snapshot.revision,
         };
         const recorded = await f.runtime.runPromise(retainCiFailure(f.store, failure));
         expect(recorded).toMatchObject({ managedRepair: true });
+        if (scenario === 'passed retarget') {
+          expect(recorded.record).toBeUndefined();
+          expect(recorded.state.revision).toBe(revision);
+          expect(ciFailureEvidence(recorded.state.actions ?? [])).toEqual([]);
+          return;
+        }
       } else {
         if (advances) await tick();
         interposePublication = true;

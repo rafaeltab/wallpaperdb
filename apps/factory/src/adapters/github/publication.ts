@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { rebaseLineage, type PublishedRebase } from '../../capabilities/rebase/index.js';
 import { observeLanding } from './landing.js';
-import { contextualPromise, runInContext } from './context.js';
+import { contextualPromise, runInContext, runSyncInContext } from './context.js';
 import type { RecordCiFailure } from './prerequisites.js';
 import {
   checkMustPass,
@@ -53,6 +53,9 @@ interface KnownPublication {
   readonly owningHeads?: readonly string[];
 }
 
+type ReceivedPublication = { value: unknown; revision?: number };
+type ReadPublication = (args: string[], signal: AbortSignal) => Promise<ReceivedPublication>;
+
 export function publication(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   base: string,
@@ -62,7 +65,7 @@ export function publication(
   ciEvidence: {
     readonly read?: Effect.Effect<CiEvidence, Unavailable>;
     readonly record?: RecordCiFailure;
-    readonly revision?: () => number;
+    readonly revision?: Effect.Effect<number, Unavailable>;
   } = {}
 ): Issues['pullRequest'] {
   return (intent, purpose, owningUrl) =>
@@ -70,10 +73,14 @@ export function publication(
       try: async (signal) => {
         const fields = purpose ? comparisonFields : publicationFields;
         const managed = rebases.filter(({ branch }) => branch === intent.branch);
-        const observedAfterRevision =
-          !purpose && ciEvidence.record ? ciEvidence.revision?.() : undefined;
+        const revision = !purpose && ciEvidence.record ? ciEvidence.revision : undefined;
+        const observedAfterRevision = revision ? runSyncInContext(revision) : undefined;
+        const receive: ReadPublication = async (args, signal) => {
+          const value = await gh(args, signal);
+          return { value, revision: revision ? runSyncInContext(revision) : undefined };
+        };
         const prs = await (managed.length
-          ? managedPublications(gh, {
+          ? managedPublications(receive, {
               branch: intent.branch,
               base,
               fields,
@@ -81,11 +88,12 @@ export function publication(
               owner: owningUrl ?? known?.url,
               urls: [...new Set(managed.map(({ url }) => url))],
             })
-          : findPublications(gh, intent.branch, base, known, fields, signal));
+          : findPublications(receive, intent.branch, base, known, fields, signal));
         if (!prs) return { kind: 'ambiguous' as const };
         if (prs.length === 0) return { kind: 'absent' as const };
         if (prs.length !== 1) return { kind: 'ambiguous' as const };
-        const target = comparisonSchema.parse(prs[0]);
+        const received = prs[0];
+        const target = comparisonSchema.parse(received.value);
         const rebase = managed.find(({ url }) => url === target.url);
         if (!matches(target, intent.branch)) return { kind: 'ambiguous' as const };
         const targetChanged = unexpectedTarget(target, base, rebase ?? known);
@@ -125,15 +133,14 @@ export function publication(
             comparisonTargetMatched: landing.landed && target.baseRefName === comparisonBase,
           };
         }
-        const pr = schema.parse(prs[0]);
+        const pr = schema.parse(received.value);
         const failed =
           pr.state === 'OPEN'
             ? pr.statusCheckRollup
                 .filter(ciFailed)
                 .map((check) => ('name' in check ? check.name : check.context))
             : [];
-        const observedAtRevision =
-          failed.length && ciEvidence.record ? ciEvidence.revision?.() : undefined;
+        const observedAtRevision = received.revision;
         const recordFailure = () =>
           ciEvidence.record && failed.length
             ? runInContext(
@@ -344,7 +351,7 @@ function publicationManual(
 }
 
 async function managedPublications(
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  receive: ReadPublication,
   options: {
     branch: string;
     base: string;
@@ -356,8 +363,8 @@ async function managedPublications(
 ) {
   const { branch, base, fields, signal, owner, urls } = options;
   if (!owner) {
-    const planned = (await publicationCandidates(gh, branch, base, fields, signal)).filter(
-      (value) => {
+    const planned = (await publicationCandidates(receive, branch, base, fields, signal)).filter(
+      ({ value }) => {
         const pr = comparisonSchema.parse(value);
         return matches(pr, branch) && pr.baseRefName === base && pr.state !== 'CLOSED';
       }
@@ -372,16 +379,17 @@ async function managedPublications(
     .positive()
     .safe()
     .parse(Number(pullUrl.exec(url)?.[1]));
-  const pr = await gh(
+  const pr = await receive(
     ['pr', 'view', String(number), '--repo', 'rafaeltab/wallpaperdb', '--json', fields],
     signal
   );
-  if (comparisonSchema.parse(pr).url !== url) throw new Error('Mismatched managed publication PR');
+  if (comparisonSchema.parse(pr.value).url !== url)
+    throw new Error('Mismatched managed publication PR');
   return [pr];
 }
 
 async function findPublications(
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  receive: ReadPublication,
   branch: string,
   base: string,
   known: { readonly url: string } | undefined,
@@ -389,43 +397,43 @@ async function findPublications(
   signal: AbortSignal
 ) {
   const matching = await publicationCandidates(
-    gh,
+    receive,
     branch,
     known ? undefined : base,
     fields,
     signal
   );
   if (!known && matching.length === 0)
-    return publicationCandidates(gh, branch, undefined, fields, signal);
+    return publicationCandidates(receive, branch, undefined, fields, signal);
   return matching;
 }
 async function publicationCandidates(
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  receive: ReadPublication,
   branch: string,
   base: string | undefined,
   fields: string,
   signal: AbortSignal
 ) {
+  const { value, revision } = await receive(
+    [
+      'pr',
+      'list',
+      '--repo',
+      'rafaeltab/wallpaperdb',
+      '--state',
+      'all',
+      '--head',
+      branch,
+      ...(base ? ['--base', base] : []),
+      '--json',
+      fields,
+    ],
+    signal
+  );
   return z
     .array(z.unknown())
-    .parse(
-      await gh(
-        [
-          'pr',
-          'list',
-          '--repo',
-          'rafaeltab/wallpaperdb',
-          '--state',
-          'all',
-          '--head',
-          branch,
-          ...(base ? ['--base', base] : []),
-          '--json',
-          fields,
-        ],
-        signal
-      )
-    );
+    .parse(value)
+    .map((value) => ({ value, revision }));
 }
 function unexpectedTarget(
   pr: { state: string; baseRefName: string; url: string },

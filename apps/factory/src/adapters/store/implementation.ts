@@ -164,7 +164,9 @@ export function fileStore(directory: string): JobStore {
 
 export function fileScheduleStore(
   directory: string
-): import('../../capabilities/plan/index.js').ScheduleStore & { revision: () => number } {
+): import('../../capabilities/plan/index.js').ScheduleStore & {
+  revision: Effect.Effect<number, Unavailable>;
+} {
   const publish = publisher(directory);
   const effect = <A>(operation: string, work: () => Promise<A>) =>
     Effect.tryPromise({ try: work, catch: (cause) => new Unavailable({ operation, cause }) }).pipe(
@@ -183,20 +185,23 @@ export function fileScheduleStore(
     }
   };
   return {
-    revision: () =>
-      stateConnection(
-        directory,
-        (db, namespace) =>
-          db
-            .select({
-              value: sql<
-                number | null
-              >`max(cast(substr(${records.name}, ${'schedule-'.length + 1}) as integer))`,
-            })
-            .from(records)
-            .where(and(eq(records.namespace, namespace), like(records.name, 'schedule-%.json')))
-            .get()?.value ?? initialScheduleState.revision
-      ),
+    revision: Effect.try({
+      try: () =>
+        stateConnection(
+          directory,
+          (db, namespace) =>
+            db
+              .select({
+                value: sql<
+                  number | null
+                >`max(cast(substr(${records.name}, ${'schedule-'.length + 1}) as integer))`,
+              })
+              .from(records)
+              .where(and(eq(records.namespace, namespace), like(records.name, 'schedule-%.json')))
+              .get()?.value ?? initialScheduleState.revision
+        ),
+      catch: (cause) => new Unavailable({ operation: 'read-schedule-revision', cause }),
+    }).pipe(Effect.withSpan('factory.store.read-schedule-revision')),
     withCycle: (work) =>
       Effect.acquireUseRelease(
         Effect.tryPromise({

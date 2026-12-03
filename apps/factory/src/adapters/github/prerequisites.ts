@@ -2,7 +2,7 @@ import { Effect } from 'effect';
 import { z } from 'zod';
 import type { ObservedCiFailure } from '../../capabilities/plan/index.js';
 import type { Unavailable } from '../../capabilities/job/index.js';
-import { runInContext } from './context.js';
+import { runInContext, runSyncInContext } from './context.js';
 import { command } from '../../platform/index.js';
 import {
   checkRollup,
@@ -79,7 +79,7 @@ export async function prerequisiteReadiness(
     prBase?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciEvidence?: Effect.Effect<CiEvidence, Unavailable>;
-    ciRevision?: () => number;
+    ciRevision?: Effect.Effect<number, Unavailable>;
     recordCiFailure?: RecordCiFailure;
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
@@ -135,7 +135,7 @@ async function openPrerequisite(
     fetchIncludedCode?: boolean;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciEvidence?: Effect.Effect<CiEvidence, Unavailable>;
-    ciRevision?: () => number;
+    ciRevision?: Effect.Effect<number, Unavailable>;
     recordCiFailure?: RecordCiFailure;
     prerequisites: readonly VerifiedPrerequisite[];
   },
@@ -149,7 +149,8 @@ async function openPrerequisite(
   if (new Set(assertions.map((item) => item.pr)).size !== 1) return null;
   const assertion = assertions[0];
   if (!assertion) return null;
-  const observedAfterRevision = config.recordCiFailure ? config.ciRevision?.() : undefined;
+  const observedAfterRevision =
+    config.recordCiFailure && config.ciRevision ? runSyncInContext(config.ciRevision) : undefined;
   const current = pr.parse(
     await gh(
       [
@@ -188,7 +189,9 @@ async function openPrerequisite(
   ) {
     const failed = current.statusCheckRollup.filter(ciFailed);
     if (failed.length) {
-      const observedAtRevision = config.ciRevision?.();
+      const observedAtRevision = config.ciRevision
+        ? runSyncInContext(config.ciRevision)
+        : undefined;
       ci = await runInContext(
         config.recordCiFailure({
           pr: assertion.pr,

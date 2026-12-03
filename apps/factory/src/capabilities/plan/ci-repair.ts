@@ -4,7 +4,12 @@ import { comparisonChanged, type PublishedRebase } from '../rebase/index.js';
 import type { ActionRecord, CiRepairAction } from './action-contract.js';
 import { failAction } from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
-import type { ScheduleStatus, ScheduleStore } from './contract.js';
+import type {
+  CiFailureEvidence,
+  ObservedCiFailure,
+  ScheduleStatus,
+  ScheduleStore,
+} from './contract.js';
 
 function repairSources(plan: readonly ActionRecord[]) {
   const latest = new Map<
@@ -31,17 +36,6 @@ function repairSources(plan: readonly ActionRecord[]) {
       });
   }
   return latest;
-}
-
-export interface CiFailureEvidence {
-  readonly pr: number;
-  readonly head: string;
-  readonly checks: readonly string[];
-}
-
-interface ObservedCiFailure extends CiFailureEvidence {
-  readonly branch: string;
-  readonly target: string;
 }
 
 export function ciFailureEvidence(plan: readonly ActionRecord[]): readonly CiFailureEvidence[] {
@@ -80,7 +74,7 @@ export function retainCiFailure(store: ScheduleStore, observation: ObservedCiFai
   return Effect.gen(function* () {
     for (;;) {
       const state = yield* store.read();
-      if (state.paused || !observation.checks.length) return undefined;
+      if (!observation.checks.length) return undefined;
       const plan = state.actions ?? [];
       const source = repairSources(plan).get(observation.pr);
       if (
@@ -100,7 +94,7 @@ export function retainCiFailure(store: ScheduleStore, observation: ObservedCiFai
         repaired = { ...current, failingChecks: checks };
       } else {
         const attempted = new Set(
-          attempts.flatMap((record) =>
+          (source.retired ? [] : attempts).flatMap((record) =>
             record.state === 'failed' ? (record.attemptedChecks ?? record.failingChecks ?? []) : []
           )
         );
@@ -282,6 +276,15 @@ export function reconcileCiRepairs(
               const snapshot = yield* status();
               if (snapshot.state.paused || !hasCapacity(snapshot)) return;
               const actions = snapshot.state.actions ?? [];
+              if (
+                actions.some(
+                  (entry) =>
+                    entry.repairSlot &&
+                    entry.action.kind === 'ci-repair' &&
+                    entry.action.pr === action.pr
+                )
+              )
+                return;
               if (
                 !actions.some(
                   (record) => record.action.id === action.id && record.state === 'queued'

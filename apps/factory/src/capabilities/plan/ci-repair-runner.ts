@@ -33,7 +33,7 @@ export const CiRepairLive = Layer.effect(
             const retained =
               failed?.head === comparison.head ? yield* retainFailures(failed.checks) : false;
             return {
-              allowLaunch: allowLaunch && retained,
+              allowLaunch: allowLaunch && retained && (yield* authorizeLaunch()),
               trustedHead: failed?.author !== undefined && trustedAuthor(failed.author),
               failingChecks: failed?.checks ?? [],
             };

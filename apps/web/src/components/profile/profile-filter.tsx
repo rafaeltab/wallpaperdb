@@ -2,7 +2,12 @@ import { feedPresentation } from '@/features/browse';
 import { normalizeProfileSearch } from '@/features/browse';
 import { GraphQLError } from '@/components/graphql-error';
 import { graphqlQueryOptions } from '@/features/request-admission/adapters/graphql';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  type UseInfiniteQueryResult,
+  useInfiniteQuery,
+  useQuery,
+} from '@tanstack/react-query';
 import { useEffect, useId, useState } from 'react';
 import { ProfilePicture } from '@/components/profile/profile-picture';
 import { Button } from '@/components/ui/button';
@@ -83,12 +88,7 @@ export function ProfileFilter({ profileId, onChange, collapsed = false }: Profil
     getNextPageParam: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
     enabled: Boolean(debouncedQuery),
   });
-  const feed = feedPresentation({
-    ...results,
-    itemCount: results.data?.pages.reduce((count, page) => count + page.edges.length, 0) ?? 0,
-  });
-  const resultsError = feed.error;
-  const nextPageFailed = feed.retryTarget === 'next-page';
+  const currentSearch = Boolean(query && query === debouncedQuery);
 
   return (
     <div className="flex max-w-lg flex-col gap-2">
@@ -125,75 +125,119 @@ export function ProfileFilter({ profileId, onChange, collapsed = false }: Profil
               Searching Profiles…
             </output>
           ) : null}
-          {query && query === debouncedQuery && results.data?.pages[0].edges.length === 0 ? (
-            <output htmlFor={inputId} className="text-xs text-muted-foreground">
-              No Profiles found. Try another Handle or Display name.
-            </output>
-          ) : null}
-          {query && query === debouncedQuery && results.data ? (
-            <ul
-              aria-label="Matching Profiles"
-              className="max-h-64 overflow-y-auto rounded-lg border bg-background p-1"
-            >
-              {results.data.pages
-                .flatMap((page) => page.edges)
-                .map(({ node: profile }) => (
-                  <li key={profile.id}>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      aria-label={`Select ${profile.displayName} (@${profile.handle})`}
-                      className="h-auto w-full justify-start gap-3 px-2 py-3 text-left"
-                      onClick={() => {
-                        onChange(profile.id);
-                        setInput('');
-                      }}
-                    >
-                      <ProfilePicture
-                        profile={profile}
-                        className="flex size-10 shrink-0 items-center justify-center rounded-full object-cover text-sm font-semibold text-white"
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate font-medium">{profile.displayName}</span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          @{profile.handle}
-                        </span>
-                      </span>
-                    </Button>
-                  </li>
-                ))}
-            </ul>
-          ) : null}
-          {query && query === debouncedQuery && resultsError ? (
-            <GraphQLError
-              error={resultsError}
-              retry={() => (nextPageFailed ? results.fetchNextPage() : results.refetch())}
-              retrying={results.isFetching}
-              title={
-                nextPageFailed
-                  ? 'Could not load more Profiles.'
-                  : 'Could not search Profiles. Try again.'
-              }
-              retryLabel={nextPageFailed ? 'Retry loading more Profiles' : 'Retry Profile search'}
-            />
-          ) : null}
-          {query && query === debouncedQuery && results.hasNextPage && !resultsError ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={results.isFetchingNextPage}
-              onClick={() => void results.fetchNextPage()}
-            >
-              {results.isFetchingNextPage
-                ? 'Loading more Profiles…'
-                : results.isFetchNextPageError
-                  ? 'Retry loading more Profiles'
-                  : 'Load more Profiles'}
-            </Button>
+          {currentSearch ? (
+            <>
+              <ProfileSearchMatches
+                pages={results.data?.pages}
+                onSelect={(id) => {
+                  onChange(id);
+                  setInput('');
+                }}
+                inputId={inputId}
+              />
+              <ProfileSearchControls results={results} />
+            </>
           ) : null}
         </>
       ) : null}
     </div>
+  );
+}
+
+type ProfileSearchPage = Awaited<ReturnType<typeof searchProfiles>>;
+
+function ProfileSearchMatches({
+  pages,
+  onSelect,
+  inputId,
+}: {
+  pages: ProfileSearchPage[] | undefined;
+  onSelect: (id: string) => void;
+  inputId: string;
+}) {
+  return (
+    <>
+      {pages?.[0].edges.length === 0 ? (
+        <output htmlFor={inputId} className="text-xs text-muted-foreground">
+          No Profiles found. Try another Handle or Display name.
+        </output>
+      ) : null}
+      {pages ? (
+        <ul
+          aria-label="Matching Profiles"
+          className="max-h-64 overflow-y-auto rounded-lg border bg-background p-1"
+        >
+          {pages
+            .flatMap((page) => page.edges)
+            .map(({ node: profile }) => (
+              <li key={profile.id}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-label={`Select ${profile.displayName} (@${profile.handle})`}
+                  className="h-auto w-full justify-start gap-3 px-2 py-3 text-left"
+                  onClick={() => onSelect(profile.id)}
+                >
+                  <ProfilePicture
+                    profile={profile}
+                    className="flex size-10 shrink-0 items-center justify-center rounded-full object-cover text-sm font-semibold text-white"
+                  />
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium">{profile.displayName}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      @{profile.handle}
+                    </span>
+                  </span>
+                </Button>
+              </li>
+            ))}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
+function ProfileSearchControls({
+  results,
+}: {
+  results: UseInfiniteQueryResult<InfiniteData<ProfileSearchPage>>;
+}) {
+  const feed = feedPresentation({
+    ...results,
+    itemCount: results.data?.pages.reduce((count, page) => count + page.edges.length, 0) ?? 0,
+  });
+  const resultsError = feed.error;
+  const nextPageFailed = feed.retryTarget === 'next-page';
+  return (
+    <>
+      {resultsError ? (
+        <GraphQLError
+          error={resultsError}
+          retry={() => (nextPageFailed ? results.fetchNextPage() : results.refetch())}
+          retrying={results.isFetching}
+          title={
+            nextPageFailed
+              ? 'Could not load more Profiles.'
+              : 'Could not search Profiles. Try again.'
+          }
+          retryLabel={nextPageFailed ? 'Retry loading more Profiles' : 'Retry Profile search'}
+        />
+      ) : null}
+      {results.hasNextPage && !resultsError ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={results.isFetchingNextPage}
+          onClick={() => void results.fetchNextPage()}
+        >
+          {results.isFetchingNextPage
+            ? 'Loading more Profiles…'
+            : results.isFetchNextPageError
+              ? 'Retry loading more Profiles'
+              : 'Load more Profiles'}
+        </Button>
+      ) : null}
+    </>
   );
 }

@@ -3626,13 +3626,14 @@ it('preserves a current recovery claim after receipt capacity has been observed'
 });
 
 it.each([
-  { kind: 'an explicit action', lateFailure: false, rejectedStart: false },
-  { kind: 'a retained selection', lateFailure: false, rejectedStart: false },
-  { kind: 'a retained selection', lateFailure: true, rejectedStart: false },
-  { kind: 'a retained selection', lateFailure: false, rejectedStart: true },
+  { kind: 'an explicit action', lateFailure: false, rejectedStart: false, optional: false },
+  { kind: 'a retained selection', lateFailure: false, rejectedStart: false, optional: false },
+  { kind: 'a retained selection', lateFailure: true, rejectedStart: false, optional: false },
+  { kind: 'a retained selection', lateFailure: true, rejectedStart: false, optional: true },
+  { kind: 'a retained selection', lateFailure: false, rejectedStart: true, optional: false },
 ])(
-  'checks $kind on a rebased stack (late CI failure: $lateFailure, rejected start: $rejectedStart)',
-  async ({ kind, lateFailure, rejectedStart }) => {
+  'checks $kind on a rebased stack (late CI failure: $lateFailure, optional tip: $optional, rejected start: $rejectedStart)',
+  async ({ kind, lateFailure, rejectedStart, optional }) => {
     const lower = 'b'.repeat(40);
     const tip = 'c'.repeat(40);
     const factory = fixture(
@@ -3742,7 +3743,7 @@ it.each([
       factory.setIssues([
         {
           ...issue(1),
-          blockers: [3, 4],
+          blockers: optional ? [3] : [3, 4],
           prerequisite: { base: tip, prBase: 'factory/4', evidence: 'Eligible CI' },
         },
         issue(3),

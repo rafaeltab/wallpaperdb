@@ -542,14 +542,20 @@ export const SchedulerLive = Layer.effect(
             inspectedRevision = snapshot.state.revision;
           }
           // Retain blocked preparation for retry while independent selections can proceed.
-          if (!dispatchable(inspected, prerequisiteJobs(inspected))) continue;
+          if (
+            !dispatchable(inspected, prerequisiteJobs(inspected), selection.includeCodeFromIssues)
+          )
+            continue;
           snapshot = yield* readStatus();
           if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
           if (snapshot.state.revision !== inspectedRevision) {
             inspected = yield* inspect();
             if (!inspected) return;
           }
-          if (!dispatchable(inspected, prerequisiteJobs(inspected))) continue;
+          if (
+            !dispatchable(inspected, prerequisiteJobs(inspected), selection.includeCodeFromIssues)
+          )
+            continue;
           if (!inspected.prerequisite)
             return yield* Effect.fail(
               new Unavailable({ operation: 'selection-comparison-missing', cause: selection.issue })
@@ -1034,9 +1040,10 @@ function prerequisiteStart(
 
 function dispatchable(
   issue: Parameters<typeof eligible>[0] & { blockers: readonly number[] },
-  jobs: readonly Status[]
+  jobs: readonly Status[],
+  included: readonly number[] = []
 ) {
-  return eligible(issue) && !locallyBlocked(issue.blockers, jobs);
+  return eligible(issue) && !locallyBlocked([...issue.blockers, ...included], jobs);
 }
 
 function continuationMatches(

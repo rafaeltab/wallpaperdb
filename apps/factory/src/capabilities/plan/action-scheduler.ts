@@ -4,6 +4,7 @@ import type { CleanRebase } from '../rebase/index.js';
 import type { ActionRecord, ImplementationAction, RebaseAction } from './action-contract.js';
 import {
   changedRebase,
+  dependenciesPublished,
   failAction,
   filterRebasedCiWait,
   includedIssues,
@@ -571,7 +572,7 @@ export function actionScheduler({
                 if (
                   (state !== 'queued' && state !== 'running') ||
                   active.has(action.id) ||
-                  !action.dependsOn.every((id) => published.has(id)) ||
+                  !dependenciesPublished(action, published) ||
                   (actionsAtStart &&
                     (!actionsAtStart.has(action.id) ||
                       !action.dependsOn.some((id) => observedPublications.has(id))))

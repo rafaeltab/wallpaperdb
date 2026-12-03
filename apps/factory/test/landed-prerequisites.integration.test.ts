@@ -727,6 +727,30 @@ it('revalidates current open-prerequisite CI and head evidence for candidate pro
   }
 });
 
+it('invalidates an explicit comparison when an omitted mandatory blocker is open', async () => {
+  const f = await fixture();
+  try {
+    const issues = githubIssues({
+      project: f.host.repository,
+      base: f.host.base,
+      prerequisites: [],
+    });
+    const selection = { includeCodeFromIssues: [], explicit: true, base: f.landed, prBase: 'main' };
+    expect(await Effect.runPromise(issues.inspect(574, selection))).toMatchObject({
+      blockersReady: true,
+    });
+
+    await f.host.save({ ...f.observation, issueStates: { 573: 'OPEN' } });
+    expect(await Effect.runPromise(issues.inspect(574, selection))).toMatchObject({
+      blockersReady: false,
+      comparisonInvalid: true,
+      blockedReason: 'Mandatory prerequisite omitted from inclusion list',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 it('keeps a pre-launch reservation without dispatch when its current required code has changed', async () => {
   const f = await fixture();
   const r = await reservedRuntime(f);

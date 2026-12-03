@@ -14,6 +14,27 @@ export interface ProfilePublisherOptions {
   readonly pictureBucket: string;
 }
 
+function decodeRecordedProfileEvent(
+  stored: typeof outboxEvents.$inferSelect | undefined,
+  eventId: string
+) {
+  const parsed =
+    stored?.subject === 'profile.created'
+      ? ProfileCreatedEventSchema.safeParse({
+          ...stored.payload,
+          change: stored.payload.change ?? { type: 'created' },
+        })
+      : ProfileUpdatedEventSchema.safeParse(stored?.payload);
+  if (
+    !parsed.success ||
+    parsed.data.eventId !== eventId ||
+    parsed.data.eventType !== stored?.subject ||
+    parsed.data.profile.id !== stored.aggregateId
+  )
+    return undefined;
+  return { event: parsed.data, stored };
+}
+
 export const eventPublisherLayer = (options: ProfilePublisherOptions) =>
   Layer.effect(
     ProfileEvents,
@@ -22,7 +43,7 @@ export const eventPublisherLayer = (options: ProfilePublisherOptions) =>
       const service = yield* EventsBroker;
       return ProfileEvents.of({
         publish: Effect.fn('profiles.events.publish')(function* (eventId: string) {
-          const stored = yield* Effect.tryPromise({
+          const row = yield* Effect.tryPromise({
             try: (signal) =>
               database.run(
                 (db) => db.query.outboxEvents.findFirst({ where: eq(outboxEvents.id, eventId) }),
@@ -39,19 +60,8 @@ export const eventPublisherLayer = (options: ProfilePublisherOptions) =>
               })
             )
           );
-          const parsed =
-            stored?.subject === 'profile.created'
-              ? ProfileCreatedEventSchema.safeParse({
-                  ...stored.payload,
-                  change: stored.payload.change ?? { type: 'created' },
-                })
-              : ProfileUpdatedEventSchema.safeParse(stored?.payload);
-          if (
-            !parsed.success ||
-            parsed.data.eventId !== eventId ||
-            parsed.data.eventType !== stored?.subject ||
-            parsed.data.profile.id !== stored.aggregateId
-          )
+          const decoded = decodeRecordedProfileEvent(row, eventId);
+          if (!decoded)
             return yield* Effect.fail(
               new MaintenanceFailure({
                 operation: 'decode-event',
@@ -62,7 +72,8 @@ export const eventPublisherLayer = (options: ProfilePublisherOptions) =>
                 Effect.logError('Recorded Profile event is invalid', { 'event.id': eventId })
               )
             );
-          let event = parsed.data;
+          const { stored } = decoded;
+          let { event } = decoded;
           if (
             event.eventType === 'profile.updated' &&
             event.change.type === 'picture-changed' &&

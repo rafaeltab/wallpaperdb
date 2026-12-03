@@ -23,6 +23,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:watch": "turbo watch test --filter=@wallpaperdb/variant-generator",
     "test:unit": "vitest run",
+    "test:mutation": "wallpaperdb-mutation",
     "test:all": "vitest run --config vitest.all.config.ts",
     "format:files": "biome format --write"
   },

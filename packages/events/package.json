@@ -39,6 +39,7 @@
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
     "test:unit": "vitest run",
+    "test:mutation": "wallpaperdb-mutation",
     "test:watch": "turbo watch test --filter=@wallpaperdb/events",
     "check-types": "tsc --noEmit"
   },

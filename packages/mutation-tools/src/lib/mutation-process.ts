@@ -8,11 +8,17 @@ export function runBounded(
 		budgetMs,
 		graceMs = 15_000,
 		failureSignal,
+		gracefulSignal = "SIGINT",
+		onStop,
+		onForce,
 		...options
 	}: import("node:child_process").SpawnOptions & {
 		budgetMs: number;
 		graceMs?: number;
 		failureSignal?: AbortSignal;
+		gracefulSignal?: NodeJS.Signals;
+		onStop?: (pid: number) => void;
+		onForce?: (pid: number) => void;
 	},
 ) {
 	if (!Number.isFinite(budgetMs) || budgetMs <= 0)
@@ -46,8 +52,12 @@ export function runBounded(
 			if (outcome) return;
 			outcome = reason;
 			// Signal Stryker first. Its handler writes the incremental report before exiting.
-			signal("SIGINT");
-			grace = setTimeout(() => signal("SIGKILL", true), graceMs);
+			if (child.pid) onStop?.(child.pid);
+			signal(gracefulSignal);
+			grace = setTimeout(() => {
+				if (child.pid) onForce?.(child.pid);
+				signal("SIGKILL", true);
+			}, graceMs);
 		};
 		const interrupt = () => stop("cancelled");
 		const fail = () => stop("failed");

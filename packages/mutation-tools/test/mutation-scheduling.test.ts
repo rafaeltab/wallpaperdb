@@ -49,16 +49,14 @@ test("an integration cursor starts with unit when its evidence is incomplete", (
 	expect(ordered).toEqual([gatewayUnit, gatewayIntegration, auth, web]);
 });
 
-function createFixture(root: string, names: string[], buildExitCode: number) {
-	const log = join(root, "builds.log");
+function createFixture(root: string, names: string[]) {
+	const log = join(root, "dispatch.log");
 	const bin = join(root, "bin");
 	mkdirSync(bin);
 	writeFileSync(
-		join(bin, "make"),
-		`#!/bin/sh\necho "$*" >> "$MUTATION_BUILD_LOG"\nexit ${buildExitCode}\n`,
-		{ mode: 0o755 },
+		join(root, ".gitignore"),
+		"node_modules\nreports/\ndispatch.log\n",
 	);
-	writeFileSync(join(root, ".gitignore"), "node_modules\nreports/\n");
 	writeFileSync(join(root, "package.json"), '{"name":"test-root"}');
 	const workspaces: Record<string, object> = {
 		".": { decision: "excluded", reason: "Tooling", followUp: "example" },
@@ -119,20 +117,25 @@ test("runs the calculation", () => { calculate(); expect(calculate).toBeTypeOf("
 	);
 	return {
 		log,
-		run(args: string[], ci: boolean) {
+		run(args: string[], ci: boolean, cwd = root) {
 			return spawnSync(
 				process.execPath,
 				[
-					fileURLToPath(new URL("../src/mutation.ts", import.meta.url)),
+					fileURLToPath(
+						new URL(
+							ci ? "../src/mutation-ci.ts" : "../bin/mutation.mjs",
+							import.meta.url,
+						),
+					),
 					...args,
 				],
 				{
-					cwd: root,
+					cwd,
 					env: {
 						...process.env,
 						GITHUB_ACTIONS: ci ? "true" : "",
 						PATH: `${bin}:${process.env.PATH}`,
-						MUTATION_BUILD_LOG: log,
+						MUTATION_DISPATCH_LOG: log,
 					},
 					encoding: "utf8",
 					timeout: 30_000,
@@ -142,33 +145,71 @@ test("runs the calculation", () => { calculate(); expect(calculate).toBeTypeOf("
 	};
 }
 
-test("a failed dependency build is reported for its workspace without blocking the next one", () => {
-	const root = mkdtempSync(join(tmpdir(), "mutation-preparation-"));
+function installTurboProbe(root: string, body: string) {
+	const bin = join(root, "node_modules/.bin");
+	mkdirSync(bin, { recursive: true });
+	writeFileSync(
+		join(bin, "turbo"),
+		`#!/usr/bin/env node
+const fs = require("node:fs");
+fs.appendFileSync(process.env.MUTATION_DISPATCH_LOG, process.argv[4] + "\\n");
+${body}
+`,
+		{ mode: 0o755 },
+	);
+}
+
+test("a failed Turbo task is reported without blocking the next workspace", () => {
+	const root = mkdtempSync(join(tmpdir(), "mutation-dispatch-"));
 	try {
-		const { log, run } = createFixture(root, ["alpha", "beta"], 3);
+		const { log, run } = createFixture(root, ["alpha", "beta"]);
+		installTurboProbe(root, "process.exit(3);");
 		const result = run(["--scope", "all", "--offline"], true);
 		expect(result.status, result.stdout + result.stderr).toBe(1);
 		expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
-			"build PACKAGE=alpha TURBO_FLAGS=--filter=@wallpaperdb/alpha^... --concurrency=1",
-			"build PACKAGE=beta TURBO_FLAGS=--filter=@wallpaperdb/beta^... --concurrency=1",
+			"--filter=@wallpaperdb/alpha",
+			"--filter=@wallpaperdb/beta",
 		]);
 		const report = JSON.parse(
 			readFileSync(join(root, "reports/mutation/summary.json"), "utf8"),
 		);
 		expect(report.outcome).toBe("failed");
-		expect(report.stages).toEqual([]);
-		expect(report.selectedWorkspaces).toMatchObject([
-			{
-				workspace: "packages/alpha",
-				complete: false,
-				preparation: { outcome: "failed", code: 3 },
-			},
-			{
-				workspace: "packages/beta",
-				complete: false,
-				preparation: { outcome: "failed", code: 3 },
-			},
+		expect(report.stages).toMatchObject([
+			{ workspace: "packages/alpha", outcome: "failed" },
+			{ workspace: "packages/beta", outcome: "failed" },
 		]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("CI signals Turbo at the shared deadline and reports an incomplete run", () => {
+	const root = mkdtempSync(join(tmpdir(), "mutation-deadline-"));
+	try {
+		const { log, run } = createFixture(root, ["alpha", "beta"]);
+		installTurboProbe(
+			root,
+			`
+process.on("SIGTERM", () => {
+  fs.appendFileSync(process.env.MUTATION_DISPATCH_LOG, "SIGTERM\\n");
+  process.exit(0);
+});
+setInterval(() => {}, 1000);`,
+		);
+		const result = run(["--scope", "all", "--offline", "--budget", "2"], true);
+		expect(result.status, result.stdout + result.stderr).toBe(2);
+		expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+			"--filter=@wallpaperdb/alpha",
+			"SIGTERM",
+		]);
+		const report = JSON.parse(
+			readFileSync(join(root, "reports/mutation/summary.json"), "utf8"),
+		);
+		expect(report).toMatchObject({
+			outcome: "incomplete",
+			checkpointSaved: true,
+			stages: [{ workspace: "packages/alpha", outcome: "ci-deadline" }],
+		});
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -177,7 +218,7 @@ test("a failed dependency build is reported for its workspace without blocking t
 test("the catalog narrows source changes and widens a workspace when its tests change", () => {
 	const root = mkdtempSync(join(tmpdir(), "mutation-catalog-"));
 	try {
-		createFixture(root, ["alpha", "beta"], 0);
+		createFixture(root, ["alpha", "beta"]);
 		const options = { scope: "changed", base: "HEAD" };
 		writeFileSync(
 			join(root, "packages/alpha/src/index.js"),
@@ -207,7 +248,7 @@ test("the catalog narrows source changes and widens a workspace when its tests c
 test("an unavailable remote checkpoint still publishes a no-changes result", () => {
 	const root = mkdtempSync(join(tmpdir(), "mutation-remote-fallback-"));
 	try {
-		const { log, run } = createFixture(root, ["alpha"], 0);
+		const { log, run } = createFixture(root, ["alpha"]);
 		writeFileSync(join(root, "bin/gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 		const result = run(
 			["--scope", "changed", "--base", "HEAD", "--budget", "5"],
@@ -232,7 +273,7 @@ test("an unavailable remote checkpoint still publishes a no-changes result", () 
 test("a repeated stage stall is counted only for the same inputs and resets after discovery", () => {
 	const root = mkdtempSync(join(tmpdir(), "mutation-stage-attempt-"));
 	try {
-		createFixture(root, ["alpha"], 0);
+		createFixture(root, ["alpha"]);
 		const [job] = catalog(root, { scope: "all", base: "HEAD" }).jobs;
 		const { inputDigest } = job.context;
 		const prior = { inputDigest, noProgress: 2 };
@@ -263,10 +304,11 @@ test("a repeated stage stall is counted only for the same inputs and resets afte
 test("the first-survivor command stops the installed runner and leaves shared checkpoints alone", () => {
 	const root = mkdtempSync(join(tmpdir(), "mutation-survivor-"));
 	try {
-		const { run } = createFixture(root, ["alpha"], 0);
+		const { run } = createFixture(root, ["alpha"]);
 		const result = run(
-			["--package", "alpha", "--survivors", "1", "--budget", "20"],
+			["--survivors", "1", "--budget", "20"],
 			false,
+			join(root, "packages/alpha"),
 		);
 		expect(result.status, result.stdout + result.stderr).toBe(0);
 		const report = JSON.parse(

@@ -22,6 +22,7 @@
     "check": "biome check --write .",
     "test": "vitest run",
     "test:unit": "vitest run --config vitest.unit.config.ts && vitest run --config frontend/vitest.config.ts",
+    "test:mutation": "wallpaperdb-mutation",
     "test:integration": "vitest run --config vitest.integration.config.ts && vitest run --config frontend/vitest.integration.config.ts",
     "format:files": "biome format --write",
     "dev": "node --env-file=.env --import tsx src/main.ts",

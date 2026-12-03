@@ -17,6 +17,7 @@
     "check-types": "node scripts/generate-routes.ts && tsc -b",
     "test": "vitest run",
     "test:unit": "vitest run",
+    "test:mutation": "wallpaperdb-mutation",
     "test:integration": "vitest run --config vitest.browser.config.ts",
     "test:watch": "vitest",
     "test:browser": "vitest run --config vitest.browser.config.ts",

@@ -281,6 +281,7 @@
             "dependsOn": [
                 "^build"
             ],
+            "passThroughEnv": ["MUTATION_REDIS_ISOLATED", "MUTATION_REDIS_RESET_FAILURE", "GITHUB_ACTIONS"],
             "outputs": [
                 "reports/mutation/**"
             ]

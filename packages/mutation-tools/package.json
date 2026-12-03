@@ -3,6 +3,9 @@
 	"version": "0.0.1",
 	"private": true,
 	"type": "module",
+	"bin": {
+		"wallpaperdb-mutation": "./bin/mutation.mjs"
+	},
 	"scripts": {
 		"coverage": "pnpm --workspace-root exec wallpaperdb-coverage --workspace packages/mutation-tools coverage/workspace coverage/unit/coverage-final.json",
 		"format": "biome format --write .",

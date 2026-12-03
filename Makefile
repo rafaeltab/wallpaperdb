@@ -106,7 +106,8 @@ test-unit: ## Run unit tests (no containers; optional PACKAGE)
 	@$(TURBO) run test:unit $(TURBO_FLAGS)
 
 test-mutation: ## Run advisory workspace mutations (PACKAGE and ARGS='--survivors N' for a shortlist)
-	@node packages/mutation-tools/src/mutation.ts $(if $(PACKAGE),--package "$(PACKAGE)") $(ARGS)
+	$(if $(filter --inventory,$(ARGS)),,$(if $(PACKAGE),,$(error test-mutation requires PACKAGE or ARGS=--inventory)))
+	@$(if $(filter --inventory,$(ARGS)),node packages/mutation-tools/src/mutation.ts $(ARGS),$(TURBO) run test:mutation $(TURBO_FLAGS) --concurrency=1 $(if $(strip $(ARGS)),-- $(ARGS)))
 
 test-integration: ## Run integration tests (Docker required) (optional PACKAGE)
 	@$(if $(filter --dry%,$(TURBO_FLAGS)),,node scripts/docker-validation.ts --label integration --) $(TURBO) run test:integration $(TURBO_FLAGS) --concurrency=1

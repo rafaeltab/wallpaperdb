@@ -16,6 +16,7 @@ import { defaultAgentReconciliationLimit, Unavailable } from '../../capabilities
 import { pendingQuestion, mcpCall } from './questions.js';
 import { inactiveLineage } from './inactivity.js';
 import { ObservationUnknown, type T3Observations } from './observations.js';
+import { latestRunFields, readLatestRun, type ObservedRun } from './runs.js';
 import {
   receiptSchema,
   responseShape,
@@ -46,11 +47,11 @@ const detail = z.object({
     worktreePath: z.string().nullable(),
     status: z.string(),
     pendingRequestCount: z.number(),
-    latestRunId: z.string().nullable(),
-    runCount: z.number(),
+    ...latestRunFields,
   }),
   messages: z.array(z.object({ role: z.string(), runId: z.string().optional(), text: z.string() })),
 });
+type RecoveryObservation = z.infer<typeof detail> & { run?: ObservedRun };
 const cancellationState = z.object({
   thread: detail.shape.thread.pick({ threadId: true, latestRunId: true, status: true }),
 });
@@ -146,8 +147,11 @@ export function t3Restacker(
       return null;
     }
     if (await journal.read('owner-changed.json')) return null;
-    await cancelled(observed, signal);
-    return observed;
+    const stopped = await cancelled(observed, signal);
+    return {
+      ...observed,
+      run: stopped ? undefined : await readLatestRun(config, observed.thread, signal),
+    };
   };
   const currentHead = async (observed: z.infer<typeof detail>, signal?: AbortSignal) => {
     const path = observed.thread.worktreePath;
@@ -218,8 +222,8 @@ export function t3Restacker(
       return (
         !!current &&
         current.thread.threadId === threadId &&
-        current.thread.latestRunId === runId &&
-        current.thread.runCount === ordinal &&
+        current.run?.id === runId &&
+        current.run.ordinal === ordinal &&
         !['cancelled', 'rolled_back'].includes(current.thread.status) &&
         (await idle(current))
       );
@@ -231,19 +235,21 @@ export function t3Restacker(
       )
   );
   const acknowledged = (
-    observed: z.infer<typeof detail>,
+    observed: RecoveryObservation,
     pending: Awaited<ReturnType<typeof reconciliation.current>>
   ) =>
     !pending ||
-    (observed.thread.latestRunId !== pending.runId &&
-      observed.thread.runCount > pending.ordinal &&
+    (observed.run !== undefined &&
+      observed.run.id !== pending.runId &&
+      observed.run.ordinal > pending.ordinal &&
       observed.messages.some(
         (message) =>
           message.role === 'user' &&
           message.text.includes(reconciliationMarker(operation.id, pending.index))
       ));
   const reconcile = async (
-    observed: z.infer<typeof detail>,
+    observed: RecoveryObservation,
+    run: ObservedRun,
     phase: 'resolve' | 'review',
     signal?: AbortSignal
   ) => {
@@ -263,8 +269,8 @@ export function t3Restacker(
       phase,
       {
         threadId: observed.thread.threadId,
-        runId: observed.thread.latestRunId,
-        ordinal: observed.thread.runCount,
+        runId: run.id,
+        ordinal: run.ordinal,
         acknowledged: pending?.phase !== phase || acknowledged(observed, pending),
       },
       boundary >= 0 && receiptSchema.safeParse(value).success
@@ -276,13 +282,14 @@ export function t3Restacker(
     );
   };
   const receipt = async (
-    observed: z.infer<typeof detail>,
+    observed: RecoveryObservation,
     phase: 'resolve' | 'review',
     commit: string,
     signal?: AbortSignal
   ) => {
     signal?.throwIfAborted();
-    const { thread, messages } = observed;
+    const { thread, messages, run } = observed;
+    if (!run) return null;
     const pending = await reconciliation.current();
     if (
       (pending && pending.threadId !== thread.threadId) ||
@@ -301,9 +308,13 @@ export function t3Restacker(
     if (!terminal.success) return null;
     if (phase === 'review') {
       const resolution = z
-        .object({ ordinal: z.number().int().positive() })
+        .object({ ordinal: z.number().int().positive(), runId: z.string().nullish() })
         .safeParse(await journal.read('resolution.json'));
-      if (resolution.success && thread.runCount <= resolution.data.ordinal) return null;
+      if (
+        resolution.success &&
+        (run.id === resolution.data.runId || run.ordinal <= resolution.data.ordinal)
+      )
+        return null;
     }
     let boundary = -1;
     for (let index = 0; index < messages.length; index++) {
@@ -405,7 +416,7 @@ export function t3Restacker(
       .safeParse(saved);
   const savedResolution = async (
     saved: unknown,
-    observed: z.infer<typeof detail>,
+    observed: RecoveryObservation,
     head: string,
     signal?: AbortSignal
   ) => {
@@ -419,7 +430,8 @@ export function t3Restacker(
     return { progress: 'Recovery head changed; incomplete' };
   };
   const acceptResolution = async (
-    observed: z.infer<typeof detail>,
+    observed: RecoveryObservation,
+    run: ObservedRun,
     head: string,
     signal?: AbortSignal
   ) => {
@@ -432,8 +444,8 @@ export function t3Restacker(
     await journal.write('resolution.json', {
       ...result,
       threadId: observed.thread.threadId,
-      runId: observed.thread.latestRunId,
-      ordinal: observed.thread.runCount,
+      runId: run.id,
+      ordinal: run.ordinal,
       operation: operation.id,
     });
     return result;
@@ -512,7 +524,7 @@ export function t3Restacker(
               progress: 'Awaiting independent review-loop',
             }
           : display;
-      if (!(await idle(observed, signal))) return pending;
+      if (!observed.run || !(await idle(observed, signal))) return pending;
       if (
         reviewDelivery &&
         !observed.messages.some(
@@ -529,12 +541,12 @@ export function t3Restacker(
         };
       const phase = reviewDelivery ? ('review' as const) : ('resolve' as const);
       if (!head || !(await receipt(observed, phase, head, signal)))
-        return { ...pending, ...(await reconcile(observed, phase, signal)) };
+        return { ...pending, ...(await reconcile(observed, observed.run, phase, signal)) };
       return {
         ...pending,
         ...(saved
           ? await savedResolution(saved, observed, head, signal)
-          : await acceptResolution(observed, head, signal)),
+          : await acceptResolution(observed, observed.run, head, signal)),
       };
     },
     review: async (commit: string, signal?: AbortSignal) => {
@@ -547,7 +559,7 @@ export function t3Restacker(
           !!(await receipt(observed, 'resolve', commit, signal))
         );
       if (
-        !observed ||
+        !observed.run ||
         !(await idle(observed, signal)) ||
         (await currentHead(observed, signal)) !== commit
       )
@@ -556,8 +568,8 @@ export function t3Restacker(
         await journal.write('review-delivery.json', {
           commit,
           threadId: observed.thread.threadId,
-          runId: observed.thread.latestRunId,
-          ordinal: observed.thread.runCount,
+          runId: observed.run.id,
+          ordinal: observed.run.ordinal,
         })
       ) {
         if (await cancelled(observed, signal)) return false;

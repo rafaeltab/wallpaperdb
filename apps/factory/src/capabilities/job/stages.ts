@@ -518,13 +518,17 @@ export function runNotOlder(
   );
 }
 
-/** Reporting rejects a contradictory ordinal for an already identified provider run. */
+/** A provider ordinal may correct an older, count-based observation of the same run. */
 export function answerRunCurrent(
-  prior: { readonly id: string; readonly ordinal: number } | undefined,
-  run: { readonly id: string; readonly ordinal: number }
+  prior: import('./contract.js').RunOrder | undefined,
+  run: import('./contract.js').RunOrder
 ) {
   return (
-    runNotOlder(prior, run) && (!prior || prior.id !== run.id || prior.ordinal === run.ordinal)
+    runNotOlder(prior, run) &&
+    (!prior ||
+      prior.id !== run.id ||
+      prior.ordinal === run.ordinal ||
+      (prior.ordinalSource === undefined && run.ordinalSource === 'provider'))
   );
 }
 

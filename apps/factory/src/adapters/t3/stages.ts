@@ -12,6 +12,7 @@ import {
 import { command } from '../../platform/index.js';
 import { verifiedComparison } from './comparison.js';
 import { receiptSchema, responseShape, latestStructured, responseValue } from './response.js';
+import { latestRunFields, type ObservedRun } from './runs.js';
 
 const historyWindow = 1000;
 
@@ -35,8 +36,7 @@ Use version 1, jobId=${JSON.stringify(intent.id)}, implemented=${JSON.stringify(
 const stageDetail = z.object({
   thread: z.object({
     threadId: z.string(),
-    latestRunId: z.string().nullable(),
-    runCount: z.number().int(),
+    ...latestRunFields,
     status: z.string(),
     pendingRequestCount: z.number(),
     pullRequests: z.array(z.object({ url: z.string() })).optional(),
@@ -54,6 +54,10 @@ export function stageExecution(
     runId: string | null,
     signal?: AbortSignal
   ) => Promise<'idle' | 'waiting' | 'busy'>,
+  latestRun: (
+    thread: z.infer<typeof stageDetail>['thread'],
+    signal?: AbortSignal
+  ) => Promise<ObservedRun | undefined>,
   sendMcp?: (
     intent: Intent,
     request: StageRequest,
@@ -118,6 +122,7 @@ export function stageExecution(
               signal
             );
             const detail = stageDetail.parse(raw);
+            if (detail.thread.threadId !== request.threadId) return null;
             if (binding.run && binding.run.id !== detail.thread.latestRunId) return null;
             // A manual instruction starts new work, not a new factory stage.
             // Keep the factory boundary while excluding receipts from before that work.
@@ -139,10 +144,12 @@ export function stageExecution(
               detail.thread.pendingRequestCount !== 0
             )
               return null;
-            const activity = await inactive(request.threadId, detail.thread.latestRunId, signal);
+            const run = await latestRun(detail.thread, signal);
+            if (!run) return null;
+            const activity = await inactive(request.threadId, run.id, signal);
             if (activity !== 'idle') {
               if (activity !== 'waiting') return null;
-              const pending = pendingRun(detail, request, intent);
+              const pending = pendingRun(detail, request, intent, run);
               return pendingWorktree(
                 pending ? { ...pending, idle: false, waitingForGitHub: true } : null,
                 binding,
@@ -151,7 +158,7 @@ export function stageExecution(
             }
             const observed = outcome(detail, intent, request);
             if (!observed) {
-              const pending = pendingRun(detail, request, intent);
+              const pending = pendingRun(detail, request, intent, run);
               return pendingWorktree(pending, binding, signal);
             }
             const { thread, result } = observed;
@@ -163,7 +170,7 @@ export function stageExecution(
             ).trim();
             if (result.kind !== 'state' || result.checked !== commit || dirty) {
               // Rejecting success must not erase the exact owning run's evidence.
-              const pending = pendingRun(detail, request, intent);
+              const pending = pendingRun(detail, request, intent, run);
               return pending
                 ? {
                     ...pending,
@@ -185,7 +192,7 @@ export function stageExecution(
               signal
             );
             if (!comparison) {
-              const pending = pendingRun(detail, request, intent);
+              const pending = pendingRun(detail, request, intent, run);
               return pending
                 ? {
                     ...pending,
@@ -198,8 +205,8 @@ export function stageExecution(
             }
             return {
               base: result.base,
-              runId: thread.latestRunId,
-              ordinal: thread.runCount,
+              runId: run.id,
+              ordinal: run.ordinal,
               commit,
               accepted: true,
               idle: true,
@@ -271,29 +278,26 @@ function outcome(raw: unknown, intent: Intent, request: StageRequest) {
   const latest = latestStructured(messages.slice(boundary + 1));
   const result = latest ? parseReceipt(latest.text) : null;
   if (!result || !matchesReceipt(result, intent, request)) return null;
-  return { thread: { ...thread, latestRunId: thread.latestRunId ?? '' }, result };
+  return { thread, result };
 }
 
-function pendingRun(raw: unknown, request: StageRequest, intent: Intent) {
-  const detail = stageDetail.safeParse(raw);
-  if (!detail.success) return null;
-  const { thread } = detail.data;
+function pendingRun(
+  detail: z.infer<typeof stageDetail>,
+  request: StageRequest,
+  intent: Intent,
+  run: ObservedRun
+) {
   const waitingForGitHub = false;
-  if (
-    thread.threadId !== request.threadId ||
-    !thread.latestRunId ||
-    (thread.latestRunId === request.previousRunId && !waitingForGitHub)
-  )
-    return null;
+  if (run.id === request.previousRunId && !waitingForGitHub) return null;
   return {
-    runId: thread.latestRunId,
-    ordinal: thread.runCount,
+    runId: run.id,
+    ordinal: run.ordinal,
     commit: request.commit,
     accepted: false,
     waitingForGitHub,
     stageIndex: request.index,
     idle: true,
-    ...pendingResponse(detail.data.messages, intent, request),
+    ...pendingResponse(detail.messages, intent, request),
   };
 }
 

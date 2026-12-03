@@ -125,10 +125,15 @@ it('persists stage intent before launch, keeps uncertainty reserved, and reconci
   expect(launches).toBe(1);
 });
 
-it.each([false, true])(
-  'retains a closed request across unavailable observations, restored adopted question=%s',
-  async (adopted) => {
+it.each([
+  { adopted: false, renumbered: false },
+  { adopted: true, renumbered: false },
+  { adopted: false, renumbered: true },
+])(
+  'retains a closed request across unavailable observations, adopted=$adopted, corrected ordinal=$renumbered',
+  async ({ adopted, renumbered }) => {
     const store = controlledStore();
+    let corrected = false;
     let closed = false;
     let unavailable = false;
     const dependencies = Layer.mergeAll(
@@ -164,11 +169,14 @@ it.each([false, true])(
                   model: 'gpt-6.1-sol',
                   run: {
                     id: adopted && closed ? 'run-2' : 'run-1',
-                    ordinal: adopted && closed ? 2 : 1,
+                    ordinal: corrected ? 38 : adopted && closed ? 2 : 1,
+                    ...(corrected ? { ordinalSource: 'provider' as const } : {}),
                   },
                   ...(closed
                     ? { closedQuestions: [adopted ? 'q2' : 'q1'] }
-                    : { question: { id: 'q1', text: 'Choose?', startedAt: 500 } }),
+                    : corrected
+                      ? {}
+                      : { question: { id: 'q1', text: 'Choose?', startedAt: 500 } }),
                 }
           ),
       })
@@ -182,6 +190,19 @@ it.each([false, true])(
     expect((await Effect.runPromise(store.readControl())).parked).toMatchObject({
       question: { id: 'q1' },
     });
+    if (renumbered) {
+      expect((await Effect.runPromise(store.readControl())).answerWait).toMatchObject({
+        run: { id: 'run-1', ordinal: 1 },
+        question: { id: 'q1' },
+      });
+      corrected = true;
+      await run(Effect.flatMap(Job, (job) => job.status()));
+      expect((await Effect.runPromise(store.readControl())).answerWait).toMatchObject({
+        run: { id: 'run-1', ordinal: 38 },
+        question: { id: 'q1' },
+        closed: undefined,
+      });
+    }
     if (adopted)
       await Effect.runPromise(
         store.saveStage({
@@ -201,6 +222,12 @@ it.each([false, true])(
       closed: true,
       question: { id: adopted ? 'q2' : 'q1' },
     });
+    if (renumbered)
+      expect((await Effect.runPromise(store.readControl())).answerWait).toMatchObject({
+        run: { id: 'run-1', ordinal: 38 },
+        question: { id: 'q1' },
+        closed: true,
+      });
     unavailable = true;
     await run(Effect.flatMap(Job, (job) => job.status()));
     expect((await Effect.runPromise(store.readControl())).parked).toMatchObject({ closed: true });

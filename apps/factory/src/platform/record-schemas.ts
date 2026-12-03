@@ -183,7 +183,13 @@ const controlSchema = z
     answerWait: z
       .object({
         index: z.number().int().nonnegative(),
-        run: z.object({ id: z.string(), ordinal: z.number().int().positive() }).optional(),
+        run: z
+          .object({
+            id: z.string(),
+            ordinal: z.number().int().positive(),
+            ordinalSource: z.literal('provider').optional(),
+          })
+          .optional(),
         question: z
           .object({
             id: z.string(),

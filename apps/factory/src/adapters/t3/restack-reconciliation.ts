@@ -16,6 +16,7 @@ const entry = z
     threadId: z.string(),
     runId: z.string().nullable(),
     ordinal: z.number().int().nonnegative(),
+    ordinalSource: z.literal('provider').optional(),
     progress: z.string(),
   })
   .strict();
@@ -57,11 +58,18 @@ export function recoveryReconciliation(
     active: value.kind !== 'manual',
     progress: value.progress,
   });
-  const deliver = async (value: Entry, signal?: AbortSignal) => {
+  const deliver = async (value: Entry, ordinal: number, signal?: AbortSignal) => {
     if (value.kind === 'manual' || (await cancelled(signal))) return;
-    if (!(await canSend(value.threadId, value.runId, value.ordinal))) return;
+    if (!(await canSend(value.threadId, value.runId, ordinal))) return;
     if (await cancelled(signal)) return;
-    if (!(await journal.write(`reconciliation-send-${value.index}.json`, value))) return;
+    if (
+      !(await journal.write(`reconciliation-send-${value.index}.json`, {
+        ...value,
+        ordinal,
+        ordinalSource: 'provider',
+      }))
+    )
+      return;
     // Cancellation after the claim cannot authorize a repeat delivery on restart.
     if (await cancelled(signal)) return;
     await send(
@@ -98,8 +106,14 @@ export function recoveryReconciliation(
       }
       if (previous?.phase === phase && !worker.acknowledged) {
         const claimed = await journal.read(`reconciliation-send-${previous.index}.json`);
-        if (claimed || (previous.runId === worker.runId && previous.ordinal === worker.ordinal)) {
-          await deliver(previous, signal);
+        if (claimed) return display(previous);
+        // A legacy count can be replaced only for the same provider run.
+        if (
+          previous.runId === worker.runId &&
+          (previous.ordinal === worker.ordinal ||
+            (previous.ordinalSource === undefined && previous.ordinal < worker.ordinal))
+        ) {
+          await deliver(previous, worker.ordinal, signal);
           return display(previous);
         }
         // A newer run overtook an unsent intention. Its reserved attempt remains
@@ -122,6 +136,7 @@ export function recoveryReconciliation(
         threadId: worker.threadId,
         runId: worker.runId,
         ordinal: worker.ordinal,
+        ordinalSource: 'provider',
         progress: exhausted
           ? migration || failedMigration
             ? 'Recovery response migration failed; manual intervention required'
@@ -132,7 +147,7 @@ export function recoveryReconciliation(
       };
       await journal.write(`reconciliation-${value.index}.json`, value);
       const saved = entry.parse(await journal.read(`reconciliation-${value.index}.json`));
-      await deliver(saved, signal);
+      await deliver(saved, saved.ordinal, signal);
       return display(saved);
     },
   };

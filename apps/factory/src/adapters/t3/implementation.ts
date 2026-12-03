@@ -13,6 +13,7 @@ import {
 import { command } from '../../platform/index.js';
 import { factoryCiInstructions, receiptInstructions, stageExecution } from './stages.js';
 import { ObservationUnknown, type T3Observations } from './observations.js';
+import { latestRunFields, readLatestRun } from './runs.js';
 const associations = z.object({
   pullRequests: z.array(z.object({ url: z.string().url(), source: z.string() })),
 });
@@ -40,8 +41,7 @@ const detail = z.object({
       'rolled_back',
     ]),
     pendingRequestCount: z.number().int().nonnegative(),
-    latestRunId: z.string().nullable(),
-    runCount: z.number().int().nonnegative(),
+    ...latestRunFields,
   }),
 });
 const identity = (intent: Intent) => `[factory:${intent.id}]`;
@@ -78,6 +78,7 @@ export function t3Execution(config: {
           runId,
           signal
         );
+  const latestRun = readLatestRun.bind(undefined, config);
   const submit = (launch: (signal?: AbortSignal) => Promise<unknown>) =>
     Effect.tryPromise({
       try: async (signal) => {
@@ -167,17 +168,16 @@ ${receiptInstructions(intent, 'implementation')}`,
           const { thread } = detail.parse(observed);
           if (thread.threadId !== match.threadId || thread.projectId !== config.projectId)
             return { kind: 'ambiguous' };
-          const unverified: Observation = repair
-            ? {
-                kind: 'unverified',
-                threadId: repair.threadId,
-                status: thread.status,
-                run:
-                  thread.latestRunId && thread.runCount > 0
-                    ? { id: thread.latestRunId, ordinal: thread.runCount }
-                    : undefined,
-              }
-            : { kind: 'ambiguous' };
+          let run: Awaited<ReturnType<typeof latestRun>>;
+          const unverified = (): Observation =>
+            repair
+              ? {
+                  kind: 'unverified',
+                  threadId: repair.threadId,
+                  status: thread.status,
+                  run,
+                }
+              : { kind: 'ambiguous' };
           const binding = z
             .object({
               projectId: z.literal(config.projectId),
@@ -192,20 +192,23 @@ ${receiptInstructions(intent, 'implementation')}`,
                 .refine((path) => path !== config.project),
             })
             .safeParse(thread);
-          if (!binding.success) return unverified;
-          const worktree = binding.data.worktreePath;
+          if (!binding.success && !repair) return unverified();
           try {
+            run = await latestRun(thread, signal);
+            if (!binding.success) return unverified();
+            const worktree = binding.data.worktreePath;
             const branch = (
               await command('git', ['branch', '--show-current'], worktree, signal)
             ).trim();
             await verifyObservedHead(worktree, intent, thread.threadId, repair, signal);
-            if (branch !== intent.branch) return unverified;
+            if (branch !== intent.branch) return unverified();
             const questions = await questionObservation(config, thread, signal, intent.id);
             return {
               ...questions,
-              run: questions.run
+              run: run
                 ? {
-                    ...questions.run,
+                    ...run,
+                    ordinalSource: 'provider',
                     startedAt: questions.runStartedAt
                       ? Date.parse(questions.runStartedAt)
                       : undefined,
@@ -225,7 +228,7 @@ ${receiptInstructions(intent, 'implementation')}`,
             // Checkout/receipt verification cannot erase a known worker lifecycle.
             if (repair && !signal.aborted)
               return {
-                ...unverified,
+                ...unverified(),
                 failure: new Unavailable({ operation: 'observe-binding', cause: error }),
               };
             throw error;
@@ -289,6 +292,7 @@ ${receiptInstructions(intent, 'implementation')}`,
       },
       (signal) => command(config.binary, ['thread', 'send', '--help'], config.project, signal),
       inactive,
+      latestRun,
       config.mcpEndpoint && config.mcpAuthorizationFile
         ? (intent, request, prompt, signal) =>
             mcpCall(
@@ -315,16 +319,10 @@ async function questionObservation(
   jobId?: string
 ) {
   if (config.observations || (config.mcpEndpoint && config.mcpAuthorizationFile))
-    return {
-      ...(await pendingQuestion(config, thread.threadId, thread.latestRunId, signal, jobId)),
-      run: currentRun(thread),
-    };
+    return pendingQuestion(config, thread.threadId, thread.latestRunId, signal, jobId);
   if (thread.pendingRequestCount > 0)
     throw new Error('Structured T3 MCP observation requires endpoint and authorization file');
-  return { question: undefined, run: currentRun(thread), runStartedAt: undefined };
-}
-function currentRun(thread: z.infer<typeof detail>['thread']) {
-  return thread.latestRunId ? { id: thread.latestRunId, ordinal: thread.runCount } : undefined;
+  return { question: undefined, runStartedAt: undefined };
 }
 
 function exactReplayHead(head: string, repair?: StageRequest) {

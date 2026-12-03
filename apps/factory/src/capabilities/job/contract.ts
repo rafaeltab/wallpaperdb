@@ -348,7 +348,8 @@ export interface Issues {
     /** A verified owning PR can distinguish comparisons sharing the job's branch. */
     owningUrl?: string
   ): Effect.Effect<PullRequestObservation, Unavailable>;
-  /** Read-only verification. An explicit inclusion list is authoritative for new work:
+  /** Verify external state without changing the PR or its refs. Retain observed CI failures locally.
+   * An explicit inclusion list is authoritative for new work:
    * anchor it at the retained selectionBase or freshly fetched origin/main and return
    * that root for durable preparation. A supplied final base must pass current proof
    * and target checks. Without inclusions, retain legacy operator-pin semantics. */

@@ -420,6 +420,7 @@ export type RepairObservation =
       readonly head: string;
       /** Checks that actually passed on this head. */
       readonly checks: readonly string[];
+      /** Exact exclusions from the saved policy used to classify this observation. */
       readonly ignored?: readonly string[];
     }
   | {

@@ -25,6 +25,10 @@ export interface VerifiedPrerequisite {
   readonly context?: string;
   readonly owningThreadId?: string;
 }
+interface PrerequisiteCi {
+  readonly ignored: readonly string[];
+  readonly failures: readonly CiFailureEvidence[];
+}
 const issue = z.object({
   number: z.number(),
   state: z.enum(['OPEN', 'CLOSED']),
@@ -66,7 +70,7 @@ export async function prerequisiteReadiness(
     base: string;
     prBase?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
-    ciFailures?: Effect.Effect<readonly CiFailureEvidence[], Unavailable>;
+    prerequisiteCi?: Effect.Effect<PrerequisiteCi, Unavailable>;
     recordCiFailure?: (evidence: ObservedCiFailure) => Effect.Effect<void, Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
@@ -121,7 +125,7 @@ async function openPrerequisite(
     project: string;
     fetchIncludedCode?: boolean;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
-    ciFailures?: Effect.Effect<readonly CiFailureEvidence[], Unavailable>;
+    prerequisiteCi?: Effect.Effect<PrerequisiteCi, Unavailable>;
     recordCiFailure?: (evidence: ObservedCiFailure) => Effect.Effect<void, Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
   },
@@ -149,8 +153,13 @@ async function openPrerequisite(
       signal
     )
   );
-  let ignored: readonly string[] = [];
-  if (config.ignoredCiChecks) ignored = await runInContext(config.ignoredCiChecks, signal);
+  const readCi =
+    config.prerequisiteCi ??
+    Effect.map(config.ignoredCiChecks ?? Effect.succeed([]), (ignored) => ({
+      ignored,
+      failures: [],
+    }));
+  let ci = await runInContext(readCi, signal);
   const lineage =
     current.baseRefName && current.state === 'OPEN'
       ? rebaseLineage(rebases, {
@@ -172,8 +181,8 @@ async function openPrerequisite(
         target === current.baseRefName
     )
   ) {
-    const failed = eligibleChecks(current.statusCheckRollup, ignored).filter(ciFailed);
-    if (failed.length)
+    const failed = eligibleChecks(current.statusCheckRollup, ci.ignored).filter(ciFailed);
+    if (failed.length) {
       await runInContext(
         config.recordCiFailure({
           pr: assertion.pr,
@@ -185,8 +194,10 @@ async function openPrerequisite(
         }),
         signal
       );
+      ci = await runInContext(readCi, signal);
+    }
   }
-  const failures = await runInContext(config.ciFailures ?? Effect.succeed([]), signal);
+  const { ignored, failures } = ci;
   const knownFailures = failures.flatMap(({ pr, head, checks }) =>
     pr === assertion.pr && head === current.headRefOid
       ? checks.filter((name) => !ignored.includes(name))

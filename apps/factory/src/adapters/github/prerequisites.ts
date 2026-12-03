@@ -45,6 +45,7 @@ const pr = z.object({
  * operator configuration. Revalidate their exact PR, CI and linear ancestry here. */
 interface Readiness {
   blockersReady: boolean;
+  comparisonInvalid?: true;
   prerequisite?: { base: string; prBase: string; evidence: string; pullRequest?: number };
   joinRequired?: boolean;
   joinBoundary?: JoinBoundary;
@@ -276,10 +277,10 @@ async function candidateReadiness(
   required: readonly { commit: string }[],
   candidate: { base: string; prBase?: string } | undefined,
   signal?: AbortSignal
-) {
+): Promise<Readiness> {
   if (!candidate || !readiness.blockersReady || !readiness.prerequisite) return readiness;
   if (!(await validCandidate(config, required, readiness.prerequisite, candidate, signal)))
-    return { ...readiness, blockersReady: false, prerequisite: undefined };
+    return { ...readiness, blockersReady: false, prerequisite: undefined, comparisonInvalid: true };
   return { ...readiness, prerequisite: { ...readiness.prerequisite, base: candidate.base } };
 }
 async function validCandidate(

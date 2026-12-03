@@ -61,6 +61,11 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
         const { prerequisite, selectionBase } = facts;
         if (facts.joinRequired)
           return { kind: 'failed', reason: 'Proposed base requires a legacy join' } as const;
+        if (facts.comparisonInvalid)
+          return {
+            kind: 'failed',
+            reason: facts.blockedReason ?? 'Proposed base lacks verified required code',
+          } as const;
         if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase) {
           if (
             action.base.kind === 'pr' &&

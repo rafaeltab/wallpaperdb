@@ -236,13 +236,19 @@ export function githubIssues(
     const numbers = blockerNumbers(native, issue.body);
     let readiness: Pick<
       Effect.Success<ReturnType<Issues['inspect']>>,
-      'blockersReady' | 'prerequisite' | 'joinRequired' | 'recovery' | 'blockedReason'
+      | 'blockersReady'
+      | 'prerequisite'
+      | 'joinRequired'
+      | 'recovery'
+      | 'blockedReason'
+      | 'comparisonInvalid'
     >;
     const omitted = config.selection
       ? numbers.filter((blocker) => !config.selection?.included.includes(blocker))
       : [];
     // Verify omissions before constructing any base. Open mandatory code must be explicitly named.
     let omittedReady = true;
+    let comparisonInvalid = false;
     for (const blocker of omitted) {
       const observed = z
         .object({ number: z.number(), state: z.enum(['OPEN', 'CLOSED']) })
@@ -274,10 +280,13 @@ export function githubIssues(
       omittedReady =
         landing.blockersReady &&
         (!landing.prerequisite || landing.prerequisite.base === config.base);
+      comparisonInvalid =
+        !omittedReady && Boolean(landing.comparisonInvalid || landing.joinRequired);
     }
     if (!omittedReady)
       readiness = {
         blockersReady: false,
+        ...(comparisonInvalid ? { comparisonInvalid: true } : {}),
         blockedReason: 'Mandatory prerequisite omitted from inclusion list',
       };
     else {

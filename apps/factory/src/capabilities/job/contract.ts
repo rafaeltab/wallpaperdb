@@ -357,6 +357,8 @@ export interface Issues {
         readonly pullRequest?: number;
       };
       blockersReady: boolean;
+      /** Verified that the requested comparison no longer satisfies required code or target. */
+      comparisonInvalid?: true;
       selectionBase?: string;
       joinRequired?: boolean;
       recovery?: {

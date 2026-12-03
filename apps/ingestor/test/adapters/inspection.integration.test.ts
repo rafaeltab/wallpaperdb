@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import sharp from 'sharp';
@@ -17,6 +18,35 @@ const limits: ValidationLimits = {
 };
 
 describe('image inspection', () => {
+  it.effect('reports an APNG excluded by the PNG allowlist as an invalid format', () =>
+    Effect.gen(function* () {
+      const bytes = yield* Effect.promise(() =>
+        readFile(new URL('../fixtures/animated.png', import.meta.url))
+      );
+      const inspector = yield* ContentInspection;
+
+      expect(
+        yield* inspector.inspect(bytes, 'image/jpeg', { ...limits, allowedFormats: ['image/jpeg'] })
+      ).toEqual({ _tag: 'InvalidFormat', mimeType: 'image/png' });
+    }).pipe(Effect.provide(imageInspectionLayer))
+  );
+  it.effect('uses the video byte limit for oversized undecodable content declared as video', () =>
+    Effect.gen(function* () {
+      const inspector = yield* ContentInspection;
+
+      expect(
+        yield* inspector.inspect(new Uint8Array(101), 'video/mp4', {
+          ...limits,
+          maxFileSizeVideo: 100,
+        })
+      ).toEqual({
+        _tag: 'TooLarge',
+        fileType: 'video',
+        fileSizeBytes: 101,
+        maxFileSizeBytes: 100,
+      });
+    }).pipe(Effect.provide(imageInspectionLayer))
+  );
   it.effect('rejects a truncated image signature as invalid content', () =>
     Effect.gen(function* () {
       const inspector = yield* ContentInspection;

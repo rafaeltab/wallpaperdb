@@ -7,13 +7,18 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
 import zipfile
 
+import runner
+
 
 BASE_SOURCES = ("runner-metadata.json", "runner-samples.jsonl", "github-job.json")
+SAMPLE_INTERVAL = 1
 
 
 def clock():
@@ -40,6 +45,77 @@ def warn(message):
 
 def new_directory():
     return Path(tempfile.mkdtemp(prefix="ci-performance-", dir=os.environ["RUNNER_TEMP"]))
+
+
+def start(profile):
+    began = time.monotonic()
+    directory = new_directory()
+    write_json(directory / "start.json", {"clock": clock(), "profile": profile})
+    append_command("GITHUB_ENV", "CI_PERFORMANCE_CAPTURE_DIR", directory)
+    with (directory / "sampler.log").open("w") as log:
+        subprocess.Popen(
+            [sys.executable, "-B", __file__, "sample", str(directory), profile],
+            stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+        )
+    print(f"Started the CI runner sampler in {time.monotonic() - began:.3f}s")
+
+
+def sample_runner(directory, profile):
+    try:
+        paths = runner.cgroups()
+        write_json(directory / "runner-metadata.json", runner.metadata(paths, profile))
+        next_tick = time.monotonic()
+        with (directory / "runner-samples.jsonl").open("w", encoding="utf-8") as file:
+            while directory.is_dir() and not (directory / "stop").exists():
+                sample = {"clock": clock(), **runner.sample(paths, profile)}
+                file.write(json.dumps(sample, separators=(",", ":")) + "\n")
+                file.flush()
+                next_tick += SAMPLE_INTERVAL
+                now = time.monotonic()
+                # Skip missed intervals if a snapshot overruns.
+                while next_tick < now:
+                    next_tick += SAMPLE_INTERVAL
+                time.sleep(next_tick - now)
+        (directory / "sampler-stopped").touch()
+    except Exception:
+        if directory.is_dir():
+            (directory / "sampler-failed").touch()
+        raise
+
+
+def stop_runner(directory):
+    (directory / "stop").touch()
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        if (directory / "sampler-stopped").exists():
+            return True
+        if (directory / "sampler-failed").exists():
+            break
+        time.sleep(0.05)
+    warn("The runner sampler did not stop cleanly. Keeping available samples.")
+    return False
+
+
+def copy_samples(directory, archive):
+    first = last = None
+    count = 0
+    with (directory / "runner-samples.jsonl").open("rb") as source:
+        with archive.open("runner-samples.jsonl", "w", force_zip64=True) as destination:
+            for line in source:
+                # A killed or stalled sampler may leave a partially written final line.
+                if not line.endswith(b"\n"):
+                    break
+                if first is None:
+                    first = line
+                last = line
+                count += 1
+                destination.write(line)
+    return {
+        "interval_ms": SAMPLE_INTERVAL * 1000,
+        "count": count,
+        "first_sample": json.loads(first)["clock"] if first else None,
+        "last_sample": json.loads(last)["clock"] if last else None,
+    }
 
 
 def github_job():
@@ -98,12 +174,16 @@ def source_status(directory, name, status):
 
 def finish():
     began = time.monotonic()
-    existing = os.environ.get("CAPTURE_DIR")
+    existing = os.environ.get("CI_PERFORMANCE_CAPTURE_DIR")
     directory = Path(existing) if existing else new_directory()
+    start_record = directory / "start.json"
+    started = json.loads(start_record.read_text(encoding="utf-8")) if start_record.is_file() else None
+    stopped = stop_runner(directory) if started else False
     job = capture_job(directory)
-    if not existing:
+    if not started:
         warn("The runner sampler did not start.")
     source_states = dict.fromkeys((*BASE_SOURCES, *extra_sources()), "available")
+    source_states["runner-samples.jsonl"] = "available" if stopped else "partial"
     source_states["github-job.json"] = "available" if job and job["completed_at"] else "partial"
     sources = {
         name: source_status(directory, name, status) for name, status in source_states.items()
@@ -120,22 +200,37 @@ def finish():
         "commit_sha": os.environ.get("GITHUB_SHA"),
         "event": os.environ.get("GITHUB_EVENT_NAME"),
         "workload_status": os.environ.get("CAPTURE_WORKLOAD_STATUS"),
-        "clock_reference": clock(),
+        "clock_reference": started["clock"] if started else clock(),
+        "runner_profile": started["profile"] if started else None,
         "sources": sources,
     }
-    write_json(directory / "manifest.json", manifest)
     archive_path = directory / "performance-capture.zip"
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.write(directory / "manifest.json", "manifest.json")
         for name, status in sources.items():
-            if status != "missing":
+            if status == "missing":
+                continue
+            if name == "runner-samples.jsonl":
+                manifest["sampling"] = copy_samples(directory, archive)
+            else:
                 archive.write(directory / name, name)
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
     append_command("GITHUB_OUTPUT", "archive", archive_path)
     print(f"Packaged CI performance capture in {time.monotonic() - began:.3f}s ({archive_path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["finish"])
-    parser.parse_args()
-    finish()
+    commands = parser.add_subparsers(dest="command", required=True)
+    start_parser = commands.add_parser("start")
+    start_parser.add_argument("profile", choices=["full", "cpu-memory"])
+    sample_parser = commands.add_parser("sample")
+    sample_parser.add_argument("directory", type=Path)
+    sample_parser.add_argument("profile", choices=["full", "cpu-memory"])
+    commands.add_parser("finish")
+    args = parser.parse_args()
+    if args.command == "start":
+        start(args.profile)
+    elif args.command == "sample":
+        sample_runner(args.directory, args.profile)
+    else:
+        finish()

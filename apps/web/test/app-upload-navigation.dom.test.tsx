@@ -22,6 +22,27 @@ describe('App upload notification navigation', () => {
     vi.unstubAllGlobals();
   });
 
+  it('requests sidebar expansion with Ctrl+B and Meta+B', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      media,
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const { SidebarProvider } = await import('../src/components/ui/sidebar');
+    const onOpenChange = vi.fn();
+    const user = userEvent.setup();
+    render(<SidebarProvider open={false} onOpenChange={onOpenChange} />);
+
+    await user.keyboard('b');
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await user.keyboard('{Control>}b{/Control}');
+    expect(onOpenChange).toHaveBeenNthCalledWith(1, true);
+    await user.keyboard('{Meta>}b{/Meta}');
+    expect(onOpenChange).toHaveBeenNthCalledWith(2, true);
+    expect(onOpenChange).toHaveBeenCalledTimes(2);
+  });
+
   it('returns from Browse to an in-progress upload through its notification in the production provider tree', async () => {
     const basePath = (import.meta.env.VITE_BASE_PATH || '').replace(/\/$/, '');
     window.history.replaceState({}, '', `${basePath}/upload`);

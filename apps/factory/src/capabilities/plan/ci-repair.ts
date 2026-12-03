@@ -20,6 +20,7 @@ type RepairSource = {
   id: string;
   revision: number;
   observedRevision?: number;
+  advancedRevision?: number;
   comparison: PublishedRebase;
   publishedHead: string;
   retired?: true;
@@ -82,8 +83,10 @@ function repairPublications(plan: readonly ActionRecord[]) {
       source?.comparison.head === action.head &&
       (source.observedRevision === undefined ||
         (advancedFailure.observedRevision ?? 0) > source.observedRevision)
-    )
+    ) {
       source.comparison = { ...source.comparison, head: advancedFailure.head };
+      source.advancedRevision = advancedFailure.observedRevision;
+    }
   }
   return sources;
 }
@@ -580,6 +583,13 @@ function retainChangedHeadFailure(
 
 type RepairFailureScope = { source: RepairSource; verifiedAction?: string };
 
+function matchesFailureHead(source: RepairSource, failure: ObservedCiFailure) {
+  const { pr, url, branch, head } = source.comparison;
+  return (
+    pr === failure.pr && url === failure.url && branch === failure.branch && head === failure.head
+  );
+}
+
 function retainScopedFailure(
   plan: readonly ActionRecord[],
   selected: RepairSource | undefined,
@@ -595,8 +605,8 @@ function retainScopedFailure(
     failure.target !== target
   )
     return plan;
-  const witness =
-    selected?.comparison.head === failure.head ? probeRecord(plan, selected) : undefined;
+  const matchingHead = selected && matchesFailureHead(selected, failure) ? selected : undefined;
+  const witness = matchingHead && probeRecord(plan, matchingHead);
   if (verifiedAction && failure.head !== head) {
     const repair = plan.find(
       ({ action }) =>
@@ -610,9 +620,8 @@ function retainScopedFailure(
     return retainAdvancedFailure(plan, repair, source, failure, revision, true, witness);
   }
   if (sameRepairSource(selected, source)) return undefined;
-  return failure.head === head
-    ? retainPublicationFailure(plan, source, failure.checks, revision, witness)
-    : plan;
+  const known = failure.head === head ? source : matchingHead;
+  return known ? retainPublicationFailure(plan, known, failure.checks, revision, witness) : plan;
 }
 
 function stopRepair(
@@ -681,13 +690,34 @@ export function retainCiFailure(
           selected.comparison.target === observation.target)
           ? selected
           : (knownRepairSource(plan, observation) ?? selected);
+      const matchesTarget =
+        source &&
+        source.comparison.url === observation.url &&
+        source.comparison.branch === observation.branch &&
+        source.comparison.target === observation.target;
+      const readAfter = observation.observedAfterRevision;
       if (
-        !source ||
-        source.comparison.url !== observation.url ||
-        source.comparison.branch !== observation.branch ||
-        source.comparison.target !== observation.target
-      )
-        return noRepair;
+        readAfter !== undefined &&
+        selected &&
+        (!matchesTarget || !sameRepairSource(selected, source)) &&
+        Math.max(
+          selected.revision,
+          selected.observedRevision ?? 0,
+          selected.advancedRevision ?? 0
+        ) > readAfter
+      ) {
+        const matchingHead = matchesFailureHead(selected, observation) ? selected : undefined;
+        const known =
+          matchesTarget && source.comparison.head === observation.head ? source : matchingHead;
+        if (!known) return noRepair;
+        const witness = matchingHead && probeRecord(plan, matchingHead);
+        const actions = retainPublicationFailure(plan, known, checks, state.revision + 1, witness);
+        if (actions === plan) return noRepair;
+        const next = { ...state, revision: state.revision + 1, actions };
+        if (yield* store.save(next)) return { ...noRepair, state: next };
+        continue;
+      }
+      if (!source || !matchesTarget) return noRepair;
       const current =
         source.id === selected?.id && source.comparison.head === selected.comparison.head
           ? plan

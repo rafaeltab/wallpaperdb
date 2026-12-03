@@ -69,6 +69,10 @@ export function publication(
       try: async (signal) => {
         const fields = purpose ? comparisonFields : publicationFields;
         const managed = rebases.filter(({ branch }) => branch === intent.branch);
+        const observedAfterRevision =
+          !purpose && managed.length && ciEvidence.record && ciEvidence.read
+            ? (await runInContext(ciEvidence.read, signal)).revision
+            : undefined;
         const prs = await (managed.length
           ? managedPublications(gh, {
               branch: intent.branch,
@@ -159,6 +163,7 @@ export function publication(
                   branch: pr.headRefName,
                   target: pr.baseRefName,
                   checks: failed,
+                  ...(observedAfterRevision !== undefined && { observedAfterRevision }),
                 }),
                 signal
               )

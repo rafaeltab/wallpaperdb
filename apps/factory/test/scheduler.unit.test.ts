@@ -5628,11 +5628,12 @@ it.each([false, true])('settles a repair after PR closure (reopens: %s)', async 
   }
 });
 
-it.each(['pinned', 'advanced', 'stopped'] as const)(
+it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance'] as const)(
   'keeps red evidence from a superseded %s read',
   async (scenario) => {
     const head = 'c'.repeat(40);
-    const advances = scenario !== 'pinned';
+    const advances =
+      scenario === 'advanced' || scenario === 'stopped' || scenario === 'owning advance';
     const publishedHead = advances ? 'd'.repeat(40) : head;
     const audit = 'Optional audit';
     let interposePublication = false;
@@ -5686,9 +5687,36 @@ it.each(['pinned', 'advanced', 'stopped'] as const)(
           })
         )
       ).toBe(true);
-      if (advances) await tick();
-      interposePublication = true;
-      await tick();
+      if (scenario === 'owning' || scenario === 'owning advance') {
+        const snapshot = f.snapshot();
+        const revision = snapshot.revision + 1;
+        expect(
+          await f.runtime.runPromise(
+            f.store.save({
+              ...snapshot,
+              revision,
+              actions: [
+                ...(snapshot.actions ?? []),
+                repairSource(publishedHead, 'next', 'base-a', 'base-b', publishedHead, revision),
+              ],
+            })
+          )
+        ).toBe(true);
+        const failure = {
+          pr: 42,
+          url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+          branch: 'topic',
+          target: 'base-a',
+          head: publishedHead,
+          checks: [audit],
+          observedAfterRevision: snapshot.revision,
+        };
+        await f.runtime.runPromise(retainCiFailure(f.store, failure));
+      } else {
+        if (advances) await tick();
+        interposePublication = true;
+        await tick();
+      }
       expect(f.snapshot().actions?.[0]).not.toHaveProperty('repairObservedRevision');
       expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
         pr: 42,

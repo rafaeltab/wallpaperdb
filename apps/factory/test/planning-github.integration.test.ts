@@ -98,16 +98,37 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
   const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
   const name = 'Optional audit';
   const required = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
-  const verify = (conclusion?: 'SKIPPED' | 'SUCCESS', ignored: readonly string[] = []) => {
+  const recorded: unknown[] = [];
+  const verify = (
+    conclusion?: 'SKIPPED' | 'SUCCESS' | 'FAILURE',
+    ignored: readonly string[] = []
+  ) => {
+    let revision = 1;
+    const snapshot = () => ({ revision, ignored, failures: [{ pr: 591, head, checks: [name] }] });
     const adapter = githubIssues(
       {
         project: host.repository,
         base: head,
         prerequisites: [{ issue: 573, pr: 591, commit: head }],
-        ciEvidence: Effect.succeed({
-          ignored,
-          failures: [{ pr: 591, head, checks: [name] }],
-        }),
+        ciEvidence: Effect.sync(snapshot),
+        managedRebases: Effect.succeed([
+          {
+            pr: 591,
+            url,
+            head,
+            branch: 'topic',
+            target: 'main',
+            previousTarget: 'old-base',
+            previousHead: head,
+            onto: head,
+            previousChecks: [],
+          },
+        ]),
+        recordCiFailure: (failure) =>
+          Effect.sync(() => {
+            recorded.push(failure);
+            return snapshot();
+          }),
       },
       async ([resource, , number]) => {
         if (resource === 'api') return [[{ number: 573 }]];
@@ -120,6 +141,7 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
             labels: [],
             body: number === '573' ? `${url} ${head}` : '',
           };
+        revision += 1;
         return {
           url,
           headRefOid: head,
@@ -141,6 +163,18 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
     expect(await verify('SKIPPED')).toMatchObject({ blockersReady: false });
     expect(await verify('SKIPPED', [name])).toMatchObject({ blockersReady: true });
     expect(await verify('SUCCESS')).toMatchObject({ blockersReady: true });
+    expect(await verify('FAILURE')).toMatchObject({ blockersReady: false });
+    expect(recorded).toEqual([
+      {
+        pr: 591,
+        url,
+        head,
+        branch: 'topic',
+        target: 'main',
+        checks: [name],
+        observedAfterRevision: 1,
+      },
+    ]);
   } finally {
     await host.cleanup();
   }
@@ -237,6 +271,7 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
   let e2e: 'FAILURE' | 'SUCCESS' = 'FAILURE';
   let ignored: readonly string[] = [failed[0]];
   let failures: readonly CiFailureEvidence[] = [];
+  let revision = 7;
   const recorded: ObservedCiFailure[] = [];
   const saved = [{ pr: 591, head, checks: failed }];
   const adapter = githubIssues(
@@ -245,7 +280,7 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
       base: onto,
       prerequisites: [],
       ignoredCiChecks: Effect.succeed([failed[0]]),
-      ciEvidence: Effect.sync(() => ({ ignored, failures })),
+      ciEvidence: Effect.sync(() => ({ ignored, failures, revision })),
       managedRebases: Effect.succeed([
         {
           pr: 591,
@@ -265,22 +300,25 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
           return { ignored: [], failures: saved };
         }),
     },
-    async () => ({
-      url,
-      headRefOid: head,
-      headRefName: branch,
-      baseRefName: 'main',
-      baseRefOid: onto,
-      mergeable: 'MERGEABLE',
-      state: 'OPEN',
-      isDraft: false,
-      statusCheckRollup: [
-        ...(audit ? [{ name: failed[0], status: 'COMPLETED', conclusion: audit }] : []),
-        { name: failed[1], status: 'COMPLETED', conclusion: e2e },
-        { name: 'Build, Lint, and Test', status: 'COMPLETED', conclusion: 'SUCCESS' },
-        { name: 'Container E2E Tests', status: 'COMPLETED', conclusion: 'SUCCESS' },
-      ],
-    })
+    async () => {
+      revision += 1;
+      return {
+        url,
+        headRefOid: head,
+        headRefName: branch,
+        baseRefName: 'main',
+        baseRefOid: onto,
+        mergeable: 'MERGEABLE',
+        state: 'OPEN',
+        isDraft: false,
+        statusCheckRollup: [
+          ...(audit ? [{ name: failed[0], status: 'COMPLETED', conclusion: audit }] : []),
+          { name: failed[1], status: 'COMPLETED', conclusion: e2e },
+          { name: 'Build, Lint, and Test', status: 'COMPLETED', conclusion: 'SUCCESS' },
+          { name: 'Container E2E Tests', status: 'COMPLETED', conclusion: 'SUCCESS' },
+        ],
+      };
+    }
   );
   const observe = () =>
     Effect.runPromise(
@@ -305,7 +343,9 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
     ready: false,
     ci: { failed: true, failingNames: failed },
   });
-  expect(recorded).toEqual([{ pr: 591, url, head, branch, target: 'main', checks: failed }]);
+  expect(recorded).toEqual([
+    { pr: 591, url, head, branch, target: 'main', checks: failed, observedAfterRevision: 7 },
+  ]);
   failures = saved;
   ignored = [];
   e2e = 'SUCCESS';

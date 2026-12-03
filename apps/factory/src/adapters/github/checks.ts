@@ -5,6 +5,7 @@ const requiredChecks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tes
 export interface CiEvidence {
   readonly ignored: readonly string[];
   readonly failures: readonly CiFailureEvidence[];
+  readonly revision?: number;
 }
 
 export function retainedApplicableChecks(ci: CiEvidence, pr: number, head: string) {

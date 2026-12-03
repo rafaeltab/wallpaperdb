@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Unavailable } from '../../capabilities/job/index.js';
 import {
   validBranchName,
+  type PublishedRebase,
   type RebaseHosting,
   type TargetHistory,
 } from '../../capabilities/rebase/index.js';
@@ -135,7 +136,7 @@ function observedComparison(value: unknown, pr: number, target: string, destinat
   };
 }
 
-export function observeRebasePull(
+function observeRebasePull(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   pr: number
 ): ReturnType<RebaseHosting['observe']> {
@@ -175,6 +176,24 @@ export function observeRebasePull(
     },
     catch: (cause) => new Unavailable({ operation: 'observe-rebase-pull', cause }),
   }).pipe(Effect.withSpan('factory.github.observe-rebase-pull'));
+}
+
+export function verifyCiRepairComparison(
+  gh: Parameters<typeof observeRebasePull>[0],
+  expected: Pick<PublishedRebase, 'pr' | 'url' | 'branch' | 'head' | 'target'>
+) {
+  return observeRebasePull(gh, expected.pr).pipe(
+    Effect.map(
+      (current) =>
+        current.open &&
+        current.sameRepository &&
+        current.pr === expected.pr &&
+        current.url === expected.url &&
+        current.branch === expected.branch &&
+        current.head === expected.head &&
+        current.target === expected.target
+    )
+  );
 }
 
 export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): RebaseHosting {

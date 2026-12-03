@@ -21,21 +21,22 @@ const metadata = z.object({
     .passthrough()
     .optional(),
 });
-/** One mechanism restores retained trace identity and records bounded workflow diagnostics. */
-export function observeWorkflow<A extends string, E, R>(
-  name: string,
-  event: unknown,
-  attributes: Readonly<Record<string, string | number>>,
-  operation: Effect.Effect<A, E, R>
+function assetEventAttributes(data: z.infer<typeof metadata>['data']) {
+  return {
+    ...(data?.assetId ? { 'asset.id': data.assetId } : {}),
+    ...(data?.firstSourceId ? { 'source.id': data.firstSourceId } : {}),
+    ...(data?.sourceId ? { 'source.id': data.sourceId } : {}),
+    ...(data?.commandId ? { 'command.id': data.commandId } : {}),
+  };
+}
+
+function diagnosticAttributes(
+  value: z.infer<typeof metadata> | undefined,
+  attributes: Readonly<Record<string, string | number>>
 ) {
-  const parsed = metadata.safeParse(event);
-  const value = parsed.success ? parsed.data : undefined;
-  const diagnostics = {
+  return {
     ...attributes,
-    ...(value?.data?.assetId ? { 'asset.id': value.data.assetId } : {}),
-    ...(value?.data?.firstSourceId ? { 'source.id': value.data.firstSourceId } : {}),
-    ...(value?.data?.sourceId ? { 'source.id': value.data.sourceId } : {}),
-    ...(value?.data?.commandId ? { 'command.id': value.data.commandId } : {}),
+    ...assetEventAttributes(value?.data),
     ...(value
       ? {
           'event.id': value.id,
@@ -47,6 +48,18 @@ export function observeWorkflow<A extends string, E, R>(
         }
       : {}),
   };
+}
+
+/** One mechanism restores retained trace identity and records bounded workflow diagnostics. */
+export function observeWorkflow<A extends string, E, R>(
+  name: string,
+  event: unknown,
+  attributes: Readonly<Record<string, string | number>>,
+  operation: Effect.Effect<A, E, R>
+) {
+  const parsed = metadata.safeParse(event);
+  const value = parsed.success ? parsed.data : undefined;
+  const diagnostics = diagnosticAttributes(value, attributes);
   const observed = Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
     yield* Effect.annotateCurrentSpan(diagnostics);

@@ -789,7 +789,7 @@ it('keeps retained maintenance on the latest published target after repeated ret
       f.readGitHub
     );
     await Effect.runPromise(required(issues.reconcile)());
-    await expect(readdir(join(directory, 'manual'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readdir(join(directory, 'manual'))).toEqual([]);
   } finally {
     await f.close();
   }

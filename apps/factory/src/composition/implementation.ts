@@ -322,6 +322,7 @@ export async function startFactory(
     const ciSnapshot = (state: ScheduleState) => ({
       ignored: state.ignoredCiChecks ?? [],
       failures: ciFailureEvidence(state.actions ?? []),
+      revision: state.revision,
     });
     const ciEvidence = scheduleStore.read().pipe(Effect.map(ciSnapshot));
     const githubConfig = (

@@ -147,6 +147,10 @@ async function openPrerequisite(
   if (new Set(assertions.map((item) => item.pr)).size !== 1) return null;
   const assertion = assertions[0];
   if (!assertion) return null;
+  const observedAfterRevision =
+    config.recordCiFailure && config.ciEvidence
+      ? (await runInContext(config.ciEvidence, signal)).revision
+      : undefined;
   const current = pr.parse(
     await gh(
       [
@@ -199,6 +203,7 @@ async function openPrerequisite(
           branch: current.headRefName,
           target: current.baseRefName,
           checks: failed.map((check) => ('name' in check ? check.name : check.context)),
+          ...(observedAfterRevision !== undefined && { observedAfterRevision }),
         }),
         signal
       );

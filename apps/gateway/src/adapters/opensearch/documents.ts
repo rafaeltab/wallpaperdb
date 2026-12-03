@@ -151,6 +151,14 @@ function validHit(hit: typeof wallpaperHit.Type, selection: SearchSelection, ind
   const id = hit._source.wallpaperId;
   if (hit._id !== id || hit._index !== index || !matchesMetadata(hit, selection)) return false;
   if (!selection.color) return hit.sort.length === 1 && hit.sort[0] === id;
+  return matchesColoredHit(hit, selection.color, id);
+}
+
+function matchesColoredHit(
+  hit: typeof wallpaperHit.Type,
+  color: ColorRanking,
+  id: string
+): boolean {
   if (hit._source.colorReady !== COLOR_UTILITY_VERSION) return false;
   const ids = hit.fields?.wallpaperId;
   return (
@@ -160,7 +168,7 @@ function validHit(hit: typeof wallpaperHit.Type, selection: SearchSelection, ind
     hit.sort.length === 2 &&
     hit.sort[0] === hit._score &&
     hit.sort[1] === id &&
-    matchesColorScore(hit, selection.color)
+    matchesColorScore(hit, color)
   );
 }
 export function followsSearchCursor(

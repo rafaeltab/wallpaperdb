@@ -395,7 +395,9 @@ export async function startFactory(
             const generation = admission?.generation ?? 0;
             // An explicit admission only uses the legacy root if a durable intent already
             // owns it. A process-local allocation cannot identify its journal after restart.
-            const root = admission?.actionId ? legacy?.issue : (rootIssue ??= issue);
+            const explicit = admission?.actionId !== undefined;
+            if (!explicit) rootIssue ??= issue;
+            const root = explicit ? legacy?.issue : rootIssue;
             const journalDirectory = jobStateDirectory(
               configuration.FACTORY_STATE,
               issue,

@@ -43,6 +43,13 @@ function terminalAdvancedFailure(record: Extract<ActionRecord, { state: 'failed'
   );
 }
 
+function repairFailureOnHead(record: ActionRecord, head: string) {
+  if (record.action.kind !== 'ci-repair') return undefined;
+  if (record.action.head === head)
+    return { checks: record.failingChecks ?? [], observedRevision: record.failureObservedRevision };
+  return record.advancedFailures?.find((failure) => failure.head === head && failure.verified);
+}
+
 function repairPublications(plan: readonly ActionRecord[]) {
   const sources = new Map<string, RepairSource>();
   for (const record of plan) {
@@ -266,15 +273,8 @@ function attemptedRepairChecks(
         record.action.pr !== pr
       )
         return [];
-      const advanced = terminalAdvancedFailure(record);
-      if (record.action.head !== head && advanced?.head !== head) return [];
-      const failures =
-        advanced?.head === head
-          ? advanced
-          : {
-              checks: record.failingChecks ?? [],
-              observedRevision: record.failureObservedRevision,
-            };
+      const failures = repairFailureOnHead(record, head);
+      if (!failures) return [];
       return uncoveredChecks(
         passing,
         pr,
@@ -296,15 +296,17 @@ function recordFailure(
   const { pr, head } = observation;
   const passing = passingRevisions(plan);
   const attempted = attemptedRepairChecks(plan, source, passing);
-  const retained = failureEvidence(plan, passing).flatMap((failure) =>
-    failure.pr === pr && failure.head === head
-      ? failure.checks.filter((name) => !attempted.has(name))
-      : []
+  const known = new Set(
+    failureEvidence(plan, passing).flatMap((failure) =>
+      failure.pr === pr && failure.head === head ? failure.checks : []
+    )
   );
+  const retained = [...known].filter((name) => !attempted.has(name));
   const checks = [...new Set([...observation.checks, ...retained])].filter(
     (name) => !ignored.includes(name)
   );
   if (!checks.length) return { plan, record: undefined };
+  const unattempted = checks.filter((name) => !attempted.has(name));
   const attempts = repairsFor(plan, source.id);
   const last = latestAttempt(attempts, head);
   const current = activeRepair(last);
@@ -317,7 +319,7 @@ function recordFailure(
       current.failingChecks ?? [],
       current.failureObservedRevision ?? source.revision
     );
-    const combined = [...new Set([...previous, ...checks])];
+    const combined = [...new Set([...previous, ...unattempted])];
     if (combined.length === previous.length && current.ciPassProbe === undefined)
       return { plan, record: current };
     repaired = {
@@ -327,16 +329,23 @@ function recordFailure(
       ciPassProbe: undefined,
     };
   } else {
-    const unattempted = checks.filter((name) => !attempted.has(name));
-    if (!unattempted.length) {
-      const observed = last ?? probeRecord(plan, source);
+    // A superseded worker can still account for an attempt on this same head.
+    const unsettled = plan.some(
+      (record) =>
+        record.action.kind === 'ci-repair' &&
+        record.action.pr === pr &&
+        (activeRepair(record) || (record.state === 'failed' && record.repairSlot)) &&
+        repairFailureOnHead(record, head)
+    );
+    if (!unattempted.length || unsettled) {
       return {
-        plan:
-          observed?.ciPassProbe === undefined
-            ? plan
-            : plan.map((record) =>
-                record === observed ? { ...record, ciPassProbe: undefined } : record
-              ),
+        plan: retainPublicationFailure(
+          plan,
+          source,
+          checks.filter((name) => !known.has(name)),
+          revision,
+          observation.checks.length ? probeRecord(plan, source) : undefined
+        ),
         record: undefined,
       };
     }
@@ -390,32 +399,45 @@ function retainSupersededFailure(
 
   const source = knownRepairSource(plan, identity);
   if (!source) return plan;
+  const witness = selected?.comparison.head === live.head ? probeRecord(plan, selected) : undefined;
+  return retainPublicationFailure(plan, source, checks, revision, witness);
+}
+
+function retainPublicationFailure(
+  plan: readonly ActionRecord[],
+  source: RepairSource,
+  checks: readonly string[],
+  revision: number,
+  witness: ActionRecord | undefined
+) {
+  if (!checks.length && witness?.ciPassProbe === undefined) return plan;
   const publication = plan.find((record) => record.action.id === source.id);
   if (publication?.state !== 'published') return plan;
+  const { pr, head } = source.comparison;
   const history = publication.observedFailures ?? [];
-  const previous = history.find(({ head }) => head === live.head);
+  const previous = history.find((failure) => failure.head === head);
   const priorChecks = previous
     ? uncoveredChecks(
         passingRevisions(plan),
         pr,
-        live.head,
+        head,
         previous.checks,
         previous.observedRevision ?? 0
       )
     : [];
   const combined = [...new Set([...priorChecks, ...checks])];
-  const witness = selected?.comparison.head === live.head ? probeRecord(plan, selected) : undefined;
-  if (combined.length === priorChecks.length && witness?.ciPassProbe === undefined) return plan;
+  const added = combined.length !== priorChecks.length;
+  if (!added && witness?.ciPassProbe === undefined) return plan;
 
   // Preserve the observations even when they cannot redirect the selected comparison.
   return plan.map((record) => {
     const updated = record === witness ? { ...record, ciPassProbe: undefined } : record;
-    return updated.state === 'published' && record === publication
+    return added && updated.state === 'published' && record === publication
       ? {
           ...updated,
           observedFailures: [
-            ...history.filter(({ head }) => head !== live.head),
-            { head: live.head, checks: combined, observedRevision: revision },
+            ...history.filter((failure) => failure.head !== head),
+            { head, checks: combined, observedRevision: revision },
           ],
         }
       : updated;

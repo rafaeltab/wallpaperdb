@@ -448,16 +448,15 @@ export const SchedulerLive = Layer.effect(
         if (
           state.actions?.some((record) => record.state === 'queued' || record.state === 'running')
         ) {
-          // Unobserved admissions still occupy a slot. Independent work with spare
-          // capacity can proceed before unrelated job observations settle.
-          const recoveries = yield* issues.recoveries?.() ?? Effect.succeed([]);
+          // Unobserved admissions still occupy a slot. Rebases do not use
+          // implementation capacity and can advance during recovery observation.
           yield* advanceActions(
             {
               state,
-              recoveries,
               jobs: state.admissions.map(() => ({ kind: 'empty' })),
             },
-            true
+            true,
+            issues.recoveries?.()
           );
         }
         yield* reconcile();

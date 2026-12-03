@@ -7,9 +7,9 @@
 		"./config": "./test-correctness.json"
 	},
 	"scripts": {
-		"coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
-		"crap": "wallpaperdb-crap report",
-		"check-crap": "wallpaperdb-crap check",
+		"coverage": "node ../coverage-tools/bin/coverage.mjs coverage/workspace coverage/unit/coverage-final.json",
+		"crap": "node ../coverage-tools/bin/crap.mjs report",
+		"check-crap": "node ../coverage-tools/bin/crap.mjs check",
 		"format": "biome format --write .",
 		"format:check": "biome format .",
 		"lint": "biome lint --error-on-warnings .",
@@ -17,7 +17,6 @@
 		"check-types": "tsc --noEmit"
 	},
 	"devDependencies": {
-		"@wallpaperdb/coverage-tools": "workspace:*",
 		"@biomejs/biome": "2.6.2",
 		"@biomejs/runtime": "2.6.2",
 		"@types/node": "^26.0.1",

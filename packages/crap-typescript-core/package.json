@@ -14,9 +14,9 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc --project tsconfig.build.json && tsc -p tsconfig.coverage.json",
-    "coverage": "pnpm --workspace-root exec wallpaperdb-coverage --workspace packages/crap-typescript-core coverage/workspace coverage/unit/coverage-final.json",
-    "crap": "pnpm --workspace-root exec wallpaperdb-crap --workspace packages/crap-typescript-core report",
-    "check-crap": "pnpm --workspace-root exec wallpaperdb-crap --workspace packages/crap-typescript-core check",
+    "coverage": "node ../coverage-tools/bin/coverage.mjs coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "node ../coverage-tools/bin/crap.mjs report",
+    "check-crap": "node ../coverage-tools/bin/crap.mjs check",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint --error-on-warnings .",

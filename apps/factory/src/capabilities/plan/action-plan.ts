@@ -162,11 +162,17 @@ function supplyingImplementations(
     if (topic.kind === 'action') suppliers.add(topic.id);
     if (rebase.destination.kind !== 'action') return suppliers;
     const destination = graph.get(rebase.destination.id);
-    if (destination?.kind !== 'rebase') {
-      if (destination?.kind === 'implement') suppliers.add(destination.id);
-      return suppliers;
+    if (destination?.kind === 'rebase') {
+      rebase = destination;
+      continue;
     }
-    rebase = destination;
+    if (destination?.kind !== 'implement') return suppliers;
+    suppliers.add(destination.id);
+    // The destination keeps the history the implementation was based on.
+    if (destination.base.kind !== 'action') return suppliers;
+    const base = graph.get(destination.base.id);
+    if (base?.kind !== 'rebase') return suppliers;
+    rebase = base;
   }
 }
 

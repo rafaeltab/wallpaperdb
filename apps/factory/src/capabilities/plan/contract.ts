@@ -537,4 +537,6 @@ export interface ObservedCiFailure extends CiFailureEvidence {
   readonly url: string;
   readonly branch: string;
   readonly target: string;
+  /** Latest schedule revision visible before the provider read started. */
+  readonly observedAfterRevision?: number;
 }

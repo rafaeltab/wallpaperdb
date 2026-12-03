@@ -97,25 +97,18 @@ export function publication(
           .positive()
           .safe()
           .parse(Number(pullUrl.exec(target.url)?.[1]));
-        const lineage = rebase
-          ? rebaseLineage(rebases, {
-              pr: rebase.pr,
-              branch: intent.branch,
-              head: target.headRefOid,
-              target: target.baseRefName,
-            })
-          : [];
-        const latest = lineage[0];
-        const origin = lineage.at(-1)?.previousHead;
-        const priorReview =
-          origin && known?.url === target.url && known.owningHeads?.includes(origin)
-            ? (known.reviewedCommit ?? known.commit)
-            : undefined;
-        const reviewedCommit = priorReview ?? origin;
-        const comparisonBase = latest?.target ?? base;
+        const lineageFor = (snapshots: readonly PublishedRebase[]) =>
+          rebaseLineage(snapshots, {
+            pr: number,
+            branch: intent.branch,
+            head: target.headRefOid,
+            target: target.baseRefName,
+          });
+        const initialLineage = lineageFor(rebases);
+        const comparisonBase = initialLineage[0]?.target ?? base;
         const identity = {
           kind: 'found' as const,
-          ...(intent.actionId || purpose || latest ? { number } : {}),
+          ...(intent.actionId || purpose || initialLineage.length ? { number } : {}),
           url: target.url,
           commit: target.headRefOid,
           base: target.baseRefName,
@@ -140,6 +133,10 @@ export function publication(
                 .filter(ciFailed)
                 .map((check) => ('name' in check ? check.name : check.context))
             : [];
+        const observedAtRevision =
+          failed.length && ciEvidence.record && ciEvidence.read
+            ? (await runInContext(ciEvidence.read, signal)).revision
+            : undefined;
         const recordFailure = () =>
           ciEvidence.record && failed.length
             ? runInContext(
@@ -151,6 +148,7 @@ export function publication(
                   target: pr.baseRefName,
                   checks: failed,
                   ...(observedAfterRevision !== undefined && { observedAfterRevision }),
+                  ...(observedAtRevision !== undefined && { observedAtRevision }),
                 }),
                 signal
               )
@@ -171,6 +169,16 @@ export function publication(
         // Provider reads may outlive a settings save. Use the same rules as the recorder.
         const evidence =
           recorded ?? (ciEvidence.read ? await runInContext(ciEvidence.read, signal) : undefined);
+        const lineage = evidence?.managedRebases
+          ? lineageFor(evidence.managedRebases)
+          : initialLineage;
+        const latest = lineage[0];
+        const origin = lineage.at(-1)?.previousHead;
+        const priorReview =
+          origin && known?.url === target.url && known.owningHeads?.includes(origin)
+            ? (known.reviewedCommit ?? known.commit)
+            : undefined;
+        const reviewedCommit = priorReview ?? origin;
         const ignored = evidence?.ignored ?? (await runInContext(ignoredCiChecks, signal));
         const checks = eligibleChecks(pr.statusCheckRollup, ignored);
         const retained = evidence ? retainedApplicableChecks(evidence, number, pr.headRefOid) : [];
@@ -178,10 +186,10 @@ export function publication(
           passingChecks(normalizeChecks(checks), ignored) &&
           (!retained.length || retainedChecksPassed(rebaseChecks(checks), retained));
         const failingNames = failed.filter((name) => !ignored.includes(name));
-        const manual = publicationManual(pr, comparisonBase, landing.landed);
+        const manual = publicationManual(pr, latest?.target ?? base, landing.landed);
         return {
           ...identity,
-          ...(latest && { managedRebase: true as const }),
+          ...(latest && { number, managedRebase: true as const }),
           ...(latest &&
             reviewedCommit && {
               reviewedCommit,

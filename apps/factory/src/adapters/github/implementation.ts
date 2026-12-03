@@ -465,7 +465,10 @@ export function githubIssues(
         )(intent, purpose, owningUrl);
         if (purpose) return observed;
         if (observed.kind === 'found') {
-          if (rebases.some((rebase) => matchesRebasedPull(rebase, intent.branch, observed)))
+          if (
+            observed.managedRebase ||
+            rebases.some((rebase) => matchesRebasedPull(rebase, intent.branch, observed))
+          )
             return observed;
         }
         const blocked = yield* contextualPromise({

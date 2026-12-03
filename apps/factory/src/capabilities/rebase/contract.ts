@@ -79,12 +79,15 @@ export interface RebaseSource {
     { kind: 'replayed'; head: string } | { kind: 'conflict' } | { kind: 'unsupported-history' },
     Unavailable
   >;
+  /** Keep an agent-produced commit available after its worktree is closed. */
+  retain(head: string): Effect.Effect<void, Unavailable>;
   /** Atomically replace the remote branch only when its head equals expected.
    * Lease rejection preserves the remote head for re-observation. */
   publish(
     branch: string,
     expected: string,
-    head: string
+    head: string,
+    classification?: ResolutionClassification
   ): Effect.Effect<'published' | 'lease-rejected', Unavailable>;
 }
 export const RebaseSource = Context.Service<RebaseSource>('wallpaperdb.factory.RebaseSource');
@@ -100,21 +103,67 @@ export type RebaseDestination =
 
 export interface RebaseRequest {
   readonly topic: PublishedPull;
+  readonly actionId?: string;
   readonly destination: RebaseDestination;
 }
 
-interface PinnedComparison extends ReplayComparison {
+export interface PinnedComparison extends ReplayComparison {
   readonly branch: string;
   readonly previousTarget: string;
   readonly target: string;
   readonly checks: readonly CheckEvidence[];
 }
 
+export type ResolutionClassification = 'simple' | 'complex';
+
+export interface ConflictRequest {
+  readonly id: string;
+  readonly pr: number;
+  readonly comparison: PinnedComparison;
+}
+
+export interface RebaseResolver {
+  /** Observe or start one isolated resolution, keyed by its saved identity. */
+  resolve(request: ConflictRequest): Effect.Effect<
+    | { readonly kind: 'pending' }
+    | { readonly kind: 'failed'; readonly reason: string }
+    | {
+        readonly kind: 'resolved';
+        readonly head: string;
+        readonly classification: ResolutionClassification;
+      },
+    Unavailable
+  >;
+  /** Reconcile focused review of the complex resolution. Return the retained, reviewed head. */
+  review(
+    request: ConflictRequest,
+    head: string
+  ): Effect.Effect<
+    | { readonly kind: 'pending' }
+    | { readonly kind: 'failed'; readonly reason: string }
+    | { readonly kind: 'reviewed'; readonly head: string },
+    Unavailable
+  >;
+}
+export const RebaseResolver = Context.Service<RebaseResolver>('wallpaperdb.factory.RebaseResolver');
+
 export type RebaseProgress =
   | { readonly phase: 'pinned'; readonly comparison: PinnedComparison }
-  | { readonly phase: 'replayed'; readonly comparison: PinnedComparison; readonly head: string };
+  | { readonly phase: 'conflicted'; readonly comparison: PinnedComparison; readonly id: string }
+  | {
+      readonly phase: 'reviewing';
+      readonly comparison: PinnedComparison;
+      readonly id: string;
+      readonly head: string;
+    }
+  | {
+      readonly phase: 'replayed';
+      readonly comparison: PinnedComparison;
+      readonly head: string;
+      readonly classification?: ResolutionClassification;
+    };
 
-export interface CleanRebase extends PublishedPull {
+export interface PublishedRebase extends PublishedPull {
   readonly url: string;
   readonly branch: string;
   readonly previousHead: string;
@@ -122,13 +171,14 @@ export interface CleanRebase extends PublishedPull {
   readonly target: string;
   readonly onto: string;
   readonly previousChecks: readonly CheckEvidence[];
+  readonly classification?: ResolutionClassification;
 }
 
 export type RebaseOutcome =
   | { readonly kind: 'checkpoint'; readonly progress: RebaseProgress }
   | { readonly kind: 'pending' }
   | { readonly kind: 'failed'; readonly reason: string }
-  | { readonly kind: 'published'; readonly result: CleanRebase };
+  | { readonly kind: 'published'; readonly result: PublishedRebase };
 
 export interface ManagedRebase {
   /** Persist checkpoints before calling again. Remote effects can have an uncertain outcome. */

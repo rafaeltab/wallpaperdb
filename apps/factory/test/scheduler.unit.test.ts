@@ -2369,7 +2369,8 @@ it.each(['branch', 'pr'] as const)(
                 kind: 'checkpoint',
                 progress: { ...progress, phase: 'replayed', head: rewrittenBase },
               };
-            if (topic.pr === 42 && !recover) return { kind: 'pending' };
+            if (progress.phase !== 'replayed' || (topic.pr === 42 && !recover))
+              return { kind: 'pending' };
             return {
               kind: 'published',
               result: {
@@ -3289,6 +3290,128 @@ it.each([true, false])(
     }
   }
 );
+
+it('lets a later plan consume the stable conflict action only after publication', async () => {
+  const head = 'c'.repeat(40);
+  const rewritten = 'd'.repeat(40);
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+  const comparison = {
+    branch: 'topic',
+    previousTarget: 'old-base',
+    target: 'main',
+    expectedHead: head,
+    boundary: base,
+    onto: base,
+    checks: [],
+  };
+  let publish = false;
+  const submittedHeads: string[] = [];
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, actionId }, progress) => {
+        if (topic.head === rewritten)
+          return Effect.sync(() => {
+            submittedHeads.push(topic.head);
+            return { kind: 'pending' } as const;
+          });
+        if (!progress)
+          return Effect.succeed({ kind: 'checkpoint', progress: { phase: 'pinned', comparison } });
+        if (progress.phase === 'pinned' && actionId)
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: { phase: 'conflicted', id: actionId, comparison },
+          });
+        return Effect.succeed(
+          publish
+            ? {
+                kind: 'published',
+                result: {
+                  pr: 42,
+                  url,
+                  head: rewritten,
+                  branch: 'topic',
+                  previousHead: head,
+                  previousTarget: 'old-base',
+                  target: 'main',
+                  onto: base,
+                  previousChecks: [],
+                  classification: 'complex',
+                },
+              }
+            : { kind: 'pending' }
+        );
+      },
+    }
+  );
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 2, allowance: 2, paused: false })
+    );
+    factory.setIssues([issue(1)]);
+    factory.proposeActions([
+      implementationAction('topic', 1),
+      {
+        id: 'move',
+        kind: 'rebase',
+        reason: 'Move the topic',
+        dependsOn: ['topic'],
+        topic: { kind: 'action', id: 'topic' },
+        destination: { kind: 'branch', branch: 'main' },
+      },
+    ]);
+    await tick();
+    const owner = factory.statuses.get(1);
+    if (owner?.kind !== 'job') throw new Error('Missing owning job');
+    factory.statuses.set(1, { ...owner, publication: { pr: 42, url, commit: head } });
+    factory.proposeActions([]);
+    await tick();
+    const resolution = () =>
+      factory.snapshot().actions?.find(({ action }) => action.kind === 'conflict-resolution');
+    const id = resolution()?.action.id;
+    if (!id) throw new Error('Missing Factory conflict action');
+    expect(resolution()?.state).toBe('running');
+    factory.setIssues([issue(1), issue(3)]);
+    factory.proposeActions([
+      {
+        id: 'restack',
+        kind: 'rebase',
+        reason: 'Move the resolved topic again',
+        dependsOn: [id],
+        topic: { kind: 'action', id },
+        destination: { kind: 'branch', branch: 'main' },
+      },
+    ]);
+    const preview = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
+    expect(preview.additions?.map(({ id }) => id)).toEqual(['restack']);
+    await tick();
+    expect(resolution()).toMatchObject({ action: { id }, state: 'running' });
+    expect(submittedHeads).toEqual([]);
+    expect(factory.snapshot().actions?.find(({ action }) => action.id === 'restack')?.state).toBe(
+      'queued'
+    );
+
+    publish = true;
+    factory.proposeActions([]);
+    await tick();
+    expect(resolution()).toMatchObject({
+      action: { id },
+      state: 'published',
+      result: { pr: 42, head: rewritten },
+    });
+    expect(submittedHeads).toContain(rewritten);
+    expect(factory.snapshot().actions?.find(({ action }) => action.id === 'move')).toMatchObject({
+      state: 'published',
+      result: { head: rewritten, rebase: { classification: 'complex' } },
+    });
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
 
 it('keeps an uncertain rebase active and replans after a permanent failure', async () => {
   let failed = false;

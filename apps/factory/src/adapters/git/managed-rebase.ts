@@ -33,8 +33,10 @@ export function gitRebaseSource(project: string): RebaseSource {
     }).pipe(Effect.withSpan(`factory.git.${name}`));
   const git = (args: string[], signal?: AbortSignal, cwd = project) =>
     command('git', args, cwd, signal, { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
-  const retain = (head: string, signal: AbortSignal) =>
-    git(['update-ref', `refs/factory/managed-rebases/${head}`, head], signal);
+  const retain = (head: string, signal: AbortSignal) => {
+    if (!sha.test(head)) throw new Error('Invalid retained SHA');
+    return git(['update-ref', `refs/factory/managed-rebases/${head}`, head], signal);
+  };
   const fetch = async (head: string, signal: AbortSignal) => {
     if (!sha.test(head)) throw new Error('Invalid commit identity');
     try {
@@ -124,6 +126,8 @@ export function gitRebaseSource(project: string): RebaseSource {
             if (signal.aborted || !(await git(['ls-files', '-u'], signal, worktree)).trim())
               throw cause;
             await git(['rebase', '--abort'], signal, worktree);
+            await retain(expectedHead, signal);
+            await retain(onto, signal);
             return { kind: 'conflict' };
           }
           const head = (await git(['rev-parse', 'HEAD'], signal, worktree)).trim();
@@ -135,7 +139,9 @@ export function gitRebaseSource(project: string): RebaseSource {
           await removeWorktree(directory, worktree);
         }
       }),
-    publish: (branch, expected, head) =>
+    retain: (head) =>
+      operation('retain-resolved-rebase', (signal) => retain(head, signal)).pipe(Effect.asVoid),
+    publish: (branch, expected, head, classification) =>
       operation('publish-rebase-head', async (signal) => {
         if (!sha.test(expected) || !sha.test(head)) throw new Error('Invalid publication SHA');
         const name = branchRef(branch);
@@ -146,7 +152,7 @@ export function gitRebaseSource(project: string): RebaseSource {
               '--porcelain',
               '--no-follow-tags',
               '--no-recurse-submodules',
-              '--no-verify',
+              ...(classification ? [] : ['--no-verify']),
               `--force-with-lease=${name}:${expected}`,
               'origin',
               `${head}:${name}`,

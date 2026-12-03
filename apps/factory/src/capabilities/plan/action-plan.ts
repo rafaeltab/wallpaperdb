@@ -330,7 +330,7 @@ export function repairComparison(plan: readonly ActionRecord[], action: CiRepair
     head !== action.head &&
     !plan.some(
       (record) =>
-        record.state === 'failed' &&
+        (record.state === 'failed' || record.state === 'published') &&
         record.action.kind === 'ci-repair' &&
         record.action.dependsOn[0] === id &&
         record.advancedFailure?.head === action.head

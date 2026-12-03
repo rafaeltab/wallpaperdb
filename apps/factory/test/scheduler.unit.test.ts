@@ -5212,7 +5212,7 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
     expect(repair()?.state).toBe('queued');
     expect(f.launches).toEqual([3]);
 
-    observation = { kind: 'passing', head: repaired };
+    observation = { kind: 'passing', head: repaired, checks: ['E2E Tests'] };
     f.setObservedBase({ open: true, head: repaired });
     f.setAvailableCode([{ issue: 1, pr: 42, commit: repaired }], 42);
     f.setIssues([
@@ -5228,6 +5228,11 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
       state: 'published',
       action: { id },
       result: { pr: 42, head: repaired },
+    });
+    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
+      pr: 42,
+      head: failed,
+      checks: ['E2E Tests'],
     });
     await tick();
     expect(f.snapshot().admissions).toMatchObject([
@@ -5658,6 +5663,7 @@ it.each(['scheduler probe', 'owning read'] as const)(
               later,
               {
                 ...later,
+                result: { ...later.result, passingChecks: checks },
                 action: {
                   kind: 'ci-repair',
                   id: 'passing-later-target',
@@ -5744,60 +5750,210 @@ it.each([false, true])(
   }
 );
 
-it('admits a consumer of the original rebase using the latest published repair sibling', async () => {
-  const initial = 'b'.repeat(40);
-  const older = 'c'.repeat(40);
-  const latest = 'd'.repeat(40);
-  const f = fixture();
+it.each(['newer repair', 'restored conflict result'] as const)(
+  'admits a consumer using the %s on the current comparison',
+  async (scenario) => {
+    const initial = 'b'.repeat(40);
+    const older = 'c'.repeat(40);
+    const latest = 'd'.repeat(40);
+    const restored = scenario === 'restored conflict result';
+    const currentHead = restored ? initial : latest;
+    const reference = restored ? 'resolved' : 'moved';
+    const f = fixture();
+    try {
+      await f.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+      );
+      f.proposeActions([]);
+      f.setIssues([
+        issue(1),
+        {
+          ...issue(2),
+          blockers: [1],
+          prerequisite: { base: currentHead, prBase: 'new-base', evidence: 'Passing current CI' },
+        },
+      ]);
+      f.setAvailableCode([{ issue: 1, pr: 42, commit: currentHead }], 42);
+      f.setObservedBase({ open: true, head: currentHead });
+      const state = f.snapshot();
+      const rebase = repairSource(initial, 'moved', 'main', 'new-base', base, state.revision);
+      const publication = (head: string, id: string, revision: number): ActionRecord => ({
+        ...repairSource(head, id, 'new-base', 'new-base', initial, revision),
+        action: {
+          kind: 'ci-repair',
+          id,
+          reason: 'Repair from original comparison',
+          pr: 42,
+          head: initial,
+          dependsOn: ['moved'],
+        },
+      });
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...state,
+            revision: state.revision + 1,
+            actions: [
+              {
+                ...rebase,
+                ...(restored && {
+                  repairObservedHead: initial,
+                  repairObservedRevision: state.revision + 1,
+                }),
+              },
+              {
+                ...rebase,
+                action: {
+                  kind: 'conflict-resolution',
+                  id: 'resolved',
+                  reason: 'Resolve conflict',
+                  dependsOn: [],
+                  rebase: 'moved',
+                },
+              },
+              publication(older, 'older-repair', state.revision),
+              publication(latest, 'newer-repair', restored ? state.revision : state.revision + 1),
+              {
+                state: 'queued',
+                action: {
+                  ...implementationAction('consumer', 2, [reference]),
+                  base: { kind: 'action', id: reference, issue: 1 },
+                },
+              },
+            ],
+          })
+        )
+      ).toBe(true);
+      await f.run((scheduler) => scheduler.tick(base));
+      expect(f.snapshot().admissions).toMatchObject([{ issue: 2, base: currentHead }]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+
+it('preserves a repair and its consumer when a supersession read outlives restoration', async () => {
+  const head = 'c'.repeat(40);
+  const failure = {
+    pr: 42,
+    url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+    head,
+    branch: 'topic',
+    target: 'base-b',
+    checks: ['E2E Tests'],
+  };
+  let restored: Effect.Effect<unknown, Unavailable> = Effect.void;
+  const f = fixture(undefined, {}, undefined, {
+    observe: (comparison) =>
+      comparison.target === failure.target
+        ? restored.pipe(Effect.as({ kind: 'closed' as const }))
+        : Effect.succeed({ kind: 'pending' }),
+    run: () => Effect.die('Unexpected repair launch'),
+  });
+  restored = retainCiFailure(f.store, failure);
   try {
     await f.run((scheduler) =>
       scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
     );
+    f.setIssues([]);
     f.proposeActions([]);
-    f.setIssues([
-      issue(1),
-      {
-        ...issue(2),
-        blockers: [1],
-        prerequisite: { base: latest, prBase: 'new-base', evidence: 'Passing current CI' },
-      },
-    ]);
-    f.setAvailableCode([{ issue: 1, pr: 42, commit: latest }], 42);
-    f.setObservedBase({ open: true, head: latest });
     const state = f.snapshot();
-    const publication = (head: string, id: string, revision: number): ActionRecord => ({
-      ...repairSource(head, id, 'new-base', 'new-base', initial, revision),
-      action: {
-        kind: 'ci-repair',
-        id,
-        reason: 'Repair from original comparison',
-        pr: 42,
-        head: initial,
-        dependsOn: ['moved'],
-      },
-    });
     expect(
       await f.runtime.runPromise(
         f.store.save({
           ...state,
           revision: state.revision + 1,
           actions: [
-            repairSource(initial, 'moved', 'main', 'new-base', base, state.revision),
-            publication(older, 'older-repair', state.revision),
-            publication(latest, 'newer-repair', state.revision + 1),
             {
-              state: 'queued',
-              action: {
-                ...implementationAction('consumer', 2, ['moved']),
-                base: { kind: 'action', id: 'moved', issue: 1 },
-              },
+              ...repairSource(head, 'base-a', 'main', 'base-a', base, state.revision),
+              repairObservedHead: head,
+              repairObservedRevision: state.revision + 1,
             },
+            repairSource(head, 'base-b', 'base-a', 'base-b', head, state.revision),
+            {
+              action: {
+                kind: 'ci-repair',
+                id: 'repair-b',
+                reason: 'Failed CI',
+                pr: 42,
+                head,
+                dependsOn: ['base-b'],
+              },
+              state: 'queued',
+              failingChecks: failure.checks,
+            },
+            { action: implementationAction('consumer', 2, ['repair-b']), state: 'queued' },
           ],
         })
       )
     ).toBe(true);
     await f.run((scheduler) => scheduler.tick(base));
-    expect(f.snapshot().admissions).toMatchObject([{ issue: 2, base: latest }]);
+    expect(f.snapshot().actions?.slice(-2)).toMatchObject([
+      { state: 'queued' },
+      { state: 'queued' },
+    ]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it('retains a failed check excluded at publication until that check passes on the same head', async () => {
+  const head = 'c'.repeat(40);
+  const name = 'E2E Tests';
+  const passed = ['Build, Lint, and Test', 'Container E2E Tests'];
+  let current: Effect.Success<ReturnType<CiRepair['observe']>> = {
+    kind: 'failed',
+    head,
+    checks: [name],
+  };
+  const f = fixture(undefined, {}, undefined, {
+    observe: () => Effect.sync(() => current),
+    run: () => Effect.succeed('pending'),
+  });
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  const updatePolicy = (ignoredCiChecks: readonly string[]) => {
+    const state = f.snapshot();
+    return f.run((scheduler) =>
+      scheduler.configure({
+        revision: state.revision,
+        concurrency: 1,
+        allowance: 1,
+        paused: false,
+        ignoredCiChecks,
+      })
+    );
+  };
+  const failures = () => ciFailureEvidence(f.snapshot().actions ?? []);
+  try {
+    expect(await updatePolicy([])).toBe('saved');
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [repairSource(head, 'moved', 'main', 'new-base', base, state.revision + 1)],
+        })
+      )
+    ).toBe(true);
+    await tick();
+    expect(await updatePolicy([name])).toBe('saved');
+    current = { kind: 'passing', head, checks: passed };
+    await tick();
+    expect(f.snapshot().actions?.at(-1)).toMatchObject({
+      state: 'published',
+      result: { passingChecks: passed },
+    });
+    expect(failures()).toEqual([{ pr: 42, head, checks: [name] }]);
+    expect(await updatePolicy([])).toBe('saved');
+    current = { kind: 'pending' };
+    await tick();
+    expect(failures()).toEqual([{ pr: 42, head, checks: [name] }]);
+    current = { kind: 'passing', head, checks: [...passed, name] };
+    await tick();
+    expect(failures()).toEqual([]);
   } finally {
     await f.runtime.dispose();
   }
@@ -5868,7 +6024,8 @@ it.each(['passed', 'pending'] as const)(
         Effect.sync(() => {
           if (ci === 'failed')
             return { kind: 'failed' as const, head: publishedHead, checks: [failed] };
-          if (ci === 'passed') return { kind: 'passing' as const, head: publishedHead };
+          if (ci === 'passed')
+            return { kind: 'passing' as const, head: publishedHead, checks: [failed] };
           return { kind: 'pending' as const };
         }),
     };
@@ -5952,7 +6109,7 @@ it.each(['same', 'distinct'] as const)(
         Effect.sync(() =>
           passing
             ? repair || verifyKnownHeadPass
-              ? { kind: 'passing' as const, head: currentHead }
+              ? { kind: 'passing' as const, head: currentHead, checks: [second] }
               : { kind: 'pending' as const }
             : {
                 kind: 'failed' as const,
@@ -6050,7 +6207,7 @@ it.each(['same check', 'distinct check', 'changed policy', 'advanced head'] as c
           if (ci === 'red') return { kind: 'failed' as const, head: observedHead, checks: [first] };
           if (ci === 'stale-green' && ((advanced && repair) || (!repair && verifyKnownHeadPass))) {
             yield* duringPass;
-            return { kind: 'passing' as const, head: changedHead };
+            return { kind: 'passing' as const, head: changedHead, checks: [newer] };
           }
           return { kind: 'pending' as const };
         }),

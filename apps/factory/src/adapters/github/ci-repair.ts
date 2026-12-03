@@ -6,7 +6,7 @@ import type {
   RebaseHosting,
   RebaseSource,
 } from '../../capabilities/rebase/index.js';
-import { usableChecks } from './checks.js';
+import { eligibleChecks, usableChecks } from './checks.js';
 
 export function githubCiRepairChecks(
   hosting: Pick<RebaseHosting, 'observe'>,
@@ -39,7 +39,12 @@ export function githubCiRepairChecks(
       const ignored = yield* ignoredChecks;
       const passing = usableChecks(current.checks, [], ignored);
       const failures = (current.failingNames ?? []).filter((name) => !ignored.includes(name));
-      if (passing) return { kind: 'passing', head: current.head } as const;
+      if (passing)
+        return {
+          kind: 'passing',
+          head,
+          checks: eligibleChecks(current.checks, ignored).map(({ name }) => name),
+        } as const;
       return failures.length
         ? ({
             kind: 'failed',

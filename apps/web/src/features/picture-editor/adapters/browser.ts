@@ -10,70 +10,75 @@ function cancelled() {
   return new DOMException('Picture processing cancelled.', 'AbortError');
 }
 
-async function validateSource(file: Blob, signal: AbortSignal) {
-  const bytes = new Uint8Array(await file.slice(0, 30).arrayBuffer());
-  signal.throwIfAborted();
+const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+
+function sourceFormat(bytes: Uint8Array) {
   const text = (start: number, end: number) => String.fromCharCode(...bytes.slice(start, end));
-  const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  const png =
-    bytes[0] === 137 &&
-    text(1, 4) === 'PNG' &&
-    bytes[4] === 13 &&
-    bytes[5] === 10 &&
-    bytes[6] === 26 &&
-    bytes[7] === 10;
-  const webp = text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP';
-  const gif = ['GIF87a', 'GIF89a'].includes(text(0, 6));
-  if (!jpeg && !png && !webp && !gif)
-    throw new Error('Choose a valid JPEG, PNG, WebP, or GIF picture.');
-  if (gif) return;
-  if (png) {
-    let offset = 8;
-    while (offset + 12 <= file.size) {
-      const header = new Uint8Array(await file.slice(offset, offset + 8).arrayBuffer());
-      signal.throwIfAborted();
-      const size = new DataView(header.buffer).getUint32(0);
-      const type = String.fromCharCode(...header.slice(4, 8));
-      if (offset + 12 + size > file.size) break;
-      if (type === 'acTL')
-        throw new Error(
-          'Animated PNG pictures are not supported as an editor source. Choose a GIF to preserve animation.'
-        );
-      if (type === 'cICP')
-        throw new Error(
-          "This picture's color interpretation is not supported. Choose another picture."
-        );
-      offset += 12 + size;
-      if (type === 'IEND') {
-        await validateSourceDimensions(file, 'png', signal);
-        return;
-      }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpeg';
+  if (pngSignature.every((byte, index) => byte === bytes[index])) return 'png';
+  if (text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'webp';
+  if (['GIF87a', 'GIF89a'].includes(text(0, 6))) return 'gif';
+  return undefined;
+}
+
+async function validatePngSource(file: Blob, signal: AbortSignal) {
+  let offset = 8;
+  while (offset + 12 <= file.size) {
+    const header = new Uint8Array(await file.slice(offset, offset + 8).arrayBuffer());
+    signal.throwIfAborted();
+    const size = new DataView(header.buffer).getUint32(0);
+    const type = String.fromCharCode(...header.slice(4, 8));
+    if (offset + 12 + size > file.size) break;
+    if (type === 'acTL')
+      throw new Error(
+        'Animated PNG pictures are not supported as an editor source. Choose a GIF to preserve animation.'
+      );
+    if (type === 'cICP')
+      throw new Error(
+        "This picture's color interpretation is not supported. Choose another picture."
+      );
+    offset += 12 + size;
+    if (type === 'IEND') {
+      await validateSourceDimensions(file, 'png', signal);
+      return;
     }
-    throw new Error('Choose a valid PNG picture.');
   }
-  if (webp) {
-    let chunks = 0;
-    if (text(12, 16) === 'VP8X' && bytes[20] & 2)
+  throw new Error('Choose a valid PNG picture.');
+}
+
+async function validateWebpSource(file: Blob, bytes: Uint8Array, signal: AbortSignal) {
+  let chunks = 0;
+  if (String.fromCharCode(...bytes.slice(12, 16)) === 'VP8X' && bytes[20] & 2)
+    throw new Error(
+      'Animated WebP pictures are not supported as an editor source. Choose a GIF to preserve animation.'
+    );
+  for (let offset = 12; offset + 8 <= file.size; ) {
+    if (++chunks % 256 === 0) await yieldPictureWork(signal);
+    const header = new Uint8Array(await file.slice(offset, offset + 8).arrayBuffer());
+    signal.throwIfAborted();
+    const type = String.fromCharCode(...header.slice(0, 4));
+    if (type === 'ANMF')
       throw new Error(
         'Animated WebP pictures are not supported as an editor source. Choose a GIF to preserve animation.'
       );
-    for (let offset = 12; offset + 8 <= file.size; ) {
-      if (++chunks % 256 === 0) await yieldPictureWork(signal);
-      const header = new Uint8Array(await file.slice(offset, offset + 8).arrayBuffer());
-      signal.throwIfAborted();
-      const type = String.fromCharCode(...header.slice(0, 4));
-      if (type === 'ANMF')
-        throw new Error(
-          'Animated WebP pictures are not supported as an editor source. Choose a GIF to preserve animation.'
-        );
-      const size = new DataView(header.buffer).getUint32(4, true);
-      const next = offset + 8 + size + (size % 2);
-      if (next > file.size) throw new Error('Unable to decode this WebP picture.');
-      offset = next;
-    }
+    const size = new DataView(header.buffer).getUint32(4, true);
+    const next = offset + 8 + size + (size % 2);
+    if (next > file.size) throw new Error('Unable to decode this WebP picture.');
+    offset = next;
   }
-  await validateSourceDimensions(file, jpeg ? 'jpeg' : 'webp', signal);
-  if (jpeg) await validateJpegColor(file, signal);
+  return validateSourceDimensions(file, 'webp', signal);
+}
+
+async function validateSource(file: Blob, signal: AbortSignal) {
+  const bytes = new Uint8Array(await file.slice(0, 30).arrayBuffer());
+  signal.throwIfAborted();
+  const format = sourceFormat(bytes);
+  if (!format) throw new Error('Choose a valid JPEG, PNG, WebP, or GIF picture.');
+  if (format === 'gif') return;
+  if (format === 'png') return validatePngSource(file, signal);
+  if (format === 'webp') return validateWebpSource(file, bytes, signal);
+  await validateSourceDimensions(file, 'jpeg', signal);
+  await validateJpegColor(file, signal);
 }
 
 let fallbackReservation: Promise<void> | undefined;
@@ -135,32 +140,29 @@ async function fallbackWork(
   }
   try {
     signal.throwIfAborted();
-    const sourceWidth = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
-    const sourceHeight = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
+    const dimensions =
+      image instanceof HTMLImageElement
+        ? { width: image.naturalWidth, height: image.naturalHeight }
+        : { width: image.width, height: image.height };
     const canvas = document.createElement('canvas');
-    const result = await staticPictureJob(
-      job,
-      { width: sourceWidth, height: sourceHeight },
-      canvas,
-      async (context, crop) => {
-        // Bound each synchronous draw and let cancellation and painting run between strips.
-        for (let y = 0; y < canvas.height; y += 64) {
-          await yieldPictureWork(signal);
-          const strip = Math.min(64, canvas.height - y);
-          context.drawImage(
-            image,
-            crop.x,
-            crop.y + (crop.height * y) / canvas.height,
-            crop.width,
-            (crop.height * strip) / canvas.height,
-            0,
-            y,
-            canvas.width,
-            strip
-          );
-        }
+    const result = await staticPictureJob(job, dimensions, canvas, async (context, crop) => {
+      // Bound each synchronous draw and let cancellation and painting run between strips.
+      for (let y = 0; y < canvas.height; y += 64) {
+        await yieldPictureWork(signal);
+        const strip = Math.min(64, canvas.height - y);
+        context.drawImage(
+          image,
+          crop.x,
+          crop.y + (crop.height * y) / canvas.height,
+          crop.width,
+          (crop.height * strip) / canvas.height,
+          0,
+          y,
+          canvas.width,
+          strip
+        );
       }
-    );
+    });
     signal.throwIfAborted();
     return result;
   } finally {

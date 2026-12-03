@@ -437,11 +437,19 @@ export function t3Restacker(
   ) => {
     const accepted = matchingResolution(saved, head);
     if (accepted.success) return accepted.data;
-    if (
-      (await journal.read('review-delivery.json')) &&
-      (await receipt(observed, 'review', head, signal))
-    )
+    const delivery = await journal.read('review-delivery.json');
+    if (delivery && (await receipt(observed, 'review', head, signal)))
       return { commit: head, classification: 'COMPLEX' as const };
+    if (
+      managed &&
+      !delivery &&
+      z.object({ commit: sha, classification: z.literal('COMPLEX') }).safeParse(saved).success
+    )
+      return {
+        phase: 'manual-recovery' as const,
+        active: false,
+        progress: 'Resolution head changed before focused review',
+      };
     return { progress: 'Recovery head changed; incomplete' };
   };
   const acceptResolution = async (

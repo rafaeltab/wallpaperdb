@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime, timezone
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ import runner
 
 
 BASE_SOURCES = ("runner-metadata.json", "runner-samples.jsonl", "github-job.json")
+PROFILES = ("full", "cpu-memory")
 SAMPLE_INTERVAL = 1
 
 
@@ -50,9 +52,9 @@ def new_directory():
 def start(profile):
     began = time.monotonic()
     directory = new_directory()
-    write_json(directory / "start.json", {"clock": clock(), "profile": profile})
+    write_json(directory / ".start.json", {"clock": clock(), "profile": profile})
     append_command("GITHUB_ENV", "CI_PERFORMANCE_CAPTURE_DIR", directory)
-    with (directory / "sampler.log").open("w") as log:
+    with (directory / ".sampler.log").open("w") as log:
         subprocess.Popen(
             [sys.executable, "-B", __file__, "sample", str(directory), profile],
             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
@@ -66,7 +68,7 @@ def sample_runner(directory, profile):
         write_json(directory / "runner-metadata.json", runner.metadata(paths, profile))
         next_tick = time.monotonic()
         with (directory / "runner-samples.jsonl").open("w", encoding="utf-8") as file:
-            while directory.is_dir() and not (directory / "stop").exists():
+            while directory.is_dir() and not (directory / ".stop").exists():
                 sample = {"clock": clock(), **runner.sample(paths, profile)}
                 file.write(json.dumps(sample, separators=(",", ":")) + "\n")
                 file.flush()
@@ -76,20 +78,30 @@ def sample_runner(directory, profile):
                 while next_tick < now:
                     next_tick += SAMPLE_INTERVAL
                 time.sleep(next_tick - now)
-        (directory / "sampler-stopped").touch()
+        (directory / ".sampler-stopped").touch()
     except Exception:
         if directory.is_dir():
-            (directory / "sampler-failed").touch()
+            (directory / ".sampler-failed").touch()
         raise
 
 
-def stop_runner(directory):
-    (directory / "stop").touch()
+def start_state(directory):
+    try:
+        state = json.loads((directory / ".start.json").read_text(encoding="utf-8"))
+        return state["clock"], state["profile"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return None, None
+
+
+def stop_runner(directory, started):
+    (directory / ".stop").touch()
+    if not started:
+        return False
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
-        if (directory / "sampler-stopped").exists():
+        if (directory / ".sampler-stopped").exists():
             return True
-        if (directory / "sampler-failed").exists():
+        if (directory / ".sampler-failed").exists():
             break
         time.sleep(0.05)
     warn("The runner sampler did not stop cleanly. Keeping available samples.")
@@ -152,14 +164,14 @@ def capture_job(directory):
         job = github_job()
         write_json(directory / "github-job.json", job)
         return job
-    except (OSError, KeyError, TypeError, ValueError):
+    except (HTTPException, OSError, KeyError, TypeError, ValueError):
         warn("GitHub job and step timings are unavailable.")
         return None
 
 
 def extra_sources():
     for name in os.environ.get("CAPTURE_SOURCE_FILES", "").split():
-        if re.fullmatch(r"[a-z0-9][a-z0-9._-]*\.jsonl?", name) and name != "manifest.json":
+        if re.fullmatch(r"[a-z0-9][a-z0-9._-]*\.jsonl?", name) and name not in (*BASE_SOURCES, "manifest.json"):
             yield name
         else:
             warn("Skipping an invalid extra source filename.")
@@ -175,12 +187,11 @@ def source_status(directory, name, status):
 def finish():
     began = time.monotonic()
     existing = os.environ.get("CI_PERFORMANCE_CAPTURE_DIR")
-    directory = Path(existing) if existing else new_directory()
-    start_record = directory / "start.json"
-    started = json.loads(start_record.read_text(encoding="utf-8")) if start_record.is_file() else None
-    stopped = stop_runner(directory) if started else False
+    directory = Path(existing) if existing and Path(existing).is_dir() else new_directory()
+    start_clock, profile = start_state(directory)
+    stopped = stop_runner(directory, start_clock is not None)
     job = capture_job(directory)
-    if not started:
+    if start_clock is None:
         warn("The runner sampler did not start.")
     source_states = dict.fromkeys((*BASE_SOURCES, *extra_sources()), "available")
     source_states["runner-samples.jsonl"] = "available" if stopped else "partial"
@@ -202,8 +213,8 @@ def finish():
         "commit_sha": os.environ.get("GITHUB_SHA"),
         "event": os.environ.get("GITHUB_EVENT_NAME"),
         "workload_status": os.environ.get("CAPTURE_WORKLOAD_STATUS"),
-        "clock_reference": started["clock"] if started else clock(),
-        "runner_profile": started["profile"] if started else None,
+        "clock_reference": start_clock or clock(),
+        "runner_profile": profile,
         "sources": sources,
     }
     eligibility = os.environ.get("CAPTURE_TURBO_CACHE_ELIGIBLE")
@@ -234,10 +245,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     start_parser = commands.add_parser("start")
-    start_parser.add_argument("profile", choices=["full", "cpu-memory"])
+    start_parser.add_argument("profile", choices=PROFILES)
     sample_parser = commands.add_parser("sample")
     sample_parser.add_argument("directory", type=Path)
-    sample_parser.add_argument("profile", choices=["full", "cpu-memory"])
+    sample_parser.add_argument("profile", choices=PROFILES)
     commands.add_parser("finish")
     args = parser.parse_args()
     if args.command == "start":

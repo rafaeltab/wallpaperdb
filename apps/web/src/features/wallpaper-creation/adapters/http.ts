@@ -77,13 +77,7 @@ async function request(url: string, init: RequestInit = {}, sourceManagement = f
     throw new Error(
       response.status === 401
         ? 'Your session expired. Sign in again.'
-        : response.status === 413
-          ? 'Image exceeds the current upload limit.'
-          : response.status === 422
-            ? 'Asset rejected this image under its current policy.'
-            : response.status === 409
-              ? 'This upload conflicts with its current state. Refresh its durable status before retrying.'
-              : 'The upload service is temporarily unavailable. Try again with the same file.'
+        : 'The upload service is temporarily unavailable. Try again with the same file.'
     );
   return response;
 }

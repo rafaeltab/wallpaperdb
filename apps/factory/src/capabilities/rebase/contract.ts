@@ -45,12 +45,16 @@ export interface RebaseSource {
     topic: string,
     oldBaseHeads: readonly string[]
   ): Effect.Effect<string | undefined, Unavailable>;
+  /** Replay the pinned topic range without changing the branch. Clean up after
+   * conflicts and retain the successful commit for publication from a saved checkpoint. */
   replay(
     comparison: ReplayComparison
   ): Effect.Effect<
     { kind: 'replayed'; head: string } | { kind: 'conflict' } | { kind: 'unsupported-history' },
     Unavailable
   >;
+  /** Atomically replace the remote branch only when its head equals expected.
+   * Lease rejection preserves the remote head for re-observation. */
   publish(
     branch: string,
     expected: string,

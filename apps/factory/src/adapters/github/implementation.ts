@@ -1,6 +1,10 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import { comparisonChanged, type CleanRebase } from '../../capabilities/rebase/index.js';
+import {
+  comparisonChanged,
+  matchesRebasedPull,
+  type CleanRebase,
+} from '../../capabilities/rebase/index.js';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { contextualPromise as githubPromise, runInContext } from './context.js';
 import { command } from '../../platform/index.js';
@@ -449,13 +453,7 @@ export function githubIssues(
         if (
           purpose ||
           (observed.kind === 'found' &&
-            rebases.some(
-              ({ url, head, branch, target }) =>
-                url === observed.url &&
-                head === observed.commit &&
-                branch === intent.branch &&
-                target === observed.base
-            ))
+            rebases.some((rebase) => matchesRebasedPull(rebase, intent.branch, observed)))
         )
           return observed;
         const blocked = yield* contextualPromise({

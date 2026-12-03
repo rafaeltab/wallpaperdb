@@ -1251,18 +1251,34 @@ it('creates fresh shared prerequisite evidence once per metadata collection', as
     expect(proofsRead).toBe(2);
   }));
 
-it('observes and retargets a managed rebase through the production request budget', () =>
+it('observes comparison history and retargets through the production request budget', () =>
   withGithub(async (host, stop) => {
+    const incompleteHistory = host.directory + '/incomplete-target-history';
     await host.nodeCommand(
       'gh',
       `
       const fs = require('node:fs');
       const target = ${JSON.stringify(host.directory + '/rebase-target')};
+      const incomplete = ${JSON.stringify(incompleteHistory)};
       const [, , noun, operation, number, ...args] = process.argv;
+      const baseRefName = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : 'old-base';
       if (noun === 'api' && operation === 'rate_limit') {
         console.log(JSON.stringify({ resources: Object.fromEntries(['core', 'graphql'].map(name =>
           [name, { limit: 7200, remaining: 7200, reset: Math.floor(Date.now()/1000) + 3600 }]
         )) }));
+      } else if (noun === 'api' && operation === 'graphql' && args.includes('number=42')) {
+        console.log(JSON.stringify({ data: { repository: { pullRequest: {
+          number: 42, state: 'OPEN', headRefOid: 'a'.repeat(40),
+          baseRefName, baseRefOid: 'b'.repeat(40),
+          timelineItems: {
+            pageInfo: { hasPreviousPage: fs.existsSync(incomplete) },
+            nodes: [{
+              __typename: 'BaseRefForcePushedEvent',
+              ref: { prefix: 'refs/heads/', name: 'old-base' },
+              beforeCommit: { oid: 'f'.repeat(40) },
+            }],
+          },
+        } } } }));
       } else if (noun === 'pr' && number === '42' &&
         args[args.indexOf('--repo') + 1] === 'rafaeltab/wallpaperdb') {
         if (operation === 'edit') {
@@ -1272,7 +1288,7 @@ it('observes and retargets a managed rebase through the production request budge
             number: 42, url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
             state: 'OPEN', isCrossRepository: false, headRefName: 'topic',
             headRefOid: 'a'.repeat(40), baseRefOid: 'b'.repeat(40),
-            baseRefName: fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : 'old-base',
+            baseRefName,
             statusCheckRollup: [],
           };
           const fields = args[args.indexOf('--json') + 1].split(',');
@@ -1289,7 +1305,13 @@ it('observes and retargets a managed rebase through the production request budge
       signal: stop.signal,
     });
     try {
-      await rebaseHostingContract(githubRebaseHosting(requests), 42, 'a'.repeat(40));
+      await rebaseHostingContract(
+        githubRebaseHosting(requests),
+        42,
+        'a'.repeat(40),
+        'f'.repeat(40),
+        () => writeFile(incompleteHistory, '')
+      );
     } finally {
       await requests.drain();
     }

@@ -2694,6 +2694,10 @@ it.each([
     reason: 'Unfinished included implementation is missing from rebase dependencies',
   },
   {
+    name: 'required code in the replayed topic’s previous destination',
+    reason: 'Unfinished included implementation is missing from rebase dependencies',
+  },
+  {
     name: 'unpublished included code outside the plan',
     reason: 'Included issue lacks a publication or action predecessor',
   },
@@ -2763,6 +2767,7 @@ it.each([
       const direct = name === 'unrelated direct PR';
       const separate = name === 'required code linked only through a separate rebase';
       const ordering = name === 'required code linked only by rebase ordering';
+      const replay = name === 'required code in the replayed topic’s previous destination';
       const moveB: ProposedAction = {
         id: 'move-b',
         kind: 'rebase',
@@ -2771,14 +2776,29 @@ it.each([
         topic: { kind: 'action', id: 'work-b' },
         destination: { kind: 'branch', branch: 'other-release' },
       };
+      const previousStack: ProposedAction = {
+        id: 'previous-stack',
+        kind: 'rebase',
+        reason: 'Stack A onto B before moving it elsewhere',
+        dependsOn: ['work-a', 'work-b'],
+        topic: { kind: 'action', id: 'work-a' },
+        destination: { kind: 'action', id: 'work-b' },
+      };
+      const topic = direct
+        ? { kind: 'pr' as const, pr: 44, head: base }
+        : { kind: 'action' as const, id: replay ? previousStack.id : 'work-a' };
       factory.proposeActions([
         ...(separate || ordering ? [moveB] : []),
+        ...(replay ? [previousStack] : []),
         {
           id: 'move-a',
           kind: 'rebase',
           reason: 'Move the topic to the release branch',
-          dependsOn: direct ? [] : ordering ? ['work-a', 'move-b'] : ['work-a'],
-          topic: direct ? { kind: 'pr', pr: 44, head: base } : { kind: 'action', id: 'work-a' },
+          dependsOn: [
+            ...(topic.kind === 'action' ? [topic.id] : []),
+            ...(ordering ? [moveB.id] : []),
+          ],
+          topic,
           destination: { kind: 'branch', branch: 'release' },
         },
         {
@@ -2787,7 +2807,9 @@ it.each([
             kind: 'action',
             id: 'move-a',
             issue: 1,
-            ...(name === 'untracked included code' || separate || ordering ? { includes: [2] } : {}),
+            ...(name === 'untracked included code' || separate || ordering || replay
+              ? { includes: [2] }
+              : {}),
             ...(name === 'unpublished included code outside the plan' ||
             name === 'closed included issue without a publication' ||
             name === 'included issue with ambiguous publications'
@@ -2854,13 +2876,86 @@ it('accepts unfinished code supplied through a rebase destination chain', async 
         base: { kind: 'action', id: 'move-a', issue: 1, includes: [2] },
       },
     ]);
-    const transitive = await factory.runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()));
+    const transitive = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
     expect(transitive.rejected).toEqual([]);
     expect(transitive.additions?.map(({ id }) => id)).toEqual(['move-b', 'move-a', 'consumer']);
   } finally {
     await factory.runtime.dispose();
   }
 });
+
+it.each(['destination', 'topic'] as const)(
+  'checks inherited code when C is the rebase %s',
+  async (role) => {
+    const factory = fixture();
+    const cIsDestination = role === 'destination';
+    try {
+      await factory.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 2, allowance: 4, paused: false })
+      );
+      factory.proposeActions([
+        implementationAction('work-a', 1),
+        implementationAction('work-b', 2),
+      ]);
+      await factory.run((scheduler) => scheduler.tick(base));
+      factory.proposeActions([
+        {
+          id: 'move-b',
+          kind: 'rebase',
+          reason: 'Prepare B as the base for C',
+          dependsOn: ['work-b'],
+          topic: { kind: 'action', id: 'work-b' },
+          destination: { kind: 'branch', branch: 'release' },
+        },
+        {
+          ...implementationAction('work-c', 3, ['move-b']),
+          base: { kind: 'action', id: 'move-b', issue: 2 },
+        },
+        {
+          id: 'stack',
+          kind: 'rebase',
+          reason: 'Stack the two published PRs',
+          dependsOn: ['work-a', 'work-c'],
+          topic: { kind: 'action', id: cIsDestination ? 'work-a' : 'work-c' },
+          destination: { kind: 'action', id: cIsDestination ? 'work-c' : 'work-a' },
+        },
+        {
+          ...implementationAction('consumer', 4, ['stack']),
+          base: {
+            kind: 'action',
+            id: 'stack',
+            issue: cIsDestination ? 1 : 3,
+            includes: cIsDestination ? [2, 3] : [1, 2],
+          },
+        },
+      ]);
+      const preview = await factory.runtime.runPromise(
+        Effect.flatMap(Plan, (plan) => plan.preview())
+      );
+      if (cIsDestination) {
+        expect(preview.rejected).toEqual([]);
+        expect(preview.additions?.map(({ id }) => id)).toEqual([
+          'move-b',
+          'work-c',
+          'stack',
+          'consumer',
+        ]);
+      } else {
+        expect(preview.rejected).toEqual([
+          {
+            issue: 0,
+            reason: 'Unfinished included implementation is missing from rebase dependencies',
+          },
+        ]);
+        expect(preview.additions).toEqual([]);
+      }
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
 
 it('uses a retained direct PR rebase with verified ownership while CI is pending', async () => {
   const factory = fixture();
@@ -2907,7 +3002,8 @@ it('uses a retained direct PR rebase with verified ownership while CI is pending
         base: { kind: 'action', id: 'move', issue: 1 },
       },
     ]);
-    const preview = () => factory.runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()));
+    const preview = () =>
+      factory.runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()));
     const unknownOwner = await preview();
     expect(unknownOwner.rejected).toContainEqual({
       issue: 0,

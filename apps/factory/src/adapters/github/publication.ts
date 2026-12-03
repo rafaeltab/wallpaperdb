@@ -53,22 +53,38 @@ export function publication(
       try: async (signal) => {
         const fields = purpose ? comparisonFields : publicationFields;
         const managed = rebases.find(({ branch }) => branch === intent.branch);
-        const binding = managed ?? known;
-        const prs = await findPublications(gh, intent.branch, base, binding, fields, signal);
+        const prs = managed
+          ? [
+              await gh(
+                [
+                  'pr',
+                  'view',
+                  String(managed.pr),
+                  '--repo',
+                  'rafaeltab/wallpaperdb',
+                  '--json',
+                  fields,
+                ],
+                signal
+              ),
+            ]
+          : await findPublications(gh, intent.branch, base, known, fields, signal);
         if (prs.length === 0) return { kind: 'absent' as const };
         if (prs.length !== 1) return { kind: 'ambiguous' as const };
         const target = comparisonSchema.parse(prs[0]);
-        if (!matches(target, intent.branch) || unexpectedTarget(target, base, binding))
+        if (
+          !matches(target, intent.branch) ||
+          (managed ? target.url !== managed.url : unexpectedTarget(target, base, known))
+        )
           return { kind: 'ambiguous' as const };
-        const lineage =
-          managed && target.url === managed.url
-            ? rebaseLineage(rebases, {
-                pr: managed.pr,
-                branch: intent.branch,
-                head: target.headRefOid,
-                target: target.baseRefName,
-              })
-            : [];
+        const lineage = managed
+          ? rebaseLineage(rebases, {
+              pr: managed.pr,
+              branch: intent.branch,
+              head: target.headRefOid,
+              target: target.baseRefName,
+            })
+          : [];
         const latest = lineage[0];
         const origin = lineage.at(-1)?.previousHead;
         const priorReview =

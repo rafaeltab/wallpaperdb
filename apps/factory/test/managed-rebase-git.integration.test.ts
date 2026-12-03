@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Deferred, Effect, Fiber } from 'effect';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { gitRebaseSource } from '../src/adapters/git/index.js';
-import { rebaseLeaseContract } from './fixtures/rebase-contract.js';
+import { rebaseSourceContract } from './fixtures/rebase-contract.js';
 import { command, commands } from '../src/platform/index.js';
 
 async function repository() {
@@ -74,15 +74,15 @@ it('retains the old fork point when the parent PR has already been rebased', asy
   expect(await git(['diff', '--name-only', parent.head, child.head])).toBe('topic');
 });
 
-rebaseLeaseContract(async () => {
+rebaseSourceContract(async () => {
   const { git, boundary, expectedHead, onto, commit, source } = await repository();
-  const result = await Effect.runPromise(source.replay({ boundary, expectedHead, onto }));
-  if (result.kind !== 'replayed') throw new Error('Replay failed');
   return {
     source,
     branch: 'topic',
-    old: expectedHead,
-    replayed: result.head,
+    expectedHead,
+    oldBase: boundary,
+    onto,
+    conflictingDestination: () => commit('topic', 'different content'),
     concurrentPush: async () => {
       await git(['switch', 'topic']);
       const otherHead = await commit('another-writer');

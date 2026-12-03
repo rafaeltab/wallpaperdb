@@ -1455,6 +1455,16 @@ export async function runProtocol(
       } else if (
         args[0] === 'pr' &&
         args[1] === 'view' &&
+        args.some((arg) => arg.startsWith('url,headRefName,baseRefName,headRefOid')) &&
+        config.prs
+      ) {
+        const url = `https://github.com/rafaeltab/wallpaperdb/pull/${args[2]}`;
+        const pr = config.prs.find((candidate: { url: string }) => candidate.url === url);
+        if (!pr) throw new Error('No matching PR');
+        reply(pr);
+      } else if (
+        args[0] === 'pr' &&
+        args[1] === 'view' &&
         args.includes('url,headRefOid,headRefName,baseRefName,baseRefOid,state') &&
         (config.prs?.length || existsSync(join(config.directory, 'pr.json')))
       )

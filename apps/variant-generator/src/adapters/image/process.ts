@@ -33,6 +33,19 @@ export function inspectImage(bytes: Uint8Array) {
   );
 }
 
+function decodeImageOutput(output: Buffer, target?: EncodingOptions): EncodedImage | undefined {
+  const validLength = target
+    ? output.length > dimensionFrameBytes
+    : output.length === dimensionFrameBytes;
+  if (!validLength) return undefined;
+  const width = output.readUInt32BE(0);
+  const height = output.readUInt32BE(4);
+  if (width <= 0 || height <= 0 || (target && (width > target.width || height > target.height))) {
+    return undefined;
+  }
+  return { bytes: output.subarray(dimensionFrameBytes), width, height };
+}
+
 /** Own the operating-system process until close, including interrupted execution. */
 function runImage(
   bytes: Uint8Array,
@@ -81,18 +94,8 @@ function runImage(
             )
           );
         } else {
-          const output = Buffer.concat(chunks);
-          const width = output.length >= dimensionFrameBytes ? output.readUInt32BE(0) : 0;
-          const height = output.length >= dimensionFrameBytes ? output.readUInt32BE(4) : 0;
-          if (
-            width <= 0 ||
-            height <= 0 ||
-            (!inspection &&
-              (output.length <= dimensionFrameBytes ||
-                width > options.width ||
-                height > options.height)) ||
-            (inspection && output.length !== dimensionFrameBytes)
-          ) {
+          const output = decodeImageOutput(Buffer.concat(chunks), inspection ? undefined : options);
+          if (!output) {
             resume(
               Effect.fail(
                 new GenerationUnavailable({
@@ -102,7 +105,7 @@ function runImage(
               )
             );
           } else {
-            resume(Effect.succeed({ bytes: output.subarray(dimensionFrameBytes), width, height }));
+            resume(Effect.succeed(output));
           }
         }
       });

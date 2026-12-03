@@ -5654,11 +5654,14 @@ it.each(['scheduler probe', 'owning read'] as const)(
                 attemptedChecks: ['Build, Lint, and Test'],
                 failingChecks: ['Build, Lint, and Test'],
                 failureObservedRevision: state.revision,
-                advancedFailure: {
-                  head: 'd'.repeat(40),
-                  checks: ['Build, Lint, and Test'],
-                  observedRevision: state.revision,
-                },
+                failedHead: 'd'.repeat(40),
+                advancedFailures: [
+                  {
+                    head: 'd'.repeat(40),
+                    checks: ['Build, Lint, and Test'],
+                    observedRevision: state.revision,
+                  },
+                ],
               },
               later,
               {
@@ -5908,7 +5911,7 @@ it('retains a failed check excluded at publication until that check passes on th
   };
   const f = fixture(undefined, {}, undefined, {
     observe: () => Effect.sync(() => current),
-    run: () => Effect.succeed('pending'),
+    run: () => Effect.succeed(current.kind === 'passing' ? 'parked' : 'pending'),
   });
   const tick = () => f.run((scheduler) => scheduler.tick(base));
   const updatePolicy = (ignoredCiChecks: readonly string[]) => {
@@ -5939,8 +5942,12 @@ it('retains a failed check excluded at publication until that check passes on th
       )
     ).toBe(true);
     await tick();
-    expect(await updatePolicy([name])).toBe('saved');
     current = { kind: 'passing', head, checks: passed };
+    await tick();
+    expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'queued' });
+    expect(failures()).toEqual([{ pr: 42, head, checks: [name] }]);
+    expect(await updatePolicy([name])).toBe('saved');
+    current = { ...current, ignored: [name] };
     await tick();
     expect(f.snapshot().actions?.at(-1)).toMatchObject({
       state: 'published',
@@ -5998,6 +6005,89 @@ it('does not replan when a pending repair only advances its passing-CI probe', a
     await tick();
     expect(plans).toBe(1);
     expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'queued' });
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it('preserves a repair and its dependent when applicability changes during worker shutdown', async () => {
+  const head = 'c'.repeat(40);
+  const name = 'E2E Tests';
+  let stopping = false;
+  let duringFinalObservation: Effect.Effect<void, Unavailable> = Effect.void;
+  let observation: Effect.Success<ReturnType<CiRepair['observe']>> = {
+    kind: 'failed',
+    head,
+    checks: [name],
+  };
+  const f = fixture(undefined, {}, undefined, {
+    observe: () => Effect.as(duringFinalObservation, observation),
+    run: () =>
+      Effect.sync(() => {
+        if (!stopping) return 'pending';
+        duringFinalObservation = Effect.promise(() => configure([name]));
+        return { kind: 'stopped' as const, attemptedChecks: [name] };
+      }),
+  });
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  const configure = async (ignoredCiChecks: readonly string[]) => {
+    const state = f.snapshot();
+    expect(
+      await f.run((scheduler) =>
+        scheduler.configure({
+          revision: state.controlsRevision ?? state.revision,
+          concurrency: 1,
+          allowance: 1,
+          paused: false,
+          ignoredCiChecks,
+        })
+      )
+    ).toBe('saved');
+  };
+  try {
+    await configure([]);
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [repairSource(head, 'moved', 'main', 'new-base', base, state.revision + 1)],
+        })
+      )
+    ).toBe(true);
+    await tick();
+    const active = f.snapshot();
+    const repair = active.actions?.at(-1)?.action;
+    if (repair?.kind !== 'ci-repair') throw new Error('Missing repair');
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...active,
+          revision: active.revision + 1,
+          actions: [
+            ...(active.actions ?? []),
+            { action: implementationAction('consumer', 2, [repair.id]), state: 'queued' },
+          ],
+        })
+      )
+    ).toBe(true);
+    stopping = true;
+    await tick();
+    expect(f.snapshot().ignoredCiChecks).toEqual([name]);
+    expect(f.snapshot().actions?.slice(-2)).toMatchObject([
+      { state: 'queued', action: { id: repair.id } },
+      { state: 'queued', action: { id: 'consumer' } },
+    ]);
+    duringFinalObservation = Effect.void;
+    observation = { kind: 'passing', head, checks: ['Build, Lint, and Test'], ignored: [name] };
+    await tick();
+    expect(f.snapshot().actions?.find(({ action }) => action.id === repair.id)).toMatchObject({
+      state: 'published',
+      result: { head },
+    });
   } finally {
     await f.runtime.dispose();
   }
@@ -6154,7 +6244,7 @@ it.each(['same', 'distinct'] as const)(
         {
           state: 'failed',
           action: { head },
-          advancedFailure: { head: advanced, checks: [second] },
+          advancedFailures: [{ head: advanced, checks: [second] }],
         },
         ...(failure === 'distinct'
           ? [
@@ -6189,6 +6279,87 @@ it.each(['same', 'distinct'] as const)(
     }
   }
 );
+
+it('recognizes each verified repair head after restart when the PR returns to an earlier head', async () => {
+  const head = 'c'.repeat(40);
+  const earlier = 'd'.repeat(40);
+  const later = 'e'.repeat(40);
+  const first = 'E2E Tests';
+  const second = 'Container E2E Tests';
+  const third = 'Build, Lint, and Test';
+  let currentHead = head;
+  let passing = false;
+  const started = new Set<string>();
+  const f = fixture(undefined, {}, undefined, {
+    observe: (comparison, active) =>
+      Effect.sync(() => {
+        if (!active && comparison.head !== currentHead)
+          return {
+            kind: 'superseded' as const,
+            live: { head: currentHead, branch: comparison.branch, target: comparison.target },
+          };
+        if (passing) return { kind: 'passing' as const, head: currentHead, checks: [third] };
+        const check = currentHead === head ? first : currentHead === earlier ? second : third;
+        return { kind: 'failed' as const, head: currentHead, checks: [check] };
+      }),
+    run: (repair) =>
+      Effect.sync(() => {
+        started.add(repair.head);
+        return 'pending';
+      }),
+  });
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [repairSource(head, 'moved', 'main', 'new-base', base, state.revision + 1)],
+        })
+      )
+    ).toBe(true);
+    await tick();
+    currentHead = earlier;
+    await tick();
+    currentHead = later;
+    await tick();
+    passing = true;
+    await tick();
+    expect(f.snapshot().actions?.at(-1)).toMatchObject({
+      state: 'published',
+      result: { head: later },
+      advancedFailures: [
+        { head: earlier, checks: [second] },
+        { head: later, checks: [third] },
+      ],
+    });
+    await f.reopen();
+    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toContainEqual({
+      pr: 42,
+      head: earlier,
+      checks: [second],
+    });
+    currentHead = earlier;
+    passing = false;
+    await tick();
+    await tick();
+    expect(f.snapshot().actions?.at(-1)).toMatchObject({
+      state: 'running',
+      action: { head: earlier, dependsOn: ['moved'] },
+      failingChecks: [second],
+    });
+    expect([...started]).toEqual([head, earlier]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
 
 it.each(['same check', 'distinct check', 'changed policy', 'advanced head'] as const)(
   'rechecks a delayed passing CI observation after new evidence for %s',
@@ -6266,7 +6437,7 @@ it.each(['same check', 'distinct check', 'changed policy', 'advanced head'] as c
         await tick();
         expect(f.snapshot().actions?.at(-1)).toMatchObject({
           state: 'running',
-          advancedFailure: { head: changedHead },
+          advancedFailures: [{ head: changedHead }],
         });
       } else {
         expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'failed' });

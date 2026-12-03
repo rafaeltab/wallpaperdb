@@ -187,13 +187,12 @@ async function openPrerequisite(
       );
   }
   const failures = await runInContext(config.ciFailures ?? Effect.succeed([]), signal);
-  const knownFailure = failures.some(
-    ({ pr, head, checks }) =>
-      pr === assertion.pr &&
-      head === current.headRefOid &&
-      checks.some((name) => !ignored.includes(name))
+  const knownFailures = failures.flatMap(({ pr, head, checks }) =>
+    pr === assertion.pr && head === current.headRefOid
+      ? checks.filter((name) => !ignored.includes(name))
+      : []
   );
-  if (!valid(assertion, current, evidence, ignored, lineage, knownFailure)) return null;
+  if (!valid(assertion, current, evidence, ignored, lineage, knownFailures)) return null;
   if (config.fetchIncludedCode)
     await command(
       'git',
@@ -306,7 +305,7 @@ function valid(
   body: string,
   ignored: readonly string[],
   lineage: readonly PublishedRebase[],
-  knownFailure: boolean
+  knownFailures: readonly string[]
 ) {
   const original = lineage.at(-1)?.previousHead;
   const reviewed = lineage.length
@@ -315,6 +314,7 @@ function valid(
   const accepted =
     current.headRefOid === assertion.commit ||
     lineage.some(({ previousHead }) => previousHead === assertion.commit);
+  const checks = rebaseChecks(current.statusCheckRollup);
 
   return (
     /^[a-f0-9]{40}$/.test(assertion.commit) &&
@@ -327,11 +327,10 @@ function valid(
       : /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName)) &&
     (recordedEvidence(body, current.url, assertion.commit) ||
       (lineage.length > 0 && recordedEvidence(body, current.url, reviewed))) &&
-    usableChecks(
-      rebaseChecks(current.statusCheckRollup),
-      knownFailure ? [] : reusableChecks(lineage),
-      ignored
-    )
+    knownFailures.every((name) =>
+      checks.some((check) => check.name === name && check.state === 'passed')
+    ) &&
+    usableChecks(checks, knownFailures.length ? [] : reusableChecks(lineage), ignored)
   );
 }
 function recordedEvidence(body: string, url: string, commit: string) {

@@ -127,19 +127,19 @@ const publishedRebase = z
   })
   .strict();
 
+const advancedCiFailure = z
+  .object({
+    head,
+    checks: z.array(z.string()),
+    observedRevision: z.number().int().nonnegative().safe().optional(),
+  })
+  .strict();
 const actionFields = {
   action: planActionSchema,
   failingChecks: z.array(z.string()).optional(),
   failureObservedRevision: z.number().int().nonnegative().safe().optional(),
   ciPassProbe: z.number().int().nonnegative().safe().optional(),
-  advancedFailure: z
-    .object({
-      head,
-      checks: z.array(z.string()),
-      observedRevision: z.number().int().nonnegative().safe().optional(),
-    })
-    .strict()
-    .optional(),
+  advancedFailures: z.array(advancedCiFailure).optional(),
   repairSlot: z.literal(true).optional(),
 };
 export const actionRecordSchema = z.discriminatedUnion('state', [
@@ -179,6 +179,7 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
       state: z.literal('failed'),
       reason: z.string(),
       attemptedChecks: z.array(z.string()).optional(),
+      failedHead: head.optional(),
     })
     .strict(),
 ]);

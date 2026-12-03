@@ -457,14 +457,13 @@ export function comparable(input: PlanningInput) {
           ({
             ciPassProbe: _probe,
             failureObservedRevision: _failure,
-            advancedFailure,
+            advancedFailures,
             ...record
           }) => ({
             ...record,
-            advancedFailure: advancedFailure && {
-              head: advancedFailure.head,
-              checks: advancedFailure.checks,
-            },
+            advancedFailures: advancedFailures
+              ?.map(({ head, checks }) => ({ head, checks }))
+              .sort((left, right) => left.head.localeCompare(right.head)),
             ...(record.state === 'published' && {
               repairObservedRevision: undefined,
               repairObservedHead: undefined,

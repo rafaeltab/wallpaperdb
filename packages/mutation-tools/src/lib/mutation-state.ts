@@ -64,6 +64,7 @@ export const isMutationToolInput = (file: string) =>
 	) ||
 	file.startsWith("patches/") ||
 	file.startsWith("packages/mutation-tools/src/") ||
+	file.startsWith("packages/mutation-tools/bin/") ||
 	file === "packages/mutation-tools/package.json" ||
 	file === "scripts/lib/docker-queue.ts" ||
 	/^scripts\/(?:lib\/)?mutation/.test(file);

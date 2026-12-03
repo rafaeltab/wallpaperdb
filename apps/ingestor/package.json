@@ -22,6 +22,7 @@
     "check": "biome check --write .",
     "test": "vitest run",
     "test:unit": "vitest run --project=ingestor-unit --coverage.reportsDirectory=coverage/unit",
+    "test:mutation": "wallpaperdb-mutation",
     "test:integration": "vitest run --project=ingestor-integration --project=ingestor-instrumentation --coverage.reportsDirectory=coverage/integration",
     "test:watch": "turbo watch test --filter=@wallpaperdb/ingestor",
     "db:generate": "drizzle-kit generate",

@@ -281,6 +281,12 @@
             "dependsOn": [
                 "^build"
             ],
+            "passThroughEnv": [
+                "DOCKER_VALIDATION_LOCK_FILE",
+                "E2E_LOCK_FILE",
+                "MUTATION_REDIS_ISOLATED",
+                "MUTATION_REDIS_RESET_FAILURE"
+            ],
             "outputs": [
                 "reports/mutation/**"
             ]

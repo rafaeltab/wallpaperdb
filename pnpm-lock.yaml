@@ -43,6 +43,9 @@ importers:
       '@wallpaperdb/crap-typescript-core':
         specifier: workspace:*
         version: link:packages/crap-typescript-core
+      '@wallpaperdb/mutation-tools':
+        specifier: workspace:*
+        version: link:packages/mutation-tools
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:scripts

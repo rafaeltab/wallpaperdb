@@ -17,7 +17,7 @@ on:
         options: [all, unit, integration]
         default: all
       budget:
-        description: Aggregate mutation execution seconds, at most 3600
+        description: Aggregate Turbo runtime in seconds, at most 3600, plus shutdown
         type: number
         default: 3600
       package:
@@ -152,10 +152,9 @@ jobs:
           fi
           if [[ -n "$IMPORT_RUN" ]]; then args+=(--baseline /tmp/mutation-import/checkpoint.json --offline); fi
           if [[ "$RESET_FAILURE_INPUT" == true ]]; then export MUTATION_REDIS_RESET_FAILURE=1; fi
-          # Every forwarded value is one validated shell word. The coordinator
-          # prepares each selected workspace and runs its stages within the budget.
+          # CI owns the shared deadline across workspace Turbo tasks.
           set +e
-          make test-mutation ARGS="${args[*]}"
+          node packages/mutation-tools/src/mutation-ci.ts "${args[@]}"
           status=$?
           set -e
           report=reports/mutation/summary.json

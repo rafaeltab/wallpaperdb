@@ -8,11 +8,17 @@ export function runBounded(
 		budgetMs,
 		graceMs = 15_000,
 		failureSignal,
+		gracefulSignal = "SIGINT",
+		onStop,
+		onForce,
 		...options
 	}: import("node:child_process").SpawnOptions & {
 		budgetMs: number;
 		graceMs?: number;
 		failureSignal?: AbortSignal;
+		gracefulSignal?: NodeJS.Signals;
+		onStop?: (pid: number) => void;
+		onForce?: (pid: number) => void;
 	},
 ) {
 	if (!Number.isFinite(budgetMs) || budgetMs <= 0)
@@ -42,12 +48,20 @@ export function runBounded(
 				if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
 			}
 		};
+		let forced = false;
+		const force = () => {
+			if (!child.pid || forced) return;
+			forced = true;
+			if (outcome) onForce?.(child.pid);
+			signal("SIGKILL", true);
+		};
 		const stop = (reason: string) => {
 			if (outcome) return;
 			outcome = reason;
 			// Signal Stryker first. Its handler writes the incremental report before exiting.
-			signal("SIGINT");
-			grace = setTimeout(() => signal("SIGKILL", true), graceMs);
+			if (child.pid) onStop?.(child.pid);
+			signal(gracefulSignal);
+			grace = setTimeout(force, graceMs);
 		};
 		const interrupt = () => stop("cancelled");
 		const fail = () => stop("failed");
@@ -61,7 +75,7 @@ export function runBounded(
 			process.removeListener("SIGINT", interrupt);
 			process.removeListener("SIGTERM", interrupt);
 			failureSignal?.removeEventListener("abort", fail);
-			if (child.pid) signal("SIGKILL", true);
+			force();
 		};
 		child.once("error", (error) => {
 			cleanup();

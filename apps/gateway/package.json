@@ -20,7 +20,7 @@
     "check-types": "tsc --noEmit",
     "check": "biome check --write .",
     "test": "vitest run --project='!gateway-coverage-probe'",
-    "test:mutation": "node ../../packages/mutation-tools/src/mutation.ts --package gateway",
+    "test:mutation": "wallpaperdb-mutation",
     "test:unit": "vitest run --project=gateway-unit --coverage.reportsDirectory=coverage/unit",
     "test:integration": "vitest run --project=gateway-integration --project=gateway-search --project=gateway-instrumentation --coverage.reportsDirectory=coverage/integration",
     "test:watch": "turbo watch test --filter=@wallpaperdb/gateway",

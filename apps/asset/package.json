@@ -22,6 +22,7 @@
     "check": "biome check --write .",
     "test": "vitest run",
     "test:unit": "vitest run --config vitest.unit.config.ts",
+    "test:mutation": "wallpaperdb-mutation",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:attachment-fixture": "node dist/compiled/test/fixtures/attachment-server.js",
     "test:watch": "turbo watch test --filter=@wallpaperdb/asset",

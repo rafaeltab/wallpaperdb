@@ -29,6 +29,7 @@
     "db:studio": "drizzle-kit studio",
     "format:files": "biome format --write",
     "test:unit": "vitest run",
+    "test:mutation": "wallpaperdb-mutation",
     "test:all": "vitest run --config vitest.all.config.ts"
   },
   "dependencies": {

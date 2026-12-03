@@ -22,6 +22,7 @@
     "lint": "biome lint --error-on-warnings .",
     "test": "vitest run",
     "test:unit": "vitest run",
+    "test:mutation": "wallpaperdb-mutation",
     "check-types": "tsc --noEmit"
   },
   "dependencies": {

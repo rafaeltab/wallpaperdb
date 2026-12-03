@@ -25,6 +25,7 @@
     },
     "devDependencies": {
         "@wallpaperdb/coverage-tools": "workspace:*",
+        "@wallpaperdb/mutation-tools": "workspace:*",
         "@types/node": "^26.0.1",
         "@vitest/coverage-v8": "5.0.2",
         "@vitest/ui": "5.0.2",

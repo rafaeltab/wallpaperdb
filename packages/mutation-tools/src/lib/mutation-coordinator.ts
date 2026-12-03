@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { catalog } from "./mutation-catalog.ts";
 import {
@@ -26,53 +26,8 @@ import {
 } from "./mutation-results.ts";
 import { downloadCheckpoint } from "./mutation-remote.ts";
 import { acquireMutationLock } from "./mutation-lock.ts";
-import { runBounded } from "./mutation-process.ts";
 import { parseSurvivorLimit } from "./mutation-survivors.ts";
 import type { Baseline, Mutant } from "./mutation-types.ts";
-
-type WorkspacePreparation = Awaited<ReturnType<typeof runBounded>> & {
-	elapsedSeconds: number;
-	error?: string;
-};
-
-async function prepareWorkspace(
-	root: string,
-	workspace: string,
-	availableMs: number,
-): Promise<WorkspacePreparation> {
-	const start = performance.now();
-	const graceMs = Math.min(15_000, Math.max(0, Math.floor(availableMs / 4)));
-	const packageName = workspace.split("/").at(-1);
-	// The mutation sandbox instruments workspace source. Only dependencies need compiled output.
-	const filter = `--filter=@wallpaperdb/${packageName}^...`;
-	try {
-		const result =
-			availableMs - graceMs >= 500
-				? await runBounded(
-						"make",
-						[
-							"build",
-							`PACKAGE=${packageName}`,
-							`TURBO_FLAGS=${filter} --concurrency=1`,
-						],
-						{
-							cwd: root,
-							budgetMs: availableMs - graceMs,
-							graceMs,
-						},
-					)
-				: { outcome: "budget-exhausted", code: null, signal: null };
-		return { ...result, elapsedSeconds: (performance.now() - start) / 1000 };
-	} catch (error) {
-		return {
-			outcome: "failed",
-			code: null,
-			signal: null,
-			error: error instanceof Error ? error.message : String(error),
-			elapsedSeconds: (performance.now() - start) / 1000,
-		};
-	}
-}
 
 type MutationJob = ReturnType<typeof catalog>["jobs"][number];
 type ReadBaseline = (
@@ -186,7 +141,7 @@ function summarize(
 	return workspaces;
 }
 
-function readOptions(hosted: boolean) {
+function readOptions(hosted: boolean, workspace?: string) {
 	const { values } = parseArgs({
 		options: {
 			package: { type: "string" },
@@ -205,7 +160,11 @@ function readOptions(hosted: boolean) {
 			survivors: { type: "string" },
 		},
 	});
-	const packages = values.package?.split(",");
+	const packages = workspace
+		? [basename(workspace)]
+		: values.package?.split(",");
+	if (workspace && values.package)
+		throw new Error("The current workspace supplies the package selection");
 	const survivorLimit = parseSurvivorLimit(values.survivors, packages);
 	const scope = values.scope ?? (survivorLimit ? "all" : "changed");
 	validateMode(scope, values.suite, survivorLimit, values);
@@ -227,6 +186,10 @@ function readOptions(hosted: boolean) {
 type Options = ReturnType<typeof readOptions>;
 type Catalog = ReturnType<typeof catalog>;
 type Visit = Awaited<ReturnType<typeof runStage>>;
+export type MutationStageRunner = (
+	request: Parameters<typeof runStage>[0],
+	deadline: number,
+) => Promise<Pick<Visit, "summary" | "evidence">>;
 type IndexedMutant = Mutant & { file: string };
 type RunSummary = {
 	outcome: string;
@@ -247,11 +210,7 @@ type RunSummary = {
 	diagnostic?: string;
 	error?: string;
 	workspaces?: ReturnType<typeof summarize>;
-	selectedWorkspaces?: Array<
-		ReturnType<typeof summarize>[number] & {
-			preparation?: WorkspacePreparation;
-		}
-	>;
+	selectedWorkspaces?: ReturnType<typeof summarize>;
 	survivors?: { limit: number; mutants: ReturnType<typeof combineStages> };
 	processed?: number;
 	total?: number;
@@ -490,7 +449,9 @@ class MutationRun {
 	private scheduling: CheckpointScheduling = { cursor: null, attempts: {} };
 	private readonly baselines = new Map<string, Baseline | null>();
 	private readonly diagnosticEvidence = new Map<string, StageEvidence>();
-	private readonly preparation = new Map<string, WorkspacePreparation>();
+	private readonly executeStage: MutationStageRunner;
+	private readonly ci: boolean;
+	private readonly workspace: string | undefined;
 	private readonly survivorIds: string[] = [];
 	private readonly cancellation = new AbortController();
 	private cancelled = false;
@@ -502,19 +463,29 @@ class MutationRun {
 		jobs: MutationJob[],
 		options: Options,
 		invocationStart: number,
+		executeStage: MutationStageRunner | undefined,
+		workspace: string | undefined,
 	) {
 		this.root = root;
 		this.full = full;
 		this.jobs = jobs;
 		this.options = options;
 		this.invocationStart = invocationStart;
+		this.ci = executeStage !== undefined;
+		this.workspace = workspace;
+		this.executeStage = executeStage ?? runStage;
 		const { survivorLimit, budgetMs, files, scope } = options;
-		this.publicationReserveMs = Math.min(15_000, Math.floor(budgetMs / 5));
+		this.publicationReserveMs = this.ci
+			? 0
+			: Math.min(15_000, Math.floor(budgetMs / 5));
 		this.advancesSchedule =
-			!survivorLimit && jobs.length === full.jobs.length && !files;
+			!workspace &&
+			!survivorLimit &&
+			jobs.length === full.jobs.length &&
+			!files;
 		this.output = survivorLimit
 			? join(root, jobs[0].workspace, "reports/mutation/survivors")
-			: join(root, "reports/mutation");
+			: join(root, workspace ?? ".", "reports/mutation");
 		mkdirSync(this.output, { recursive: true });
 		this.run = mkdtempSync(join(this.output, "run-"));
 		this.summary = {
@@ -610,19 +581,8 @@ class MutationRun {
 	private observeOutcome(outcome: string | undefined) {
 		if (outcome === "failed") this.summary.outcome = "failed";
 		if (outcome === "cancelled") this.cancelled = true;
-	}
-
-	private async prepareWorkspace(job: MutationJob, deadline: number) {
-		if (!this.preparation.has(job.workspace)) {
-			const prepared = await prepareWorkspace(
-				this.root,
-				job.workspace,
-				Math.min(this.options.quantumMs, deadline - performance.now()),
-			);
-			this.preparation.set(job.workspace, prepared);
-			this.observeOutcome(prepared.outcome);
-		}
-		return this.preparation.get(job.workspace)?.outcome === "completed";
+		if (outcome === "ci-deadline" && this.summary.outcome !== "failed")
+			this.summary.outcome = "incomplete";
 	}
 
 	private unitJobFor(job: MutationJob) {
@@ -662,28 +622,33 @@ class MutationRun {
 		unitMutants: IndexedMutant[],
 	) {
 		const remaining = deadline - performance.now();
-		const visitMs = Math.min(this.options.quantumMs, remaining);
+		const visitMs = this.ci
+			? this.options.quantumMs
+			: Math.min(this.options.quantumMs, remaining);
 		const graceMs = Math.min(15_000, Math.floor(visitMs / 4));
-		if (visitMs - graceMs < 500) {
+		if (remaining < 500 || visitMs - graceMs < 500) {
 			if (this.advancesSchedule) this.scheduling.cursor = job.id;
 			return;
 		}
 		console.log(
 			`Mutation stage ${job.id}; ${(visitMs / 1000).toFixed(2)}s slice including ${(graceMs / 1000).toFixed(2)}s shutdown; ${(remaining / 1000).toFixed(1)}s aggregate budget remaining`,
 		);
-		return runStage({
-			...job,
-			root: this.root,
-			unit: unit?.report,
-			shouldCancel: this.isCancelled,
-			signal: this.cancellation.signal,
-			budgetMs: visitMs - graceMs,
-			graceMs,
-			output: this.options.survivorLimit
-				? join(this.output, job.suite)
-				: join(this.root, job.workspace, "reports/mutation", job.suite),
-			survivors: this.searchFor(job, unitMutants),
-		});
+		return this.executeStage(
+			{
+				...job,
+				root: this.root,
+				unit: unit?.report,
+				shouldCancel: this.isCancelled,
+				signal: this.cancellation.signal,
+				budgetMs: visitMs - graceMs,
+				graceMs,
+				output: this.options.survivorLimit
+					? join(this.output, job.suite)
+					: join(this.root, job.workspace, "reports/mutation", job.suite),
+				survivors: this.searchFor(job, unitMutants),
+			},
+			deadline,
+		);
 	}
 
 	private async stageWithLease(
@@ -711,7 +676,7 @@ class MutationRun {
 
 	private recordStage(
 		job: MutationJob,
-		result: Visit,
+		result: Awaited<ReturnType<MutationStageRunner>>,
 		unit: StageEvidence | null,
 		before: StageEvidence | null,
 	) {
@@ -750,7 +715,6 @@ class MutationRun {
 
 	private async visit(job: MutationJob, deadline: number) {
 		if (!job.mutate.length) return true;
-		if (!(await this.prepareWorkspace(job, deadline))) return !this.cancelled;
 		const unitJob = this.unitJobFor(job);
 		const unit = current(unitJob, this.readBaseline);
 		const unitMutants = [...resultIndex(unit?.report).values()];
@@ -817,19 +781,7 @@ class MutationRun {
 		const { summary, full, jobs, readBaseline } = this;
 		const { survivorLimit } = this.options;
 		summary.workspaces = summarize(full.jobs, false, full.jobs, readBaseline);
-		const selected = summarize(jobs, true, full.jobs, readBaseline).map(
-			(workspace) => {
-				const preparation = this.preparation.get(workspace.workspace);
-				return {
-					...workspace,
-					preparation,
-					complete:
-						workspace.complete &&
-						(!workspace.eligibleSourceFiles ||
-							preparation?.outcome === "completed"),
-				};
-			},
-		);
+		const selected = summarize(jobs, true, full.jobs, readBaseline);
 		summary.selectedWorkspaces = selected;
 		summary.processed = selected.reduce(
 			(n, workspace) => n + workspace.processed,
@@ -867,7 +819,7 @@ class MutationRun {
 		this.summarizeRun();
 		if (survivorLimit)
 			updateSearchSummary(summary, this.survivorIds, survivorLimit);
-		else this.publishCheckpoint();
+		else if (!this.workspace) this.publishCheckpoint();
 		// Let signals queued during synchronous publication update the outcome.
 		await new Promise((resolve) => setImmediate(resolve));
 		if (this.cancelled && summary.outcome !== "failed")
@@ -909,12 +861,17 @@ class MutationRun {
 	}
 }
 
-export async function coordinate() {
+export async function coordinate(executeStage?: MutationStageRunner) {
 	const invocationStart = performance.now();
-	const options = readOptions(Boolean(process.env.GITHUB_ACTIONS));
 	const root = git(process.cwd(), "rev-parse", "--show-toplevel");
+	const workspace =
+		!executeStage && process.cwd() !== root
+			? relative(root, process.cwd())
+			: undefined;
+	const options = readOptions(Boolean(process.env.GITHUB_ACTIONS), workspace);
 	const full = catalog(root, {
-		package: options.survivorLimit ? options.packages?.[0] : undefined,
+		package:
+			workspace || options.survivorLimit ? options.packages?.[0] : undefined,
 		scope: options.inventory ? "all" : options.scope,
 		base: options.base,
 	});
@@ -923,5 +880,13 @@ export async function coordinate() {
 		return 0;
 	}
 	const jobs = selectJobs(full, options);
-	return new MutationRun(root, full, jobs, options, invocationStart).execute();
+	return new MutationRun(
+		root,
+		full,
+		jobs,
+		options,
+		invocationStart,
+		executeStage,
+		workspace,
+	).execute();
 }

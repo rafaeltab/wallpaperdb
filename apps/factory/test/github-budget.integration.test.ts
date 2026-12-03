@@ -1266,6 +1266,10 @@ it('observes comparison history and retargets through the production request bud
         console.log(JSON.stringify({ resources: Object.fromEntries(['core', 'graphql'].map(name =>
           [name, { limit: 7200, remaining: 7200, reset: Math.floor(Date.now()/1000) + 3600 }]
         )) }));
+      } else if (noun === 'api' && operation === 'repos/rafaeltab/wallpaperdb/pulls/42' &&
+          number === '--method' && args.includes('PATCH')) {
+        fs.writeFileSync(target, args.find(arg => arg.startsWith('base=')).slice(5));
+        console.log('{}');
       } else if (noun === 'api' && operation === 'graphql' && args.includes('topic=42')) {
         const prefix = 'qualified=refs/heads/';
         const target = args.find(arg => arg.startsWith(prefix)).slice(prefix.length);
@@ -1300,11 +1304,8 @@ it('observes comparison history and retargets through the production request bud
             ],
           },
         } } } }));
-      } else if (noun === 'pr' && number === '42' &&
+      } else if (noun === 'pr' && operation === 'view' && number === '42' &&
         args[args.indexOf('--repo') + 1] === 'rafaeltab/wallpaperdb') {
-        if (operation === 'edit') {
-          fs.writeFileSync(target, args[args.indexOf('--base') + 1]);
-        } else if (operation === 'view') {
           const values = {
             number: 42, url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
             state: 'OPEN', isCrossRepository: false, headRefName: 'topic+checks',
@@ -1314,7 +1315,6 @@ it('observes comparison history and retargets through the production request bud
           };
           const fields = args[args.indexOf('--json') + 1].split(',');
           console.log(JSON.stringify(Object.fromEntries(fields.map(field => [field, values[field]]))));
-        }
       } else {
         process.exitCode = 1;
       }

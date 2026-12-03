@@ -10,6 +10,11 @@ const sha = /^[a-f0-9]{40}$/;
 const status = (cause: unknown, code: number) =>
   cause instanceof Error && 'code' in cause && cause.code === code;
 
+function branchRef(branch: string) {
+  if (!validBranchName(branch)) throw new Error('Invalid branch');
+  return `refs/heads/${branch}`;
+}
+
 export function gitRebaseSource(project: string): RebaseSource {
   const operation = <A>(name: string, run: (signal: AbortSignal) => Promise<A>) =>
     Effect.callback<A, Unavailable>((resume, signal) => {
@@ -28,12 +33,6 @@ export function gitRebaseSource(project: string): RebaseSource {
     }).pipe(Effect.withSpan(`factory.git.${name}`));
   const git = (args: string[], signal?: AbortSignal, cwd = project) =>
     command('git', args, cwd, signal, { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
-  const ref = async (branch: string, signal: AbortSignal) => {
-    if (!validBranchName(branch)) throw new Error('Invalid branch');
-    const name = `refs/heads/${branch}`;
-    await git(['check-ref-format', name], signal);
-    return name;
-  };
   const retain = (head: string, signal: AbortSignal) =>
     git(['update-ref', `refs/factory/managed-rebases/${head}`, head], signal);
   const fetch = async (head: string, signal: AbortSignal) => {
@@ -48,7 +47,8 @@ export function gitRebaseSource(project: string): RebaseSource {
   return {
     remoteHead: (branch) =>
       operation('observe-rebase-branch', async (signal) => {
-        const name = await ref(branch, signal);
+        const name = branchRef(branch);
+        await git(['check-ref-format', name], signal);
         const output = await git(['ls-remote', '--refs', 'origin', name], signal);
         let head: string | undefined;
         for (const line of output.split('\n')) {
@@ -140,7 +140,7 @@ export function gitRebaseSource(project: string): RebaseSource {
     publish: (branch, expected, head) =>
       operation('publish-rebase-head', async (signal) => {
         if (!sha.test(expected) || !sha.test(head)) throw new Error('Invalid publication SHA');
-        const name = await ref(branch, signal);
+        const name = branchRef(branch);
         try {
           await git(
             [

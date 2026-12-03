@@ -222,7 +222,14 @@ export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): Reba
       contextualPromise({
         try: (signal) =>
           gh.guardedMutation(
-            ['pr', 'edit', String(pr), '--repo', 'rafaeltab/wallpaperdb', '--base', target],
+            [
+              'api',
+              `repos/rafaeltab/wallpaperdb/pulls/${pr}`,
+              '--method',
+              'PATCH',
+              '-f',
+              `base=${target}`,
+            ],
             signal,
             {
               read: comparisonRequest(pr, target, destinationPr),

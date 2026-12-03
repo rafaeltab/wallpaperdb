@@ -51,6 +51,14 @@ type InFlight =
     }
   | { readonly kind: 'launching' | 'observing'; readonly fiber: Fiber.Fiber<void, Unavailable> };
 
+function needsConflictSlot(record: PendingRebase) {
+  return (
+    record.state === 'running' &&
+    !record.conflictSlot &&
+    (record.progress?.phase === 'conflicted' || record.progress?.phase === 'reviewing')
+  );
+}
+
 function rebaseOverlaps(
   plan: readonly ActionRecord[],
   id: string,
@@ -74,6 +82,7 @@ export function actionScheduler({
   observeJob,
   reserve,
   hasCapacity,
+  hasRecoveryCapacity,
   readActiveRecoveries,
 }: {
   store: ScheduleStore;
@@ -81,6 +90,7 @@ export function actionScheduler({
   observeJob: (admission: Start) => Effect.Effect<Status, Unavailable>;
   reserve: (command: Start, snapshot: ScheduleStatus) => Effect.Effect<boolean, Unavailable>;
   hasCapacity: (snapshot: ScheduleStatus) => boolean;
+  hasRecoveryCapacity: (snapshot: ScheduleStatus) => boolean;
   readActiveRecoveries: () => RecoveryObservation;
 }) {
   const updateAction = (
@@ -500,9 +510,36 @@ export function actionScheduler({
           const active = new Map<string, InFlight>();
           let observing = true;
 
+          const canReserveConflict = (current: ScheduleStatus) =>
+            !current.state.paused &&
+            current.recoveries !== undefined &&
+            hasRecoveryCapacity(current);
+          const reserveConflict = (id: string) =>
+            Effect.gen(function* () {
+              for (;;) {
+                const current = yield* snapshot();
+                const actions = current.state.actions ?? [];
+                const record = actions.find(({ action }) => action.id === id);
+                if (record?.state !== 'running' || current.state.paused) return false;
+                if (record.conflictSlot) return true;
+                if (!canReserveConflict(current)) return false;
+                if (
+                  yield* store.save({
+                    ...current.state,
+                    revision: current.state.revision + 1,
+                    actions: actions.map((entry) =>
+                      entry === record ? { ...record, conflictSlot: true } : entry
+                    ),
+                  })
+                )
+                  return true;
+              }
+            });
+
           const advance = (candidate: PendingRebase, plan: readonly ActionRecord[]) =>
             Effect.gen(function* () {
               const { action } = candidate;
+              if (needsConflictSlot(candidate) && !(yield* reserveConflict(action.id))) return;
               const outcome = yield* runner
                 .rebase(
                   action,
@@ -548,7 +585,16 @@ export function actionScheduler({
                   return;
                 }
                 const next: ActionRecord[] = actions.map((record) =>
-                  record.action.id === action.id ? { action, state: 'running', progress } : record
+                  record.action.id === action.id
+                    ? {
+                        action,
+                        state: 'running',
+                        progress,
+                        ...(record.state === 'running' &&
+                          record.conflictSlot &&
+                          progress.phase !== 'replayed' && { conflictSlot: true }),
+                      }
+                    : record
                 );
                 if (
                   progress.phase === 'conflicted' &&
@@ -604,8 +650,10 @@ export function actionScheduler({
                   if (rebasing >= 4 || deferred.has(action.id)) continue;
                   const comparison = blocked.get(action.id);
                   if (comparison && rebaseOverlaps(plan, action.id, comparison)) continue;
+                  const candidate = { ...record, action };
+                  if (needsConflictSlot(candidate) && !canReserveConflict(current)) continue;
                   blocked.delete(action.id);
-                  const fiber = yield* advance({ ...record, action }, plan).pipe(
+                  const fiber = yield* advance(candidate, plan).pipe(
                     Effect.ensuring(finished(action.id)),
                     Effect.forkScoped
                   );

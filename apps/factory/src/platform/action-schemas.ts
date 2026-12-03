@@ -123,6 +123,7 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
       action: planActionSchema,
       state: z.literal('running'),
       progress: progress.optional(),
+      conflictSlot: z.literal(true).optional(),
     })
     .strict(),
   z

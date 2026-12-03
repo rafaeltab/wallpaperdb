@@ -160,16 +160,27 @@ async function openPrerequisite(
           target: current.baseRefName,
         })
       : [];
-  const managed = lineage[0];
-  if (config.recordCiFailure && managed?.url === current.url) {
+  if (
+    config.recordCiFailure &&
+    current.state === 'OPEN' &&
+    current.baseRefName &&
+    rebases.some(
+      ({ pr, url, branch, target }) =>
+        pr === assertion.pr &&
+        url === current.url &&
+        branch === current.headRefName &&
+        target === current.baseRefName
+    )
+  ) {
     const failed = eligibleChecks(current.statusCheckRollup, ignored).filter(ciFailed);
     if (failed.length)
       await runInContext(
         config.recordCiFailure({
-          pr: managed.pr,
-          head: managed.head,
-          branch: managed.branch,
-          target: managed.target,
+          pr: assertion.pr,
+          url: current.url,
+          head: current.headRefOid,
+          branch: current.headRefName,
+          target: current.baseRefName,
           checks: failed.map((check) => ('name' in check ? check.name : check.context)),
         }),
         signal

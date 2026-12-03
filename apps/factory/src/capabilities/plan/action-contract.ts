@@ -95,6 +95,8 @@ export type ActionRecord = {
       readonly state: 'published';
       readonly result: PublishedActionResult;
       readonly publishedRevision?: number;
+      /** Latest authoritative observation restoring this previously managed comparison. */
+      readonly repairObservedRevision?: number;
       /** The PR closed. Check for reopening separately from active repairs. */
       readonly repairRetired?: true;
       readonly repairRecheckAt?: number;

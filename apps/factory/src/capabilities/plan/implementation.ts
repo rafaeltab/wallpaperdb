@@ -64,18 +64,28 @@ function selectionReason(
   if (excluded) return excluded;
   if (cyclic(item.issue)) return 'Cyclic explicit dependencies';
   if (duplicates) return 'Duplicate issue in proposal';
-  const jobs = action
-    ? filterRebasedCiWait(knownJobs(input), includedIssues(action), input.actionPlan ?? [])
-    : undefined;
-  if (!futureBase && locallyBlocked(issue.blockers, jobs ?? input.jobs ?? []))
+  const known = knownJobs(input);
+  const plan = input.actionPlan ?? [];
+  const jobs =
+    action?.base.kind === 'action'
+      ? known.filter(
+          (job) =>
+            job.kind === 'job' &&
+            !plan.some(
+              (record) => record.state !== 'failed' && record.action.id === job.intent.actionId
+            )
+        )
+      : action
+        ? filterRebasedCiWait(known, includedIssues(action), plan)
+        : known;
+  if (!futureBase && locallyBlocked(issue.blockers, action ? jobs : (input.jobs ?? [])))
     return 'Prerequisite job is active or parked';
-  return semanticReason(item, input, jobs ?? knownJobs(input), futureBase);
+  return semanticReason(item, input, jobs);
 }
 function semanticReason(
   item: Proposal['selected'][number],
   input: PlanningInput,
-  jobs: readonly Status[],
-  futureBase: boolean
+  jobs: readonly Status[]
 ) {
   if (!item.reason.trim()) return 'Missing semantic rationale';
   if ('dependsOn' in item || 'conflicts' in item || !Array.isArray(item.includeCodeFromIssues))
@@ -97,7 +107,7 @@ function semanticReason(
     )
   )
     return 'Unknown included issue';
-  if (!futureBase && locallyBlocked(item.includeCodeFromIssues, jobs))
+  if (locallyBlocked(item.includeCodeFromIssues, jobs))
     return 'Included implementation is unresolved';
   if (knownJobs(input).some((job) => job.kind === 'job' && job.intent.issue === item.issue))
     return 'Already active or parked';
@@ -315,19 +325,39 @@ export const PlanLive = Layer.effect(
             const validated = proposal.additions
               ? validateActionProposal(proposal, input)
               : validate(proposal, input);
-            const verify = source.verify;
             if (validated.selected.length) {
               verification = { startedAt: yield* Clock.currentTimeMillis };
               if (attempt) yield* attempt.progress('freshness');
             }
-            const unavailable = validated.selected.length
-              ? yield* Effect.forEach(validated.selected, (selection, index) =>
-                  Effect.map(
-                    verify(selection, proposal.additions?.filter(isImplementation)[index]),
-                    (reason) => (reason ? { issue: selection.issue, reason } : undefined)
-                  )
-                )
-              : [];
+            const implementations = new Map(
+              proposal.additions
+                ?.filter(isImplementation)
+                .map((action) => [action.issue, action] as const)
+            );
+            const future = validated.selected.filter(
+              (selection) => implementations.get(selection.issue)?.base.kind === 'action'
+            );
+            const futureRequirementsChanged =
+              future.length > 0 &&
+              requirementsIdentity(input, future) !==
+                requirementsIdentity(yield* source.read(), future);
+            const unavailable = yield* Effect.forEach(validated.selected, (selection) => {
+              const action = implementations.get(selection.issue);
+              const base = action?.base;
+              if (base?.kind === 'action')
+                return Effect.succeed(
+                  futureRequirementsChanged
+                    ? {
+                        issue: selection.issue,
+                        reason: 'Issue requirements changed during planning',
+                      }
+                    : undefined
+                );
+              return Effect.map(
+                source.verify(selection, action && base ? { ...action, base } : undefined),
+                (reason) => (reason ? { issue: selection.issue, reason } : undefined)
+              );
+            });
             if (unavailable.some(Boolean))
               return {
                 kind: 'preview' as const,

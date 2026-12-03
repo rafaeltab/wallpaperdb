@@ -1,12 +1,14 @@
 import { Deferred, Effect, Fiber, Queue, Schedule, Semaphore } from 'effect';
 import type { ObserveAdmission, Start, Status, Unavailable } from '../job/index.js';
-import { comparisonChanged, type CleanRebase } from '../rebase/index.js';
+import type { CleanRebase } from '../rebase/index.js';
 import type { ActionRecord, ImplementationAction, RebaseAction } from './action-contract.js';
 import {
+  changedRebase,
   failAction,
   filterRebasedCiWait,
   includedIssues,
   isImplementation,
+  unchangedRebaseBaseReason,
 } from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
 import type { ScheduleStatus, ScheduleStore } from './contract.js';
@@ -88,7 +90,7 @@ export function actionScheduler({
         const action = state.actions?.find((record) => record.action.id === id);
         if (!action || action.state === 'failed' || action.state === 'published') return;
         const actions = state.actions ?? [];
-        const next =
+        let next =
           'reason' in result
             ? failAction(actions, id, result.reason)
             : actions.map((record) =>
@@ -103,6 +105,16 @@ export function actionScheduler({
                     }
                   : record
               );
+        if (action.action.kind === 'rebase' && !('reason' in result) && !changedRebase(result)) {
+          for (const { action: consumer } of next) {
+            if (
+              isImplementation(consumer) &&
+              consumer.base.kind === 'action' &&
+              consumer.base.id === id
+            )
+              next = failAction(next, consumer.id, unchangedRebaseBaseReason);
+          }
+        }
         const admission = state.admissions.find((candidate) => candidate.actionId === id);
         const abandoned =
           'abandonedJobId' in result && result.abandonedJobId && admission
@@ -504,9 +516,7 @@ export function actionScheduler({
                 yield* updateAction(action.id, outcome);
                 if (outcome.kind !== 'published-pr') return;
                 observedPublications.add(action.id);
-                const { pr, url, head, rebase } = outcome;
-                const publication = rebase && { ...rebase, pr, url, head };
-                return publication && comparisonChanged(publication) ? publication : undefined;
+                return changedRebase(outcome);
               }
               const progress = outcome.progress;
               for (;;) {

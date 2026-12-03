@@ -1,5 +1,6 @@
 import { Deferred, Effect, Fiber, Queue, Schedule, Semaphore } from 'effect';
 import type { ObserveAdmission, Start, Status, Unavailable } from '../job/index.js';
+import { comparisonChanged, type CleanRebase } from '../rebase/index.js';
 import type { ActionRecord, ImplementationAction, RebaseAction } from './action-contract.js';
 import {
   failAction,
@@ -41,7 +42,8 @@ type InFlight =
       readonly action: ImplementationAction;
       readonly fiber: Fiber.Fiber<ImplementationPreparation, Unavailable>;
     }
-  | { readonly kind: 'launching' | 'rebasing'; readonly fiber: Fiber.Fiber<void, Unavailable> };
+  | { readonly kind: 'rebasing'; readonly fiber: Fiber.Fiber<CleanRebase | undefined, Unavailable> }
+  | { readonly kind: 'launching' | 'observing'; readonly fiber: Fiber.Fiber<void, Unavailable> };
 
 function rebaseOverlaps(
   plan: readonly ActionRecord[],
@@ -117,6 +119,7 @@ export function actionScheduler({
     Effect.gen(function* () {
       const reservations = yield* Semaphore.make(1);
       const continuations = yield* Semaphore.make(4);
+      const rebaseObservations = yield* Semaphore.make(4);
       const events = yield* Queue.unbounded<DispatchEvent>();
       const admissions = observed.state.admissions;
       const records = observed.state.actions ?? [];
@@ -289,18 +292,20 @@ export function actionScheduler({
         mode.kind === 'receipts'
           ? mode.observe(recordObservation).pipe(Effect.andThen(scanWaitingReceipts), Effect.asVoid)
           : Effect.void;
+      const readJob = (admission: Start) =>
+        observeJob(admission).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning('Admission observation remains unavailable', {
+              issue: admission.issue,
+              operation: error.operation,
+            }).pipe(Effect.as(undefined))
+          )
+        );
       const refresh = Effect.forEach(
         observedAdmissions,
         ({ admission, implementation }) =>
           Effect.gen(function* () {
-            const job = yield* observeJob(admission).pipe(
-              Effect.catch((error) =>
-                Effect.logWarning('Admission observation remains unavailable', {
-                  issue: admission.issue,
-                  operation: error.operation,
-                }).pipe(Effect.as(undefined))
-              )
-            );
+            const job = yield* readJob(admission);
             yield* recordObservation(admission, job);
             if (implementation) yield* Deferred.succeed(implementation.status, job);
           }),
@@ -329,6 +334,43 @@ export function actionScheduler({
         (id) => updateAction(id, { reason: 'Implementation admission was released' }),
         { discard: true }
       );
+      const refreshRebasedOwners = (rebase: CleanRebase) =>
+        Effect.gen(function* () {
+          const current = yield* snapshot();
+          const plan = current.state.actions ?? [];
+          const needed = new Set(
+            plan.flatMap(({ action, state }) =>
+              state === 'queued' && isImplementation(action) ? includedIssues(action) : []
+            )
+          );
+          const owners = new Set(
+            plan.flatMap((record) =>
+              record.state === 'published' &&
+              isImplementation(record.action) &&
+              record.result.pr === rebase.pr &&
+              record.result.url === rebase.url
+                ? [record.action.id]
+                : []
+            )
+          );
+          const affected = current.state.admissions.filter((admission, index) => {
+            if (!needed.has(admission.issue)) return false;
+            const job = current.jobs[index];
+            return (
+              (admission.actionId && owners.has(admission.actionId)) ||
+              (job?.kind === 'job' && job.intent.branch === rebase.branch)
+            );
+          });
+          yield* Effect.forEach(
+            affected,
+            (admission) =>
+              Effect.gen(function* () {
+                const job = yield* readJob(admission).pipe(rebaseObservations.withPermits(1));
+                if (job) yield* recordObservation(admission, job);
+              }),
+            { concurrency: 4, discard: true }
+          );
+        });
       const prepareImplementation = (
         action: ImplementationAction,
         included: readonly number[]
@@ -411,8 +453,11 @@ export function actionScheduler({
               }
               if (outcome.kind !== 'checkpoint') {
                 yield* updateAction(action.id, outcome);
-                if (outcome.kind === 'published-pr') observedPublications.add(action.id);
-                return;
+                if (outcome.kind !== 'published-pr') return;
+                observedPublications.add(action.id);
+                const { pr, url, head, rebase } = outcome;
+                const publication = rebase && { ...rebase, pr, url, head };
+                return publication && comparisonChanged(publication) ? publication : undefined;
               }
               const progress = outcome.progress;
               for (;;) {
@@ -522,6 +567,14 @@ export function actionScheduler({
                 Effect.forkScoped
               );
               active.set(event.id, { kind: 'launching', fiber });
+            } else if (work.kind === 'rebasing') {
+              const rebase = yield* Fiber.join(work.fiber);
+              if (!rebase) continue;
+              const fiber = yield* refreshRebasedOwners(rebase).pipe(
+                Effect.ensuring(finished(event.id)),
+                Effect.forkScoped
+              );
+              active.set(event.id, { kind: 'observing', fiber });
             } else {
               yield* Fiber.join(work.fiber);
             }

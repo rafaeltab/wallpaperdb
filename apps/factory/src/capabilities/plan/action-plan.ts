@@ -65,20 +65,18 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
     [...active.map(({ action }) => action), ...additions].map((a) => [a.id, a])
   );
   const published = new Map<string, PublishedActionResult>();
-  const linkedPulls = [
-    ...(input.availableCode ?? []),
-    ...input.issues.flatMap(({ number, metadata }) =>
-      (metadata?.pullRequests ?? [])
-        .filter((pull) => pull.state === 'OPEN')
-        .map((pull) => ({ issue: number, pr: pull.number }))
-    ),
-  ];
+  const linkedPulls = [...(input.publicationSources ?? []), ...(input.availableCode ?? [])];
   for (const record of active) {
     if (record.state !== 'published') continue;
     published.set(record.action.id, record.result);
     if (isImplementation(record.action))
       linkedPulls.push({ issue: record.action.issue, pr: record.result.pr });
   }
+  // Closed issues can contribute through landing, which the runner still verifies.
+  const knownCodeSources = new Set([
+    ...linkedPulls.map(({ issue }) => issue),
+    ...input.issues.filter(({ open }) => !open).map(({ number }) => number),
+  ]);
   const unfinished = new Map<number, string>();
   for (const action of graph.values()) {
     if (isImplementation(action) && !published.has(action.id))
@@ -115,12 +113,15 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
       }
       if (topic.kind === 'pr') {
         const pr = topic.pr;
-        if (
-          linkedPulls.some((link) => link.issue === issue || link.pr === pr) &&
-          !linkedPulls.some((link) => link.issue === issue && link.pr === pr)
-        )
+        if (!linkedPulls.some((link) => link.issue === issue && link.pr === pr))
           return 'Implementation base names the wrong topic issue';
       }
+      if (
+        action.base.includes?.some(
+          (number) => !unfinished.has(number) && !knownCodeSources.has(number)
+        )
+      )
+        return 'Included issue lacks a publication or action predecessor';
       const required = includedIssues(action).flatMap((number) => {
         const implementation = unfinished.get(number);
         return implementation ? [implementation] : [];
@@ -141,6 +142,10 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
 
 export const isImplementation = (action: ProposedAction): action is ImplementationAction =>
   action.kind === 'implement';
+
+export function dependenciesPublished(action: ProposedAction, published: ReadonlySet<string>) {
+  return action.dependsOn.every((id) => published.has(id));
+}
 
 function validPull(reference: PullInput, dependsOn: readonly string[], input: PlanningInput) {
   if (reference.kind === 'action') return dependsOn.includes(reference.id);

@@ -7,6 +7,7 @@ import {
   githubPlanning,
 } from '../src/adapters/github/index.js';
 import type { CheckEvidence } from '../src/capabilities/rebase/index.js';
+import type { CiFailureEvidence, ObservedCiFailure } from '../src/capabilities/plan/index.js';
 import { joinFixture } from './fixtures/join.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -234,15 +235,17 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
   const failed = ['Optional audit', 'E2E Tests'];
   let audit: 'FAILURE' | 'SKIPPED' | 'SUCCESS' | undefined = 'FAILURE';
   let e2e: 'FAILURE' | 'SUCCESS' = 'FAILURE';
-  let ignored: readonly string[] = [];
-  const evidence = () => ({ ignored, failures: [{ pr: 591, head, checks: failed }] });
+  let ignored: readonly string[] = [failed[0]];
+  let failures: readonly CiFailureEvidence[] = [];
+  const recorded: ObservedCiFailure[] = [];
+  const saved = [{ pr: 591, head, checks: failed }];
   const adapter = githubIssues(
     {
       project: '/unused',
       base: onto,
       prerequisites: [],
       ignoredCiChecks: Effect.succeed([failed[0]]),
-      ciEvidence: Effect.sync(evidence),
+      ciEvidence: Effect.sync(() => ({ ignored, failures })),
       managedRebases: Effect.succeed([
         {
           pr: 591,
@@ -258,8 +261,8 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
       ]),
       recordCiFailure: (failure) =>
         Effect.sync(() => {
-          expect(failure).toEqual({ pr: 591, url, head, branch, target: 'main', checks: failed });
-          return evidence();
+          recorded.push(failure);
+          return { ignored: [], failures: saved };
         }),
     },
     async () => ({
@@ -302,6 +305,9 @@ it('retains failed checks for owning PR readiness until they pass or are exclude
     ready: false,
     ci: { failed: true, failingNames: failed },
   });
+  expect(recorded).toEqual([{ pr: 591, url, head, branch, target: 'main', checks: failed }]);
+  failures = saved;
+  ignored = [];
   e2e = 'SUCCESS';
   audit = 'SKIPPED';
   expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });

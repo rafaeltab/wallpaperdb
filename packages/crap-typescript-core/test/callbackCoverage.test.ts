@@ -116,6 +116,31 @@ describe("callback coverage ownership", () => {
     expect(result.branchCoverage.percent).toBe(50);
   });
 
+  it("does not credit an anonymous V8 callback entry to the enclosing function", async () => {
+    const body = location(1, 31, 5, 1);
+    const { methods, coverage } = await fixture(
+      `function choose(flag: boolean) {
+  const callback = () => 42;
+  if (flag) return callback;
+  return null;
+}
+`,
+      {
+        statementMap: { 0: location(2, 2, 2, 28), 1: location(4, 2, 4, 14) },
+        s: { 0: 1, 1: 0 },
+        fnMap: { 0: { name: "choose", loc: body } },
+        f: { 0: 1 },
+        branchMap: {
+          0: { type: "branch", loc: location(2, 19, 2, 27) },
+          1: { type: "if", loc: location(3, 2, 3, 28) },
+        },
+        b: { 0: [1], 1: [1, 0] },
+      },
+    );
+    const [parent] = coverageForMethods(methods, coverage);
+    expect(parent.branchCoverage.percent).toBe(50);
+  });
+
   it("does not treat a V8 function-entry counter as coverage of a source condition", async () => {
     const body = location(1, 28, 4, 1);
     const { methods, coverage } = await fixture(

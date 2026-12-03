@@ -132,9 +132,15 @@ it.each([
   { adoption: false, correction: 'lower', scenario: 'retained count above the provider ordinal' },
   { adoption: false, correction: 'provider', scenario: 'rescheduled provider run' },
   { adoption: false, correction: 'race', scenario: 'a stale read after provider verification' },
+  {
+    adoption: false,
+    correction: 'race',
+    replacement: true,
+    scenario: 'a stale read after a verified replacement question',
+  },
 ])(
   'retains the parked question and its verified ordering after successive observations with $scenario',
-  async ({ adoption: adopted, correction }) => {
+  async ({ adoption: adopted, correction, replacement }) => {
     const store = controlledStore();
     const [originalOrdinal, providerOrdinal] = correction === 'lower' ? [38, 1] : [1, 38];
     let corrected = false;
@@ -164,6 +170,12 @@ it.each([
         inspectStage: () => Effect.succeed(null),
         observe: (intent) => {
           const stale = correction === 'race' && corrected && correctionReads++ > 0;
+          const question =
+            corrected && !repeatQuestion
+              ? replacement
+                ? { id: 'q2', text: 'Replacement?' }
+                : undefined
+              : { id: 'q1', text: 'Choose?', startedAt: 500 };
           return Effect.succeed(
             unavailable
               ? { kind: 'unverified' as const, threadId: 'thread-729', status: 'unknown' }
@@ -191,9 +203,7 @@ it.each([
                     ? { answeredQuestions: ['q1'] }
                     : closed
                       ? { closedQuestions: [adopted ? 'q2' : 'q1'] }
-                      : corrected && !repeatQuestion
-                        ? {}
-                        : { question: { id: 'q1', text: 'Choose?', startedAt: 500 } }),
+                      : { question }),
                 }
           );
         },
@@ -217,7 +227,7 @@ it.each([
       await run(Effect.flatMap(Job, (job) => job.status()));
       expect((await Effect.runPromise(store.readControl())).answerWait).toMatchObject({
         run: { id: 'run-1', ordinal: providerOrdinal },
-        question: { id: 'q1' },
+        question: { id: replacement ? 'q2' : 'q1' },
         closed: undefined,
       });
       expect((await Effect.runPromise(store.readControl())).parked).toMatchObject({

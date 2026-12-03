@@ -54,8 +54,8 @@ export function publication(
       try: async (signal) => {
         const fields = purpose ? comparisonFields : publicationFields;
         const managed = rebases.filter(({ branch }) => branch === intent.branch);
-        const prs = managed.length
-          ? await managedPublications(gh, {
+        const prs = await (managed.length
+          ? managedPublications(gh, {
               branch: intent.branch,
               base,
               fields,
@@ -63,7 +63,7 @@ export function publication(
               owner: owningUrl ?? known?.url,
               urls: [...new Set(managed.map(({ url }) => url))],
             })
-          : await findPublications(gh, intent.branch, base, known, fields, signal);
+          : findPublications(gh, intent.branch, base, known, fields, signal));
         if (!prs) return { kind: 'ambiguous' as const };
         if (prs.length === 0) return { kind: 'absent' as const };
         if (prs.length !== 1) return { kind: 'ambiguous' as const };

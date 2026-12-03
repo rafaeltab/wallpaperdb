@@ -48,10 +48,10 @@ describe("MockAuthService", () => {
     expect(() => service.getUser(request)).toThrow();
   });
 
-  it("should throw when Bearer token is not valid base64", () => {
+  it("rejects malformed token text that does not decode to JSON", () => {
     const request = createMockRequest("Bearer not-valid-base64!!!") as FastifyRequest;
 
-    expect(() => service.getUser(request)).toThrow();
+    expect(() => service.getUser(request)).toThrow("Invalid JSON in authorization header");
   });
 
   it("should throw when Bearer token is valid base64 but not valid JSON", () => {

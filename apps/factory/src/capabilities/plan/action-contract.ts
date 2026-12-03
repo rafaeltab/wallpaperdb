@@ -73,7 +73,11 @@ export interface PublishedActionResult {
   readonly rebase?: Omit<PublishedRebase, 'pr' | 'url' | 'head'>;
 }
 
-export type ActionRecord = { readonly action: PlanAction } & (
+export type ActionRecord = {
+  readonly action: PlanAction;
+  /** Failed check names retained on the CI repair's pinned head while checks rerun. */
+  readonly failingChecks?: readonly string[];
+} & (
   | { readonly state: 'queued' }
   | {
       readonly state: 'running';

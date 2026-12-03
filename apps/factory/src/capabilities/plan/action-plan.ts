@@ -270,6 +270,8 @@ export function failAction(
       ? {
           action: record.action,
           ...(record.failingChecks && { failingChecks: record.failingChecks }),
+          ...(record.action.kind === 'ci-repair' &&
+            record.state === 'running' && { repairSlot: true }),
           state: 'failed',
           reason: record.action.id === id ? reason : `Dependency ${id} failed`,
         }

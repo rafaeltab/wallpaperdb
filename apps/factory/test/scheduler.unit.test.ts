@@ -18,6 +18,7 @@ import {
   SchedulerLive,
   CiRepair,
   ciFailureEvidence,
+  capacityOccupied,
   type ActionRecord,
   StartupPermissions,
   assessPermissions,
@@ -5233,60 +5234,65 @@ it('retains a Factory repair and admits its dependent on the verified passing pu
   }
 });
 
-it('retains failed checks across a same-head retarget, repairs distinct failures, and stops watching a closed PR', async () => {
+const repairSource = (
+  head: string,
+  id: string,
+  previousTarget: string,
+  target: string,
+  previousHead: string,
+  revision: number
+): ActionRecord => ({
+  state: 'published',
+  publishedRevision: revision,
+  action: {
+    id,
+    kind: 'rebase',
+    reason: 'Move topic',
+    dependsOn: [],
+    topic: { kind: 'pr', pr: 42, head: previousHead },
+    destination: { kind: 'branch', branch: target },
+  },
+  result: {
+    kind: 'published-pr',
+    pr: 42,
+    url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+    head,
+    rebase: {
+      branch: 'topic',
+      target,
+      previousTarget,
+      previousHead,
+      onto: base,
+      previousChecks: [],
+    },
+  },
+});
+
+it('retains same-head failure evidence and repairs a distinct check after the earlier worker stops', async () => {
   const head = 'c'.repeat(40);
   const checks = ['E2E Tests', 'Container E2E Tests'];
   type Observation = Effect.Success<ReturnType<CiRepair['observe']>>;
   let observation: Observation = { kind: 'failed', head, checks: [checks[0]] };
-  let observations = 0;
+  let firstRepair: string | undefined;
+  let firstWorkerStops = false;
   const f = fixture(undefined, {}, undefined, {
-    observe: () =>
+    observe: () => Effect.sync(() => observation),
+    run: (repair) =>
       Effect.sync(() => {
-        observations++;
-        return observation;
+        firstRepair ??= repair.id;
+        if (repair.id === firstRepair && !firstWorkerStops) return 'pending';
+        const attemptedChecks = repair.id === firstRepair ? [checks[0]] : [checks[1]];
+        return { kind: 'stopped' as const, attemptedChecks };
       }),
-    run: () => Effect.succeed('stopped'),
   });
-  const published = (
-    id: string,
-    previousTarget: string,
-    target: string,
-    previousHead: string,
-    revision: number
-  ): ActionRecord => ({
-    state: 'published',
-    publishedRevision: revision,
-    action: {
-      id,
-      kind: 'rebase',
-      reason: 'Move topic',
-      dependsOn: [],
-      topic: { kind: 'pr', pr: 42, head: previousHead },
-      destination: { kind: 'branch', branch: target },
-    },
-    result: {
-      kind: 'published-pr',
-      pr: 42,
-      url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-      head,
-      rebase: {
-        branch: 'topic',
-        target,
-        previousTarget,
-        previousHead,
-        onto: base,
-        previousChecks: [],
-      },
-    },
-  });
-  const save = async (action: Parameters<typeof published>) => {
+  const save = async (action: Parameters<typeof repairSource>) => {
     const current = f.snapshot();
     expect(
       await f.runtime.runPromise(
         f.store.save({
           ...current,
           revision: current.revision + 1,
-          actions: [...(current.actions ?? []), published(...action)],
+          actions: [...(current.actions ?? []), repairSource(...action)],
         })
       )
     ).toBe(true);
@@ -5306,30 +5312,119 @@ it('retains failed checks across a same-head retarget, repairs distinct failures
     );
     f.setIssues([]);
     f.proposeActions([]);
-    await save(['first', 'old-base', 'first-base', base, 1]);
+    await save([head, 'first', 'old-base', 'first-base', base, 1]);
     await tick();
-    expect(repairs()).toMatchObject([{ state: 'failed', failingChecks: [checks[0]] }]);
-    // The operator ignores the original failed check. A distinct failure still needs repair.
+    expect(repairs()).toMatchObject([{ state: 'running', failingChecks: [checks[0]] }]);
+    // B becomes applicable just as A's worker goes idle. A's attempt never took B.
+    firstWorkerStops = true;
     observation = { kind: 'failed', head, checks: [checks[1]] };
     await tick();
     expect(repairs()).toMatchObject([
-      { state: 'failed', failingChecks: [checks[0]] },
-      { state: 'failed', failingChecks: [checks[1]] },
+      {
+        state: 'failed',
+        failingChecks: checks,
+        attemptedChecks: [checks[0]],
+      },
+    ]);
+    await tick();
+    expect(repairs()).toMatchObject([
+      { state: 'failed', failingChecks: checks, attemptedChecks: [checks[0]] },
+      { state: 'failed', failingChecks: [checks[1]], attemptedChecks: [checks[1]] },
     ]);
     await tick();
     expect(repairs()).toHaveLength(2);
 
     observation = { kind: 'pending' };
-    await save(['retargeted', 'first-base', 'second-base', head, f.snapshot().revision + 1]);
+    await save([head, 'retargeted', 'first-base', 'second-base', head, f.snapshot().revision + 1]);
     await tick();
-    expect(evidence()).toEqual(checks.map((name) => ({ pr: 42, head, checks: [name] })));
+    expect(evidence()).toEqual([
+      { pr: 42, head, checks },
+      { pr: 42, head, checks: [checks[1]] },
+    ]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
 
-    observation = { kind: 'closed' };
+it('retires a closed PR, its active repair and dependents in the same durable update', async () => {
+  const head = 'c'.repeat(40);
+  let observations = 0;
+  let closed = false;
+  let workerActive = true;
+  const f = fixture(undefined, {}, undefined, {
+    observe: () =>
+      Effect.sync(() => {
+        observations++;
+        return closed
+          ? { kind: 'closed' as const }
+          : { kind: 'failed' as const, head, checks: ['E2E Tests'] };
+      }),
+    run: () => Effect.succeed('pending'),
+    canReleaseWorker: () => Effect.sync(() => !workerActive),
+  });
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 1,
+        allowance: 1,
+        paused: false,
+      })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    const current = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...current,
+          revision: current.revision + 1,
+          actions: [
+            repairSource(head, 'moved', 'old-base', 'new-base', base, current.revision + 1),
+          ],
+        })
+      )
+    ).toBe(true);
     await tick();
-    const closedReads = observations;
+    const running = f.snapshot();
+    const repair = running.actions?.find(({ action }) => action.kind === 'ci-repair');
+    if (repair?.state !== 'running') throw new Error('Missing running CI repair');
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...running,
+          revision: running.revision + 1,
+          actions: [
+            ...(running.actions ?? []),
+            { action: implementationAction('dependent', 2, [repair.action.id]), state: 'queued' },
+          ],
+        })
+      )
+    ).toBe(true);
+    f.beforeSave((next) =>
+      Effect.sync(() => {
+        if (!next.actions?.some((action) => action.state === 'published' && action.repairRetired))
+          return;
+        expect(next.actions.find(({ action }) => action.kind === 'ci-repair')?.state).toBe(
+          'failed'
+        );
+        expect(next.actions.find(({ action }) => action.id === 'dependent')?.state).toBe('failed');
+      })
+    );
+    closed = true;
+    expect(capacityOccupied(await tick())).toBe(1);
+    expect(f.snapshot().actions).toMatchObject([
+      { state: 'published', repairRetired: true },
+      { state: 'failed', repairSlot: true },
+      { state: 'failed' },
+    ]);
+    const reads = observations;
     await f.reopen();
-    await tick();
-    expect(observations).toBe(closedReads);
+    expect(capacityOccupied(await tick())).toBe(1);
+    workerActive = false;
+    expect(capacityOccupied(await tick())).toBe(0);
+    expect(observations).toBe(reads);
   } finally {
     await f.runtime.dispose();
   }

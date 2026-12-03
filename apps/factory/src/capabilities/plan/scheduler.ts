@@ -1,4 +1,4 @@
-import { CiRepair } from './ci-repair-runner.js';
+import { CiRepair } from './contract.js';
 import { reconcileCiRepairs } from './ci-repair.js';
 import { actionRunner } from './action-runner.js';
 import {
@@ -73,7 +73,8 @@ const slots = (state: ScheduleState, jobs: readonly Status[]) => {
 const recoverySlots = (snapshot: ScheduleStatus) =>
   (snapshot.state.actions?.filter(
     (entry) =>
-      entry.state === 'running' && (entry.conflictSlot || entry.action.kind === 'ci-repair')
+      entry.repairSlot ||
+      (entry.state === 'running' && (entry.conflictSlot || entry.action.kind === 'ci-repair'))
   ).length ?? 0) +
   new Set([
     ...(snapshot.recoveries ?? [])

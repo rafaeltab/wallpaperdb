@@ -77,6 +77,8 @@ export type ActionRecord = {
   readonly action: PlanAction;
   /** Failed check names retained on the CI repair's pinned head while checks rerun. */
   readonly failingChecks?: readonly string[];
+  /** A terminal CI repair may still have an active worker to reconcile. */
+  readonly repairSlot?: true;
 } & (
   | { readonly state: 'queued' }
   | {
@@ -92,5 +94,10 @@ export type ActionRecord = {
       /** CI monitoring ended when this publication's PR closed. */
       readonly repairRetired?: true;
     }
-  | { readonly state: 'failed'; readonly reason: string }
+  | {
+      readonly state: 'failed';
+      readonly reason: string;
+      /** Check names assigned to a repair worker before its attempt stopped. */
+      readonly attemptedChecks?: readonly string[];
+    }
 );

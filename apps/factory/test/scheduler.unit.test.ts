@@ -5574,7 +5574,7 @@ it.each(['closed', 'superseded'] as const)(
         )
       ).toBe(true);
       const observeFailure = () => f.runtime.runPromise(retainCiFailure(f.store, failure));
-      const first = await observeFailure();
+      const { record: first } = await observeFailure();
       expect(first?.state).toBe('queued');
 
       await tick();
@@ -5599,6 +5599,157 @@ it.each(['closed', 'superseded'] as const)(
     }
   }
 );
+
+it.each(['adding', 'removing'] as const)(
+  'uses the policy saved while %s an exclusion before recording a failure',
+  async (change) => {
+    const head = 'c'.repeat(40);
+    const excluded = 'Optional audit';
+    const adding = change === 'adding';
+    const observed = adding ? [excluded] : [excluded, 'E2E Tests'];
+    const store = controlledScheduleStore();
+    const current = await Effect.runPromise(store.read());
+    const state = {
+      ...current,
+      revision: current.revision + 1,
+      ignoredCiChecks: adding ? [] : [excluded],
+      actions: [repairSource(head, 'moved', 'main', 'new-base', base, current.revision + 1)],
+    };
+    expect(await Effect.runPromise(store.save(state))).toBe(true);
+    let changed = false;
+    const concurrent: ScheduleStore = {
+      ...store,
+      save: (next, guards) =>
+        Effect.gen(function* () {
+          if (!changed) {
+            changed = true;
+            expect(
+              yield* store.save({
+                ...state,
+                revision: state.revision + 1,
+                ignoredCiChecks: adding ? [excluded] : [],
+              })
+            ).toBe(true);
+          }
+          return yield* store.save(next, guards);
+        }),
+    };
+    const retained = await Effect.runPromise(
+      retainCiFailure(concurrent, {
+        pr: 42,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+        head,
+        branch: 'topic',
+        target: 'new-base',
+        checks: observed,
+      })
+    );
+    expect(retained.state.ignoredCiChecks).toEqual(adding ? [excluded] : []);
+    expect(ciFailureEvidence(retained.state.actions ?? [])).toEqual(
+      adding ? [] : [{ pr: 42, head, checks: observed }]
+    );
+    if (adding) {
+      expect(retained.record).toBeUndefined();
+      expect(retained.state.actions).toHaveLength(1);
+    } else {
+      expect(retained.record).toMatchObject({ state: 'queued', failingChecks: observed });
+    }
+  }
+);
+
+it('verifies a restored worker head on its original target after it passed on another target', async () => {
+  const head = 'c'.repeat(40);
+  const advanced = 'd'.repeat(40);
+  const live = { pr: 42, head: advanced, branch: 'topic', target: 'base-a' };
+  const checks = ['E2E Tests'];
+  const f = fixture(undefined, {}, undefined, {
+    observe: (comparison, _, verify) =>
+      Effect.succeed(
+        comparison.target !== live.target
+          ? { kind: 'superseded' as const, live }
+          : verify
+            ? { kind: 'passing' as const, head: advanced, checks }
+            : { kind: 'pending' as const }
+      ),
+    run: () => Effect.die('Unexpected repair launch'),
+  });
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    const targetB = repairSource(
+      advanced,
+      'move-to-b',
+      'base-a',
+      'base-b',
+      advanced,
+      state.revision + 1
+    );
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [
+            repairSource(head, 'first-base', 'main', live.target, base, state.revision),
+            {
+              action: {
+                kind: 'ci-repair',
+                id: 'old-repair',
+                reason: 'Repair',
+                pr: 42,
+                head,
+                dependsOn: ['first-base'],
+              },
+              state: 'failed',
+              reason: 'Worker stopped',
+              attemptedChecks: checks,
+              failedHead: advanced,
+              advancedFailures: [
+                { head: advanced, checks, verified: true, observedRevision: state.revision },
+              ],
+            },
+            targetB,
+            {
+              ...targetB,
+              publishedRevision: state.revision + 1,
+              result: { ...targetB.result, passingChecks: checks },
+              action: {
+                kind: 'ci-repair',
+                id: 'passing-on-b',
+                reason: 'Repair',
+                pr: 42,
+                head: advanced,
+                dependsOn: ['move-to-b'],
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    expect(ciFailureEvidence(f.snapshot().actions ?? [])).toEqual([]);
+    await tick();
+    await f.reopen();
+    await tick();
+    const plan = f.snapshot().actions ?? [];
+    expect(rebaseLineage(publishedRebases(plan), live)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ head: advanced, previousHead: head, target: live.target }),
+      ])
+    );
+    expect(plan.at(-1)).toMatchObject({
+      state: 'published',
+      action: { head: advanced, dependsOn: ['first-base'] },
+      result: { head: advanced },
+    });
+  } finally {
+    await f.runtime.dispose();
+  }
+});
 
 it.each(['scheduler probe', 'owning read'] as const)(
   'repairs the earlier managed target restored through a %s',

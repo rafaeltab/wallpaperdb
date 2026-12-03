@@ -1,7 +1,6 @@
 import { retryAction, retryStage } from './retry.js';
 import { attemptIntent, matchesRestart, restartAction } from './restart.js';
 import { Effect, Layer, Random, Option } from 'effect';
-import { stageDeliveryIndex } from './delivery.js';
 import {
   reconcileStages,
   currentStage,
@@ -13,6 +12,7 @@ import {
   replacesRunOrder,
   retainedRunOrder,
   retainInitialStage,
+  claimedPublicationStage,
 } from './stages.js';
 import {
   AgentReconciliationPolicy,
@@ -372,11 +372,11 @@ export const JobLive = Layer.effect(
               stage?.stage === 'publication' &&
               !stage.ciRepair &&
               (owningStage?.index !== stage.index ||
-                (control.claimed.includes(stageDeliveryIndex(stage)) &&
-                  (!before.claimed.includes(stageDeliveryIndex(stage)) ||
-                    !observation.run ||
-                    observation.run.id !== latestExecution.run?.id ||
-                    observation.run.ordinal !== latestExecution.run?.ordinal)));
+                control.claimed.length !== before.claimed.length ||
+                ((!observation.run ||
+                  observation.run.id !== latestExecution.run?.id ||
+                  observation.run.ordinal !== latestExecution.run?.ordinal) &&
+                  (yield* claimedPublicationStage(store, stage, before)) !== null));
             if (!stopped || !idle || publicationEvidenceUnsettled) {
               status.delivery = { ...status.delivery, landed: false, active: true };
               if (reporting) yield* reporting.observed(generation, status);

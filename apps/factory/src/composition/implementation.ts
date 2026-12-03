@@ -393,10 +393,17 @@ export async function startFactory(
               (item) => item.issue === issue
             );
             const generation = admission?.generation ?? 0;
-            const key = `${issue}:${generation}`;
-            let worker = workers.get(key);
+            // An explicit admission only uses the legacy root if a durable intent already
+            // owns it. A process-local allocation cannot identify its journal after restart.
+            const root = admission?.actionId ? legacy?.issue : (rootIssue ??= issue);
+            const journalDirectory = jobStateDirectory(
+              configuration.FACTORY_STATE,
+              issue,
+              generation,
+              root
+            );
+            let worker = workers.get(journalDirectory);
             if (!worker) {
-              rootIssue ??= issue;
               worker = ManagedRuntime.make(
                 JobLive.pipe(
                   Layer.provide(
@@ -404,14 +411,10 @@ export async function startFactory(
                       limit: configuration.FACTORY_AGENT_RECONCILIATION_LIMIT,
                     })
                   ),
-                  Layer.provide(
-                    jobDeps(
-                      jobStateDirectory(configuration.FACTORY_STATE, issue, generation, rootIssue)
-                    )
-                  )
+                  Layer.provide(jobDeps(journalDirectory))
                 )
               );
-              workers.set(key, worker);
+              workers.set(journalDirectory, worker);
             }
             return worker.runPromise(Job);
           },

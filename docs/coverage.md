@@ -30,7 +30,7 @@ Use the directory basename of an enabled workspace from the [mutation inventory]
 
 The search stops once it finds the requested number, finishes the selected scope, or runs out of time. An incomplete search can return a shortlist with fewer survivors than requested. The [coordinator](../packages/mutation-tools/src/lib/mutation-coordinator.ts) builds workspace dependencies within the run budget and tests the selected workspace from source. It reads compatible local results during the search. Local execution defaults to 60 seconds and allows at most 300 seconds including shutdown. Leave baseline runs to CI.
 
-The [mutation workflow](../.github/workflows/mutation.yml) checks affected workspaces on pull requests and runs baseline analysis on a schedule. Its advisory summary lists survivors, mutants without coverage, and progress for each selected workspace. Counts in an incomplete run reflect the mutants processed so far. The `mutation-results` artifact contains the available reports and diagnostics, and the `mutation-checkpoint` artifact supplies compatible results for later CI runs.
+The [mutation workflow](../.github/workflows/mutation.yml) checks affected workspaces on pull requests and runs baseline analysis on a schedule. Its advisory job summary lists survivors, mutants without coverage, and progress for each selected workspace. The workflow also updates one report comment on same-repository pull requests. Counts in an incomplete run reflect the mutants processed so far. The `mutation-results` artifact contains the available reports and diagnostics, and the `mutation-checkpoint` artifact supplies compatible results for later CI runs.
 
 ## Converter maintenance
 

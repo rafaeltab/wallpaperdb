@@ -18,7 +18,7 @@
     "check-crap": "wallpaperdb-crap check",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "lint": "biome lint .",
+    "lint": "biome lint --error-on-warnings .",
     "test": "vitest run",
     "test:unit": "vitest run",
     "test:mutation": "node ../../scripts/mutation.ts --package profile-markdown",

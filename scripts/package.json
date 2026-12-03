@@ -16,7 +16,7 @@
 		"coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
 		"format": "biome format --write .",
 		"format:check": "biome format .",
-		"lint": "biome lint .",
+		"lint": "biome lint --error-on-warnings .",
 		"test:docker-queue": "cd .. && scripts/node_modules/.bin/vitest run scripts/docker-validation.test.ts",
 		"test:toolchain": "cd .. && scripts/node_modules/.bin/vitest run scripts/toolchain.test.ts",
 		"test:unit": "cd .. && scripts/node_modules/.bin/vitest run",

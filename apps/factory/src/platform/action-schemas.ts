@@ -64,7 +64,8 @@ const planActionSchema = z.discriminatedUnion('kind', [
       id: conflictId,
       kind: z.literal('conflict-resolution'),
       reason: z.string().min(1).max(16000),
-      dependsOn: z.tuple([actionId]),
+      dependsOn: z.tuple([]),
+      rebase: actionId,
     })
     .strict(),
 ]);

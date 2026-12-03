@@ -25,7 +25,7 @@ import { detailShortcut, resolveVariantIndex } from '@/features/wallpaper-detail
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { useWallpaperQuery } from '@/hooks/useWallpaperQuery';
-import { formatFileSize } from '@/lib/utils/wallpaper';
+import { formatFileSize, formatMimeSubtype } from '@/lib/utils/wallpaper';
 
 export function WallpaperDetailPage() {
   const { wallpaperId } = useParams({ strict: false }) as { wallpaperId: string };
@@ -81,19 +81,22 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
     await share();
   }, [wallpaper, share]);
 
+  const handleDownloadVariant = useCallback(
+    (variantIndex: number) => {
+      const variant = wallpaper?.variants[variantIndex];
+      if (variant) void download(variant);
+    },
+    [wallpaper, download]
+  );
+
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement;
-      const command = detailShortcut(
-        event.key,
-        target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable,
-        {
-          panelOpen: isPanelOpen,
-          index: selectedVariantIndex,
-          count: wallpaper?.variants.length ?? 0,
-        }
-      );
+      const command = detailShortcut(event.key, isTypingTarget(event.target as HTMLElement), {
+        panelOpen: isPanelOpen,
+        index: selectedVariantIndex,
+        count: wallpaper?.variants.length ?? 0,
+      });
       if (!command) return;
       event.preventDefault();
       switch (command.kind) {
@@ -104,8 +107,7 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
           setIsPanelOpen(false);
           break;
         case 'download':
-          if (wallpaper?.variants[selectedVariantIndex])
-            void download(wallpaper.variants[selectedVariantIndex]);
+          handleDownloadVariant(selectedVariantIndex);
           break;
         case 'share':
           void handleShare();
@@ -125,15 +127,8 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
     selectedVariantIndex,
     handleShare,
     wallpaperId,
-    download,
+    handleDownloadVariant,
   ]);
-
-  // Handle download from dropdown
-  const handleDownloadVariant = (variantIndex: number) => {
-    if (wallpaper?.variants[variantIndex]) {
-      void download(wallpaper.variants[variantIndex]);
-    }
-  };
 
   if (error && !wallpaper) {
     return (
@@ -173,26 +168,12 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
   }
 
   const selectedVariant = wallpaper.variants[selectedVariantIndex];
-  const formatName = selectedVariant.format.split('/')[1]?.toUpperCase() || 'UNKNOWN';
+  const formatName = formatMimeSubtype(selectedVariant.format);
 
-  // Portal for header actions
-  const headerActionsContainer = document.getElementById('wallpaper-details-header-actions');
-
+  const metadataSheet = metadataSheetLayout(isMobile);
   return (
     <>
-      {/* Portal panel toggle button into header */}
-      {headerActionsContainer &&
-        createPortal(
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setIsPanelOpen(!isPanelOpen)}
-            aria-label={isPanelOpen ? 'Close panel' : 'Open panel'}
-          >
-            <PanelRight className="h-4 w-4" />
-          </Button>,
-          headerActionsContainer
-        )}
+      {renderPanelToggle(isPanelOpen, () => setIsPanelOpen(!isPanelOpen))}
 
       {/* Main content - Simplified for debugging */}
       <div className="fixed inset-0 top-[3.5rem] bg-background p-4">
@@ -242,7 +223,7 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
                   <DropdownMenuLabel>Select variant</DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   {wallpaper.variants.map((variant, index) => {
-                    const variantFormat = variant.format.split('/')[1]?.toUpperCase() || 'UNKNOWN';
+                    const variantFormat = formatMimeSubtype(variant.format);
                     const isViewing = index === selectedVariantIndex;
                     const isOriginal = index === 0;
 
@@ -294,10 +275,7 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
 
       {/* Metadata panel */}
       <Sheet open={isPanelOpen} onOpenChange={setIsPanelOpen}>
-        <SheetContent
-          side={isMobile ? 'bottom' : 'right'}
-          className={`${isMobile ? 'h-[85vh]' : 'w-full sm:max-w-md lg:max-w-lg'} overflow-y-auto p-6`}
-        >
+        <SheetContent side={metadataSheet.side} className={metadataSheet.className}>
           <SheetTitle className="sr-only">Wallpaper Details</SheetTitle>
           <SheetDescription className="sr-only">
             Wallpaper information, contributor, and available variants.
@@ -311,6 +289,32 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
       </Sheet>
     </>
   );
+}
+
+function isTypingTarget(target: HTMLElement) {
+  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
+}
+
+function renderPanelToggle(isPanelOpen: boolean, toggle: () => void) {
+  const container = document.getElementById('wallpaper-details-header-actions');
+  if (!container) return null;
+  return createPortal(
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={toggle}
+      aria-label={isPanelOpen ? 'Close panel' : 'Open panel'}
+    >
+      <PanelRight className="h-4 w-4" />
+    </Button>,
+    container
+  );
+}
+
+function metadataSheetLayout(isMobile: boolean) {
+  return isMobile
+    ? ({ side: 'bottom', className: 'h-[85vh] overflow-y-auto p-6' } as const)
+    : ({ side: 'right', className: 'w-full sm:max-w-md lg:max-w-lg overflow-y-auto p-6' } as const);
 }
 
 // TanStack Router file-based route registration

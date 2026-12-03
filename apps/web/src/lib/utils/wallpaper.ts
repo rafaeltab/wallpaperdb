@@ -1,5 +1,9 @@
 import type { Variant } from '@/lib/graphql/types';
 
+export function formatMimeSubtype(mimeType: string): string {
+  return mimeType.split('/')[1]?.toUpperCase() || 'UNKNOWN';
+}
+
 /**
  * Format bytes to human-readable file size (e.g., "2.5 MB")
  */

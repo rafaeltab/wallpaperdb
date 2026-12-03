@@ -34,6 +34,22 @@ const runListArgs = (branch: string, event: string) => [
 	"--json",
 	"databaseId,event,createdAt",
 ];
+const downloadArgs = (runId: number, directory: string) => [
+	"run",
+	"download",
+	String(runId),
+	"--name",
+	"mutation-checkpoint",
+	"--dir",
+	directory,
+];
+
+function commandTimeout(deadline: number) {
+	const remaining = deadline - performance.now();
+	if (remaining <= 0) throw new Error("Checkpoint transfer deadline expired");
+	return Math.max(1, Math.min(10_000, Math.floor(remaining)));
+}
+
 function newestTrustedRuns(runs: WorkflowRun[]) {
 	return [
 		...new Map(
@@ -62,17 +78,17 @@ export async function downloadCheckpoint(
 	invocationDeadline = Infinity,
 	signal: AbortSignal | undefined,
 ) {
-	const importedStages = new Set();
+	const importedStages = new Set<string>();
 	let scheduling: CheckpointScheduling | undefined;
 	let validArtifact = false;
 	await visitCheckpoints(root, invocationDeadline, signal, (file: string) => {
 		const imported = importCheckpoint(root, jobs, file);
 		validArtifact = true;
-		if (imported.importedStages && !scheduling)
-			scheduling = imported.scheduling;
-		for (const job of jobs)
-			if (imported.stages[job.id]?.key === job.context.key)
-				importedStages.add(job.id);
+		if (imported.importedStages) scheduling ??= imported.scheduling;
+		for (const job of jobs.filter(
+			({ id, context }) => imported.stages[id]?.key === context.key,
+		))
+			importedStages.add(job.id);
 		// Keep searching for compatible stages omitted by a newer artifact.
 		return false;
 	});
@@ -84,27 +100,21 @@ export async function downloadCheckpoint(
 	return false;
 }
 
-async function visitCheckpoints(
+type AsyncGh = (...args: string[]) => Promise<string>;
+
+function cancellableGh(
 	root: string,
-	invocationDeadline: number,
+	deadline: number,
 	signal: AbortSignal | undefined,
-	visit: (file: string) => boolean,
-) {
-	const temp = mkdtempSync(join(tmpdir(), "mutation-repository-download-"));
-	const deadline = Math.min(performance.now() + 45_000, invocationDeadline);
-	const gh = async (...args: string[]) => {
+): AsyncGh {
+	return async (...args) => {
 		signal?.throwIfAborted();
-		if (performance.now() >= deadline)
-			throw new Error("Checkpoint transfer deadline expired");
 		const request = execFileAsync("gh", args, {
 			cwd: root,
 			encoding: "utf8",
 			signal,
 			killSignal: "SIGKILL",
-			timeout: Math.max(
-				1,
-				Math.min(10_000, Math.floor(deadline - performance.now())),
-			),
+			timeout: commandTimeout(deadline),
 		});
 		// Abort can reject before the child is reaped and its pipes are closed.
 		const closed = new Promise((resolve) =>
@@ -116,34 +126,52 @@ async function visitCheckpoints(
 			await closed;
 		}
 	};
-	try {
-		const repo = JSON.parse(
-			await gh("repo", "view", "--json", "defaultBranchRef"),
+}
+
+async function listTrustedRuns(gh: AsyncGh) {
+	const repo = JSON.parse(
+		await gh("repo", "view", "--json", "defaultBranchRef"),
+	);
+	const runs: WorkflowRun[] = [];
+	for (const event of events)
+		runs.push(
+			...JSON.parse(
+				await gh(...runListArgs(repo.defaultBranchRef.name, event)),
+			),
 		);
-		const runs = [];
-		for (const event of events)
-			runs.push(
-				...JSON.parse(
-					await gh(...runListArgs(repo.defaultBranchRef.name, event)),
-				),
-			);
-		for (const run of newestTrustedRuns(runs)) {
+	return newestTrustedRuns(runs);
+}
+
+async function visitDownloadedCheckpoint(
+	gh: AsyncGh,
+	run: WorkflowRun,
+	temp: string,
+	visit: (file: string) => boolean,
+) {
+	try {
+		const directory = join(temp, String(run.databaseId));
+		await gh(...downloadArgs(run.databaseId, directory));
+		return visit(join(directory, "checkpoint.json"));
+	} catch {
+		// One expired, missing or invalid artifact should not block an older one.
+		return false;
+	}
+}
+
+async function visitCheckpoints(
+	root: string,
+	invocationDeadline: number,
+	signal: AbortSignal | undefined,
+	visit: (file: string) => boolean,
+) {
+	const temp = mkdtempSync(join(tmpdir(), "mutation-repository-download-"));
+	const deadline = Math.min(performance.now() + 45_000, invocationDeadline);
+	const gh = cancellableGh(root, deadline, signal);
+	try {
+		const runs = await listTrustedRuns(gh);
+		for (const run of runs) {
 			if (performance.now() >= deadline || signal?.aborted) break;
-			try {
-				const dir = join(temp, String(run.databaseId));
-				await gh(
-					"run",
-					"download",
-					String(run.databaseId),
-					"--name",
-					"mutation-checkpoint",
-					"--dir",
-					dir,
-				);
-				if (visit(join(dir, "checkpoint.json"))) return true;
-			} catch {
-				/* Expired, missing or invalid artifacts do not prevent a bounded cold run. */
-			}
+			if (await visitDownloadedCheckpoint(gh, run, temp, visit)) return true;
 		}
 	} catch {
 		/* Offline and inaccessible repositories use local progress. */
@@ -187,6 +215,21 @@ export async function downloadBaselineCancellable(
 	return imported;
 }
 
+function importDownloadedBaseline(
+	gh: (...args: string[]) => string,
+	run: WorkflowRun,
+	directory: string,
+	context: Parameters<typeof importStandalone>[0],
+) {
+	try {
+		gh(...downloadArgs(run.databaseId, directory));
+		return importStandalone(context, join(directory, "checkpoint.json"));
+	} catch {
+		/* Expired or missing artifact. Try the next successful run. */
+		return false;
+	}
+}
+
 /** Only successful default-branch runs may seed another checkout. */
 export function downloadBaseline(
 	context: ReturnType<typeof import("./mutation-state.ts").mutationContext>,
@@ -194,41 +237,21 @@ export function downloadBaseline(
 ) {
 	const temp = mkdtempSync(join(tmpdir(), "mutation-download-"));
 	const deadline = Math.min(performance.now() + 45_000, invocationDeadline);
-	const gh = (...args: string[]) => {
-		if (performance.now() >= deadline)
-			throw new Error("Checkpoint transfer deadline expired");
-		return execFileSync("gh", args, {
+	const gh = (...args: string[]) =>
+		execFileSync("gh", args, {
 			cwd: context.root,
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "pipe"],
-			timeout: Math.max(
-				1,
-				Math.min(10_000, Math.floor(deadline - performance.now())),
-			),
+			timeout: commandTimeout(deadline),
 		});
-	};
 	try {
 		const branch = JSON.parse(gh("repo", "view", "--json", "defaultBranchRef"))
 			.defaultBranchRef.name;
 		const runs = trustedRuns(gh, branch);
 		for (const run of runs) {
 			if (performance.now() >= deadline) break;
-			const dir = join(temp, String(run.databaseId));
-			try {
-				gh(
-					"run",
-					"download",
-					String(run.databaseId),
-					"--name",
-					"mutation-checkpoint",
-					"--dir",
-					dir,
-				);
-				if (importStandalone(context, join(dir, "checkpoint.json")))
-					return true;
-			} catch {
-				/* Expired or missing artifact. Try the next successful run. */
-			}
+			const directory = join(temp, String(run.databaseId));
+			if (importDownloadedBaseline(gh, run, directory, context)) return true;
 		}
 	} catch {
 		console.warn(

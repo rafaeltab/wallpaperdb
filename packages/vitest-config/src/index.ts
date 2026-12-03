@@ -34,7 +34,12 @@ export function defineNativeConfig(
 	return mergeConfig(mergeConfig(defaults, config), {
 		test: {
 			experimental: { viteModuleRunner: false, nodeLoader: false },
-			...(source && { execArgv: ["--import", import.meta.resolve("tsx")] }),
+			...(source && {
+				execArgv: [
+					"--import",
+					new URL("./register-source-loader.js", import.meta.url).href,
+				],
+			}),
 		},
 	});
 }

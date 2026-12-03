@@ -182,6 +182,13 @@ test.each([
 				specifications.every(({ moduleId }) => /\.test\.tsx?$/.test(moduleId)),
 			).toBe(true);
 			expect(runner.config.coverage.enabled).toBe(false);
+			if (workspace === "apps/factory") {
+				const files = specifications.map(({ moduleId }) =>
+					path.relative(root, moduleId),
+				);
+				expect(files).toContain("test/assets.unit.test.ts");
+				expect(files).not.toContain("test/assets-packaging.unit.test.ts");
+			}
 		} finally {
 			await runner.close();
 		}

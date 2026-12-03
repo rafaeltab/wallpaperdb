@@ -55,6 +55,8 @@ jobs:
   mutation:
     name: Advisory mutation pilot
     runs-on: ubuntu-latest
+    outputs:
+      summary: ${{ steps.report.outputs.markdown }}
     # Setup, execution, remote transfer, upload and cleanup have finite deadlines.
     # Budget expiry stops the coordinator before upload's separate deadline.
     timeout-minutes: 110
@@ -98,9 +100,6 @@ jobs:
         continue-on-error: true
         with:
           team: ${{ vars.TURBO_TEAM }}
-      - name: Build
-        timeout-minutes: 15
-        run: make build
       - name: Import explicitly selected acceptance checkpoint
         if: github.event_name != 'pull_request' && inputs.import_run != ''
         timeout-minutes: 2
@@ -121,14 +120,13 @@ jobs:
             ' > /dev/null
           gh run download "$IMPORT_RUN" --repo "$GITHUB_REPOSITORY" --name mutation-checkpoint --dir /tmp/mutation-import
       - name: Run bounded advisory analysis
+        id: analysis
         timeout-minutes: 63
         shell: mise exec -- bash --noprofile --norc -eo pipefail {0}
         env:
           BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
           EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ github.event_name != 'pull_request' && github.token || '' }}
-          TURBO_TOKEN: ''
-          TURBO_TEAM: ''
         run: |
           [[ "$BUDGET" =~ ^[0-9]+$ ]] && (( BUDGET >= 1 && BUDGET <= 3600 )) || exit 1
           [[ "$QUANTUM" =~ ^[0-9]+$ ]] && (( QUANTUM >= 1 && QUANTUM <= 600 )) || exit 1
@@ -154,24 +152,38 @@ jobs:
           fi
           if [[ -n "$IMPORT_RUN" ]]; then args+=(--baseline /tmp/mutation-import/checkpoint.json --offline); fi
           if [[ "$RESET_FAILURE_INPUT" == true ]]; then export MUTATION_REDIS_RESET_FAILURE=1; fi
-          # Every forwarded value above is one validated shell word. Make owns
-          # dependency preparation and invokes the uncached coordinator directly.
+          # Every forwarded value is one validated shell word. The coordinator
+          # prepares each selected workspace and runs its stages within the budget.
           set +e
           make test-mutation ARGS="${args[*]}"
           status=$?
           set -e
           report=reports/mutation/summary.json
-          if [[ ! -f "$report" ]]; then exit 1; fi
-          jq '{runtime, runtimeDiagnostics}' "$report"
-          jq -r '"Mutation outcome: **\(.outcome)**\n\nProcessed \(.processed)/\(.total) discovered mutations. Full eligible baseline complete: \(.fullBaselineComplete). Selected scope complete: \(.selectedScopeComplete). Checkpoint saved: \(.checkpointSaved).\n\nExecution elapsed: \(.elapsedSeconds) seconds. Remote state: \(.remote).\n\nUndiscovered files, pending results and errors remain explicit in the JSON report. This pilot is advisory."' "$report" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '.stages[] | "- \(.workspace)/\(.suite): \(.outcome), \(.executed) executed, \(.reused // 0) reused, \(.selectedTests // 0) coverage-selected test invocations, \(.elapsedSeconds)s; fixture \(.fixture // {})"' "$report" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"\nInput identity: `\(.inputIdentity)`; scope: \(.scope). Full eligible mutation count: \(.fullEligibleTotal // "unknown until all source files are discovered").\n", (.workspaces[] | "- \(.workspace): \(.processed)/\(.total) discovered mutations processed; score \(.mutationScore // "unavailable")%; errors \(.errors); pending \(.pending); all eligible sources discovered: \(.discovered).")' "$report" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"\nExclusions and limitations:\n", (.inventory.workspaces | to_entries[] | select(.value.decision == "excluded" or .value.limitations) | "- \(.key): \(.value.reason // .value.limitations.reason) Follow-up: \(.value.followUp // .value.limitations.followUp)")' "$report" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$status" == 2 ]] && [[ "$(jq -r .outcome "$report")" == incomplete ]]; then
-            echo '::warning::Mutation analysis incomplete. Progress was saved for continuation; this pilot is advisory.'
-            exit 0
+          outcome=$(jq -er --argjson outcomeOnly true -f packages/mutation-tools/src/mutation-ci-summary.jq "$report")
+          case "$outcome:$status" in
+            completed:0|no-changes:0) exit 0 ;;
+            incomplete:2)
+              echo '::warning::Mutation analysis incomplete. See the workspace results for observed counts.'
+              exit 0
+              ;;
+            *:0) exit 1 ;;
+            *) exit "$status" ;;
+          esac
+      - name: Report workspace mutation results
+        id: report
+        if: always()
+        timeout-minutes: 1
+        shell: bash
+        env:
+          ANALYSIS_OUTCOME: ${{ steps.analysis.outcome || 'not run' }}
+        run: |
+          report=reports/mutation/summary.json
+          if [[ ! -f "$report" ]] || ! summary=$(jq -er -f packages/mutation-tools/src/mutation-ci-summary.jq "$report"); then
+            summary=$(printf '## Mutation testing\n\nAnalysis step **%s**. Surviving mutant counts are unavailable because no workspace report could be read.' "$ANALYSIS_OUTCOME")
           fi
-          exit "$status"
+          printf '%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
+          printf 'markdown=%s\n' "$(printf '%s' "$summary" | jq -Rs .)" >> "$GITHUB_OUTPUT"
+          echo 'Mutation results are available in the job summary.'
       - name: Save cumulative checkpoint
         if: always()
         timeout-minutes: 3
@@ -206,3 +218,50 @@ jobs:
           name: turbo-runs-mutation-${{ github.run_attempt }}
           path: .turbo/runs/*.json
           include-hidden-files: true
+
+  publish_pr_report:
+    name: Publish mutation results to PR
+    needs: mutation
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Publish mutation results comment
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        continue-on-error: true
+        env:
+          MUTATION_SUMMARY_JSON: ${{ needs.mutation.outputs.summary }}
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const issue = { ...context.repo, issue_number: pr.number };
+            const marker = '<!-- wallpaperdb-mutation-results -->';
+            const summary = process.env.MUTATION_SUMMARY_JSON
+              ? JSON.parse(process.env.MUTATION_SUMMARY_JSON)
+              : '## Mutation testing\n\nSurviving mutant counts are unavailable because no workspace report was received.';
+            const runUrl = `${context.serverUrl}/${issue.owner}/${issue.repo}/actions/runs/${context.runId}`;
+            const body = `${marker}\n${summary}\n\n[Workflow run for ${pr.head.sha.slice(0, 7)}](${runUrl})`;
+
+            try {
+              const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: pr.number });
+              if (current.state !== 'open' || current.head.sha !== pr.head.sha) {
+                core.info('Skipped mutation comment because the PR is closed or its head changed.');
+                return;
+              }
+
+              const comments = await github.paginate(github.rest.issues.listComments, { ...issue, per_page: 100 });
+              const existing = comments.find(comment =>
+                comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker)
+              );
+              if (existing?.body === body) return;
+              if (existing) {
+                await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body });
+              } else {
+                await github.rest.issues.createComment({ ...issue, body });
+              }
+            } catch (error) {
+              if (error.status !== 403) throw error;
+              core.warning('GitHub denied permission to publish the mutation comment. See the mutation job summary.');
+            }

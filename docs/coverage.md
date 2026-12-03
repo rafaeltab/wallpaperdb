@@ -18,6 +18,20 @@ The [Vitest lint rules](../packages/biome-test-rules/src/native-vitest-config.ts
 
 The [shared JSON reporter](../packages/vitest-config/src/repo-relative-json.ts) writes repository-relative paths. The merger resolves those paths against its current checkout. The [CI validation job](../.github/workflows/ci.yml) runs `make coverage` and uploads the resulting LCOV report to Codecov.
 
+## Mutation testing
+
+Find the first five surviving mutants in Auth with a bounded local run.
+
+```sh
+nice -n 10 make test-mutation PACKAGE=auth ARGS='--survivors 5 --budget 60'
+```
+
+Use the directory basename of an enabled workspace from the [mutation inventory](../mutation.inventory.json). Survivor search checks all eligible source files in that workspace by default. Add `--files src/register-auth.ts` to investigate one file or `--scope changed --base origin/main` to check changes. The command prints each survivor's file, line, column, mutator and replacement. The JSON summary is saved under `reports/mutation/survivors/summary.json` inside the workspace. Mutants with no test coverage have their own count.
+
+The search stops once it finds the requested number, finishes the selected scope, or runs out of time. An incomplete search can return a shortlist with fewer survivors than requested. The [coordinator](../packages/mutation-tools/src/lib/mutation-coordinator.ts) builds workspace dependencies within the run budget and tests the selected workspace from source. It reads compatible local results during the search. Local execution defaults to 60 seconds and allows at most 300 seconds including shutdown. Leave baseline runs to CI.
+
+The [mutation workflow](../.github/workflows/mutation.yml) checks affected workspaces on pull requests and runs baseline analysis on a schedule. Its advisory job summary lists survivors, mutants without coverage, and progress for each selected workspace. The workflow also updates one report comment on same-repository pull requests. Counts in an incomplete run reflect the mutants processed so far. The `mutation-results` artifact contains the available reports and diagnostics, and the `mutation-checkpoint` artifact supplies compatible results for later CI runs.
+
 ## Converter maintenance
 
 Vitest uses the stock V8-to-Istanbul converter. Changes to the converter, Vitest or compilation strategy require rerunning the coverage-tools workspace controls and full configured coverage.

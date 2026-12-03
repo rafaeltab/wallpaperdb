@@ -26,7 +26,14 @@ export function timeMutationRunner(runner: Runner) {
 		};
 	}
 	runner.dryRun = timed(runner.dryRun, "coverageCollectionSeconds");
-	runner.mutantRun = timed(runner.mutantRun, "mutationExecutionSeconds");
+	const runMutant = timed(runner.mutantRun, "mutationExecutionSeconds");
+	const stop = process.env.WALLPAPERDB_MUTATION_SURVIVOR_STOP;
+	runner.mutantRun = (...args) => {
+		// Stryker can dispatch another request while writing its partial report.
+		// Leave it pending until the stage reaps this worker instead of running tests.
+		if (stop && existsSync(stop)) return new Promise(() => {});
+		return runMutant(...args);
+	};
 	return runner;
 }
 

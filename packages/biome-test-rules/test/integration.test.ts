@@ -52,8 +52,8 @@ function isolatedRepository() {
 		"packages/coverage-tools/src/crap.config.mts",
 		"packages/coverage-tools/src/crap.mts",
 		"mutation.inventory.json",
-		"scripts/mutation.ts",
-		"scripts/lib/mutation-catalog.ts",
+		"packages/mutation-tools/src/mutation.ts",
+		"packages/mutation-tools/src/lib/mutation-catalog.ts",
 	]) {
 		if (!existsSync(join(repository, name))) continue;
 		mkdirSync(dirname(join(directory, name)), { recursive: true });
@@ -534,8 +534,8 @@ describe("rule-test cache tracks copied configuration and ignore policy", () => 
 		"packages/coverage-tools/src/crap.config.mts",
 		"packages/coverage-tools/src/crap.mts",
 		"mutation.inventory.json",
-		"scripts/mutation.ts",
-		"scripts/lib/mutation-catalog.ts",
+		"packages/mutation-tools/src/mutation.ts",
+		"packages/mutation-tools/src/lib/mutation-catalog.ts",
 		"packages/profile-markdown/mutation.config.json",
 		// Present after the independent locked-toolchain change lands.
 		...[

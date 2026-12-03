@@ -154,6 +154,11 @@
         "unit"
       ]
     },
+    "packages/mutation-tools": {
+      "decision": "excluded",
+      "reason": "The tooling exercises native Stryker and spawned coordinator processes outside the active Vitest worker.",
+      "followUp": "https://github.com/rafaeltab/wallpaperdb/issues/445"
+    },
     "packages/react-muuri": {
       "decision": "excluded",
       "reason": "Browser and jsdom execution need a known active mutation verified with native runner and framework plugins before support is claimed.",

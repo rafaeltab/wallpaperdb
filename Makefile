@@ -105,8 +105,8 @@ test-focused: ## Build the workspace and run selected tests serially (requires P
 test-unit: ## Run unit tests (no containers; optional PACKAGE)
 	@$(TURBO) run test:unit $(TURBO_FLAGS)
 
-test-mutation: ## Run advisory staged mutations (optional PACKAGE and ARGS; local diagnostics <=300s)
-	@node scripts/mutation.ts $(if $(PACKAGE),--package "$(PACKAGE)") $(ARGS)
+test-mutation: ## Run advisory workspace mutations (PACKAGE and ARGS='--survivors N' for a shortlist)
+	@node packages/mutation-tools/src/mutation.ts $(if $(PACKAGE),--package "$(PACKAGE)") $(ARGS)
 
 test-integration: ## Run integration tests (Docker required) (optional PACKAGE)
 	@$(if $(filter --dry%,$(TURBO_FLAGS)),,node scripts/docker-validation.ts --label integration --) $(TURBO) run test:integration $(TURBO_FLAGS) --concurrency=1

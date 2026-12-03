@@ -60,6 +60,25 @@ export function checkpointDirectory(root: string) {
 		"repository-v1",
 	);
 }
+function validSchedulingAttempt(attempt: unknown) {
+	return (
+		isRecord(attempt) &&
+		isDigest(attempt.inputDigest) &&
+		typeof attempt.noProgress === "number" &&
+		Number.isSafeInteger(attempt.noProgress) &&
+		attempt.noProgress >= 0
+	);
+}
+
+function validateScheduling(scheduling: Record<string, unknown>) {
+	const { cursor, attempts } = scheduling;
+	if ((cursor !== null && !isStageId(cursor)) || !isRecord(attempts))
+		throw new Error("Invalid checkpoint scheduling");
+	for (const [id, attempt] of Object.entries(attempts))
+		if (!isStageId(id) || !validSchedulingAttempt(attempt))
+			throw new Error(`Invalid checkpoint scheduling attempt: ${id}`);
+}
+
 export function validateCheckpoint(
 	state: unknown,
 ): asserts state is Checkpoint {
@@ -70,25 +89,13 @@ export function validateCheckpoint(
 		!isRecord(state.scheduling)
 	)
 		throw new Error("Invalid repository checkpoint");
-	const { cursor, attempts } = state.scheduling;
-	if ((cursor !== null && !isStageId(cursor)) || !isRecord(attempts))
-		throw new Error("Invalid checkpoint scheduling");
-	for (const [id, attempt] of Object.entries(attempts)) {
-		if (
-			!isStageId(id) ||
-			!isRecord(attempt) ||
-			!isDigest(attempt.inputDigest) ||
-			typeof attempt.noProgress !== "number" ||
-			!Number.isSafeInteger(attempt.noProgress) ||
-			attempt.noProgress < 0
-		)
-			throw new Error(`Invalid checkpoint scheduling attempt: ${id}`);
-	}
+	validateScheduling(state.scheduling);
 	for (const [id, stage] of Object.entries(state.stages)) {
 		if (!isStageId(id)) throw new Error(`Invalid checkpoint stage: ${id}`);
 		validateBaseline(stage as Baseline);
 	}
 }
+
 export function importCheckpoint(
 	root: string,
 	jobs: CheckpointJob[],
@@ -157,6 +164,33 @@ export function restoreScheduling(root: string): CheckpointScheduling {
 		}
 	}
 	return { cursor: null, attempts: {} };
+}
+
+/** Rotate workspace visits without losing a runnable integration continuation. */
+export function orderWorkspaceStages<
+	Job extends { id: string; workspace: string; suite: string },
+>(
+	jobs: Job[],
+	cursor: string | null,
+	unitEvidenceReady: (unit: Job, integration: Job) => boolean,
+) {
+	const workspaces = [...new Set(jobs.map((job) => job.workspace))];
+	const scheduledWorkspace = jobs.find((job) => job.id === cursor)?.workspace;
+	const start =
+		scheduledWorkspace === undefined
+			? 0
+			: workspaces.indexOf(scheduledWorkspace);
+	return [...workspaces.slice(start), ...workspaces.slice(0, start)].flatMap(
+		(workspace) => {
+			const stages = jobs
+				.filter((job) => job.workspace === workspace)
+				.sort((a, b) => b.suite.localeCompare(a.suite));
+			const [unit, integration] = stages;
+			if (integration?.id === cursor && unitEvidenceReady(unit, integration))
+				return [integration, unit];
+			return stages;
+		},
+	);
 }
 
 export function publishCheckpoint(

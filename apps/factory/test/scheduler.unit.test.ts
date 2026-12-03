@@ -5511,7 +5511,8 @@ it.each(['unavailable', 'paused', 'allowed'] as const)(
           },
           {
             allowLaunch: true,
-            retainFailures: () => Effect.succeed(true),
+            retainFailures: (observed) =>
+              Effect.succeed(observed.kind === 'failed' ? observed.checks : []),
             authorizeLaunch: () => Effect.sync(() => !paused),
           }
         );
@@ -5944,11 +5945,20 @@ it.each([
   const e2e = 'E2E Tests';
   const audit = 'Optional audit';
   let sawEarlierFailure = false;
+  let auditPassed = false;
   const f = fixture(undefined, {}, undefined, {
     observe: (comparison) =>
       Effect.gen(function* () {
         if (comparison.target === earlier.target)
-          return { kind: 'passing' as const, head: earlier.head, checks: [e2e] };
+          return auditPassed
+            ? {
+                kind: 'passing' as const,
+                head: earlier.head,
+                checks: [audit, 'Build, Lint, and Test'],
+                ignored: [e2e],
+                rawFailure: { head: earlier.head, checks: [e2e] },
+              }
+            : { kind: 'passing' as const, head: earlier.head, checks: [e2e] };
         if (sawEarlierFailure) return { kind: 'superseded' as const, live: earlier };
         sawEarlierFailure = true;
         if (path !== 'supersession cleanup')
@@ -6037,8 +6047,15 @@ it.each([
       expect(
         f.snapshot().actions?.find(({ action }) => action.id === 'earlier-base')
       ).not.toHaveProperty('repairObservedRevision');
-    if (path === 'an owning read')
-      await f.runtime.runPromise(retainCiFailure(f.store, { ...earlier, checks: [e2e] }));
+    if (path === 'an owning read') {
+      const { record } = await f.runtime.runPromise(
+        retainCiFailure(f.store, { ...earlier, checks: [e2e] })
+      );
+      expect(record).toMatchObject({
+        state: 'queued',
+        failingChecks: expect.arrayContaining([audit]),
+      });
+    }
     if (path === 'a re-enabled check') {
       expect(await configure([audit])).toBe('saved');
       await tick();
@@ -6067,6 +6084,166 @@ it.each([
             state === 'queued' && action.kind === 'ci-repair' && action.head === earlier.head
         )
     ).toMatchObject({ state: 'queued', failingChecks: expect.arrayContaining([audit]) });
+    if (path === 'a re-enabled check') {
+      expect(await configure([e2e])).toBe('saved');
+      auditPassed = true;
+      await tick();
+      expect(f.snapshot().actions?.at(-1)).toMatchObject({
+        state: 'published',
+        result: { head: earlier.head, passingChecks: [audit, 'Build, Lint, and Test'] },
+      });
+    }
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it('queues the exact retained failure on a same-head retarget while CI is pending', async () => {
+  const head = 'c'.repeat(40);
+  const checks = ['Optional audit'];
+  const f = fixture(undefined, {}, undefined, {
+    observe: () => Effect.succeed({ kind: 'pending' }),
+    run: () => Effect.die('Unexpected worker launch without current red CI'),
+  });
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [repairSource(head, 'first-base', 'main', 'base-a', base, state.revision + 1)],
+        })
+      )
+    ).toBe(true);
+    await f.runtime.runPromise(
+      retainCiFailure(f.store, {
+        pr: 42,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+        branch: 'topic',
+        target: 'base-a',
+        head,
+        checks,
+      })
+    );
+    const before = f.snapshot();
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...before,
+          revision: before.revision + 1,
+          actions: [
+            ...(before.actions ?? []),
+            repairSource(head, 'next-base', 'base-a', 'base-b', head, before.revision + 1),
+          ],
+        })
+      )
+    ).toBe(true);
+    await f.reopen();
+    await f.run((scheduler) => scheduler.tick(base));
+    expect(f.snapshot().actions?.filter(({ action }) => action.kind === 'ci-repair')).toMatchObject(
+      [
+        { state: 'failed', action: { head, dependsOn: ['first-base'] } },
+        { state: 'queued', action: { head, dependsOn: ['next-base'] }, failingChecks: checks },
+      ]
+    );
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it('dispatches only currently failing unattempted checks for a queued repair', async () => {
+  const head = 'c'.repeat(40);
+  const exhausted = 'E2E Tests';
+  const audit = 'Optional audit';
+  let names = [exhausted];
+  const launches: (readonly string[])[] = [];
+  const checks: CiRepairChecks = {
+    observe: () => Effect.sync(() => ({ kind: 'failed' as const, head, checks: names })),
+  };
+  const workers: CiRepairWorker = {
+    run: (_, __, { allowLaunch, failingChecks }) =>
+      Effect.sync(() => {
+        if (!allowLaunch) return 'parked';
+        launches.push(failingChecks);
+        return 'pending';
+      }),
+    ownsHead: () => Effect.die('The repair has not changed the head'),
+    release: () => Effect.void,
+  };
+  const source: RebaseSource = {
+    boundary: (_, [pinned]) => Effect.succeed(pinned),
+    remoteHead: () => Effect.die('Unexpected remote head read'),
+    replay: () => Effect.die('Unexpected replay'),
+    retainResolution: () => Effect.die('Unexpected resolution'),
+    publish: () => Effect.die('Unexpected publication'),
+  };
+  const repair = await Effect.runPromise(
+    CiRepair.pipe(
+      Effect.provide(
+        CiRepairLive.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(RebaseSource, source),
+              Layer.succeed(CiRepairChecks, checks),
+              Layer.succeed(CiRepairWorker, workers)
+            )
+          )
+        )
+      )
+    )
+  );
+  const f = fixture(undefined, {}, undefined, repair);
+  const tick = () => f.run((scheduler) => scheduler.tick(base));
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    const revision = state.revision + 1;
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision,
+          actions: [
+            {
+              ...repairSource(head, 'moved', 'main', 'new-base', base, revision),
+              observedFailures: [{ head, checks: [audit], observedRevision: revision }],
+            },
+            {
+              state: 'failed',
+              action: {
+                id: 'exhausted',
+                kind: 'ci-repair',
+                pr: 42,
+                head,
+                reason: 'Repair E2E',
+                dependsOn: ['moved'],
+              },
+              reason: 'Worker stopped',
+              failingChecks: [exhausted],
+              failureObservedRevision: revision,
+              attemptedChecks: [exhausted],
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    await tick();
+    await tick();
+    expect(launches).toEqual([]);
+    expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'queued' });
+    names = [exhausted, audit];
+    await tick();
+    expect(launches).toEqual([[audit]]);
   } finally {
     await f.runtime.dispose();
   }
@@ -6323,7 +6500,8 @@ it('retains a failed check excluded at publication until that check passes on th
     expect(await updatePolicy([])).toBe('saved');
     current = { kind: 'pending' };
     await tick();
-    expect(failures()).toEqual([{ pr: 42, head, checks: [name] }]);
+    expect(f.snapshot().actions?.at(-1)).toMatchObject({ state: 'queued', failingChecks: [name] });
+    expect(new Set(failures().flatMap((failure) => failure.checks))).toEqual(new Set([name]));
     current = { kind: 'passing', head, checks: [...passed, name] };
     await tick();
     expect(failures()).toEqual([]);

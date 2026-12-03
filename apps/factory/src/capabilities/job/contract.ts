@@ -479,6 +479,7 @@ export type Status =
 export type StartResult = Status | { kind: 'occupied' } | { kind: 'rejected' };
 export interface Job {
   retry(command: Retry): Effect.Effect<StartResult, Unavailable>;
+  /** A rejected start returns before the job is reserved or sent. */
   start(command: Start): Effect.Effect<StartResult, Unavailable>;
   status(): Effect.Effect<Status, Unavailable>;
   /** Read an accepted publication from the owning journal without reconciling CI. */

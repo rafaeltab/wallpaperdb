@@ -212,9 +212,9 @@ it('translates a bound assistant proposal and rejects malformed or user messages
           id: 'implementation-580',
           kind: 'implement',
           issue: 580,
-          reason: 'Independent implementation',
-          dependsOn: [],
-          base: { kind: 'pr', issue: 577, pr: 700, head: 'b'.repeat(40), includes: [578] },
+          reason: 'Use the rewritten PR',
+          dependsOn: [retainedRebase.id],
+          base: { kind: 'action', id: retainedRebase.id, issue: 577 },
         },
       ],
     };
@@ -263,6 +263,7 @@ it('translates a bound assistant proposal and rejects malformed or user messages
       await Effect.runPromise(
         adapter.propose({
           ...input,
+          maximumSelections: 0,
           actionPlan: [
             ...history,
             active,
@@ -285,6 +286,16 @@ it('translates a bound assistant proposal and rejects malformed or user messages
     const explicitPrompt = JSON.parse(
       await readFile(`${host.directory}/planner.json`, 'utf8')
     ).prompt;
+    expect(explicitPrompt).toContain('"maximumSelections":0');
+    expect(explicitPrompt).toContain(
+      'Count retained selections and explicit implementations with a concrete main or PR base toward maximumSelections.'
+    );
+    expect(explicitPrompt).toContain(
+      'An implementation with a rebase result as its base does not count toward that limit.'
+    );
+    expect(explicitPrompt).not.toContain(
+      'Select at most maximumSelections distinct authorized Candidate issues'
+    );
     expect(explicitPrompt).toContain('published-implementation');
     expect(explicitPrompt).toContain(JSON.stringify(active.result));
     expect(explicitPrompt).toContain('queued-action');

@@ -337,32 +337,10 @@ export const PlanLive = Layer.effect(
             const actionBacked = validated.selected.filter(
               (selection) => implementations.get(selection.issue)?.base.kind === 'action'
             );
-            const fresh = actionBacked.length ? yield* source.read() : undefined;
-            const actionRequirementsChanged =
-              fresh &&
-              requirementsIdentity(input, actionBacked) !==
-                requirementsIdentity(fresh, actionBacked);
-            if (fresh && !actionRequirementsChanged) {
-              const checked = validateActionProposal(proposal, {
-                ...fresh,
-                actionPlan: fresh.actionPlan ?? input.actionPlan,
-                maximumSelections: input.maximumSelections,
-              });
-              if (!checked.additions.length)
-                return { kind: 'preview' as const, ...checked, input, modelAttemptId };
-            }
             const unavailable = yield* Effect.forEach(validated.selected, (selection) => {
               const action = implementations.get(selection.issue);
               const base = action?.base;
-              if (base?.kind === 'action')
-                return Effect.succeed(
-                  actionRequirementsChanged
-                    ? {
-                        issue: selection.issue,
-                        reason: 'Issue requirements changed during planning',
-                      }
-                    : undefined
-                );
+              if (base?.kind === 'action') return Effect.succeed(undefined);
               return Effect.map(
                 source.verify(selection, action && base ? { ...action, base } : undefined),
                 (reason) => (reason ? { issue: selection.issue, reason } : undefined)
@@ -379,6 +357,33 @@ export const PlanLive = Layer.effect(
                 input,
                 modelAttemptId,
               };
+            if (actionBacked.length) {
+              const fresh = yield* source.read();
+              if (
+                requirementsIdentity(input, actionBacked) !==
+                requirementsIdentity(fresh, actionBacked)
+              )
+                return {
+                  kind: 'preview' as const,
+                  selected: [],
+                  rejected: [
+                    ...validated.rejected,
+                    ...actionBacked.map(({ issue }) => ({
+                      issue,
+                      reason: 'Issue requirements changed during planning',
+                    })),
+                  ],
+                  input,
+                  modelAttemptId,
+                };
+              const checked = validateActionProposal(proposal, {
+                ...fresh,
+                actionPlan: fresh.actionPlan ?? input.actionPlan,
+                maximumSelections: input.maximumSelections,
+              });
+              if (!checked.additions.length)
+                return { kind: 'preview' as const, ...checked, input, modelAttemptId };
+            }
             // An empty validated selection is not evidence of an empty proposal.
             // Invalid or unverifiable selected work must remain unknown.
             const proposedCount = proposal.selected.length + (proposal.additions?.length ?? 0);

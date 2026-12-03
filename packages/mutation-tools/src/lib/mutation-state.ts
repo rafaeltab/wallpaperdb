@@ -4,6 +4,8 @@ import type {
 	SuiteConfig,
 	Baseline,
 	Discovery,
+	Position,
+	TestResult,
 } from "./mutation-types.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -92,6 +94,110 @@ function manifests(root: string) {
 			}),
 	);
 }
+function workspaceDependencies(
+	all: ReturnType<typeof manifests>,
+	workspace: string,
+	manifest: Parameters<typeof manifestDependencyNames>[0],
+) {
+	const dependencies = new Set<string>();
+	function visit(manifest: Parameters<typeof manifestDependencyNames>[0]) {
+		for (const name of manifestDependencyNames(manifest)) {
+			const dependency = all.get(name);
+			if (
+				!dependency ||
+				dependency.directory === workspace ||
+				dependencies.has(dependency.directory)
+			)
+				continue;
+			dependencies.add(dependency.directory);
+			visit(dependency.manifest);
+		}
+	}
+	visit(manifest);
+	return dependencies;
+}
+
+function manifestDependencyNames(manifest: {
+	dependencies?: Record<string, string>;
+	devDependencies?: Record<string, string>;
+	peerDependencies?: Record<string, string>;
+	optionalDependencies?: Record<string, string>;
+}) {
+	return Object.keys({
+		...manifest.dependencies,
+		...manifest.devDependencies,
+		...manifest.peerDependencies,
+		...manifest.optionalDependencies,
+	});
+}
+
+function isRelativeInput(file: string) {
+	return (
+		typeof file === "string" &&
+		!isAbsolute(file) &&
+		!file.includes("\\") &&
+		!file.split("/").some((part) => ["", ".", ".."].includes(part))
+	);
+}
+
+function externalMutationInputs(root: string, externalInputs: string[]) {
+	for (const file of externalInputs)
+		if (!isRelativeInput(file) || !existsSync(join(root, file)))
+			throw new Error(`Invalid external mutation input: ${file}`);
+	return externalInputs;
+}
+
+function isCompatibilityFile(
+	file: string,
+	dependencies: Set<string>,
+	externalInputs: string[],
+) {
+	return (
+		isMutationToolInput(file) ||
+		[...dependencies].some((directory) => file.startsWith(`${directory}/`)) ||
+		externalInputs.includes(file)
+	);
+}
+
+function isTrackedByStryker(file: string, sourceFiles: string[] | undefined) {
+	return (
+		(sourceFiles ? sourceFiles.includes(file) : isMutationSource(file)) ||
+		isTest(file)
+	);
+}
+
+function fingerprintFiles(
+	root: string,
+	workspace: string,
+	dependencies: Set<string>,
+	externalInputs: string[],
+	sourceFiles: string[] | undefined,
+) {
+	const files = execFileSync(
+		"git",
+		["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+		{ cwd: root, encoding: "utf8" },
+	)
+		.split("\0")
+		.filter((value) => value !== null && value !== undefined);
+	const compatibility: string[][] = [];
+	const inputs: string[][] = [];
+	for (const file of [...new Set([...files, ...externalInputs])].sort()) {
+		if (!existsSync(join(root, file))) continue;
+		const inside = file.startsWith(`${workspace}/`);
+		if (!inside && !isCompatibilityFile(file, dependencies, externalInputs))
+			continue;
+		const entry = [file, digest(readFileSync(join(root, file)))];
+		if (
+			inside &&
+			isTrackedByStryker(file.slice(workspace.length + 1), sourceFiles)
+		)
+			inputs.push(entry);
+		else compatibility.push(entry);
+	}
+	return { compatibility, inputs };
+}
+
 /** Inputs Stryker cannot track are separate from source/test inputs it diffs. */
 export function mutationContext(
 	root: string,
@@ -101,74 +207,21 @@ export function mutationContext(
 ) {
 	if (!/^[a-z][a-z0-9-]*$/.test(suite))
 		throw new Error("Invalid mutation suite");
-	const all = manifests(root),
-		own = [...all.values()].find(
-			(m: { directory: string }) => m.directory === workspace,
-		);
+	const all = manifests(root);
+	const own = [...all.values()].find((entry) => entry.directory === workspace);
 	if (!own) throw new Error(`Unknown workspace: ${workspace}`);
-	const dependencies = new Set<string>();
-	function visit(manifest: {
-		dependencies?: Record<string, string>;
-		devDependencies?: Record<string, string>;
-		peerDependencies?: Record<string, string>;
-		optionalDependencies?: Record<string, string>;
-	}) {
-		for (const name of Object.keys({
-			...manifest.dependencies,
-			...manifest.devDependencies,
-			...manifest.peerDependencies,
-			...manifest.optionalDependencies,
-		})) {
-			const dep = all.get(name);
-			if (
-				dep &&
-				dep.directory !== workspace &&
-				!dependencies.has(dep.directory)
-			) {
-				dependencies.add(dep.directory);
-				visit(dep.manifest);
-			}
-		}
-	}
-	visit(own.manifest);
-	const externalInputs = config.externalInputs ?? [];
-	for (const file of externalInputs)
-		if (
-			typeof file !== "string" ||
-			isAbsolute(file) ||
-			file.includes("\\") ||
-			file.split("/").some((part: string) => ["", ".", ".."].includes(part)) ||
-			!existsSync(join(root, file))
-		)
-			throw new Error(`Invalid external mutation input: ${file}`);
-	const files = execFileSync(
-		"git",
-		["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-		{ cwd: root, encoding: "utf8" },
-	)
-		.split("\0")
-		.filter((value) => value !== null && value !== undefined);
-	const compatibility = [],
-		inputs = [];
-	for (const file of [...new Set([...files, ...externalInputs])].sort()) {
-		if (!existsSync(join(root, file))) continue;
-		const inside = file.startsWith(`${workspace}/`),
-			local = inside ? file.slice(workspace.length + 1) : "";
-		const controlled = isMutationToolInput(file);
-		const dependency = [...dependencies].some((d) => file.startsWith(`${d}/`));
-		if (inside || controlled || dependency || externalInputs.includes(file)) {
-			const entry = [file, digest(readFileSync(join(root, file)))];
-			if (
-				inside &&
-				((config.sourceFiles
-					? config.sourceFiles.includes(local)
-					: isMutationSource(local)) ||
-					isTest(local))
-			)
-				inputs.push(entry);
-			else compatibility.push(entry);
-		}
-	}
+	const dependencies = workspaceDependencies(all, workspace, own.manifest);
+	const externalInputs = externalMutationInputs(
+		root,
+		config.externalInputs ?? [],
+	);
+	const { compatibility, inputs } = fingerprintFiles(
+		root,
+		workspace,
+		dependencies,
+		externalInputs,
+		config.sourceFiles,
+	);
 	const environment = (config.environmentKeys ?? []).map((name: string) => [
 		name,
 		digest(
@@ -229,9 +282,7 @@ export function mutationContext(
 		),
 	};
 }
-export function validateReport(report: MutationReport) {
-	if (report?.schemaVersion !== "1.0" || !report.files || !report.testFiles)
-		throw new Error("Invalid Stryker report");
+function validateReportPaths(report: MutationReport) {
 	for (const [name, file] of Object.entries({
 		...report.files,
 		...report.testFiles,
@@ -245,83 +296,125 @@ export function validateReport(report: MutationReport) {
 		if (typeof file.source !== "string")
 			throw new Error(`Missing source: ${name}`);
 	}
+}
+
+function positionPrecedesOrEquals(start: Position, end: Position) {
+	return (
+		end.line > start.line ||
+		(end.line === start.line && end.column >= start.column)
+	);
+}
+
+function validRange(start: Position, end: Position) {
+	return (
+		isPosition(start) && isPosition(end) && positionPrecedesOrEquals(start, end)
+	);
+}
+
+function validateMutantIdentity(mutant: Mutant) {
+	if (
+		typeof mutant?.id !== "string" ||
+		typeof mutant.mutatorName !== "string" ||
+		(mutant.replacement !== undefined &&
+			typeof mutant.replacement !== "string") ||
+		!validRange(mutant.location?.start, mutant.location?.end)
+	)
+		throw new Error("Invalid mutant identity");
+}
+
+function validateTestReferences(references: string[] | undefined) {
+	if (
+		references !== undefined &&
+		(!Array.isArray(references) ||
+			references.some((id) => typeof id !== "string"))
+	)
+		throw new Error("Invalid mutant test references");
+}
+
+function validateMutant(mutant: Mutant) {
+	validateMutantIdentity(mutant);
+	validateTestReferences(mutant.coveredBy);
+	validateTestReferences(mutant.killedBy);
+	if (mutant.status === "Survived" && mutant.testsCompleted === 0)
+		throw new Error("Surviving mutation ran zero tests");
+}
+
+function validTestLocation(location: TestResult["location"]) {
+	if (location === undefined) return true;
+	if (!isPosition(location?.start)) return false;
+	return location.end === undefined || validRange(location.start, location.end);
+}
+
+function validateTest(test: TestResult) {
+	if (
+		typeof test?.id !== "string" ||
+		typeof test.name !== "string" ||
+		!validTestLocation(test.location)
+	)
+		throw new Error("Invalid test identity");
+}
+
+export function validateReport(report: MutationReport) {
+	if (report?.schemaVersion !== "1.0" || !report.files || !report.testFiles)
+		throw new Error("Invalid Stryker report");
+	validateReportPaths(report);
 	for (const file of Object.values(report.files)) {
 		if (!Array.isArray(file.mutants)) throw new Error("Missing mutant results");
-		for (const mutant of file.mutants) {
-			if (
-				typeof mutant?.id !== "string" ||
-				typeof mutant.mutatorName !== "string" ||
-				(mutant.replacement !== undefined &&
-					typeof mutant.replacement !== "string") ||
-				!isPosition(mutant.location?.start) ||
-				!isPosition(mutant.location?.end) ||
-				mutant.location.end.line < mutant.location.start.line ||
-				(mutant.location.end.line === mutant.location.start.line &&
-					mutant.location.end.column < mutant.location.start.column)
-			)
-				throw new Error("Invalid mutant identity");
-			for (const references of [mutant.coveredBy, mutant.killedBy])
-				if (
-					references !== undefined &&
-					(!Array.isArray(references) ||
-						references.some((id) => typeof id !== "string"))
-				)
-					throw new Error("Invalid mutant test references");
-			if (mutant.status === "Survived" && mutant.testsCompleted === 0)
-				throw new Error("Surviving mutation ran zero tests");
-		}
+		for (const mutant of file.mutants) validateMutant(mutant);
 	}
 	for (const file of Object.values(report.testFiles)) {
 		if (!Array.isArray(file.tests)) throw new Error("Missing test results");
-		for (const test of file.tests) {
-			if (
-				typeof test?.id !== "string" ||
-				typeof test.name !== "string" ||
-				(test.location !== undefined &&
-					(!isPosition(test.location?.start) ||
-						(test.location.end !== undefined &&
-							(!isPosition(test.location.end) ||
-								test.location.end.line < test.location.start.line ||
-								(test.location.end.line === test.location.start.line &&
-									test.location.end.column < test.location.start.column)))))
-			)
-				throw new Error("Invalid test identity");
-		}
+		for (const test of file.tests) validateTest(test);
 	}
 }
+
+const isDigest = (value: string) =>
+	typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+
+function isCanonicalTimestamp(value: string) {
+	// Snapshots are sorted lexically, so require the publisher's canonical UTC form.
+	return (
+		typeof value === "string" &&
+		Number.isFinite(Date.parse(value)) &&
+		new Date(value).toISOString() === value
+	);
+}
+
+function isDiscoveryFile(file: string) {
+	return (
+		typeof file === "string" &&
+		isMutationSource(file) &&
+		!file.includes("\\") &&
+		!file.includes("\0") &&
+		!file.split("/").some((part) => ["", ".", ".."].includes(part))
+	);
+}
+
+function validateDiscovery(discovery: Discovery | undefined) {
+	if (discovery === undefined) return;
+	if (
+		!discovery ||
+		!Array.isArray(discovery.files) ||
+		!Array.isArray(discovery.selected)
+	)
+		throw new Error("Invalid checkpoint discovery");
+	if (
+		![...discovery.files, ...discovery.selected].every(isDiscoveryFile) ||
+		discovery.selected.some((file) => !discovery.files.includes(file))
+	)
+		throw new Error("Invalid checkpoint discovery");
+}
+
 export function validateBaseline(state: Baseline) {
 	if (
 		state?.version !== version ||
-		typeof state.key !== "string" ||
-		!/^[a-f0-9]{64}$/.test(state.key) ||
-		typeof state.inputDigest !== "string" ||
-		!/^[a-f0-9]{64}$/.test(state.inputDigest)
+		!isDigest(state.key) ||
+		!isDigest(state.inputDigest)
 	)
 		throw new Error("Invalid checkpoint identity");
-	// Snapshots are sorted lexically, so require the publisher's canonical UTC form.
-	if (
-		typeof state.createdAt !== "string" ||
-		!Number.isFinite(Date.parse(state.createdAt)) ||
-		new Date(state.createdAt).toISOString() !== state.createdAt
-	)
+	if (!isCanonicalTimestamp(state.createdAt))
 		throw new Error("Invalid checkpoint creation timestamp");
-	const discovery = state.discovery;
-	if (
-		discovery !== undefined &&
-		(!discovery ||
-			!Array.isArray(discovery.files) ||
-			!Array.isArray(discovery.selected) ||
-			[...discovery.files, ...discovery.selected].some(
-				(file) =>
-					typeof file !== "string" ||
-					!isMutationSource(file) ||
-					file.includes("\\") ||
-					file.includes("\0") ||
-					file.split("/").some((part) => ["", ".", ".."].includes(part)),
-			) ||
-			discovery.selected.some((file) => !discovery.files.includes(file)))
-	)
-		throw new Error("Invalid checkpoint discovery");
+	validateDiscovery(state.discovery);
 	validateReport(state.report);
 }
 export function mutantCount(report: MutationReport) {
@@ -391,14 +484,13 @@ export function importBaseline(
 	renameSync(`${destination}.tmp`, destination);
 	return true;
 }
-export function restoreBaseline(
-	context: ReturnType<typeof mutationContext>,
-	{ forExecution = false }: { forExecution?: boolean } = {},
-) {
-	if (!existsSync(context.cacheDirectory)) return null;
+type MutationContext = ReturnType<typeof mutationContext>;
+
+function loadSnapshots(context: MutationContext) {
+	if (!existsSync(context.cacheDirectory)) return [];
 	const entries: Baseline[] = [];
-	for (const file of readdirSync(context.cacheDirectory).filter((f) =>
-		f.endsWith(".json"),
+	for (const file of readdirSync(context.cacheDirectory).filter((file) =>
+		file.endsWith(".json"),
 	)) {
 		try {
 			const state = readJson(join(context.cacheDirectory, file));
@@ -409,85 +501,144 @@ export function restoreBaseline(
 			/* A corrupt checkpoint cannot establish a result. Try another snapshot. */
 		}
 	}
+	return entries;
+}
+
+function bestSnapshot(entries: Baseline[], currentDigest: string) {
 	entries.sort(
 		(a, b) =>
-			Number(b.inputDigest === context.inputDigest) -
-				Number(a.inputDigest === context.inputDigest) ||
+			Number(b.inputDigest === currentDigest) -
+				Number(a.inputDigest === currentDigest) ||
 			mutantCount(b.report) - mutantCount(a.report) ||
 			b.createdAt.localeCompare(a.createdAt),
 	);
-	const state = entries[0];
-	if (!state) return null;
-	// Union snapshots for exactly the same inputs. Never discard an independent
-	// writer's completed mutants by choosing only the largest report.
-	const compatible = entries.filter(
-		(entry: Baseline) => entry.inputDigest === state.inputDigest,
+	return entries[0];
+}
+
+type FileEvidence = { inputDigest: string; terminal: boolean };
+
+function provenanceOf(entry: Baseline, file: string) {
+	return entry.provenance?.[file] ?? entry.inputDigest;
+}
+
+function hasTerminalEvidence(mutants: Mutant[]) {
+	return mutants.some(
+		(mutant) => isProcessed(mutant) || mutant.conflictingStatuses?.length,
 	);
-	compatible.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-	const provenanceOf = (entry: Baseline, file: string) =>
-		entry.provenance?.[file] ?? entry.inputDigest;
-	const selected = new Map();
-	for (const entry of compatible)
+}
+
+function preferEvidence(
+	next: FileEvidence,
+	previous: FileEvidence | undefined,
+	snapshotDigest: string,
+) {
+	if (!previous || previous.inputDigest === next.inputDigest) return true;
+	if (next.inputDigest === snapshotDigest) return true;
+	return (
+		previous.inputDigest !== snapshotDigest &&
+		(next.terminal || !previous.terminal)
+	);
+}
+
+function selectProvenance(entries: Baseline[], snapshotDigest: string) {
+	const selected = new Map<string, FileEvidence>();
+	for (const entry of entries)
 		for (const [file, report] of Object.entries(entry.report.files)) {
 			const inputDigest = provenanceOf(entry, file);
 			const previous = selected.get(file);
 			const terminal =
-				report.mutants.some(
-					(mutant: Mutant) =>
-						isProcessed(mutant) || mutant.conflictingStatuses?.length,
-				) ||
+				hasTerminalEvidence(report.mutants) ||
 				(previous?.inputDigest === inputDigest && previous.terminal);
-			// Merge a file only within one provenance. Prefer current inputs;
-			// otherwise a later plan cannot relabel retained terminal evidence.
-			if (
-				!previous ||
-				previous.inputDigest === inputDigest ||
-				inputDigest === state.inputDigest ||
-				(previous.inputDigest !== state.inputDigest &&
-					(terminal || !previous.terminal))
-			)
-				selected.set(file, { inputDigest, terminal });
+			const next = { inputDigest, terminal };
+			// A later plan cannot relabel terminal evidence from another input digest.
+			if (preferEvidence(next, previous, snapshotDigest))
+				selected.set(file, next);
 		}
-	const reports = compatible.map((entry: Baseline) => ({
-		...entry.report,
-		files: Object.fromEntries(
-			Object.entries(entry.report.files).filter(
-				([file]) =>
-					provenanceOf(entry, file) === selected.get(file).inputDigest,
-			),
-		),
-	}));
-	const report = mergeReports(reports);
-	const provenance = Object.fromEntries(
+	return Object.fromEntries(
 		[...selected].map(([file, evidence]) => [file, evidence.inputDigest]),
 	);
+}
+
+function mergeSnapshots(
+	entries: Baseline[],
+	provenance: Record<string, string>,
+) {
+	return mergeReports(
+		entries.map((entry) => ({
+			...entry.report,
+			files: Object.fromEntries(
+				Object.entries(entry.report.files).filter(
+					([file]) => provenanceOf(entry, file) === provenance[file],
+				),
+			),
+		})),
+	);
+}
+
+function canReuseMutant(mutant: Mutant, hasCurrentProvenance: boolean) {
+	return (
+		hasCurrentProvenance &&
+		!["RuntimeError", "CompileError", "Ignored", "Pending"].includes(
+			mutant.status,
+		)
+	);
+}
+
+function filterResults(
+	report: MutationReport,
+	provenance: Record<string, string>,
+	currentDigest: string,
+	snapshotDigest: string,
+	forExecution: boolean,
+) {
+	const staleSnapshot = snapshotDigest !== currentDigest;
 	for (const [name, file] of Object.entries(report.files))
 		file.mutants = file.mutants.filter(
-			(m: Mutant) =>
+			(mutant) =>
+				!(mutant.static && staleSnapshot) &&
 				(!forExecution ||
-					(provenance[name] === context.inputDigest &&
-						!["RuntimeError", "CompileError", "Ignored", "Pending"].includes(
-							m.status,
-						))) &&
-				!(m.static && state.inputDigest !== context.inputDigest),
+					canReuseMutant(mutant, provenance[name] === currentDigest)),
 		);
-	report.projectRoot = resolve(context.root, context.workspace);
-	const discoveries = compatible
-		.map((entry: Baseline) => entry.discovery)
+}
+
+function mergeDiscovery(entries: Baseline[]) {
+	const discoveries = entries
+		.map((entry) => entry.discovery)
 		.filter((value) => value !== null && value !== undefined);
+	if (!discoveries.length) return undefined;
+	return {
+		files: [...new Set(discoveries.flatMap((discovery) => discovery.files))],
+		selected: [
+			...new Set(discoveries.flatMap((discovery) => discovery.selected)),
+		],
+	};
+}
+
+export function restoreBaseline(
+	context: MutationContext,
+	{ forExecution = false }: { forExecution?: boolean } = {},
+) {
+	const entries = loadSnapshots(context);
+	const state = bestSnapshot(entries, context.inputDigest);
+	if (!state) return null;
+	// Preserve independent writers' completed results within the same input digest.
+	const compatible = entries
+		.filter((entry) => entry.inputDigest === state.inputDigest)
+		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+	const provenance = selectProvenance(compatible, state.inputDigest);
+	const report = mergeSnapshots(compatible, provenance);
+	filterResults(
+		report,
+		provenance,
+		context.inputDigest,
+		state.inputDigest,
+		forExecution,
+	);
+	report.projectRoot = resolve(context.root, context.workspace);
 	return {
 		...state,
 		report,
 		provenance,
-		discovery: discoveries.length
-			? {
-					files: [
-						...new Set(discoveries.flatMap((discovery) => discovery.files)),
-					],
-					selected: [
-						...new Set(discoveries.flatMap((discovery) => discovery.selected)),
-					],
-				}
-			: undefined,
+		discovery: mergeDiscovery(compatible),
 	};
 }

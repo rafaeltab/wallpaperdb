@@ -60,6 +60,25 @@ export function checkpointDirectory(root: string) {
 		"repository-v1",
 	);
 }
+function validSchedulingAttempt(attempt: unknown) {
+	return (
+		isRecord(attempt) &&
+		isDigest(attempt.inputDigest) &&
+		typeof attempt.noProgress === "number" &&
+		Number.isSafeInteger(attempt.noProgress) &&
+		attempt.noProgress >= 0
+	);
+}
+
+function validateScheduling(scheduling: Record<string, unknown>) {
+	const { cursor, attempts } = scheduling;
+	if ((cursor !== null && !isStageId(cursor)) || !isRecord(attempts))
+		throw new Error("Invalid checkpoint scheduling");
+	for (const [id, attempt] of Object.entries(attempts))
+		if (!isStageId(id) || !validSchedulingAttempt(attempt))
+			throw new Error(`Invalid checkpoint scheduling attempt: ${id}`);
+}
+
 export function validateCheckpoint(
 	state: unknown,
 ): asserts state is Checkpoint {
@@ -70,25 +89,13 @@ export function validateCheckpoint(
 		!isRecord(state.scheduling)
 	)
 		throw new Error("Invalid repository checkpoint");
-	const { cursor, attempts } = state.scheduling;
-	if ((cursor !== null && !isStageId(cursor)) || !isRecord(attempts))
-		throw new Error("Invalid checkpoint scheduling");
-	for (const [id, attempt] of Object.entries(attempts)) {
-		if (
-			!isStageId(id) ||
-			!isRecord(attempt) ||
-			!isDigest(attempt.inputDigest) ||
-			typeof attempt.noProgress !== "number" ||
-			!Number.isSafeInteger(attempt.noProgress) ||
-			attempt.noProgress < 0
-		)
-			throw new Error(`Invalid checkpoint scheduling attempt: ${id}`);
-	}
+	validateScheduling(state.scheduling);
 	for (const [id, stage] of Object.entries(state.stages)) {
 		if (!isStageId(id)) throw new Error(`Invalid checkpoint stage: ${id}`);
 		validateBaseline(stage as Baseline);
 	}
 }
+
 export function importCheckpoint(
 	root: string,
 	jobs: CheckpointJob[],

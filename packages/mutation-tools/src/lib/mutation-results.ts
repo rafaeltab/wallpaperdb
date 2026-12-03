@@ -23,6 +23,129 @@ export const isProcessed = (mutant: Pick<Mutant, "status"> | undefined) =>
 		mutant?.status ?? "",
 	);
 
+type TestVersions = Map<string, Map<string, TestFile>>;
+
+function indexSnapshotTests(
+	report: MutationReport,
+	testVersions: TestVersions,
+) {
+	const ids = new Map<string, string>();
+	for (const [name, file] of Object.entries(report.testFiles)) {
+		const versions = testVersions.get(name) ?? new Map<string, TestFile>();
+		testVersions.set(name, versions);
+		const metadata = versions.get(file.source) ?? { ...file, tests: [] };
+		versions.set(file.source, metadata);
+		for (const test of file.tests) {
+			const id = hash(
+				JSON.stringify([name, file.source, test.name, test.location]),
+			);
+			ids.set(test.id, id);
+			if (!metadata.tests.some((existing) => existing.id === id))
+				metadata.tests.push({ ...test, id });
+		}
+	}
+	return ids;
+}
+
+function mergeMutant(
+	entries: Map<string, Mutant>,
+	id: string,
+	mutant: Mutant,
+	ids: Map<string, string>,
+) {
+	const previous = entries.get(id);
+	const outcomes = [
+		...new Set(
+			[previous, mutant].flatMap(
+				(result) =>
+					result?.conflictingStatuses ??
+					(result && isProcessed(result) ? [result.status] : []),
+			),
+		),
+	].sort();
+	const coveredBy = mutant.coveredBy?.map((t) => ids.get(t) ?? t);
+	if (outcomes.length > 1) {
+		// A conflict survives later partial snapshots and prevents native reuse.
+		entries.set(id, {
+			...mutant,
+			id,
+			status: "RuntimeError",
+			statusReason: `Conflicting checkpoint outcomes: ${outcomes.join(", ")}`,
+			conflictingStatuses: outcomes,
+			coveredBy,
+			killedBy: [],
+		});
+	} else if (!previous || isProcessed(mutant) || !isProcessed(previous)) {
+		// A partial writer cannot erase another writer's completed progress.
+		entries.set(id, {
+			...mutant,
+			id,
+			coveredBy,
+			killedBy: mutant.killedBy?.map((t) => ids.get(t) ?? t),
+		});
+	}
+}
+
+function mergeSnapshotMutants(
+	result: MutationReport,
+	mutants: Map<string, Map<string, Mutant>>,
+	report: MutationReport,
+	ids: Map<string, string>,
+) {
+	for (const [name, file] of Object.entries(report.files)) {
+		let entries = mutants.get(name);
+		if (!entries || result.files[name]?.source !== file.source) {
+			result.files[name] = { ...file, mutants: [] };
+			entries = new Map();
+			mutants.set(name, entries);
+		}
+		for (const mutant of file.mutants)
+			mergeMutant(entries, mutationId(name, file.source, mutant), mutant, ids);
+	}
+}
+
+function testReferences(mutant: Mutant) {
+	return [...(mutant.coveredBy ?? []), ...(mutant.killedBy ?? [])];
+}
+
+function retainTestMetadata(versions: TestVersions, mutants: Mutant[]) {
+	const terminalTests = new Set(
+		mutants.filter(isProcessed).flatMap(testReferences),
+	);
+	const testFiles: MutationReport["testFiles"] = {};
+	for (const [name, versionsBySource] of versions) {
+		const candidates = [...versionsBySource.values()];
+		const evidence = candidates.filter((file) =>
+			file.tests.some((test) => terminalTests.has(test.id)),
+		);
+		// A plan-only snapshot cannot replace metadata backing retained results.
+		const metadata = evidence.at(-1) ?? candidates.at(-1);
+		if (metadata) testFiles[name] = metadata;
+	}
+	return testFiles;
+}
+
+function invalidateMissingTestReferences(
+	mutants: Mutant[],
+	testFiles: MutationReport["testFiles"],
+) {
+	const availableTests = new Set(
+		Object.values(testFiles).flatMap((file) =>
+			file.tests.map((test) => test.id),
+		),
+	);
+	for (const mutant of mutants) {
+		if (testReferences(mutant).every((id) => availableTests.has(id))) continue;
+		if (isProcessed(mutant)) {
+			mutant.status = "RuntimeError";
+			mutant.statusReason =
+				"Checkpoint test metadata is incompatible with retained evidence";
+		}
+		mutant.coveredBy = [];
+		mutant.killedBy = [];
+	}
+}
+
 /** Merge independent snapshots without confusing local test ids or sources. */
 export function mergeReports(reports: MutationReport[]) {
 	const result: MutationReport = {
@@ -30,116 +153,17 @@ export function mergeReports(reports: MutationReport[]) {
 		files: {},
 		testFiles: {},
 	};
-	const mutants: Map<string, Map<string, Mutant>> = new Map();
-	const testVersions: Map<string, Map<string, TestFile>> = new Map();
+	const mutants = new Map<string, Map<string, Mutant>>();
+	const testVersions: TestVersions = new Map();
 	for (const report of reports) {
-		const ids = new Map<string, string>();
-		for (const [name, file] of Object.entries(report.testFiles)) {
-			let versions = testVersions.get(name);
-			if (!versions) {
-				versions = new Map();
-				testVersions.set(name, versions);
-			}
-			let metadata = versions.get(file.source);
-			if (!metadata) {
-				metadata = { ...file, tests: [] };
-				versions.set(file.source, metadata);
-			}
-			for (const test of file.tests) {
-				const id = hash(
-					JSON.stringify([name, file.source, test.name, test.location]),
-				);
-				ids.set(test.id, id);
-				if (!metadata.tests.some((t: { id: string }) => t.id === id))
-					metadata.tests.push({ ...test, id });
-			}
-		}
-		for (const [name, file] of Object.entries(report.files)) {
-			let entries = mutants.get(name);
-			if (!entries || result.files[name]?.source !== file.source) {
-				result.files[name] = { ...file, mutants: [] };
-				entries = new Map();
-				mutants.set(name, entries);
-			}
-			for (const mutant of file.mutants) {
-				const id = mutationId(name, file.source, mutant);
-				const previous = entries.get(id);
-				const outcomes = [
-					...new Set(
-						[previous, mutant].flatMap(
-							(m) =>
-								m?.conflictingStatuses ??
-								(m && isProcessed(m) ? [m.status] : []),
-						),
-					),
-				].sort();
-				if (outcomes.length > 1) {
-					// Conflicting evidence stays visible across later partial snapshots.
-					// RuntimeError prevents native reuse and cannot inflate the kill rate.
-					entries.set(id, {
-						...mutant,
-						id,
-						status: "RuntimeError",
-						statusReason: `Conflicting checkpoint outcomes: ${outcomes.join(", ")}`,
-						conflictingStatuses: outcomes,
-						coveredBy: mutant.coveredBy?.map((t) => ids.get(t) ?? t),
-						killedBy: [],
-					});
-					continue;
-				}
-				// A partial writer cannot erase completed progress from another writer.
-				if (!previous || isProcessed(mutant) || !isProcessed(previous))
-					entries.set(id, {
-						...mutant,
-						id,
-						coveredBy: mutant.coveredBy?.map((t) => ids.get(t) ?? t),
-						killedBy: mutant.killedBy?.map((t) => ids.get(t) ?? t),
-					});
-			}
-		}
+		const ids = indexSnapshotTests(report, testVersions);
+		mergeSnapshotMutants(result, mutants, report, ids);
 	}
 	for (const [name, entries] of mutants)
 		result.files[name].mutants = [...entries.values()];
-	const retained = [...mutants.values()].flatMap((entries) => [
-		...entries.values(),
-	]);
-	const terminalTests = new Set(
-		retained
-			.filter(isProcessed)
-			.flatMap((mutant) => [
-				...(mutant.coveredBy ?? []),
-				...(mutant.killedBy ?? []),
-			]),
-	);
-	for (const [name, versions] of testVersions) {
-		const candidates = [...versions.values()];
-		const evidence = candidates.filter((file) =>
-			file.tests.some((test) => terminalTests.has(test.id)),
-		);
-		// A plan-only snapshot cannot replace metadata backing retained results.
-		const metadata = evidence.at(-1) ?? candidates.at(-1);
-		if (metadata) result.testFiles[name] = metadata;
-	}
-	const availableTests = new Set(
-		Object.values(result.testFiles).flatMap((file) =>
-			file.tests.map((test) => test.id),
-		),
-	);
-	for (const mutant of retained) {
-		const references = [
-			...(mutant.coveredBy ?? []),
-			...(mutant.killedBy ?? []),
-		];
-		if (references.some((id) => !availableTests.has(id))) {
-			if (isProcessed(mutant)) {
-				mutant.status = "RuntimeError";
-				mutant.statusReason =
-					"Checkpoint test metadata is incompatible with retained evidence";
-			}
-			mutant.coveredBy = [];
-			mutant.killedBy = [];
-		}
-	}
+	const retained = Object.values(result.files).flatMap((file) => file.mutants);
+	result.testFiles = retainTestMetadata(testVersions, retained);
+	invalidateMissingTestReferences(retained, result.testFiles);
 	return result;
 }
 
@@ -154,6 +178,32 @@ export function resultIndex(report: MutationReport | undefined) {
 	);
 }
 
+function combinedStatus(
+	unit: Mutant | undefined,
+	integration: Mutant | undefined,
+	hasUnit: boolean,
+	applicable: () => boolean,
+) {
+	const unitStatus = unit?.status ?? "Pending";
+	if (hasUnit && !["Survived", "NoCoverage"].includes(unitStatus))
+		return unitStatus;
+	if (!applicable()) return hasUnit ? unitStatus : "Pending";
+	const integrationStatus = integration?.status ?? "Pending";
+	if (integrationStatus === "Ignored") return "Pending";
+	if (integrationStatus === "NoCoverage" && unit?.status === "Survived")
+		return "Survived";
+	return integrationStatus;
+}
+
+function integrationStageStatus(
+	unit: Mutant | undefined,
+	integration: Mutant | undefined,
+	applicable: () => boolean,
+) {
+	if (unit?.status === "Killed") return "skipped-unit-kill";
+	return applicable() ? (integration?.status ?? "Pending") : "not-applicable";
+}
+
 export function combineStages(
 	unit: MutationReport | undefined,
 	integration: MutationReport | undefined,
@@ -166,30 +216,17 @@ export function combineStages(
 	return [...entries].map(([id, mutant]) => {
 		const u = units.get(id),
 			i = integrations.get(id);
-		let status = u?.status ?? "Pending";
-		if (!hasUnit || ["Survived", "NoCoverage"].includes(status)) {
-			if (applicable(mutant.file)) {
-				status = i?.status ?? "Pending";
-				if (status === "Ignored") status = "Pending";
-				if (status === "NoCoverage" && u?.status === "Survived")
-					status = "Survived";
-			} else if (!hasUnit) status = "Pending";
-		}
+		const appliesToFile = () => applicable(mutant.file);
 		return {
 			id,
 			file: mutant.file,
 			location: mutant.location,
 			mutatorName: mutant.mutatorName,
 			replacement: mutant.replacement,
-			status,
+			status: combinedStatus(u, i, hasUnit, appliesToFile),
 			stages: {
 				unit: u?.status ?? (unit ? "Pending" : "not-applicable"),
-				integration:
-					u?.status === "Killed"
-						? "skipped-unit-kill"
-						: applicable(mutant.file)
-							? (i?.status ?? "Pending")
-							: "not-applicable",
+				integration: integrationStageStatus(u, i, appliesToFile),
 			},
 		};
 	});

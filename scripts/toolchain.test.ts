@@ -339,12 +339,7 @@ test("Asset integration retains invocation tool trust through Make and strict Tu
 			join(checkout, "pnpm-workspace.yaml"),
 			"packages:\n  - packages/*\n",
 		);
-		const configuration = JSON.parse(readFileSync("turbo.json", "utf8"));
-		const packages = new Set(["@wallpaperdb/asset", "@wallpaperdb/control"]);
-		for (const task of Object.keys(configuration.tasks)) {
-			if (task.startsWith("@")) packages.add(task.split("#")[0]);
-		}
-		for (const name of packages) {
+		for (const name of ["@wallpaperdb/asset", "@wallpaperdb/control"]) {
 			const path = join(checkout, "packages", name.split("/")[1]);
 			mkdirSync(path, { recursive: true });
 			writeFileSync(
@@ -355,6 +350,10 @@ test("Asset integration retains invocation tool trust through Make and strict Tu
 				}),
 			);
 		}
+		copyFileSync(
+			"apps/asset/turbo.json",
+			join(checkout, "packages/asset/turbo.json"),
+		);
 		writeFileSync(
 			join(checkout, "compose.yml"),
 			"services:\n  toolchain-proof:\n    image: alpine:3\n",

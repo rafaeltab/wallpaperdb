@@ -1,0 +1,16 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "extends": false,
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/**"]
+    },
+    "test:e2e": {
+      "extends": false,
+      "cache": false,
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/**", "playwright-report/**", "test-results/**"]
+    }
+  }
+}

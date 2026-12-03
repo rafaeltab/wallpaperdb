@@ -1,0 +1,38 @@
+{
+	"extends": ["//"],
+	"tasks": {
+		"coverage": {
+			"dependsOn": [
+				"test:unit",
+				"test:integration",
+				"@wallpaperdb/coverage-tools#build"
+			],
+			"outputs": ["coverage/workspace/**"],
+			"cache": false
+		},
+		"crap": {
+			"dependsOn": ["coverage"],
+			"outputs": ["coverage/crap.tsv"],
+			"cache": false
+		},
+		"check-crap": {
+			"dependsOn": ["coverage"],
+			"env": ["CRAP_THRESHOLD"],
+			"cache": false
+		},
+		"test": {
+			"extends": false,
+			"dependsOn": ["build", "@wallpaperdb/scripts#build"],
+			"cache": false
+		},
+		"test:unit": {
+			"dependsOn": ["build", "@wallpaperdb/scripts#build"],
+			"cache": false,
+			"outputs": ["coverage/unit/**"]
+		},
+		"check-types": {
+			"dependsOn": ["build", "^build"],
+			"inputs": ["$TURBO_DEFAULT$"]
+		}
+	}
+}

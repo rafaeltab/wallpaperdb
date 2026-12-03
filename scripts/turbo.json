@@ -1,0 +1,31 @@
+{
+	"extends": ["//"],
+	"tasks": {
+		"coverage": {
+			"dependsOn": [
+				"test:unit",
+				"test:integration",
+				"@wallpaperdb/coverage-tools#build"
+			],
+			"outputs": ["coverage/workspace/**"],
+			"cache": false
+		},
+		"test:unit": {
+			"extends": false,
+			"dependsOn": ["^build", "build"],
+			"cache": false
+		},
+		"check-types": {
+			"dependsOn": ["^build"],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/apps/*/scripts/**",
+				"$TURBO_ROOT$/apps/factory/test/fixtures/protocol.ts",
+				"$TURBO_ROOT$/packages/testcontainers/test/fixtures/start-container.ts",
+				"$TURBO_ROOT$/.agents/skills/**/*.ts",
+				"$TURBO_ROOT$/apps/*/package.json",
+				"$TURBO_ROOT$/packages/*/package.json"
+			]
+		}
+	}
+}

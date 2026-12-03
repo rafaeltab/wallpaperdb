@@ -51,6 +51,10 @@
       ],
       "env": ["GITHUB_ACTIONS"],
       "inputs": ["src/**", "test/**", "vitest.config.ts", "package.json", "drizzle/**"]
+    },
+    "test:unit": {
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/unit/**"]
     }
   }
 }

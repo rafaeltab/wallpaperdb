@@ -22,6 +22,15 @@
     },
     "test:integration": {
       "inputs": ["src/**", "test/**", "vitest.config.ts", "package.json"]
+    },
+    "test": {
+      "extends": false,
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/all/**"]
+    },
+    "test:unit": {
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/unit/**"]
     }
   }
 }

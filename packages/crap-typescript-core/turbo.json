@@ -3,6 +3,10 @@
   "tasks": {
     "check-types": {
       "inputs": ["$TURBO_DEFAULT$"]
+    },
+    "test:unit": {
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/unit/**"]
     }
   }
 }

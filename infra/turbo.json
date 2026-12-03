@@ -1,0 +1,10 @@
+{
+	"extends": ["//"],
+	"tasks": {
+		"test:unit": {
+			"dependsOn": ["^build"],
+			"inputs": ["$TURBO_DEFAULT$"],
+			"outputs": []
+		}
+	}
+}

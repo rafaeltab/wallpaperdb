@@ -146,6 +146,69 @@ async function loadCandidateWindow(
   }
 }
 
+async function loadLockedSourceState(
+  tx: SourceTransaction,
+  assetId: string,
+  revision: string | null,
+  selection: SourceSelection
+) {
+  if (revision !== null) {
+    const [active] = await tx
+      .select()
+      .from(assetConfiguration)
+      .where(eq(assetConfiguration.id, 1))
+      .for('share');
+    if (active?.revision !== revision) throw new Error('Inactive Source policy');
+  }
+  const [asset] = await tx
+    .select()
+    .from(ownedAssets)
+    .where(eq(ownedAssets.id, assetId))
+    .for('update');
+  const [record] = await tx
+    .select()
+    .from(assetSourceState)
+    .where(eq(assetSourceState.assetId, assetId));
+  const initial: SourceState | null =
+    asset && asset.deletedAt === null
+      ? (record?.state ?? {
+          asset: {
+            id: asset.id,
+            applicationId: asset.applicationId,
+            assetType: asset.assetType,
+            owner: { namespace: asset.ownerNamespace, subject: asset.ownerSubject },
+          },
+          sourceSetRevision: '0',
+          deliveryRevision: '0',
+          defaultSourceId: null,
+          initialAnalysisSourceId: null,
+          sources: [],
+          candidates: [],
+          nonterminalCandidateCount: 0,
+        })
+      : null;
+  if (initial) await loadCandidateWindow(tx, initial, assetId, selection);
+  return { asset, initial };
+}
+
+async function persistConfirmation(
+  tx: SourceTransaction,
+  assetId: string,
+  state: SourceChange['state'],
+  confirmation: NonNullable<SourceChange['confirmation']>
+) {
+  if (
+    !state ||
+    confirmation.assetId !== assetId ||
+    confirmation.applicationId !== state.asset.applicationId
+  )
+    throw new Error('Invalid Source confirmation');
+  await tx
+    .insert(sourceAcceptanceOutbox)
+    .values({ id: confirmation.id, confirmation })
+    .onConflictDoNothing();
+}
+
 async function persistCandidateChanges(
   tx: SourceTransaction,
   state: SourceState,
@@ -196,37 +259,55 @@ async function persistCandidateChanges(
           ...(terminal ? { context } : {}),
         },
       });
-    const sourceDue =
-      candidate.status === 'accepted'
-        ? null
-        : new Date(
-            terminal
-              ? Math.min(Date.now(), Date.parse(candidate.orphanExpiresAt))
-              : candidate.orphanExpiresAt
-          );
-    const sourceWork = tx.insert(sourceCleanup).values({
-      id: `source:${candidate.sourceId}`,
-      context,
-      assetId,
-      applicationId,
-      target: { kind: 'source', assetId, sourceId: candidate.sourceId },
-      dueAt: sourceDue,
-    });
-    if (state.sources.some((source) => source.sourceId === candidate.sourceId))
-      await sourceWork.onConflictDoUpdate({
-        target: sourceCleanup.id,
-        set: { dueAt: null, context },
-      });
-    else if (candidate.status === 'accepted') await sourceWork.onConflictDoNothing();
-    else
-      await sourceWork.onConflictDoUpdate({
-        target: sourceCleanup.id,
-        set: {
-          dueAt: sql`least(${sourceCleanup.dueAt}, ${sourceDue})`,
-          ...(terminal ? { context } : {}),
-        },
-      });
+    await scheduleSourceCleanup(
+      tx,
+      state,
+      { assetId, applicationId },
+      candidate,
+      terminal,
+      context
+    );
   }
+}
+
+async function scheduleSourceCleanup(
+  tx: SourceTransaction,
+  state: SourceState,
+  { assetId, applicationId }: CleanupIdentity,
+  candidate: SourceState['candidates'][number],
+  terminal: boolean,
+  context: SourceChange['cleanupContext']
+) {
+  const sourceDue =
+    candidate.status === 'accepted'
+      ? null
+      : new Date(
+          terminal
+            ? Math.min(Date.now(), Date.parse(candidate.orphanExpiresAt))
+            : candidate.orphanExpiresAt
+        );
+  const sourceWork = tx.insert(sourceCleanup).values({
+    id: `source:${candidate.sourceId}`,
+    context,
+    assetId,
+    applicationId,
+    target: { kind: 'source', assetId, sourceId: candidate.sourceId },
+    dueAt: sourceDue,
+  });
+  if (state.sources.some((source) => source.sourceId === candidate.sourceId))
+    await sourceWork.onConflictDoUpdate({
+      target: sourceCleanup.id,
+      set: { dueAt: null, context },
+    });
+  else if (candidate.status === 'accepted') await sourceWork.onConflictDoNothing();
+  else
+    await sourceWork.onConflictDoUpdate({
+      target: sourceCleanup.id,
+      set: {
+        dueAt: sql`least(${sourceCleanup.dueAt}, ${sourceDue})`,
+        ...(terminal ? { context } : {}),
+      },
+    });
 }
 
 async function ensureImmutableSources(tx: SourceTransaction, state: SourceState, assetId: string) {
@@ -379,42 +460,12 @@ export function sourcePostgresLayer(options: Options) {
         transact: (assetId, revision, change, selection) =>
           run('transact', (db) =>
             db.transaction(async (tx) => {
-              if (revision !== null) {
-                const [active] = await tx
-                  .select()
-                  .from(assetConfiguration)
-                  .where(eq(assetConfiguration.id, 1))
-                  .for('share');
-                if (active?.revision !== revision) throw new Error('Inactive Source policy');
-              }
-              const [asset] = await tx
-                .select()
-                .from(ownedAssets)
-                .where(eq(ownedAssets.id, assetId))
-                .for('update');
-              const [record] = await tx
-                .select()
-                .from(assetSourceState)
-                .where(eq(assetSourceState.assetId, assetId));
-              const initial: SourceState | null =
-                asset && asset.deletedAt === null
-                  ? (record?.state ?? {
-                      asset: {
-                        id: asset.id,
-                        applicationId: asset.applicationId,
-                        assetType: asset.assetType,
-                        owner: { namespace: asset.ownerNamespace, subject: asset.ownerSubject },
-                      },
-                      sourceSetRevision: '0',
-                      deliveryRevision: '0',
-                      defaultSourceId: null,
-                      initialAnalysisSourceId: null,
-                      sources: [],
-                      candidates: [],
-                      nonterminalCandidateCount: 0,
-                    })
-                  : null;
-              if (initial) await loadCandidateWindow(tx, initial, assetId, selection);
+              const { asset, initial } = await loadLockedSourceState(
+                tx,
+                assetId,
+                revision,
+                selection
+              );
               const priorSources = initial?.sources.map((source) => source.sourceId) ?? [];
               const priorCandidates = new Map(
                 initial?.candidates.map((candidate) => [
@@ -461,18 +512,8 @@ export function sourcePostgresLayer(options: Options) {
                   set: { state },
                 });
               }
-              if (changed.confirmation) {
-                if (
-                  !changed.state ||
-                  changed.confirmation.assetId !== assetId ||
-                  changed.confirmation.applicationId !== changed.state.asset.applicationId
-                )
-                  throw new Error('Invalid Source confirmation');
-                await tx
-                  .insert(sourceAcceptanceOutbox)
-                  .values({ id: changed.confirmation.id, confirmation: changed.confirmation })
-                  .onConflictDoNothing();
-              }
+              if (changed.confirmation)
+                await persistConfirmation(tx, assetId, changed.state, changed.confirmation);
               return changed.result;
             })
           ),

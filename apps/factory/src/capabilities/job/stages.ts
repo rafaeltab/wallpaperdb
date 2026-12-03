@@ -69,6 +69,7 @@ export function reconcileStages(
         const idle = yield* execution
           .isIdle(observation.threadId, observation.run?.id ?? null)
           .pipe(Effect.catch(() => Effect.succeed(false)));
+        // Receipt read or write failures leave the job available for another reconciliation.
         if (idle && intent.actionId && observation.kind === 'found' && !authority.publication)
           yield* recoverLandedPublication(
             store,
@@ -78,13 +79,6 @@ export function reconcileStages(
             observation.threadId,
             initialIndex,
             pr
-          ).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning('Landed publication receipt could not be verified', {
-                issue: intent.issue,
-                operation: error.operation,
-              })
-            )
           );
         return {
           stage: 'ci' as const,

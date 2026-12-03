@@ -1,5 +1,5 @@
 import { actionRunner } from './action-runner.js';
-import { hasRebaseInputs, isImplementation } from './action-plan.js';
+import { filterRebasedCiWait, hasRebaseInputs, isImplementation } from './action-plan.js';
 import { ManagedRebase } from '../rebase/index.js';
 import { actionScheduler, type ObserveRecoveries } from './action-scheduler.js';
 import { Deferred, Effect, Exit, Layer, Option, Semaphore, Random } from 'effect';
@@ -28,6 +28,7 @@ import {
   type ScheduleState,
   type ScheduleStatus,
   type PlanningInput,
+  type PlanningIssue,
   type ResumeClaim,
   type ExecutionCycle,
 } from './contract.js';
@@ -415,6 +416,16 @@ export const SchedulerLive = Layer.effect(
           });
         for (const selection of cycle.selected ?? []) {
           let snapshot = yield* readStatus();
+          const prerequisiteJobs = (
+            inspected: Pick<PlanningIssue, 'blockersReady' | 'joinRequired'>
+          ) =>
+            inspected.blockersReady && !inspected.joinRequired
+              ? filterRebasedCiWait(
+                  snapshot.jobs,
+                  selection.includeCodeFromIssues,
+                  snapshot.state.actions ?? []
+                )
+              : snapshot.jobs;
           if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
           if (snapshot.state.admissions.some((item) => item.issue === selection.issue)) continue;
           if (
@@ -459,7 +470,7 @@ export const SchedulerLive = Layer.effect(
               ...inspected,
               blockersReady: inspected.blockersReady || !!inspected.joinRequired,
             }) ||
-            locallyBlocked(selection.includeCodeFromIssues, snapshot.jobs)
+            locallyBlocked(selection.includeCodeFromIssues, prerequisiteJobs(inspected))
           ) {
             yield* Effect.logWarning(
               'Accepted selection is no longer executable; gather and replan',
@@ -502,13 +513,13 @@ export const SchedulerLive = Layer.effect(
             inspectedRevision = snapshot.state.revision;
           }
           // Retain blocked preparation for retry while independent selections can proceed.
-          if (!dispatchable(inspected, snapshot.jobs)) continue;
+          if (!dispatchable(inspected, prerequisiteJobs(inspected))) continue;
           snapshot = yield* readStatus();
           if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
           if (snapshot.state.revision !== inspectedRevision) {
             inspected = yield* inspect();
             if (!inspected) return;
-            if (!dispatchable(inspected, snapshot.jobs)) continue;
+            if (!dispatchable(inspected, prerequisiteJobs(inspected))) continue;
           }
           if (!inspected.prerequisite)
             return yield* Effect.fail(

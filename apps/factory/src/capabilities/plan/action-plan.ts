@@ -100,9 +100,10 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
       const { id, issue } = action.base;
       const producer = owningRebase(graph, id);
       if (!action.dependsOn.includes(id) || !producer)
-        return 'An implementation action base must reference a rebase or conflict resolution dependency';
+        return 'An implementation action base must reference a rebase, conflict resolution or CI repair dependency';
       const result = published.get(id);
-      if (result && !changedRebase(result)) return unchangedRebaseBaseReason;
+      if (result && !changedRebase(result) && graph.get(id)?.kind !== 'ci-repair')
+        return unchangedRebaseBaseReason;
       const topic = originalTopic(producer.topic, graph);
       if (topic.kind === 'action') {
         const owner = graph.get(topic.id);
@@ -145,7 +146,8 @@ export function conflictActionId(rebase: string) {
 }
 
 function owningRebase(graph: ReadonlyMap<string, PlanAction>, id: string) {
-  const producer = graph.get(id);
+  let producer = graph.get(id);
+  while (producer?.kind === 'ci-repair') producer = graph.get(producer.dependsOn[0]);
   const owner = producer?.kind === 'conflict-resolution' ? graph.get(producer.rebase) : producer;
   return owner?.kind === 'rebase' ? owner : undefined;
 }
@@ -292,7 +294,11 @@ export function matchesImplementationBase(
 export function publishedRebases(plan: readonly ActionRecord[]) {
   return plan
     .flatMap((record) => {
-      if (record.state !== 'published' || record.action.kind !== 'rebase') return [];
+      if (
+        record.state !== 'published' ||
+        (record.action.kind !== 'rebase' && record.action.kind !== 'ci-repair')
+      )
+        return [];
       const result = changedRebase(record.result);
       return result ? [{ revision: record.publishedRevision ?? -1, result }] : [];
     })

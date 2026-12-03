@@ -24,6 +24,7 @@ import {
 } from './action-plan.js';
 import type { ManagedRebase, RebaseProgress } from '../rebase/index.js';
 import type { JobPool } from './contract.js';
+import type { CiRepair } from './ci-repair.js';
 
 type Resolution =
   | { readonly kind: 'resolved'; readonly command: Start }
@@ -41,6 +42,7 @@ type ActionOutcome =
     };
 
 export interface ActionRunner {
+  readonly ciRepair?: CiRepair;
   rebase(
     action: RebaseAction,
     plan: readonly ActionRecord[],
@@ -65,7 +67,8 @@ export interface ActionRunner {
 export function actionRunner(
   issues: Issues,
   jobs: JobPool,
-  managedRebase?: ManagedRebase
+  managedRebase?: ManagedRebase,
+  ciRepair?: CiRepair
 ): ActionRunner {
   const implementation = {
     readPublication: (action: ImplementationAction) =>
@@ -81,17 +84,32 @@ export function actionRunner(
         if (reference.kind !== 'action') {
           expected = reference;
         } else {
-          const result = publicationFor(reference.id, plan);
+          const source = plan.find(({ action }) => action.id === reference.id);
+          const result = implementationPublication(reference.id, plan);
           if (!result)
             return {
               kind: 'failed',
               reason: 'Published implementation base is unavailable',
             } as const;
-          if (!changedRebase(result))
+          if (
+            source?.state === 'published' &&
+            !changedRebase(source.result) &&
+            source.action.kind !== 'ci-repair'
+          )
             return { kind: 'failed', reason: unchangedRebaseBaseReason } as const;
           const { pr, head } = result;
           expected = { kind: 'pr', pr, head, issue: reference.issue, includes: reference.includes };
         }
+        if (
+          expected.kind === 'pr' &&
+          plan.some(
+            ({ action, state }) =>
+              action.kind === 'ci-repair' &&
+              action.pr === expected.pr &&
+              (state === 'queued' || state === 'running')
+          )
+        )
+          return { kind: 'blocked' } as const;
         const includeCodeFromIssues = includedIssues(action);
         const facts = yield* issues.inspect(action.issue, {
           includeCodeFromIssues,
@@ -160,6 +178,7 @@ export function actionRunner(
   } satisfies Omit<ActionRunner, 'rebase'>;
   return {
     ...implementation,
+    ciRepair,
     rebase: (action, plan, progress) =>
       Effect.gen(function* () {
         if (!managedRebase)
@@ -191,6 +210,24 @@ function pullResult(reference: PullInput, plan: readonly ActionRecord[]) {
   if (reference.kind === 'pr') return reference;
   const result = publicationFor(reference.id, plan);
   return result && { kind: 'pr' as const, pr: result.pr, head: result.head };
+}
+
+function implementationPublication(id: string, plan: readonly ActionRecord[]) {
+  const producer = plan.find(({ action }) => action.id === id);
+  if (producer?.state !== 'published') return undefined;
+  let previous = producer.action.kind === 'conflict-resolution' ? producer.action.rebase : id;
+  let result = producer.result;
+  for (const record of plan) {
+    if (
+      record.state === 'published' &&
+      record.action.kind === 'ci-repair' &&
+      record.action.dependsOn[0] === previous
+    ) {
+      result = record.result;
+      previous = record.action.id;
+    }
+  }
+  return result;
 }
 
 function publicationFor(id: string, plan: readonly ActionRecord[]) {

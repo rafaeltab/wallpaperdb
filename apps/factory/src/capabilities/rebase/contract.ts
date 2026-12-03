@@ -16,6 +16,8 @@ export interface PullComparison {
   readonly open: boolean;
   readonly sameRepository: boolean;
   readonly checks: readonly CheckEvidence[];
+  readonly failingNames?: readonly string[];
+  readonly author?: string;
 }
 
 export type TargetHistory =

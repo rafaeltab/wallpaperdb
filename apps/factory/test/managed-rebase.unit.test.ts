@@ -115,16 +115,16 @@ function fixture(replayHead = replayed, sameTarget = false) {
     retarget: ({ pr, branch, head, previousTarget, target, destinationHead, destinationPr }) =>
       Effect.gen(function* () {
         onEditGuard?.();
+        if (topic.pr !== pr || (destinationPr !== undefined && destinationPr !== 43))
+          return yield* new Unavailable({ operation: 'retarget-rebase-pull', cause: null });
         if (
-          topic.pr !== pr ||
           !topic.open ||
           !topic.sameRepository ||
           topic.branch !== branch ||
           topic.head !== head ||
           topic.target !== previousTarget ||
           remote.get(target) !== destinationHead ||
-          (destinationPr !== undefined &&
-            (destinationPr !== 43 || !destinationOpen || target !== 'main'))
+          (destinationPr !== undefined && (!destinationOpen || target !== 'main'))
         )
           return false;
         edits++;

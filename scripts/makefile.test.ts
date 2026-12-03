@@ -308,14 +308,11 @@ test("shared tooling is invoked through the scripts workspace", () => {
 	expect(output("crap")).toMatch(/run crap .*--concurrency=1/);
 });
 
-test.each(["root", "scripts"])(
-	"lint for %s includes the root Turbo configuration check",
-	(workspace) => {
-		expect(plannedTask("lint", workspace, "lint").dependencies).toContain(
-			"//#lint:turbo-config",
-		);
-	},
-);
+test("filtered workspace lint includes root Biome lint", () => {
+	expect(plannedTask("lint", "scripts", "lint").dependencies).toContain(
+		"//#lint",
+	);
+});
 
 test("local infrastructure owns its stream setup test", () => {
 	const task = plannedTask("test-unit", "infra-local", "test:unit");

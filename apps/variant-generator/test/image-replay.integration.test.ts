@@ -363,8 +363,14 @@ const invalidTargets: readonly {
     empty: false,
   },
   {
-    name: 'larger-than-target',
+    name: 'wider-than-target',
     metadata: { ...dimensionMetadata, 'variant-width': '81', 'variant-height': '45' },
+    contentType: 'image/jpeg',
+    empty: false,
+  },
+  {
+    name: 'taller-than-target',
+    metadata: { ...dimensionMetadata, 'variant-width': '72', 'variant-height': '46' },
     contentType: 'image/jpeg',
     empty: false,
   },

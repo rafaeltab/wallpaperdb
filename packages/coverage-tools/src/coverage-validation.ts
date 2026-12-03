@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type {
 	FileCoverageData,
+	Location,
 	Range,
 } from "@wallpaperdb/istanbul-lib-coverage";
 
@@ -25,36 +26,54 @@ function isImplicitElse(span: unknown) {
 	);
 }
 
+function recordValues(value: unknown): unknown[] {
+	return isRecord(value) ? Object.values(value) : [];
+}
+
+function normalizeBranchEntry(entry: unknown) {
+	if (!isRecord(entry)) return;
+	normalizeLineEnd(entry.loc);
+	if (!Array.isArray(entry.locations)) return;
+	// Vitest leaves the false path of an if without an else empty. Keep its
+	// counter at the enclosing decision and leave other missing ranges invalid.
+	if (
+		entry.type === "if" &&
+		entry.locations.length === 2 &&
+		isImplicitElse(entry.locations[1])
+	) {
+		entry.locations[1] = entry.loc;
+	}
+	for (const location of entry.locations) normalizeLineEnd(location);
+}
+
 export function normalizeVitestCoverage(file: unknown) {
 	if (!isRecord(file)) return;
-	if (isRecord(file.statementMap)) {
-		for (const span of Object.values(file.statementMap)) normalizeLineEnd(span);
+	for (const span of recordValues(file.statementMap)) normalizeLineEnd(span);
+	for (const entry of recordValues(file.fnMap)) {
+		if (!isRecord(entry)) continue;
+		normalizeLineEnd(entry.decl);
+		normalizeLineEnd(entry.loc);
 	}
-	if (isRecord(file.fnMap)) {
-		for (const entry of Object.values(file.fnMap)) {
-			if (!isRecord(entry)) continue;
-			normalizeLineEnd(entry.decl);
-			normalizeLineEnd(entry.loc);
-		}
-	}
-	if (isRecord(file.branchMap)) {
-		for (const entry of Object.values(file.branchMap)) {
-			if (!isRecord(entry)) continue;
-			normalizeLineEnd(entry.loc);
-			if (!Array.isArray(entry.locations)) continue;
-			// An if without an else still measures its false path. Vitest leaves that
-			// path's location empty; retain its own counter at the enclosing decision.
-			// Other absent ranges remain malformed and are rejected below.
-			if (
-				entry.type === "if" &&
-				entry.locations.length === 2 &&
-				isImplicitElse(entry.locations[1])
-			) {
-				entry.locations[1] = entry.loc;
-			}
-			for (const location of entry.locations) normalizeLineEnd(location);
-		}
-	}
+	for (const entry of recordValues(file.branchMap)) normalizeBranchEntry(entry);
+}
+
+function validatePoint(
+	point: Record<string, unknown>,
+	allowUnboundedColumn: boolean,
+): asserts point is Record<string, unknown> & Location {
+	assert(
+		typeof point.line === "number" &&
+			Number.isInteger(point.line) &&
+			point.line >= 1,
+		"Invalid coverage line",
+	);
+	assert(
+		typeof point.column === "number" &&
+			(Number.isInteger(point.column) ||
+				(allowUnboundedColumn && point.column === Infinity)) &&
+			point.column >= 0,
+		"Invalid coverage column",
+	);
 }
 
 function validateSpan(span: unknown): asserts span is Range {
@@ -62,31 +81,42 @@ function validateSpan(span: unknown): asserts span is Range {
 		isRecord(span) && isRecord(span.start) && isRecord(span.end),
 		"Invalid coverage span",
 	);
-	for (const point of [span.start, span.end]) {
-		assert(
-			typeof point.line === "number" &&
-				Number.isInteger(point.line) &&
-				point.line >= 1,
-			"Invalid coverage line",
-		);
-		assert(
-			typeof point.column === "number" &&
-				(Number.isInteger(point.column) ||
-					(point === span.end && point.column === Infinity)) &&
-				point.column >= 0,
-			"Invalid coverage column",
-		);
-	}
+	const { start, end } = span;
+	validatePoint(start, start === end);
+	validatePoint(end, true);
 	assert(
-		typeof span.start.line === "number" &&
-			typeof span.end.line === "number" &&
-			typeof span.start.column === "number" &&
-			typeof span.end.column === "number" &&
-			(span.end.line > span.start.line ||
-				(span.end.line === span.start.line &&
-					span.end.column >= span.start.column)),
+		end.line > start.line ||
+			(end.line === start.line && end.column >= start.column),
 		"Invalid coverage span",
 	);
+}
+
+const coverageMaps = [
+	["statementMap", "s"],
+	["fnMap", "f"],
+	["branchMap", "b"],
+] as const;
+
+function validateMappingEntry(
+	map: (typeof coverageMaps)[number][0],
+	entry: unknown,
+	hitCount: number,
+) {
+	if (map === "statementMap") {
+		validateSpan(entry);
+		return;
+	}
+	assert(isRecord(entry), `Invalid ${map} entry`);
+	validateSpan(entry.loc);
+	if (map === "fnMap") {
+		validateSpan(entry.decl);
+		return;
+	}
+	assert(
+		Array.isArray(entry.locations) && entry.locations.length === hitCount,
+		"Invalid branch locations",
+	);
+	for (const location of entry.locations) validateSpan(location);
 }
 
 export function validateFileCoverage(
@@ -96,11 +126,7 @@ export function validateFileCoverage(
 		isRecord(file) && typeof file.path === "string" && file.path.length > 0,
 		"Invalid coverage file",
 	);
-	for (const [map, counts] of [
-		["statementMap", "s"],
-		["fnMap", "f"],
-		["branchMap", "b"],
-	]) {
+	for (const [map, counts] of coverageMaps) {
 		const mappings: unknown = file[map];
 		const counters: unknown = file[counts];
 		assert(
@@ -122,20 +148,7 @@ export function validateFileCoverage(
 					),
 				"Invalid coverage counters",
 			);
-			if (map === "statementMap") validateSpan(entry);
-			else {
-				assert(isRecord(entry), `Invalid ${map} entry`);
-				validateSpan(entry.loc);
-				if (map === "fnMap") validateSpan(entry?.decl);
-				if (map === "branchMap") {
-					assert(
-						Array.isArray(entry.locations) &&
-							entry.locations.length === hits.length,
-						"Invalid branch locations",
-					);
-					for (const location of entry.locations) validateSpan(location);
-				}
-			}
+			validateMappingEntry(map, entry, hits.length);
 		}
 	}
 }

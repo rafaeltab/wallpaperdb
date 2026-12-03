@@ -33,7 +33,16 @@ async function repository() {
   await git(['switch', 'main']);
   const onto = await commit('new-base');
   await git(['push', 'origin', 'main', 'old-base', 'topic']);
-  return { git, main, boundary, expectedHead, onto, commit, source: gitRebaseSource(project) };
+  return {
+    git,
+    main,
+    boundary,
+    expectedHead,
+    onto,
+    commit,
+    project,
+    source: gitRebaseSource(project),
+  };
 }
 
 it('replays only the topic suffix in an isolated worktree', async () => {
@@ -115,9 +124,9 @@ rebaseSourceContract(async () => {
 });
 
 it.each([false, true])(
-  'pushes only the topic ref when the branch lease is stale: %s',
+  'skips a rejecting pre-push hook and checks the topic lease (stale: %s)',
   async (stale) => {
-    const { git, boundary, expectedHead, onto, commit, source } = await repository();
+    const { git, boundary, expectedHead, onto, commit, project, source } = await repository();
     const replay = await Effect.runPromise(source.replay({ boundary, expectedHead, onto }));
     if (replay.kind !== 'replayed') throw new Error('Replay failed');
     let remoteHead = replay.head;
@@ -125,6 +134,13 @@ it.each([false, true])(
       await git(['switch', 'topic']);
       remoteHead = await commit('another-writer');
       await git(['push', 'origin', 'topic']);
+    }
+    const hooks = join(project, '.git', 'hooks');
+    await git(['config', 'core.hooksPath', hooks]);
+    await writeFile(join(hooks, 'pre-push'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+    if (!stale) {
+      await expect(git(['push', 'origin', `${replay.head}:refs/heads/ordinary`])).rejects.toThrow();
+      expect(await Effect.runPromise(source.remoteHead('ordinary'))).toBeUndefined();
     }
     await git(['tag', '-a', '--no-sign', 'local-only', '-m', 'Local release marker', onto]);
     await git(['config', 'push.followTags', 'true']);

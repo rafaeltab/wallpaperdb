@@ -1456,17 +1456,30 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
   };
   const samePull = (current: Awaited<ReturnType<typeof prState>>, item: Layer) =>
     current.url === item.url && current.headRefName === item.branch;
-  const branchComparisonPublished = async (item: Intent['replay'][number], signal?: AbortSignal) => {
+  const branchComparisonPublished = async (
+    item: Intent['replay'][number],
+    signal?: AbortSignal,
+    recoverLandings?: Intent
+  ) => {
     const current = await prState(item, signal);
+    if (!samePull(current, item) || current.headRefOid !== item.next) return false;
+    if (recoverLandings && current.state === 'MERGED')
+      return authenticatedRetiredReplay(recoverLandings, item, current.baseRefName, signal);
+    if (current.state !== 'OPEN' || (await remote(item.branch, signal)) !== item.next) return false;
     return (
-      samePull(current, item) &&
-      currentComparison(current, item) &&
-      (await remote(item.branch, signal)) === item.next
+      current.baseRefName === item.target ||
+      (recoverLandings !== undefined &&
+        (await authenticatedTarget(recoverLandings, item, current.baseRefName, signal)))
     );
   };
-  const branchComparisonsPublished = async (operation: Intent, signal?: AbortSignal) => {
+  const branchComparisonsPublished = async (
+    operation: Intent,
+    signal?: AbortSignal,
+    recoverLandings = false
+  ) => {
     for (const item of operation.replay)
-      if (!(await branchComparisonPublished(item, signal))) return false;
+      if (!(await branchComparisonPublished(item, signal, recoverLandings ? operation : undefined)))
+        return false;
     return true;
   };
   const publicationPending = async (branches: readonly string[], signal?: AbortSignal) => {
@@ -1485,7 +1498,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       if (!operation) return true;
       const marker = publishedBranchesName(operation);
       if (await read(dir, marker)) continue;
-      if (!(await branchComparisonsPublished(operation, signal))) return true;
+      if (!(await branchComparisonsPublished(operation, signal, true))) return true;
       // New work may change these refs before the retained CI/registration stage.
       // Keep the observed publication so later pins do not revive the old writer.
       await publish(dir, marker, { published: true });

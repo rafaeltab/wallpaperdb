@@ -2,7 +2,7 @@ import { ManagedRebase, type RebaseOutcome } from '../src/capabilities/rebase/in
 import { controlledPlanningSafetyLayer } from './fixtures/planning-safety.js';
 import { Time, ExecutionConfiguration } from '../src/capabilities/job/index.js';
 import { Effect, Layer, ManagedRuntime, Deferred } from 'effect';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   PlanLive,
   PlanningDiscovery,
@@ -2398,6 +2398,103 @@ it.each(['branch', 'pr'] as const)(
     }
   }
 );
+
+it('publishes a disjoint rebase while a competing topic reservation is still replaying', async () => {
+  const releaseReplay = Effect.runSync(Deferred.make<void>());
+  const head = 'c'.repeat(40);
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, destination }, progress) => {
+        if (!progress) {
+          if (destination.kind !== 'branch') return Effect.die('Expected branch destination');
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: {
+              phase: 'pinned',
+              comparison: {
+                branch: `topic-${topic.pr}`,
+                expectedHead: topic.head,
+                previousTarget: 'main',
+                target: destination.branch,
+                boundary: base,
+                onto: base,
+                checks: [],
+              },
+            },
+          });
+        }
+        if (topic.pr === 42)
+          return Deferred.await(releaseReplay).pipe(Effect.as({ kind: 'pending' } as const));
+        if (progress.phase === 'pinned')
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: { ...progress, phase: 'replayed', head },
+          });
+        return Effect.succeed({
+          kind: 'published',
+          result: {
+            pr: topic.pr,
+            url: `https://github.com/rafaeltab/wallpaperdb/pull/${topic.pr}`,
+            branch: progress.comparison.branch,
+            head,
+            previousHead: topic.head,
+            previousTarget: 'main',
+            target: progress.comparison.target,
+            onto: base,
+            previousChecks: [],
+          },
+        });
+      },
+    }
+  );
+  factory.setIssues([]);
+  const proposal = (id: string, pr: number): ProposedAction => ({
+    kind: 'rebase',
+    id,
+    reason: 'Move a published pull request',
+    dependsOn: [],
+    topic: { kind: 'pr', pr, head: base },
+    destination: { kind: 'branch', branch: `destination-${id}` },
+  });
+  try {
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...factory.snapshot(),
+          revision: 0,
+          actions: [
+            { state: 'queued', action: proposal('slow', 42) },
+            { state: 'queued', action: proposal('competitor', 42) },
+            { state: 'queued', action: proposal('independent', 43) },
+          ],
+        })
+      )
+    ).toBe(true);
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await vi.waitFor(
+        () => {
+          const actions = factory.snapshot().actions ?? [];
+          expect(actions[2]).toMatchObject({ state: 'published', result: { pr: 43, head } });
+          expect(
+            actions
+              .slice(0, 2)
+              .map(({ state }) => state)
+              .sort()
+          ).toEqual(['queued', 'running']);
+        },
+        { timeout: 1000, interval: 10 }
+      );
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseReplay, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
 
 it('starts on an eligible rebased stack while both included jobs wait for current CI', async () => {
   const lower = 'b'.repeat(40);

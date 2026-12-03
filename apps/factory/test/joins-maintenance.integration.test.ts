@@ -674,6 +674,76 @@ it.each([false, true])(
     }
   }
 );
+it.each(['lost reply', 'unconfirmed edit'] as const)(
+  'reconciles retained publication after %s',
+  async (scenario) => {
+    const f = await landedFixture();
+    const read = f.readGitHub;
+    const remoteHead = (branch: string) =>
+      f.git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`).split(/\s/)[0];
+    const livePath = join(f.host.directory, 'join-live.json');
+    let interruptEdit = true;
+    try {
+      if (!read) throw new Error('Missing GitHub transport');
+      const interruptPr = scenario === 'unconfirmed edit' ? '102' : '104';
+      const issues = githubIssues(f.config, async (args, signal) => {
+        if (interruptEdit && args[0] === 'pr' && args[1] === 'edit' && args[2] === interruptPr) {
+          if (scenario === 'unconfirmed edit') return null;
+          await read(args, signal);
+          throw new Error('Lost final retarget response');
+        }
+        return read(args, signal);
+      });
+      if (!issues.reconcile || !issues.retainedPublicationPending)
+        throw new Error('Missing retained publication service');
+      const overlap = issues.retainedPublicationPending(['C']);
+      if (scenario === 'unconfirmed edit') {
+        await saveLanding(f, { join: { ...f.joinState, newCI: 'IN_PROGRESS' } });
+        await Effect.runPromise(issues.reconcile());
+        expect(remoteHead('B')).not.toBe(f.b);
+        expect(remoteHead('C')).toBe(f.c);
+        expect(await Effect.runPromise(overlap)).toBe(true);
+        interruptEdit = false;
+        await Effect.runPromise(issues.reconcile());
+        expect(await Effect.runPromise(overlap)).toBe(false);
+        return;
+      }
+
+      await expect(Effect.runPromise(issues.reconcile())).rejects.toMatchObject({
+        operation: 'reconcile-prerequisite-joins',
+      });
+      const settled = JSON.parse(await readFile(livePath, 'utf8'));
+      expect(settled.prs[104].base).toBe('D');
+      const headB = remoteHead('B');
+      const headC = remoteHead('C');
+      f.git('switch', 'main');
+      f.git('merge', '--ff-only', headB);
+      const mergedB = f.git('rev-parse', 'HEAD');
+      f.git('push', 'origin', 'main');
+      f.git('push', 'origin', '--delete', 'B');
+      f.git('switch', '--detach', f.host.base);
+      const prs = {
+        ...settled.prs,
+        102: { ...settled.prs[102], state: 'MERGED', head: headB },
+        103: { ...settled.prs[103], base: 'main' },
+      };
+      await saveLanding(f, {
+        landing: { merge: f.merged, head: f.a, merges: { 102: { merge: mergedB, head: headB } } },
+      });
+      await writeFile(livePath, JSON.stringify({ ...settled, prs, newCI: 'IN_PROGRESS' }));
+      const reopened = githubIssues(f.config, read);
+      if (!reopened.reconcile || !reopened.retainedPublicationPending)
+        throw new Error('Missing retained publication service');
+      expect(await Effect.runPromise(reopened.retainedPublicationPending(['C']))).toBe(false);
+      await Effect.runPromise(reopened.reconcile());
+      expect(remoteHead('C')).toBe(headC);
+      const current = JSON.parse(await readFile(livePath, 'utf8'));
+      expect(current.prs[103].base).toBe('main');
+    } finally {
+      await f.close();
+    }
+  }
+);
 it.each([false, true])(
   'retains issue boundaries and original review through successive default landings with pending CI %s',
   async (pendingCI) => {

@@ -1,6 +1,6 @@
-import { Deferred, Effect, Fiber, Semaphore } from 'effect';
+import { Deferred, Effect, Fiber, Queue, Semaphore } from 'effect';
 import type { Start, Status, Unavailable } from '../job/index.js';
-import type { ActionRecord, ImplementationAction } from './action-contract.js';
+import type { ActionRecord, ImplementationAction, RebaseAction } from './action-contract.js';
 import {
   failAction,
   filterRebasedCiWait,
@@ -10,6 +10,10 @@ import {
 import type { ActionRunner } from './action-runner.js';
 import type { ScheduleStatus, ScheduleStore } from './contract.js';
 import { locallyBlocked } from './implementation.js';
+
+type PendingRebase = Extract<ActionRecord, { state: 'queued' | 'running' }> & {
+  readonly action: RebaseAction;
+};
 
 export function actionScheduler({
   store,
@@ -259,63 +263,110 @@ export function actionScheduler({
           yield* Fiber.joinAll(launches);
         })
       );
-      const rebases = Effect.gen(function* () {
-        const deferred = new Set<string>();
-        for (;;) {
-          const state = yield* store.read();
-          if (state.paused) return;
-          const plan = state.actions ?? [];
-          const published = new Set(
-            plan.filter((record) => record.state === 'published').map(({ action }) => action.id)
-          );
-          const candidate = plan.find(
-            ({ state, action }) =>
-              action.kind === 'rebase' &&
-              (state === 'queued' || state === 'running') &&
-              !deferred.has(action.id) &&
-              action.dependsOn.every((id) => published.has(id))
-          );
-          if (!candidate || candidate.action.kind !== 'rebase') return;
-          const { action } = candidate;
-          const outcome = yield* runner
-            .rebase(action, plan, candidate.state === 'running' ? candidate.progress : undefined)
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning('Rebase outcome remains uncertain', {
-                  id: action.id,
-                  operation: error.operation,
-                }).pipe(Effect.as({ kind: 'pending' as const }))
-              )
-            );
-          if (outcome.kind === 'pending') {
-            deferred.add(action.id);
-          } else if (outcome.kind === 'checkpoint') {
-            for (;;) {
-              const current = yield* store.read();
-              if (
-                !current.actions?.some(
-                  (record) => record.action.id === action.id && record.state === candidate.state
+      const rebases = Effect.scoped(
+        Effect.gen(function* () {
+          const deferred = new Set<string>();
+          const active = new Map<string, Fiber.Fiber<void, Unavailable>>();
+          const done = yield* Queue.unbounded<string>();
+          const advance = (candidate: PendingRebase, plan: readonly ActionRecord[]) =>
+            Effect.gen(function* () {
+              const { action } = candidate;
+              const outcome = yield* runner
+                .rebase(
+                  action,
+                  plan,
+                  candidate.state === 'running' ? candidate.progress : undefined
                 )
-              )
-                break;
-              if (
-                yield* store.save({
-                  ...current,
-                  revision: current.revision + 1,
-                  actions: current.actions?.map((record) =>
-                    record.action.id === action.id
-                      ? { action, state: 'running' as const, progress: outcome.progress }
-                      : record
-                  ),
-                })
-              )
-                break;
+                .pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning('Rebase outcome remains uncertain', {
+                      id: action.id,
+                      operation: error.operation,
+                    }).pipe(Effect.as({ kind: 'pending' as const }))
+                  )
+                );
+              if (outcome.kind === 'pending') {
+                deferred.add(action.id);
+                return;
+              }
+              if (outcome.kind !== 'checkpoint') return yield* updateAction(action.id, outcome);
+              const progress = outcome.progress;
+              for (;;) {
+                const current = yield* store.read();
+                const actions = current.actions ?? [];
+                if (
+                  !actions.some(
+                    (record) => record.action.id === action.id && record.state === candidate.state
+                  )
+                )
+                  return;
+                // Pinning only observes refs. Check the current owners in the same
+                // revision that saves the reservation, before replay can publish.
+                const { branch, target } = progress.comparison;
+                if (
+                  progress.phase === 'pinned' &&
+                  actions.some(
+                    (record) =>
+                      record.state === 'running' &&
+                      record.action.kind === 'rebase' &&
+                      record.action.id !== action.id &&
+                      record.progress !== undefined &&
+                      (record.progress.comparison.branch === branch ||
+                        record.progress.comparison.branch === target ||
+                        record.progress.comparison.target === branch)
+                  )
+                ) {
+                  deferred.add(action.id);
+                  return;
+                }
+                if (
+                  yield* store.save({
+                    ...current,
+                    revision: current.revision + 1,
+                    actions: actions.map((record) =>
+                      record.action.id === action.id
+                        ? { action, state: 'running' as const, progress }
+                        : record
+                    ),
+                  })
+                )
+                  return;
+              }
+            });
+          for (;;) {
+            const state = yield* store.read();
+            const plan = state.actions ?? [];
+            if (!state.paused && active.size < 4) {
+              const published = new Set(
+                plan.filter((record) => record.state === 'published').map(({ action }) => action.id)
+              );
+              const candidates = plan.filter((record): record is PendingRebase => {
+                const { state, action } = record;
+                return (
+                  action.kind === 'rebase' &&
+                  (state === 'queued' || state === 'running') &&
+                  !active.has(action.id) &&
+                  !deferred.has(action.id) &&
+                  action.dependsOn.every((id) => published.has(id))
+                );
+              });
+              for (const candidate of candidates.slice(0, 4 - active.size)) {
+                const { action } = candidate;
+                const fiber = yield* advance(candidate, plan).pipe(
+                  Effect.ensuring(Queue.offer(done, action.id).pipe(Effect.asVoid)),
+                  Effect.forkScoped
+                );
+                active.set(action.id, fiber);
+              }
             }
-          } else {
-            yield* updateAction(action.id, outcome);
+            if (!active.size) return;
+            const finished = yield* Queue.take(done);
+            const fiber = active.get(finished);
+            if (fiber) yield* Fiber.join(fiber);
+            active.delete(finished);
           }
-        }
-      });
+        })
+      );
       yield* Effect.all([refresh, queued, released, rebases], {
         concurrency: 'unbounded',
         discard: true,

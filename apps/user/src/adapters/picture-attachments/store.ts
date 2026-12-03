@@ -8,6 +8,7 @@ import {
   type PictureAttachment,
   type AttachmentStore as Store,
   type AttachmentSnapshot,
+  type AttachmentSelector,
   type AttachmentTransition,
 } from '../../capabilities/picture-attachments/index.js';
 import {
@@ -21,7 +22,7 @@ import { Database, databaseDiagnostic } from '../database/index.js';
 import { appendProfileEvent } from '../profiles/index.js';
 import { persistAttachment } from './transaction.js';
 import { makeDelivery } from './delivery.js';
-import type { AttachmentQuery } from './types.js';
+import type { AttachmentDatabase, AttachmentQuery } from './types.js';
 class AttachmentDecisionDefect {
   constructor(readonly cause: unknown) {}
 }
@@ -36,6 +37,115 @@ function decideAttachment<A>(
     throw new AttachmentDecisionDefect(cause);
   }
 }
+type AttachmentTransaction = Parameters<Parameters<AttachmentDatabase['transaction']>[0]>[0];
+
+async function loadLockedIntents(
+  tx: AttachmentTransaction,
+  selector: AttachmentSelector,
+  profileId: string,
+  selectedId: string | undefined
+) {
+  const [slot] = await tx
+    .select()
+    .from(pictureAttachmentSlots)
+    .where(eq(pictureAttachmentSlots.profileId, profileId));
+  const [record] = await tx
+    .select()
+    .from(pictureAttachmentIntents)
+    .where(
+      selector.kind === 'begin'
+        ? and(
+            eq(pictureAttachmentIntents.profileId, profileId),
+            eq(pictureAttachmentIntents.key, selector.key),
+            sql`${pictureAttachmentIntents.state}->>'expectedVersion' = ${String(selector.expectedVersion)}`
+          )
+        : eq(pictureAttachmentIntents.id, selectedId ?? '')
+    )
+    .for('update');
+  const [previous] = slot
+    ? await tx
+        .select()
+        .from(pictureAttachmentIntents)
+        .where(eq(pictureAttachmentIntents.id, slot.intentId))
+        .for('update')
+    : [];
+  return { slot, record, previous };
+}
+
+async function persistIntentTransition(
+  tx: AttachmentTransaction,
+  profileId: string,
+  changed: AttachmentTransition<unknown>,
+  creationId: string | undefined
+) {
+  for (const intent of [changed.intent, changed.previous]) {
+    if (intent)
+      await persistAttachment(tx, intent, creationId !== undefined && intent.id === creationId);
+  }
+  if (changed.registration && changed.intent)
+    await tx
+      .insert(attachmentSourceIntents)
+      .values({ attachmentId: changed.intent.id, ...changed.registration })
+      .onConflictDoNothing();
+  if (changed.select && changed.intent)
+    await tx
+      .insert(pictureAttachmentSlots)
+      .values({ profileId, intentId: changed.intent.id })
+      .onConflictDoUpdate({
+        target: pictureAttachmentSlots.profileId,
+        set: { intentId: changed.intent.id },
+      });
+}
+
+async function attachToLockedProfile(
+  tx: AttachmentTransaction,
+  profileId: string,
+  profile: typeof profiles.$inferSelect,
+  slotIntentId: string | undefined,
+  intent: AttachmentTransition<unknown>['intent'],
+  attachment: NonNullable<AttachmentTransition<unknown>['attach']>
+) {
+  if (
+    !intent ||
+    slotIntentId !== intent.id ||
+    profile.version !== intent.expectedVersion ||
+    profile.pictureAssetId !== null ||
+    intent.assetId !== attachment.assetId
+  )
+    throw new AttachmentInvariant('Attachment decision violated locked Profile identity');
+  const now = new Date();
+  const [updated] = await tx
+    .update(profiles)
+    .set({
+      pictureAssetId: attachment.assetId,
+      version: profile.version + 1,
+      updatedAt: now,
+    })
+    .where(eq(profiles.id, profileId))
+    .returning();
+  if (!updated) throw new AttachmentInvariant('Locked Profile disappeared');
+  await tx
+    .update(profilePictureImports)
+    .set({ status: 'complete', sourceUrl: null, leaseToken: null, leaseUntil: null })
+    .where(eq(profilePictureImports.profileId, profileId));
+  await appendProfileEvent(
+    tx,
+    updated,
+    {
+      type: 'picture-changed',
+      before: null,
+      after: attachment.assetId,
+      source: 'upload',
+      asset: null,
+    },
+    now,
+    {
+      traceParent: attachment.trace?.traceparent ?? null,
+      traceState: attachment.trace?.tracestate ?? null,
+    }
+  );
+}
+
 export function attachmentPostgresLayer(options: {
   readonly maxAttempts: number;
   readonly retryDelayMs: number;
@@ -111,30 +221,12 @@ export function attachmentPostgresLayer(options: {
                   existing: false,
                   registered: false,
                 }).result;
-              const [slot] = await tx
-                .select()
-                .from(pictureAttachmentSlots)
-                .where(eq(pictureAttachmentSlots.profileId, profileId));
-              const [record] = await tx
-                .select()
-                .from(pictureAttachmentIntents)
-                .where(
-                  selector.kind === 'begin'
-                    ? and(
-                        eq(pictureAttachmentIntents.profileId, profileId),
-                        eq(pictureAttachmentIntents.key, selector.key),
-                        sql`${pictureAttachmentIntents.state}->>'expectedVersion' = ${String(selector.expectedVersion)}`
-                      )
-                    : eq(pictureAttachmentIntents.id, selected?.id ?? '')
-                )
-                .for('update');
-              const [previous] = slot
-                ? await tx
-                    .select()
-                    .from(pictureAttachmentIntents)
-                    .where(eq(pictureAttachmentIntents.id, slot.intentId))
-                    .for('update')
-                : [];
+              const { slot, record, previous } = await loadLockedIntents(
+                tx,
+                selector,
+                profileId,
+                selected?.id
+              );
               const id = `pic_${randomUUID()}`;
               const draft: PictureAttachment | null =
                 selector.kind === 'begin'
@@ -187,71 +279,16 @@ export function attachmentPostgresLayer(options: {
                   registered: registration.length === 1,
                 })
               );
-              for (const intent of [changed.intent, changed.previous]) {
-                if (intent)
-                  await persistAttachment(
-                    tx,
-                    intent,
-                    selector.kind === 'begin' && !before && intent.id === draft?.id
-                  );
-              }
-              if (changed.registration && changed.intent)
-                await tx
-                  .insert(attachmentSourceIntents)
-                  .values({ attachmentId: changed.intent.id, ...changed.registration })
-                  .onConflictDoNothing();
-              if (changed.select && changed.intent)
-                await tx
-                  .insert(pictureAttachmentSlots)
-                  .values({ profileId, intentId: changed.intent.id })
-                  .onConflictDoUpdate({
-                    target: pictureAttachmentSlots.profileId,
-                    set: { intentId: changed.intent.id },
-                  });
-              if (changed.attach) {
-                const intent = changed.intent;
-                if (
-                  !intent ||
-                  slot?.intentId !== intent.id ||
-                  profile.version !== intent.expectedVersion ||
-                  profile.pictureAssetId !== null ||
-                  intent.assetId !== changed.attach.assetId
-                )
-                  throw new AttachmentInvariant(
-                    'Attachment decision violated locked Profile identity'
-                  );
-                const now = new Date();
-                const [updated] = await tx
-                  .update(profiles)
-                  .set({
-                    pictureAssetId: changed.attach.assetId,
-                    version: profile.version + 1,
-                    updatedAt: now,
-                  })
-                  .where(eq(profiles.id, profileId))
-                  .returning();
-                if (!updated) throw new AttachmentInvariant('Locked Profile disappeared');
-                await tx
-                  .update(profilePictureImports)
-                  .set({ status: 'complete', sourceUrl: null, leaseToken: null, leaseUntil: null })
-                  .where(eq(profilePictureImports.profileId, profileId));
-                await appendProfileEvent(
+              await persistIntentTransition(tx, profileId, changed, before ? undefined : draft?.id);
+              if (changed.attach)
+                await attachToLockedProfile(
                   tx,
-                  updated,
-                  {
-                    type: 'picture-changed',
-                    before: null,
-                    after: changed.attach.assetId,
-                    source: 'upload',
-                    asset: null,
-                  },
-                  now,
-                  {
-                    traceParent: changed.attach.trace?.traceparent ?? null,
-                    traceState: changed.attach.trace?.tracestate ?? null,
-                  }
+                  profileId,
+                  profile,
+                  slot?.intentId,
+                  changed.intent,
+                  changed.attach
                 );
-              }
               return changed.result;
             })
           ),

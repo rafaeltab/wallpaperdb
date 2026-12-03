@@ -113,7 +113,8 @@ function newRepairAction(source: RepairSource, count: number, reason: string): C
 function recordFailure(
   plan: readonly ActionRecord[],
   source: RepairSource,
-  observation: ObservedCiFailure
+  observation: ObservedCiFailure,
+  failureRevision: number
 ) {
   const { head, checks } = observation;
   const attempts = repairsFor(plan, source.id);
@@ -122,20 +123,24 @@ function recordFailure(
   if (current) {
     const previous = current.failingChecks ?? [];
     const combined = [...new Set([...previous, ...checks])];
-    if (combined.length === previous.length && !current.advancedFailure)
-      return { plan, record: current };
-    repaired = { ...current, failingChecks: combined, advancedFailure: undefined };
+    repaired = { ...current, failingChecks: combined, failureRevision };
   } else {
     const attempted = new Set(
       (source.retired ? [] : attempts).flatMap((record) =>
         record.state === 'failed' &&
         record.action.kind === 'ci-repair' &&
         (record.action.head === head || record.advancedFailure?.head === head)
-          ? (record.attemptedChecks ?? record.failingChecks ?? [])
+          ? (record.attemptedChecks ?? [])
           : []
       )
     );
-    if (checks.every((name) => attempted.has(name))) return { plan, record: undefined };
+    if (checks.every((name) => attempted.has(name))) {
+      const last = attempts.at(-1);
+      return {
+        plan: plan.map((record) => (record === last ? { ...record, failureRevision } : record)),
+        record: undefined,
+      };
+    }
     repaired = {
       action: newRepairAction(
         source,
@@ -144,6 +149,7 @@ function recordFailure(
       ),
       state: 'queued',
       failingChecks: checks,
+      failureRevision,
     };
   }
   const updated = current
@@ -165,7 +171,7 @@ function publishPassingRepair(
   plan: readonly ActionRecord[],
   source: RepairSource,
   head: string,
-  observedRepair: CiRepairAction | undefined,
+  observedAttempt: ActionRecord | undefined,
   publishedRevision: number,
   workerStopped = false
 ) {
@@ -173,10 +179,15 @@ function publishPassingRepair(
   const latest = repairSources(plan).get(pr);
   if (latest?.id !== source.id || latest.comparison.head !== source.comparison.head) return plan;
   const attempts = repairsFor(plan, source.id);
-  const active = activeRepair(attempts.at(-1));
-  if (observedRepair) {
-    if (active?.action.id !== observedRepair.id) return plan;
-  } else if (head !== source.comparison.head || !hasFailedRepair(attempts, head)) {
+  const last = attempts.at(-1);
+  if (
+    last?.action.id !== observedAttempt?.action.id ||
+    last?.state !== observedAttempt?.state ||
+    last?.failureRevision !== observedAttempt?.failureRevision
+  )
+    return plan;
+  const active = activeRepair(last);
+  if (!active && (head !== source.comparison.head || !hasFailedRepair(attempts, head))) {
     return plan;
   }
   const publication: ActionRecord = {
@@ -215,7 +226,8 @@ function recordAdvancedFailure(
   plan: readonly ActionRecord[],
   action: CiRepairAction,
   head: string,
-  checks: readonly string[]
+  checks: readonly string[],
+  failureRevision: number
 ) {
   const source = repairSources(plan).get(action.pr);
   if (source?.id !== action.dependsOn[0] || source.comparison.head !== action.head) return plan;
@@ -223,28 +235,32 @@ function recordAdvancedFailure(
   if (!active) return plan;
   const previous = active.advancedFailure;
   const combined = previous?.head === head ? [...new Set([...previous.checks, ...checks])] : checks;
-  if (previous?.head === head && previous.checks.length === combined.length) return plan;
   return plan.map((record) =>
-    record === active ? { ...record, advancedFailure: { head, checks: combined } } : record
+    record === active
+      ? { ...record, advancedFailure: { head, checks: combined }, failureRevision }
+      : record
   );
 }
 
 function stopRepair(
   plan: readonly ActionRecord[],
   action: CiRepairAction,
-  attemptedChecks: readonly string[]
+  attemptedChecks: readonly string[],
+  observed: { readonly head: string; readonly checks: readonly string[] },
+  revision: number
 ) {
   const active = activeRepair(plan.find((record) => record.action.id === action.id));
   if (!active) return plan;
+  const advancedFailure =
+    active.advancedFailure?.head === observed.head ? active.advancedFailure : undefined;
   const ended = failAction(plan, action.id, 'CI repair worker stopped').map((record) =>
     record.state === 'failed' && record.action.id === action.id
-      ? { ...record, attemptedChecks, repairSlot: undefined }
+      ? { ...record, attemptedChecks, advancedFailure, repairSlot: undefined }
       : record
   );
-  const failed = active.advancedFailure;
   const latest = repairSources(ended).get(action.pr);
-  return failed && latest?.id === action.dependsOn[0] && latest.comparison.head === failed.head
-    ? recordFailure(ended, latest, { ...latest.comparison, checks: failed.checks }).plan
+  return latest?.id === action.dependsOn[0] && latest.comparison.head === observed.head
+    ? recordFailure(ended, latest, { ...latest.comparison, checks: observed.checks }, revision).plan
     : ended;
 }
 
@@ -263,7 +279,12 @@ export function retainCiFailure(store: ScheduleStore, observation: ObservedCiFai
         source.comparison.target !== observation.target
       )
         return undefined;
-      const { plan: actions, record } = recordFailure(plan, source, observation);
+      const { plan: actions, record } = recordFailure(
+        plan,
+        source,
+        observation,
+        state.revision + 1
+      );
       if (
         actions === plan ||
         (yield* store.save({ ...state, revision: state.revision + 1, actions }))
@@ -406,7 +427,7 @@ export function reconcileCiRepairs(
           }
           if (observed.kind === 'passing') {
             const saved = yield* replace(id ?? source, (current, revision) =>
-              publishPassingRepair(current, publication, observed.head, active, revision)
+              publishPassingRepair(current, publication, observed.head, attempts.at(-1), revision)
             );
             if (saved && active && existing?.state === 'queued')
               yield* runner.releaseRepair(active, comparison);
@@ -427,7 +448,8 @@ export function reconcileCiRepairs(
                 )
               : replace(
                   action.id,
-                  (records) => recordAdvancedFailure(records, action, failedHead, checks),
+                  (records, revision) =>
+                    recordAdvancedFailure(records, action, failedHead, checks, revision),
                   true
                 );
           if (observed.kind === 'failed' && observed.head !== head)
@@ -479,21 +501,45 @@ export function reconcileCiRepairs(
                   )
               ),
           });
-          if (outcome === 'parked')
-            yield* replace(action.id, (current) =>
+          const park = () =>
+            replace(action.id, (current) =>
               current.map((record) =>
                 record.state === 'running' && record.action.id === action.id
                   ? { ...record, state: 'queued' }
                   : record
               )
             );
-          if (typeof outcome === 'object') {
-            const settled = yield* replace(action.id, (current, revision) =>
-              outcome.kind === 'passing'
-                ? publishPassingRepair(current, publication, outcome.head, action, revision, true)
-                : stopRepair(current, action, outcome.attemptedChecks)
+          if (outcome === 'parked') yield* park();
+          if (typeof outcome !== 'object') return;
+
+          // A stopped worker may have pushed after the preflight read.
+          const beforeFinal = yield* store.read();
+          const attempt = repairsFor(beforeFinal.actions ?? [], source).at(-1);
+          if (attempt?.state !== 'running' || attempt.action.id !== action.id) return;
+          const final = yield* runner.observeRepair(comparison, action).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning('Stopped repair needs another CI observation', {
+                id: action.id,
+                operation: error.operation,
+              }).pipe(Effect.as(undefined))
+            )
+          );
+          if (final?.kind === 'passing') {
+            const saved = yield* replace(action.id, (current, revision) =>
+              publishPassingRepair(current, publication, final.head, attempt, revision, true)
             );
-            if (settled) yield* runner.releaseRepair(action, comparison);
+            if (saved) yield* runner.releaseRepair(action, comparison);
+            else yield* park();
+          } else if (final?.kind === 'failed') {
+            yield* retainFailure(final.head, final.checks);
+            if (
+              yield* replace(action.id, (current, revision) =>
+                stopRepair(current, action, outcome.attemptedChecks, final, revision)
+              )
+            )
+              yield* runner.releaseRepair(action, comparison);
+          } else {
+            yield* park();
           }
         }).pipe(
           Effect.catch((error) =>

@@ -480,7 +480,7 @@ export interface CiRepair {
     action: CiRepairAction,
     comparison: PublishedRebase,
     options: RepairDispatchOptions
-  ): Effect.Effect<RepairWork | { readonly kind: 'passing'; readonly head: string }, Unavailable>;
+  ): Effect.Effect<RepairWork, Unavailable>;
   /** Reconcile a terminal action's worker without launching or reading hosted CI. */
   canReleaseWorker?(
     action: CiRepairAction,

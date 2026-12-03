@@ -41,6 +41,10 @@ on:
         description: Inject a Redis reset failure to verify diagnostics and owned cleanup
         type: boolean
         default: false
+      performance_capture:
+        description: Capture runner CPU, memory, and step timings
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -59,6 +63,7 @@ jobs:
     # Budget expiry stops the coordinator before upload's separate deadline.
     timeout-minutes: 110
     env:
+      CI_PERFORMANCE_CAPTURE: ${{ inputs.performance_capture == true }}
       USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
       SCOPE: ${{ github.event_name == 'pull_request' && 'changed' || inputs.scope || 'all' }}
       SELECT_SUITE: ${{ inputs.suite || 'all' }}
@@ -72,11 +77,18 @@ jobs:
       TURBO_RUN_SUMMARY: 'true'
     steps:
       - uses: actions/checkout@v4
+        id: checkout
         timeout-minutes: 2
         with:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Start CI performance capture
+        if: env.CI_PERFORMANCE_CAPTURE == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/start-ci-performance
+        with:
+          runner-profile: cpu-memory
       - name: Install locked project tools
         uses: jdx/mise-action@v5
         timeout-minutes: 5
@@ -92,6 +104,7 @@ jobs:
         timeout-minutes: 15
         run: make install
       - name: Set up Vercel Remote Cache
+        id: remote-cache
         if: env.USE_VERCEL_CACHE == 'true'
         uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
         timeout-minutes: 2
@@ -206,3 +219,11 @@ jobs:
           name: turbo-runs-mutation-${{ github.run_attempt }}
           path: .turbo/runs/*.json
           include-hidden-files: true
+      - name: Finish CI performance capture
+        if: always() && env.CI_PERFORMANCE_CAPTURE == 'true' && steps.checkout.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/finish-ci-performance
+        with:
+          job-name: Advisory mutation pilot
+          turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
+          turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}

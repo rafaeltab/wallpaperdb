@@ -51,6 +51,56 @@ interface CleanupIdentity {
   applicationId: string;
 }
 
+async function resolveCandidateCursor(
+  tx: SourceTransaction,
+  base: ReturnType<typeof eq>,
+  cursor: string | undefined
+) {
+  if (cursor === undefined) return { valid: true };
+  if (new TextEncoder().encode(cursor).length > 256) return { valid: false };
+  const match = /^(0|[1-9][0-9]*):(.+)$/.exec(cursor);
+  if (!match) return { valid: false };
+  const position = Number(match[1]);
+  if (!Number.isSafeInteger(position)) return { valid: false };
+  const [anchor] = await tx
+    .select({ position: sourceCandidates.position })
+    .from(sourceCandidates)
+    .where(
+      and(base, eq(sourceCandidates.candidateId, match[2]), eq(sourceCandidates.position, position))
+    );
+  return { valid: !!anchor, before: anchor?.position };
+}
+
+function candidateSelectionKey(selection: SourceSelection) {
+  if (selection?.candidateId !== undefined)
+    return eq(sourceCandidates.candidateId, selection.candidateId);
+  if (selection?.idempotencyKey !== undefined)
+    return eq(sourceCandidates.idempotencyKey, selection.idempotencyKey ?? '');
+  return undefined;
+}
+
+async function appendPendingCandidates(
+  tx: SourceTransaction,
+  base: ReturnType<typeof eq>,
+  candidates: SourceState['candidates'],
+  pendingAfter: string,
+  pendingLimit: number | undefined
+) {
+  const pending = await tx
+    .select()
+    .from(sourceCandidates)
+    .where(
+      and(
+        base,
+        eq(sourceCandidates.terminal, false),
+        gt(sourceCandidates.expiresAt, new Date(pendingAfter))
+      )
+    )
+    .limit(Math.max(1, pendingLimit ?? 1));
+  for (const row of pending)
+    if (!candidates.some((c) => c.candidateId === row.candidateId)) candidates.push(row.candidate);
+}
+
 async function loadCandidateWindow(
   tx: SourceTransaction,
   initial: SourceState,
@@ -58,35 +108,9 @@ async function loadCandidateWindow(
   selection: SourceSelection
 ) {
   const base = eq(sourceCandidates.assetId, assetId);
-  let valid = true;
-  let before: number | undefined;
-  if (selection?.cursor !== undefined) {
-    const match =
-      new TextEncoder().encode(selection.cursor).length <= 256
-        ? /^(0|[1-9][0-9]*):(.+)$/.exec(selection.cursor)
-        : null;
-    const position = Number(match?.[1]);
-    const [anchor] =
-      match && Number.isSafeInteger(position)
-        ? await tx
-            .select({ position: sourceCandidates.position })
-            .from(sourceCandidates)
-            .where(
-              and(
-                base,
-                eq(sourceCandidates.candidateId, match[2]),
-                eq(sourceCandidates.position, position)
-              )
-            )
-        : [];
-    valid = !!anchor;
-    before = anchor?.position;
-  }
-  const keyed = selection?.candidateId !== undefined || selection?.idempotencyKey !== undefined;
-  const key =
-    selection?.candidateId !== undefined
-      ? eq(sourceCandidates.candidateId, selection.candidateId)
-      : eq(sourceCandidates.idempotencyKey, selection?.idempotencyKey ?? '');
+  const { valid, before } = await resolveCandidateCursor(tx, base, selection?.cursor);
+  const key = candidateSelectionKey(selection);
+  const keyed = key !== undefined;
   const selected = valid
     ? await tx
         .select()
@@ -103,22 +127,14 @@ async function loadCandidateWindow(
   initial.candidates = selected
     .slice(0, keyed ? 1 : sourceCandidatePageSize)
     .map((row) => row.candidate);
-  if (selection?.pendingAfter !== undefined) {
-    const pending = await tx
-      .select()
-      .from(sourceCandidates)
-      .where(
-        and(
-          base,
-          eq(sourceCandidates.terminal, false),
-          gt(sourceCandidates.expiresAt, new Date(selection.pendingAfter))
-        )
-      )
-      .limit(Math.max(1, selection.pendingLimit ?? 1));
-    for (const row of pending)
-      if (!initial.candidates.some((c) => c.candidateId === row.candidateId))
-        initial.candidates.push(row.candidate);
-  }
+  if (selection?.pendingAfter !== undefined)
+    await appendPendingCandidates(
+      tx,
+      base,
+      initial.candidates,
+      selection.pendingAfter,
+      selection.pendingLimit
+    );
   if (!keyed) {
     const last = selected[sourceCandidatePageSize - 1];
     initial.candidatePage = {

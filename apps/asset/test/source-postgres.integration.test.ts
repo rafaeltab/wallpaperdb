@@ -1077,6 +1077,82 @@ it('bounds a Source transaction view and persisted aggregate after growing retai
   }
 });
 
+it('includes eligible pending candidates once alongside an exact candidate lookup', async () => {
+  const sources = ManagedRuntime.make(
+    sourcePostgresLayer({
+      databaseUrl: container.getConnectionUri(),
+      maxAttempts: 3,
+      retryDelayMs: 1,
+      leaseMs: 1000,
+    })
+  );
+  const assetId = 'asset_pending_selection';
+  await pool.query(
+    `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject)
+    VALUES ($1, 'wallpaper', 'wallpaper', 'clerk', 'owner')`,
+    [assetId]
+  );
+  try {
+    await sources.runPromise(
+      SourceStore.use((store) =>
+        store.transact(assetId, null, (state) => {
+          if (!state) throw new Error('Expected Asset');
+          state.candidates = ['keyed', 'eligible', 'extra', 'expired', 'terminal'].map((name) => ({
+            candidateId: `pending-selection-${name}`,
+            sourceId: `pending-selection-source-${name}`,
+            idempotencyKey: `pending-selection-key-${name}`,
+            operation: 'add',
+            expectedSourceSetRevision: '0',
+            status: name === 'terminal' ? 'cancelled' : 'awaiting-bytes',
+            expiresAt: name === 'expired' ? '2098-01-01T00:00:00Z' : '2099-01-01T00:00:00Z',
+            orphanExpiresAt: '2099-01-02T00:00:00Z',
+            layout: 'asset-layout-1',
+          }));
+          state.nonterminalCandidateCount = 4;
+          return { state, result: undefined };
+        })
+      )
+    );
+    const view = await sources.runPromise(
+      SourceStore.use((store) =>
+        store.transact(assetId, null, (state) => ({ state, result: state }), {
+          candidateId: 'pending-selection-keyed',
+          pendingAfter: '2098-06-01T00:00:00Z',
+          pendingLimit: 4,
+        })
+      )
+    );
+    const candidateIds = view?.candidates.map((candidate) => candidate.candidateId);
+    expect(candidateIds).toHaveLength(3);
+    expect(candidateIds?.[0]).toBe('pending-selection-keyed');
+    expect(new Set(candidateIds?.slice(1))).toEqual(
+      new Set(['pending-selection-eligible', 'pending-selection-extra'])
+    );
+    expect(view?.candidatePage).toBeUndefined();
+    const limited = await sources.runPromise(
+      SourceStore.use((store) =>
+        store.transact(assetId, null, (state) => ({ state, result: state }), {
+          candidateId: 'pending-selection-expired',
+          pendingAfter: '2098-06-01T00:00:00Z',
+          pendingLimit: 2,
+        })
+      )
+    );
+    const limitedIds = limited?.candidates.map((candidate) => candidate.candidateId);
+    expect(limitedIds).toHaveLength(3);
+    expect(limitedIds?.[0]).toBe('pending-selection-expired');
+    const eligible = [
+      'pending-selection-keyed',
+      'pending-selection-eligible',
+      'pending-selection-extra',
+    ];
+    expect(new Set(limitedIds?.slice(1)).size).toBe(2);
+    for (const id of limitedIds?.slice(1) ?? []) expect(eligible).toContain(id);
+  } finally {
+    await sources.dispose();
+  }
+});
+
 it('preserves retained replay and exact status when upgrading existing Source JSON history', async () => {
   await pool.query('CREATE DATABASE source_upgrade');
   const url = new URL(container.getConnectionUri());

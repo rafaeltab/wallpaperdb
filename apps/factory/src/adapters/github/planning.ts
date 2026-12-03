@@ -1,7 +1,7 @@
 import { nativeDependencyPages } from './handback.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
-import { Unavailable, type Job } from '../../capabilities/job/index.js';
+import { eligible, Unavailable, type Job } from '../../capabilities/job/index.js';
 import {
   matchesImplementationBase,
   type PlanningSource,
@@ -43,6 +43,10 @@ export function githubPlanning(
         }),
         (issue) => {
           if (action) {
+            if (action.base.kind === 'action')
+              return eligible({ ...issue, blockersReady: true })
+                ? undefined
+                : 'Issue is no longer authorized';
             if (
               issue.blockersReady &&
               !issue.joinRequired &&

@@ -1073,6 +1073,10 @@ export async function runProtocol(
           git('ls-remote', '--heads', 'origin', `refs/heads/${item.branch}`).split(/\s/)[0];
         const head =
           needs('headRefOid') || needs('statusCheckRollup') ? (item.head ?? readHead()) : undefined;
+        const pending =
+          config.pendingChecks?.[number] === 'always' ||
+          (config.pendingChecks?.[number] === 'rewritten' &&
+            head !== state.originalHeads?.[String(number)]);
         const pullRequest = {
           number,
           isCrossRepository: false,
@@ -1093,10 +1097,11 @@ export async function runProtocol(
           statusCheckRollup: ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'].map(
             (name: string) => ({
               name,
-              status: 'COMPLETED',
-              conclusion:
-                head === state.originalHeads?.[String(number)] ||
-                (state.failingCheck && state.failingCheck !== name)
+              status: pending ? 'IN_PROGRESS' : 'COMPLETED',
+              conclusion: pending
+                ? null
+                : head === state.originalHeads?.[String(number)] ||
+                    (state.failingCheck && state.failingCheck !== name)
                   ? 'SUCCESS'
                   : (state.newCI ?? 'SUCCESS'),
             })

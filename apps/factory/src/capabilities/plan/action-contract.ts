@@ -1,7 +1,7 @@
 import type { CleanRebase, PublishedPull, RebaseProgress } from '../rebase/index.js';
 
-/** A plan names existing, CI-eligible code by its exact published comparison. */
-export type ImplementationBase =
+/** A concrete base is verified against the live comparison before admission. */
+export type ConcreteImplementationBase =
   | { readonly kind: 'main' }
   | {
       readonly kind: 'pr';
@@ -9,6 +9,15 @@ export type ImplementationBase =
       readonly pr: number;
       readonly head: string;
       /** Other issue code that must already be contained in this exact head. */
+      readonly includes?: readonly number[];
+    };
+
+export type ImplementationBase =
+  | ConcreteImplementationBase
+  | {
+      readonly kind: 'action';
+      readonly id: string;
+      readonly issue: number;
       readonly includes?: readonly number[];
     };
 

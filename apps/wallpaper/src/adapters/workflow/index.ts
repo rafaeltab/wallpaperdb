@@ -8,6 +8,8 @@ import {
   WorkflowStore,
   WorkflowDelivery,
   WorkflowFailure,
+  type Publication,
+  type SourceIntent,
   type Wallpaper,
   type WorkflowStorePort,
   type WorkflowDeliveryPort,
@@ -150,6 +152,60 @@ export function workflowPostgresLayer(options: Options) {
           (w.attentionRequired === true && outstanding.length > 0);
         await tx.update(wallpaperIntents).set({ state: w }).where(eq(wallpaperIntents.id, w.id));
       };
+      const persistTransition = async (
+        tx: Transaction,
+        current: Wallpaper | null,
+        wallpaper: Wallpaper,
+        { registration, publication }: { registration?: SourceIntent; publication?: Publication }
+      ) => {
+        if (current?.attentionRequired) wallpaper.attentionRequired = true;
+        if (registration) {
+          if (!current || wallpaper.id !== current.id)
+            throw new Error('Invalid Source registration target');
+          await tx
+            .insert(sourceIntents)
+            .values({
+              wallpaperId: current.id,
+              candidateId: registration.candidateId,
+              intentId: registration.intentId,
+            })
+            .onConflictDoNothing();
+        }
+        await tx
+          .update(wallpaperIntents)
+          .set({ state: wallpaper, assetId: wallpaper.assetId })
+          .where(eq(wallpaperIntents.id, wallpaper.id));
+        if (publication) {
+          const { id, ...data } = publication;
+          await tx
+            .insert(workflowOutbox)
+            .values({
+              id,
+              wallpaperId: wallpaper.id,
+              destination: 'publication',
+              event: {
+                specversion: '1.0',
+                id,
+                source: 'https://wallpaperdb/wallpaper',
+                type: 'wallpaper.published',
+                time: new Date().toISOString(),
+                datacontenttype: 'application/json',
+                correlationid: wallpaper.id,
+                causationid: data.causationId,
+                causationsource: 'https://wallpaperdb/asset',
+                ...data.trace,
+                data: WallpaperPublishedSchema.parse({
+                  wallpaperId: data.wallpaperId,
+                  contributorId: data.contributorId,
+                  assetId: data.assetId,
+                  firstSourceId: data.sourceId,
+                  initialAnalysisSourceId: data.initialAnalysisSourceId,
+                }),
+              },
+            })
+            .onConflictDoNothing();
+        }
+      };
       const store: WorkflowStorePort = {
         list: (owner, before) =>
           query('list', async (db) => {
@@ -243,16 +299,7 @@ export function workflowPostgresLayer(options: Options) {
         change: (selector, transition) =>
           query('transition', (db) =>
             db.transaction(async (tx) => {
-              const rows = await tx
-                .select()
-                .from(wallpaperIntents)
-                .where(
-                  selector.kind === 'wallpaper'
-                    ? eq(wallpaperIntents.id, selector.id)
-                    : eq(wallpaperIntents.assetId, selector.id)
-                )
-                .for('update');
-              const current = rows[0]?.state ?? null;
+              const current = (await lockWallpaper(tx, selector))?.state ?? null;
               const intent = selector.kind === 'asset' ? selector.sourceIntent : undefined;
               const registration =
                 current && intent
@@ -271,55 +318,8 @@ export function workflowPostgresLayer(options: Options) {
               const changed = decide(() =>
                 transition(current ? structuredClone(current) : null, registration.length === 1)
               );
-              if (changed.wallpaper) {
-                if (current?.attentionRequired) changed.wallpaper.attentionRequired = true;
-                if (changed.registration) {
-                  if (!current || changed.wallpaper.id !== current.id)
-                    throw new Error('Invalid Source registration target');
-                  await tx
-                    .insert(sourceIntents)
-                    .values({
-                      wallpaperId: current.id,
-                      candidateId: changed.registration.candidateId,
-                      intentId: changed.registration.intentId,
-                    })
-                    .onConflictDoNothing();
-                }
-                await tx
-                  .update(wallpaperIntents)
-                  .set({ state: changed.wallpaper, assetId: changed.wallpaper.assetId })
-                  .where(eq(wallpaperIntents.id, changed.wallpaper.id));
-                if (changed.publication) {
-                  const { id, ...data } = changed.publication;
-                  await tx
-                    .insert(workflowOutbox)
-                    .values({
-                      id,
-                      wallpaperId: changed.wallpaper.id,
-                      destination: 'publication',
-                      event: {
-                        specversion: '1.0',
-                        id,
-                        source: 'https://wallpaperdb/wallpaper',
-                        type: 'wallpaper.published',
-                        time: new Date().toISOString(),
-                        datacontenttype: 'application/json',
-                        correlationid: changed.wallpaper.id,
-                        causationid: data.causationId,
-                        causationsource: 'https://wallpaperdb/asset',
-                        ...data.trace,
-                        data: WallpaperPublishedSchema.parse({
-                          wallpaperId: data.wallpaperId,
-                          contributorId: data.contributorId,
-                          assetId: data.assetId,
-                          firstSourceId: data.sourceId,
-                          initialAnalysisSourceId: data.initialAnalysisSourceId,
-                        }),
-                      },
-                    })
-                    .onConflictDoNothing();
-                }
-              }
+              if (changed.wallpaper)
+                await persistTransition(tx, current, changed.wallpaper, changed);
               if (changed.wallpaper?.attentionRequired)
                 await reconcileAttention(tx, changed.wallpaper);
               return changed.result;

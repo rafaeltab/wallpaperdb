@@ -829,12 +829,9 @@ function retainAnswerWait(
       const latest = yield* currentStage(store);
       if (latest?.index !== stage.index) return;
       const previous = control.answerWait;
-      const run = observation.run && {
-        id: observation.run.id,
-        ordinal: observation.run.ordinal,
-        ordinalSource: observation.run.ordinalSource,
-      };
-      if (run && !currentAnswerRun(stage, control, run)) return;
+      const observedRun = observation.run;
+      if (observedRun && !currentAnswerRun(stage, control, observedRun)) return;
+      const run = observedRun && { id: observedRun.id, ordinal: observedRun.ordinal };
       const isClosed = (id: string) =>
         observation.closedQuestions?.includes(id) || observation.answeredQuestions?.includes(id);
       let next = previous;
@@ -864,9 +861,9 @@ function retainAnswerWait(
           closed: true,
         };
       } else if (
-        run?.ordinalSource === 'provider' &&
-        previous?.run?.id === run.id &&
-        run.ordinal > previous.run.ordinal
+        observedRun?.ordinalSource === 'provider' &&
+        previous?.run?.id === observedRun.id &&
+        observedRun.ordinal > previous.run.ordinal
       ) {
         next = { ...previous, run };
       }
@@ -882,7 +879,7 @@ function retainAnswerWait(
 function currentAnswerRun(
   stage: import('./contract.js').StageRequest,
   control: import('./contract.js').Control,
-  run: import('./contract.js').RunOrder
+  run: import('./contract.js').ObservedRun
 ) {
   return (
     stageRunOrder(stage, control, run) &&

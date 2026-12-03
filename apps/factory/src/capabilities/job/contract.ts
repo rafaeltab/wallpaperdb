@@ -12,10 +12,11 @@ export const Time = Context.Service<Time>('wallpaperdb.factory.Time');
 export interface RunOrder {
   readonly id: string;
   readonly ordinal: number;
-  /** Older retained observations recorded the thread's run count. */
-  readonly ordinalSource?: 'provider';
 }
-type ObservedRun = RunOrder & { readonly startedAt?: number };
+export type ObservedRun = RunOrder & {
+  readonly ordinalSource?: 'provider';
+  readonly startedAt?: number;
+};
 export interface ContinuationReceipt {
   readonly threadId: string;
   readonly index: number;

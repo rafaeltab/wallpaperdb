@@ -5,7 +5,7 @@ import type {
   ImplementationBase,
   PullInput,
 } from './action-contract.js';
-import { comparisonChanged, validBranchName } from '../rebase/index.js';
+import { comparisonChanged, matchesRebasedPull, validBranchName } from '../rebase/index.js';
 import type { Status } from '../job/index.js';
 import type { PlanningInput, Proposal } from './contract.js';
 
@@ -212,13 +212,7 @@ export function filterRebasedCiWait(
     return (
       pull?.kind !== 'found' ||
       pull.ci?.failed ||
-      !rebases.some(
-        (rebase) =>
-          rebase.url === pull.url &&
-          rebase.head === pull.commit &&
-          rebase.branch === job.intent.branch &&
-          rebase.target === pull.base
-      )
+      !rebases.some((rebase) => matchesRebasedPull(rebase, job.intent.branch, pull))
     );
   });
 }

@@ -265,13 +265,20 @@ it.each(['factory/pr-591', 'release/2.0+hotfix'])(
       // A clean rebase after a complex resolution must not revive evidence
       // from before the resolution.
       const intervening = commit('complex resolution before another replay');
-      const history = [
-        { ...complex, head: intervening },
-        { ...clean, previousHead: intervening, previousTarget: 'main', previousChecks: [] },
-      ];
+      const complexBeforeReplay = { ...complex, head: intervening };
+      const replay = { ...clean, previousHead: intervening, previousTarget: 'main' };
       expect(
-        await read({ ...configuration, managedRebases: Effect.succeed(history) })
+        await read({
+          ...configuration,
+          managedRebases: Effect.succeed([complexBeforeReplay, { ...replay, previousChecks: [] }]),
+        })
       ).toMatchObject({ blockersReady: false });
+      expect(
+        await read({
+          ...configuration,
+          managedRebases: Effect.succeed([complexBeforeReplay, replay]),
+        })
+      ).toMatchObject({ blockersReady: true, prerequisite: { base: head } });
       passed = true;
       expect(await read(afterComplex)).toMatchObject({
         blockersReady: true,

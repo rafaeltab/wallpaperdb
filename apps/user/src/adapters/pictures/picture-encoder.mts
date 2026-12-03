@@ -303,42 +303,49 @@ function inspectGif(input: Buffer, limits: PictureLimits): GifStructure | undefi
     }
     return result.subarray(0, length);
   };
-  const width = word();
-  const height = word();
-  if (!width || !height || width * height > limits.maxPixels)
-    throw new InvalidProfilePictureError('Picture exceeds the pixel limit');
-  const flags = byte();
-  byte();
-  const aspect = byte();
-  if (aspect !== 0 && aspect !== 49)
-    throw new InvalidProfilePictureError('Picture GIF pixel aspect ratio cannot be preserved');
-  if (flags & 128) take(3 * (1 << ((flags & 7) + 1)));
+  function readLogicalScreen() {
+    const width = word();
+    const height = word();
+    if (!width || !height || width * height > limits.maxPixels)
+      throw new InvalidProfilePictureError('Picture exceeds the pixel limit');
+    const flags = byte();
+    byte();
+    const aspect = byte();
+    if (aspect !== 0 && aspect !== 49)
+      throw new InvalidProfilePictureError('Picture GIF pixel aspect ratio cannot be preserved');
+    if (flags & 128) take(3 * (1 << ((flags & 7) + 1)));
+    return { width, height };
+  }
+  const { width, height } = readLogicalScreen();
   let repetitions: number | undefined;
   let delay = 0;
   const durations: number[] = [];
+  function readGraphicControl() {
+    if (byte() !== 4) invalid();
+    const control = byte();
+    if (control & 0xe2 || ((control >>> 2) & 7) > 3)
+      throw new InvalidProfilePictureError('Picture GIF frame controls cannot be preserved');
+    delay = word();
+    byte();
+    if (byte() !== 0) invalid();
+  }
+  function readApplicationExtension() {
+    const application = take(byte()).toString('ascii');
+    const hasLoopControl = ['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application);
+    const data = blocks(hasLoopControl ? 3 : 0);
+    if (hasLoopControl) {
+      if (data.length !== 3 || data[0] !== 1) invalid();
+      repetitions = data.readUInt16LE(1);
+      if (repetitions === 65535)
+        throw new InvalidProfilePictureError('Picture GIF loop count cannot be preserved as WebP');
+    } else if (application === 'ICCRGBG1012')
+      throw new InvalidProfilePictureError('Picture GIF color interpretation is unsupported');
+  }
   function readExtension() {
     const label = byte();
-    if (label === 0xf9) {
-      if (byte() !== 4) invalid();
-      const control = byte();
-      if (control & 0xe2 || ((control >>> 2) & 7) > 3)
-        throw new InvalidProfilePictureError('Picture GIF frame controls cannot be preserved');
-      delay = word();
-      byte();
-      if (byte() !== 0) invalid();
-    } else if (label === 0xff) {
-      const application = take(byte()).toString('ascii');
-      const data = blocks(['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application) ? 3 : 0);
-      if (['NETSCAPE2.0', 'ANIMEXTS1.0'].includes(application)) {
-        if (data.length !== 3 || data[0] !== 1) invalid();
-        repetitions = data.readUInt16LE(1);
-        if (repetitions === 65535)
-          throw new InvalidProfilePictureError(
-            'Picture GIF loop count cannot be preserved as WebP'
-          );
-      } else if (application === 'ICCRGBG1012')
-        throw new InvalidProfilePictureError('Picture GIF color interpretation is unsupported');
-    } else if (label === 1)
+    if (label === 0xf9) readGraphicControl();
+    else if (label === 0xff) readApplicationExtension();
+    else if (label === 1)
       throw new InvalidProfilePictureError('Picture GIF text frames cannot be preserved');
     else blocks();
   }
@@ -365,16 +372,17 @@ function inspectGif(input: Buffer, limits: PictureLimits): GifStructure | undefi
     if (durations.length * width * height * 4 > limits.maxDecodedBytes)
       throw new InvalidProfilePictureError('Picture exceeds the decoded byte limit');
   }
+  function finishGif(): GifStructure {
+    if (!durations.length || offset !== input.length) invalid();
+    return {
+      animated: durations.length > 1 || repetitions !== undefined,
+      loop: repetitions === undefined ? 1 : repetitions === 0 ? 0 : repetitions + 1,
+      durations,
+    };
+  }
   for (;;) {
     const marker = byte();
-    if (marker === 0x3b) {
-      if (!durations.length || offset !== input.length) invalid();
-      return {
-        animated: durations.length > 1 || repetitions !== undefined,
-        loop: repetitions === undefined ? 1 : repetitions === 0 ? 0 : repetitions + 1,
-        durations,
-      };
-    }
+    if (marker === 0x3b) return finishGif();
     if (marker === 0x21) readExtension();
     else if (marker === 0x2c) readFrame();
     else invalid();
@@ -399,6 +407,22 @@ function hasJpegGainMapDeclaration(marker: number, payload: Buffer): boolean {
   );
 }
 
+function isStandaloneJpegMarker(marker: number): boolean {
+  return marker === 0 || marker === 1 || (marker >= 0xd0 && marker <= 0xd7);
+}
+
+function readJpegSegmentEnd(input: Buffer, marker: number, offset: number): number {
+  if (marker === 0xd8 || offset + 2 > input.length)
+    throw new InvalidProfilePictureError('Picture could not be decoded');
+  const length = input.readUInt16BE(offset);
+  if (length < 2 || length > input.length - offset)
+    throw new InvalidProfilePictureError('Picture could not be decoded');
+  // MPF and gain-map APP metadata can advertise HDR despite an SDR primary image.
+  if (hasJpegGainMapDeclaration(marker, input.subarray(offset + 2, offset + length)))
+    throw new InvalidProfilePictureError('Picture color interpretation is unsupported');
+  return offset + length;
+}
+
 function validateJpegSource(input: Buffer): void {
   if (!input.subarray(0, 2).equals(Buffer.from([0xff, 0xd8]))) return;
   let offset = 2;
@@ -413,16 +437,8 @@ function validateJpegSource(input: Buffer): void {
         throw new InvalidProfilePictureError('Picture could not be decoded');
       return;
     }
-    if (marker === 0 || marker === 1 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-    if (marker === 0xd8 || offset + 2 > input.length)
-      throw new InvalidProfilePictureError('Picture could not be decoded');
-    const length = input.readUInt16BE(offset);
-    if (length < 2 || length > input.length - offset)
-      throw new InvalidProfilePictureError('Picture could not be decoded');
-    // MPF and gain-map APP metadata can advertise HDR despite an SDR primary image.
-    if (hasJpegGainMapDeclaration(marker, input.subarray(offset + 2, offset + length)))
-      throw new InvalidProfilePictureError('Picture color interpretation is unsupported');
-    offset += length;
+    if (isStandaloneJpegMarker(marker)) continue;
+    offset = readJpegSegmentEnd(input, marker, offset);
   }
   throw new InvalidProfilePictureError('Picture could not be decoded');
 }

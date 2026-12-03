@@ -17,10 +17,7 @@ const envelopeSchema = structuredSchema.omit({
   data: true,
   datacontenttype: true,
 });
-export function translateUpload(
-  payload: Uint8Array,
-  headers?: MsgHdrs
-): ExtractionInput | undefined {
+function decodeUploadedEvent(payload: Uint8Array) {
   const raw = decode(payload);
   if (Option.isNone(raw)) return undefined;
   if (
@@ -30,9 +27,18 @@ export function translateUpload(
     return undefined;
   const result = WallpaperUploadedEventSchema.safeParse(raw.value);
   if (!result.success) return undefined;
-  const event = result.data;
+  return { raw: raw.value, event: result.data };
+}
+
+export function translateUpload(
+  payload: Uint8Array,
+  headers?: MsgHdrs
+): ExtractionInput | undefined {
+  const decoded = decodeUploadedEvent(payload);
+  if (!decoded) return undefined;
+  const { raw, event } = decoded;
   const metadata = reconcileEventMetadata(
-    raw.value,
+    raw,
     headers,
     event,
     (value) => envelopeSchema.safeParse(value).data

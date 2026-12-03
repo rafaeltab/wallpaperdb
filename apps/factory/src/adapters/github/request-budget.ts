@@ -107,6 +107,10 @@ export function requestBudget(directory: string, clock: RequestClock = requestCl
     Object.entries(state.resources)
       .filter(([name, value]) => value.used ?? ['core', 'graphql', 'search'].includes(name))
       .map(([name]) => name);
+  const dispatchDelay = (names: readonly string[], mutation: boolean) => {
+    const now = clock.now();
+    return Math.max(due(names, now), mutation ? state.mutationAt : 0) - now;
+  };
   return {
     cycleReady() {
       return due(cycleResources(), clock.now(), true) <= clock.now();
@@ -128,12 +132,13 @@ export function requestBudget(directory: string, clock: RequestClock = requestCl
     async wait(names: readonly string[], signal: AbortSignal, mutation = false) {
       for (;;) {
         signal.throwIfAborted();
-        const delay =
-          Math.max(due(names, clock.now()), mutation ? state.mutationAt : 0) - clock.now();
+        const delay = dispatchDelay(names, mutation);
         if (delay <= 0) return;
         await clock.wait(delay, signal);
       }
     },
+    dispatchReady: (names: readonly string[], mutation: boolean) =>
+      dispatchDelay(names, mutation) <= 0,
     reserve(names: readonly string[], cost: number, mutation = false) {
       const now = clock.now();
       const reservation: Reservation = { at: now, charges: new Map() };

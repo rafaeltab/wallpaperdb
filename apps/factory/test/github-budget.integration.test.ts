@@ -1275,7 +1275,7 @@ it('observes comparison history and retargets through the production request bud
         };
         console.log(JSON.stringify({ data: { repository: {
           topic,
-          target: target === baseRefName ? { target: { oid: 'b'.repeat(40) } } : null,
+          target: ['release/2.0+hotfix', 'main'].includes(target) ? { target: { oid: 'b'.repeat(40) } } : null,
           ...(args.includes('withDestination=true') ? { destination: {
             number: 43, state: 'OPEN', isCrossRepository: false,
             headRefName: baseRefName, headRefOid: 'b'.repeat(40),
@@ -1320,10 +1320,19 @@ it('observes comparison history and retargets through the production request bud
       }
     `
     );
+    let now = Date.now();
+    let retargetDuringPacing = false;
     const requests = githubRequests({
       project: host.repository,
       directory: host.directory + '/state',
       signal: stop.signal,
+      clock: {
+        now: () => now,
+        wait: async (delay) => {
+          now += delay;
+          if (retargetDuringPacing) await writeFile(host.directory + '/rebase-target', 'external');
+        },
+      },
     });
     try {
       const hosting = githubRebaseHosting(requests);
@@ -1335,13 +1344,27 @@ it('observes comparison history and retargets through the production request bud
         () => writeFile(incompleteHistory, ''),
         'release/2.0+hotfix'
       );
-      expect(await Effect.runPromise(hosting.observeForWrite(42, 'main', 43))).toMatchObject({
+      expect(await Effect.runPromise(hosting.observeComparison(42, 'main', 43))).toMatchObject({
         topic: { target: 'main' },
         destinationHead: 'b'.repeat(40),
       });
-      expect(await Effect.runPromise(hosting.observeForWrite(42, 'main', 44))).toMatchObject({
+      expect(await Effect.runPromise(hosting.observeComparison(42, 'main', 44))).toMatchObject({
         destinationHead: undefined,
       });
+      retargetDuringPacing = true;
+      expect(
+        await Effect.runPromise(
+          hosting.retarget({
+            pr: 42,
+            branch: 'topic+checks',
+            head: 'a'.repeat(40),
+            previousTarget: 'main',
+            target: 'release/2.0+hotfix',
+            destinationHead: 'b'.repeat(40),
+          })
+        )
+      ).toBe(false);
+      expect(await Effect.runPromise(hosting.observe(42))).toMatchObject({ target: 'external' });
     } finally {
       await requests.drain();
     }

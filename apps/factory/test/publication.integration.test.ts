@@ -787,7 +787,7 @@ it('keeps ordinary CI repair identity for a rebase that changes neither head nor
   }
 });
 
-it('observes the recorded managed PR when its head branch has an older closed PR', async () => {
+it('keeps the owning publication when separate pull requests share a head branch', async () => {
   const { host, read, intent, pr, close } = await publicationScenario();
   const rewritten = 'c'.repeat(40);
   const rebases = [
@@ -810,20 +810,17 @@ it('observes the recorded managed PR when its head branch has an older closed PR
     read,
     managedRebases: Effect.succeed(rebases),
   });
+  const other = { ...pr, url: 'https://github.com/rafaeltab/wallpaperdb/pull/998' };
+  const moved = {
+    ...pr,
+    headRefOid: rewritten,
+    baseRefName: 'factory/parent',
+    statusCheckRollup: [{ name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null }],
+  };
   try {
     await host.save({
       respectPRFilters: true,
-      prs: [
-        { ...pr, url: 'https://github.com/rafaeltab/wallpaperdb/pull/998', state: 'CLOSED' },
-        {
-          ...pr,
-          headRefOid: rewritten,
-          baseRefName: 'factory/parent',
-          statusCheckRollup: [
-            { name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null },
-          ],
-        },
-      ],
+      prs: [{ ...other, state: 'CLOSED' }, moved],
     });
     expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
       kind: 'found',
@@ -839,6 +836,27 @@ it('observes the recorded managed PR when its head branch has an older closed PR
       number: 999,
       url: pr.url,
       commit: rewritten,
+    });
+
+    // Both open comparisons now see the same branch head. The planned target
+    // identifies the unbound comparison and a recorded owner takes precedence.
+    await host.save({
+      respectPRFilters: true,
+      prs: [{ ...other, headRefOid: rewritten }, moved],
+    });
+    expect(await Effect.runPromise(adapter.pullRequest(intent, 'comparison'))).toMatchObject({
+      kind: 'found',
+      number: 998,
+      url: other.url,
+      base: 'main',
+    });
+    expect(
+      await Effect.runPromise(adapter.pullRequest(intent, 'comparison', pr.url))
+    ).toMatchObject({
+      kind: 'found',
+      number: 999,
+      url: pr.url,
+      base: 'factory/parent',
     });
   } finally {
     await close();

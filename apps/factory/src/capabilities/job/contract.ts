@@ -328,7 +328,9 @@ export interface Issues {
   pullRequest(
     intent: Intent,
     /** Comparison and landing reads verify their own milestone without observing CI or granting readiness. */
-    purpose?: 'comparison' | 'landing'
+    purpose?: 'comparison' | 'landing',
+    /** A verified owning PR can distinguish comparisons sharing the job's branch. */
+    owningUrl?: string
   ): Effect.Effect<PullRequestObservation, Unavailable>;
   /** Read-only verification. An explicit inclusion list is authoritative for new work:
    * anchor it at the retained selectionBase or freshly fetched origin/main and return

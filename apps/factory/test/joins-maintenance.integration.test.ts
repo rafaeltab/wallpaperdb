@@ -120,6 +120,31 @@ async function landedFixture(options: Parameters<typeof fixture>[0] = {}) {
     initial,
   };
 }
+it('defers overlapping retained maintenance while a managed publication owns its destination', async () => {
+  const f = await landedFixture();
+  let reserved = new Set(['B', 'another-topic']);
+  const issues = githubIssues(
+    {
+      ...f.config,
+      joins: { ...f.config.joins, managedRebaseBranches: Effect.sync(() => reserved) },
+    },
+    f.readGitHub
+  );
+  const branchHead = (branch: string) =>
+    f.git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`).split(/\s/)[0];
+  try {
+    if (!issues.reconcile) throw new Error('Missing reconciliation');
+    await Effect.runPromise(issues.reconcile());
+    expect(['B', 'C', 'D'].map(branchHead)).toEqual([f.b, f.c, f.d]);
+
+    reserved = new Set(['another-topic']);
+    await Effect.runPromise(issues.reconcile());
+    expect(f.git('log', '--format=%s', `${f.merged}..${branchHead('C')}`)).toBe('C\nD\nB');
+  } finally {
+    await f.close();
+  }
+});
+
 it('maintains issue-only descendants through the shared budget after landing without replaying A', async () => {
   const f = await landedFixture();
   const { host, git, merged } = f;

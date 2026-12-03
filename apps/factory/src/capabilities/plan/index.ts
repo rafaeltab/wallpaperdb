@@ -46,4 +46,4 @@ export type {
   PublishedActionResult,
 } from './action-contract.js';
 export { matchesImplementationBase } from './action-plan.js';
-export { publishedRebases } from './action-plan.js';
+export { publishedRebases, reservedRebaseBranches } from './action-plan.js';

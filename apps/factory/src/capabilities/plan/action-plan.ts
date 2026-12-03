@@ -72,11 +72,12 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
     if (isImplementation(record.action))
       linkedPulls.push({ issue: record.action.issue, pr: record.result.pr });
   }
-  // Closed issues can contribute through landing, which the runner still verifies.
-  const knownCodeSources = new Set([
-    ...linkedPulls.map(({ issue }) => issue),
-    ...input.issues.filter(({ open }) => !open).map(({ number }) => number),
-  ]);
+  const pullsByIssue = new Map<number, Set<number>>();
+  for (const { issue, pr } of linkedPulls) {
+    const pulls = pullsByIssue.get(issue) ?? new Set<number>();
+    pulls.add(pr);
+    pullsByIssue.set(issue, pulls);
+  }
   const unfinished = new Map<number, string>();
   for (const action of graph.values()) {
     if (isImplementation(action) && !published.has(action.id))
@@ -112,13 +113,13 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
         topic = owner.topic;
       }
       if (topic.kind === 'pr') {
-        const pr = topic.pr;
-        if (!linkedPulls.some((link) => link.issue === issue && link.pr === pr))
+        const pulls = pullsByIssue.get(issue);
+        if (pulls?.size !== 1 || !pulls.has(topic.pr))
           return 'Implementation base names the wrong topic issue';
       }
       if (
         action.base.includes?.some(
-          (number) => !unfinished.has(number) && !knownCodeSources.has(number)
+          (number) => !unfinished.has(number) && pullsByIssue.get(number)?.size !== 1
         )
       )
         return 'Included issue lacks a publication or action predecessor';

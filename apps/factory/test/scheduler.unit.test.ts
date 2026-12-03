@@ -2680,6 +2680,14 @@ it.each([
     name: 'unpublished included code outside the plan',
     reason: 'Included issue lacks a publication or action predecessor',
   },
+  {
+    name: 'closed included issue without a publication',
+    reason: 'Included issue lacks a publication or action predecessor',
+  },
+  {
+    name: 'included issue with ambiguous publications',
+    reason: 'Included issue lacks a publication or action predecessor',
+  },
   { name: 'unrelated direct PR', reason: 'Implementation base names the wrong topic issue' },
   { name: 'new mandatory blocker', reason: 'Issue requirements changed during planning' },
 ] as const)('rejects a later proposal with $name', async ({ name, reason }) => {
@@ -2715,12 +2723,26 @@ it.each([
             blockers: [],
             parents: [],
             pullRequests: [
-              { number: 44, url: 'https://github.com/rafaeltab/wallpaperdb/pull/44', state: 'OPEN' as const },
+              {
+                number: 44,
+                url: 'https://github.com/rafaeltab/wallpaperdb/pull/44',
+                state: 'OPEN' as const,
+              },
             ],
           },
         };
         factory.setIssues([topicMention, issue(2), issue(3), issue(4)]);
       }
+      if (name === 'closed included issue without a publication')
+        factory.setIssues([issue(1), issue(2), issue(3), { ...issue(4), open: false }]);
+      if (name === 'included issue with ambiguous publications')
+        factory.setAvailableCode(
+          [
+            { issue: 4, pr: 44, commit: base },
+            { issue: 4, pr: 45, commit: base },
+          ],
+          44
+        );
       const direct = name === 'unrelated direct PR';
       factory.proposeActions([
         {
@@ -2738,7 +2760,11 @@ it.each([
             id: 'move-a',
             issue: 1,
             ...(name === 'untracked included code' ? { includes: [2] } : {}),
-          ...(name === 'unpublished included code outside the plan' ? { includes: [4] } : {}),
+            ...(name === 'unpublished included code outside the plan' ||
+            name === 'closed included issue without a publication' ||
+            name === 'included issue with ambiguous publications'
+              ? { includes: [4] }
+              : {}),
           },
         },
       ]);
@@ -2756,6 +2782,14 @@ it.each([
       reason,
     });
     expect(preview.additions ?? []).toEqual([]);
+    if (name === 'included issue with ambiguous publications') {
+      factory.setAvailableCode([{ issue: 4, pr: 44, commit: base }], 44);
+      const unambiguous = await factory.runtime.runPromise(
+        Effect.flatMap(Plan, (plan) => plan.preview())
+      );
+      expect(unambiguous.rejected).toEqual([]);
+      expect(unambiguous.additions?.map(({ id }) => id)).toEqual(['move-a', 'consumer']);
+    }
     expect([...factory.launches].sort()).toEqual([1, 2]);
   } finally {
     await factory.runtime.dispose();

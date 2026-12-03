@@ -145,6 +145,69 @@ it('reports infrastructure failure safely as retryable unavailability', async ()
   }
 });
 
+it.each([
+  {
+    authorization: undefined,
+    status: 401,
+    problem: 'unauthorized',
+    title: 'unauthorized',
+    listCalls: 0,
+  },
+  {
+    authorization: 'Bearer valid',
+    status: 503,
+    problem: 'service-unavailable',
+    title: 'service unavailable',
+    listCalls: 1,
+  },
+])('returns a no-store $status problem for a failed wallpaper list', async (scenario) => {
+  let listCalls = 0;
+  const app = Fastify();
+  await registerCreationHttp(
+    app,
+    Layer.mergeAll(
+      Layer.succeed(CreatorAuthentication, {
+        verify: (authorization) =>
+          Effect.succeed(
+            authorization === 'Bearer valid' ? { namespace: 'authors', subject: 'creator' } : null
+          ),
+      }),
+      Layer.succeed(Creation, {
+        list: () => {
+          listCalls++;
+          return Effect.fail(
+            new WorkflowFailure({ operation: 'list', cause: new Error('private storage failure') })
+          );
+        },
+        begin: () => Effect.succeed({ kind: 'unavailable' }),
+        get: () => Effect.succeed({ kind: 'unavailable' }),
+        expectSource: () => Effect.succeed({ kind: 'unavailable' }),
+        assetResult: () => Effect.succeed('ignored'),
+        sourceAccepted: () => Effect.succeed('ignored'),
+      }),
+      Layer.succeed(WorkflowHealth, { check: () => Effect.succeed(true) })
+    )
+  );
+  try {
+    const response = await app.inject({
+      url: '/wallpapers',
+      headers: scenario.authorization ? { authorization: scenario.authorization } : {},
+    });
+
+    expect(response.statusCode).toBe(scenario.status);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['content-type']).toContain('application/problem+json');
+    expect(response.json()).toEqual({
+      status: scenario.status,
+      title: scenario.title,
+      type: `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/${scenario.problem}.md`,
+    });
+    expect(listCalls).toBe(scenario.listCalls);
+  } finally {
+    await app.close();
+  }
+});
+
 it('translates bounded list continuations using the verified owner and rejects malformed cursors', async () => {
   const owner = { namespace: 'authors', subject: 'creator' };
   const calls: unknown[] = [];

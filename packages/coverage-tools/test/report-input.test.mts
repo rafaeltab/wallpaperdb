@@ -18,7 +18,7 @@ test("coverage input returns validated locations without changing the source rep
 		b: {},
 	};
 	const file = reportInput({ [path]: source }, root)[resolve(root, path)];
-	expect(file.statementMap[0].end.column).toBe(Number.MAX_SAFE_INTEGER);
+	expect(file.statementMap[0].end.column).toBe(Infinity);
 	expect(file.s).toEqual({ 0: 2 });
 	expect(source.statementMap[0].end.column).toBeNull();
 });

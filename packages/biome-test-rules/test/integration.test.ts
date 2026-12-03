@@ -51,6 +51,7 @@ function isolatedRepository() {
 		"scripts/toolchain.ts",
 		"packages/coverage-tools/src/crap.config.mts",
 		"packages/coverage-tools/src/crap.mts",
+		"packages/biome-test-rules/turbo.json",
 		"mutation.inventory.json",
 		"scripts/mutation.ts",
 		"scripts/lib/mutation-catalog.ts",
@@ -202,6 +203,8 @@ test("unit coverage combines with the CRAP TypeScript rule inventory", () => {
 			"packages/crap-typescript-core/tsconfig.json",
 			"packages/crap-typescript-core/tsconfig.build.json",
 			"packages/crap-typescript-core/tsconfig.coverage.json",
+			"packages/istanbul-lib-coverage/tsconfig.json",
+			"packages/istanbul-lib-coverage/tsconfig.build.json",
 			"scripts/tsconfig.coverage.json",
 			"scripts/operator-inbox.ts",
 			"infra/docker-compose.yml",
@@ -220,6 +223,12 @@ test("unit coverage combines with the CRAP TypeScript rule inventory", () => {
 			join(directory, "packages/crap-typescript-core/src"),
 			{ recursive: true },
 		);
+		for (const segment of ["src", "test"]) {
+			const path = `packages/istanbul-lib-coverage/${segment}`;
+			cpSync(join(repository, path), join(directory, path), {
+				recursive: true,
+			});
+		}
 		const workspace = join(directory, "packages/biome-test-rules");
 		mkdirSync(join(workspace, "src"), { recursive: true });
 		mkdirSync(join(workspace, "test"));

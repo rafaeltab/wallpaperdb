@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import type { FileCoverageData, Range } from "istanbul-lib-coverage";
+import type {
+	FileCoverageData,
+	Range,
+} from "@wallpaperdb/istanbul-lib-coverage";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -7,9 +10,8 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 function normalizeLineEnd(span: unknown) {
 	if (isRecord(span) && isRecord(span.end) && span.end.column === null) {
-		// Vitest 5 serializes Istanbul's Infinity (through end of line) as null.
-		// Match the core parser's line-end sentinel, without inventing any hits.
-		span.end.column = Number.MAX_SAFE_INTEGER;
+		// Vitest serializes Infinity as null. Restore it for coverage merging and rendering.
+		span.end.column = Infinity;
 	}
 }
 
@@ -69,7 +71,8 @@ function validateSpan(span: unknown): asserts span is Range {
 		);
 		assert(
 			typeof point.column === "number" &&
-				Number.isInteger(point.column) &&
+				(Number.isInteger(point.column) ||
+					(point === span.end && point.column === Infinity)) &&
 				point.column >= 0,
 			"Invalid coverage column",
 		);

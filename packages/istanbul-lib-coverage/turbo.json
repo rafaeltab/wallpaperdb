@@ -1,0 +1,13 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "dependsOn": ["build", "^build"],
+      "outputs": []
+    },
+    "test:unit": {
+      "dependsOn": ["build", "^build"],
+      "outputs": []
+    }
+  }
+}

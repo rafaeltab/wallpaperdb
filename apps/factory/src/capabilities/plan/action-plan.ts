@@ -270,7 +270,10 @@ export function failAction(
     record.state !== 'published' && record.state !== 'failed' && failed.has(record.action.id)
       ? {
           action: record.action,
-          ...(record.failingChecks && { failingChecks: record.failingChecks }),
+          ...(record.failingChecks && {
+            failingChecks: record.failingChecks,
+            failureObservedRevision: record.failureObservedRevision,
+          }),
           ...(record.advancedFailure && { advancedFailure: record.advancedFailure }),
           ...(record.action.kind === 'ci-repair' &&
             record.state === 'running' && { repairSlot: true }),

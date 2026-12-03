@@ -151,7 +151,7 @@ it('resumes the original Wallpaper after reload and uses its stable first-Source
     policy: async () => ({ maxBytes: 100 }),
     candidate: async (_asset, key) => {
       calls.push(`candidate:${key}`);
-      return { candidateId: 'candidate-1', status: 'ready' };
+      return { candidateId: 'candidate-1', status: 'accepted' };
     },
     expectSource: async (id, candidate, intent) => {
       calls.push(`intent:${id}:${candidate}:${intent}`);
@@ -159,13 +159,20 @@ it('resumes the original Wallpaper after reload and uses its stable first-Source
     upload: async () => {
       throw new Error('Bytes already inspected');
     },
-    accept: async () => ({ candidateId: 'candidate-1', status: 'accepted' }),
+    accept: async () => {
+      throw new Error('Already accepted');
+    },
     wait: async () => {},
   };
   expect(
     await uploadFirstSource(
       api,
-      { value: 'reselected-image', size: 80 },
+      {
+        get value(): string {
+          throw new Error('The saved Source does not need the reselected file');
+        },
+        size: 80,
+      },
       { wallpaperId: saved.wallpaperId },
       new AbortController().signal
     )
@@ -176,4 +183,67 @@ it('resumes the original Wallpaper after reload and uses its stable first-Source
     'intent:retained-wallpaper:candidate-1:retained-wallpaper',
     'status',
   ]);
+});
+
+const awaitingWallpaper = {
+  wallpaperId: 'saved-wallpaper',
+  state: 'awaiting-source' as const,
+  assetId: 'saved-asset',
+  sourceId: null,
+  createdAt: '2026-10-22T00:00:00Z',
+};
+const readyCandidate = { candidateId: 'ready-candidate', status: 'ready' };
+const readySourceApi: Omit<CreationApi<string>, 'accept' | 'wait'> = {
+  begin: async () => awaitingWallpaper,
+  status: async () => {
+    throw new Error('Unexpected Wallpaper publication lookup');
+  },
+  policy: async () => ({ maxBytes: 100 }),
+  candidate: async () => readyCandidate,
+  candidateStatus: async () => readyCandidate,
+  expectSource: async () => {},
+  upload: async () => {
+    throw new Error('The existing candidate has already been inspected');
+  },
+};
+
+it('returns saved Wallpaper progress without waiting for publication when acceptance remains pending', async () => {
+  const api: CreationApi<string> = {
+    ...readySourceApi,
+    accept: async () => ({ ...readyCandidate, status: 'accepting' }),
+    wait: async () => {
+      throw new Error('Acceptance has not completed');
+    },
+  };
+  await expect(
+    uploadFirstSource(api, { value: 'image', size: 80 }, 'key', new AbortController().signal)
+  ).resolves.toEqual({ kind: 'pending', wallpaper: awaitingWallpaper });
+});
+
+it('starts the publication wait on acceptance and lets that wait observe cancellation', async () => {
+  const controller = new AbortController();
+  const cancellation = new Error('Editor closed');
+  const waits: boolean[] = [];
+  const api: CreationApi<string> = {
+    ...readySourceApi,
+    accept: () => {
+      queueMicrotask(() => queueMicrotask(() => controller.abort(cancellation)));
+      return Promise.resolve({ ...readyCandidate, status: 'accepted' });
+    },
+    wait: (signal) => {
+      waits.push(signal.aborted);
+      if (signal.aborted) return Promise.reject(signal.reason);
+      return new Promise<void>((_resolve, reject) => {
+        signal.addEventListener(
+          'abort',
+          () => reject(new DOMException('Wait canceled', 'AbortError')),
+          { once: true }
+        );
+      });
+    },
+  };
+  await expect(
+    uploadFirstSource(api, { value: 'image', size: 80 }, 'key', controller.signal)
+  ).rejects.toMatchObject({ name: 'AbortError', message: 'Wait canceled' });
+  expect(waits).toEqual([false]);
 });

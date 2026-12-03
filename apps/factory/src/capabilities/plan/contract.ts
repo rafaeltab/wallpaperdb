@@ -482,7 +482,7 @@ export interface CiRepairWorker {
       readonly allowLaunch: boolean;
       readonly trustedHead: boolean;
       readonly failingChecks: readonly string[];
-      readonly authorizeLaunch: () => Effect.Effect<boolean, Unavailable>;
+      readonly authorizeLaunch: (checks: readonly string[]) => Effect.Effect<boolean, Unavailable>;
     }
   ): Effect.Effect<RepairWork, Unavailable>;
   /** Bind a changed publication to the scoped worker's durable claim and local branch. */
@@ -501,7 +501,7 @@ export interface RepairDispatchOptions {
   readonly retainFailures: (
     observation: RepairObservation
   ) => Effect.Effect<readonly string[], Unavailable>;
-  readonly authorizeLaunch: () => Effect.Effect<boolean, Unavailable>;
+  readonly authorizeLaunch: (checks: readonly string[]) => Effect.Effect<boolean, Unavailable>;
 }
 
 export interface CiRepair {

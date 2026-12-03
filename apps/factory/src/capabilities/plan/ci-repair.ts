@@ -178,10 +178,13 @@ function failuresForPublication(
 }
 
 export function ciFailureEvidence(plan: readonly ActionRecord[]): readonly CiFailureEvidence[] {
+  return failureEvidence(plan, passingRevisions(plan));
+}
+
+function failureEvidence(plan: readonly ActionRecord[], passing: ReadonlyMap<string, number>) {
   const versions = new Map<string, number>();
   for (const record of plan)
     if (record.state === 'published') versions.set(record.action.id, record.publishedRevision ?? 0);
-  const passing = passingRevisions(plan);
   return plan.flatMap((record) => {
     const { action, failingChecks, failureObservedRevision } = record;
     const evidence = record.state === 'published' ? failuresForPublication(record, passing) : [];
@@ -256,7 +259,7 @@ function attemptedRepairChecks(
 ) {
   const { pr, head } = source.comparison;
   return new Set(
-    (source.retired ? [] : attempts).flatMap((record) => {
+    attempts.flatMap((record) => {
       if (
         record.state !== 'failed' ||
         record.action.kind !== 'ci-repair' ||
@@ -285,15 +288,14 @@ function recordFailure(
   revision: number,
   ignored: readonly string[]
 ) {
-  const { head } = observation;
+  const { pr, head } = observation;
   const passing = passingRevisions(plan);
-  const publication = plan.find(({ action }) => action.id === source.id);
-  const retained =
-    publication?.state === 'published'
-      ? failuresForPublication(publication, passing).flatMap((failure) =>
-          failure.head === head ? failure.checks : []
-        )
-      : [];
+  const attempted = attemptedRepairChecks(plan, source, passing);
+  const retained = failureEvidence(plan, passing).flatMap((failure) =>
+    failure.pr === pr && failure.head === head
+      ? failure.checks.filter((name) => !attempted.has(name))
+      : []
+  );
   const checks = [...new Set([...observation.checks, ...retained])].filter(
     (name) => !ignored.includes(name)
   );
@@ -320,8 +322,8 @@ function recordFailure(
       ciPassProbe: undefined,
     };
   } else {
-    const attempted = attemptedRepairChecks(attempts, source, passing);
-    if (checks.every((name) => attempted.has(name))) {
+    const unattempted = checks.filter((name) => !attempted.has(name));
+    if (!unattempted.length) {
       const observed = last ?? probeRecord(plan, source);
       return {
         plan:
@@ -340,7 +342,7 @@ function recordFailure(
         'Applicable CI failed after a managed rebase'
       ),
       state: 'queued',
-      failingChecks: checks,
+      failingChecks: unattempted,
       failureObservedRevision: revision,
     };
   }
@@ -620,7 +622,7 @@ export function retainCiFailure(
               record: undefined,
             };
       const attempted = record
-        ? attemptedRepairChecks(repairsFor(plan, source.id), source, passingRevisions(plan))
+        ? attemptedRepairChecks(plan, source, passingRevisions(plan))
         : undefined;
       const launchChecks = attempted ? checks.filter((name) => !attempted.has(name)) : [];
       if (actions === plan) return { state, record, launchChecks };
@@ -881,21 +883,10 @@ export function reconcileCiRepairs(
                 if (!sameRepairSource(repairSources(records).get(comparison.pr), publication))
                   return records;
                 if (activeRepair(latestAttempt(repairsFor(records, source), head))) return records;
-                const attempted = attemptedRepairChecks(
-                  records,
-                  publication,
-                  passingRevisions(records)
-                );
-                const checks = ciFailureEvidence(records).flatMap((failure) =>
-                  failure.pr === comparison.pr && failure.head === head
-                    ? failure.checks.filter((name) => !attempted.has(name))
-                    : []
-                );
-                if (!checks.length) return records;
                 return recordFailure(
                   records,
                   publication,
-                  { ...comparison, checks },
+                  { ...comparison, checks: [] },
                   revision,
                   ignored
                 ).plan;
@@ -972,15 +963,19 @@ export function reconcileCiRepairs(
           const outcome = yield* runner.runRepair(action, plan, {
             allowLaunch: readyToRepair !== undefined,
             retainFailures: retainFailure,
-            authorizeLaunch: () =>
-              Effect.map(
-                store.read(),
-                (state) =>
+            authorizeLaunch: (checks) =>
+              Effect.map(store.read(), (state) => {
+                const records = state.actions ?? [];
+                const ignored = state.ignoredCiChecks ?? [];
+                return (
                   !state.paused &&
-                  (state.actions ?? []).some(
+                  checks.every((name) => !ignored.includes(name)) &&
+                  sameRepairSource(repairSources(records).get(action.pr), publication) &&
+                  records.some(
                     (record) => record.state === 'running' && record.action.id === action.id
                   )
-              ),
+                );
+              }),
           });
           const park = () =>
             replace(action.id, (current) =>

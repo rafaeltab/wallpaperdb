@@ -122,7 +122,8 @@ export function t3CiRepair(
 
         const prepared = yield* Effect.gen(function* () {
           const ignored = yield* config.ignoredChecks;
-          if (failingChecks.every((name) => ignored.includes(name))) return undefined;
+          const checks = failingChecks.filter((name) => !ignored.includes(name));
+          if (!checks.length) return undefined;
           const candidate = yield* operation('prepare-ci-repair-worker', async (signal) => {
             const settings = await config.readExecution();
             const message = [
@@ -134,7 +135,7 @@ export function t3CiRepair(
                   ]),
               factoryCiInstructions(ignored, config.policyUrl()),
               executionInstructions(settings),
-              `Assigned check names for this attempt: ${JSON.stringify(failingChecks)}. Act only on these checks while they are applicable under the current saved policy.`,
+              `Assigned check names for this attempt: ${JSON.stringify(checks)}. Act only on these checks while they are applicable under the current saved policy.`,
               'Before editing or rerunning, confirm the open PR is still on the named comparison and a latest applicable check still fails. Use the existing rerun limits. Restrict changes to confirmed in-scope CI failures. Keep questions in this thread. Actual code repairs require applicable local validation and affected independent Standards, Spec and Defects review.',
               'Publish append-only fixes with the normal pre-push hook and an explicit lease on the last verified head. Immediately before each push, confirm the PR is open and still has the expected head, branch and base. If the lease or comparison changes, stop and report it. Push only the selected remote branch. Leave the PR open and unmerged.',
               'Before pushing the reviewed fix, retain it in this worktree branch so Factory can verify its association. For an isolated untrusted-head workflow, retain the verified fix OID in this worker branch without checking out or running untrusted code here.',
@@ -156,8 +157,13 @@ export function t3CiRepair(
             };
           });
           const currentIgnored = yield* config.ignoredChecks;
-          const checks = failingChecks.filter((name) => !currentIgnored.includes(name));
-          if (!checks.length || !(yield* authorizeLaunch())) return undefined;
+          const currentChecks = failingChecks.filter((name) => !currentIgnored.includes(name));
+          if (
+            currentChecks.length !== checks.length ||
+            checks.some((name, index) => name !== currentChecks[index]) ||
+            !(yield* authorizeLaunch(checks))
+          )
+            return undefined;
           return { ...candidate, checks };
         }).pipe(
           Effect.catch((error) =>

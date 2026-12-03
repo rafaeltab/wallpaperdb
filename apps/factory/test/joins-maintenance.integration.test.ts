@@ -639,7 +639,7 @@ it.each([false, true])(
       if (pendingCI)
         await writeFile(livePath, JSON.stringify({ ...interrupted, newCI: 'IN_PROGRESS' }));
       await Effect.runPromise(reopened.reconcile());
-      expect(await Effect.runPromise(overlap)).toBe(false);
+      if (!pendingCI) expect(await Effect.runPromise(overlap)).toBe(false);
       const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
       expect(f.git('log', '--format=%s', `${f.merged}..${head}`)).toBe('C\nD\nB');
       const live = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));

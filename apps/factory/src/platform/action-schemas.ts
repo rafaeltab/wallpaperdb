@@ -130,6 +130,7 @@ const publishedRebase = z
 const actionFields = {
   action: planActionSchema,
   failingChecks: z.array(z.string()).optional(),
+  failureRevision: z.number().int().nonnegative().safe().optional(),
   advancedFailure: z
     .object({ head, checks: z.array(z.string()) })
     .strict()

@@ -73,6 +73,13 @@ interface Readiness {
     prBase?: string;
   })[];
 }
+interface OpenPrerequisiteObservation {
+  readonly assertion: VerifiedPrerequisite;
+  readonly current: z.infer<typeof pr>;
+  readonly evidence: string;
+  readonly startedAt: number | undefined;
+}
+
 export async function prerequisiteReadiness(
   config: {
     project: string;
@@ -92,7 +99,7 @@ export async function prerequisiteReadiness(
   candidate?: { readonly base: string; readonly prBase?: string }
 ): Promise<Readiness> {
   if (numbers.length > 100) return { blockersReady: false };
-  const verified = [];
+  const observations = [];
   const rebases = await runInContext(config.managedRebases ?? Effect.succeed([]), signal);
   const landed: LandedPrerequisite[] = [];
   for (const number of numbers) {
@@ -126,10 +133,25 @@ export async function prerequisiteReadiness(
       signal
     );
     if (!accepted) return { blockersReady: false };
-    verified.push(accepted);
+    observations.push(accepted);
   }
+  const verified = observations.map(({ prerequisite }) => prerequisite);
   const readiness = await selectBase(config, verified, landed, signal);
-  return candidateReadiness(config, readiness, [...verified, ...landed], candidate, signal);
+  const selected = await candidateReadiness(
+    config,
+    readiness,
+    [...verified, ...landed],
+    candidate,
+    signal
+  );
+  if (config.ciEvidence && observations.length) {
+    const ci = await runInContext(config.ciEvidence, signal);
+    for (const { observation, prerequisite } of observations) {
+      const current = verifyOpenPrerequisite(observation, ci, rebases);
+      if (!current || current.parent !== prerequisite.parent) return { blockersReady: false };
+    }
+  }
+  return selected;
 }
 async function openPrerequisite(
   config: {
@@ -197,9 +219,27 @@ async function openPrerequisite(
     }
   }
   ci ??= await runInContext(readCi, signal);
+  const observation = { assertion, current, evidence, startedAt: observedAfterRevision };
+  const prerequisite = verifyOpenPrerequisite(observation, ci, rebases);
+  if (!prerequisite) return null;
+  if (config.fetchIncludedCode)
+    await command(
+      'git',
+      ['fetch', '--no-write-fetch-head', 'origin', current.headRefOid],
+      config.project,
+      signal
+    );
+  return { observation, prerequisite };
+}
+
+function verifyOpenPrerequisite(
+  { assertion, current, evidence, startedAt }: OpenPrerequisiteObservation,
+  ci: CiEvidence,
+  rebases: readonly PublishedRebase[]
+) {
   if (
-    supersededCiComparison(ci, assertion.pr, current, observedAfterRevision) ||
-    hasNewerApplicableFailure(ci, assertion.pr, current.headRefOid, observedAtRevision)
+    supersededCiComparison(ci, assertion.pr, current, startedAt) ||
+    hasNewerApplicableFailure(ci, assertion.pr, current.headRefOid, startedAt)
   )
     return null;
   const lineage =
@@ -213,13 +253,6 @@ async function openPrerequisite(
       : [];
   const knownFailures = retainedApplicableChecks(ci, assertion.pr, current.headRefOid);
   if (!valid(assertion, current, evidence, ci.ignored, lineage, knownFailures)) return null;
-  if (config.fetchIncludedCode)
-    await command(
-      'git',
-      ['fetch', '--no-write-fetch-head', 'origin', current.headRefOid],
-      config.project,
-      signal
-    );
   return {
     ...assertion,
     commit: current.headRefOid,

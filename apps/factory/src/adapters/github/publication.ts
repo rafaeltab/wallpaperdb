@@ -192,7 +192,7 @@ export function publication(
         const passed =
           !(
             evidence &&
-            hasNewerApplicableFailure(evidence, number, pr.headRefOid, observedAtRevision)
+            hasNewerApplicableFailure(evidence, number, pr.headRefOid, observedAfterRevision)
           ) &&
           passingChecks(normalizeChecks(checks), ignored) &&
           (!retained.length || retainedChecksPassed(rebaseChecks(checks), retained));
@@ -218,7 +218,7 @@ export function publication(
           ci: {
             failed: failingNames.length > 0,
             failingNames,
-            progress: await checkProgress(checks, workflow, signal),
+            progress: checkProgress(checks, workflow, signal),
           },
           ready: ready(pr, passed) && !manual && !staleComparison,
           ...landing,
@@ -299,7 +299,7 @@ async function observeWorkflowJobs(
   return jobs;
 }
 
-async function checkProgress(
+function checkProgress(
   checks: z.infer<typeof schema>['statusCheckRollup'],
   jobs: Awaited<ReturnType<typeof observeWorkflowJobs>>,
   signal: AbortSignal
@@ -316,17 +316,18 @@ async function checkProgress(
     if (eligible.length) progress.push(JSON.stringify(eligible.sort((a, b) => a.id - b.id)));
   }
   for (const [run, observed] of jobs) {
-    if ('error' in observed && !runs.get(run)?.requiresProgress)
-      await runInContext(
+    if ('error' in observed && !runs.get(run)?.requiresProgress) {
+      signal.throwIfAborted();
+      runSyncInContext(
         Effect.logWarning(
           'CI job progress was unavailable before its required checks were excluded',
           {
             run,
             cause: observed.error,
           }
-        ),
-        signal
+        )
       );
+    }
   }
   return JSON.stringify(progress.sort());
 }

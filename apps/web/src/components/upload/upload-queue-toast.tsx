@@ -83,23 +83,7 @@ export function UploadQueueToast({
     isPaused,
     isStopped,
   });
-  const completedCount = counts.success + counts.failed + counts.duplicate;
-
-  let headerText = '';
-  if (isStopped) {
-    headerText = 'Stopped';
-  } else if (isPaused && timeRemaining) {
-    headerText = `Paused (resuming in ${timeRemaining})`;
-  } else if (isPaused) {
-    headerText = 'Paused';
-  } else if (isComplete) {
-    headerText = 'Upload complete';
-  } else {
-    headerText = `Uploading ${completedCount}/${counts.total} files`;
-  }
-
-  const showStopButton = !isStopped && (isUploading || isPaused);
-  const showResumeButton = isStopped;
+  const headerText = uploadToastHeading(counts, isStopped, isPaused, isComplete, timeRemaining);
 
   const handleToastClick = (e: React.MouseEvent) => {
     // Don't navigate if clicking on buttons
@@ -199,67 +183,117 @@ export function UploadQueueToast({
         </div>
       )}
 
-      {/* Action buttons */}
-      <div className="flex gap-2">
-        {showStopButton && (
-          <Button
-            variant="ghost"
-            size="sm"
-            data-testid="stop-queue-button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onStopQueue?.();
-            }}
-            className="flex-1"
-          >
-            <Square className="h-3 w-3 mr-1" />
-            Stop
-          </Button>
-        )}
-        {showResumeButton && (
-          <Button
-            variant="outline"
-            size="sm"
-            data-testid="resume-queue-button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onResumeQueue?.();
-            }}
-            className="flex-1"
-          >
-            <Play className="h-3 w-3 mr-1" />
-            Resume
-          </Button>
-        )}
-        {hasFailures && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              onRetryFailed();
-            }}
-            className="flex-1"
-          >
-            <RefreshCw className="h-3 w-3 mr-1" />
-            Retry failed
-          </Button>
-        )}
-        {isComplete && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClearCompleted();
-            }}
-            className="flex-1"
-          >
-            <X className="h-3 w-3 mr-1" />
-            Dismiss
-          </Button>
-        )}
-      </div>
+      <UploadToastActions
+        isStopped={isStopped}
+        isUploading={isUploading}
+        isPaused={isPaused}
+        isComplete={isComplete}
+        hasFailures={hasFailures}
+        onStopQueue={onStopQueue}
+        onResumeQueue={onResumeQueue}
+        onRetryFailed={onRetryFailed}
+        onClearCompleted={onClearCompleted}
+      />
+    </div>
+  );
+}
+
+function uploadToastHeading(
+  counts: UploadQueueToastProps['counts'],
+  isStopped: boolean,
+  isPaused: boolean,
+  isComplete: boolean,
+  timeRemaining: ReturnType<typeof useCountdown>
+) {
+  if (isStopped) return 'Stopped';
+  if (isPaused && timeRemaining) return `Paused (resuming in ${timeRemaining})`;
+  if (isPaused) return 'Paused';
+  if (isComplete) return 'Upload complete';
+  const completedCount = counts.success + counts.failed + counts.duplicate;
+  return `Uploading ${completedCount}/${counts.total} files`;
+}
+
+function UploadToastActions({
+  isStopped,
+  isUploading,
+  isPaused,
+  isComplete,
+  hasFailures,
+  onStopQueue,
+  onResumeQueue,
+  onRetryFailed,
+  onClearCompleted,
+}: Pick<
+  UploadQueueToastProps,
+  'onStopQueue' | 'onResumeQueue' | 'onRetryFailed' | 'onClearCompleted'
+> & {
+  isStopped: boolean;
+  isUploading: boolean;
+  isPaused: boolean;
+  isComplete: boolean;
+  hasFailures: boolean;
+}) {
+  const showStopButton = !isStopped && (isUploading || isPaused);
+  return (
+    <div className="flex gap-2">
+      {showStopButton && (
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="stop-queue-button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onStopQueue?.();
+          }}
+          className="flex-1"
+        >
+          <Square className="h-3 w-3 mr-1" />
+          Stop
+        </Button>
+      )}
+      {isStopped && (
+        <Button
+          variant="outline"
+          size="sm"
+          data-testid="resume-queue-button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onResumeQueue?.();
+          }}
+          className="flex-1"
+        >
+          <Play className="h-3 w-3 mr-1" />
+          Resume
+        </Button>
+      )}
+      {hasFailures && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRetryFailed();
+          }}
+          className="flex-1"
+        >
+          <RefreshCw className="h-3 w-3 mr-1" />
+          Retry failed
+        </Button>
+      )}
+      {isComplete && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={(e) => {
+            e.stopPropagation();
+            onClearCompleted();
+          }}
+          className="flex-1"
+        >
+          <X className="h-3 w-3 mr-1" />
+          Dismiss
+        </Button>
+      )}
     </div>
   );
 }

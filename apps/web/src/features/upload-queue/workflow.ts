@@ -85,6 +85,21 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     processNext();
   }
 
+  function pauseAfterRateLimit(id: string, retryAfter: number | undefined) {
+    const retries = rateLimitRetries.get(id) ?? 0;
+    rateLimitedId = retries < MAX_AUTOMATIC_RATE_LIMIT_RETRIES ? id : undefined;
+    if (rateLimitedId) rateLimitRetries.set(id, retries + 1);
+    // The cooldown also protects later files when this file exhausts its retries.
+    const delay = retryDelay(retryAfter);
+    state = {
+      ...state,
+      isPaused: !state.isStopped,
+      pausedUntil: dependencies.clock.now() + delay,
+    };
+    clearTimer();
+    if (enabled && !state.isStopped) cancelTimer = dependencies.clock.schedule(delay, resumeQueue);
+  }
+
   function settle(id: string, result: UploadResult) {
     if (result.pending && result.response) {
       updateFile(id, { status: 'confirming', response: result.response, error: undefined });
@@ -98,21 +113,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     } else {
       const error = result.error ?? { type: 'server', message: 'Upload returned no result' };
       updateFile(id, { status: 'failed', error });
-      if (error.type === 'rate_limit') {
-        const retries = rateLimitRetries.get(id) ?? 0;
-        rateLimitedId = retries < MAX_AUTOMATIC_RATE_LIMIT_RETRIES ? id : undefined;
-        if (rateLimitedId) rateLimitRetries.set(id, retries + 1);
-        // The cooldown also protects later files when this file exhausts its retries.
-        const delay = retryDelay(error.retryAfter);
-        state = {
-          ...state,
-          isPaused: !state.isStopped,
-          pausedUntil: dependencies.clock.now() + delay,
-        };
-        clearTimer();
-        if (enabled && !state.isStopped)
-          cancelTimer = dependencies.clock.schedule(delay, resumeQueue);
-      }
+      if (error.type === 'rate_limit') pauseAfterRateLimit(id, error.retryAfter);
     }
     state = { ...state, isProcessing: false };
     if (

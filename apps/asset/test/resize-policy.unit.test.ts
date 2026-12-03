@@ -29,7 +29,7 @@ async function text(stream: AssetBody) {
   return Buffer.concat(chunks).toString();
 }
 
-function fixture() {
+function fixture({ disappearsAfterOpening }: { disappearsAfterOpening?: string } = {}) {
   const source: Wallpaper = {
     id: 'wallpaper',
     storageBucket: 'sources',
@@ -63,6 +63,7 @@ function fixture() {
           reads.push(key);
           const value = objects.get(key);
           if (value === undefined) return null;
+          if (key === disappearsAfterOpening) objects.delete(key);
           const stream = body(value);
           const geometry =
             asset.storageKey === 'original'
@@ -231,6 +232,21 @@ describe('rendition source selection', () => {
     if (result._tag !== 'Found') throw new Error('expected rendition');
     expect(await text(result.body)).toBe('resized original');
     expect(f.reads).toEqual(['sources/original', 'sources/original']);
+  });
+  it('resizes a fresh original stream when a variant disappears after inspection', async () => {
+    const f = fixture({ disappearsAfterOpening: 'renditions/medium' });
+    f.addRendition(1920, 1080, 'medium');
+
+    const result = await f.request({ width: 960, height: 1080, fit: 'contain' });
+
+    if (result._tag !== 'Found') throw new Error('expected original fallback');
+    expect(await text(result.body)).toBe('resized original');
+    expect(f.reads).toEqual([
+      'sources/original',
+      'renditions/medium',
+      'renditions/medium',
+      'sources/original',
+    ]);
   });
   it('falls back after a materialized object disappears and reports absence when both objects are gone', async () => {
     const f = fixture();

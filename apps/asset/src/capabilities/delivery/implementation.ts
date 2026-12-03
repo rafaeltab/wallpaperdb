@@ -1,5 +1,6 @@
 import { Effect, Layer, Metric } from 'effect';
 import type {
+  AssetBody,
   DeliveryLimits,
   ResizeOptions,
   ImageGeometry,
@@ -62,28 +63,90 @@ function rejectResizeLimits(
   options: ResizeOptions | undefined,
   limits: DeliveryLimits
 ) {
+  if (matchesOriginal) return undefined;
   if (
-    !matchesOriginal &&
-    ((options?.width ?? 0) > limits.maxResizeWidth ||
-      (options?.height ?? 0) > limits.maxResizeHeight)
+    (options?.width ?? 0) > limits.maxResizeWidth ||
+    (options?.height ?? 0) > limits.maxResizeHeight
   ) {
     return {
       _tag: 'Rejected',
       reason: 'Requested dimensions exceed asset limits',
     } as const;
   }
-  if (!matchesOriginal && options && (options.width || options.height)) {
-    if (
-      geometry
-        ? exceedsOutputLimits(geometry, options, limits)
-        : options.width !== undefined &&
-          options.height !== undefined &&
-          options.width * options.height > limits.maxOutputPixels
-    ) {
-      return { _tag: 'Rejected', reason: 'Requested output exceeds asset limits' } as const;
-    }
+  if (
+    options &&
+    (geometry
+      ? exceedsOutputLimits(geometry, options, limits)
+      : exceedsExplicitPixelLimit(options, limits))
+  ) {
+    return { _tag: 'Rejected', reason: 'Requested output exceeds asset limits' } as const;
   }
   return undefined;
+}
+
+function exceedsExplicitPixelLimit(options: ResizeOptions, limits: DeliveryLimits): boolean {
+  return (
+    options.width !== undefined &&
+    options.height !== undefined &&
+    options.width * options.height > limits.maxOutputPixels
+  );
+}
+
+function matchesGeometry(options: ResizeOptions | undefined, geometry: ImageGeometry | undefined) {
+  return (
+    geometry !== undefined &&
+    options?.width === geometry.width &&
+    options?.height === geometry.height
+  );
+}
+
+function variantSearchBounds(
+  resize: ResizeOptions | undefined,
+  upscale: boolean,
+  geometry: ImageGeometry | undefined
+) {
+  if (!resize || upscale || geometry?.requiresOrientation) return undefined;
+  return {
+    width: resize.width ?? geometry?.width ?? 1,
+    height: resize.height ?? geometry?.height ?? 1,
+  };
+}
+
+function* recordVariantSelection(
+  id: string,
+  resize: ResizeOptions | undefined,
+  upscale: boolean,
+  variant: Variant | null,
+  geometry: ImageGeometry | undefined
+) {
+  yield* Metric.update(
+    Metric.counter('asset.variant_selection.total', {
+      incremental: true,
+      attributes: {
+        result: !resize ? 'no_resize' : upscale ? 'upscale_avoided' : variant ? 'hit' : 'miss',
+      },
+    }),
+    1
+  );
+  if (variant && geometry)
+    yield* Metric.update(
+      Metric.histogram('asset.variant_selection.efficiency_percent', {
+        boundaries: [0, 25, 50, 75, 90, 100],
+        attributes: { 'wallpaper.id': id },
+      }),
+      Number(
+        ((1 - (variant.width * variant.height) / (geometry.width * geometry.height)) * 100).toFixed(
+          2
+        )
+      )
+    );
+}
+
+interface OpenedRendition {
+  readonly _tag: 'Opened';
+  readonly body: AssetBody;
+  readonly rendition: Wallpaper | Variant;
+  readonly renditionGeometry: ImageGeometry | undefined;
 }
 
 export const deliveryLayer = (limits: DeliveryLimits) =>
@@ -94,6 +157,14 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
       const assets = yield* AssetReader;
       const transformer = yield* ImageTransformer;
       const authority = yield* PictureAuthority;
+      function* inspectOriginal(wallpaper: Wallpaper) {
+        // Catalog facts retain their historical raw/nominal meaning. Inspect
+        // immutable bytes to determine the geometry for this request.
+        const inspection = yield* assets.read(wallpaper, { source: 'original' });
+        if (!inspection) return undefined;
+        return yield* transformer.inspect(inspection);
+      }
+
       function* selectVariant(
         id: string,
         matchesOriginal: boolean,
@@ -101,66 +172,32 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
         options: ResizeOptions | undefined
       ) {
         const upscale = geometry !== undefined && wouldUpscale(options, geometry);
-        const resize =
-          !matchesOriginal && options && (options.width || options.height) ? options : undefined;
-        const variant =
-          resize && !upscale && !geometry?.requiresOrientation
-            ? yield* catalog.findSmallestVariant(
-                id,
-                resize.width ?? geometry?.width ?? 1,
-                resize.height ?? geometry?.height ?? 1
-              )
-            : null;
-        yield* Metric.update(
-          Metric.counter('asset.variant_selection.total', {
-            incremental: true,
-            attributes: {
-              result: !resize
-                ? 'no_resize'
-                : upscale
-                  ? 'upscale_avoided'
-                  : variant
-                    ? 'hit'
-                    : 'miss',
-            },
-          }),
-          1
-        );
-        if (variant && geometry)
-          yield* Metric.update(
-            Metric.histogram('asset.variant_selection.efficiency_percent', {
-              boundaries: [0, 25, 50, 75, 90, 100],
-              attributes: { 'wallpaper.id': id },
-            }),
-            Number(
-              (
-                (1 - (variant.width * variant.height) / (geometry.width * geometry.height)) *
-                100
-              ).toFixed(2)
-            )
-          );
+        const resize = matchesOriginal ? undefined : options;
+        const bounds = variantSearchBounds(resize, upscale, geometry);
+        const variant = bounds
+          ? yield* catalog.findSmallestVariant(id, bounds.width, bounds.height)
+          : null;
+        yield* recordVariantSelection(id, resize, upscale, variant, geometry);
         return variant;
       }
 
-      function* openRendition(
-        id: string,
+      function* openVariant(
         wallpaper: Wallpaper,
-        variant: Variant | null,
+        variant: Variant,
         geometry: ImageGeometry | undefined,
-        options: ResizeOptions | undefined,
-        resizing: boolean
+        options: ResizeOptions | undefined
       ) {
-        const source = variant
-          ? { ...wallpaper, storageKey: variant.storageKey, storageBucket: variant.storageBucket }
-          : wallpaper;
-        let rendition = variant ?? wallpaper;
+        const source = {
+          ...wallpaper,
+          storageKey: variant.storageKey,
+          storageBucket: variant.storageBucket,
+        };
         let renditionGeometry = geometry;
-        if (resizing && !geometry && !variant) return { _tag: 'NotFound' } as const;
-        let body = yield* assets.read(source, { source: variant ? 'variant' : 'original' });
-        if (body && variant && options) {
+        let body = yield* assets.read(source, { source: 'variant' });
+        if (body && options) {
           renditionGeometry = yield* transformer.inspect(body);
-          // Historical variants can advertise nominal bounds. Never admit an
-          // inferred output or choose a source using bounds their pixels cannot satisfy.
+          // Historical variants can advertise nominal bounds. Use their
+          // inspected dimensions to decide whether they can serve the request.
           const variantTooSmall = wouldUpscale(options, renditionGeometry);
           if (
             (geometry !== undefined &&
@@ -172,26 +209,74 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
                 _tag: 'Rejected',
                 reason: 'Requested output exceeds asset limits',
               } as const;
-            body = null;
-          } else {
-            body = yield* assets.read(source, { source: 'variant' });
+            return undefined;
           }
+          body = yield* assets.read(source, { source: 'variant' });
         }
-        if (!body && variant) {
-          if (!geometry) return { _tag: 'NotFound' } as const;
-          yield* Metric.update(
-            Metric.counter('asset.variant.fallback.total', {
-              incremental: true,
-              attributes: { 'wallpaper.id': id, 'variant.id': variant.id },
-            }),
-            1
-          );
-          body = yield* assets.read(wallpaper, { source: 'original', fallback: true });
-          rendition = wallpaper;
-          renditionGeometry = geometry;
-        }
+        if (!body) return undefined;
+        return { _tag: 'Opened', body, rendition: variant, renditionGeometry } as const;
+      }
+
+      function* openOriginal(
+        wallpaper: Wallpaper,
+        geometry: ImageGeometry | undefined,
+        fallback: boolean
+      ) {
+        const body = yield* assets.read(
+          wallpaper,
+          fallback ? { source: 'original', fallback: true } : { source: 'original' }
+        );
         if (!body) return { _tag: 'NotFound' } as const;
-        return { _tag: 'Opened', body, rendition, renditionGeometry } as const;
+        return { _tag: 'Opened', body, rendition: wallpaper, renditionGeometry: geometry } as const;
+      }
+
+      function* openRendition(
+        id: string,
+        wallpaper: Wallpaper,
+        variant: Variant | null,
+        geometry: ImageGeometry | undefined,
+        options: ResizeOptions | undefined
+      ) {
+        if (!variant) {
+          if (options && !geometry) return { _tag: 'NotFound' } as const;
+          return yield* openOriginal(wallpaper, geometry, false);
+        }
+        const opened = yield* openVariant(wallpaper, variant, geometry, options);
+        if (opened) return opened;
+        if (!geometry) return { _tag: 'NotFound' } as const;
+        yield* Metric.update(
+          Metric.counter('asset.variant.fallback.total', {
+            incremental: true,
+            attributes: { 'wallpaper.id': id, 'variant.id': variant.id },
+          }),
+          1
+        );
+        return yield* openOriginal(wallpaper, geometry, true);
+      }
+
+      function* serveRendition(
+        opened: OpenedRendition,
+        wallpaper: Wallpaper,
+        variant: Variant | null,
+        options: ResizeOptions | undefined
+      ) {
+        const { body, rendition, renditionGeometry } = opened;
+        const matchesRendition =
+          !(rendition === variant && renditionGeometry?.requiresOrientation) &&
+          matchesGeometry(options, renditionGeometry);
+        if (options && !matchesRendition) {
+          const resized = yield* transformer.resize(body, {
+            ...options,
+            mimeType: wallpaper.mimeType,
+          });
+          return { _tag: 'Found', body: resized, mimeType: wallpaper.mimeType } as const;
+        }
+        return {
+          _tag: 'Found',
+          body,
+          mimeType: wallpaper.mimeType,
+          fileSizeBytes: rendition === wallpaper ? wallpaper.fileSizeBytes : undefined,
+        } as const;
       }
 
       return AssetDelivery.of({
@@ -207,42 +292,19 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
           }
           const wallpaper = yield* catalog.findWallpaper(id);
           if (!wallpaper) return { _tag: 'NotFound' } as const;
-          const resizing =
-            options !== undefined && (options.width !== undefined || options.height !== undefined);
+          const resize =
+            options && (options.width !== undefined || options.height !== undefined)
+              ? options
+              : undefined;
           let geometry: ImageGeometry | undefined;
-          if (resizing) {
-            // Catalog facts retain their historical raw/nominal meaning. Inspect immutable
-            // bytes for this request instead of rewriting existing rows or trusting new ingestion.
-            const inspection = yield* assets.read(wallpaper, { source: 'original' });
-            if (inspection) geometry = yield* transformer.inspect(inspection);
-          }
-          const matchesOriginal =
-            geometry !== undefined &&
-            options?.width === geometry.width &&
-            options?.height === geometry.height;
-          const rejection = rejectResizeLimits(matchesOriginal, geometry, options, limits);
+          if (resize) geometry = yield* inspectOriginal(wallpaper);
+          const matchesOriginal = matchesGeometry(resize, geometry);
+          const rejection = rejectResizeLimits(matchesOriginal, geometry, resize, limits);
           if (rejection) return rejection;
-          const variant = yield* selectVariant(id, matchesOriginal, geometry, options);
-          const opened = yield* openRendition(id, wallpaper, variant, geometry, options, resizing);
+          const variant = yield* selectVariant(id, matchesOriginal, geometry, resize);
+          const opened = yield* openRendition(id, wallpaper, variant, geometry, resize);
           if (opened._tag !== 'Opened') return opened;
-          const { body, rendition, renditionGeometry } = opened;
-          const matchesRendition =
-            !(rendition === variant && renditionGeometry?.requiresOrientation) &&
-            options?.width === renditionGeometry?.width &&
-            options?.height === renditionGeometry?.height;
-          if (options && (options.width || options.height) && !matchesRendition) {
-            const resized = yield* transformer.resize(body, {
-              ...options,
-              mimeType: wallpaper.mimeType,
-            });
-            return { _tag: 'Found', body: resized, mimeType: wallpaper.mimeType } as const;
-          }
-          return {
-            _tag: 'Found',
-            body,
-            mimeType: wallpaper.mimeType,
-            fileSizeBytes: rendition === wallpaper ? wallpaper.fileSizeBytes : undefined,
-          } as const;
+          return yield* serveRendition(opened, wallpaper, variant, resize);
         }),
         picture: Effect.fn('asset.get_picture')(function* (id: string) {
           const asset = yield* catalog.findCurrentPicture(id);

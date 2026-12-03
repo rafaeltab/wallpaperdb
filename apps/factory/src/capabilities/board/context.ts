@@ -109,6 +109,7 @@ export function projectionContext(input: ScheduleSnapshot, at: string) {
     });
     return id;
   };
+  const rebases = publishedRebases(input.state.actions ?? []);
   return {
     tables,
     details,
@@ -126,7 +127,11 @@ export function projectionContext(input: ScheduleSnapshot, at: string) {
     addLabel,
     ensureIssue,
     facts: input.observations.facts,
-    rebases: publishedRebases(input.state.actions ?? []),
+    hasManagedComparison: (pull: { pr: number; branch: string; head: string; target: string }) =>
+      rebases.some(
+        ({ pr, branch, head, target }) =>
+          pr === pull.pr && branch === pull.branch && head === pull.head && target === pull.target
+      ),
   };
 }
 export type ProjectionContext = ReturnType<typeof projectionContext>;

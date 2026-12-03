@@ -2268,3 +2268,139 @@ it('uses a published rebase result as the destination of the next PR before CI i
     await factory.runtime.dispose();
   }
 });
+
+it('starts on an eligible rebased stack while both included jobs wait for current CI', async () => {
+  const lower = 'b'.repeat(40);
+  const tip = 'c'.repeat(40);
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, destination }) =>
+        Effect.succeed({
+          kind: 'published',
+          result: {
+            pr: topic.pr,
+            url: `https://github.com/rafaeltab/wallpaperdb/pull/${topic.pr}`,
+            head: topic.pr === 42 ? lower : tip,
+            branch: topic.pr === 42 ? 'factory/3' : 'factory/4',
+            previousHead: topic.head,
+            previousTarget: 'old-base',
+            target: destination.kind === 'branch' ? destination.branch : 'factory/3',
+            onto: destination.kind === 'branch' ? base : destination.head,
+            previousChecks: [],
+          },
+        }),
+    }
+  );
+  const prs = [
+    { issue: 3, pr: 42, commit: lower },
+    { issue: 4, pr: 43, commit: tip },
+  ];
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 3,
+        allowance: 3,
+        paused: false,
+      })
+    );
+    factory.proposeActions([
+      implementationAction('implementation-three', 3),
+      implementationAction('implementation-four', 4),
+    ]);
+    await tick();
+    for (const { issue, pr } of prs) {
+      const job = factory.statuses.get(issue);
+      if (job?.kind !== 'job') throw new Error('Missing owning job');
+      factory.statuses.set(issue, {
+        ...job,
+        publication: {
+          pr,
+          url: `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`,
+          commit: base,
+        },
+      });
+    }
+    factory.setAvailableCode(
+      prs.map((pr) => ({ ...pr, commit: base })),
+      43
+    );
+    factory.proposeActions([
+      {
+        id: 'rebase-three',
+        kind: 'rebase',
+        reason: 'Move the lower PR',
+        dependsOn: [],
+        topic: { kind: 'pr', pr: 42, head: base },
+        destination: { kind: 'branch', branch: 'main' },
+      },
+      {
+        id: 'rebase-four',
+        kind: 'rebase',
+        reason: 'Move the tip to the lower PR',
+        dependsOn: ['rebase-three'],
+        topic: { kind: 'pr', pr: 43, head: base },
+        destination: { kind: 'action', id: 'rebase-three' },
+      },
+    ]);
+    await tick();
+    expect(
+      factory
+        .snapshot()
+        .actions?.filter(({ state, action }) => state === 'published' && action.kind === 'rebase')
+    ).toHaveLength(2);
+    for (const { issue, commit } of prs) {
+      const job = factory.statuses.get(issue);
+      if (job?.kind !== 'job' || !job.publication) throw new Error('Missing published job');
+      factory.statuses.set(issue, {
+        ...job,
+        delivery: {
+          stage: 'ci',
+          activity: 'waiting-for-ci',
+          active: true,
+          commit,
+          ready: false,
+          landed: false,
+          pr: {
+            kind: 'found',
+            url: job.publication.url,
+            commit,
+            ready: false,
+            landed: false,
+            base: issue === 3 ? 'main' : 'factory/3',
+          },
+        },
+      });
+    }
+    factory.setAvailableCode(prs, 43);
+    factory.setIssues([
+      {
+        ...issue(1),
+        blockers: [3, 4],
+        prerequisite: { base: tip, prBase: 'factory/4', evidence: 'Eligible CI' },
+      },
+      issue(3),
+      issue(4),
+    ]);
+    factory.proposeActions([
+      {
+        ...implementationAction('implementation-one', 1),
+        base: { kind: 'pr', issue: 4, pr: 43, head: tip, includes: [3] },
+      },
+    ]);
+    const result = await tick();
+    expect(result.state.admissions).toContainEqual(
+      expect.objectContaining({
+        issue: 1,
+        base: tip,
+        basePullRequest: 43,
+        includeCodeFromIssues: [4, 3],
+      })
+    );
+  } finally {
+    await factory.runtime.dispose();
+  }
+});

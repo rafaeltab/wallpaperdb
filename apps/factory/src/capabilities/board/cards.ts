@@ -21,15 +21,15 @@ export function populateCards(context: ProjectionContext) {
     const current = currentPublication(context, pr);
     const metadata = pr?.metadata.state === 'known' ? pr.metadata.value : undefined;
     const managed =
-      !!metadata &&
-      metadata.state === 'open' &&
-      context.rebases.some(
-        ({ url, head, branch, target }) =>
-          url === metadata.url &&
-          head === current?.head &&
-          branch === metadata.headRef &&
-          target === metadata.baseRef
-      );
+      pr &&
+      metadata?.state === 'open' &&
+      !!current?.head &&
+      context.hasManagedComparison({
+        pr: pr.number,
+        branch: metadata.headRef,
+        head: current.head,
+        target: metadata.baseRef,
+      });
     const automatic = factoryStatus(
         jobs,
         maintenance,

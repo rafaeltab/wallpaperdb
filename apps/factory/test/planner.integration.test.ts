@@ -113,6 +113,48 @@ it('captures planner execution settings and reconciles them after the factory co
     await host.cleanup();
   }
 });
+it('preserves included issues in concrete PR bases from the planner', async () => {
+  const host = await protocol();
+  const previous = process.env.FACTORY_FIXTURE;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  const proposal = {
+    selected: [],
+    deferred: [],
+    additions: [
+      {
+        id: 'implementation-580',
+        kind: 'implement',
+        issue: 580,
+        reason: 'Implement on an eligible comparison',
+        dependsOn: [],
+        base: { kind: 'pr', issue: 577, pr: 700, head: 'b'.repeat(40), includes: [578] },
+      },
+    ],
+  };
+  try {
+    const adapter = t3Planner({
+      binary: host.binary,
+      project: host.repository,
+      projectId: 'project-id',
+      ...host.mcp,
+      stateDirectory: `${host.directory}/planner-state`,
+    });
+    await host.save({ planner: { proposal } });
+    const result = await Effect.runPromise(
+      adapter.propose({
+        issues: [],
+        job: { kind: 'empty' },
+        capacity: { concurrency: 1, admission: 1 },
+        maximumSelections: 1,
+      })
+    );
+    expect(result).toEqual(proposal);
+  } finally {
+    if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous;
+    await host.cleanup();
+  }
+});
 it('translates a bound assistant proposal and rejects malformed or user messages', async () => {
   const host = await protocol();
   const previous = process.env.FACTORY_FIXTURE;
@@ -214,7 +256,7 @@ it('translates a bound assistant proposal and rejects malformed or user messages
           issue: 580,
           reason: 'Use the rewritten PR',
           dependsOn: [retainedRebase.id],
-          base: { kind: 'action', id: retainedRebase.id, issue: 577 },
+          base: { kind: 'action', id: retainedRebase.id, issue: 577, includes: [578] },
         },
       ],
     };

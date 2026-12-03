@@ -436,16 +436,19 @@ export async function startFactory(
       }
     let rootIssue = legacy?.issue;
     const pool: JobPool = {
-      job: (issue) =>
+      job: (issue, plannedAction) =>
         Effect.tryPromise({
           try: async () => {
-            const admission = (await Effect.runPromise(scheduleStore.read())).admissions.find(
-              (item) => item.issue === issue
-            );
-            const generation = admission?.generation ?? 0;
+            const state = await Effect.runPromise(scheduleStore.read());
+            const admission = state.admissions.find((item) => item.issue === issue);
+            const generation =
+              admission?.generation ??
+              (plannedAction
+                ? (state.released ?? []).filter((item) => item.admission.issue === issue).length
+                : 0);
             // An explicit admission only uses the legacy root if a durable intent already
             // owns it. A process-local allocation cannot identify its journal after restart.
-            const explicit = admission?.actionId !== undefined;
+            const explicit = plannedAction || admission?.actionId !== undefined;
             if (!explicit) rootIssue ??= issue;
             const root = explicit ? legacy?.issue : rootIssue;
             const journalDirectory = jobStateDirectory(

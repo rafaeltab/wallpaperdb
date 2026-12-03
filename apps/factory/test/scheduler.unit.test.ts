@@ -42,6 +42,7 @@ import {
 import {
   Unavailable,
   Issues,
+  type Intent,
   type Job,
   type ObservePrerequisites,
   type Status,
@@ -139,6 +140,7 @@ function fixture(
   const launches: number[] = [];
   const rejectedStarts = new Set<number>();
   const occupiedStarts = new Map<number, { kind: 'occupied'; launchDeferred?: true }>();
+  const unclaimedIntents = new Map<number, Intent>();
   const resumed: number[] = [];
   const jobs = new Map<number, Job>();
   const pool: JobPool = {
@@ -148,6 +150,11 @@ function fixture(
         if (!job) {
           job = {
             retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+            rejectUnclaimedLaunch: (actionId) =>
+              Effect.sync(() => {
+                const intent = unclaimedIntents.get(number);
+                return intent?.actionId === actionId ? intent : undefined;
+              }),
             readPublication: (actionId) =>
               Effect.sync(() => {
                 const status = statuses.get(number);
@@ -173,6 +180,9 @@ function fixture(
                 if (rejectedStarts.has(number)) return { kind: 'rejected' as const };
                 const occupied = occupiedStarts.get(number);
                 if (occupied) return occupied;
+                const unclaimed = unclaimedIntents.get(number);
+                if (unclaimed && (unclaimed.generation ?? 0) === (command.generation ?? 0))
+                  return { kind: 'occupied' as const };
                 launches.push(number);
                 const status: Status = {
                   kind: 'job',
@@ -426,6 +436,9 @@ function fixture(
         kind: 'occupied',
         ...(launchDeferred && { launchDeferred: true }),
       });
+    },
+    retainUnclaimedIntent: (intent: Intent) => {
+      unclaimedIntents.set(intent.issue, intent);
     },
     duringRetainedObservation: (work: typeof retainedObservation) => {
       retainedObservation = work;
@@ -5178,6 +5191,117 @@ it.each([true, false])(
         launchDeferred ? 'running' : 'queued'
       );
       expect(repairLaunches).toBe(launchDeferred ? 1 : 0);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+
+it.each(['superseded direct pin', 'unauthorized action reference'] as const)(
+  'releases the deferred journal before replanning a PR-based implementation (%s)',
+  async (reason) => {
+    const f = fixture();
+    const oldHead = 'c'.repeat(40);
+    const repaired = 'd'.repeat(40);
+    const direct = reason === 'superseded direct pin';
+    const source: ActionRecord = {
+      state: 'published',
+      action: {
+        id: 'moved',
+        kind: 'rebase',
+        reason: 'Moved base',
+        dependsOn: [],
+        topic: { kind: 'pr', pr: 42, head: base },
+        destination: { kind: 'branch', branch: 'main' },
+      },
+      result: {
+        kind: 'published-pr',
+        pr: 42,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+        head: oldHead,
+        rebase: {
+          branch: 'topic',
+          target: 'main',
+          previousTarget: 'old-base',
+          previousHead: base,
+          onto: base,
+          previousChecks: [],
+        },
+      },
+    };
+    const original: ImplementationAction = {
+      ...implementationAction('before-repair', 2, direct ? [] : ['moved']),
+      base: direct
+        ? { kind: 'pr', issue: 1, pr: 42, head: oldHead }
+        : { kind: 'action', id: 'moved', issue: 1 },
+    };
+    const intent: Intent = {
+      id: 'unclaimed-before-repair',
+      issue: 2,
+      actionId: original.id,
+      generation: 1,
+      base: oldHead,
+      basePullRequest: 42,
+      prBase: 'topic',
+      context: 'Retained implementation context',
+      issueUrl: issue(2).url,
+      branch: 'old-attempt',
+      createdAt: 0,
+      expectedStage: 'implementation',
+    };
+    try {
+      const state = f.snapshot();
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...state,
+            revision: 0,
+            concurrency: 1,
+            allowance: 1,
+            released: [{ jobId: 'earlier-attempt', admission: { issue: 2, base, context: '' } }],
+            actions: [source, { state: 'queued', action: original }],
+          })
+        )
+      ).toBe(true);
+      f.retainUnclaimedIntent(intent);
+      const consumer = {
+        ...issue(2),
+        blockers: [1],
+        prerequisite: { base: repaired, prBase: 'topic', evidence: 'Fresh passing CI' },
+      };
+      f.setIssues([issue(1), direct ? consumer : { ...consumer, labels: [] }]);
+      f.setAvailableCode([{ issue: 1, pr: 42, commit: repaired }], 42);
+      f.setObservedBase({ open: true, head: repaired });
+      f.proposeActions([]);
+      await f.run((scheduler) => scheduler.tick(base));
+      expect(f.snapshot().actions?.find(({ action }) => action.id === original.id)?.state).toBe(
+        'failed'
+      );
+      expect(f.snapshot().released?.at(-1)).toMatchObject({
+        jobId: intent.id,
+        admission: { actionId: original.id, issue: 2, generation: 1, base: oldHead },
+      });
+      expect(f.launches).toEqual([]);
+
+      f.proposeActions([
+        {
+          ...original,
+          id: 'pinned-after-repair',
+          base: { kind: 'pr', issue: 1, pr: 42, head: repaired },
+        },
+      ]);
+      f.setIssues([
+        issue(1),
+        {
+          ...consumer,
+          comments: [{ author: 'rafaeltab', body: 'Repair published on the new head.' }],
+        },
+      ]);
+      await f.run((scheduler) => scheduler.tick(base));
+      expect(f.snapshot().admissions).toMatchObject([
+        { issue: 2, actionId: 'pinned-after-repair', generation: 2, base: repaired },
+      ]);
+      expect(f.launches).toEqual([2]);
     } finally {
       await f.runtime.dispose();
     }

@@ -97,7 +97,12 @@ export function actionScheduler({
     id: string,
     result:
       | Extract<ActionRecord, { state: 'published' }>['result']
-      | { reason: string; release?: boolean; abandonedJobId?: string }
+      | {
+          reason: string;
+          release?: boolean;
+          abandonedJobId?: string;
+          abandonedJob?: { admission: Start; jobId: string };
+        }
   ) =>
     Effect.gen(function* () {
       for (;;) {
@@ -136,9 +141,10 @@ export function actionScheduler({
         }
         const admission = state.admissions.find((candidate) => candidate.actionId === id);
         const abandoned =
-          'abandonedJobId' in result && result.abandonedJobId && admission
+          ('abandonedJob' in result ? result.abandonedJob : undefined) ??
+          ('abandonedJobId' in result && result.abandonedJobId && admission
             ? { admission, jobId: result.abandonedJobId }
-            : undefined;
+            : undefined);
         if (
           yield* store.save({
             ...state,
@@ -483,7 +489,22 @@ export function actionScheduler({
               }).pipe(Effect.as({ kind: 'blocked' as const }))
             )
           );
-          if (resolved.kind === 'failed') yield* updateAction(action.id, resolved);
+          if (resolved.kind === 'failed') {
+            yield* Effect.gen(function* () {
+              const abandonedJob =
+                action.base.kind !== 'main'
+                  ? yield* runner.rejectUnclaimedLaunch(action)
+                  : undefined;
+              yield* updateAction(action.id, { ...resolved, abandonedJob });
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning('Unclaimed implementation retirement remains unavailable', {
+                  id: action.id,
+                  operation: error.operation,
+                })
+              )
+            );
+          }
           if (resolved.kind !== 'resolved') return undefined;
           return yield* reservations.withPermits(1)(
             Effect.gen(function* () {

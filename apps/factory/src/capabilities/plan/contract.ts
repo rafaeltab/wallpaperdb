@@ -257,7 +257,11 @@ export const initialScheduleState: ScheduleState = {
 export const ScheduleStore = Context.Service<ScheduleStore>('wallpaperdb.factory.ScheduleStore');
 /** Isolated current-generation lifecycle per issue, including after reopening the runtime. */
 export interface JobPool {
-  job(issue: number): Effect.Effect<import('../job/index.js').Job, Unavailable>;
+  job(
+    issue: number,
+    /** A terminal planned action may still have an unclaimed journal after deferral. */
+    plannedAction?: true
+  ): Effect.Effect<import('../job/index.js').Job, Unavailable>;
 }
 export const JobPool = Context.Service<JobPool>('wallpaperdb.factory.JobPool');
 export interface ScheduleStatus {

@@ -668,12 +668,17 @@ function resumeEvidence(
 ) {
   return Effect.gen(function* () {
     const evidence = observed.run
-      ? { runId: observed.run.id, ordinal: observed.run.ordinal }
+      ? {
+          runId: observed.run.id,
+          ordinal: observed.run.ordinal,
+          ordinalSource: observed.run.ordinalSource,
+        }
       : yield* execution.inspectStage(intent, waiting);
     if (!evidence) return null;
     return stageRunOrder(waiting, yield* store.readControl(), {
       id: evidence.runId,
       ordinal: evidence.ordinal,
+      ordinalSource: evidence.ordinalSource,
     })
       ? evidence
       : null;

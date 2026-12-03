@@ -208,6 +208,10 @@ it.each([
         question: { id: 'q1' },
         closed: undefined,
       });
+      expect((await Effect.runPromise(store.readControl())).parked).toMatchObject({
+        run: { id: 'run-1', ordinal: providerOrdinal },
+        question: { id: 'q1' },
+      });
       repeatQuestion = true;
       await run(Effect.flatMap(Job, (job) => job.status()));
       expect((await Effect.runPromise(store.readControl())).parked).toMatchObject({

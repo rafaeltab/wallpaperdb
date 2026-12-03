@@ -17,9 +17,10 @@ function SignUpErrors({
   errors: ReturnType<typeof useSignUp>['errors'];
   verifying?: boolean;
 }) {
+  const fields = errors?.fields;
   const fieldMessage = verifying
-    ? errors?.fields?.code?.message
-    : errors?.fields?.emailAddress?.message || errors?.fields?.password?.message;
+    ? fields?.code?.message
+    : fields?.emailAddress?.message || fields?.password?.message;
   const globalMessage = formatClerkGlobalErrors(errors?.global);
   return (
     <>

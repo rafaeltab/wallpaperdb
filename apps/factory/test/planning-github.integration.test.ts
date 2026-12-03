@@ -265,10 +265,10 @@ it('reports applicable CI and actual successes separately when checking a manage
   });
 });
 
-it.each(['view', 'list', 'retargeted'] as const)(
+it.each(['view', 'list', 'retargeted', 'advanced'] as const)(
   'retains failed checks for owning PR readiness (%s)',
   async (lookup) => {
-    const retargeted = lookup === 'retargeted';
+    const retargeted = lookup === 'retargeted' || lookup === 'advanced';
     const head = 'a'.repeat(40);
     const onto = 'b'.repeat(40);
     const branch = 'topic';
@@ -279,6 +279,7 @@ it.each(['view', 'list', 'retargeted'] as const)(
     let ignored: readonly string[] = [failed[0]];
     let failures: readonly CiFailureEvidence[] = [];
     let revision = 7;
+    let savedIgnored: readonly string[] = [];
     const recorded: ObservedCiFailure[] = [];
     const saved = [{ pr: 591, head, checks: failed }];
     const managed = {
@@ -292,13 +293,23 @@ it.each(['view', 'list', 'retargeted'] as const)(
       onto,
       previousChecks: [],
     };
+    const repairComparisons = retargeted
+      ? [
+          {
+            ...managed,
+            head: lookup === 'advanced' ? 'd'.repeat(40) : head,
+            target: 'new-base',
+            revision: 9,
+          },
+        ]
+      : [];
     const adapter = githubIssues(
       {
         project: '/unused',
         base: onto,
         prerequisites: [],
         ignoredCiChecks: Effect.succeed([failed[0]]),
-        ciEvidence: Effect.sync(() => ({ ignored, failures, revision })),
+        ciEvidence: Effect.sync(() => ({ ignored, failures, repairComparisons })),
         ciRevision: Effect.sync(() => revision),
         managedRebases: Effect.succeed([
           {
@@ -317,10 +328,10 @@ it.each(['view', 'list', 'retargeted'] as const)(
           Effect.sync(() => {
             recorded.push(failure);
             return {
-              ignored: [],
+              ignored: savedIgnored,
               failures: retargeted ? [] : saved,
               managedRebases: [{ ...managed, target: retargeted ? 'new-base' : managed.target }],
-              ...(retargeted && { managedRepair: true as const }),
+              repairComparisons,
             };
           }),
       },
@@ -386,6 +397,19 @@ it.each(['view', 'list', 'retargeted'] as const)(
         observedAtRevision: 8,
       },
     ]);
+    if (retargeted) {
+      e2e = 'SUCCESS';
+      ignored = [failed[0]];
+      savedIgnored = ignored;
+      for (audit of [undefined, 'FAILURE'] as const) {
+        revision = 7;
+        expect(await observe()).toMatchObject({
+          ready: false,
+          managedRebase: true,
+          ci: { failed: false },
+        });
+      }
+    }
     failures = saved;
     ignored = [];
     e2e = 'SUCCESS';

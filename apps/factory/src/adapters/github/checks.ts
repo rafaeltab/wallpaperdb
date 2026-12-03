@@ -1,12 +1,15 @@
 import { z } from 'zod';
-import type { CiFailureEvidence } from '../../capabilities/plan/index.js';
+import type {
+  CiFailureEvidence,
+  CiRepairComparisonEvidence,
+} from '../../capabilities/plan/index.js';
 import type { CheckEvidence, PublishedRebase } from '../../capabilities/rebase/index.js';
 const requiredChecks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
 export interface CiEvidence {
   readonly ignored: readonly string[];
   readonly failures: readonly CiFailureEvidence[];
   readonly managedRebases?: readonly PublishedRebase[];
-  readonly managedRepair?: true;
+  readonly repairComparisons?: readonly CiRepairComparisonEvidence[];
 }
 
 export function retainedApplicableChecks(ci: CiEvidence, pr: number, head: string) {

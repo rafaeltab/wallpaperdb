@@ -13,3 +13,5 @@ export { t3ObserverCredential } from './observer-credential.js';
 
 export { t3PermissionObservations } from './execution-settings.js';
 export { t3RebaseResolver } from './managed-conflict.js';
+
+export { t3CiRepair } from './ci-repair.js';

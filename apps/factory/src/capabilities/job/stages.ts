@@ -312,6 +312,8 @@ function readiness(
       return {
         ...result,
         activity: 'waiting-for-ci' as const,
+        // The separate repair action takes over the slot for this failed comparison.
+        ...(pr.managedRebase && pr.ci?.failed && { active: false }),
         // A retained ready publication ends the original interval. Its later rerun has no known start.
         waitStartedAt:
           pr.commit === accepted.commit &&
@@ -924,6 +926,7 @@ function requiresRepair(matches: boolean, pr: PullRequestObservation) {
   return (
     matches &&
     pr.kind === 'found' &&
+    !pr.managedRebase &&
     pr.ci?.failed &&
     !pr.manualRecovery &&
     (!pr.reviewedCommit || Boolean(pr.parent && pr.base))

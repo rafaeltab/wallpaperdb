@@ -7,7 +7,7 @@ import {
   type TargetHistory,
 } from '../../capabilities/rebase/index.js';
 import { contextualPromise } from './context.js';
-import { rebaseChecks, checkRollup } from './checks.js';
+import { ciFailed, rebaseChecks, checkRollup } from './checks.js';
 import type { githubRequests } from './requests.js';
 
 const branch = z.string().refine(validBranchName);
@@ -22,8 +22,14 @@ const comparison = z.object({
   baseRefName: branch,
   baseRefOid: head,
   statusCheckRollup: checkRollup,
+  author: z.object({ login: z.string() }).nullable().optional(),
 });
-const writeTopic = comparison.omit({ url: true, baseRefOid: true, statusCheckRollup: true });
+const writeTopic = comparison.omit({
+  url: true,
+  baseRefOid: true,
+  statusCheckRollup: true,
+  author: true,
+});
 const writeComparison = z.object({
   data: z.object({
     repository: z.object({
@@ -163,6 +169,10 @@ export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): Reba
             target: pull.baseRefName,
             targetHead: pull.baseRefOid,
             checks: rebaseChecks(pull.statusCheckRollup),
+            author: pull.author?.login,
+            failingNames: pull.statusCheckRollup
+              .filter(ciFailed)
+              .map((check) => ('name' in check ? check.name : check.context)),
           };
         },
         catch: (cause) => new Unavailable({ operation: 'observe-rebase-pull', cause }),

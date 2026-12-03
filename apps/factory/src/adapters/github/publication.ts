@@ -4,7 +4,13 @@ import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { rebaseLineage, type PublishedRebase } from '../../capabilities/rebase/index.js';
 import { observeLanding } from './landing.js';
 import { contextualPromise, runInContext } from './context.js';
-import { checkMustPass, eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
+import {
+  checkMustPass,
+  ciFailed,
+  eligibleChecks,
+  passingChecks,
+  normalizeChecks,
+} from './checks.js';
 const comparisonSchema = z.object({
   url: z.string().url(),
   headRefName: z.string(),
@@ -136,6 +142,7 @@ export function publication(
         const manual = publicationManual(pr, comparisonBase, landing.landed);
         return {
           ...identity,
+          ...(latest && { managedRebase: true as const }),
           ...(latest &&
             reviewedCommit && {
               reviewedCommit,
@@ -382,15 +389,6 @@ function unexpectedTarget(
   known?: { readonly url: string }
 ) {
   return pr.state === 'OPEN' && pr.baseRefName !== base && known?.url !== pr.url;
-}
-
-function ciFailed(check: z.infer<typeof schema>['statusCheckRollup'][number]) {
-  return 'name' in check
-    ? check.status === 'COMPLETED' &&
-        ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(
-          check.conclusion ?? ''
-        )
-    : ['FAILURE', 'ERROR'].includes(check.state);
 }
 
 function manualPublication(manual: boolean, lifecycle: string | undefined) {

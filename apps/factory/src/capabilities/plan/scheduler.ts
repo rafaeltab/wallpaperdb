@@ -1,3 +1,4 @@
+import { CiRepair, reconcileCiRepairs } from './ci-repair.js';
 import { actionRunner } from './action-runner.js';
 import {
   filterRebasedCiWait,
@@ -56,8 +57,10 @@ const slots = (state: ScheduleState, jobs: readonly Status[]) =>
     )
   ).length;
 const recoverySlots = (snapshot: ScheduleStatus) =>
-  (snapshot.state.actions?.filter((entry) => entry.state === 'running' && entry.conflictSlot)
-    .length ?? 0) +
+  (snapshot.state.actions?.filter(
+    (entry) =>
+      entry.state === 'running' && (entry.conflictSlot || entry.action.kind === 'ci-repair')
+  ).length ?? 0) +
   new Set([
     ...(snapshot.recoveries ?? [])
       .filter((item) => item.active !== false)
@@ -87,7 +90,8 @@ export const SchedulerLive = Layer.effect(
     const planner = Option.getOrUndefined(yield* Effect.serviceOption(IPlanner));
     const issues = yield* Issues;
     const managedRebase = Option.getOrUndefined(yield* Effect.serviceOption(ManagedRebase));
-    const runner = actionRunner(issues, pool, managedRebase);
+    const repair = Option.getOrUndefined(yield* Effect.serviceOption(CiRepair));
+    const runner = actionRunner(issues, pool, managedRebase, repair);
     const source = yield* PlanningSource;
     const discovery = Option.getOrUndefined(yield* Effect.serviceOption(PlanningDiscovery));
     const time = yield* Time;
@@ -761,6 +765,10 @@ export const SchedulerLive = Layer.effect(
             { kind: 'refresh', readRecoveries: issues.recoveries?.() }
           );
         }
+        if (runner.ciRepair)
+          yield* reconcileCiRepairs(store, runner.ciRepair, status, (snapshot) =>
+            continuationCapacity(snapshot, batchSlots(snapshot.state))
+          );
         // Retained branch writers finish before the next receipt-driven pass.
         yield* reconcile();
         const next = yield* withReceiptDispatch(planCycle);

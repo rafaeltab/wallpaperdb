@@ -54,7 +54,16 @@ export interface ConflictResolutionAction {
   readonly rebase: string;
 }
 
-export type PlanAction = ProposedAction | ConflictResolutionAction;
+export interface CiRepairAction {
+  readonly id: string;
+  readonly kind: 'ci-repair';
+  readonly reason: string;
+  readonly dependsOn: readonly [string];
+  readonly pr: number;
+  readonly head: string;
+}
+
+export type PlanAction = ProposedAction | ConflictResolutionAction | CiRepairAction;
 
 export interface PublishedActionResult {
   readonly kind: 'published-pr';

@@ -84,6 +84,7 @@ export async function completionFixture(
                     )
                   : Effect.succeed({
                       kind: 'found' as const,
+                      ...(purpose ? { number: 999 } : {}),
                       url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
                       commit: prCommit,
                       ready,

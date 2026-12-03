@@ -70,6 +70,12 @@ it.each(["id", "type", "time"])("rejects a structured %s inconsistent with the e
     )
   ).toEqual({ valid: false });
 });
+it("rejects binary metadata for a different event occurrence", () => {
+  const value = binary();
+  value.set("ce-id", "other-occurrence");
+
+  expect(reconcileEventMetadata(event, value, event, decode)).toEqual({ valid: false });
+});
 it.each([
   "specversion",
   "source",

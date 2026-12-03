@@ -15,6 +15,12 @@ type MetadataResult<M> =
   | { readonly valid: false }
   | { readonly valid: true; readonly value: M | undefined };
 
+type DecodedEventFields = {
+  readonly eventId: string;
+  readonly eventType: string;
+  readonly timestamp: string;
+};
+
 const fields = [
   "specversion",
   "source",
@@ -26,6 +32,42 @@ const fields = [
   "causationsource",
 ] as const;
 
+function findBinaryHeaders(headers: MsgHdrs | undefined): MsgHdrs | undefined {
+  return headers?.keys().some((key) => key.toLowerCase().startsWith("ce-")) ? headers : undefined;
+}
+
+function decodeBinaryMetadata<M extends CloudEventMetadata>(
+  headers: MsgHdrs,
+  decode: (value: unknown) => M | undefined
+): M | undefined {
+  const attributes: Record<string, string> = {};
+  for (const field of fields) {
+    const values = headers.values(`ce-${field}`);
+    if (values.length > 1) return undefined;
+    const value = headers.get(`ce-${field}`);
+    if (value) attributes[field] = value;
+  }
+  return decode(attributes);
+}
+
+function metadataAgreesWithEvent(
+  structured: CloudEventMetadata | undefined,
+  binary: CloudEventMetadata | undefined,
+  event: DecodedEventFields
+): boolean {
+  for (const envelope of [structured, binary]) {
+    if (
+      envelope &&
+      (envelope.id !== event.eventId ||
+        envelope.type !== event.eventType ||
+        envelope.time !== event.timestamp)
+    ) {
+      return false;
+    }
+  }
+  return !structured || !binary || fields.every((field) => structured[field] === binary[field]);
+}
+
 /**
  * Reconcile structured and binary transport identities against the decoded event.
  * The caller's decoder owns allowed values and time normalization. Missing envelopes
@@ -35,36 +77,14 @@ const fields = [
 export function reconcileEventMetadata<M extends CloudEventMetadata>(
   raw: unknown,
   headers: MsgHdrs | undefined,
-  event: { readonly eventId: string; readonly eventType: string; readonly timestamp: string },
+  event: DecodedEventFields,
   decode: (value: unknown) => M | undefined
 ): MetadataResult<M> {
   const hasStructured = typeof raw === "object" && raw !== null && "specversion" in raw;
-  const hasBinary = headers?.keys().some((key) => key.toLowerCase().startsWith("ce-")) ?? false;
+  const binaryHeaders = findBinaryHeaders(headers);
   const structured = hasStructured ? decode(raw) : undefined;
-  let binary: M | undefined;
-  if (hasBinary && headers) {
-    const attributes: Record<string, string> = {};
-    for (const field of fields) {
-      const values = headers.values(`ce-${field}`);
-      if (values.length > 1) return { valid: false };
-      const value = headers.get(`ce-${field}`);
-      if (value) attributes[field] = value;
-    }
-    binary = decode(attributes);
-  }
-  if ((hasStructured && !structured) || (hasBinary && !binary)) return { valid: false };
-  for (const envelope of [structured, binary]) {
-    if (
-      envelope &&
-      (envelope.id !== event.eventId ||
-        envelope.type !== event.eventType ||
-        envelope.time !== event.timestamp)
-    ) {
-      return { valid: false };
-    }
-  }
-  if (structured && binary && fields.some((field) => structured[field] !== binary[field])) {
-    return { valid: false };
-  }
+  const binary = binaryHeaders ? decodeBinaryMetadata(binaryHeaders, decode) : undefined;
+  if ((hasStructured && !structured) || (binaryHeaders && !binary)) return { valid: false };
+  if (!metadataAgreesWithEvent(structured, binary, event)) return { valid: false };
   return { valid: true, value: structured ?? binary };
 }

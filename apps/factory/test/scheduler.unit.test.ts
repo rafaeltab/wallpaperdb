@@ -2801,6 +2801,33 @@ it.each([
       reason,
     });
     expect(preview.additions ?? []).toEqual([]);
+    if (name === 'required code linked only through a separate rebase') {
+      factory.proposeActions([
+        {
+          id: 'move-b',
+          kind: 'rebase',
+          reason: 'Prepare B before moving A onto it',
+          dependsOn: ['work-b'],
+          topic: { kind: 'action', id: 'work-b' },
+          destination: { kind: 'branch', branch: 'release' },
+        },
+        {
+          id: 'move-a',
+          kind: 'rebase',
+          reason: 'Stack A onto the resulting B',
+          dependsOn: ['work-a', 'move-b'],
+          topic: { kind: 'action', id: 'work-a' },
+          destination: { kind: 'action', id: 'move-b' },
+        },
+        {
+          ...implementationAction('consumer', 3, ['move-a']),
+          base: { kind: 'action', id: 'move-a', issue: 1, includes: [2] },
+        },
+      ]);
+      const transitive = await factory.runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()));
+      expect(transitive.rejected).toEqual([]);
+      expect(transitive.additions?.map(({ id }) => id)).toEqual(['move-b', 'move-a', 'consumer']);
+    }
     if (name === 'included issue with ambiguous publications') {
       factory.setAvailableCode([{ issue: 4, pr: 44, commit: base }], 44);
       const unambiguous = await factory.runtime.runPromise(
@@ -2872,6 +2899,14 @@ it('uses a retained direct PR rebase with verified ownership while CI is pending
     expect(knownOwner.input.availableCode ?? []).toEqual([]);
     expect(knownOwner.rejected).toEqual([]);
     expect(knownOwner.additions?.map(({ id }) => id)).toEqual(['consumer']);
+
+    factory.duringPlan(() => factory.setPublicationSources([]));
+    const lostOwner = await preview();
+    expect(lostOwner.rejected).toContainEqual({
+      issue: 0,
+      reason: 'Implementation base names the wrong topic issue',
+    });
+    expect(lostOwner.additions ?? []).toEqual([]);
     expect(factory.launches).toEqual([]);
   } finally {
     await factory.runtime.dispose();

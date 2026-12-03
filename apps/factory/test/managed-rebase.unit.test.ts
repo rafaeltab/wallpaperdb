@@ -57,6 +57,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
   let externalHead: string | undefined;
   let onDestinationRead: (() => void) | undefined;
   let onTopicRead: (() => void) | undefined;
+  let onBoundaryRead: (() => void) | undefined;
   let historyIncomplete = false;
   let previousTargetHeads: string[] = [];
   let pushes = 0;
@@ -105,6 +106,9 @@ function fixture(replayHead = replayed, sameTarget = false) {
       }),
     boundary: (head, otherHeads) =>
       Effect.sync(() => {
+        const change = onBoundaryRead;
+        onBoundaryRead = undefined;
+        change?.();
         const known = new Set(otherHeads.flatMap(ancestors));
         return ancestors(head).find((ancestor) => known.has(ancestor));
       }),
@@ -173,6 +177,9 @@ function fixture(replayHead = replayed, sameTarget = false) {
     },
     duringTopicRead: (change: () => void) => {
       onTopicRead = change;
+    },
+    duringBoundaryRead: (change: () => void) => {
+      onBoundaryRead = change;
     },
     get: () => ({ topic, pushes, edits }),
   };
@@ -318,23 +325,33 @@ it('holds the original topic when its fresh comparison shows a moved destination
 });
 
 it.each([
-  { advances: true, expected: 'published' },
-  { advances: false, expected: 'pending' },
+  { advances: true, movement: 'none', expected: 'published' },
+  { advances: false, movement: 'none', expected: 'pending' },
+  { advances: true, movement: 'topic', expected: 'pending' },
+  { advances: true, movement: 'destination', expected: 'pending' },
 ])(
-  'checks the target head in the final topic observation ($expected)',
-  async ({ advances, expected }) => {
+  'checks the target head in the final topic observation ($advances, $movement)',
+  async ({ advances, movement, expected }) => {
     const f = fixture(replayed, true);
     const staged = await prepare(f.service());
     const later = commit('e');
     f.losePushWhileDestinationMoves(later, advances);
     await expect(Effect.runPromise(f.service().advance(request, staged))).rejects.toThrow();
     f.moveDestination(base);
-    f.duringDestinationRead(() => f.duringTopicRead(() => f.moveDestination(later)));
+    f.duringDestinationRead(() =>
+      f.duringTopicRead(() => {
+        f.moveDestination(later);
+        f.duringBoundaryRead(() => {
+          if (movement === 'topic') f.updateTopic(conflictBase);
+          if (movement === 'destination') f.moveDestination(oldBase);
+        });
+      })
+    );
     expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
       kind: expected,
     });
     expect(f.get()).toMatchObject({
-      topic: { head: replayed, target: 'main' },
+      topic: { head: movement === 'topic' ? conflictBase : replayed, target: 'main' },
       pushes: 1,
       edits: 0,
     });

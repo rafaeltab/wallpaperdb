@@ -244,20 +244,34 @@ export function managedRebase(
     if (progress.phase === 'conflicted' || progress.phase === 'reviewing') {
       if (!resolver) return Effect.succeed(failed('Conflict resolver is unavailable'));
       const conflict: ConflictRequest = { pr: request.topic.pr, comparison, id: progress.id };
-      const stage = (head: string, classification: 'simple' | 'complex') =>
-        git
-          .retain(head)
-          .pipe(Effect.as(checkpoint({ phase: 'replayed', comparison, head, classification })));
+      const invalidResolution = failed('Resolved head does not match the pinned replay boundary');
       return Effect.gen(function* () {
         if (progress.phase === 'reviewing') {
           const review = yield* resolver.review(conflict, progress.head);
-          return review.kind === 'reviewed' ? yield* stage(review.head, 'complex') : review;
+          if (review.kind !== 'reviewed') return review;
+          if (
+            review.head !== progress.head &&
+            !(yield* git.retainResolution(comparison, review.head))
+          )
+            return invalidResolution;
+          return checkpoint({
+            phase: 'replayed',
+            comparison,
+            head: review.head,
+            classification: 'complex',
+          });
         }
         const resolution = yield* resolver.resolve(conflict);
         if (resolution.kind !== 'resolved') return resolution;
+        if (!(yield* git.retainResolution(comparison, resolution.head))) return invalidResolution;
         if (resolution.classification === 'complex')
           return checkpoint({ ...progress, phase: 'reviewing', head: resolution.head });
-        return yield* stage(resolution.head, 'simple');
+        return checkpoint({
+          phase: 'replayed',
+          comparison,
+          head: resolution.head,
+          classification: 'simple',
+        });
       });
     }
     return Effect.map(git.replay(comparison), (replay) => {

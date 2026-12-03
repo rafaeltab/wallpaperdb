@@ -195,6 +195,22 @@ it.each([false, true])(
   }
 );
 
+it('retains the resolved head without retaining a discarded target as topic history', async () => {
+  const { git, main, boundary, commit, source } = await repository();
+  await git(['switch', 'topic']);
+  const expectedHead = await commit('old-base', 'topic edits the file added by the old target');
+  const comparison = { boundary, expectedHead, onto: main };
+  expect(await Effect.runPromise(source.replay(comparison))).toEqual({ kind: 'conflict' });
+
+  const stillOnOldBase = await commit('attempted-resolution');
+  await git(['switch', '-c', 'resolved', main]);
+  const resolvedHead = await commit('old-base', 'topic edits the file added by the old target');
+
+  expect(await Effect.runPromise(source.retainResolution(comparison, expectedHead))).toBe(false);
+  expect(await Effect.runPromise(source.retainResolution(comparison, stillOnOldBase))).toBe(false);
+  expect(await Effect.runPromise(source.retainResolution(comparison, resolvedHead))).toBe(true);
+});
+
 it.each(['simple', 'complex'] as const)(
   'honors a rejecting pre-push hook on %s resolution publication',
   async (classification) => {

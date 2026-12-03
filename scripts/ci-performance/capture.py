@@ -16,6 +16,7 @@ import urllib.request
 import zipfile
 
 import runner
+import turbo
 
 
 BASE_SOURCES = ("runner-metadata.json", "runner-samples.jsonl", "github-job.json")
@@ -171,7 +172,9 @@ def capture_job(directory):
 
 def extra_sources():
     for name in os.environ.get("CAPTURE_SOURCE_FILES", "").split():
-        if re.fullmatch(r"[a-z0-9][a-z0-9._-]*\.jsonl?", name) and name not in (*BASE_SOURCES, "manifest.json"):
+        if re.fullmatch(r"[a-z0-9][a-z0-9._-]*\.jsonl?", name) and name not in (
+            *BASE_SOURCES, "manifest.json", turbo.RUNS_SOURCE
+        ):
             yield name
         else:
             warn("Skipping an invalid extra source filename.")
@@ -196,8 +199,13 @@ def finish():
     source_states = dict.fromkeys((*BASE_SOURCES, *extra_sources()), "available")
     source_states["runner-samples.jsonl"] = "available" if stopped else "partial"
     source_states["github-job.json"] = "available" if job and job["completed_at"] else "partial"
+    if os.environ.get("CAPTURE_TURBO_SUMMARIES") == "true":
+        source_states[turbo.RUNS_SOURCE] = turbo.collect_summaries(
+            os.environ.get("GITHUB_WORKSPACE", "."), directory / turbo.RUNS_SOURCE, warn
+        )
     sources = {
-        name: source_status(directory, name, status) for name, status in source_states.items()
+        name: status if status == "missing" else source_status(directory, name, status)
+        for name, status in source_states.items()
     }
     if stopped and sources["runner-samples.jsonl"] == "missing":
         warn("The runner sampler did not record any samples.")

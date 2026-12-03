@@ -8,12 +8,22 @@ on:
   pull_request:
     paths-ignore:
       - '**/*.md'
+  workflow_dispatch:
+    inputs:
+      performance_capture:
+        description: Capture CI runner resources, step timings, and Turbo tasks
+        type: boolean
+        default: false
+
+env:
+  CI_PERFORMANCE_CAPTURE: ${{ inputs.performance_capture == true }}
 
 jobs:
   e2e:
     name: E2E Tests
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
       id-token: write
     env:
@@ -30,7 +40,15 @@ jobs:
       E2E_BASE_TEST_PASSWORD: ${{ secrets.E2E_BASE_TEST_PASSWORD }}
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v4
+
+      - name: Start CI performance capture
+        if: env.CI_PERFORMANCE_CAPTURE == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/start-ci-performance
+        with:
+          turbo-summaries: 'true'
 
       - name: Install locked project tools
         uses: jdx/mise-action@v5
@@ -48,6 +66,7 @@ jobs:
         run: make run PACKAGE=asset SCRIPT=dev:configure ARGS='--authorized-origin http://wallpaperdb-http.test:$(INGRESS_PORT)'
 
       - name: Set up Vercel Remote Cache
+        id: remote-cache
         if: env.USE_VERCEL_CACHE == 'true'
         uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
         with:
@@ -170,18 +189,37 @@ jobs:
         if: always()
         run: make infra-stop
 
+      - name: Finish CI performance capture
+        if: always() && env.CI_PERFORMANCE_CAPTURE == 'true' && steps.checkout.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/finish-ci-performance
+        with:
+          job-name: E2E Tests
+          turbo-summaries: 'true'
+          turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
+          turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}
+
   container_e2e:
     name: Container E2E Tests
     # The locked Playwright installer requires a supported browser host OS.
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
       id-token: write
     env:
       USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v4
+
+      - name: Start CI performance capture
+        if: env.CI_PERFORMANCE_CAPTURE == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/start-ci-performance
+        with:
+          turbo-summaries: 'true'
 
       - name: Install locked project tools
         uses: jdx/mise-action@v5
@@ -196,6 +234,7 @@ jobs:
         run: make install
 
       - name: Set up Vercel Remote Cache
+        id: remote-cache
         if: env.USE_VERCEL_CACHE == 'true'
         uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
         with:
@@ -216,3 +255,13 @@ jobs:
         env:
           TURBO_TOKEN: ''
           TURBO_TEAM: ''
+
+      - name: Finish CI performance capture
+        if: always() && env.CI_PERFORMANCE_CAPTURE == 'true' && steps.checkout.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/finish-ci-performance
+        with:
+          job-name: Container E2E Tests
+          turbo-summaries: 'true'
+          turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
+          turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}

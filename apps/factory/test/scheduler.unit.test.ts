@@ -3015,6 +3015,96 @@ it('publishes an independent rebase while retained recovery capacity is unknown'
   }
 });
 
+it('retries an implementation after observing that another job has freed a slot', async () => {
+  const releaseObservation = Effect.runSync(Deferred.make<void>());
+  const releaseRebase = Effect.runSync(Deferred.make<void>());
+  const firstStarted = Effect.runSync(Deferred.make<void>());
+  const secondInspected = Effect.runSync(Deferred.make<void>());
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: () => Deferred.await(releaseRebase).pipe(Effect.as({ kind: 'pending' })),
+    }
+  );
+  try {
+    const state = factory.snapshot();
+    const prior = { issue: 3, base, includeCodeFromIssues: [], context: '' };
+    factory.statuses.set(3, {
+      kind: 'job',
+      intent: {
+        ...prior,
+        id: '3',
+        branch: 'factory/3',
+        expectedStage: 'implementation',
+        issueUrl: issue(3).url,
+        createdAt: 0,
+      },
+      elapsedMs: 0,
+      execution: { kind: 'absent' },
+      delivery: { stage: 'ci', ready: true, landed: false, commit: base },
+    });
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          concurrency: 2,
+          allowance: 3,
+          admissions: [prior],
+          actions: [
+            { state: 'queued', action: implementationAction('first', 1) },
+            { state: 'queued', action: implementationAction('second', 2) },
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'rebase',
+                reason: 'Move an unrelated PR',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.gateStatus((issue) => (issue === 3 ? Deferred.await(releaseObservation) : Effect.void));
+    factory.gateLaunch((issue) =>
+      issue === 1 ? Deferred.succeed(firstStarted, undefined).pipe(Effect.asVoid) : Effect.void
+    );
+    factory.gateInspection((issue) =>
+      issue === 2
+        ? Deferred.await(firstStarted).pipe(
+            Effect.andThen(Deferred.succeed(secondInspected, undefined)),
+            Effect.asVoid
+          )
+        : Effect.void
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await Effect.runPromise(Deferred.await(secondInspected).pipe(Effect.timeout('2 seconds')));
+      expect(factory.launches).toEqual([1]);
+      await Effect.runPromise(Deferred.succeed(releaseObservation, undefined));
+      await vi.waitFor(() => {
+        expect(factory.launches).toEqual([1, 2]);
+        expect(factory.snapshot().actions).toMatchObject([
+          { action: { id: 'first' }, state: 'running' },
+          { action: { id: 'second' }, state: 'running' },
+          { action: { id: 'rebase' }, state: 'queued' },
+        ]);
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseObservation, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseRebase, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
 it('starts on an eligible rebased stack while both included jobs wait for current CI', async () => {
   const lower = 'b'.repeat(40);
   const tip = 'c'.repeat(40);

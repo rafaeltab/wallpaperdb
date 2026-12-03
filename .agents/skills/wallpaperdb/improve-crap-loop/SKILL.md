@@ -23,13 +23,15 @@ NOTE: these commands may already exist, you might just have to note them down fo
 Record baseline CRAP scores. Reuse the same measurement setup.
 Verify the tests for the current workspace are all passing, if they're not skip the current workspace, and inform the user of the failing test.
 
+Use a faster test command if it gives the same CRAP report as the full suite. Run the full CRAP check before publishing the PR.
+
 ## Improvement loop
 
-1. Pick a function above the max. Skip targets with no worthwhile change. Move to the next workspace when no eligible targets remain.
-2. Identify why its score is high.
+1. Pick a function above the max. Group related functions if one change can improve their scores. Skip targets with no worthwhile change. Move to the next workspace when no eligible targets remain.
+2. Identify why the score is high for each target.
 3. Apply the strategy for the cause and run local checks.
 4. Commit locally and run $code-review against the parent commit. Fix in-scope findings.
-5. After review, rerun the checks and recalculate CRAP. Require a lower score for the target or its highest-scoring replacement. For a deletion, confirm the target is gone.
+5. After review, rerun the checks and recalculate CRAP. Require a lower score for each target or its highest-scoring replacement. For a deletion, confirm the target is gone.
 6. If validation passes, amend the commit with the before and after scores or the confirmed deletion, then push. If validation fails, fix the iteration or set it aside and resume from the last accepted commit.
 7. Refresh the list from the latest accepted report, including any new functions above the maximum.
 
@@ -51,7 +53,7 @@ Verify the tests for the current workspace are all passing, if they're not skip 
 
 1. Use 3 subagents to prepare a code design that would be better suited
 2. Use an independent review subagent to review the prepared designs, and choose the best one, or request the creation of a new one (for example, combining good elements from 2 designs).
-3. Implement that design using TDD at the seams described in the testing glossary (NOTE: there might already be enough tests to fully verify everything) see writing tests section.
+3. Implement the design using TDD and the Choose test seams section of $testing. Use existing tests where they cover the behavior. Follow [Writing tests](#writing-tests) for gaps.
 
 ### Lack of coverage
 

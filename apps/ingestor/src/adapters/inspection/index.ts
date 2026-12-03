@@ -1,9 +1,32 @@
 import { createHash } from 'node:crypto';
 import { recordHistogram } from '@wallpaperdb/core/telemetry';
 import { Clock, Effect, Layer } from 'effect';
-import { fileTypeFromBuffer } from 'file-type';
+import { fileTypeFromBuffer, type FileTypeResult } from 'file-type';
 import sharp from 'sharp';
-import { ContentInspection, type ValidationLimits } from '../../capabilities/ingestion/index.js';
+import {
+  ContentInspection,
+  type ValidationLimits,
+  type ValidationRejection,
+} from '../../capabilities/ingestion/index.js';
+
+function classifyImageSignature(
+  detected: FileTypeResult | undefined,
+  declaredMimeType: string,
+  fileSizeBytes: number,
+  limits: ValidationLimits
+): ValidationRejection | { _tag: 'DetectedImage'; mimeType: string; extension: string } {
+  const detectedMimeType = detected?.mime;
+  const isApng = detectedMimeType === 'image/apng';
+  const mimeType = isApng ? 'image/png' : (detectedMimeType ?? declaredMimeType);
+  const fileType = mimeType.startsWith('image/') ? 'image' : 'video';
+  const maxFileSizeBytes = fileType === 'image' ? limits.maxFileSizeImage : limits.maxFileSizeVideo;
+  if (fileSizeBytes > maxFileSizeBytes)
+    return { _tag: 'TooLarge', fileType, fileSizeBytes, maxFileSizeBytes };
+  if (!detected || !limits.allowedFormats.includes(mimeType) || fileType !== 'image')
+    return { _tag: 'InvalidFormat', mimeType };
+  if (isApng) return { _tag: 'UnsupportedAnimation' };
+  return { _tag: 'DetectedImage', mimeType, extension: detected.ext };
+}
 
 class ImageInspection implements ContentInspection {
   readonly inspect = Effect.fn('ingestion.inspect')(function* (
@@ -19,21 +42,9 @@ class ImageInspection implements ContentInspection {
       Effect.tapError((cause) => Effect.logDebug('File signature could not be decoded', { cause })),
       Effect.catch(() => Effect.succeed(undefined))
     );
-    const mimeType =
-      detected?.mime === 'image/apng' ? 'image/png' : (detected?.mime ?? declaredMimeType);
-    const fileType = mimeType.startsWith('image/') ? 'image' : 'video';
-    const maxFileSizeBytes =
-      fileType === 'image' ? limits.maxFileSizeImage : limits.maxFileSizeVideo;
-    if (bytes.byteLength > maxFileSizeBytes)
-      return {
-        _tag: 'TooLarge',
-        fileType,
-        fileSizeBytes: bytes.byteLength,
-        maxFileSizeBytes,
-      } as const;
-    if (!detected || !limits.allowedFormats.includes(mimeType) || fileType !== 'image')
-      return { _tag: 'InvalidFormat', mimeType } as const;
-    if (detected.mime === 'image/apng') return { _tag: 'UnsupportedAnimation' } as const;
+    const signature = classifyImageSignature(detected, declaredMimeType, bytes.byteLength, limits);
+    if (signature._tag !== 'DetectedImage') return signature;
+    const { mimeType, extension } = signature;
     const metadataStarted = yield* Clock.currentTimeMillis;
     const dimensions = yield* Effect.tryPromise({
       try: () => sharp(bytes, { limitInputPixels: 268402689, sequentialRead: true }).metadata(),
@@ -74,7 +85,7 @@ class ImageInspection implements ContentInspection {
         height: dimensions.height,
         fileSizeBytes: bytes.byteLength,
         contentHash,
-        extension: detected.ext,
+        extension,
       },
     } as const;
   });

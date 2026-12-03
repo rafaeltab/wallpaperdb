@@ -1,7 +1,7 @@
 import { Deferred, Effect, Fiber, Semaphore } from 'effect';
 import type { Start, Status, Unavailable } from '../job/index.js';
-import type { ActionRecord } from './action-contract.js';
-import { failAction, includedIssues } from './action-plan.js';
+import type { ActionRecord, ImplementationAction } from './action-contract.js';
+import { failAction, includedIssues, isImplementation } from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
 import type { ScheduleStatus, ScheduleStore } from './contract.js';
 import { locallyBlocked } from './implementation.js';
@@ -108,7 +108,7 @@ export function actionScheduler({
           jobsByIssue.set(admission.issue, { admission, job });
           outstanding -= 1;
         });
-      const run = (action: ActionRecord['action'], admission: Start, observedJob?: Status) =>
+      const run = (action: ImplementationAction, admission: Start, observedJob?: Status) =>
         Effect.gen(function* () {
           const result = yield* runner
             .run(action, admission, !(yield* store.read()).paused, observedJob)
@@ -126,9 +126,9 @@ export function actionScheduler({
           }
         });
       const runningById = new Map(
-        records
-          .filter((record) => record.state === 'running')
-          .map(({ action }) => [action.id, action])
+        records.flatMap(({ state, action }) =>
+          state === 'running' && isImplementation(action) ? [[action.id, action] as const] : []
+        )
       );
       const refresh = Effect.forEach(
         refreshJobs ? admissions : [],
@@ -175,12 +175,13 @@ export function actionScheduler({
             records.filter((record) => record.state === 'published').map(({ action }) => action.id)
           );
           const remaining = new Map(
-            records
-              .filter(
-                ({ state, action }) =>
-                  state === 'queued' && action.dependsOn.every((id) => published.has(id))
-              )
-              .map(({ action }) => [action.id, { action, included: includedIssues(action) }])
+            records.flatMap(({ state, action }) =>
+              state === 'queued' &&
+              isImplementation(action) &&
+              action.dependsOn.every((id) => published.has(id))
+                ? [[action.id, { action, included: includedIssues(action) }] as const]
+                : []
+            )
           );
           const nextReady = queueAccess.withPermits(1)(
             Effect.gen(function* () {
@@ -250,6 +251,66 @@ export function actionScheduler({
           yield* Fiber.joinAll(launches);
         })
       );
-      yield* Effect.all([refresh, queued, released], { concurrency: 'unbounded', discard: true });
+      const rebases = Effect.gen(function* () {
+        const deferred = new Set<string>();
+        for (;;) {
+          const state = yield* store.read();
+          if (state.paused) return;
+          const plan = state.actions ?? [];
+          const published = new Set(
+            plan.filter((record) => record.state === 'published').map(({ action }) => action.id)
+          );
+          const candidate = plan.find(
+            ({ state, action }) =>
+              action.kind === 'rebase' &&
+              (state === 'queued' || state === 'running') &&
+              !deferred.has(action.id) &&
+              action.dependsOn.every((id) => published.has(id))
+          );
+          if (!candidate || candidate.action.kind !== 'rebase') return;
+          const { action } = candidate;
+          const outcome = yield* runner
+            .rebase(action, plan, candidate.state === 'running' ? candidate.progress : undefined)
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning('Rebase outcome remains uncertain', {
+                  id: action.id,
+                  operation: error.operation,
+                }).pipe(Effect.as({ kind: 'pending' as const }))
+              )
+            );
+          if (outcome.kind === 'pending') {
+            deferred.add(action.id);
+          } else if (outcome.kind === 'checkpoint') {
+            for (;;) {
+              const current = yield* store.read();
+              if (
+                !current.actions?.some(
+                  (record) => record.action.id === action.id && record.state === candidate.state
+                )
+              )
+                break;
+              if (
+                yield* store.save({
+                  ...current,
+                  revision: current.revision + 1,
+                  actions: current.actions?.map((record) =>
+                    record.action.id === action.id
+                      ? { action, state: 'running' as const, progress: outcome.progress }
+                      : record
+                  ),
+                })
+              )
+                break;
+            }
+          } else {
+            yield* updateAction(action.id, outcome);
+          }
+        }
+      });
+      yield* Effect.all([refresh, queued, released, rebases], {
+        concurrency: 'unbounded',
+        discard: true,
+      });
     });
 }

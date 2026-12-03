@@ -1,4 +1,4 @@
-export { RebaseHosting, RebaseSource, branchName } from './contract.js';
+export { RebaseHosting, RebaseSource, validBranchName } from './contract.js';
 export type { CheckEvidence, PullComparison, ReplayComparison } from './contract.js';
 export { ManagedRebase, ManagedRebaseLive, managedRebase } from './implementation.js';
 export type {

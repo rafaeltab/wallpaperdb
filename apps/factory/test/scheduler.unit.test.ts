@@ -1,3 +1,4 @@
+import { ManagedRebase } from '../src/capabilities/rebase/index.js';
 import { controlledPlanningSafetyLayer } from './fixtures/planning-safety.js';
 import { Time, ExecutionConfiguration } from '../src/capabilities/job/index.js';
 import { Effect, Layer, ManagedRuntime, Deferred } from 'effect';
@@ -18,6 +19,7 @@ import {
   ScheduleObservations,
   JobPool,
   type PlanningIssue,
+  type ImplementationAction,
   type ProposedAction,
   type ScheduleStatus,
 } from '../src/capabilities/plan/index.js';
@@ -40,7 +42,8 @@ const issue = (number: number): PlanningIssue => ({
 });
 function fixture(
   hooks?: { read: () => void; propose: (deadline?: number) => void },
-  permissions: PermissionObservations = {}
+  permissions: PermissionObservations = {},
+  rebase?: ManagedRebase
 ) {
   const persisted = controlledScheduleStore((issue, generation) => {
     const status = statuses.get(issue);
@@ -330,6 +333,7 @@ function fixture(
   );
   const discoveryDeps = PlanningDiscoveryLive.pipe(Layer.provideMerge(deps));
   const layers = SchedulerLive.pipe(
+    Layer.provide(rebase ? Layer.succeed(ManagedRebase, rebase) : Layer.empty),
     Layer.provide(Layer.succeed(StartupPermissions, assessPermissions(permissions))),
     Layer.provide(controlledPlanningSafetyLayer),
     Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(0) })),
@@ -1741,7 +1745,7 @@ const implementationAction = (
   id: string,
   issue: number,
   dependsOn: readonly string[] = []
-): ProposedAction => ({
+): ImplementationAction => ({
   id,
   issue,
   kind: 'implement',
@@ -2195,3 +2199,67 @@ it.each([
     }
   }
 );
+
+it('uses a published rebase result as the destination of the next PR before CI is ready', async () => {
+  const firstHead = 'b'.repeat(40);
+  const secondHead = 'c'.repeat(40);
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, destination }) =>
+        Effect.succeed({
+          kind: 'published',
+          result: {
+            pr: topic.pr,
+            url: `https://github.com/rafaeltab/wallpaperdb/pull/${topic.pr}`,
+            head: topic.pr === 42 ? firstHead : secondHead,
+            branch: `issue-${topic.pr}`,
+            previousHead: topic.head,
+            previousTarget: 'main',
+            target: destination.kind === 'branch' ? destination.branch : `issue-${destination.pr}`,
+            onto: destination.kind === 'branch' ? base : destination.head,
+            previousChecks: [],
+          },
+        }),
+    }
+  );
+  factory.setAvailableCode(
+    [
+      { issue: 3, pr: 42, commit: base },
+      { issue: 4, pr: 43, commit: base },
+    ],
+    42
+  );
+  factory.proposeActions([
+    {
+      kind: 'rebase',
+      id: 'first-rebase',
+      reason: 'Move the predecessor',
+      dependsOn: [],
+      topic: { kind: 'pr', pr: 42, head: base },
+      destination: { kind: 'branch', branch: 'main' },
+    },
+    {
+      kind: 'rebase',
+      id: 'second-rebase',
+      reason: 'Rebase on its published head',
+      dependsOn: ['first-rebase'],
+      topic: { kind: 'pr', pr: 43, head: base },
+      destination: { kind: 'action', id: 'first-rebase' },
+    },
+  ]);
+  try {
+    const snapshot = await factory.run((scheduler) => scheduler.tick(base));
+    expect(snapshot.state.actions).toMatchObject([
+      { state: 'published', result: { pr: 42, head: firstHead } },
+      {
+        state: 'published',
+        result: { pr: 43, head: secondHead, rebase: { target: 'issue-42', onto: firstHead } },
+      },
+    ]);
+    expect(snapshot.state.admissions).toEqual([]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});

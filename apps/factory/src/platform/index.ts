@@ -39,4 +39,4 @@ export { githubRequestBudget } from './schema.js';
 export { planningSafety, planningNotices, planningDeadlineFailures } from './schema.js';
 export { acquireCycle } from './cycle-lock.js';
 export { executionSettingsSchema, observedExecutionSchema } from './execution-schema.js';
-export { implementationActionSchema } from './action-schemas.js';
+export { proposedActionSchema } from './action-schemas.js';

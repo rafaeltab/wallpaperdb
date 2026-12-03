@@ -47,4 +47,12 @@ export interface RebaseSource {
 }
 export const RebaseSource = Context.Service<RebaseSource>('wallpaperdb.factory.RebaseSource');
 
-export const branchName = /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/;
+export function validBranchName(value: string) {
+  return (
+    value.length <= 255 &&
+    /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(value) &&
+    !value.includes('..') &&
+    !value.endsWith('.') &&
+    value.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'))
+  );
+}

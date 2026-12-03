@@ -1,4 +1,4 @@
-import { includedIssues, validateAdditions } from './action-plan.js';
+import { includedIssues, isImplementation, validateAdditions } from './action-plan.js';
 import { Clock, Effect, Layer, Option, Schedule } from 'effect';
 import { Time, Unavailable, type Status } from '../job/index.js';
 import {
@@ -88,7 +88,10 @@ function semanticReason(item: Proposal['selected'][number], input: PlanningInput
   if (input.admissions?.includes(item.issue)) return 'Already admitted';
   if (
     input.actionPlan?.some(
-      (record) => record.state !== 'failed' && record.action.issue === item.issue
+      (record) =>
+        record.state !== 'failed' &&
+        isImplementation(record.action) &&
+        record.action.issue === item.issue
     )
   )
     return 'Issue already has an accepted action';
@@ -154,7 +157,7 @@ export function validate(proposal: Proposal, input: PlanningInput) {
 function validateActionProposal(proposal: Proposal, input: PlanningInput) {
   const additions = proposal.additions ?? [];
   const invalid = validateAdditions(proposal, input);
-  const selected = additions.map((action) => ({
+  const selected = additions.filter(isImplementation).map((action) => ({
     issue: action.issue,
     reason: action.reason,
     includeCodeFromIssues: includedIssues(action),
@@ -280,8 +283,9 @@ export const PlanLive = Layer.effect(
             }
             const unavailable = validated.selected.length
               ? yield* Effect.forEach(validated.selected, (selection, index) =>
-                  Effect.map(verify(selection, proposal.additions?.[index]), (reason) =>
-                    reason ? { issue: selection.issue, reason } : undefined
+                  Effect.map(
+                    verify(selection, proposal.additions?.filter(isImplementation)[index]),
+                    (reason) => (reason ? { issue: selection.issue, reason } : undefined)
                   )
                 )
               : [];
@@ -299,10 +303,12 @@ export const PlanLive = Layer.effect(
             // An empty validated selection is not evidence of an empty proposal.
             // Invalid or unverifiable selected work must remain unknown.
             const proposedCount = proposal.selected.length + (proposal.additions?.length ?? 0);
-            if (validated.selected.length === proposedCount)
+            const acceptedCount =
+              'additions' in validated ? validated.additions.length : validated.selected.length;
+            if (acceptedCount === proposedCount)
               activity = {
                 assessment: {
-                  outcome: validated.selected.length ? 'eligible' : 'no-eligible',
+                  outcome: acceptedCount ? 'eligible' : 'no-eligible',
                   observedAt: yield* now(),
                   startedAt,
                 },
@@ -397,7 +403,10 @@ function boundedInput(input: PlanningInput): PlanningInput {
       !exclusion(issue) &&
       !input.admissions?.includes(issue.number) &&
       !input.actionPlan?.some(
-        (record) => record.state !== 'failed' && record.action.issue === issue.number
+        (record) =>
+          record.state !== 'failed' &&
+          isImplementation(record.action) &&
+          record.action.issue === issue.number
       ) &&
       !knownJobs(input).some((job) => job.kind === 'job' && job.intent.issue === issue.number)
   ).length;

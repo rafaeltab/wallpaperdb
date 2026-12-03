@@ -45,6 +45,7 @@ export async function completionFixture(
   let handbackVerified = false;
   let lost = false;
   let inspectFailed = false;
+  let checkoutUnverified = false;
   let publicationUnavailable = false;
   let publicationAbsent = false;
   const sends: StageRequest[] = [];
@@ -105,8 +106,15 @@ export async function completionFixture(
               Effect.sync(() => {
                 interrupts.push(threadId);
               }),
-            observe: (intent, stage) =>
-              launch && !launch.discoveryAvailable && !stage
+            observe: (intent, stage) => {
+              if (checkoutUnverified)
+                return Effect.succeed({
+                  kind: 'unverified' as const,
+                  threadId: 'owner',
+                  status: observationStatus ?? (idle ? 'completed' : 'running'),
+                  run: { id: `run-${run}`, ordinal: run },
+                });
+              return launch && !launch.discoveryAvailable && !stage
                 ? Effect.succeed({ kind: 'ambiguous' as const })
                 : Effect.succeed({
                     kind: 'found' as const,
@@ -121,7 +129,8 @@ export async function completionFixture(
                     worktree: '/owner',
                     branch: intent.branch,
                     model: 'gpt-6.1-sol',
-                  }),
+                  });
+            },
             inspectStage: (_intent, stage) =>
               Effect.suspend(() => {
                 observationStatus = observationAfterInspection ?? observationStatus;
@@ -203,6 +212,7 @@ export async function completionFixture(
       rejection?: StageEvidence['rejection'];
       lost?: boolean;
       inspectFailed?: boolean;
+      checkoutUnverified?: boolean;
       publicationUnavailable?: boolean;
       publicationAbsent?: boolean;
       run?: number;
@@ -233,6 +243,7 @@ export async function completionFixture(
       clean = change.clean ?? clean;
       lost = change.lost ?? lost;
       inspectFailed = change.inspectFailed ?? inspectFailed;
+      checkoutUnverified = change.checkoutUnverified ?? checkoutUnverified;
       publicationUnavailable = change.publicationUnavailable ?? publicationUnavailable;
       publicationAbsent = change.publicationAbsent ?? publicationAbsent;
       run = change.run ?? run;

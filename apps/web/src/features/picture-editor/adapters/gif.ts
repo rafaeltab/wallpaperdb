@@ -135,68 +135,76 @@ async function gifPictureAttempt(
   const frames: PictureEncodedFrame[] = [];
   const durations: number[] = [];
   let encodedBytes = 0;
+
+  function initializeCanvases(value: Extract<PictureGifStep, { kind: 'size' }>) {
+    source = canvas(value.width, value.height, offscreen);
+    output = canvas(job.policy.output.width, job.policy.output.height, offscreen);
+    sourceContext = context(source);
+    outputContext = context(output);
+    if (!sourceContext || !outputContext) throw new Error('Unable to create the picture canvas.');
+    outputContext.imageSmoothingQuality = 'high';
+  }
+
+  async function retainFrame(value: Extract<PictureGifStep, { kind: 'frame' }>, duration: number) {
+    if (
+      frames.length > 0 &&
+      (frames.length + 1) * job.policy.output.width * job.policy.output.height * 4 >
+        limits.maxDecodedBytes
+    )
+      throw new OutputFrameLimitError('This GIF exceeds the decoded byte limit.');
+    const frameCanvas = await renderFrame(value);
+    signal.throwIfAborted();
+    const blob = await encode(
+      frameCanvas,
+      'image/webp',
+      quality === undefined ? undefined : quality / 100
+    );
+    signal.throwIfAborted();
+    if (blob.type !== 'image/webp')
+      throw new Error('This browser cannot encode WebP pictures. Try another browser.');
+    const retainedLimit = Math.max(
+      limits.maxDecodedBytes,
+      job.policy.maxOutputBytes,
+      job.policy.output.width * job.policy.output.height * 4
+    );
+    if (blob.size > retainedLimit - encodedBytes)
+      throw new Error('This GIF exceeds the decoded byte limit.');
+    encodedBytes += blob.size;
+    frames.push({ bytes: new Uint8Array(await blob.arrayBuffer()), duration });
+    if (frames.length > 1 && !job.policy.animation.available)
+      throw new Error('Animated pictures are unavailable under the current picture rules.');
+  }
+
+  function validateCompletedAnimation(animated: boolean) {
+    if (animated && !job.policy.animation.available)
+      throw new Error('Animated pictures are unavailable under the current picture rules.');
+    if (
+      animated &&
+      frames.length * job.policy.output.width * job.policy.output.height * 4 >
+        limits.maxDecodedBytes
+    )
+      throw new OutputFrameLimitError('This GIF exceeds the decoded byte limit.');
+  }
+
   try {
     let step = decoder.next();
     while (!step.done) {
       await yieldPictureWork(signal, offscreen);
       const value = step.value;
       if (value.kind === 'size') {
-        source = canvas(value.width, value.height, offscreen);
-        output = canvas(job.policy.output.width, job.policy.output.height, offscreen);
-        sourceContext = context(source);
-        outputContext = context(output);
-        if (!sourceContext || !outputContext)
-          throw new Error('Unable to create the picture canvas.');
-        outputContext.imageSmoothingQuality = 'high';
+        initializeCanvases(value);
       } else if (value.kind === 'frame') {
         const index = durations.length;
         durations.push(value.duration);
         const duration = plan ? plan.get(index) : value.duration;
-        if (duration === undefined) {
-          step = decoder.next();
-          continue;
-        }
-        if (
-          frames.length > 0 &&
-          (frames.length + 1) * job.policy.output.width * job.policy.output.height * 4 >
-            limits.maxDecodedBytes
-        )
-          throw new OutputFrameLimitError('This GIF exceeds the decoded byte limit.');
-        const frameCanvas = await renderFrame(value);
-        signal.throwIfAborted();
-        const blob = await encode(
-          frameCanvas,
-          'image/webp',
-          quality === undefined ? undefined : quality / 100
-        );
-        signal.throwIfAborted();
-        if (blob.type !== 'image/webp')
-          throw new Error('This browser cannot encode WebP pictures. Try another browser.');
-        const retainedLimit = Math.max(
-          limits.maxDecodedBytes,
-          job.policy.maxOutputBytes,
-          job.policy.output.width * job.policy.output.height * 4
-        );
-        if (blob.size > retainedLimit - encodedBytes)
-          throw new Error('This GIF exceeds the decoded byte limit.');
-        encodedBytes += blob.size;
-        frames.push({ bytes: new Uint8Array(await blob.arrayBuffer()), duration });
-        if (frames.length > 1 && !job.policy.animation.available)
-          throw new Error('Animated pictures are unavailable under the current picture rules.');
+        if (duration !== undefined) await retainFrame(value, duration);
       }
       step = decoder.next();
     }
     signal.throwIfAborted();
     if (!source || !output || !frames.length) throw new Error('Unable to decode this GIF picture.');
     await yieldPictureWork(signal, offscreen);
-    if (step.value.animated && !job.policy.animation.available)
-      throw new Error('Animated pictures are unavailable under the current picture rules.');
-    if (
-      step.value.animated &&
-      frames.length * job.policy.output.width * job.policy.output.height * 4 >
-        limits.maxDecodedBytes
-    )
-      throw new OutputFrameLimitError('This GIF exceeds the decoded byte limit.');
+    validateCompletedAnimation(step.value.animated);
     const blob = await encodeGifResult(job, output, frames, step.value, quality, signal);
     signal.throwIfAborted();
     return {
@@ -217,6 +225,35 @@ async function gifPictureAttempt(
   }
 }
 
+function requireGifLimits(limits: PictureDecodedLimits | undefined): PictureDecodedLimits {
+  if (
+    !limits ||
+    ![limits.maxPixels, limits.maxDecodedBytes].every(
+      (value) => Number.isSafeInteger(value) && value > 0
+    )
+  )
+    throw new Error('Picture resource limits are unavailable. Refresh your Profile and try again.');
+  return limits;
+}
+
+async function previewGif(
+  job: Extract<PictureJob, { action: 'preview' }>,
+  bytes: Uint8Array,
+  limits: PictureDecodedLimits,
+  signal: AbortSignal,
+  offscreen: boolean
+): Promise<Extract<PictureJobResult, { ok: true }>> {
+  let dimensions: PictureDimensions | undefined;
+  // Validate every frame before letting the browser animate the local source.
+  for (const step of decodePictureGif(bytes, limits)) {
+    await yieldPictureWork(signal, offscreen);
+    if (step.kind === 'size') dimensions = { width: step.width, height: step.height };
+  }
+  signal.throwIfAborted();
+  if (!dimensions) throw new Error('Unable to decode this GIF picture.');
+  return { ok: true, blob: job.file.slice(0, job.file.size, 'image/gif'), ...dimensions };
+}
+
 /** Both the worker and cooperative UI fallback own all fitting attempts for one source. */
 export async function gifPictureJob(
   job: PictureJob,
@@ -226,29 +263,12 @@ export async function gifPictureJob(
   const header = new Uint8Array(await job.file.slice(0, 6).arrayBuffer());
   signal.throwIfAborted();
   if (!['GIF87a', 'GIF89a'].includes(String.fromCharCode(...header))) return undefined;
-  const limits = job.limits;
-  if (
-    !limits ||
-    ![limits.maxPixels, limits.maxDecodedBytes].every(
-      (value) => Number.isSafeInteger(value) && value > 0
-    )
-  )
-    throw new Error('Picture resource limits are unavailable. Refresh your Profile and try again.');
+  const limits = requireGifLimits(job.limits);
   if (job.file.size > pictureGifSourceByteLimit)
     throw new Error('This GIF exceeds the 50 MiB source file limit.');
   const bytes = new Uint8Array(await job.file.arrayBuffer());
   signal.throwIfAborted();
-  if (job.action === 'preview') {
-    let dimensions: PictureDimensions | undefined;
-    // Validate every frame before letting the browser animate the local source.
-    for (const step of decodePictureGif(bytes, limits)) {
-      await yieldPictureWork(signal, offscreen);
-      if (step.kind === 'size') dimensions = { width: step.width, height: step.height };
-    }
-    signal.throwIfAborted();
-    if (!dimensions) throw new Error('Unable to decode this GIF picture.');
-    return { ok: true, blob: job.file.slice(0, job.file.size, 'image/gif'), ...dimensions };
-  }
+  if (job.action === 'preview') return previewGif(job, bytes, limits, signal, offscreen);
   let quality = job.policy.encoding.animationQuality;
   const minimumQuality = Math.min(20, quality);
   let durations: number[] = [];
@@ -281,39 +301,43 @@ export async function gifPictureJob(
     if (quality === minimumQuality) break;
     quality = Math.max(minimumQuality, quality - 20);
   }
-  let previous = pictureAnimationFramePlan(durations, 0);
-  let usablePlan = false;
-  for (const interval of [40, 50]) {
-    const plan = pictureAnimationFramePlan(durations, interval);
-    if (
-      plan.length === previous.length &&
-      plan.every(
-        (frame, index) =>
-          frame.index === previous[index].index && frame.duration === previous[index].duration
+  return fitReducedFrames(job);
+
+  async function fitReducedFrames(processJob: Extract<PictureJob, { action: 'process' }>) {
+    let previous = pictureAnimationFramePlan(durations, 0);
+    let usablePlan = false;
+    for (const interval of [40, 50]) {
+      const plan = pictureAnimationFramePlan(durations, interval);
+      if (
+        plan.length === previous.length &&
+        plan.every(
+          (frame, index) =>
+            frame.index === previous[index].index && frame.duration === previous[index].duration
+        )
       )
-    )
-      continue;
-    previous = plan;
-    if (
-      plan.length * job.policy.output.width * job.policy.output.height * 4 >
-      limits.maxDecodedBytes
-    )
-      continue;
-    usablePlan = true;
-    await yieldPictureWork(signal, offscreen);
-    const attempt = await gifPictureAttempt(
-      job,
-      signal,
-      offscreen,
-      bytes,
-      limits,
-      minimumQuality,
-      new Map(plan.map(({ index, duration }) => [index, duration]))
+        continue;
+      previous = plan;
+      if (
+        plan.length * processJob.policy.output.width * processJob.policy.output.height * 4 >
+        limits.maxDecodedBytes
+      )
+        continue;
+      usablePlan = true;
+      await yieldPictureWork(signal, offscreen);
+      const attempt = await gifPictureAttempt(
+        processJob,
+        signal,
+        offscreen,
+        bytes,
+        limits,
+        minimumQuality,
+        new Map(plan.map(({ index, duration }) => [index, duration]))
+      );
+      if (attempt.result.blob.size <= processJob.policy.maxOutputBytes) return attempt.result;
+    }
+    if (frameLimitError && !usablePlan) throw frameLimitError;
+    throw new Error(
+      `Processed animation cannot fit the ${processJob.policy.maxOutputBytes.toLocaleString()} byte limit. Choose another picture.`
     );
-    if (attempt.result.blob.size <= job.policy.maxOutputBytes) return attempt.result;
   }
-  if (frameLimitError && !usablePlan) throw frameLimitError;
-  throw new Error(
-    `Processed animation cannot fit the ${job.policy.maxOutputBytes.toLocaleString()} byte limit. Choose another picture.`
-  );
 }

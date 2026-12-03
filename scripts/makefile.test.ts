@@ -43,13 +43,14 @@ function output(...args: string[]) {
 	return result.stdout;
 }
 function plannedTask(target: string, workspace: string, taskName: string) {
+	const packageName = workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
 	const result = spawnSync(
 		"make",
 		[
 			"--no-print-directory",
 			target,
 			`PACKAGE=${workspace}`,
-			`TURBO_FLAGS=--filter=@wallpaperdb/${workspace} --dry=json`,
+			`TURBO_FLAGS=--filter=${packageName} --dry=json`,
 		],
 		{ encoding: "utf8", env },
 	);
@@ -57,7 +58,7 @@ function plannedTask(target: string, workspace: string, taskName: string) {
 	const plan = JSON.parse(result.stdout);
 	const task = plan.tasks.find(
 		(entry: { taskId: string }) =>
-			entry.taskId === `@wallpaperdb/${workspace}#${taskName}`,
+			entry.taskId === `${packageName}#${taskName}`,
 	);
 	expect(task, `${workspace} must plan ${taskName}`).toBeTruthy();
 	return task;
@@ -306,6 +307,15 @@ test("shared tooling is invoked through the scripts workspace", () => {
 	).toBeTruthy();
 	expect(output("crap")).toMatch(/run crap .*--concurrency=1/);
 });
+
+test.each(["root", "scripts"])(
+	"lint for %s includes the root Turbo configuration check",
+	(workspace) => {
+		expect(plannedTask("lint", workspace, "lint").dependencies).toContain(
+			"//#lint:turbo-config",
+		);
+	},
+);
 
 test("local infrastructure owns its stream setup test", () => {
 	const task = plannedTask("test-unit", "infra-local", "test:unit");

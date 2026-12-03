@@ -1,0 +1,21 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "extends": false,
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/all/**"]
+    },
+    "test:integration": {
+      "cache": true,
+      "inputs": ["$TURBO_DEFAULT$"],
+      "outputs": ["coverage/integration/**"],
+      "dependsOn": ["build", "^build"],
+      "passThroughEnv": ["MISE_TRUSTED_CONFIG_PATHS", "MISE_LOCKED", "MISE_AUTO_INSTALL"]
+    },
+    "test:unit": {
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/unit/**"]
+    }
+  }
+}

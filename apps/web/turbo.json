@@ -9,6 +9,15 @@
         ".env.production",
         ".env.production.local"
       ]
+    },
+    "test:integration": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/pnpm-lock.yaml",
+        "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png"
+      ],
+      "outputs": ["coverage/integration/**"]
     }
   }
 }

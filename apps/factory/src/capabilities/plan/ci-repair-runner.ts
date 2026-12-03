@@ -37,17 +37,16 @@ export const CiRepairLive = Layer.effect(
             if (allowLaunch) yield* source.boundary(comparison.head, [comparison.head]);
             const current = yield* observe(comparison, repair);
             const failed = current.kind === 'failed' ? current : undefined;
-            const retained = observedRepairFailure(current)
-              ? yield* retainFailures(current)
-              : false;
+            const retained = observedRepairFailure(current) ? yield* retainFailures(current) : [];
+            const authorized =
+              allowLaunch &&
+              failed?.head === comparison.head &&
+              retained.length > 0 &&
+              (yield* authorizeLaunch());
             return {
-              allowLaunch:
-                allowLaunch &&
-                failed?.head === comparison.head &&
-                retained &&
-                (yield* authorizeLaunch()),
+              allowLaunch: authorized,
               trustedHead: failed?.author !== undefined && trustedAuthor(failed.author),
-              failingChecks: failed?.checks ?? [],
+              failingChecks: authorized ? retained : (failed?.checks ?? []),
             };
           });
           const resolved = yield* preflight.pipe(

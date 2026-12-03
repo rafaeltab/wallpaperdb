@@ -386,9 +386,13 @@ it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
           timeout: 5000,
         });
         // The launched worktree exists despite the lost CLI response.
-        expect(
-          (await host.calls()).filter((call) => call.binary === 't3' && call.args[1] === 'start')
-        ).toHaveLength(1);
+        const starts = (await host.calls()).filter(
+          (call) => call.binary === 't3' && call.args[1] === 'start'
+        );
+        expect(starts).toHaveLength(1);
+        expect(starts[0]?.args[3]).toContain(
+          `Assigned check names for this attempt: ${JSON.stringify(checks)}`
+        );
         const git = (...args: string[]) =>
           execFileSync('git', ['-C', host.repository, ...args], { encoding: 'utf8' }).trim();
         const rewritten = git(

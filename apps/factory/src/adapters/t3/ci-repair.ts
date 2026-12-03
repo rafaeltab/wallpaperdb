@@ -134,6 +134,7 @@ export function t3CiRepair(
                   ]),
               factoryCiInstructions(ignored, config.policyUrl()),
               executionInstructions(settings),
+              `Assigned check names for this attempt: ${JSON.stringify(failingChecks)}. Act only on these checks while they are applicable under the current saved policy.`,
               'Before editing or rerunning, confirm the open PR is still on the named comparison and a latest applicable check still fails. Use the existing rerun limits. Restrict changes to confirmed in-scope CI failures. Keep questions in this thread. Actual code repairs require applicable local validation and affected independent Standards, Spec and Defects review.',
               'Publish append-only fixes with the normal pre-push hook and an explicit lease on the last verified head. Immediately before each push, confirm the PR is open and still has the expected head, branch and base. If the lease or comparison changes, stop and report it. Push only the selected remote branch. Leave the PR open and unmerged.',
               'Before pushing the reviewed fix, retain it in this worktree branch so Factory can verify its association. For an isolated untrusted-head workflow, retain the verified fix OID in this worker branch without checking out or running untrusted code here.',

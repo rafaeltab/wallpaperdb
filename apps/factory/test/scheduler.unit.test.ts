@@ -99,6 +99,7 @@ function fixture(
   const snapshot = () => Effect.runSync(store.read());
   const preparations: number[] = [];
   let recoveries: NonNullable<ScheduleStatus['recoveries']> = [];
+  let recoveryGate: Effect.Effect<void> = Effect.void;
   let retainedBranches: readonly string[] = [];
   let prepared = false;
   let reconciliation: () => void = () => {};
@@ -240,7 +241,7 @@ function fixture(
             }),
     }),
     Layer.succeed(Issues, {
-      recoveries: () => Effect.sync(() => recoveries),
+      recoveries: () => recoveryGate.pipe(Effect.andThen(Effect.sync(() => recoveries))),
       retainedPublicationPending: (branches) =>
         Effect.sync(() => branches.some((branch) => retainedBranches.includes(branch))),
       reconcile: () => Effect.sync(() => reconciliation()),
@@ -357,6 +358,9 @@ function fixture(
     },
     setRecoveries: (values: NonNullable<ScheduleStatus['recoveries']>) => {
       recoveries = values;
+    },
+    gateRecoveries: (gate: Effect.Effect<void>) => {
+      recoveryGate = gate;
     },
     retainPublicationBranches: (branches: readonly string[]) => {
       retainedBranches = branches;
@@ -2841,6 +2845,171 @@ it('finds a durable receipt while all job status readers are held', async () => 
       await Effect.runPromise(Deferred.succeed(releaseStatuses, undefined));
       await ticking;
     }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('retries implementation admission when an independent rebase saves its checkpoint', async () => {
+  const attemptingAdmission = Effect.runSync(Deferred.make<void>());
+  const replayStarted = Effect.runSync(Deferred.make<void>());
+  const releaseReplay = Effect.runSync(Deferred.make<void>());
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: (_, progress) =>
+        progress
+          ? Deferred.succeed(replayStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseReplay)),
+              Effect.as({ kind: 'pending' })
+            )
+          : Deferred.await(attemptingAdmission).pipe(
+              Effect.as({
+                kind: 'checkpoint',
+                progress: {
+                  phase: 'pinned',
+                  comparison: {
+                    branch: 'unrelated-topic',
+                    boundary: base,
+                    expectedHead: base,
+                    previousTarget: 'old-base',
+                    target: 'main',
+                    onto: base,
+                    checks: [],
+                  },
+                },
+              })
+            ),
+    }
+  );
+  try {
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [
+            { state: 'queued', action: implementationAction('implementation', 1) },
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'rebase',
+                reason: 'Move an unrelated PR',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.beforeSave((next) =>
+      next.revision === state.revision + 2 &&
+      next.admissions.some((a) => a.actionId === 'implementation')
+        ? Deferred.succeed(attemptingAdmission, undefined).pipe(
+            Effect.andThen(Deferred.await(replayStarted))
+          )
+        : Effect.void
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await vi.waitFor(() => {
+        expect(factory.snapshot().actions).toMatchObject([
+          { action: { id: 'implementation' }, state: 'running' },
+          { action: { id: 'rebase' }, state: 'running' },
+        ]);
+        expect(factory.launches).toEqual([1]);
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(attemptingAdmission, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseReplay, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('publishes an independent rebase while retained recovery capacity is unknown', async () => {
+  const observingRecoveries = Effect.runSync(Deferred.make<void>());
+  const releaseRecoveries = Effect.runSync(Deferred.make<void>());
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic }) =>
+        Effect.succeed({
+          kind: 'published',
+          result: {
+            pr: topic.pr,
+            url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+            branch: 'unrelated-topic',
+            previousHead: topic.head,
+            head: topic.head,
+            previousTarget: 'old-base',
+            target: 'main',
+            onto: base,
+            previousChecks: [],
+          },
+        }),
+    }
+  );
+  try {
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [
+            { state: 'queued', action: implementationAction('implementation', 1) },
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'rebase',
+                reason: 'Move an unrelated PR',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.setRecoveries([
+      {
+        issue: 4,
+        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/44',
+        progress: 'Reviewing retained repair',
+        active: true,
+      },
+    ]);
+    factory.gateRecoveries(
+      Deferred.succeed(observingRecoveries, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseRecoveries))
+      )
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await Effect.runPromise(Deferred.await(observingRecoveries));
+      await vi.waitFor(() => {
+        expect(factory.snapshot().actions).toMatchObject([
+          { action: { id: 'implementation' }, state: 'queued' },
+          { action: { id: 'rebase' }, state: 'published', result: { pr: 42, head: base } },
+        ]);
+        expect(factory.launches).toEqual([]);
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseRecoveries, undefined));
+      await ticking;
+    }
+    expect(factory.launches).toEqual([]);
   } finally {
     await factory.runtime.dispose();
   }

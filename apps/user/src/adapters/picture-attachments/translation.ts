@@ -46,22 +46,35 @@ export function decodeConfirmation(bytes: Uint8Array): Confirmation {
   if (!parsed.success) return { kind: 'invalid' };
   const event = parsed.data;
   const { data: _data, ...context } = event;
-  if (event.type === 'asset.command.result') {
-    if (event.causationsource !== 'https://wallpaperdb/user') return { kind: 'invalid' };
-    const data = AssetCommandResultSchema.safeParse(event.data);
-    if (!data.success) return { kind: 'invalid' };
-    return {
-      kind: 'result',
-      context,
-      result: {
-        attachmentId: data.data.applicationReference,
-        commandId: data.data.commandId,
-        causationId: event.causationid,
-        outcome: data.data.outcome,
-        assetId: data.data.assetId,
-      },
-    };
-  }
+  return event.type === 'asset.command.result'
+    ? decodeCommandResult(event, context)
+    : decodeSourceConfirmation(event, context);
+}
+
+function decodeCommandResult(
+  event: z.infer<typeof envelope>,
+  context: ConfirmationContext
+): Confirmation {
+  if (event.causationsource !== 'https://wallpaperdb/user') return { kind: 'invalid' };
+  const data = AssetCommandResultSchema.safeParse(event.data);
+  if (!data.success) return { kind: 'invalid' };
+  return {
+    kind: 'result',
+    context,
+    result: {
+      attachmentId: data.data.applicationReference,
+      commandId: data.data.commandId,
+      causationId: event.causationid,
+      outcome: data.data.outcome,
+      assetId: data.data.assetId,
+    },
+  };
+}
+
+function decodeSourceConfirmation(
+  event: z.infer<typeof envelope>,
+  context: ConfirmationContext
+): Confirmation {
   const data = AssetSourceAcceptedSchema.safeParse(event.data);
   if (
     !data.success ||

@@ -173,6 +173,18 @@ export function publication(
         // Provider reads may outlive a settings save. Use the same rules as the recorder.
         const evidence =
           recorded ?? (ciEvidence.read ? await runInContext(ciEvidence.read, signal) : undefined);
+        const staleComparison =
+          observedAfterRevision !== undefined &&
+          evidence?.repairComparisons?.some(
+            (comparison) =>
+              comparison.pr === number &&
+              comparison.url === pr.url &&
+              comparison.branch === pr.headRefName &&
+              comparison.revision > observedAfterRevision &&
+              (comparison.retired ||
+                comparison.head !== pr.headRefOid ||
+                comparison.target !== pr.baseRefName)
+          );
         const lineage = evidence?.managedRebases
           ? lineageFor(evidence.managedRebases)
           : initialLineage;
@@ -193,7 +205,7 @@ export function publication(
         const manual = publicationManual(pr, latest?.target ?? base, landing.landed);
         return {
           ...identity,
-          ...((latest || recorded?.managedRepair) && { number, managedRebase: true as const }),
+          ...((latest || staleComparison) && { number, managedRebase: true as const }),
           ...(latest &&
             reviewedCommit && {
               reviewedCommit,
@@ -213,7 +225,7 @@ export function publication(
             failingNames,
             progress: await checkProgress(checks, workflow, signal),
           },
-          ready: ready(pr, passed) && !manual && !(recorded?.managedRepair && !latest),
+          ready: ready(pr, passed) && !manual && !staleComparison,
           ...landing,
           ...manualPublication(manual, landing.lifecycle),
         };

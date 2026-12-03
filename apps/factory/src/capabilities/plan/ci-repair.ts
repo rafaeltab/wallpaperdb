@@ -8,6 +8,7 @@ import {
   observedRepairFailure,
   workerVerifiedCi,
   type CiFailureEvidence,
+  type CiRepairComparisonEvidence,
   type ObservedCiFailure,
   type RepairObservation,
   type ScheduleState,
@@ -103,6 +104,32 @@ function repairSources(plan: readonly ActionRecord[]) {
       latest.set(source.comparison.pr, source);
   }
   return latest;
+}
+
+function comparisonRevision(source: RepairSource) {
+  return Math.max(
+    source.revision,
+    source.observedRevision ?? 0,
+    source.advancedRevision ?? 0,
+    source.confirmedRevision ?? 0
+  );
+}
+
+export function currentCiRepairComparisons(
+  plan: readonly ActionRecord[]
+): readonly CiRepairComparisonEvidence[] {
+  return [...repairSources(plan).values()].map((source) => {
+    const { pr, url, branch, head, target } = source.comparison;
+    return {
+      pr,
+      url,
+      branch,
+      head,
+      target,
+      revision: comparisonRevision(source),
+      retired: source.retired,
+    };
+  });
 }
 
 function knownRepairSource(
@@ -690,7 +717,6 @@ export function retainCiFailure(
     state: ScheduleState;
     record: ActionRecord | undefined;
     launchChecks: readonly string[];
-    managedRepair?: true;
   },
   Unavailable
 > {
@@ -704,24 +730,8 @@ export function retainCiFailure(
       const matchingHead =
         selected && matchesFailureHead(selected, observation) ? selected : undefined;
       const newerSelection =
-        selected &&
-        readAfter !== undefined &&
-        Math.max(
-          selected.revision,
-          selected.observedRevision ?? 0,
-          selected.advancedRevision ?? 0,
-          selected.confirmedRevision ?? 0
-        ) > readAfter;
-      const noRepair = {
-        state,
-        record: undefined,
-        launchChecks: [],
-        ...(newerSelection &&
-          matchingHead &&
-          (matchingHead.retired || matchingHead.comparison.target !== observation.target) && {
-            managedRepair: true as const,
-          }),
-      };
+        selected && readAfter !== undefined && comparisonRevision(selected) > readAfter;
+      const noRepair = { state, record: undefined, launchChecks: [] };
       const observedAt = observation.observedAtRevision;
       const passed = observedAt === undefined ? undefined : passingRevisions(plan);
       const checks = observation.checks.filter((name) => {

@@ -72,6 +72,7 @@ import {
   CiRepairLive,
   CiRepairWorker,
   ciFailureEvidence,
+  currentCiRepairComparisons,
   retainCiFailure,
   capacityOccupied,
   publishedRebases,
@@ -324,6 +325,7 @@ export async function startFactory(
       ignored: state.ignoredCiChecks ?? [],
       failures: ciFailureEvidence(state.actions ?? []),
       managedRebases: publishedRebases(state.actions ?? []),
+      repairComparisons: currentCiRepairComparisons(state.actions ?? []),
     });
     const ciEvidence = scheduleStore.read().pipe(Effect.map(ciSnapshot));
     const githubConfig = (
@@ -340,7 +342,7 @@ export async function startFactory(
           retainCiFailure(scheduleStore, failure, {
             verifyCurrent: verifyCiRepairComparison(read, failure),
           }),
-          ({ state, managedRepair }) => ({ ...ciSnapshot(state), managedRepair })
+          ({ state }) => ciSnapshot(state)
         ),
       prBase: configuration.FACTORY_PR_BASE,
       base: configuration.FACTORY_BASE,

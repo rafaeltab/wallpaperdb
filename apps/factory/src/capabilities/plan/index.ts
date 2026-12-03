@@ -50,5 +50,9 @@ export { publishedRebases, reservedRebaseBranches } from './action-plan.js';
 
 export { CiRepair, CiRepairChecks, CiRepairWorker } from './contract.js';
 export { CiRepairLive } from './ci-repair-runner.js';
-export { ciFailureEvidence, retainCiFailure } from './ci-repair.js';
-export type { CiFailureEvidence, ObservedCiFailure } from './contract.js';
+export { ciFailureEvidence, currentCiRepairComparisons, retainCiFailure } from './ci-repair.js';
+export type {
+  CiFailureEvidence,
+  CiRepairComparisonEvidence,
+  ObservedCiFailure,
+} from './contract.js';

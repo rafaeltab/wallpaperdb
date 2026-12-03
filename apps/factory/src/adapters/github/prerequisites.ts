@@ -7,9 +7,11 @@ import { command } from '../../platform/index.js';
 import {
   checkRollup,
   ciFailed,
+  hasNewerApplicableFailure,
   rebaseChecks,
   retainedApplicableChecks,
   retainedChecksPassed,
+  supersededCiComparison,
   usableChecks,
   type CiEvidence,
 } from './checks.js';
@@ -149,22 +151,21 @@ async function openPrerequisite(
   if (new Set(assertions.map((item) => item.pr)).size !== 1) return null;
   const assertion = assertions[0];
   if (!assertion) return null;
-  const observedAfterRevision =
-    config.recordCiFailure && config.ciRevision ? runSyncInContext(config.ciRevision) : undefined;
-  const current = pr.parse(
-    await gh(
-      [
-        'pr',
-        'view',
-        String(assertion.pr),
-        '--repo',
-        'rafaeltab/wallpaperdb',
-        '--json',
-        'url,headRefOid,headRefName,baseRefName,baseRefOid,state,mergeable,statusCheckRollup',
-      ],
-      signal
-    )
+  const observedAfterRevision = config.ciRevision ? runSyncInContext(config.ciRevision) : undefined;
+  const response = await gh(
+    [
+      'pr',
+      'view',
+      String(assertion.pr),
+      '--repo',
+      'rafaeltab/wallpaperdb',
+      '--json',
+      'url,headRefOid,headRefName,baseRefName,baseRefOid,state,mergeable,statusCheckRollup',
+    ],
+    signal
   );
+  const observedAtRevision = config.ciRevision ? runSyncInContext(config.ciRevision) : undefined;
+  const current = pr.parse(response);
   const readCi =
     config.ciEvidence ??
     Effect.map(config.ignoredCiChecks ?? Effect.succeed([]), (ignored) => ({
@@ -172,15 +173,6 @@ async function openPrerequisite(
       failures: [],
     }));
   let ci: CiEvidence | undefined;
-  const lineage =
-    current.baseRefName && current.state === 'OPEN'
-      ? rebaseLineage(rebases, {
-          pr: assertion.pr,
-          branch: current.headRefName,
-          head: current.headRefOid,
-          target: current.baseRefName,
-        })
-      : [];
   if (
     config.recordCiFailure &&
     current.state === 'OPEN' &&
@@ -189,9 +181,6 @@ async function openPrerequisite(
   ) {
     const failed = current.statusCheckRollup.filter(ciFailed);
     if (failed.length) {
-      const observedAtRevision = config.ciRevision
-        ? runSyncInContext(config.ciRevision)
-        : undefined;
       ci = await runInContext(
         config.recordCiFailure({
           pr: assertion.pr,
@@ -208,6 +197,20 @@ async function openPrerequisite(
     }
   }
   ci ??= await runInContext(readCi, signal);
+  if (
+    supersededCiComparison(ci, assertion.pr, current, observedAfterRevision) ||
+    hasNewerApplicableFailure(ci, assertion.pr, current.headRefOid, observedAtRevision)
+  )
+    return null;
+  const lineage =
+    current.baseRefName && current.state === 'OPEN'
+      ? rebaseLineage(ci.managedRebases ?? rebases, {
+          pr: assertion.pr,
+          branch: current.headRefName,
+          head: current.headRefOid,
+          target: current.baseRefName,
+        })
+      : [];
   const knownFailures = retainedApplicableChecks(ci, assertion.pr, current.headRefOid);
   if (!valid(assertion, current, evidence, ci.ignored, lineage, knownFailures)) return null;
   if (config.fetchIncludedCode)

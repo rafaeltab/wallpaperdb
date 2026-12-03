@@ -9,11 +9,13 @@ import {
   checkMustPass,
   ciFailed,
   eligibleChecks,
+  hasNewerApplicableFailure,
   passingChecks,
   normalizeChecks,
   rebaseChecks,
   retainedApplicableChecks,
   retainedChecksPassed,
+  supersededCiComparison,
   type CiEvidence,
 } from './checks.js';
 const comparisonSchema = z.object({
@@ -73,7 +75,7 @@ export function publication(
       try: async (signal) => {
         const fields = purpose ? comparisonFields : publicationFields;
         const managed = rebases.filter(({ branch }) => branch === intent.branch);
-        const revision = !purpose && ciEvidence.record ? ciEvidence.revision : undefined;
+        const revision = purpose ? undefined : ciEvidence.revision;
         const observedAfterRevision = revision ? runSyncInContext(revision) : undefined;
         const receive: ReadPublication = async (args, signal) => {
           const value = await gh(args, signal);
@@ -173,18 +175,7 @@ export function publication(
         // Provider reads may outlive a settings save. Use the same rules as the recorder.
         const evidence =
           recorded ?? (ciEvidence.read ? await runInContext(ciEvidence.read, signal) : undefined);
-        const staleComparison =
-          observedAfterRevision !== undefined &&
-          evidence?.repairComparisons?.some(
-            (comparison) =>
-              comparison.pr === number &&
-              comparison.url === pr.url &&
-              comparison.branch === pr.headRefName &&
-              comparison.revision > observedAfterRevision &&
-              (comparison.retired ||
-                comparison.head !== pr.headRefOid ||
-                comparison.target !== pr.baseRefName)
-          );
+        const staleComparison = supersededCiComparison(evidence, number, pr, observedAfterRevision);
         const lineage = evidence?.managedRebases
           ? lineageFor(evidence.managedRebases)
           : initialLineage;
@@ -199,6 +190,10 @@ export function publication(
         const checks = eligibleChecks(pr.statusCheckRollup, ignored);
         const retained = evidence ? retainedApplicableChecks(evidence, number, pr.headRefOid) : [];
         const passed =
+          !(
+            evidence &&
+            hasNewerApplicableFailure(evidence, number, pr.headRefOid, observedAtRevision)
+          ) &&
           passingChecks(normalizeChecks(checks), ignored) &&
           (!retained.length || retainedChecksPassed(rebaseChecks(checks), retained));
         const failingNames = failed.filter((name) => !ignored.includes(name));

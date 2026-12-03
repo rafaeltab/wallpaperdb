@@ -535,6 +535,8 @@ export interface CiFailureEvidence {
   readonly pr: number;
   readonly head: string;
   readonly checks: readonly string[];
+  /** Schedule revision that retained this failure evidence. */
+  readonly recordedRevision?: number;
 }
 
 export interface CiRepairComparisonEvidence
@@ -543,7 +545,7 @@ export interface CiRepairComparisonEvidence
   readonly retired?: true;
 }
 
-export interface ObservedCiFailure extends CiFailureEvidence {
+export interface ObservedCiFailure extends Omit<CiFailureEvidence, 'recordedRevision'> {
   readonly url: string;
   readonly branch: string;
   readonly target: string;

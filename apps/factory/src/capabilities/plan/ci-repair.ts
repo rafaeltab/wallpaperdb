@@ -227,14 +227,9 @@ function failuresForPublication(
 ) {
   const { pr } = record.result;
   return (record.observedFailures ?? []).flatMap((failure) => {
-    const checks = uncoveredChecks(
-      passing,
-      pr,
-      failure.head,
-      failure.checks,
-      failure.observedRevision ?? 0
-    );
-    return checks.length ? [{ pr, head: failure.head, checks }] : [];
+    const recordedRevision = failure.observedRevision ?? 0;
+    const checks = uncoveredChecks(passing, pr, failure.head, failure.checks, recordedRevision);
+    return checks.length ? [{ pr, head: failure.head, checks, recordedRevision }] : [];
   });
 }
 
@@ -252,23 +247,20 @@ function failureEvidence(plan: readonly ActionRecord[], passing: ReadonlyMap<str
     if (action.kind !== 'ci-repair') return evidence;
     const revision = versions.get(action.dependsOn[0]) ?? 0;
     const pr = action.pr;
-    const checks = uncoveredChecks(
-      passing,
-      pr,
-      action.head,
-      failingChecks ?? [],
-      failureObservedRevision ?? revision
-    );
-    if (checks.length) evidence.push({ pr, head: action.head, checks });
+    const recordedRevision = failureObservedRevision ?? revision;
+    const checks = uncoveredChecks(passing, pr, action.head, failingChecks ?? [], recordedRevision);
+    if (checks.length) evidence.push({ pr, head: action.head, checks, recordedRevision });
     for (const advancedFailure of record.advancedFailures ?? []) {
+      const recordedRevision = advancedFailure.observedRevision ?? revision;
       const checks = uncoveredChecks(
         passing,
         pr,
         advancedFailure.head,
         advancedFailure.checks,
-        advancedFailure.observedRevision ?? revision
+        recordedRevision
       );
-      if (checks.length) evidence.push({ pr, head: advancedFailure.head, checks });
+      if (checks.length)
+        evidence.push({ pr, head: advancedFailure.head, checks, recordedRevision });
     }
     return evidence;
   });

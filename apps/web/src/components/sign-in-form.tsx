@@ -10,6 +10,22 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { formatClerkGlobalErrors } from '@/lib/auth/clerk-errors';
 
+function SignInFieldError({ errors }: { errors: ReturnType<typeof useSignIn>['errors'] }) {
+  const fields = errors?.fields;
+  const identifier = fields?.identifier;
+  const password = fields?.password;
+  if (!identifier && !password) return null;
+  return (
+    <div
+      data-testid="sign-in-error-alert"
+      role="alert"
+      className="rounded-md border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+    >
+      {identifier?.message || password?.message}
+    </div>
+  );
+}
+
 export function SignInForm({ redirectUrl = '/' }: { redirectUrl?: string }) {
   const { signIn, errors, fetchStatus } = useSignIn();
   const { oauthUrls, finalizeNavigation } = useAuthNavigation(redirectUrl);
@@ -20,6 +36,7 @@ export function SignInForm({ redirectUrl = '/' }: { redirectUrl?: string }) {
   );
 
   const isSubmitting = fetchStatus === 'fetching';
+  const globalError = formatClerkGlobalErrors(errors?.global);
 
   useEffect(() => {
     if (!signIn || !pendingNavigation) return;
@@ -79,24 +96,16 @@ export function SignInForm({ redirectUrl = '/' }: { redirectUrl?: string }) {
       </CardHeader>
       <CardContent>
         <form data-testid="sign-in-form" onSubmit={handleSubmit} className="grid gap-4">
-          {formatClerkGlobalErrors(errors?.global) && (
+          {globalError && (
             <div
               data-testid="sign-in-error-alert"
               role="alert"
               className="rounded-md border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm text-destructive"
             >
-              {formatClerkGlobalErrors(errors?.global)}
+              {globalError}
             </div>
           )}
-          {(errors?.fields?.identifier || errors?.fields?.password) && (
-            <div
-              data-testid="sign-in-error-alert"
-              role="alert"
-              className="rounded-md border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-            >
-              {errors?.fields?.identifier?.message || errors?.fields?.password?.message}
-            </div>
-          )}
+          <SignInFieldError errors={errors} />
           <Field>
             <FieldLabel htmlFor="email">Email</FieldLabel>
             <Input
@@ -132,8 +141,8 @@ export function SignInForm({ redirectUrl = '/' }: { redirectUrl?: string }) {
             className="w-full"
             disabled={isSubmitting || !signIn}
           >
-            {fetchStatus === 'fetching' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {fetchStatus === 'fetching' ? 'Signing in...' : 'Sign in'}
+            {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {isSubmitting ? 'Signing in...' : 'Sign in'}
           </Button>
         </form>
 

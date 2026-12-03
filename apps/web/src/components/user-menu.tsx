@@ -40,8 +40,7 @@ export function UserMenu() {
   }
 
   if (!user) return null;
-  const displayName =
-    owner?.displayName || user.fullName || user.primaryEmailAddress?.emailAddress || 'Your Profile';
+  const displayName = menuDisplayName(owner?.displayName, user);
   const profile = owner ?? { id: userId ?? 'current-user', displayName, pictureAssetId: null };
 
   return (
@@ -78,5 +77,14 @@ export function UserMenu() {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function menuDisplayName(
+  ownerDisplayName: string | undefined,
+  user: NonNullable<ReturnType<typeof useUser>['user']>
+) {
+  return (
+    ownerDisplayName || user.fullName || user.primaryEmailAddress?.emailAddress || 'Your Profile'
   );
 }

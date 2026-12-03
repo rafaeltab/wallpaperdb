@@ -16,7 +16,7 @@
         "crap:validate": "wallpaperdb-crap validate",
         "test:integration": "vitest run --config vitest.integration.config.ts",
         "check-types": "tsc --project tsconfig.tooling.json",
-        "lint": "biome lint test vitest*.config*",
+        "lint": "biome lint --error-on-warnings test vitest*.config*",
         "format": "biome format --write test/integration/*.ts vitest*.ts tsconfig.tooling.json",
         "format:check": "biome format test/integration/*.ts vitest*.ts tsconfig.tooling.json"
     },

@@ -15,7 +15,7 @@
     "start": "node --env-file=.env dist/main.js",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "lint": "biome lint .",
+    "lint": "biome lint --error-on-warnings .",
     "lint:architecture": "wallpaperdb-check-architecture apps/factory",
     "lint:fix": "biome lint --write .",
     "check-types": "tsc --noEmit && tsc --noEmit -p frontend/tsconfig.json",

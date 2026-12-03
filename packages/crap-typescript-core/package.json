@@ -19,7 +19,7 @@
     "check-crap": "pnpm --workspace-root exec wallpaperdb-crap --workspace packages/crap-typescript-core check",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "lint": "biome lint .",
+    "lint": "biome lint --error-on-warnings .",
     "test": "vitest run",
     "test:unit": "vitest run",
     "check-types": "tsc --noEmit"

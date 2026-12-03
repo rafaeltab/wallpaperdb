@@ -12,7 +12,7 @@
     "test:e2e:headed": "node --experimental-strip-types ./src/verify-environment.ts && playwright test --config playwright.config.ts --headed",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "lint": "biome lint .",
+    "lint": "biome lint --error-on-warnings .",
     "check": "biome check --write .",
     "check-types": "tsc --noEmit"
   },

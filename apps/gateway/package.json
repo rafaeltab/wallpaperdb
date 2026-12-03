@@ -14,7 +14,7 @@
     "start": "node dist/index.mjs",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "lint": "biome lint .",
+    "lint": "biome lint --error-on-warnings .",
     "lint:architecture": "wallpaperdb-check-architecture apps/gateway",
     "lint:fix": "biome lint --write .",
     "check-types": "tsc --noEmit",

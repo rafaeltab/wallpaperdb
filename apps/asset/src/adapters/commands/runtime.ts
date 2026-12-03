@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context as otelContext, propagation, trace } from '@opentelemetry/api';
 import { Cause, Clock, Context, Data, Effect, Exit, Fiber, Layer, Ref, Stream } from 'effect';
-import { connect, type JsMsg, type NatsConnection } from 'nats';
+import { connect, type JsMsg, type NatsConnection, type StreamConfig } from 'nats';
 import {
   Lifecycle,
   ResultOutbox,
@@ -311,6 +311,15 @@ const dispatch = Effect.fn('asset.commands.dispatch-results')(function* (
   }
   return { healthy, handled: publications.length > 0 || alerts.length > 0 };
 });
+function hasUnexpectedCommandIngress(config: StreamConfig, expected: readonly string[]) {
+  return (
+    JSON.stringify([...config.subjects].sort()) !== JSON.stringify(expected) ||
+    config.subject_transform ||
+    config.sources?.length ||
+    config.mirror
+  );
+}
+
 export function protectedCommandsLayer(
   options: ProtectedCommandOptions,
   connectToBroker = connect
@@ -351,12 +360,7 @@ export function protectedCommandsLayer(
         const stream = yield* broker('verify-stream', () => manager.streams.info('ASSET_COMMANDS'));
         const routes = routesFor({ ...options, applications: { [application.id]: application } });
         const expected = routes.map((route) => route.subject).sort();
-        if (
-          JSON.stringify([...stream.config.subjects].sort()) !== JSON.stringify(expected) ||
-          stream.config.subject_transform ||
-          stream.config.sources?.length ||
-          stream.config.mirror
-        )
+        if (hasUnexpectedCommandIngress(stream.config, expected))
           return yield* Effect.fail(
             new CommandBrokerFailure({
               operation: 'verify-ingress',

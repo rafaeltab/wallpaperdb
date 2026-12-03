@@ -1,6 +1,13 @@
 import { OwnerValueSchema } from '@wallpaperdb/events/schemas';
 import { Context, Effect, Layer } from 'effect';
-import { createRemoteJWKSet, customFetch, decodeJwt, errors, jwtVerify } from 'jose';
+import {
+  createRemoteJWKSet,
+  customFetch,
+  decodeJwt,
+  errors,
+  jwtVerify,
+  type JWTPayload,
+} from 'jose';
 import type { IdentityProvider } from '../../authority.js';
 import {
   AuthorAuthentication,
@@ -16,6 +23,20 @@ const rejected = (cause: unknown) =>
   cause instanceof errors.JWTInvalid ||
   cause instanceof errors.JWKSNoMatchingKey ||
   cause instanceof errors.JOSEAlgNotAllowed;
+function verifiedSessionOwner(payload: JWTPayload, provider: IdentityProvider) {
+  // Clerk JWT templates cannot carry the session-bound sid claim.
+  if (typeof payload.sid !== 'string' || !payload.sid.length) return null;
+  if (!provider.audience.length && payload.aud !== undefined) return null;
+  if (
+    payload.azp === undefined
+      ? provider.requireAuthorizedParty
+      : typeof payload.azp !== 'string' || !provider.authorizedParties.includes(payload.azp)
+  )
+    return null;
+  const subject = OwnerValueSchema.safeParse(payload.sub);
+  return subject.success ? { namespace: provider.ownerNamespace, subject: subject.data } : null;
+}
+
 /** Remote keys are shared per configured issuer. jose bounds each underlying key
  * request; no author request can choose the issuer, key endpoint or namespace. */
 export function clerkAuthorLayer(providers: readonly IdentityProvider[]) {
@@ -69,20 +90,7 @@ export function clerkAuthorLayer(providers: readonly IdentityProvider[]) {
                 requiredClaims: ['sub', 'exp', 'iat'],
                 ...(provider.audience.length ? { audience: provider.audience } : {}),
               });
-              // Clerk JWT templates cannot carry the session-bound sid claim.
-              if (typeof payload.sid !== 'string' || !payload.sid.length) return null;
-              if (!provider.audience.length && payload.aud !== undefined) return null;
-              if (
-                payload.azp === undefined
-                  ? provider.requireAuthorizedParty
-                  : typeof payload.azp !== 'string' ||
-                    !provider.authorizedParties.includes(payload.azp)
-              )
-                return null;
-              const subject = OwnerValueSchema.safeParse(payload.sub);
-              return subject.success
-                ? { namespace: provider.ownerNamespace, subject: subject.data }
-                : null;
+              return verifiedSessionOwner(payload, provider);
             } catch (cause) {
               if (rejected(cause)) return null;
               contactHealth.set(provider.issuer, false);

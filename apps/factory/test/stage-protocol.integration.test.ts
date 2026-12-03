@@ -903,6 +903,62 @@ it('retries settled publication inspection when provider snapshots disagree', ()
       await Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
     ).toMatchObject({ accepted: true, runId: current.latestRunId });
   }));
+
+it('distinguishes an unavailable publication instruction from a missing receipt', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const publication = { ...request, stage: 'publication' as const };
+    const explicit = { ...intent, actionId: 'explicit-action' };
+    const overrides = { status: 'completed' };
+    const inspect = () =>
+      Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'));
+    await host.save({
+      overrides,
+      omitInstructionHistory: true,
+      messages: [response(explicit, host.base)],
+    });
+    await expect(inspect()).rejects.toMatchObject({ operation: 'inspect-stage' });
+    await host.save({ overrides, messages: [instruction(explicit, publication)] });
+    expect(await inspect()).toMatchObject({
+      accepted: false,
+      rejection: { kind: 'response-missing' },
+    });
+    await host.save({
+      overrides,
+      messages: [instruction(explicit, publication), response(explicit, host.base)],
+    });
+    expect(await inspect()).toMatchObject({ accepted: true });
+  }));
+
+it('keeps publication evidence unsettled when T3 omits its manual continuation', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const publication = { ...request, stage: 'publication' as const };
+    const explicit = { ...intent, actionId: 'explicit-action' };
+    const manual = {
+      itemId: 'manual-message',
+      position: 10,
+      createdBy: 'user',
+      creationSource: 'web',
+      runId: 'manual-run',
+      sourceThreadId: 'thread-live',
+      visibility: 'local',
+      type: 'user_message',
+      status: 'completed',
+      text: 'Verify the existing publication',
+    };
+    const overrides = { status: 'completed', latestRunId: manual.runId, runCount: 2 };
+    const receipt = { ...response(explicit, host.base), runId: manual.runId };
+    const delivery = instruction(explicit, publication);
+    const inspect = () =>
+      Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'));
+    await host.save({ overrides, activity: [manual], messages: [delivery, receipt] });
+    await expect(inspect()).rejects.toMatchObject({ operation: 'inspect-stage' });
+    await host.save({
+      overrides,
+      activity: [manual],
+      messages: [delivery, { role: 'user', runId: manual.runId, text: manual.text }, receipt],
+    });
+    expect(await inspect()).toMatchObject({ accepted: true, runId: manual.runId });
+  }));
 it.each([
   { stage: 'implementation' as const, skill: '$implement' },
   { stage: 'review' as const, skill: '$review-loop' },

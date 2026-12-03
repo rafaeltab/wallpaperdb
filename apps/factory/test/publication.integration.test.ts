@@ -727,3 +727,62 @@ it('observes actual default landing after external retarget while keeping featur
     await f.close();
   }
 });
+
+it('keeps ordinary CI repair identity for a rebase that changes neither head nor target', async () => {
+  const host = await protocol();
+  const branch = 'factory/job-1';
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/999';
+  try {
+    await host.save({
+      prs: [
+        {
+          url,
+          headRefName: branch,
+          baseRefName: 'main',
+          headRefOid: host.base,
+          baseRefOid: host.base,
+          state: 'OPEN',
+          isDraft: false,
+          mergeable: 'MERGEABLE',
+          statusCheckRollup: [
+            { name: 'Build, Lint, and Test', status: 'COMPLETED', conclusion: 'FAILURE' },
+          ],
+        },
+      ],
+    });
+    const issues = githubIssues({
+      project: host.repository,
+      base: host.base,
+      prerequisites: [],
+      read: host.readGitHub,
+      managedRebases: Effect.succeed([
+        {
+          pr: 999,
+          url,
+          head: host.base,
+          branch,
+          previousHead: host.base,
+          previousTarget: 'main',
+          target: 'main',
+          onto: host.base,
+          previousChecks: [],
+        },
+      ]),
+    });
+    const intent = {
+      id: 'job-1',
+      issue: 577,
+      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+      createdAt: 0,
+      expectedStage: 'implementation' as const,
+      base: host.base,
+      branch,
+      context: '',
+    };
+    const observed = await Effect.runPromise(issues.pullRequest(intent));
+    expect(observed).toMatchObject({ kind: 'found', commit: host.base, ci: { failed: true } });
+    expect(observed).not.toHaveProperty('reviewedCommit');
+  } finally {
+    await host.cleanup();
+  }
+});

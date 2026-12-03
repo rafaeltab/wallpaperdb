@@ -233,7 +233,7 @@ export function actionScheduler({
                     included.some((issue) => unknown.has(issue)) ||
                     locallyBlocked(
                       included,
-                      filterRebasedCiWait(current.jobs, action.base, current.state.actions ?? [])
+                      filterRebasedCiWait(current.jobs, action, current.state.actions ?? [])
                     ) ||
                     !(yield* reserve(resolved.command, current))
                   )

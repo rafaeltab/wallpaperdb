@@ -49,6 +49,7 @@ export async function joinFixture(
     ciFails?: boolean;
     replayFailingCheck?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[]>;
+    managedRebases?: Parameters<typeof githubIssues>[0]['managedRebases'];
     lose?: 'base' | 'group' | 'evidence';
     staleHead?: boolean;
     corruptGrouping?: boolean;
@@ -211,6 +212,7 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
       project: host.repository,
       base: host.base,
       ignoredCiChecks: options.ignoredCiChecks,
+      managedRebases: options.managedRebases,
       prerequisites: [
         ...(options.independentMain === 'with-prerequisite'
           ? [{ issue: 1, pr: 101, commit: a }]
@@ -249,6 +251,7 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
           project: host.repository,
           base: host.base,
           ignoredCiChecks: options.ignoredCiChecks,
+          managedRebases: options.managedRebases,
           prerequisites: [
             { issue: 3, pr: 103, commit: d },
             {

@@ -12,9 +12,19 @@ const status = (cause: unknown, code: number) =>
 
 export function gitRebaseSource(project: string): RebaseSource {
   const operation = <A>(name: string, run: (signal: AbortSignal) => Promise<A>) =>
-    Effect.tryPromise({
-      try: run,
-      catch: (cause) => new Unavailable({ operation: name, cause }),
+    Effect.callback<A, Unavailable>((resume, signal) => {
+      const running = run(signal);
+      void running.then(
+        (result) => resume(Effect.succeed(result)),
+        (cause) => resume(Effect.fail(new Unavailable({ operation: name, cause })))
+      );
+      // Keep the cycle owned until the aborted command and any worktree cleanup settle.
+      return Effect.promise(() =>
+        running.then(
+          () => undefined,
+          () => undefined
+        )
+      );
     }).pipe(Effect.withSpan(`factory.git.${name}`));
   const git = (args: string[], signal?: AbortSignal, cwd = project) =>
     command('git', args, cwd, signal, { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
@@ -75,6 +85,12 @@ export function gitRebaseSource(project: string): RebaseSource {
         await fetch(onto, signal);
         if (!(await isAncestor(boundary, expectedHead, signal)))
           throw new Error('Replay boundary is outside the topic history');
+        const merges = await git(
+          ['rev-list', '--max-count=1', '--merges', `${boundary}..${expectedHead}`],
+          signal
+        );
+        // Git's merge recreation can discard changes authored only in a merge.
+        if (merges.trim()) return { kind: 'unsupported-history' };
         const directory = await mkdtemp(join(tmpdir(), 'factory-managed-rebase-'));
         const worktree = join(directory, 'topic');
         try {
@@ -89,7 +105,7 @@ export function gitRebaseSource(project: string): RebaseSource {
                 '-c',
                 'rebase.autoStash=false',
                 'rebase',
-                '--rebase-merges',
+                '--no-rebase-merges',
                 '--no-verify',
                 '--no-gpg-sign',
                 '--onto',

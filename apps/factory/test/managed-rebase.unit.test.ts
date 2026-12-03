@@ -1,3 +1,4 @@
+import { rebaseHostingContract, rebaseLeaseContract } from './fixtures/rebase-contract.js';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import type {
@@ -35,6 +36,7 @@ function fixture(replayHead = replayed) {
     ['old-base', topic.targetHead],
   ]);
   let retargetLost = false;
+  let advanceOnPush: string | undefined;
   let externalHead: string | undefined;
   let pushes = 0;
   let edits = 0;
@@ -53,7 +55,7 @@ function fixture(replayHead = replayed) {
     boundary: (_head, heads) => Effect.succeed(heads[0]),
     replay: () => Effect.succeed({ kind: 'replayed', head: replayHead }),
     publish: (branch, expected, next) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         pushes++;
         if (externalHead) {
           remote.set(branch, externalHead);
@@ -62,16 +64,29 @@ function fixture(replayHead = replayed) {
         if (remote.get(branch) !== expected) return 'lease-rejected';
         remote.set(branch, next);
         topic = { ...topic, head: next, checks: [] };
+        if (advanceOnPush) {
+          remote.set('main', advanceOnPush);
+          yield* new Unavailable({ operation: 'lost-push-response', cause: null });
+        }
         return 'published';
       }),
   };
   return {
+    host,
+    source,
     service: () => managedRebase(host, source),
+    updateTopic: (head: string) => {
+      remote.set(topic.branch, head);
+      topic = { ...topic, head, checks: [] };
+    },
     loseRetargetResponse: () => {
       retargetLost = true;
     },
     concurrentPush: (head: string) => {
       externalHead = head;
+    },
+    losePushWhileDestinationAdvances: (head: string) => {
+      advanceOnPush = head;
     },
     moveDestination: (head: string) => remote.set('main', head),
     get: () => ({ topic, pushes, edits }),
@@ -124,4 +139,35 @@ it('preserves the target when the pinned destination moves before a metadata-onl
     kind: 'failed',
   });
   expect(f.get()).toMatchObject({ topic: { head: old, target: 'old-base' }, pushes: 0, edits: 0 });
+});
+
+rebaseLeaseContract(async () => {
+  const f = fixture();
+  return {
+    source: f.source,
+    branch: 'topic',
+    old,
+    replayed,
+    concurrentPush: async () => {
+      const current = commit('e');
+      f.updateTopic(current);
+      return current;
+    },
+  };
+});
+
+it('observes the retargeted PR through the controlled hosting port', () =>
+  rebaseHostingContract(fixture().host, 42, old));
+
+it('reconciles an already-pushed head when the destination advances during an uncertain push', async () => {
+  const f = fixture();
+  const staged = await prepare(f.service());
+  f.losePushWhileDestinationAdvances(commit('e'));
+  await expect(Effect.runPromise(f.service().advance(request, staged))).rejects.toThrow();
+  expect(f.get()).toMatchObject({ topic: { head: replayed, target: 'old-base' } });
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+    kind: 'published',
+    result: { pr: 42, head: replayed, target: 'main', onto: base },
+  });
+  expect(f.get()).toMatchObject({ pushes: 1, edits: 1 });
 });

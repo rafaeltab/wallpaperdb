@@ -11,13 +11,12 @@ export function populatePulls(context: ProjectionContext) {
     const evidence = { headOid: p.evidenceHead, baseOid: null, baseRef: null };
     const managed =
       p.state === 'OPEN' &&
-      context.rebases.some(
-        (rebase) =>
-          rebase.pr === p.number &&
-          rebase.head === p.head &&
-          rebase.target === p.baseBranch &&
-          rebase.branch === p.headBranch
-      );
+      context.hasManagedComparison({
+        pr: p.number,
+        branch: p.headBranch,
+        head: p.head,
+        target: p.baseBranch,
+      });
     const readiness: Readiness = {
       state: 'unknown',
       reasons: [reason('unverified', 'Provider checks do not establish factory readiness.')],

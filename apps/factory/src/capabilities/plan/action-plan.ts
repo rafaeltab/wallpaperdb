@@ -193,28 +193,30 @@ export function publishedRebases(plan: readonly ActionRecord[]) {
  * verified prerequisite eligibility. All other owning-job gates still apply. */
 export function filterRebasedCiWait(
   jobs: readonly Status[],
-  base: ImplementationBase,
+  action: ImplementationAction,
   plan: readonly ActionRecord[]
 ) {
-  if (
-    base.kind === 'main' ||
-    !plan.some(
-      (record) =>
-        record.state === 'published' &&
-        record.action.kind === 'rebase' &&
-        record.result.pr === base.pr &&
-        record.result.head === base.head &&
-        record.result.rebase
-    )
-  )
-    return jobs;
-  return jobs.filter(
-    (job) =>
+  const included = new Set(includedIssues(action));
+  if (!included.size) return jobs;
+  const rebases = publishedRebases(plan);
+  return jobs.filter((job) => {
+    if (
       job.kind !== 'job' ||
-      job.intent.issue !== base.issue ||
-      job.delivery?.activity !== 'waiting-for-ci' ||
-      job.delivery.pr?.kind !== 'found' ||
-      job.delivery.pr.commit !== base.head ||
-      job.delivery.pr.ci?.failed
-  );
+      !included.has(job.intent.issue) ||
+      job.delivery?.activity !== 'waiting-for-ci'
+    )
+      return true;
+    const pull = job.delivery.pr;
+    return (
+      pull?.kind !== 'found' ||
+      pull.ci?.failed ||
+      !rebases.some(
+        (rebase) =>
+          rebase.url === pull.url &&
+          rebase.head === pull.commit &&
+          rebase.branch === job.intent.branch &&
+          rebase.target === pull.base
+      )
+    );
+  });
 }

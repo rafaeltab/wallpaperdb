@@ -271,7 +271,6 @@ export function failAction(
       ? {
           action: record.action,
           ...(record.failingChecks && { failingChecks: record.failingChecks }),
-          ...(record.failureRevision !== undefined && { failureRevision: record.failureRevision }),
           ...(record.advancedFailure && { advancedFailure: record.advancedFailure }),
           ...(record.action.kind === 'ci-repair' &&
             record.state === 'running' && { repairSlot: true }),

@@ -49,6 +49,7 @@ import {
   journalIntent as intent,
 } from '../../platform/index.js';
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
+const writerOwnerRecord = z.object({ parent: z.string(), generation: z.string() });
 const recoveryAnswer = z.object({
   id: z.string(),
   text: z.string(),
@@ -284,9 +285,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const dir = join(config.directory, key);
     const owner = await read(dir, 'owner.json');
     if (!owner) return !!(await completed(dir));
-    const { parent, generation: previous } = z
-      .object({ parent: z.string(), generation: z.string() })
-      .parse(owner);
+    const { parent, generation: previous } = writerOwnerRecord.parse(owner);
     // Only the authoritative append chooses the successor. A lost append
     // response or an old completion must not release an active repair.
     const saved = await read(join(config.directory, parent), `repair-${previous}.json`);
@@ -1444,6 +1443,35 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
           signal
         )
       );
+  };
+  const publicationPending = async (branches: readonly string[], signal?: AbortSignal) => {
+    const owners = new Set<string>();
+    for (const branch of branches) {
+      const { previous } = await latestClaim(writerClaims(`branch:${branch}`));
+      if (previous) owners.add(z.object({ key: z.string() }).parse(previous).key);
+    }
+    for (const key of owners) {
+      if (await released(key)) continue;
+      const ownerDir = join(config.directory, key);
+      const repair = writerOwnerRecord.nullable().parse(await read(ownerDir, 'owner.json'));
+      const dir = repair ? join(config.directory, repair.parent) : ownerDir;
+      if (repair && !(await read(dir, `repair-${repair.generation}.json`))) return true;
+      const operation = await effective(dir);
+      if (!operation) return true;
+      // Publication owns the whole retained stack until all its branch comparisons
+      // reconcile. CI and stack registration may still be pending afterwards.
+      for (const item of operation.replay) {
+        const current = await prState(item, signal);
+        if (
+          !currentComparison(current, item) ||
+          current.url !== item.url ||
+          current.headRefName !== item.branch ||
+          (await remote(item.branch, signal)) !== item.next
+        )
+          return true;
+      }
+    }
+    return false;
   };
   const publishLayer = async (item: Intent['replay'][number], signal?: AbortSignal) => {
     const before = await prState(item, signal);
@@ -3570,6 +3598,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     evidence,
     state,
     replayFor,
+    publicationPending,
     reconcile,
     restackActivities: async () => {
       const result = [];

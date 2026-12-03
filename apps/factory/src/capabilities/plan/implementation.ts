@@ -64,7 +64,7 @@ function selectionReason(
   if (cyclic(item.issue)) return 'Cyclic explicit dependencies';
   if (duplicates) return 'Duplicate issue in proposal';
   const jobs = action
-    ? filterRebasedCiWait(knownJobs(input), action, input.actionPlan ?? [])
+    ? filterRebasedCiWait(knownJobs(input), includedIssues(action), input.actionPlan ?? [])
     : undefined;
   if (locallyBlocked(issue.blockers, jobs ?? input.jobs ?? []))
     return 'Prerequisite job is active or parked';

@@ -38,15 +38,15 @@ export function hasNewerApplicableFailure(
   ci: CiEvidence,
   pr: number,
   head: string,
-  receivedAt: number | undefined
+  startedAt: number | undefined
 ) {
   return (
-    receivedAt !== undefined &&
+    startedAt !== undefined &&
     ci.failures.some(
       (failure) =>
         failure.pr === pr &&
         failure.head === head &&
-        (failure.recordedRevision ?? 0) > receivedAt &&
+        (failure.recordedRevision ?? 0) > startedAt &&
         failure.checks.some((name) => !ci.ignored.includes(name))
     )
   );

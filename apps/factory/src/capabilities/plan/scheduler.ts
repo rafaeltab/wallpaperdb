@@ -234,7 +234,9 @@ export const SchedulerLive = Layer.effect(
             current.prBase !== admission.prBase ||
             current.selectionBase !== admission.selectionBase ||
             !publishedRebases(state.actions ?? []).some(
-              (rebase) => rebase.head === current.base && rebase.branch === current.prBase
+              (rebase) =>
+                rebase.branch === current.prBase &&
+                (rebase.head === current.base || rebase.previousHead === current.base)
             )
           )
             return result;

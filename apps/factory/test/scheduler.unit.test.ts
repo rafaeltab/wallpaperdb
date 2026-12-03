@@ -5740,7 +5740,8 @@ it.each(['pinned', 'advanced', 'stopped', 'owning', 'owning advance'] as const)(
           checks: [audit],
           observedAfterRevision: snapshot.revision,
         };
-        await f.runtime.runPromise(retainCiFailure(f.store, failure));
+        const recorded = await f.runtime.runPromise(retainCiFailure(f.store, failure));
+        expect(recorded).toMatchObject({ managedRepair: true });
       } else {
         if (advances) await tick();
         interposePublication = true;

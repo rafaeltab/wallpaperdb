@@ -1,7 +1,14 @@
 import { saveStageControl } from './control.js';
 import { saveHandback } from './handback.js';
 import { createHash } from 'node:crypto';
-import { publisher, requiredRecord, acquireCycle } from '../../platform/index.js';
+import {
+  publisher,
+  requiredRecord,
+  acquireCycle,
+  records,
+  stateConnection,
+} from '../../platform/index.js';
+import { and, eq, like, sql } from 'drizzle-orm';
 import { Effect, Option } from 'effect';
 import { z } from 'zod';
 import {
@@ -157,7 +164,7 @@ export function fileStore(directory: string): JobStore {
 
 export function fileScheduleStore(
   directory: string
-): import('../../capabilities/plan/index.js').ScheduleStore {
+): import('../../capabilities/plan/index.js').ScheduleStore & { revision: () => number } {
   const publish = publisher(directory);
   const effect = <A>(operation: string, work: () => Promise<A>) =>
     Effect.tryPromise({ try: work, catch: (cause) => new Unavailable({ operation, cause }) }).pipe(
@@ -176,6 +183,20 @@ export function fileScheduleStore(
     }
   };
   return {
+    revision: () =>
+      stateConnection(
+        directory,
+        (db, namespace) =>
+          db
+            .select({
+              value: sql<
+                number | null
+              >`max(cast(substr(${records.name}, ${'schedule-'.length + 1}) as integer))`,
+            })
+            .from(records)
+            .where(and(eq(records.namespace, namespace), like(records.name, 'schedule-%.json')))
+            .get()?.value ?? initialScheduleState.revision
+      ),
     withCycle: (work) =>
       Effect.acquireUseRelease(
         Effect.tryPromise({

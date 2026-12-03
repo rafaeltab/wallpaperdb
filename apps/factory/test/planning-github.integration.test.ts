@@ -5,6 +5,7 @@ import {
   githubCiRepairChecks,
   githubIssues,
   githubPlanning,
+  verifyCiRepairComparison,
 } from '../src/adapters/github/index.js';
 import type { CheckEvidence } from '../src/capabilities/rebase/index.js';
 import type { CiFailureEvidence, ObservedCiFailure } from '../src/capabilities/plan/index.js';
@@ -111,6 +112,7 @@ it('holds a prerequisite when its retained optional check is missing or skipped'
         base: head,
         prerequisites: [{ issue: 573, pr: 591, commit: head }],
         ciEvidence: Effect.sync(snapshot),
+        ciRevision: () => revision,
         managedRebases: Effect.succeed([
           {
             pr: 591,
@@ -263,124 +265,163 @@ it('reports applicable CI and actual successes separately when checking a manage
   });
 });
 
-it('retains failed checks for owning PR readiness until they pass or are excluded', async () => {
-  const head = 'a'.repeat(40);
-  const onto = 'b'.repeat(40);
-  const branch = 'topic';
-  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
-  const failed = ['Optional audit', 'E2E Tests'];
-  let audit: 'FAILURE' | 'SKIPPED' | 'SUCCESS' | undefined = 'FAILURE';
-  let e2e: 'FAILURE' | 'SUCCESS' = 'FAILURE';
-  let ignored: readonly string[] = [failed[0]];
-  let failures: readonly CiFailureEvidence[] = [];
-  let revision = 7;
-  const recorded: ObservedCiFailure[] = [];
-  const saved = [{ pr: 591, head, checks: failed }];
-  const managed = {
-    pr: 591,
-    url,
-    head,
-    branch,
-    target: 'main',
-    previousTarget: 'old-base',
-    previousHead: 'c'.repeat(40),
-    onto,
-    previousChecks: [],
-  };
-  const adapter = githubIssues(
-    {
-      project: '/unused',
-      base: onto,
-      prerequisites: [],
-      ignoredCiChecks: Effect.succeed([failed[0]]),
-      ciEvidence: Effect.sync(() => ({ ignored, failures, revision })),
-      managedRebases: Effect.succeed([
-        {
-          pr: 591,
-          url,
-          head,
-          branch,
-          target: 'old-base',
-          previousTarget: 'original-base',
-          previousHead: 'c'.repeat(40),
-          onto,
-          previousChecks: [],
-        },
-      ]),
-      recordCiFailure: (failure) =>
-        Effect.sync(() => {
-          recorded.push(failure);
-          return { ignored: [], failures: saved, managedRebases: [managed] };
-        }),
-    },
-    async () => {
-      revision += 1;
-      return {
-        url,
-        headRefOid: head,
-        headRefName: branch,
-        baseRefName: 'main',
-        baseRefOid: onto,
-        mergeable: 'MERGEABLE',
-        state: 'OPEN',
-        isDraft: false,
-        statusCheckRollup: [
-          ...(audit ? [{ name: failed[0], status: 'COMPLETED', conclusion: audit }] : []),
-          { name: failed[1], status: 'COMPLETED', conclusion: e2e },
-          { name: 'Build, Lint, and Test', status: 'COMPLETED', conclusion: 'SUCCESS' },
-          { name: 'Container E2E Tests', status: 'COMPLETED', conclusion: 'SUCCESS' },
-        ],
-      };
-    }
-  );
-  const observe = () =>
-    Effect.runPromise(
-      adapter.pullRequest(
-        {
-          id: 'job',
-          issue: 573,
-          issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/573',
-          base: onto,
-          branch,
-          createdAt: 1,
-          context: '',
-          expectedStage: 'implementation',
-        },
-        undefined,
-        url
-      )
-    );
-  expect(await observe()).toMatchObject({
-    kind: 'found',
-    commit: head,
-    ready: false,
-    managedRebase: true,
-    ci: { failed: true, failingNames: failed },
-  });
-  expect(recorded).toEqual([
-    {
+it.each([false, true])(
+  'retains failed checks for owning PR readiness (retargeted during read: %s)',
+  async (retargeted) => {
+    const head = 'a'.repeat(40);
+    const onto = 'b'.repeat(40);
+    const branch = 'topic';
+    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/591';
+    const failed = ['Optional audit', 'E2E Tests'];
+    let audit: 'FAILURE' | 'SKIPPED' | 'SUCCESS' | undefined = 'FAILURE';
+    let e2e: 'FAILURE' | 'SUCCESS' = 'FAILURE';
+    let ignored: readonly string[] = [failed[0]];
+    let failures: readonly CiFailureEvidence[] = [];
+    let revision = 7;
+    const recorded: ObservedCiFailure[] = [];
+    const saved = [{ pr: 591, head, checks: failed }];
+    const managed = {
       pr: 591,
       url,
       head,
       branch,
       target: 'main',
-      checks: failed,
-      observedAfterRevision: 7,
-      observedAtRevision: 8,
-    },
-  ]);
-  failures = saved;
-  ignored = [];
-  e2e = 'SUCCESS';
-  audit = 'SKIPPED';
-  expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
-  audit = undefined;
-  expect(await observe()).toMatchObject({ ready: false });
-  ignored = [failed[0]];
-  expect(await observe()).toMatchObject({ ready: true });
-  ignored = [];
-  audit = 'SUCCESS';
-  expect(await observe()).toMatchObject({ ready: true });
+      previousTarget: 'old-base',
+      previousHead: 'c'.repeat(40),
+      onto,
+      previousChecks: [],
+    };
+    const adapter = githubIssues(
+      {
+        project: '/unused',
+        base: onto,
+        prerequisites: [],
+        ignoredCiChecks: Effect.succeed([failed[0]]),
+        ciEvidence: Effect.sync(() => ({ ignored, failures, revision })),
+        ciRevision: () => revision,
+        managedRebases: Effect.succeed([
+          {
+            pr: 591,
+            url,
+            head,
+            branch,
+            target: 'old-base',
+            previousTarget: 'original-base',
+            previousHead: 'c'.repeat(40),
+            onto,
+            previousChecks: [],
+          },
+        ]),
+        recordCiFailure: (failure) =>
+          Effect.sync(() => {
+            recorded.push(failure);
+            return {
+              ignored: [],
+              failures: saved,
+              managedRebases: [{ ...managed, target: retargeted ? 'new-base' : managed.target }],
+              ...(retargeted && { managedRepair: true as const }),
+            };
+          }),
+      },
+      async () => {
+        revision += 1;
+        return {
+          url,
+          headRefOid: head,
+          headRefName: branch,
+          baseRefName: 'main',
+          baseRefOid: onto,
+          mergeable: 'MERGEABLE',
+          state: 'OPEN',
+          isDraft: false,
+          statusCheckRollup: [
+            ...(audit ? [{ name: failed[0], status: 'COMPLETED', conclusion: audit }] : []),
+            { name: failed[1], status: 'COMPLETED', conclusion: e2e },
+            { name: 'Build, Lint, and Test', status: 'COMPLETED', conclusion: 'SUCCESS' },
+            { name: 'Container E2E Tests', status: 'COMPLETED', conclusion: 'SUCCESS' },
+          ],
+        };
+      }
+    );
+    const observe = () =>
+      Effect.runPromise(
+        adapter.pullRequest(
+          {
+            id: 'job',
+            issue: 573,
+            issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/573',
+            base: onto,
+            branch,
+            createdAt: 1,
+            context: '',
+            expectedStage: 'implementation',
+          },
+          undefined,
+          url
+        )
+      );
+    expect(await observe()).toMatchObject({
+      kind: 'found',
+      commit: head,
+      ready: false,
+      managedRebase: true,
+      ci: { failed: true, failingNames: failed },
+    });
+    expect(recorded).toEqual([
+      {
+        pr: 591,
+        url,
+        head,
+        branch,
+        target: 'main',
+        checks: failed,
+        observedAfterRevision: 7,
+        observedAtRevision: 8,
+      },
+    ]);
+    failures = saved;
+    ignored = [];
+    e2e = 'SUCCESS';
+    audit = 'SKIPPED';
+    expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
+    audit = undefined;
+    expect(await observe()).toMatchObject({ ready: false });
+    ignored = [failed[0]];
+    expect(await observe()).toMatchObject({ ready: true });
+    ignored = [];
+    audit = 'SUCCESS';
+    expect(await observe()).toMatchObject({ ready: true });
+  }
+);
+
+it('confirms only the exact open repair comparison through the read-only GitHub boundary', async () => {
+  const expected = {
+    pr: 591,
+    url: 'https://github.com/rafaeltab/wallpaperdb/pull/591',
+    branch: 'topic',
+    target: 'base-a',
+    head: 'a'.repeat(40),
+  };
+  const current = {
+    number: expected.pr,
+    url: expected.url,
+    state: 'OPEN',
+    isCrossRepository: false,
+    headRefName: expected.branch,
+    baseRefName: expected.target,
+    headRefOid: expected.head,
+    baseRefOid: 'b'.repeat(40),
+    statusCheckRollup: [],
+  };
+  const verify = (overrides = {}) =>
+    Effect.runPromise(
+      verifyCiRepairComparison(async () => ({ ...current, ...overrides }), expected)
+    );
+  expect(await verify()).toBe(true);
+  expect(await verify({ state: 'CLOSED' })).toBe(false);
+  expect(await verify({ baseRefName: 'base-b' })).toBe(false);
+  expect(await verify({ headRefOid: 'c'.repeat(40) })).toBe(false);
+  expect(await verify({ isCrossRepository: true })).toBe(false);
 });
 
 it('keeps accepted PR ownership in discovery while rewritten CI is pending', async () => {

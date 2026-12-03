@@ -56,6 +56,8 @@ const slots = (state: ScheduleState, jobs: readonly Status[]) =>
     )
   ).length;
 const recoverySlots = (snapshot: ScheduleStatus) =>
+  (snapshot.state.actions?.filter((entry) => entry.state === 'running' && entry.conflictSlot)
+    .length ?? 0) +
   new Set([
     ...(snapshot.recoveries ?? [])
       .filter((item) => item.active !== false)
@@ -329,6 +331,7 @@ export const SchedulerLive = Layer.effect(
       observeJob: (admission) => Effect.flatMap(pool.job(admission.issue), (job) => job.status()),
       reserve,
       hasCapacity: (snapshot) => available(snapshot, batchSlots(snapshot.state)),
+      hasRecoveryCapacity: (snapshot) => continuationCapacity(snapshot, batchSlots(snapshot.state)),
       readActiveRecoveries: () => issues.recoveries?.() ?? Effect.succeed([]),
     });
     const withReceiptDispatch = <A>(
@@ -751,8 +754,8 @@ export const SchedulerLive = Layer.effect(
         if (
           state.actions?.some((record) => record.state === 'queued' || record.state === 'running')
         ) {
-          // Unobserved admissions still occupy a slot. Rebases do not use
-          // implementation capacity and can advance during recovery observation.
+          // Unobserved admissions still occupy a slot. Git-only rebase phases
+          // can advance while recovery capacity remains unknown.
           yield* advanceActions(
             { state, jobs: state.admissions.map(() => ({ kind: 'empty' })) },
             { kind: 'refresh', readRecoveries: issues.recoveries?.() }

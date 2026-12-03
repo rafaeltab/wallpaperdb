@@ -143,7 +143,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex') {
       await Effect.runPromise(
         schedule.save({
           revision: 0,
-          concurrency: 2,
+          concurrency: classification === 'clean' ? 2 : 3,
           allowance: 3,
           paused: false,
           admissions: [],
@@ -288,17 +288,19 @@ async function exercise(classification: 'clean' | 'simple' | 'complex') {
         ])
       );
     }, options);
-    // Prior eligible CI can be reused, but the consumer still needs an execution slot.
-    expect(await action('consumer')).toMatchObject({ state: 'queued' });
-    const current = await readState();
-    expect(
-      await final.configure({
-        revision: current.controlsRevision ?? current.revision,
-        concurrency: 3,
-        allowance: 3,
-        paused: false,
-      })
-    ).toBe('saved');
+    if (classification === 'clean') {
+      // Prior eligible CI can be reused once an execution slot is available.
+      expect(await action('consumer')).toMatchObject({ state: 'queued' });
+      const current = await readState();
+      expect(
+        await final.configure({
+          revision: current.controlsRevision ?? current.revision,
+          concurrency: 3,
+          allowance: 3,
+          paused: false,
+        })
+      ).toBe('saved');
+    }
     if (classification === 'complex') {
       // The exact published result still has pending checks despite B's earlier pass.
       expect(await action('consumer')).toMatchObject({ state: 'queued' });

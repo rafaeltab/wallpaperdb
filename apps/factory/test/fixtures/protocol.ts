@@ -981,6 +981,22 @@ export async function runProtocol(
         };
       else if (args[0] === 'issue' && args[1] === 'comment')
         state.evidence += `\n${flag('--body')}`;
+      else if (args[0] === 'api' && args[1] === 'graphql' &&
+        args.some((arg) => arg.includes('query FactoryOldRebaseTarget'))) {
+        const pr = Number(args.find((arg) => arg.startsWith('number='))?.split('=')[1]);
+        const item = state.prs[String(pr)];
+        result = { data: { repository: { pullRequest: {
+          number: pr,
+          state: item.state ?? 'OPEN',
+          headRefOid: git('ls-remote', '--heads', 'origin', `refs/heads/${item.branch}`).split(/\s/)[0],
+          baseRefName: item.base,
+          baseRefOid: git('ls-remote', '--heads', 'origin', `refs/heads/${item.base}`).split(/\s/)[0],
+          timelineItems: {
+            pageInfo: { hasPreviousPage: false },
+            nodes: state.managedBaseChanges?.[String(pr)] ?? [],
+          },
+        } } } };
+      }
       else if (args[0] === 'api' && args[1] === 'graphql')
         result = { data: { repository: { issue: { parent: { number: 571 } } } } };
       else if (args[0] === 'api' && args[1].includes('dependencies'))
@@ -1003,6 +1019,8 @@ export async function runProtocol(
         const head =
           needs('headRefOid') || needs('statusCheckRollup') ? (item.head ?? readHead()) : undefined;
         const pullRequest = {
+          number,
+          isCrossRepository: false,
           url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
           closingIssuesReferences: config.missingClosingLink
             ? []

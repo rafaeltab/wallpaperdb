@@ -1,7 +1,11 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { Unavailable } from '../../capabilities/job/index.js';
-import { validBranchName, type RebaseHosting } from '../../capabilities/rebase/index.js';
+import {
+  validBranchName,
+  type RebaseHosting,
+  type TargetHistory,
+} from '../../capabilities/rebase/index.js';
 import { contextualPromise } from './context.js';
 import { rebaseChecks, checkRollup } from './checks.js';
 
@@ -18,6 +22,50 @@ const comparison = z.object({
   baseRefOid: head,
   statusCheckRollup: checkRollup,
 });
+
+const changeEvents = z.discriminatedUnion('__typename', [
+  z.object({ __typename: z.literal('BaseRefChangedEvent') }),
+  z.object({ __typename: z.literal('BaseRefDeletedEvent'), baseRefName: z.string().nullable() }),
+  z.object({
+    __typename: z.literal('BaseRefForcePushedEvent'),
+    ref: z.object({ prefix: z.string(), name: z.string() }).nullable(),
+    beforeCommit: z.object({ oid: head }).nullable(),
+  }),
+]);
+const targetHistory = z.object({
+  data: z.object({
+    repository: z.object({
+      pullRequest: z
+        .object({
+          number: z.number().int().positive(),
+          state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+          headRefOid: head,
+          baseRefName: branch,
+          baseRefOid: head,
+          timelineItems: z.object({
+            pageInfo: z.object({ hasPreviousPage: z.boolean() }),
+            nodes: z.array(changeEvents.nullable()).max(100),
+          }),
+        })
+        .nullable(),
+    }),
+  }),
+});
+const targetHistoryQuery = `query FactoryOldRebaseTarget($number: Int!) {
+  repository(owner: "rafaeltab", name: "wallpaperdb") {
+    pullRequest(number: $number) {
+      number state headRefOid baseRefName baseRefOid
+      timelineItems(last: 100, itemTypes: [BASE_REF_CHANGED_EVENT, BASE_REF_DELETED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]) {
+        pageInfo { hasPreviousPage }
+        nodes {
+          __typename
+          ... on BaseRefDeletedEvent { baseRefName }
+          ... on BaseRefForcePushedEvent { ref { prefix name } beforeCommit { oid } }
+        }
+      }
+    }
+  }
+}`;
 
 export function githubRebaseHosting(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>
@@ -59,6 +107,46 @@ export function githubRebaseHosting(
         },
         catch: (cause) => new Unavailable({ operation: 'observe-rebase-pull', cause }),
       }).pipe(Effect.withSpan('factory.github.observe-rebase-pull')),
+    targetHistory: (topic) =>
+      contextualPromise({
+        try: async (signal): Promise<TargetHistory> => {
+          const history = targetHistory.parse(
+            await gh(
+              ['api', 'graphql', '-f', `query=${targetHistoryQuery}`, '-F', `number=${topic.pr}`],
+              signal
+            )
+          ).data.repository.pullRequest;
+          if (
+            !history ||
+            history.number !== topic.pr ||
+            history.state !== 'OPEN' ||
+            history.headRefOid !== topic.head ||
+            history.baseRefName !== topic.target ||
+            history.baseRefOid !== topic.targetHead
+          )
+            return { kind: 'changed' };
+          const previousHeads: string[] = [];
+          // A target change starts a new comparison. Earlier events belong to its previous target.
+          for (const event of [...history.timelineItems.nodes].reverse()) {
+            if (!event) return { kind: 'incomplete' };
+            if (event.__typename === 'BaseRefChangedEvent')
+              return { kind: 'observed', previousHeads };
+            if (event.__typename === 'BaseRefDeletedEvent') {
+              if (event.baseRefName === null || event.baseRefName === topic.target)
+                return { kind: 'incomplete' };
+              continue;
+            }
+            if (!event.ref) return { kind: 'incomplete' };
+            if (event.ref.prefix !== 'refs/heads/' || event.ref.name !== topic.target) continue;
+            if (!event.beforeCommit) return { kind: 'incomplete' };
+            previousHeads.push(event.beforeCommit.oid);
+          }
+          return history.timelineItems.pageInfo.hasPreviousPage
+            ? { kind: 'incomplete' }
+            : { kind: 'observed', previousHeads };
+        },
+        catch: (cause) => new Unavailable({ operation: 'observe-rebase-target-history', cause }),
+      }).pipe(Effect.withSpan('factory.github.observe-rebase-target-history')),
     retarget: (pr, branch) =>
       contextualPromise({
         try: async (signal) => {

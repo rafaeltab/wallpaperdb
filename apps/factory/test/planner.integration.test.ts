@@ -187,10 +187,27 @@ it('translates a bound assistant proposal and rejects malformed or user messages
     ).not.toContain('Preview only; preserve this scope');
     const sent = JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8')).prompt;
     expect(sent).toContain('# Running issues\n\n- #579: parked');
+    const retainedRebase = {
+      id: 'existing-rebase',
+      kind: 'rebase',
+      reason: 'Publish an existing PR',
+      topic: { kind: 'action', id: 'published-implementation' },
+      destination: { kind: 'branch', branch: 'main' },
+      dependsOn: ['published-implementation'],
+    } as const;
+    const dependentRebase = {
+      id: 'dependent-rebase',
+      kind: 'rebase',
+      reason: 'Follow the retained rebase',
+      topic: { kind: 'pr', pr: 701, head: 'c'.repeat(40) },
+      destination: { kind: 'action', id: retainedRebase.id },
+      dependsOn: [retainedRebase.id],
+    };
     const explicit = {
       selected: [],
       deferred: [],
       additions: [
+        dependentRebase,
         {
           id: 'implementation-580',
           kind: 'implement',
@@ -241,7 +258,13 @@ it('translates a bound assistant proposal and rejects malformed or user messages
       await Effect.runPromise(
         adapter.propose({
           ...input,
-          actionPlan: [...history, active, failed, queued],
+          actionPlan: [
+            ...history,
+            active,
+            failed,
+            queued,
+            { action: retainedRebase, state: 'running' },
+          ],
         })
       )
     ).toEqual(explicit);
@@ -251,6 +274,9 @@ it('translates a bound assistant proposal and rejects malformed or user messages
     expect(explicitPrompt).toContain('published-implementation');
     expect(explicitPrompt).toContain(JSON.stringify(active.result));
     expect(explicitPrompt).toContain('queued-action');
+    expect(explicitPrompt).toContain('"id":"existing-rebase","kind":"rebase"');
+    expect(explicitPrompt).toContain('"topic":{"kind":"action","id":"published-implementation"}');
+    expect(explicitPrompt).toContain('"destination":{"kind":"branch","branch":"main"}');
     expect(explicitPrompt).toContain('Some action records were omitted');
     expect(explicitPrompt).not.toContain('unneeded rationale');
     expect(explicitPrompt).not.toContain('failed-implementation');

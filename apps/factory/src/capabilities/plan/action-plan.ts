@@ -5,7 +5,7 @@ import type {
   ImplementationBase,
   PullInput,
 } from './action-contract.js';
-import { validBranchName } from '../rebase/index.js';
+import { comparisonChanged, validBranchName } from '../rebase/index.js';
 import type { Status } from '../job/index.js';
 import type { PlanningInput, Proposal } from './contract.js';
 
@@ -185,7 +185,9 @@ export function publishedRebases(plan: readonly ActionRecord[]) {
   return plan.flatMap((record) => {
     if (record.state !== 'published' || record.action.kind !== 'rebase') return [];
     const { pr, url, head, rebase } = record.result;
-    return rebase ? [{ pr, url, head, ...rebase }] : [];
+    if (!rebase) return [];
+    const result = { pr, url, head, ...rebase };
+    return comparisonChanged(result) ? [result] : [];
   });
 }
 

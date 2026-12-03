@@ -1,3 +1,5 @@
+import { Effect } from 'effect';
+import { joinFixture } from './fixtures/join.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -5,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from './fixtures/setup.js';
-import { sqliteObservations } from '../src/adapters/store/index.js';
+import { fileScheduleStore, sqliteObservations } from '../src/adapters/store/index.js';
 import { requireFixture } from './fixtures/required.js';
 
 const deliveryObservation = { timeout: 10000, interval: 30 };
@@ -822,3 +824,96 @@ it.each([false, true])(
     }
   }
 );
+
+it('publishes the queued managed rebase with its old boundary after the target is force-pushed', async () => {
+  const f = await joinFixture();
+  const state = f.host.directory;
+  let service: Awaited<ReturnType<typeof startFactory>> | undefined;
+  try {
+    const oldTarget = f.git('rev-parse', 'A');
+    const changed = f.git(
+      'commit-tree',
+      `${f.host.base}^{tree}`,
+      '-p',
+      f.host.base,
+      '-m',
+      'External base rewrite'
+    );
+    f.git(
+      'push',
+      `--force-with-lease=refs/heads/A:${oldTarget}`,
+      'origin',
+      `${changed}:refs/heads/A`
+    );
+    f.git('update-ref', 'refs/heads/A', changed, oldTarget);
+    f.git('push', 'origin', `${f.host.base}:refs/heads/main`);
+    const fixture = JSON.parse(await readFile(f.host.configFile, 'utf8'));
+    await f.host.save({
+      ...fixture,
+      join: {
+        ...fixture.join,
+        managedBaseChanges: {
+          104: [
+            {
+              __typename: 'BaseRefForcePushedEvent',
+              ref: { prefix: 'refs/heads/', name: 'A' },
+              beforeCommit: { oid: oldTarget },
+            },
+          ],
+        },
+      },
+    });
+    expect(
+      await Effect.runPromise(
+        fileScheduleStore(state).save({
+          revision: 0,
+          allowance: 1,
+          concurrency: 1,
+          paused: false,
+          admissions: [],
+          actions: [
+            {
+              state: 'queued',
+              action: {
+                id: 'existing-pr',
+                kind: 'rebase',
+                reason: 'Move the existing topic to main',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 104, head: f.c },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    service = await startFactory({
+      ...f.host.mcpEnvironment,
+      FACTORY_PROJECT: f.host.repository,
+      FACTORY_T3_PROJECT_ID: 'project-id',
+      FACTORY_BASE: f.host.base,
+      FACTORY_T3_BINARY: f.host.binary,
+      FACTORY_STATE: state,
+      FACTORY_PORT: '0',
+    });
+    const running = service;
+    const result = await vi.waitFor(
+      async () => {
+        const current = (await running.schedule()).state.actions?.[0];
+        if (current?.state !== 'published') throw new Error(JSON.stringify(current));
+        return current.result;
+      },
+      { timeout: 15000, interval: 30 }
+    );
+    expect(result).toMatchObject({ pr: 104, rebase: { target: 'main', onto: f.host.base } });
+    expect(f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0]).toBe(
+      result.head
+    );
+    expect(f.git('diff', '--name-only', f.host.base, result.head)).toBe('C.txt');
+    const hosted = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));
+    expect(hosted.prs['104'].base).toBe('main');
+  } finally {
+    await service?.close();
+    await f.close();
+  }
+});

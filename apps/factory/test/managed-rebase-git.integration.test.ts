@@ -115,7 +115,7 @@ rebaseSourceContract(async () => {
 });
 
 it.each([false, true])(
-  'keeps local tags private when the branch lease is stale: %s',
+  'pushes only the topic ref when the branch lease is stale: %s',
   async (stale) => {
     const { git, boundary, expectedHead, onto, commit, source } = await repository();
     const replay = await Effect.runPromise(source.replay({ boundary, expectedHead, onto }));
@@ -128,6 +128,7 @@ it.each([false, true])(
     }
     await git(['tag', '-a', '--no-sign', 'local-only', '-m', 'Local release marker', onto]);
     await git(['config', 'push.followTags', 'true']);
+    await git(['config', 'push.recurseSubmodules', 'only']);
 
     expect(await Effect.runPromise(source.publish('topic', expectedHead, replay.head))).toBe(
       stale ? 'lease-rejected' : 'published'

@@ -1,5 +1,14 @@
 import { ArrowLeft, LoaderCircle, Pencil, Upload, X } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEventHandler,
+  type Ref,
+} from 'react';
+import type { PictureEditorSnapshot } from '@/features/picture-editor';
 import { usePictureEditor } from '@/features/picture-editor/adapters/react';
 import { ProfilePictureCrop } from '@/components/profile/profile-picture-crop';
 import { ProfileActionButton } from '@/components/profile/profile-action-button';
@@ -36,11 +45,10 @@ export function ProfilePictureSettings({
   const removeOpener = useRef<HTMLButtonElement>(null);
   const { editor, state, policyQuery, policy, policyReady, refreshing, writing, saving } =
     usePictureEditor(profile, tokenProvider);
-  const { selection: selected, open, error: feedback, recovery, processing, removeVersion } = state;
-  const hasCrop = Boolean(selected?.source && selected.crop && selected.previewUrl);
+  const { open, error: feedback, recovery, processing, removeVersion } = state;
+  const { crop, hasCrop, pickerDisabled, controlsBusy, recoveryRequired, initialRetry, stage } =
+    pictureControlState({ state, refreshing, writing, saving, policyReady });
   const showPicker = !hasCrop;
-  const initialRetry = Boolean(selected && !hasCrop && !processing && !saving);
-  const stage = saving || (hasCrop && processing) ? 3 : hasCrop ? 2 : 1;
   const clearDrag = useCallback(() => {
     dragDepth.current = 0;
     setDragging(false);
@@ -161,216 +169,66 @@ export function ProfilePictureSettings({
               aria-hidden={showPicker ? undefined : true}
               aria-describedby={showPicker ? 'picture-formats' : undefined}
               accept={policy?.acceptedSourceFormats.join(',')}
-              disabled={refreshing || writing || !policyReady}
+              disabled={pickerDisabled}
               onChange={(event) => {
                 selectPicture(event.target.files?.[0]);
                 event.target.value = '';
               }}
             />
-            {selected?.source && selected.crop && selected.previewUrl ? (
+            {crop && (
               <ProfilePictureCrop
-                source={selected.source}
-                crop={selected.crop}
+                {...crop}
                 output={policy?.output}
-                previewUrl={selected.previewUrl}
                 disabled={processing || writing}
                 onChange={editor.setCrop}
               />
-            ) : null}
+            )}
             {showPicker && (
-              <fieldset
-                aria-label="Picture source"
-                className={cn(
-                  'flex min-h-58 w-full min-w-0 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-muted-foreground/30 bg-muted/30 px-4 py-6 text-center',
-                  dragging && 'border-primary bg-primary/10'
-                )}
-              >
-                <Upload aria-hidden="true" className="size-7 text-muted-foreground" />
-                <p className="font-medium">
-                  {dragging ? 'Drop to edit picture' : 'Drop an image here'}
-                </p>
-                <Button
-                  ref={picker}
-                  type="button"
-                  variant="outline"
-                  aria-describedby="picture-formats"
-                  disabled={refreshing || writing || !policyReady}
-                  onClick={() => input.current?.click()}
-                >
-                  Choose picture
-                </Button>
-                <p className="text-xs text-muted-foreground">
-                  Or paste an image from your clipboard
-                </p>
-                <p id="picture-formats" className="text-xs text-muted-foreground">
-                  {policyReady && policy
-                    ? new Intl.ListFormat('en-GB', { type: 'disjunction', style: 'short' }).format(
-                        policy.acceptedSourceFormats.map((format) =>
-                          format === 'image/webp'
-                            ? 'WebP'
-                            : format.replace('image/', '').toUpperCase()
-                        )
-                      )
-                    : policyQuery.isError
-                      ? 'Picture rules unavailable'
-                      : 'Loading picture rules…'}
-                </p>
-              </fieldset>
+              <PictureSourcePicker
+                buttonRef={picker}
+                dragging={dragging}
+                disabled={pickerDisabled}
+                formats={policyReady ? policy?.acceptedSourceFormats : undefined}
+                policyError={policyQuery.isError}
+                onChoose={() => input.current?.click()}
+              />
             )}
-            {(importing ||
-              processing ||
-              saving ||
-              policyQuery.isError ||
-              feedback ||
-              recovery ||
-              initialRetry) && (
-              <fieldset aria-label="Picture feedback" className="min-w-0 space-y-3">
-                {importing && (
-                  <p className="text-sm text-muted-foreground">
-                    {profile.pictureImportStatus === 'retrying'
-                      ? 'Your account picture import is retrying. You can upload a picture or choose your generated avatar now.'
-                      : 'Importing your account picture. You can keep editing your Profile while it loads.'}
-                  </p>
-                )}
-                {(processing || saving) && (
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <LoaderCircle
-                      className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
-                      aria-hidden="true"
-                    />
-                    <output className="min-w-0 flex-1">
-                      {processing ? 'Processing picture…' : 'Saving picture…'}
-                    </output>
-                    {processing && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label="Cancel picture processing"
-                        onClick={editor.cancel}
-                      >
-                        <X className="size-4" aria-hidden="true" />
-                      </Button>
-                    )}
-                  </div>
-                )}
-                {policyQuery.isError && (
-                  <Alert variant="destructive" className="min-w-0">
-                    <AlertDescription>
-                      Unable to load picture rules. Try again before uploading.
-                    </AlertDescription>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="mt-2 w-fit max-w-full whitespace-normal"
-                      disabled={refreshing || writing || policyQuery.isFetching}
-                      onClick={() => void policyQuery.refetch()}
-                    >
-                      Retry picture rules
-                    </Button>
-                  </Alert>
-                )}
-                {(feedback || recovery || initialRetry) && (
-                  <Alert variant="destructive" className="min-w-0">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <AlertDescription className="min-w-0 flex-1 break-words text-destructive/90">
-                        {feedback ??
-                          (recovery === 'required'
-                            ? 'Your Profile changed elsewhere. Refresh your saved Profile before retrying.'
-                            : recovery === 'review'
-                              ? 'Your Profile changed elsewhere. Review the latest saved picture before retrying.'
-                              : 'Picture processing cancelled. Choose a picture or retry.')}
-                      </AlertDescription>
-                      {initialRetry && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="shrink-0"
-                          disabled={
-                            refreshing || writing || !policyReady || recovery === 'required'
-                          }
-                          onClick={() => void editor.apply(policyReady ? policy : undefined)}
-                        >
-                          Retry
-                        </Button>
-                      )}
-                    </div>
-                    {recovery === 'required' && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="mt-2 w-fit max-w-full whitespace-normal"
-                        disabled={refreshing || writing || processing}
-                        onClick={() => void editor.refresh()}
-                      >
-                        {refreshing ? 'Refreshing saved Profile…' : 'Retry Profile refresh'}
-                      </Button>
-                    )}
-                    {recovery === 'review' && (
-                      <fieldset aria-label="Latest saved picture" className="mt-3 space-y-2">
-                        <legend className="text-sm">Latest saved picture</legend>
-                        <ProfilePicture profile={profile} />
-                      </fieldset>
-                    )}
-                  </Alert>
-                )}
-              </fieldset>
-            )}
-            <fieldset
-              aria-label="Picture actions"
-              className="flex min-w-0 flex-wrap items-center gap-2"
-            >
-              {(profile.pictureAssetId || importing) && (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={refreshing || writing || processing || recovery === 'required'}
-                  onClick={(event) => {
-                    removeOpener.current = event.currentTarget;
-                    editor.requestRemoval();
-                  }}
-                >
-                  Reset
-                </Button>
-              )}
-              <div className="ml-auto flex gap-2">
-                {hasCrop ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={processing || refreshing || writing}
-                    onClick={() => {
-                      if (editor.returnToSelection()) focusPicker.current = true;
-                    }}
-                  >
-                    <ArrowLeft aria-hidden="true" className="size-4" />
-                    Back
-                  </Button>
-                ) : (
-                  <Button type="button" variant="outline" disabled={writing} onClick={editor.close}>
-                    Cancel
-                  </Button>
-                )}
-                <Button
-                  type="submit"
-                  aria-label={saving ? 'Apply' : undefined}
-                  disabled={
-                    !hasCrop ||
-                    refreshing ||
-                    writing ||
-                    processing ||
-                    !policyReady ||
-                    recovery === 'required'
-                  }
-                >
-                  {saving
-                    ? 'Saving picture…'
-                    : hasCrop && (feedback || recovery)
-                      ? 'Retry'
-                      : 'Apply'}
-                </Button>
-              </div>
-            </fieldset>
+            <PictureFeedback
+              profile={profile}
+              importing={importing}
+              processing={processing}
+              saving={saving}
+              feedback={feedback}
+              recovery={recovery}
+              initialRetry={initialRetry}
+              policyError={policyQuery.isError}
+              policyRetryDisabled={refreshing || writing || policyQuery.isFetching}
+              pictureRetryDisabled={pickerDisabled || recoveryRequired}
+              refreshDisabled={controlsBusy}
+              refreshing={refreshing}
+              onCancel={editor.cancel}
+              onRetryPolicy={() => void policyQuery.refetch()}
+              onRetryPicture={() => void editor.apply(policyReady ? policy : undefined)}
+              onRefresh={() => void editor.refresh()}
+            />
+            <PictureActions
+              showReset={Boolean(profile.pictureAssetId || importing)}
+              resetDisabled={controlsBusy || recoveryRequired}
+              hasCrop={hasCrop}
+              backDisabled={controlsBusy}
+              cancelDisabled={writing}
+              applyDisabled={!hasCrop || controlsBusy || !policyReady || recoveryRequired}
+              saving={saving}
+              retry={Boolean(hasCrop && (feedback || recovery))}
+              onReset={(event) => {
+                removeOpener.current = event.currentTarget;
+                editor.requestRemoval();
+              }}
+              onBack={() => {
+                if (editor.returnToSelection()) focusPicker.current = true;
+              }}
+              onCancel={editor.close}
+            />
           </form>
           <AlertDialog
             open={removeVersion !== null}
@@ -397,7 +255,7 @@ export function ProfilePictureSettings({
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
                 <AlertDialogAction
-                  disabled={refreshing || writing || processing || recovery === 'required'}
+                  disabled={controlsBusy || recoveryRequired}
                   onClick={() => void editor.confirmRemoval()}
                 >
                   Use generated avatar
@@ -408,5 +266,267 @@ export function ProfilePictureSettings({
         </div>
       </ProfileDialog>
     </div>
+  );
+}
+
+function pictureControlState({
+  state,
+  refreshing,
+  writing,
+  saving,
+  policyReady,
+}: {
+  state: PictureEditorSnapshot<File, Blob>;
+  refreshing: boolean;
+  writing: boolean;
+  saving: boolean;
+  policyReady: boolean;
+}) {
+  const { selection, processing, recovery } = state;
+  const crop =
+    selection?.source && selection.crop && selection.previewUrl
+      ? { source: selection.source, crop: selection.crop, previewUrl: selection.previewUrl }
+      : undefined;
+  const hasCrop = Boolean(crop);
+  return {
+    crop,
+    hasCrop,
+    pickerDisabled: refreshing || writing || !policyReady,
+    controlsBusy: refreshing || writing || processing,
+    recoveryRequired: recovery === 'required',
+    initialRetry: Boolean(selection && !hasCrop && !processing && !saving),
+    stage: saving || (hasCrop && processing) ? 3 : hasCrop ? 2 : 1,
+  };
+}
+
+function PictureSourcePicker({
+  buttonRef,
+  dragging,
+  disabled,
+  formats,
+  policyError,
+  onChoose,
+}: {
+  buttonRef: Ref<HTMLButtonElement>;
+  dragging: boolean;
+  disabled: boolean;
+  formats: readonly string[] | undefined;
+  policyError: boolean;
+  onChoose: () => void;
+}) {
+  return (
+    <fieldset
+      aria-label="Picture source"
+      className={cn(
+        'flex min-h-58 w-full min-w-0 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-muted-foreground/30 bg-muted/30 px-4 py-6 text-center',
+        dragging && 'border-primary bg-primary/10'
+      )}
+    >
+      <Upload aria-hidden="true" className="size-7 text-muted-foreground" />
+      <p className="font-medium">{dragging ? 'Drop to edit picture' : 'Drop an image here'}</p>
+      <Button
+        ref={buttonRef}
+        type="button"
+        variant="outline"
+        aria-describedby="picture-formats"
+        disabled={disabled}
+        onClick={onChoose}
+      >
+        Choose picture
+      </Button>
+      <p className="text-xs text-muted-foreground">Or paste an image from your clipboard</p>
+      <p id="picture-formats" className="text-xs text-muted-foreground">
+        {formats
+          ? new Intl.ListFormat('en-GB', { type: 'disjunction', style: 'short' }).format(
+              formats.map((format) =>
+                format === 'image/webp' ? 'WebP' : format.replace('image/', '').toUpperCase()
+              )
+            )
+          : policyError
+            ? 'Picture rules unavailable'
+            : 'Loading picture rules…'}
+      </p>
+    </fieldset>
+  );
+}
+
+function PictureFeedback({
+  profile,
+  importing,
+  processing,
+  saving,
+  feedback,
+  recovery,
+  initialRetry,
+  policyError,
+  policyRetryDisabled,
+  pictureRetryDisabled,
+  refreshDisabled,
+  refreshing,
+  onCancel,
+  onRetryPolicy,
+  onRetryPicture,
+  onRefresh,
+}: {
+  profile: Profile;
+  importing: boolean;
+  processing: boolean;
+  saving: boolean;
+  feedback: PictureEditorSnapshot<File, Blob>['error'];
+  recovery: PictureEditorSnapshot<File, Blob>['recovery'];
+  initialRetry: boolean;
+  policyError: boolean;
+  policyRetryDisabled: boolean;
+  pictureRetryDisabled: boolean;
+  refreshDisabled: boolean;
+  refreshing: boolean;
+  onCancel: () => void;
+  onRetryPolicy: () => void;
+  onRetryPicture: () => void;
+  onRefresh: () => void;
+}) {
+  if (!(importing || processing || saving || policyError || feedback || recovery || initialRetry))
+    return null;
+  return (
+    <fieldset aria-label="Picture feedback" className="min-w-0 space-y-3">
+      {importing && (
+        <p className="text-sm text-muted-foreground">
+          {profile.pictureImportStatus === 'retrying'
+            ? 'Your account picture import is retrying. You can upload a picture or choose your generated avatar now.'
+            : 'Importing your account picture. You can keep editing your Profile while it loads.'}
+        </p>
+      )}
+      {(processing || saving) && (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <LoaderCircle
+            className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          <output className="min-w-0 flex-1">
+            {processing ? 'Processing picture…' : 'Saving picture…'}
+          </output>
+          {processing && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Cancel picture processing"
+              onClick={onCancel}
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      )}
+      {policyError && (
+        <Alert variant="destructive" className="min-w-0">
+          <AlertDescription>
+            Unable to load picture rules. Try again before uploading.
+          </AlertDescription>
+          <Button
+            type="button"
+            variant="outline"
+            className="mt-2 w-fit max-w-full whitespace-normal"
+            disabled={policyRetryDisabled}
+            onClick={onRetryPolicy}
+          >
+            Retry picture rules
+          </Button>
+        </Alert>
+      )}
+      {(feedback || recovery || initialRetry) && (
+        <Alert variant="destructive" className="min-w-0">
+          <div className="flex min-w-0 items-center gap-3">
+            <AlertDescription className="min-w-0 flex-1 break-words text-destructive/90">
+              {feedback ??
+                (recovery === 'required'
+                  ? 'Your Profile changed elsewhere. Refresh your saved Profile before retrying.'
+                  : recovery === 'review'
+                    ? 'Your Profile changed elsewhere. Review the latest saved picture before retrying.'
+                    : 'Picture processing cancelled. Choose a picture or retry.')}
+            </AlertDescription>
+            {initialRetry && (
+              <Button
+                type="button"
+                variant="outline"
+                className="shrink-0"
+                disabled={pictureRetryDisabled}
+                onClick={onRetryPicture}
+              >
+                Retry
+              </Button>
+            )}
+          </div>
+          {recovery === 'required' && (
+            <Button
+              type="button"
+              variant="outline"
+              className="mt-2 w-fit max-w-full whitespace-normal"
+              disabled={refreshDisabled}
+              onClick={onRefresh}
+            >
+              {refreshing ? 'Refreshing saved Profile…' : 'Retry Profile refresh'}
+            </Button>
+          )}
+          {recovery === 'review' && (
+            <fieldset aria-label="Latest saved picture" className="mt-3 space-y-2">
+              <legend className="text-sm">Latest saved picture</legend>
+              <ProfilePicture profile={profile} />
+            </fieldset>
+          )}
+        </Alert>
+      )}
+    </fieldset>
+  );
+}
+
+function PictureActions({
+  showReset,
+  resetDisabled,
+  hasCrop,
+  backDisabled,
+  cancelDisabled,
+  applyDisabled,
+  saving,
+  retry,
+  onReset,
+  onBack,
+  onCancel,
+}: {
+  showReset: boolean;
+  resetDisabled: boolean;
+  hasCrop: boolean;
+  backDisabled: boolean;
+  cancelDisabled: boolean;
+  applyDisabled: boolean;
+  saving: boolean;
+  retry: boolean;
+  onReset: MouseEventHandler<HTMLButtonElement>;
+  onBack: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <fieldset aria-label="Picture actions" className="flex min-w-0 flex-wrap items-center gap-2">
+      {showReset && (
+        <Button type="button" variant="destructive" disabled={resetDisabled} onClick={onReset}>
+          Reset
+        </Button>
+      )}
+      <div className="ml-auto flex gap-2">
+        {hasCrop ? (
+          <Button type="button" variant="outline" disabled={backDisabled} onClick={onBack}>
+            <ArrowLeft aria-hidden="true" className="size-4" />
+            Back
+          </Button>
+        ) : (
+          <Button type="button" variant="outline" disabled={cancelDisabled} onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+        <Button type="submit" aria-label={saving ? 'Apply' : undefined} disabled={applyDisabled}>
+          {saving ? 'Saving picture…' : retry ? 'Retry' : 'Apply'}
+        </Button>
+      </div>
+    </fieldset>
   );
 }

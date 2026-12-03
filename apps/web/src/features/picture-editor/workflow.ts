@@ -108,6 +108,58 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     update({ selection: decoded });
     return decoded;
   }
+  function applyAdmission(policy: PictureEncodingPolicy | undefined) {
+    if (
+      !current(session) ||
+      !policy ||
+      dependencies.availability.isBusy() ||
+      operation ||
+      state.recovery === 'required' ||
+      !state.selection ||
+      state.selection.expectedVersion === null
+    )
+      return;
+    return { selected: state.selection, policy, originatingSession: session };
+  }
+
+  function hasProcessableCrop(
+    selected: PictureSelection<Input, Bytes>
+  ): selected is PictureSelection<Input, Bytes> & {
+    source: NonNullable<PictureSelection<Input, Bytes>['source']>;
+    crop: PictureCrop;
+    expectedVersion: number;
+  } {
+    return Boolean(selected.source && selected.crop && selected.expectedVersion !== null);
+  }
+
+  function releaseForUpload(
+    selected: PictureSelection<Input, Bytes>,
+    signal: AbortSignal,
+    originatingSession: number
+  ): boolean {
+    if (signal.aborted || state.selection !== selected || !current(originatingSession))
+      return false;
+    if (dependencies.availability.isBusy())
+      throw new Error(
+        'Your Profile is busy. Apply the picture again after the current change finishes.'
+      );
+    operation = null;
+    update({ processing: false });
+    return true;
+  }
+
+  function reportProcessingError(
+    cause: unknown,
+    selected: PictureSelection<Input, Bytes>,
+    signal: AbortSignal
+  ): void {
+    if (!signal.aborted && state.selection === selected)
+      update({
+        error:
+          cause instanceof Error ? cause.message : 'Unable to process this picture. Try again.',
+      });
+  }
+
   return {
     getSnapshot: () => state,
     subscribe(listener: () => void) {
@@ -171,18 +223,10 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     },
     refresh: () => refresh(),
     async apply(policy?: PictureEncodingPolicy) {
-      if (
-        !current(session) ||
-        !policy ||
-        dependencies.availability.isBusy() ||
-        operation ||
-        state.recovery === 'required' ||
-        !state.selection ||
-        state.selection.expectedVersion === null
-      )
-        return;
-      let selected = state.selection;
-      const originatingSession = session;
+      const admission = applyAdmission(policy);
+      if (!admission) return;
+      let { selected } = admission;
+      const { policy: encodingPolicy, originatingSession } = admission;
       const controller = dependencies.createOperation();
       operation = controller;
       update({ processing: true, error: null });
@@ -192,20 +236,13 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
           if (!decoded) return;
           selected = decoded;
         }
-        if (!selected.source || !selected.crop || selected.expectedVersion === null) return;
-        const blob = await selected.source.process(selected.crop, policy, controller.signal);
-        if (
-          controller.signal.aborted ||
-          state.selection !== selected ||
-          !current(originatingSession)
-        )
-          return;
-        if (dependencies.availability.isBusy())
-          throw new Error(
-            'Your Profile is busy. Apply the picture again after the current change finishes.'
-          );
-        operation = null;
-        update({ processing: false });
+        if (!hasProcessableCrop(selected)) return;
+        const blob = await selected.source.process(
+          selected.crop,
+          encodingPolicy,
+          controller.signal
+        );
+        if (!releaseForUpload(selected, controller.signal, originatingSession)) return;
         await save(
           {
             action: 'upload',
@@ -215,11 +252,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
           originatingSession
         );
       } catch (cause) {
-        if (!controller.signal.aborted && state.selection === selected)
-          update({
-            error:
-              cause instanceof Error ? cause.message : 'Unable to process this picture. Try again.',
-          });
+        reportProcessingError(cause, selected, controller.signal);
       } finally {
         if (operation === controller) {
           operation = null;

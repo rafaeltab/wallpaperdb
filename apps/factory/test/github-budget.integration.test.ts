@@ -1278,15 +1278,17 @@ it('observes comparison history and retargets through the production request bud
           number: 42, state: 'OPEN', isCrossRepository: false,
           headRefName: 'topic+checks', headRefOid: 'a'.repeat(40), baseRefName,
         } : null;
+        const missingDestination = args.includes('destination=1042');
         console.log(JSON.stringify({ data: { repository: {
           topic,
           target: ['release/2.0+hotfix', 'main'].includes(target) ? { target: { oid: 'b'.repeat(40) } } : null,
-          ...(args.includes('withDestination=true') ? { destination: {
+          ...(args.includes('withDestination=true') ? { destination: missingDestination ? null : {
             number: 43, state: 'OPEN', isCrossRepository: false,
             headRefName: baseRefName, headRefOid: 'b'.repeat(40),
           } } : {}),
-        } }, ...(topic === null ? { errors: [{ type: 'NOT_FOUND', message: 'Could not resolve pull request' }] } : {}) }));
-        if (topic === null) process.exitCode = 1;
+        } }, ...(topic === null || missingDestination
+          ? { errors: [{ type: 'NOT_FOUND', message: 'Could not resolve pull request' }] } : {}) }));
+        if (topic === null || missingDestination) process.exitCode = 1;
       } else if (noun === 'api' && operation === 'graphql' && args.includes('number=42')) {
         const hasPreviousPage = fs.existsSync(incomplete);
         const forcePush = (digit) => ({
@@ -1317,6 +1319,8 @@ it('observes comparison history and retargets through the production request bud
           };
           const fields = args[args.indexOf('--json') + 1].split(',');
           console.log(JSON.stringify(Object.fromEntries(fields.map(field => [field, values[field]]))));
+      } else if (noun === 'pr' && operation === 'view' && number === '1042') {
+        process.exitCode = 1;
       } else {
         process.exitCode = 1;
       }

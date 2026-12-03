@@ -750,6 +750,7 @@ it.each([
   'inspect-stage',
   'save-control',
   'unverified-checkout',
+  'run-changed',
 ] as const)(
   'reconciles an explicit job that lands before its receipt is observed, %s',
   async (receipt) => {
@@ -789,11 +790,12 @@ it.each([
       }
       const commit = 'b'.repeat(40);
       f.state({
-        accepted: receipt !== 'missing',
+        accepted: receipt !== 'missing' && receipt !== 'run-changed',
         idle: true,
         landed: true,
         inspectFailed: receipt === 'inspect-stage' || receipt === 'unverified-checkout',
         checkoutUnverified: receipt === 'unverified-checkout',
+        runAfterInspection: receipt === 'run-changed' ? 4 : undefined,
         prCommit: receipt === 'different-head' ? 'c'.repeat(40) : commit,
       });
       if (
@@ -807,6 +809,12 @@ it.each([
         expect(f.releases).toEqual([]);
         expect((await Effect.runPromise(store.readControl())).retirement).toBeUndefined();
         f.state({ inspectFailed: false, checkoutUnverified: false });
+      }
+      if (receipt === 'run-changed') {
+        expect(await f.status()).toMatchObject({ delivery: { landed: false } });
+        expect(f.releases).toEqual([]);
+        expect((await Effect.runPromise(store.readControl())).retirement).toBeUndefined();
+        f.state({ accepted: true });
       }
       const retired = await f.status();
       expect(retired).toMatchObject({ delivery: { landed: true, active: false } });

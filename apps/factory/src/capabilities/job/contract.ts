@@ -393,7 +393,9 @@ export interface Execution {
   interrupt(intent: Intent, threadId: string): Effect.Effect<void, Unavailable>;
   inspectStage(
     intent: Intent,
-    request: StageRequest
+    request: StageRequest,
+    /** A terminal publication decision requires verified absence or a settled receipt. */
+    purpose?: 'settled-publication'
   ): Effect.Effect<StageEvidence | null, Unavailable>;
   sendStage(intent: Intent, request: StageRequest): Effect.Effect<void, Unavailable>;
   /** Retain a confirmed owning thread when the provider returns it. */

@@ -95,6 +95,9 @@ export function t3CiRepair(
           },
           catch: (cause) => new Unavailable({ operation: 'run-managed-ci-repair', cause }),
         });
-      }).pipe(Effect.withSpan('factory.t3.ci-repair')),
+      }).pipe(
+        Effect.tapError((error) => Effect.logError(error)),
+        Effect.withSpan('factory.t3.ci-repair')
+      ),
   };
 }

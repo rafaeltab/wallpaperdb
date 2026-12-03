@@ -53,7 +53,10 @@ export function githubCiRepair(
       return failed
         ? ({ kind: 'failed', head: current.head, author: current.author } as const)
         : ({ kind: 'pending' } as const);
-    }).pipe(Effect.withSpan('factory.github.observe-ci-repair'));
+    }).pipe(
+      Effect.tapError((error) => Effect.logError(error)),
+      Effect.withSpan('factory.github.observe-ci-repair')
+    );
   return {
     observe: inspect,
     release: worker.release,

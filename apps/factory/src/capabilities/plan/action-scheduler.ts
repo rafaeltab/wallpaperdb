@@ -1,4 +1,4 @@
-import { Deferred, Effect, Fiber, Queue, Semaphore } from 'effect';
+import { Effect, Fiber, Queue, Semaphore } from 'effect';
 import type { Start, Status, Unavailable } from '../job/index.js';
 import type { ActionRecord, ImplementationAction, RebaseAction } from './action-contract.js';
 import {
@@ -14,6 +14,16 @@ import { locallyBlocked } from './implementation.js';
 type PendingRebase = Extract<ActionRecord, { state: 'queued' | 'running' }> & {
   readonly action: RebaseAction;
 };
+type DispatchEvent =
+  | { readonly kind: 'changed' | 'observations-settled' }
+  | { readonly kind: 'finished'; readonly id: string };
+type InFlight =
+  | {
+      readonly kind: 'preparing';
+      readonly action: ImplementationAction;
+      readonly fiber: Fiber.Fiber<Start | undefined, Unavailable>;
+    }
+  | { readonly kind: 'launching' | 'rebasing'; readonly fiber: Fiber.Fiber<void, Unavailable> };
 
 export function actionScheduler({
   store,
@@ -71,7 +81,7 @@ export function actionScheduler({
   return (observed: ScheduleStatus, refreshJobs: boolean) =>
     Effect.gen(function* () {
       const reservations = yield* Semaphore.make(1);
-      const queueAccess = yield* Semaphore.make(1);
+      const events = yield* Queue.unbounded<DispatchEvent>();
       const admissions = observed.state.admissions;
       const records = observed.state.actions ?? [];
       const jobsByIssue = new Map<number, { admission: Start; job?: Status }>(
@@ -80,8 +90,6 @@ export function actionScheduler({
           { admission, job: observed.jobs[index] },
         ])
       );
-      let outstanding = refreshJobs ? admissions.length : 0;
-      let observationChanged = yield* Deferred.make<void>();
       const snapshot = () =>
         Effect.map(
           store.read(),
@@ -104,19 +112,9 @@ export function actionScheduler({
             status.jobs[index]?.kind === 'job' ? [] : [admission.issue]
           )
         );
-      const notifyObservation = (update?: () => void) =>
-        Effect.gen(function* () {
-          const next = yield* Deferred.make<void>();
-          update?.();
-          const previous = observationChanged;
-          observationChanged = next;
-          yield* Deferred.succeed(previous, undefined);
-        });
-      const recordObservation = (admission: Start, job: Status | undefined) =>
-        notifyObservation(() => {
-          jobsByIssue.set(admission.issue, { admission, job });
-          outstanding -= 1;
-        });
+      const changed = Queue.offer(events, { kind: 'changed' }).pipe(Effect.asVoid);
+      const finished = (id: string) =>
+        Queue.offer(events, { kind: 'finished', id }).pipe(Effect.asVoid);
       const run = (action: ImplementationAction, admission: Start, observedJob?: Status) =>
         Effect.gen(function* () {
           const result = yield* runner
@@ -131,7 +129,6 @@ export function actionScheduler({
             );
           if (result.kind !== 'pending') {
             yield* updateAction(action.id, result);
-            yield* notifyObservation();
           }
         });
       const runningById = new Map(
@@ -154,7 +151,10 @@ export function actionScheduler({
                   )
                 )
               : undefined;
-            if (action && publication) yield* updateAction(action.id, publication);
+            if (action && publication) {
+              yield* updateAction(action.id, publication);
+              yield* changed;
+            }
             const job = yield* observeJob(admission).pipe(
               Effect.catch((error) =>
                 Effect.logWarning('Admission observation remains unavailable', {
@@ -163,8 +163,12 @@ export function actionScheduler({
                 }).pipe(Effect.as(undefined))
               )
             );
-            yield* recordObservation(admission, job);
-            if (action && job && !publication) yield* run(action, admission, job);
+            jobsByIssue.set(admission.issue, { admission, job });
+            yield* changed;
+            if (action && job && !publication) {
+              yield* run(action, admission, job);
+              yield* changed;
+            }
           }),
         { concurrency: 4, discard: true }
       );
@@ -177,97 +181,45 @@ export function actionScheduler({
         (id) => updateAction(id, { reason: 'Implementation admission was released' }),
         { discard: true }
       );
-      const queued = Effect.scoped(
+      const prepareImplementation = (action: ImplementationAction, included: readonly number[]) =>
         Effect.gen(function* () {
-          const scope = yield* Effect.scope;
-          const published = new Set(
-            records.filter((record) => record.state === 'published').map(({ action }) => action.id)
-          );
-          const remaining = new Map(
-            records.flatMap(({ state, action }) =>
-              state === 'queued' &&
-              isImplementation(action) &&
-              action.dependsOn.every((id) => published.has(id))
-                ? [[action.id, { action, included: includedIssues(action) }] as const]
-                : []
+          const resolved = yield* runner.resolve(action).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning('Action base observation failed', {
+                id: action.id,
+                operation: error.operation,
+              }).pipe(Effect.as({ kind: 'blocked' as const }))
             )
           );
-          const nextReady = queueAccess.withPermits(1)(
+          if (resolved.kind === 'failed') yield* updateAction(action.id, resolved);
+          if (resolved.kind !== 'resolved') return undefined;
+          return yield* reservations.withPermits(1)(
             Effect.gen(function* () {
-              while (remaining.size) {
-                const change = observationChanged;
-                const current = yield* snapshot();
-                if (hasCapacity(current)) {
-                  const unknown = unobservedIssues(current);
-                  for (const [id, candidate] of remaining) {
-                    if (candidate.included.some((issue) => unknown.has(issue))) continue;
-                    remaining.delete(id);
-                    return candidate;
-                  }
-                }
-                if (change !== observationChanged) continue;
-                if (!outstanding) return undefined;
-                yield* Deferred.await(change);
-              }
-              return undefined;
+              const current = yield* snapshot();
+              const unknown = unobservedIssues(current);
+              if (
+                !hasCapacity(current) ||
+                included.some((issue) => unknown.has(issue)) ||
+                locallyBlocked(
+                  included,
+                  filterRebasedCiWait(current.jobs, action, current.state.actions ?? [])
+                ) ||
+                !(yield* reserve(resolved.command, current))
+              )
+                return undefined;
+              return (yield* store.read()).admissions.find(
+                (candidate) => candidate.actionId === action.id
+              );
             })
           );
-          const launches: Fiber.Fiber<void, Unavailable>[] = [];
-          const worker = Effect.gen(function* () {
-            for (;;) {
-              const candidate = yield* nextReady;
-              if (!candidate) return;
-              const { action, included } = candidate;
-              const resolved = yield* runner.resolve(action).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning('Action base observation failed', {
-                    id: action.id,
-                    operation: error.operation,
-                  }).pipe(Effect.as({ kind: 'blocked' as const }))
-                )
-              );
-              if (resolved.kind === 'failed') yield* updateAction(action.id, resolved);
-              if (resolved.kind !== 'resolved') continue;
-              const admission = yield* reservations.withPermits(1)(
-                Effect.gen(function* () {
-                  const current = yield* snapshot();
-                  const unknown = unobservedIssues(current);
-                  if (
-                    !hasCapacity(current) ||
-                    included.some((issue) => unknown.has(issue)) ||
-                    locallyBlocked(
-                      included,
-                      filterRebasedCiWait(current.jobs, action, current.state.actions ?? [])
-                    ) ||
-                    !(yield* reserve(resolved.command, current))
-                  )
-                    return undefined;
-                  return (yield* store.read()).admissions.find(
-                    (candidate) => candidate.actionId === action.id
-                  );
-                })
-              );
-              if (admission)
-                launches.push(yield* run(action, admission).pipe(Effect.forkIn(scope)));
-            }
-          });
-          // Waiters share a snapshot scan. Only workers for concrete preflight
-          // candidates run, while durable admissions can launch independently.
-          yield* Effect.all(
-            Array.from({ length: Math.min(remaining.size, 4) }, () => worker),
-            {
-              concurrency: 4,
-              discard: true,
-            }
-          );
-          yield* Fiber.joinAll(launches);
-        })
-      );
-      const rebases = Effect.scoped(
+        });
+      const dispatch = Effect.scoped(
         Effect.gen(function* () {
           const deferred = new Set<string>();
-          const active = new Map<string, Fiber.Fiber<void, Unavailable>>();
-          const done = yield* Queue.unbounded<string>();
+          const attempted = new Set<string>();
+          const active = new Map<string, InFlight>();
+          let observingJobs = true;
+
           const advance = (candidate: PendingRebase, plan: readonly ActionRecord[]) =>
             Effect.gen(function* () {
               const { action } = candidate;
@@ -334,42 +286,81 @@ export function actionScheduler({
               }
             });
           for (;;) {
-            const state = yield* store.read();
-            const plan = state.actions ?? [];
-            if (!state.paused && active.size < 4) {
+            const current = yield* snapshot();
+            const plan = current.state.actions ?? [];
+            if (!current.state.paused) {
               const published = new Set(
                 plan.filter((record) => record.state === 'published').map(({ action }) => action.id)
               );
-              const candidates = plan.filter((record): record is PendingRebase => {
-                const { state, action } = record;
-                return (
-                  action.kind === 'rebase' &&
-                  (state === 'queued' || state === 'running') &&
-                  !active.has(action.id) &&
-                  !deferred.has(action.id) &&
-                  action.dependsOn.every((id) => published.has(id))
-                );
-              });
-              for (const candidate of candidates.slice(0, 4 - active.size)) {
-                const { action } = candidate;
-                const fiber = yield* advance(candidate, plan).pipe(
-                  Effect.ensuring(Queue.offer(done, action.id).pipe(Effect.asVoid)),
-                  Effect.forkScoped
-                );
-                active.set(action.id, fiber);
+              const capacity = hasCapacity(current);
+              const unknown = unobservedIssues(current);
+              let rebasing = 0;
+              let preparing = 0;
+              for (const work of active.values()) {
+                if (work.kind === 'rebasing') rebasing++;
+                if (work.kind === 'preparing') preparing++;
+              }
+              for (const record of plan) {
+                const { action, state } = record;
+                if (
+                  (state !== 'queued' && state !== 'running') ||
+                  active.has(action.id) ||
+                  !action.dependsOn.every((id) => published.has(id))
+                )
+                  continue;
+                if (action.kind === 'rebase') {
+                  if (rebasing >= 4 || deferred.has(action.id)) continue;
+                  const fiber = yield* advance({ ...record, action }, plan).pipe(
+                    Effect.ensuring(finished(action.id)),
+                    Effect.forkScoped
+                  );
+                  active.set(action.id, { kind: 'rebasing', fiber });
+                  rebasing++;
+                } else if (
+                  state === 'queued' &&
+                  capacity &&
+                  preparing < 4 &&
+                  !attempted.has(action.id)
+                ) {
+                  const included = includedIssues(action);
+                  if (included.some((issue) => unknown.has(issue))) continue;
+                  attempted.add(action.id);
+                  const fiber = yield* prepareImplementation(action, included).pipe(
+                    Effect.ensuring(finished(action.id)),
+                    Effect.forkScoped
+                  );
+                  active.set(action.id, { kind: 'preparing', action, fiber });
+                  preparing++;
+                }
               }
             }
-            if (!active.size) return;
-            const finished = yield* Queue.take(done);
-            const fiber = active.get(finished);
-            if (fiber) yield* Fiber.join(fiber);
-            active.delete(finished);
+            if (!active.size && !observingJobs) return;
+            const event = yield* Queue.take(events);
+            if (event.kind === 'observations-settled') observingJobs = false;
+            if (event.kind !== 'finished') continue;
+            const work = active.get(event.id);
+            if (!work) continue;
+            active.delete(event.id);
+            if (work.kind === 'preparing') {
+              const admission = yield* Fiber.join(work.fiber);
+              if (!admission) continue;
+              const fiber = yield* run(work.action, admission).pipe(
+                Effect.ensuring(finished(event.id)),
+                Effect.forkScoped
+              );
+              active.set(event.id, { kind: 'launching', fiber });
+            } else {
+              yield* Fiber.join(work.fiber);
+            }
           }
         })
       );
-      yield* Effect.all([refresh, queued, released, rebases], {
+      const observeAdmissions = Effect.all([refresh, released], {
         concurrency: 'unbounded',
         discard: true,
-      });
+      }).pipe(
+        Effect.ensuring(Queue.offer(events, { kind: 'observations-settled' }).pipe(Effect.asVoid))
+      );
+      yield* Effect.all([observeAdmissions, dispatch], { concurrency: 'unbounded', discard: true });
     });
 }

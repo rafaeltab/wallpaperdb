@@ -747,6 +747,7 @@ it.each([
   'matching',
   'different-head',
   'missing',
+  'unclaimed',
   'inspect-stage',
   'save-control',
   'unverified-checkout',
@@ -758,6 +759,10 @@ it.each([
     let receiptWriteUnavailable = receipt === 'save-control';
     const store: JobStore = {
       ...persisted,
+      claimStage: (index) =>
+        receipt === 'unclaimed' && index === 2
+          ? Effect.succeed(false)
+          : persisted.claimStage(index),
       saveControl: (control, stage) => {
         if (receiptWriteUnavailable && control.publication) {
           receiptWriteUnavailable = false;
@@ -793,7 +798,10 @@ it.each([
         accepted: receipt !== 'missing' && receipt !== 'run-changed',
         idle: true,
         landed: true,
-        inspectFailed: receipt === 'inspect-stage' || receipt === 'unverified-checkout',
+        inspectFailed:
+          receipt === 'inspect-stage' ||
+          receipt === 'unverified-checkout' ||
+          receipt === 'unclaimed',
         checkoutUnverified: receipt === 'unverified-checkout',
         runAfterInspection: receipt === 'run-changed' ? 4 : undefined,
         prCommit: receipt === 'different-head' ? 'c'.repeat(40) : commit,
@@ -819,9 +827,11 @@ it.each([
       const retired = await f.status();
       expect(retired).toMatchObject({ delivery: { landed: true, active: false } });
       expect(f.releases).toEqual([757]);
-      expect(f.sends.map(({ stage }) => stage)).toEqual(['review', 'publication']);
+      expect(f.sends.map(({ stage }) => stage)).toEqual(
+        receipt === 'unclaimed' ? ['review'] : ['review', 'publication']
+      );
       expect((await Effect.runPromise(store.readControl())).publication).toEqual(
-        receipt !== 'different-head' && receipt !== 'missing'
+        receipt !== 'different-head' && receipt !== 'missing' && receipt !== 'unclaimed'
           ? { pr: 999, url: 'https://github.com/rafaeltab/wallpaperdb/pull/999', commit }
           : undefined
       );

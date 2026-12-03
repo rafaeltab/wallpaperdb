@@ -77,7 +77,7 @@ export function reconcileStages(
             issues,
             intent,
             observation.threadId,
-            initialIndex,
+            authority,
             pr
           );
         return {
@@ -366,7 +366,7 @@ function recoverLandedPublication(
   issues: Issues,
   intent: Intent,
   threadId: string,
-  initialIndex: number,
+  authority: Control,
   landed: Extract<PullRequestObservation, { kind: 'found' }>
 ) {
   return Effect.gen(function* () {
@@ -375,7 +375,8 @@ function recoverLandedPublication(
       waiting?.stage !== 'publication' ||
       waiting.ciRepair ||
       waiting.threadId !== threadId ||
-      waiting.index < initialIndex
+      waiting.index < (authority.restart?.index ?? 0) ||
+      !authority.claimed.includes(waiting.index)
     )
       return;
     const evidence = yield* execution.inspectStage(intent, waiting, 'settled-publication');

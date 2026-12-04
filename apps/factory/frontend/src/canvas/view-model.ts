@@ -62,125 +62,184 @@ export function createCanvasProjection() {
   }
   return (board: Board): CanvasData => {
     const metadata: CanvasData['metadata'] = {};
-    const meta = (entity: ReturnType<typeof subject>, issue?: Issue): CanvasMetadata => {
-      const fields = issue?.project.state === 'known' ? issue.project.value : undefined;
-      const labels = issue?.metadata ?? entity?.metadata;
-      return {
-        number: entity?.number ?? null,
-        title: title(entity),
-        url: entity?.metadata.state === 'known' ? entity.metadata.value.url : undefined,
-        labelsKnown: labels?.state === 'known',
-        labels:
-          labels?.state === 'known'
-            ? labels.value.labelIds.flatMap((id) => {
-                const label = board.entities.labels[id];
-                return label
-                  ? [
-                      {
-                        name: label.name,
-                        color: /^[0-9a-f]{6}$/i.test(label.color) ? label.color : '888888',
-                      },
-                    ]
-                  : [];
-              })
-            : [],
-        priority: fields?.priority?.name ?? null,
-        size: fields?.size?.name ?? null,
-        priorityRank: fields?.priority?.rank ?? undefined,
-        sizeRank: fields?.size?.rank ?? undefined,
-        projectKnown: fields !== undefined,
-      };
-    };
+    const meta = (entity: ReturnType<typeof subject>, issue?: Issue) =>
+      canvasMetadata(board, entity, issue);
     const { parentIssues, parentIds, parentOf } = projectParentContexts(
       board,
       identity,
       meta,
       metadata
     );
-    const { items, issueNodes, prNodes } = projectWorkCards(
-      board,
-      parentIssues,
-      identity,
-      meta,
-      metadata
-    );
-    const stackConnections: Edge[] = [];
-    const connections: Edge[] = [],
-      keys = new Set<string>();
-    function connect(source: number, target: number) {
-      const key = `${source}-${target}`;
-      if (source !== target && !keys.has(key)) {
-        keys.add(key);
-        connections.push({ source, target });
-      }
-    }
-    const nodes = (key: string) => [
-      ...new Set([
-        ...(issueNodes.get(key) ?? []),
-        ...(parentIds.includes(identity(key)) ? [identity(key)] : []),
-      ]),
-    ];
-    const contextConnections: Edge[] = [],
-      selectionContextIds = new Set<number>();
-    function selectionNodes(key: string, visible: number[]) {
-      if (visible.length) return visible;
-      const id = identity(key);
-      selectionContextIds.add(id);
-      return [id];
-    }
-    for (const edge of Object.values(board.entities.relationships)) {
-      if (edge.kind === 'prerequisite') {
-        const sources = nodes(edge.prerequisiteIssueId),
-          targets = nodes(edge.dependantIssueId);
-        for (const source of sources) for (const target of targets) connect(source, target);
-        if (!sources.length || !targets.length)
-          for (const source of selectionNodes(edge.prerequisiteIssueId, sources))
-            for (const target of selectionNodes(edge.dependantIssueId, targets))
-              contextConnections.push({ source, target });
-      }
-      if (edge.kind === 'pr-base')
-        for (const source of prNodes.get(edge.basePullRequestId) ?? [])
-          for (const target of prNodes.get(edge.tipPullRequestId) ?? [])
-            stackConnections.push({ source, target });
-    }
-    const used = new Set<number>();
-    const stackSpecs: CanvasData['stackSpecs'] = Object.values(board.entities.stacks).flatMap(
-      (stack) => {
-        const ids = stack.pullRequestIdsBaseToTip
-          .flatMap((pr) => prNodes.get(pr) ?? [])
-          .filter((id) => items.some((i) => i.id === id && i.stage === 'review') && !used.has(id));
-        ids.forEach((id) => {
-          used.add(id);
-        });
-        return ids.length ? [{ key: stack.id, ids, stacked: true }] : [];
-      }
-    );
-    const independent = items.filter((i) => i.stage === 'review' && !used.has(i.id));
-    if (independent.length)
-      stackSpecs.push({ key: 'independent', ids: independent.map((i) => i.id), stacked: false });
-    for (const edge of stackConnections)
-      if (
-        !stackSpecs.some(
-          (stack) =>
-            stack.stacked && stack.ids.includes(edge.source) && stack.ids.includes(edge.target)
-        )
-      )
-        connect(edge.source, edge.target);
-    return {
-      items,
-      metadata,
-      parentIds,
-      parentOf,
-      stackSpecs,
-      connections,
-      selectionConnections: [
-        ...connections,
-        ...contextConnections,
-        ...stackConnections.filter((edge) => !keys.has(`${edge.source}-${edge.target}`)),
-      ],
-      selectionContextIds: [...selectionContextIds],
-    };
+    const cards = projectWorkCards(board, parentIssues, identity, meta, metadata);
+    const topology = projectTopology(board, cards, parentIds, identity);
+    return { items: cards.items, metadata, parentIds, parentOf, ...topology };
   };
+}
+
+function canvasMetadata(
+  board: Board,
+  entity: ReturnType<typeof subject>,
+  issue: Issue | undefined
+): CanvasMetadata {
+  const fields = issue?.project.state === 'known' ? issue.project.value : undefined;
+  const labels = issue?.metadata ?? entity?.metadata;
+  return {
+    number: entity?.number ?? null,
+    title: title(entity),
+    url: entity?.metadata.state === 'known' ? entity.metadata.value.url : undefined,
+    ...canvasLabels(labels, board.entities.labels),
+    ...canvasProjectFields(fields),
+  };
+}
+
+function canvasLabels(
+  labels: Issue['metadata'] | PullRequest['metadata'] | undefined,
+  available: Board['entities']['labels']
+): Pick<CanvasMetadata, 'labelsKnown' | 'labels'> {
+  if (labels?.state !== 'known') return { labelsKnown: false, labels: [] };
+  return {
+    labelsKnown: true,
+    labels: labels.value.labelIds.flatMap((id) => {
+      const label = available[id];
+      return label
+        ? [{ name: label.name, color: /^[0-9a-f]{6}$/i.test(label.color) ? label.color : '888888' }]
+        : [];
+    }),
+  };
+}
+
+type ProjectFields = Extract<Issue['project'], { state: 'known' }>['value'];
+
+function projectChoice(choice: ProjectFields['priority'] | ProjectFields['size'] | undefined) {
+  return { name: choice?.name ?? null, rank: choice?.rank ?? undefined };
+}
+
+function canvasProjectFields(fields: ProjectFields | undefined) {
+  const priority = projectChoice(fields?.priority);
+  const size = projectChoice(fields?.size);
+  return {
+    priority: priority.name,
+    size: size.name,
+    priorityRank: priority.rank,
+    sizeRank: size.rank,
+    projectKnown: fields !== undefined,
+  };
+}
+
+function projectTopology(
+  board: Board,
+  { items, issueNodes, prNodes }: ReturnType<typeof projectWorkCards>,
+  parentIds: readonly number[],
+  identity: (key: string) => number
+) {
+  const { connect, connections, keys, contextConnections, selectionContextIds, stackConnections } =
+    collectRelationshipEdges(board, issueNodes, prNodes, parentIds, identity);
+  const stackSpecs = projectReviewStacks(board, items, prNodes);
+  for (const edge of stackConnections)
+    if (
+      !stackSpecs.some(
+        (stack) =>
+          stack.stacked && stack.ids.includes(edge.source) && stack.ids.includes(edge.target)
+      )
+    )
+      connect(edge.source, edge.target);
+  return {
+    stackSpecs,
+    connections,
+    selectionConnections: [
+      ...connections,
+      ...contextConnections,
+      ...stackConnections.filter((edge) => !keys.has(`${edge.source}-${edge.target}`)),
+    ],
+    selectionContextIds: [...selectionContextIds],
+  };
+}
+
+type NodesByKey = ReadonlyMap<string, readonly number[]>;
+type Relationship = Board['entities']['relationships'][keyof Board['entities']['relationships']];
+
+function collectRelationshipEdges(
+  board: Board,
+  issueNodes: NodesByKey,
+  prNodes: NodesByKey,
+  parentIds: readonly number[],
+  identity: (key: string) => number
+) {
+  const stackConnections: Edge[] = [];
+  const connections: Edge[] = [],
+    keys = new Set<string>();
+  function connect(source: number, target: number) {
+    const key = `${source}-${target}`;
+    if (source !== target && !keys.has(key)) {
+      keys.add(key);
+      connections.push({ source, target });
+    }
+  }
+  const nodes = (key: string) => [
+    ...new Set([
+      ...(issueNodes.get(key) ?? []),
+      ...(parentIds.includes(identity(key)) ? [identity(key)] : []),
+    ]),
+  ];
+  const contextConnections: Edge[] = [],
+    selectionContextIds = new Set<number>();
+  function selectionNodes(key: string, visible: number[]) {
+    if (visible.length) return visible;
+    const id = identity(key);
+    selectionContextIds.add(id);
+    return [id];
+  }
+  for (const edge of Object.values(board.entities.relationships)) {
+    if (edge.kind === 'prerequisite')
+      connectPrerequisite(edge, nodes, connect, selectionNodes, contextConnections);
+    if (edge.kind === 'pr-base') appendStackConnections(edge, prNodes, stackConnections);
+  }
+  return { connect, connections, keys, contextConnections, selectionContextIds, stackConnections };
+}
+
+function connectPrerequisite(
+  edge: Extract<Relationship, { kind: 'prerequisite' }>,
+  nodes: (key: string) => number[],
+  connect: (source: number, target: number) => void,
+  selectionNodes: (key: string, visible: number[]) => number[],
+  contextConnections: Edge[]
+) {
+  const sources = nodes(edge.prerequisiteIssueId);
+  const targets = nodes(edge.dependantIssueId);
+  for (const source of sources) for (const target of targets) connect(source, target);
+  if (!sources.length || !targets.length)
+    for (const source of selectionNodes(edge.prerequisiteIssueId, sources))
+      for (const target of selectionNodes(edge.dependantIssueId, targets))
+        contextConnections.push({ source, target });
+}
+
+function appendStackConnections(
+  edge: Extract<Relationship, { kind: 'pr-base' }>,
+  prNodes: NodesByKey,
+  stackConnections: Edge[]
+) {
+  for (const source of prNodes.get(edge.basePullRequestId) ?? [])
+    for (const target of prNodes.get(edge.tipPullRequestId) ?? [])
+      stackConnections.push({ source, target });
+}
+
+function projectReviewStacks(board: Board, items: readonly CanvasItem[], prNodes: NodesByKey) {
+  const used = new Set<number>();
+  const stackSpecs: CanvasData['stackSpecs'] = Object.values(board.entities.stacks).flatMap(
+    (stack) => {
+      const ids = stack.pullRequestIdsBaseToTip
+        .flatMap((pr) => prNodes.get(pr) ?? [])
+        .filter((id) => items.some((i) => i.id === id && i.stage === 'review') && !used.has(id));
+      ids.forEach((id) => {
+        used.add(id);
+      });
+      return ids.length ? [{ key: stack.id, ids, stacked: true }] : [];
+    }
+  );
+  const independent = items.filter((i) => i.stage === 'review' && !used.has(i.id));
+  if (independent.length)
+    stackSpecs.push({ key: 'independent', ids: independent.map((i) => i.id), stacked: false });
+  return stackSpecs;
 }
 
 function projectWorkCards(

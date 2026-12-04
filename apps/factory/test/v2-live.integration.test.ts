@@ -686,6 +686,68 @@ it('shows accepted ready CI without requiring historical parent metadata', async
   );
 });
 
+it('retains the readiness verification time until the PR comparison changes', async () => {
+  const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+  function readySnapshot(head: string, jobsObservedAt: number): ScheduleSnapshot {
+    const pull = pullObservation(2, { head, evidenceHead: head, ci: 'SUCCESS' });
+    const input = parkedSnapshot(pull, true);
+    const source = input.jobs[0];
+    if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
+    return {
+      ...input,
+      localWork: [],
+      observations: { ...input.observations, jobsObservedAt },
+      jobs: [
+        {
+          ...source,
+          resume: undefined,
+          execution: { ...source.execution, status: 'completed' },
+          delivery: {
+            stage: 'ci',
+            commit: head,
+            ready: true,
+            landed: false,
+            active: false,
+            pr: { kind: 'found', url: pull.url, commit: head, ready: true, landed: false },
+          },
+        },
+      ],
+    };
+  }
+  const firstHead = 'a'.repeat(40);
+  const board = await boardCapability({
+    scopeId: 'readiness-reconfirmation',
+    initial: readySnapshot(firstHead, 2000),
+  });
+  const id = 'pr:rafaeltab/wallpaperdb/2';
+  const before = board.snapshot();
+  expect(before.entities.pullRequests[id].readiness).toMatchObject({
+    state: 'ready',
+    verifiedAt: new Date(2000).toISOString(),
+    comparison: { headOid: firstHead, baseRef: 'main' },
+  });
+
+  await Effect.runPromise(board.publish(readySnapshot(firstHead, 3000)));
+  const reconfirmed = board.snapshot();
+  expect(reconfirmed.entities.sources['source:factory'].observedAt).toBe(
+    new Date(3000).toISOString()
+  );
+  expect(reconfirmed.entities.pullRequests[id]).toEqual(before.entities.pullRequests[id]);
+  const changes = board.changes(before.cursor);
+  if (!('kind' in changes) || changes.kind !== 'changes') throw new Error('Missing changes');
+  expect(changes.batches.flatMap((batch) => batch.changes)).not.toContainEqual(
+    expect.objectContaining({ table: 'pullRequests' })
+  );
+
+  const nextHead = 'c'.repeat(40);
+  await Effect.runPromise(board.publish(readySnapshot(nextHead, 4000)));
+  expect(board.snapshot().entities.pullRequests[id].readiness).toMatchObject({
+    state: 'ready',
+    verifiedAt: new Date(4000).toISOString(),
+    comparison: { headOid: nextHead, baseRef: 'main' },
+  });
+});
+
 it('keeps a repair on its durably owned PR when provider associations are unavailable', async () => {
   const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
   const pull = pullObservation(2, { linkedIssues: [1], ci: 'FAILURE', review: 'REVIEW_REQUIRED' });
@@ -2133,7 +2195,7 @@ function controlledBoardStore(): BoardStore {
   };
 }
 
-async function liveBoard(config: {
+type BoardFixture = {
   scopeId: string;
   initial: ScheduleSnapshot;
   now?: () => number;
@@ -2144,7 +2206,9 @@ async function liveBoard(config: {
   attempts?: AttemptStore;
   planner?: IPlanner;
   initialPlan?: import('../src/capabilities/board/index.js').BoardPlan;
-}) {
+};
+
+async function boardCapability(config: BoardFixture) {
   const store = config.store ?? controlledBoardStore();
   const build = makeBoard({ ...config, epoch: 'test' }).pipe(
     Effect.provideService(BoardStore, store),
@@ -2159,11 +2223,15 @@ async function liveBoard(config: {
   const withAttempts = config.attempts
     ? build.pipe(Effect.provideService(AttemptStore, config.attempts))
     : build;
-  const board = await Effect.runPromise(
+  return Effect.runPromise(
     config.planner
       ? withAttempts.pipe(Effect.provideService(IPlanner, config.planner))
       : withAttempts
   );
+}
+
+async function liveBoard(config: BoardFixture) {
+  const board = await boardCapability(config);
   let pending: Promise<void> | undefined;
   const data = liveV2Data(board, Effect.runPromise, () => {
     if (config.autoExecute === false) return;
@@ -2312,6 +2380,103 @@ it('uses verified PR ancestry for linear stacks, stops at forks and retains card
     await app.close();
   }
 });
+
+it('retains verified stack evidence until its ancestry is withdrawn', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const facts = {
+    issues: [],
+    pullRequests: [pullObservation(10), pullObservation(11)],
+    verifiedPrBases: [{ base: 10, tip: 11 }],
+  };
+  const input = {
+    ...initial,
+    observations: { state: 'current' as const, stale: false, observedAt: 2000, facts },
+  };
+  const board = await boardCapability({ scopeId: 'stack-reconfirmation', initial: input });
+  const relationship = 'relationship:pr-base/10/11';
+  const stack = 'stack:10';
+  const before = board.snapshot();
+  const evidence = { state: 'known', observedAt: new Date(2000).toISOString() };
+  expect(before.entities.relationships[relationship]).toMatchObject({ evidence });
+  expect(before.entities.stacks[stack]).toMatchObject({ evidence });
+
+  await Effect.runPromise(
+    board.publish({ ...input, observations: { ...input.observations, observedAt: 3000 } })
+  );
+  const reconfirmed = board.snapshot();
+  expect(reconfirmed.entities.sources['source:github'].observedAt).toBe(
+    new Date(3000).toISOString()
+  );
+  expect(reconfirmed.entities.relationships[relationship]).toEqual(
+    before.entities.relationships[relationship]
+  );
+  expect(reconfirmed.entities.stacks[stack]).toEqual(before.entities.stacks[stack]);
+
+  await Effect.runPromise(
+    board.publish({
+      ...input,
+      observations: {
+        ...input.observations,
+        observedAt: 4000,
+        facts: { ...facts, verifiedPrBases: [] },
+      },
+    })
+  );
+  expect(board.snapshot().entities.relationships[relationship]).toBeUndefined();
+  expect(board.snapshot().entities.stacks[stack]).toBeUndefined();
+  const changes = board.changes(reconfirmed.cursor);
+  if (!('kind' in changes) || changes.kind !== 'changes') throw new Error('Missing changes');
+  expect(changes.batches.flatMap((batch) => batch.changes)).toEqual(
+    expect.arrayContaining([
+      { table: 'relationships', operation: 'remove', id: relationship },
+      { table: 'stacks', operation: 'remove', id: stack },
+    ])
+  );
+});
+
+it.each(['relationship:parent/2/1', 'relationship:prerequisite/3/1'] as const)(
+  'retains reconfirmed evidence for %s',
+  async (id) => {
+    const { issueObservation } = await import('./fixtures/v2.js');
+    const input = {
+      ...initial,
+      observations: {
+        state: 'current' as const,
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [
+            issueObservation(1, {
+              parents: [2],
+              nativeParent: 2,
+              blockers: [3],
+              nativeBlockers: [3],
+            }),
+          ],
+          pullRequests: [],
+        },
+      },
+    };
+    const board = await boardCapability({
+      scopeId: 'issue-relationship-reconfirmation',
+      initial: input,
+    });
+    const before = board.snapshot().entities.relationships[id];
+    expect(before).toMatchObject({
+      evidence: {
+        state: 'known',
+        value: 'github-native',
+        observedAt: new Date(2000).toISOString(),
+      },
+    });
+    await Effect.runPromise(
+      board.publish({ ...input, observations: { ...input.observations, observedAt: 3000 } })
+    );
+    const after = board.snapshot();
+    expect(after.entities.sources['source:github'].observedAt).toBe(new Date(3000).toISOString());
+    expect(after.entities.relationships[id]).toEqual(before);
+  }
+);
 
 it('projects factory-verified prerequisites as satisfied while retaining parent grouping and policy-blocked starts', async () => {
   const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
@@ -2761,6 +2926,78 @@ it('keeps a parked owning job visible when its bound PR is closed', async () => 
   } finally {
     await app.close();
   }
+});
+
+it('suppresses an issue card only while its confirmed PR card is visible', async () => {
+  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const hidden = pullObservation(41, { state: 'CLOSED', linkedIssues: [1] });
+  const other = pullObservation(42);
+  const facts = {
+    issues: [issueObservation(1), issueObservation(2)],
+    pullRequests: [hidden, other],
+  };
+  const input = {
+    ...initial,
+    observations: { state: 'current' as const, stale: false, observedAt: 2000, facts },
+  };
+  const board = await boardCapability({ scopeId: 'visible-pr-association', initial: input });
+  expect(Object.keys(board.snapshot().entities.items)).toEqual([
+    'item:pr:rafaeltab/wallpaperdb/42',
+    'item:issue:rafaeltab/wallpaperdb/1',
+    'item:issue:rafaeltab/wallpaperdb/2',
+  ]);
+  expect(board.snapshot().entities.items['item:issue:rafaeltab/wallpaperdb/1'].section).toBe(
+    'planned'
+  );
+  await Effect.runPromise(
+    board.publish({
+      ...input,
+      observations: {
+        ...input.observations,
+        observedAt: 3000,
+        facts: { ...facts, pullRequests: [{ ...hidden, state: 'OPEN' }, other] },
+      },
+    })
+  );
+  expect(Object.keys(board.snapshot().entities.items)).toEqual([
+    'item:pr:rafaeltab/wallpaperdb/41',
+    'item:pr:rafaeltab/wallpaperdb/42',
+    'item:issue:rafaeltab/wallpaperdb/2',
+  ]);
+});
+
+it('keeps a closed PR visible until its owning job no longer needs manual recovery', async () => {
+  const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+  const input = parkedSnapshot(pullObservation(42, { state: 'CLOSED', linkedIssues: [1] }), true);
+  const source = input.jobs[0];
+  if (source.kind !== 'job' || source.execution.kind !== 'found' || !source.delivery)
+    throw new Error('Missing job');
+  const job = {
+    ...source,
+    resume: undefined,
+    execution: { ...source.execution, status: 'completed' as const },
+    delivery: { ...source.delivery, question: undefined },
+  };
+  const board = await boardCapability({
+    scopeId: 'closed-pr-recovery',
+    initial: {
+      ...input,
+      localWork: [],
+      jobs: [{ ...job, delivery: { ...job.delivery, activity: 'manual-recovery' } }],
+    },
+  });
+  const id = 'item:pr:rafaeltab/wallpaperdb/42';
+  expect(board.snapshot().entities.items[id]).toMatchObject({
+    status: { code: 'manual-recovery', active: false },
+    attention: { state: 'required' },
+  });
+  expect(board.snapshot().entities.jobs['job:rafaeltab/wallpaperdb/1'].question).toBeNull();
+
+  await Effect.runPromise(board.publish({ ...input, localWork: [], jobs: [job] }));
+  const resolved = board.snapshot();
+  expect(resolved.entities.items[id]).toBeUndefined();
+  expect(resolved.entities.pullRequests['pr:rafaeltab/wallpaperdb/42']).toBeDefined();
+  expect(resolved.entities.jobs['job:rafaeltab/wallpaperdb/1']).toBeDefined();
 });
 
 it('clears a cancelled job question from attention while retaining independent recovery obligations', async () => {

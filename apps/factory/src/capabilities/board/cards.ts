@@ -1,65 +1,44 @@
 import { type ProjectionContext, gh } from './context.js';
-import type { ItemDetails, Job, Maintenance, PullRequest, StatusCode, WorkItem } from './model.js';
+import type {
+  IssueId,
+  ItemDetails,
+  Job,
+  Maintenance,
+  PullRequest,
+  StatusCode,
+  WorkItem,
+} from './model.js';
 import { attention, factoryStatus, providerStatus } from './status.js';
 import { entity, issueId, pullId, unknown } from './values.js';
 import { currentQuestion } from './jobs.js';
 export function populateCards(context: ProjectionContext) {
-  const { tables, details, input, facts } = context;
-  function card(subject: WorkItem['subject'], section: WorkItem['section'], jobs: Job[]) {
-    const pid = subject.kind === 'pull-request' ? subject.pullRequestId : null;
-    const maintenance = Object.values(tables.maintenance).filter((m) => m.pullRequestId === pid);
-    const pr = pid ? tables.pullRequests[pid] : undefined;
-    const code = cardStatus(context, subject, jobs, maintenance, pr);
-    const id = `item:${pid ?? (subject.kind === 'issue' ? subject.issueId : 'unknown')}` as const;
-    const item = entity({
-      id,
-      subject,
-      section,
-      status: {
-        code,
-        label: code.replaceAll('-', ' '),
-        active: cardActive(code, jobs, maintenance),
-        since: null,
-      },
-      attention: attention(code),
-      jobIds: jobs.map((j) => j.id),
-      maintenanceIds: maintenance.map((m) => m.id),
-      threadIds: cardThreadIds(context, subject, pid, jobs, maintenance),
-      actionIds: [],
-    });
-    tables.items[id] = item;
-    details[id] = cardDetails(context, item, pid, jobs);
-  }
+  const jobs = Object.values(context.tables.jobs);
+  const linkedIssues = populatePullCards(context, jobs);
+  populateIssueCards(context, jobs, linkedIssues);
+}
+
+function populatePullCards(context: ProjectionContext, jobs: readonly Job[]) {
+  const { tables, facts } = context;
+  const maintenance = Object.values(tables.maintenance);
+  const linkedIssues = new Set<IssueId>();
   for (const pr of Object.values(tables.pullRequests)) {
-    const jobs = Object.values(tables.jobs).filter((j) => j.pullRequestId === pr.id);
-    const raw = facts?.pullRequests.find((p) => p.number === pr.number);
-    if (
-      pr.readiness.state === 'landed' &&
-      jobs.every((j) => !j.occupiesCapacity) &&
-      !Object.values(tables.maintenance).some(
-        (m) => m.pullRequestId === pr.id && m.occupiesCapacity
-      )
-    )
-      continue;
-    if (
-      raw?.state !== 'OPEN' &&
-      !jobs.some(
-        (j) =>
-          j.occupiesCapacity || (!j.cancelled && !!j.question) || j.activity === 'manual-recovery'
-      ) &&
-      !Object.values(tables.maintenance).some((m) => m.pullRequestId === pr.id)
-    )
-      continue;
+    const owners = jobs.filter((job) => job.pullRequestId === pr.id);
+    const work = maintenance.filter((entry) => entry.pullRequestId === pr.id);
+    const raw = facts?.pullRequests.find((pull) => pull.number === pr.number);
+    if (!showsPullCard(pr, raw?.state === 'OPEN', owners, work)) continue;
     const associated = [
       ...new Set(
-        Object.values(tables.relationships).flatMap((r) =>
-          r.kind === 'issue-pr' && r.pullRequestId === pr.id && r.ownership === 'confirmed'
-            ? [r.issueId]
+        Object.values(tables.relationships).flatMap((relationship) =>
+          relationship.kind === 'issue-pr' &&
+          relationship.pullRequestId === pr.id &&
+          relationship.ownership === 'confirmed'
+            ? [relationship.issueId]
             : []
         )
       ),
     ];
-    card(
+    writeCard(
+      context,
       {
         kind: 'pull-request',
         pullRequestId: pr.id,
@@ -67,22 +46,84 @@ export function populateCards(context: ProjectionContext) {
         metadataIssueId: associated.length === 1 ? associated[0] : null,
       },
       'in-review',
-      jobs
+      owners,
+      work
     );
+    for (const issue of associated) linkedIssues.add(issue);
   }
-  for (const i of Object.values(tables.issues)) {
-    const jobs = Object.values(tables.jobs).filter((j) => j.issueId === i.id && !j.pullRequestId);
-    const linked = Object.values(tables.items).some(
-      (c) => c.subject.kind === 'pull-request' && c.subject.issueIds.includes(i.id)
+  return linkedIssues;
+}
+
+function showsPullCard(
+  pull: PullRequest,
+  open: boolean,
+  jobs: readonly Job[],
+  maintenance: readonly Maintenance[]
+) {
+  if (pull.readiness.state === 'landed')
+    return (
+      jobs.some((job) => job.occupiesCapacity) || maintenance.some((work) => work.occupiesCapacity)
     );
-    if (linked && jobs.length === 0) continue;
-    if (jobs.some((j) => !j.cancelled)) card({ kind: 'issue', issueId: i.id }, 'working', jobs);
+  return open || maintenance.length > 0 || jobs.some(jobNeedsPullCard);
+}
+
+function jobNeedsPullCard(job: Job) {
+  return job.occupiesCapacity || job.activity === 'manual-recovery' || hasUncancelledQuestion(job);
+}
+
+function hasUncancelledQuestion(job: Job) {
+  return !job.cancelled && !!job.question;
+}
+
+function populateIssueCards(
+  context: ProjectionContext,
+  jobs: readonly Job[],
+  linkedIssues: ReadonlySet<IssueId>
+) {
+  const { tables, input, facts } = context;
+  for (const issue of Object.values(tables.issues)) {
+    const owners = jobs.filter((job) => job.issueId === issue.id && !job.pullRequestId);
+    if (linkedIssues.has(issue.id) && owners.length === 0) continue;
+    const subject = { kind: 'issue', issueId: issue.id } as const;
+    if (owners.some((job) => !job.cancelled)) writeCard(context, subject, 'working', owners, []);
     else if (
-      facts?.issues.some((raw) => raw.number === i.number && raw.candidate && raw.open) &&
-      !input.state.admissions.some((a) => a.issue === i.number)
+      facts?.issues.some((raw) => raw.number === issue.number && raw.candidate && raw.open) &&
+      !input.state.admissions.some((admission) => admission.issue === issue.number)
     )
-      card({ kind: 'issue', issueId: i.id }, 'planned', []);
+      writeCard(context, subject, 'planned', [], []);
   }
+}
+
+function writeCard(
+  context: ProjectionContext,
+  subject: WorkItem['subject'],
+  section: WorkItem['section'],
+  jobs: readonly Job[],
+  maintenance: readonly Maintenance[]
+) {
+  const pid = subject.kind === 'pull-request' ? subject.pullRequestId : null;
+  const pr = pid ? context.tables.pullRequests[pid] : undefined;
+  const code = cardStatus(context, subject, jobs, maintenance, pr);
+  const id =
+    `item:${subject.kind === 'pull-request' ? subject.pullRequestId : subject.issueId}` as const;
+  const item = entity({
+    id,
+    subject,
+    section,
+    status: {
+      code,
+      label: code.replaceAll('-', ' '),
+      active: cardActive(code, jobs, maintenance),
+      since: null,
+    },
+    attention: attention(code),
+    jobIds: jobs.map((job) => job.id),
+    maintenanceIds: maintenance.map((work) => work.id),
+    threadIds: cardThreadIds(context, subject, pid, jobs, maintenance),
+    actionIds: [],
+  });
+  context.tables.items[id] = item;
+  context.details[id] = cardDetails(context, item, pid, jobs);
 }
 
 function cardStatus(
@@ -259,14 +300,14 @@ function currentPublication(context: ProjectionContext, pr: PullRequest | undefi
   if (pr?.metadata.state !== 'known') return undefined;
   const metadata = pr.metadata.value;
   const observedAt = Date.parse(pr.metadata.observedAt);
-  const publications = context.input.jobs
+  const { observations, jobs } = context.input;
+  const items = observations.items ?? {};
+  const fallback = observations.jobsObservedAt ?? observations.observedAt;
+  const publications = jobs
     .flatMap((job) => {
       if (job.kind !== 'job' || job.delivery?.pr?.kind !== 'found') return [];
       const publication = job.delivery.pr;
-      const at =
-        context.input.observations.items?.[`job:${job.intent.id}`]?.observedAt ??
-        context.input.observations.jobsObservedAt ??
-        context.input.observations.observedAt;
+      const at = items[`job:${job.intent.id}`]?.observedAt ?? fallback;
       return at !== undefined &&
         at >= observedAt &&
         publication.url === metadata.url &&

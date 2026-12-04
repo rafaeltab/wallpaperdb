@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot, type WorkItem } from '../../src/http/index.js';
 import { related } from '../src/canvas/model.js';
 import { createCanvasProjection } from '../src/canvas/view-model.js';
-import { canvasLayout } from '../src/canvas/geometry.js';
+import { canvasLayout, relationshipHighlights } from '../src/canvas/geometry.js';
 import { scenarioBoard } from './fixtures/canvas/board.js';
 function layout(board: FactoryV2Snapshot, collapsed: Set<string>) {
   return canvasLayout(createCanvasProjection()(board), {
@@ -29,6 +29,56 @@ async function sample() {
     await app.close();
   }
 }
+
+const walkedEdges = ['4-0', '1-0', '3-0', '2-1', '6-4', '0-9'];
+it.each([
+  {
+    mode: 'direct',
+    prerequisites: [1, 3],
+    dependants: [],
+    related: [1, 3, 0],
+    highlightedParents: [0, 1],
+    activeEdges: ['4-0'],
+  },
+  {
+    mode: 'transitive',
+    prerequisites: [3, 2, 6],
+    dependants: [],
+    related: [3, 2, 6, 0],
+    highlightedParents: [0],
+    activeEdges: walkedEdges,
+  },
+  {
+    mode: 'all',
+    prerequisites: [1, 3, 2, 6],
+    dependants: [9],
+    related: [1, 3, 2, 6, 9, 0],
+    highlightedParents: [0, 1, 9],
+    activeEdges: walkedEdges,
+  },
+] as const)('projects ordered parent highlights in $mode mode', ({ mode, ...expected }) => {
+  const highlights = relationshipHighlights(
+    0,
+    [
+      { source: 4, target: 0 },
+      { source: 6, target: 4 },
+    ],
+    { 0: 9, 1: 0, 2: 1, 3: 0, 8: 9 },
+    [0, 1, 9],
+    mode,
+    'both',
+    [4]
+  );
+
+  expect({
+    prerequisites: [...highlights.prerequisites],
+    dependants: [...highlights.dependants],
+    related: [...highlights.related],
+    highlightedParents: [...highlights.highlightedParents],
+    activeEdges: [...highlights.activeEdges],
+  }).toEqual(expected);
+});
+
 it('distinguishes unavailable priority and size ranks from known unmarked fields', async () => {
   const seed = await sample();
   const template = seed.entities.issues['issue:1001'];

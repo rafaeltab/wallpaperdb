@@ -123,31 +123,43 @@ test.skip("never ran", () => {});
 	}
 });
 
-it("keeps earlier Vitest rows when a worker crashes in a later invocation", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
-	try {
-		const completed = runVitestFixture(
-			directory,
-			'test("passes before a worker crash", () => expect(true).toBe(true));',
-		);
-		expect(completed.status, completed.stderr).toBe(0);
-		const crashed = runVitestFixture(
-			directory,
+it.each([
+	{
+		scenario: "a worker crashes",
+		fixture:
 			'test("crashes the worker", () => process.kill(process.pid, "SIGKILL"));',
-		);
-		expect(crashed.status, crashed.stderr).toBe(1);
-		expect(crashed.stderr).toMatch(/worker.*exited/i);
-		const { files } = await finishTestFixture(directory);
-		expect(files["manifest.json"].sources["vitest-tests.jsonl"]).toBe(
-			"partial",
-		);
-		expect(files["vitest-tests.jsonl"]).toMatchObject([
-			{ title: "passes before a worker crash", outcome: "passed" },
-		]);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
+		error: /worker.*exited/i,
+	},
+	{
+		scenario: "a module fails to load",
+		fixture: 'throw new Error("failed during module import");',
+		error: /failed during module import/,
+	},
+])(
+	"keeps earlier Vitest rows when $scenario in a later invocation",
+	async ({ fixture, error }) => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
+		try {
+			const completed = runVitestFixture(
+				directory,
+				'test("passes before a worker crash", () => expect(true).toBe(true));',
+			);
+			expect(completed.status, completed.stderr).toBe(0);
+			const failed = runVitestFixture(directory, fixture);
+			expect(failed.status, failed.stderr).toBe(1);
+			expect(failed.stderr).toMatch(error);
+			const { files } = await finishTestFixture(directory);
+			expect(files["manifest.json"].sources["vitest-tests.jsonl"]).toBe(
+				"partial",
+			);
+			expect(files["vitest-tests.jsonl"]).toMatchObject([
+				{ title: "passes before a worker crash", outcome: "passed" },
+			]);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
 
 function finishTestFixture(directory: string) {
 	return finishWithJobApi(

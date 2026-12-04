@@ -38,13 +38,11 @@ export default class PlaywrightTestExecutions implements Reporter {
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
-    if (result.workerIndex === -1) {
-      this.incomplete ||= result.status === "failed";
-      return;
-    }
-    if (this.skipped.has(test.id)) return;
     const workerExited = result.errors.some(isWorkerExit);
-    this.incomplete ||= workerExited;
+    const neverStarted = result.workerIndex === -1;
+    this.incomplete ||=
+      workerExited || (neverStarted && result.status === "failed");
+    if (neverStarted || this.skipped.has(test.id)) return;
     this.log?.record({
       test_id: test.id,
       title: test.title,

@@ -185,6 +185,27 @@ test.skip("never ran", () => {});`,
         },
       ],
     },
+    {
+      scenario: "a teardown crash attached to a static skip",
+      partial: true,
+      retries: 0,
+      summary: /1 failed/,
+      workerImport: "",
+      spec: `test("passes before teardown", async () => {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(true).toBe(true);
+});
+test.skip("never ran", () => {});
+test.afterAll(() => process.exit(19));`,
+      expected: [
+        {
+          title: "passes before teardown",
+          duration_ms: expect.any(Number),
+          outcome: "passed",
+          retry: 0,
+        },
+      ],
+    },
     ...[
       {
         scenario: "worker exit during spec import",

@@ -32,8 +32,18 @@ export class VitestTestExecutions implements Reporter {
 	}
 
 	onTestRunEnd(
-		...[, errors, reason]: Parameters<NonNullable<Reporter["onTestRunEnd"]>>
+		...[modules, errors, reason]: Parameters<
+			NonNullable<Reporter["onTestRunEnd"]>
+		>
 	) {
-		if (reason !== "interrupted" && !errors.length) this.log?.finish();
+		if (reason === "interrupted" || errors.length) return;
+		const failedOutsideTest = modules.some(
+			(module) =>
+				module.errors().length > 0 ||
+				Array.from(module.children.allSuites()).some(
+					(suite) => suite.errors().length > 0,
+				),
+		);
+		if (!failedOutsideTest) this.log?.finish();
 	}
 }

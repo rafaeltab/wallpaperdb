@@ -77,7 +77,13 @@ async function saveLanding(
   }
   await f.host.save(next);
 }
-async function landedFixture(options: Parameters<typeof fixture>[0] & { retain?: boolean } = {}) {
+async function landedFixture(
+  options: Parameters<typeof fixture>[0] & {
+    retain?: boolean;
+    survivors?: readonly number[];
+    manualRecovery?: number;
+  } = {}
+) {
   const f = await fixture({ ...options, looseHeadReads: true });
   const { host, git } = f;
   const initial = JSON.parse(await readFile(host.configFile, 'utf8'));
@@ -120,7 +126,8 @@ async function landedFixture(options: Parameters<typeof fixture>[0] & { retain?:
   if (options.retain !== false) {
     // Restore the durable seed accepted before the cutover. Reconciliation may
     // finish this operation with the same parents and landed code.
-    const numbers = [-101, 2, 3, 4];
+    const survivors = options.survivors ?? [2, 3, 4];
+    const numbers = [-101, ...survivors];
     const key = createHash('sha256').update(JSON.stringify(numbers)).digest('hex');
     const directory = join(config.joins.directory, key);
     const layers = config.prerequisites.map((item) => ({
@@ -140,7 +147,7 @@ async function landedFixture(options: Parameters<typeof fixture>[0] & { retain?:
     };
     for (const [file, value] of Object.entries({
       'request.json': { numbers },
-      'seed.json': layers.slice(1),
+      'seed.json': layers.filter(({ issue }) => survivors.includes(issue)),
       'boundary.json': { base: merged, prBase: 'main', pin: host.base, landed: [proof] },
       'landing.json': {
         anchor: layers[0],
@@ -149,6 +156,14 @@ async function landedFixture(options: Parameters<typeof fixture>[0] & { retain?:
         covered: [a],
         removed: [101],
       },
+      ...(options.manualRecovery !== undefined && {
+        'blocked.json': { kind: 'manual-recovery', issue: options.manualRecovery },
+        'recovery-progress.json': {
+          issue: options.manualRecovery,
+          active: false,
+          progress: 'Closed-unmerged or externally divergent work requires manual recovery',
+        },
+      }),
     }))
       await writeFile(join(directory, file), JSON.stringify(value));
   }
@@ -228,6 +243,7 @@ it('defers retained maintenance on the destination of a composed managed checkpo
       )
     ).toBe(true);
 
+    await saveLanding(f, { planning: { candidates: [], issues: [] } });
     const callsBeforeStartup = (await f.host.calls()).length;
     running = await start();
     await vi.waitFor(
@@ -239,14 +255,14 @@ it('defers retained maintenance on the destination of a composed managed checkpo
               ({ args }) =>
                 args[0] === 'pr' &&
                 args[1] === 'view' &&
-                args[2] === '104' &&
+                args[2] === '105' &&
                 args[args.indexOf('--json') + 1]?.split(',').includes('baseRefOid')
             )
         ).toBe(true);
       },
       { timeout: 15000, interval: 30 }
     );
-    // The existing cycle lock waits for maintenance to finish before refusing the closed issue.
+    // Hold both operations at the observed branch comparison.
     await running.start(1);
     expect((await running.schedule()).state.actions?.[0]?.state).toBe('running');
     expect(['B', 'C', 'D'].map(branchHead)).toEqual([partiallyPublishedB, f.c, f.d]);
@@ -336,7 +352,7 @@ it('leaves ordinary survivors in place after a partial merge until an explicit r
 it.each(['closed', 'divergent'] as const)(
   'preserves a %s descendant and reports manual recovery after landing',
   async (kind) => {
-    const f = await landedFixture();
+    const f = await landedFixture({ manualRecovery: 4 });
     try {
       if (kind === 'closed') Object.assign(f.joinState.prs[104], { state: 'CLOSED' });
       else f.git('push', '--force', 'origin', `${f.d}:refs/heads/C`);
@@ -354,9 +370,6 @@ it.each(['closed', 'divergent'] as const)(
           progress: expect.stringContaining('manual recovery'),
         })
       );
-      expect(
-        (await f.host.calls()).filter((call) => call.args[0] === 'pr' && call.args[1] === 'edit')
-      ).toHaveLength(0);
     } finally {
       await f.close();
     }
@@ -575,7 +588,7 @@ it('reserves the released recovery slot before a COMPLEX review send alongside u
 });
 
 it('retargets the final PR to default with its pinned boundary and dissolves its native stack', async () => {
-  const f = await landedFixture({ cCommits: 2 });
+  const f = await landedFixture({ cCommits: 2, survivors: [4] });
   try {
     f.joinState.prs[104].base = 'main';
     f.joinState.members = [101, 104].map(

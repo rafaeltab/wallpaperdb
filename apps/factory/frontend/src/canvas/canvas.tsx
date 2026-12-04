@@ -220,17 +220,18 @@ function CanvasToolbar({
   );
 }
 
-function renderParentIssueNumber({ number, url }: CanvasMetadata) {
+function renderIssueNumber(
+  { number, url }: CanvasMetadata,
+  linkClass?: string,
+  unavailableClass?: string
+) {
   const displayNumber = number ?? '?';
   return url ? (
-    <a className="cc-parent-number" href={url} target="_blank" rel="noreferrer">
+    <a className={linkClass} href={url} target="_blank" rel="noreferrer">
       #{displayNumber}
     </a>
   ) : (
-    <span
-      className="cc-synthetic-number cc-parent-number"
-      data-tip="GitHub destination unavailable"
-    >
+    <span className={unavailableClass} data-tip="GitHub destination unavailable">
       #{displayNumber}
     </span>
   );
@@ -562,7 +563,7 @@ export function Canvas({
         {renderGroupCollapseButton(group, `parent #${metadata.number}`)}
         <i className={isPrimaryParent ? 'cc-dot-green' : 'cc-dot-purple'} />
         <span className="cc-heading-text cc-parent-copy">
-          {renderParentIssueNumber(metadata)}
+          {renderIssueNumber(metadata, 'cc-parent-number', 'cc-synthetic-number cc-parent-number')}
           {title(metadata.title, `parent:${group.stage}:${parent}`, 'cc-parent-name')}
           <span className="cc-group-count">{group.ids.length}</span>
         </span>
@@ -674,14 +675,8 @@ export function Canvas({
                   <strong className="cc-selection-identity">
                     {activeRecord ? (
                       <Identity item={activeRecord} />
-                    ) : issueMetadata[active]?.url ? (
-                      <a href={issueMetadata[active].url} target="_blank" rel="noreferrer">
-                        #{issueMetadata[active].number ?? '?'}
-                      </a>
                     ) : (
-                      <span data-tip="GitHub destination unavailable">
-                        #{issueMetadata[active].number ?? '?'}
-                      </span>
+                      renderIssueNumber(issueMetadata[active])
                     )}
                   </strong>
                   {activeRecord && <CanvasThread item={activeRecord} />}

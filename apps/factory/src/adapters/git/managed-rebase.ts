@@ -113,8 +113,6 @@ export function gitRebaseSource(project: string): RebaseSource {
                 'rebase.autoStash=false',
                 'rebase',
                 '--no-rebase-merges',
-                '--no-verify',
-                '--no-gpg-sign',
                 '--onto',
                 onto,
                 boundary,

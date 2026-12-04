@@ -26,26 +26,37 @@ export function retainFacts(before: BoardSnapshot, after: BoardSnapshot): BoardS
     entities: {
       ...next,
       issues: Object.fromEntries(
-        Object.values(next.issues).map((i) => [
-          i.id,
-          entity({
-            ...i,
-            metadata: retainFact(prior.issues[i.id]?.metadata, i.metadata),
-            project: retainFact(prior.issues[i.id]?.project, i.project),
-          }),
-        ])
+        Object.values(next.issues).map((issue) => {
+          const { metadata, project } = prior.issues[issue.id] ?? {};
+          return [
+            issue.id,
+            entity({
+              ...issue,
+              metadata: retainFact(metadata, issue.metadata),
+              project: retainFact(project, issue.project),
+            }),
+          ];
+        })
       ),
       pullRequests: Object.fromEntries(
-        Object.values(next.pullRequests).map((p) => [
-          p.id,
-          entity({
-            ...p,
-            metadata: retainFact(prior.pullRequests[p.id]?.metadata, p.metadata),
-            checks: retainFact(prior.pullRequests[p.id]?.checks, p.checks),
-            reviews: retainFact(prior.pullRequests[p.id]?.reviews, p.reviews),
-            readiness: readiness(prior.pullRequests[p.id]?.readiness, p.readiness),
-          }),
-        ])
+        Object.values(next.pullRequests).map((pull) => {
+          const {
+            metadata,
+            checks,
+            reviews,
+            readiness: priorReadiness,
+          } = prior.pullRequests[pull.id] ?? {};
+          return [
+            pull.id,
+            entity({
+              ...pull,
+              metadata: retainFact(metadata, pull.metadata),
+              checks: retainFact(checks, pull.checks),
+              reviews: retainFact(reviews, pull.reviews),
+              readiness: readiness(priorReadiness, pull.readiness),
+            }),
+          ];
+        })
       ),
       threads: Object.fromEntries(
         Object.values(next.threads).map((t) => [
@@ -78,18 +89,11 @@ export function retainFacts(before: BoardSnapshot, after: BoardSnapshot): BoardS
 function retainRelationship(before: Relationship | undefined, after: Relationship): Relationship {
   switch (after.kind) {
     case 'parent':
-      return entity({
-        ...after,
-        evidence: retainFact(
-          before?.kind === 'parent' ? before.evidence : undefined,
-          after.evidence
-        ),
-      });
     case 'prerequisite':
       return entity({
         ...after,
         evidence: retainFact(
-          before?.kind === 'prerequisite' ? before.evidence : undefined,
+          before?.kind === after.kind ? before.evidence : undefined,
           after.evidence
         ),
       });

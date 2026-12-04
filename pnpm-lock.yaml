@@ -164,6 +164,9 @@ importers:
       '@types/pg':
         specifier: ^8.11.10
         version: 8.16.0
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -294,6 +297,9 @@ importers:
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -400,6 +406,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^5.1.1
         version: 5.1.2(vite@7.3.0(@types/node@22.19.3)(jiti@2.6.1)(lightningcss@1.30.2)(terser@5.46.2)(tsx@4.22.4)(yaml@2.9.1))
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -539,6 +548,9 @@ importers:
       '@vitest/ui':
         specifier: 5.0.2
         version: 5.0.2(vitest@5.0.2)
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -708,6 +720,9 @@ importers:
       '@vitest/ui':
         specifier: 5.0.2
         version: 5.0.2(vitest@5.0.2)
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -841,6 +856,9 @@ importers:
       '@types/pg':
         specifier: ^8.11.10
         version: 8.16.0
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -995,6 +1013,9 @@ importers:
       '@wallpaperdb/asset':
         specifier: workspace:*
         version: link:../asset
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -1128,6 +1149,9 @@ importers:
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -1258,6 +1282,9 @@ importers:
       '@types/pg':
         specifier: ^8.11.10
         version: 8.16.0
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -1409,6 +1436,9 @@ importers:
       '@vitest/browser-playwright':
         specifier: 5.0.2
         version: 5.0.2(bufferutil@4.1.0)(msw@2.12.7(@types/node@24.10.4)(typescript@5.9.3))(playwright@1.59.1)(utf-8-validate@6.0.6)(vite@7.3.0(@types/node@24.10.4)(jiti@2.6.1)(lightningcss@1.30.2)(terser@5.46.2)(tsx@4.22.4)(yaml@2.9.1))(vitest@5.0.2)
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../../packages/vitest-config
@@ -1448,6 +1478,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: 5.0.2
         version: 5.0.2(@vitest/browser@5.0.2)(vitest@5.0.2)
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../../packages/coverage-tools
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../../packages/vitest-config
@@ -1506,6 +1539,9 @@ importers:
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../coverage-tools
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../vitest-config
@@ -1612,6 +1648,9 @@ importers:
       '@types/pg':
         specifier: ^8.11.10
         version: 8.16.0
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../coverage-tools
       '@wallpaperdb/test-utils':
         specifier: workspace:*
         version: link:../test-utils
@@ -1723,6 +1762,9 @@ importers:
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../coverage-tools
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../vitest-config
@@ -1778,6 +1820,9 @@ importers:
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../coverage-tools
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../vitest-config
@@ -1848,6 +1893,9 @@ importers:
       '@vitest/browser-playwright':
         specifier: 5.0.2
         version: 5.0.2(bufferutil@4.1.0)(msw@2.12.7(@types/node@22.19.3)(typescript@5.9.3))(playwright@1.59.1)(utf-8-validate@6.0.6)(vite@6.4.1(@types/node@22.19.3)(jiti@2.6.1)(lightningcss@1.30.2)(terser@5.46.2)(tsx@4.22.4)(yaml@2.9.1))(vitest@5.0.2)
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../coverage-tools
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../vitest-config
@@ -1998,6 +2046,9 @@ importers:
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../coverage-tools
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../vitest-config

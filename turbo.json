@@ -27,7 +27,7 @@
             "dependsOn": [
                 "test:unit",
                 "test:integration",
-                "@wallpaperdb/coverage-tools#build"
+                "@wallpaperdb/coverage-tools#build:tools"
             ],
             "outputs": [
                 "coverage/workspace/**"
@@ -51,7 +51,7 @@
         },
         "//#coverage": {
             "dependsOn": [
-                "@wallpaperdb/coverage-tools#build",
+                "@wallpaperdb/coverage-tools#build:tools",
                 "//#test:integration",
                 "@wallpaperdb/infra-local#test:unit",
                 "@wallpaperdb/asset#coverage",
@@ -81,7 +81,7 @@
         },
         "//#crap:validate": {
             "dependsOn": [
-                "@wallpaperdb/coverage-tools#build"
+                "@wallpaperdb/coverage-tools#build:tools"
             ],
             "env": [
                 "CRAP_THRESHOLD"

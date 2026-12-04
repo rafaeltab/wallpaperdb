@@ -13,7 +13,7 @@
 		"wallpaperdb-check-architecture": "./check-architecture.ts"
 	},
 	"scripts": {
-		"coverage": "node ../packages/coverage-tools/bin/coverage.mjs coverage/workspace coverage/unit/coverage-final.json",
+		"coverage": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:coverage --workspace \"$PWD\" coverage/workspace coverage/unit/coverage-final.json",
 		"format": "biome format --write .",
 		"format:check": "biome format .",
 		"lint": "biome lint --error-on-warnings .",

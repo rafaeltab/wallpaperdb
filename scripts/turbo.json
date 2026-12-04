@@ -5,7 +5,7 @@
 			"dependsOn": [
 				"test:unit",
 				"test:integration",
-				"@wallpaperdb/coverage-tools#build"
+				"@wallpaperdb/coverage-tools#build:tools"
 			],
 			"outputs": ["coverage/workspace/**"],
 			"cache": false

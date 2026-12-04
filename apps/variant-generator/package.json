@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "coverage": "node ../../packages/coverage-tools/bin/coverage.mjs coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
-    "crap": "node ../../packages/coverage-tools/bin/crap.mjs report",
-    "check-crap": "node ../../packages/coverage-tools/bin/crap.mjs check",
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
     "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch variant-generator",
     "build": "node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
@@ -56,6 +56,7 @@
     "@opentelemetry/exporter-logs-otlp-http": "0.222.0"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@wallpaperdb/scripts": "workspace:*",
     "@biomejs/biome": "2.6.2",
     "@types/node": "^22.10.2",

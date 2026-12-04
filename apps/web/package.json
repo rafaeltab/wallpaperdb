@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "coverage": "node ../../packages/coverage-tools/bin/coverage.mjs coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
-    "crap": "node ../../packages/coverage-tools/bin/crap.mjs report",
-    "check-crap": "node ../../packages/coverage-tools/bin/crap.mjs check",
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch web",
     "build": "node scripts/generate-routes.ts && tsc -b && vite build",
     "preview": "vite preview --port 3005",
@@ -54,6 +54,7 @@
     "graphql": "^16.10.0"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@biomejs/biome": "2.6.2",
     "@tanstack/router-generator": "1.145.2",
     "@tanstack/router-plugin": "^1.99.1",

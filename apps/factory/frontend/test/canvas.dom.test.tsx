@@ -304,45 +304,137 @@ it.each(['network', '503', '500'] as const)(
   }
 );
 
-it('edits supported factory execution controls and submits them with the captured control version', async () => {
+async function openExecutionSettings(
+  settings: Pick<FactoryV2Snapshot['meta']['factory'], 'execution' | 'executionCatalog'>
+) {
   const seed = await sample();
-  const board = {
+  const board: FactoryV2Snapshot = {
     ...seed,
-    meta: {
-      ...seed.meta,
-      factory: {
-        ...seed.meta.factory,
-        execution: { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: null },
-        executionCatalog: {
-          models: [{ id: 'gpt-6.1-sol', efforts: ['low', 'high'], modes: ['standard', 'fast'] }],
-          permissionLevels: ['auto', 'full-access'],
-        },
-      },
-    },
+    meta: { ...seed.meta, factory: { ...seed.meta.factory, ...settings } },
   };
-  const bodies: string[] = [];
+  const commands: FactoryV2Command[] = [];
   const client = new FactoryClient(async (_path, init) => {
     if (init?.method !== 'POST') return json(board);
-    bodies.push(String(init.body));
-    return json({ commandId: JSON.parse(bodies[0]).commandId, state: 'succeeded', reasons: [] });
+    const command: FactoryV2Command = JSON.parse(String(init.body));
+    commands.push(command);
+    return json({ commandId: command.commandId, state: 'succeeded', reasons: [] });
   });
   const user = userEvent.setup();
   render(<FactoryApp client={client} />);
-  await screen.findByText('Implement the command centre');
-  await user.click(screen.getByRole('button', { name: 'Factory settings' }));
-  await user.selectOptions(screen.getByLabelText('Reasoning effort', { exact: true }), 'high');
-  await user.selectOptions(screen.getByLabelText('Execution mode', { exact: true }), 'fast');
-  await user.selectOptions(screen.getByLabelText('Permission level', { exact: true }), 'auto');
-  await user.clear(screen.getByLabelText('Model', { exact: true }));
-  await user.type(screen.getByLabelText('Model', { exact: true }), 'gpt-6.2-sol');
-  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
-  await screen.findByText('Command succeeded');
-  expect(JSON.parse(bodies[0])).toMatchObject({
-    kind: 'configure',
-    payload: {
-      execution: { model: 'gpt-6.2-sol', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
+  await user.click(await screen.findByRole('button', { name: 'Factory settings' }));
+  return { user, commands };
+}
+
+it('uses the selected catalog model choices and keeps them when saving a custom ID', async () => {
+  const { user, commands } = await openExecutionSettings({
+    execution: { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: null },
+    executionCatalog: {
+      models: [
+        { id: 'gpt-6.1-sol', efforts: ['minimal'], modes: ['standard'] },
+        { id: 'gpt-6.1-astra', efforts: ['low', 'high'], modes: ['standard', 'fast'] },
+      ],
+      permissionLevels: ['auto', 'full-access'],
     },
   });
+  const model = screen.getByRole<HTMLInputElement>('combobox', { name: 'Model' });
+  const effort = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Reasoning effort' });
+  const mode = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Execution mode' });
+  const permission = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Permission level' });
+  expect(Array.from(model.list?.options ?? [], (option) => option.value)).toEqual([
+    'gpt-6.1-sol',
+    'gpt-6.1-astra',
+  ]);
+  expect([effort.value, mode.value, permission.value]).toEqual(['', '', '']);
+  await user.clear(model);
+  await user.type(model, 'gpt-6.1-astra');
+  await user.selectOptions(effort, 'high');
+  await user.selectOptions(mode, 'Standard');
+  expect(mode.value).toBe('standard');
+  await user.selectOptions(mode, 'Fast');
+  await user.selectOptions(permission, 'Automatic within sandbox');
+  await user.clear(model);
+  await user.type(model, 'gpt-6.2-sol');
+  expect(effort.selectedOptions[0].textContent).toBe('high (verify on save)');
+  expect(mode.selectedOptions[0].textContent).toBe('fast (verify on save)');
+  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+  await screen.findByText('Command succeeded');
+  expect(commands).toMatchObject([
+    {
+      kind: 'configure',
+      payload: {
+        execution: { model: 'gpt-6.2-sol', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
+      },
+    },
+  ]);
+});
+
+it('retains unavailable execution choices for a known model until they are cleared', async () => {
+  const { user, commands } = await openExecutionSettings({
+    execution: { model: 'known-model', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
+    executionCatalog: {
+      models: [{ id: 'known-model', efforts: ['medium', 'low'], modes: ['standard'] }],
+      permissionLevels: ['approval-required'],
+    },
+  });
+  const effort = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Reasoning effort' });
+  const mode = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Execution mode' });
+  const permission = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Permission level' });
+  expect(Array.from(effort.options, (option) => option.textContent)).toEqual([
+    'Inherited/default',
+    'high (unavailable)',
+    'medium',
+    'low',
+  ]);
+  expect(effort.value).toBe('high');
+  expect(mode.selectedOptions[0].textContent).toBe('fast (unavailable)');
+  expect(permission.selectedOptions[0].textContent).toBe('auto (unavailable)');
+  await user.selectOptions(effort, 'Inherited/default');
+  await user.selectOptions(mode, 'Inherited/default');
+  await user.selectOptions(permission, 'Inherited/default');
+  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+  await screen.findByText('Command succeeded');
+  expect(commands).toMatchObject([
+    {
+      kind: 'configure',
+      payload: {
+        execution: { model: 'known-model', effort: null, mode: null, permissionLevel: null },
+      },
+    },
+  ]);
+});
+
+it('keeps scheduling editable when execution choices are unavailable', async () => {
+  const { user, commands } = await openExecutionSettings({
+    execution: { model: 'saved-model', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
+    executionCatalog: undefined,
+  });
+  const execution = within(screen.getByRole('group', { name: 'Execution settings' }));
+  expect(execution.getByRole('status').textContent).toMatch(/Execution choices are unavailable/);
+  const model = execution.getByRole<HTMLInputElement>('combobox', { name: 'Model' });
+  const effort = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Reasoning effort' });
+  const mode = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Execution mode' });
+  const permission = execution.getByRole<HTMLSelectElement>('combobox', {
+    name: 'Permission level',
+  });
+  expect([model.disabled, effort.disabled, mode.disabled, permission.disabled]).toEqual([
+    true,
+    true,
+    true,
+    true,
+  ]);
+  expect(model.value).toBe('saved-model');
+  expect(effort.selectedOptions[0].textContent).toBe('high (verify on save)');
+  expect(mode.selectedOptions[0].textContent).toBe('fast (verify on save)');
+  expect(permission.selectedOptions[0].textContent).toBe('auto (unavailable)');
+  const concurrency = screen.getByRole('textbox', { name: 'Concurrency' });
+  await user.clear(concurrency);
+  await user.type(concurrency, '3');
+  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+  await screen.findByText('Command succeeded');
+  expect(commands).toMatchObject([
+    { kind: 'configure', payload: { concurrency: { kind: 'limited', maximum: 3 } } },
+  ]);
+  expect(commands[0].payload).not.toHaveProperty('execution');
 });
 it('saves an observed CI check and removes the rule after the check disappears', async () => {
   const app = fakeV2Server({ epoch: 'ignored-check-settings' });

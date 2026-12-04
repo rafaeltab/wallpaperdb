@@ -268,6 +268,81 @@ async function prepare(service: ReturnType<typeof managedRebase>, input: RebaseR
   return staged.progress;
 }
 
+it('pins the exact destination PR branch and the boundary from an earlier old target', async () => {
+  const f = fixture();
+  const formerTarget = commit('4');
+  f.setParent(old, formerTarget);
+  f.setParent(formerTarget, oldBase);
+  f.setTargetHistory([formerTarget]);
+  f.moveDestination(conflictBase);
+  const destination = { kind: 'pr', pr: 43, head: base } as const;
+  const branch = 'release/base';
+  const host: RebaseHosting = {
+    ...f.host,
+    observe: (pr) =>
+      Effect.map(f.host.observe(pr), (pull) =>
+        pr === destination.pr ? { ...pull, branch, head: base } : pull
+      ),
+  };
+  const source: RebaseSource = {
+    ...f.source,
+    remoteHead: (ref) => (ref === branch ? Effect.succeed(base) : f.source.remoteHead(ref)),
+  };
+
+  expect(
+    await Effect.runPromise(managedRebase(host, source).advance({ ...request, destination }))
+  ).toEqual({
+    kind: 'checkpoint',
+    progress: {
+      phase: 'pinned',
+      comparison: {
+        expectedHead: old,
+        boundary: formerTarget,
+        onto: base,
+        branch: 'topic',
+        previousTarget: 'old-base',
+        target: branch,
+        checks: [{ name: 'Build, Lint, and Test', state: 'passed' }],
+      },
+    },
+  });
+});
+
+it('keeps pinning pending when the destination PR and its branch ref disagree', async () => {
+  const f = fixture();
+  const destination = { kind: 'pr', pr: 43, head: base } as const;
+  f.duringDestinationRead(() => f.moveDestination(conflictBase));
+  const source: RebaseSource = {
+    ...f.source,
+    boundary: () => Effect.die(new Error('Boundary preparation used a stale destination')),
+  };
+
+  expect(
+    await Effect.runPromise(managedRebase(f.host, source).advance({ ...request, destination }))
+  ).toEqual({
+    kind: 'pending',
+  });
+});
+
+it('keeps pinning pending before preparing the boundary when the old target moves', async () => {
+  const f = fixture(replayed, true);
+  const host: RebaseHosting = {
+    ...f.host,
+    targetHistory: (topic) =>
+      f.host
+        .targetHistory(topic)
+        .pipe(Effect.tap(() => Effect.sync(() => f.moveDestination(conflictBase)))),
+  };
+  const source: RebaseSource = {
+    ...f.source,
+    boundary: () => Effect.die(new Error('Boundary preparation used a stale old target')),
+  };
+
+  expect(await Effect.runPromise(managedRebase(host, source).advance(request))).toEqual({
+    kind: 'pending',
+  });
+});
+
 it('recovers publication after losing the retarget response and returns the observed PR head', async () => {
   const f = fixture();
   const staged = await prepare(f.service());

@@ -2057,21 +2057,41 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     return records;
   };
   type ReplayRecord = Awaited<ReturnType<typeof replayRecords>>[number];
+  type CompletedReplayCandidate = { operation: Intent; item: Intent['replay'][number] };
   // Preserve each completed issue-only review association independently. Current
   // publication checks still gate readiness; evidence() separately verifies the
   // complete group before it can supply a joined prerequisite comparison.
   const completedCandidates = async (records: readonly ReplayRecord[], issue: number) => {
-    const result: Intent['replay'] = [];
+    const result: CompletedReplayCandidate[] = [];
     for (const record of records.filter((record) => record.complete)) {
       for (const item of record.operation.replay.filter((item) => item.issue === issue)) {
         z.object({ commit: z.literal(item.next), tree: z.literal(item.tree) }).parse(
           await read(record.directory, `ci-${item.next}.json`)
         );
         await verifyReplayTree(item, record.directory);
-        result.push(item);
+        result.push({ operation: record.operation, item });
       }
     }
     return result;
+  };
+  const equivalentCompletedComparisons = async (
+    candidates: readonly CompletedReplayCandidate[],
+    selected: Intent['replay'][number],
+    signal?: AbortSignal
+  ) => {
+    if (
+      !candidates.every(
+        ({ item }) =>
+          sameOwningIssue(item, selected) &&
+          item.next === selected.next &&
+          item.tree === selected.tree &&
+          item.onto === selected.onto
+      )
+    )
+      return false;
+    for (const { operation, item } of candidates)
+      if (!(await completedComparisonValid(operation, item, signal))) return false;
+    return true;
   };
   const historicalComparisonValid = async (record: ReplayRecord, signal?: AbortSignal) =>
     !!(await read(record.directory, completionName(record.operation))) &&
@@ -2114,27 +2134,12 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     signal?: AbortSignal
   ) => {
     const candidates = await completedCandidates(records, issue);
-    let latest = latestReplay(candidates);
-    const selected = latest?.item;
+    let latest = latestReplay(candidates.map(({ item }) => item));
     if (
       latest?.uncertain &&
-      selected &&
-      candidates.every(
-        (item) =>
-          sameOwningIssue(item, selected) &&
-          item.next === selected.next &&
-          item.tree === selected.tree &&
-          item.onto === selected.onto
-      )
-    ) {
-      let valid = true;
-      for (const record of records.filter((value) => value.complete))
-        for (const certificate of record.operation.replay.filter(
-          (value) => value.issue === issue && value.next === latest?.item.next
-        ))
-          valid &&= await completedComparisonValid(record.operation, certificate, signal);
-      if (valid) latest = { ...latest, uncertain: false };
-    }
+      (await equivalentCompletedComparisons(candidates, latest.item, signal))
+    )
+      latest = { ...latest, uncertain: false };
     for (const record of records.filter((value) => !value.complete))
       for (const item of record.operation.replay.filter((value) => value.issue === issue)) {
         const pending = await pendingReplayObservation(records, record, item, signal);

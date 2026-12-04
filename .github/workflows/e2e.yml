@@ -43,6 +43,12 @@ jobs:
         id: checkout
         uses: actions/checkout@v4
 
+      - name: Install locked project tools
+        uses: jdx/mise-action@v5
+        with:
+          version: '2026.10.17'
+          install_args: --locked
+
       - name: Start CI performance capture
         if: env.CI_PERFORMANCE_CAPTURE == 'true'
         continue-on-error: true
@@ -50,12 +56,6 @@ jobs:
         with:
           turbo-summaries: 'true'
           test-executions: 'true'
-
-      - name: Install locked project tools
-        uses: jdx/mise-action@v5
-        with:
-          version: '2026.10.17'
-          install_args: --locked
 
       - name: Verify effective tools
         run: make toolchain
@@ -98,7 +98,7 @@ jobs:
       - name: Start Docker runtime capture
         if: env.CI_PERFORMANCE_CAPTURE == 'true'
         run: |
-          python3 -B scripts/ci-performance/capture.py start-docker ||
+          node scripts/ci-performance/capture.ts start-docker ||
             echo '::warning title=CI performance capture::Could not start Docker runtime collection.'
 
       - name: Set up Docker builder
@@ -167,7 +167,7 @@ jobs:
       - name: &browser-test-step Run E2E tests
         run: |
           if [[ -n "${CI_PERFORMANCE_CAPTURE_DIR:-}" ]]; then
-            python3 -B scripts/ci-performance/capture.py turbo-cache "$CAPTURE_STEP_NAME" ||
+            node scripts/ci-performance/capture.ts turbo-cache "$CAPTURE_STEP_NAME" ||
               echo '::warning title=CI performance capture::Could not record Turbo cache settings.'
           fi
           make test-e2e PACKAGE=web-e2e
@@ -231,6 +231,12 @@ jobs:
         id: checkout
         uses: actions/checkout@v4
 
+      - name: Install locked project tools
+        uses: jdx/mise-action@v5
+        with:
+          version: '2026.10.17'
+          install_args: --locked
+
       - name: Start CI performance capture
         if: env.CI_PERFORMANCE_CAPTURE == 'true'
         continue-on-error: true
@@ -239,12 +245,6 @@ jobs:
           turbo-summaries: 'true'
           test-executions: 'true'
           docker-runtime: 'true'
-
-      - name: Install locked project tools
-        uses: jdx/mise-action@v5
-        with:
-          version: '2026.10.17'
-          install_args: --locked
 
       - name: Verify effective tools
         run: make toolchain
@@ -272,7 +272,7 @@ jobs:
       - name: &container-test-step Run container E2E tests
         run: |
           if [[ -n "${CI_PERFORMANCE_CAPTURE_DIR:-}" ]]; then
-            python3 -B scripts/ci-performance/capture.py turbo-cache "$CAPTURE_STEP_NAME" ||
+            node scripts/ci-performance/capture.ts turbo-cache "$CAPTURE_STEP_NAME" ||
               echo '::warning title=CI performance capture::Could not record Turbo cache settings.'
           fi
           make test-e2e TURBO_FLAGS='--filter=!@wallpaperdb/web-e2e'

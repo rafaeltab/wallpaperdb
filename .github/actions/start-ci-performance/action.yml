@@ -30,7 +30,7 @@ runs:
         if [[ "$CAPTURE_DOCKER_RUNTIME" == 'true' ]]; then
           args+=(--docker-runtime)
         fi
-        python3 -B "$GITHUB_ACTION_PATH/../../../scripts/ci-performance/capture.py" start "${args[@]}" ||
+        node "$GITHUB_ACTION_PATH/../../../scripts/ci-performance/capture.ts" start "${args[@]}" ||
           echo '::warning title=CI performance capture::Could not start runner collection.'
         if [[ "$CAPTURE_TURBO_SUMMARIES" == 'true' ]]; then
           echo 'TURBO_RUN_SUMMARY=true' >> "$GITHUB_ENV"

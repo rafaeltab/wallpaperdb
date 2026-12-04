@@ -83,12 +83,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Start CI performance capture
-        if: env.CI_PERFORMANCE_CAPTURE == 'true'
-        continue-on-error: true
-        uses: ./.github/actions/start-ci-performance
-        with:
-          runner-profile: cpu-memory
       - name: Install locked project tools
         uses: jdx/mise-action@v5
         timeout-minutes: 5
@@ -97,6 +91,14 @@ jobs:
           install_args: --locked
           github_token: ${{ github.event_name != 'pull_request' && github.token || '' }}
           persist_github_token: false
+
+      - name: Start CI performance capture
+        if: env.CI_PERFORMANCE_CAPTURE == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/start-ci-performance
+        with:
+          runner-profile: cpu-memory
+
       - name: Verify effective tools
         timeout-minutes: 2
         run: make toolchain

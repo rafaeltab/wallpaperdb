@@ -2,9 +2,12 @@ import type { Reporter, TestCase } from "vitest/node";
 import { TestExecutionLog } from "./test-executions.js";
 
 export class VitestTestExecutions implements Reporter {
+	private readonly directory: string;
 	private log?: TestExecutionLog;
 
-	constructor(private readonly directory: string) {}
+	constructor(directory: string) {
+		this.directory = directory;
+	}
 
 	onTestRunStart() {
 		this.log = new TestExecutionLog(this.directory, "vitest-tests.jsonl");

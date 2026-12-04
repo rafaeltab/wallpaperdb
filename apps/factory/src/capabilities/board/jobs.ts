@@ -2,152 +2,279 @@ import { holdsSlot } from '../plan/index.js';
 import type { Control, Status } from '../job/index.js';
 import { type ProjectionContext, gh, local, t3 } from './context.js';
 import { entity, jobId, known, pullId, threadId, timestamp, unknown } from './values.js';
+
+type Job = Extract<Status, { kind: 'job' }>;
+type Execution = Extract<Job['execution'], { kind: 'found' | 'unverified' }>;
+type Tables = ProjectionContext['tables'];
+type Pull = Tables['pullRequests'][keyof Tables['pullRequests']];
+type BoardJob = Tables['jobs'][keyof Tables['jobs']];
+
+const executionStates = new Map<string, 'running' | 'waiting' | 'finished' | 'interrupted'>([
+  ['running', 'running'],
+  ['preparing', 'running'],
+  ['queued', 'running'],
+  ['starting', 'running'],
+  ['waiting', 'waiting'],
+  ['completed', 'finished'],
+  ['idle', 'finished'],
+  ['interrupted', 'interrupted'],
+  ['failed', 'interrupted'],
+  ['cancelled', 'interrupted'],
+  ['rolled_back', 'interrupted'],
+]);
+
 export function populateJobs(context: ProjectionContext) {
   const { tables, input, at, ensureIssue } = context;
-  const threadFacts = input.threads?.facts;
   for (const admission of input.state.admissions) {
-    const status = input.jobs.find((j) => j.kind === 'job' && j.intent.issue === admission.issue);
-    const work = input.localWork.find((w) => w.intent?.issue === admission.issue),
-      control = work?.control;
-    const current = status?.kind === 'job' ? status : undefined;
-    const delivery = current?.delivery;
-    const question = currentQuestion(current, control);
-    const observation = current
-      ? input.observations.items?.[`job:${current.intent.id}`]
-      : undefined;
-    const observedAt =
-      timestamp(observation?.observedAt) ?? timestamp(input.observations.jobsObservedAt) ?? at;
-    const iid = ensureIssue(admission.issue),
-      id = jobId(admission.issue);
-    const boundPr = delivery?.pr?.kind === 'found' ? delivery.pr : current?.prerequisite;
-    const prUrl = boundPr?.url ?? control?.ownership?.prUrl ?? control?.prerequisite?.url;
-    const prNumber = prUrl ? Number(prUrl.split('/').at(-1)) : undefined;
-    const pid = prNumber && tables.pullRequests[pullId(prNumber)] ? pullId(prNumber) : null;
-    if (pid) {
-      const rid = `relationship:binding/${admission.issue}/${prNumber}` as const;
-      tables.relationships[rid] = entity({
-        id: rid,
-        kind: 'issue-pr',
-        issueId: iid,
-        pullRequestId: pid,
-        evidence: known('factory-binding' as const, local, at),
-        ownership: 'confirmed' as const,
-      });
-      const pr = tables.pullRequests[pid];
-      const verified = delivery?.pr?.kind === 'found' ? delivery.pr : current?.prerequisite;
-      if (
-        (delivery?.ready || delivery?.landed) &&
-        verified &&
-        pr.metadata.state === 'known' &&
-        verified.commit === pr.metadata.value.comparison.headOid &&
-        (!verified.base || verified.base === pr.metadata.value.comparison.baseRef)
-      )
-        tables.pullRequests[pid] = entity({
-          ...pr,
-          readiness: {
-            state: delivery?.landed ? ('landed' as const) : ('ready' as const),
-            comparison: pr.metadata.value.comparison,
-            verifiedAt: observedAt,
-            sourceIds: [local, gh],
-          },
-        });
-    }
-    const execution = current?.execution;
-    const observationFailed =
-      observation?.failedAt !== undefined && observation.failedAt >= (observation.observedAt ?? 0);
-    const unavailable =
-      (observationFailed ||
-        execution?.kind === 'unverified' ||
-        (execution?.kind !== 'found' && !!control?.ownership)) &&
-      !(
-        (execution?.kind === 'found' || execution?.kind === 'unverified') &&
-        ['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-          execution.status
-        )
-      );
-    const owner =
-      execution?.kind === 'found' || execution?.kind === 'unverified'
-        ? execution.threadId
-        : control?.ownership?.threadId;
-    const tid = owner && threadFacts ? threadId(threadFacts.environmentId, owner) : null;
-    if (tid) {
-      const prior = tables.threads[tid];
-      tables.threads[tid] = entity({
-        id: tid,
-        metadata: prior?.metadata ?? unknown(t3, 'Owning thread metadata unavailable.'),
-        association: {
-          state: 'confirmed' as const,
-          issueIds: [iid],
-          pullRequestIds: pid ? [pid] : [],
-          evidence: 'factory-binding' as const,
-        },
-      });
-    }
-    const safeTid = tid && tables.threads[tid] ? tid : null;
-    const resuming = (input.state.resuming ?? []).some((r) => r.issue === admission.issue);
-    tables.jobs[id] = entity({
+    const { status, control, current, observation, observedAt } = observeJob(
+      input,
+      admission.issue,
+      at
+    );
+    const issueId = ensureIssue(admission.issue);
+    const id = jobId(admission.issue);
+    const pullRequestId = bindPull(context, current, control, admission.issue, issueId, observedAt);
+    const execution = ownedExecution(current?.execution);
+    const owningThreadId = bindThread(
+      tables,
+      execution,
+      control,
+      input.threads?.facts,
+      issueId,
+      pullRequestId
+    );
+    const unavailable = executionUnavailable(execution, control, observation);
+    const resuming = (input.state.resuming ?? []).some((claim) => claim.issue === admission.issue);
+    tables.jobs[id] = projectJob({
       id,
+      issueId,
+      pullRequestId,
+      owningThreadId,
+      current,
+      control,
+      execution,
+      unavailable,
       observation,
-      issueId: iid,
-      pullRequestId: pid,
-      threadId: safeTid,
-      observedModel: current?.execution.kind === 'found' ? current.execution.model : undefined,
+      observedAt,
       executionSettings: current?.intent.execution ?? admission.execution,
-      observedExecution:
-        current?.execution.kind === 'found' ? current.execution.observedExecution : undefined,
-      lastAcceptedDelivery: current?.acknowledgement,
-      startedAt: timestamp(current?.intent.createdAt),
-      stage: delivery?.stage ?? 'unknown',
-      activity: control?.cancelled
-        ? 'cancelled'
-        : unavailable
-          ? 'observation-unavailable'
-          : execution?.kind === 'found' &&
-              execution.manual &&
-              (!delivery?.activity ||
-                ['repairing', 'waiting-for-github'].includes(delivery.activity))
-            ? 'manual-continuation'
-            : (delivery?.activity ?? delivery?.stage ?? 'unknown'),
-      activityStartedAt: null,
-      deadline: timestamp(delivery?.deadline),
-      progress: delivery?.progress ?? '',
-      execution:
-        (execution?.kind === 'found' || execution?.kind === 'unverified') && !unavailable
-          ? known(
-              {
-                runId: execution.run?.id ?? null,
-                state: ['running', 'preparing', 'queued', 'starting'].includes(execution.status)
-                  ? ('running' as const)
-                  : execution.status === 'waiting'
-                    ? ('waiting' as const)
-                    : ['completed', 'idle'].includes(execution.status)
-                      ? ('finished' as const)
-                      : ['interrupted', 'failed', 'cancelled', 'rolled_back'].includes(
-                            execution.status
-                          )
-                        ? ('interrupted' as const)
-                        : ('unknown' as const),
-              },
-              local,
-              observedAt
-            )
-          : unknown(local, 'Owning execution not observed. Do not relaunch.'),
       occupiesCapacity: holdsSlot(status ?? { kind: 'empty' }, resuming),
-      cancelled: control?.cancelled ?? false,
-      question: question ? { id: question.id, summary: question.text.slice(0, 200) } : null,
     });
   }
+}
+
+function observeJob(input: ProjectionContext['input'], issue: number, at: string) {
+  const status = input.jobs.find((job) => job.kind === 'job' && job.intent.issue === issue);
+  const control = input.localWork.find((work) => work.intent?.issue === issue)?.control;
+  const current = status?.kind === 'job' ? status : undefined;
+  const observation = current ? input.observations.items?.[`job:${current.intent.id}`] : undefined;
+  const observedAt =
+    timestamp(observation?.observedAt) ?? timestamp(input.observations.jobsObservedAt) ?? at;
+  return { status, control, current, observation, observedAt };
+}
+
+function bindPull(
+  { tables, at }: ProjectionContext,
+  current: Job | undefined,
+  control: Control | undefined,
+  issue: number,
+  issueId: ReturnType<ProjectionContext['ensureIssue']>,
+  observedAt: string
+) {
+  const delivery = current?.delivery;
+  const boundPr = delivery?.pr?.kind === 'found' ? delivery.pr : current?.prerequisite;
+  const prUrl = boundPr?.url ?? retainedPullUrl(control);
+  const number = prUrl ? Number(prUrl.split('/').at(-1)) : 0;
+  const pullRequestId = pullId(number);
+  const pr = number ? tables.pullRequests[pullRequestId] : undefined;
+  if (!pr) return null;
+  const rid = `relationship:binding/${issue}/${number}` as const;
+  tables.relationships[rid] = entity({
+    id: rid,
+    kind: 'issue-pr',
+    issueId,
+    pullRequestId,
+    evidence: known('factory-binding' as const, local, at),
+    ownership: 'confirmed' as const,
+  });
+  tables.pullRequests[pullRequestId] = pullReadiness(pr, delivery, boundPr, observedAt);
+  return pullRequestId;
+}
+
+function retainedPullUrl(control: Control | undefined) {
+  if (!control) return undefined;
+  return control.ownership?.prUrl ?? control.prerequisite?.url;
+}
+
+function pullReadiness(
+  pr: Pull,
+  delivery: Job['delivery'],
+  verified: Job['prerequisite'] | undefined,
+  observedAt: string
+): Pull {
+  if (
+    (!delivery?.ready && !delivery?.landed) ||
+    !verified ||
+    pr.metadata.state !== 'known' ||
+    verified.commit !== pr.metadata.value.comparison.headOid ||
+    (verified.base && verified.base !== pr.metadata.value.comparison.baseRef)
+  )
+    return pr;
+  return entity({
+    ...pr,
+    readiness: {
+      state: delivery.landed ? ('landed' as const) : ('ready' as const),
+      comparison: pr.metadata.value.comparison,
+      verifiedAt: observedAt,
+      sourceIds: [local, gh],
+    },
+  });
+}
+
+function bindThread(
+  tables: Tables,
+  execution: Execution | undefined,
+  control: Control | undefined,
+  facts: NonNullable<ProjectionContext['input']['threads']>['facts'],
+  issueId: ReturnType<ProjectionContext['ensureIssue']>,
+  pullRequestId: ReturnType<typeof pullId> | null
+) {
+  const owner = execution ? execution.threadId : control?.ownership?.threadId;
+  if (!owner || !facts) return null;
+  const owningThreadId = threadId(facts.environmentId, owner);
+  const prior = tables.threads[owningThreadId];
+  tables.threads[owningThreadId] = entity({
+    id: owningThreadId,
+    metadata: prior?.metadata ?? unknown(t3, 'Owning thread metadata unavailable.'),
+    association: {
+      state: 'confirmed' as const,
+      issueIds: [issueId],
+      pullRequestIds: pullRequestId ? [pullRequestId] : [],
+      evidence: 'factory-binding' as const,
+    },
+  });
+  return owningThreadId;
+}
+
+type JobItemObservation = NonNullable<ProjectionContext['input']['observations']['items']>[string];
+
+function ownedExecution(execution: Job['execution'] | undefined) {
+  return execution?.kind === 'found' || execution?.kind === 'unverified' ? execution : undefined;
+}
+
+function executionUnavailable(
+  execution: Execution | undefined,
+  control: Control | undefined,
+  observation: JobItemObservation | undefined
+) {
+  const state = execution && executionStates.get(execution.status);
+  if (state === 'finished' || state === 'interrupted') return false;
+  const observationFailed =
+    observation?.failedAt !== undefined && observation.failedAt >= (observation.observedAt ?? 0);
+  return (
+    observationFailed ||
+    execution?.kind === 'unverified' ||
+    (!execution && Boolean(control?.ownership))
+  );
+}
+
+function jobActivity(current: Job | undefined, control: Control | undefined, unavailable: boolean) {
+  const { delivery, execution } = current ?? {};
+  const { activity, stage } = delivery ?? {};
+  if (control?.cancelled) return 'cancelled';
+  if (unavailable) return 'observation-unavailable';
+  if (execution?.kind === 'found' && execution.manual && manualContinuationActivity(activity))
+    return 'manual-continuation';
+  return activity ?? stage ?? 'unknown';
+}
+
+function manualContinuationActivity(activity: NonNullable<Job['delivery']>['activity']) {
+  return !activity || ['repairing', 'waiting-for-github'].includes(activity);
+}
+
+function executionFact(
+  execution: Execution | undefined,
+  unavailable: boolean,
+  observedAt: string
+): BoardJob['execution'] {
+  if (!execution || unavailable)
+    return unknown(local, 'Owning execution not observed. Do not relaunch.');
+  const state = executionStates.get(execution.status) ?? 'unknown';
+  return known(
+    {
+      runId: execution.run?.id ?? null,
+      state,
+    } as const,
+    local,
+    observedAt
+  );
+}
+
+type JobProjection = {
+  id: ReturnType<typeof jobId>;
+  issueId: ReturnType<ProjectionContext['ensureIssue']>;
+  pullRequestId: ReturnType<typeof pullId> | null;
+  owningThreadId: ReturnType<typeof threadId> | null;
+  current: Job | undefined;
+  control: Control | undefined;
+  execution: Execution | undefined;
+  unavailable: boolean;
+  observation: JobItemObservation | undefined;
+  observedAt: string;
+  executionSettings: Job['intent']['execution'];
+  occupiesCapacity: boolean;
+};
+
+function projectJob({
+  id,
+  issueId,
+  pullRequestId,
+  owningThreadId,
+  current,
+  control,
+  execution,
+  unavailable,
+  observation,
+  observedAt,
+  executionSettings,
+  occupiesCapacity,
+}: JobProjection): BoardJob {
+  const { delivery, intent, acknowledgement } = current ?? {};
+  const { stage, deadline, progress } = delivery ?? {};
+  const question = currentQuestion(current, control);
+  const { model, observedExecution } = execution?.kind === 'found' ? execution : {};
+  return entity({
+    id,
+    observation,
+    issueId,
+    pullRequestId,
+    threadId: owningThreadId,
+    observedModel: model,
+    executionSettings,
+    observedExecution,
+    lastAcceptedDelivery: acknowledgement,
+    startedAt: timestamp(intent?.createdAt),
+    stage: stage ?? 'unknown',
+    activity: jobActivity(current, control, unavailable),
+    activityStartedAt: null,
+    deadline: timestamp(deadline),
+    progress: progress ?? '',
+    execution: executionFact(execution, unavailable, observedAt),
+    occupiesCapacity,
+    cancelled: control?.cancelled ?? false,
+    question: question ? { id: question.id, summary: question.text.slice(0, 200) } : null,
+  });
 }
 
 export function currentQuestion(
   current: Extract<Status, { kind: 'job' }> | undefined,
   control: Control | undefined
 ) {
-  if (current?.delivery?.landed) return undefined;
-  const index = current?.stageIndex ?? current?.resume?.index;
+  const { delivery, stageIndex, resume } = current ?? {};
+  if (delivery?.landed) return undefined;
+  const index = stageIndex ?? resume?.index;
   const parked = control?.parked;
   return (
-    current?.delivery?.question ??
+    delivery?.question ??
     (parked && (index === undefined || parked.index === index) ? parked.question : undefined)
   );
 }

@@ -117,68 +117,91 @@ it('returns a conflict without inventing a resource when a competing accepted at
 it.each([
   {
     description: 'a successful bound proposal',
+    savedPhase: 'discovery',
     launch: { retired: true, phase: 'succeeded', run: { threadId: 'thread', runId: 'run' } },
     phase: 'discovery',
   },
   {
+    description: 'a failed bound proposal',
+    savedPhase: 'discovery',
+    launch: { retired: true, phase: 'failed', run: { threadId: 'thread', runId: 'run' } },
+    phase: 'discovery',
+  },
+  {
+    description: 'a running launch during retained freshness verification',
+    savedPhase: 'freshness',
+    launch: { phase: 'running', run: { threadId: 'thread', runId: 'run' } },
+    phase: 'freshness',
+  },
+  {
+    description: 'an explicit launch intent',
+    savedPhase: 'discovery',
+    launch: { phase: 'launch-intent' },
+    phase: 'launch-intent',
+  },
+  {
     description: 'a retained bound run without a phase',
+    savedPhase: 'discovery',
     launch: { run: { threadId: 'thread', runId: 'run' } },
     phase: 'running',
   },
   {
     description: 'a retained unbound claim without a phase',
+    savedPhase: 'discovery',
     launch: {},
     phase: 'uncertain',
   },
-] as const)('observes retained discovery with $description', async ({ launch, phase }) => {
-  const store = controlledAttemptStore();
-  await Effect.runPromise(
-    store.create({
-      id: 'pending-result',
-      revision: 0,
-      startedAt: 1000,
-      deadline: 121000,
-      phase: 'discovery',
-    })
-  );
-  const runtime = ManagedRuntime.make(
-    AttemptsLive.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(AttemptStore, store),
-          Layer.succeed(IPlanner, {
-            ownership: () =>
-              Effect.succeed({
-                requestId: 'pending-result',
-                revision: 3,
-                deadline: 121000,
-                ...launch,
-              }),
-            propose: () => Effect.die('No launch'),
-          }),
-          Layer.succeed(Plan, {
-            verification: () => Effect.succeed(null),
-            preview: () => Effect.die('No preview'),
-          }),
-          Layer.succeed(Time, { now: () => Effect.succeed(2000) })
+] as const)(
+  'observes a retained attempt with $description',
+  async ({ launch, savedPhase, phase }) => {
+    const store = controlledAttemptStore();
+    await Effect.runPromise(
+      store.create({
+        id: 'pending-result',
+        revision: 0,
+        startedAt: 1000,
+        deadline: 121000,
+        phase: savedPhase,
+      })
+    );
+    const runtime = ManagedRuntime.make(
+      AttemptsLive.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(AttemptStore, store),
+            Layer.succeed(IPlanner, {
+              ownership: () =>
+                Effect.succeed({
+                  requestId: 'pending-result',
+                  revision: 3,
+                  deadline: 121000,
+                  ...launch,
+                }),
+              propose: () => Effect.die('No launch'),
+            }),
+            Layer.succeed(Plan, {
+              verification: () => Effect.succeed(null),
+              preview: () => Effect.die('No preview'),
+            }),
+            Layer.succeed(Time, { now: () => Effect.succeed(2000) })
+          )
         )
       )
-    )
-  );
-  try {
-    const attempts = await runtime.runPromise(Attempts);
-    expect(await runtime.runPromise(attempts.observe('pending-result'))).toMatchObject({
-      phase,
-      elapsedMs: 1000,
-      launch: { requestId: 'pending-result', revision: 3, deadline: 121000, ...launch },
-    });
-    expect(await runtime.runPromise(attempts.observe('pending-result'))).not.toHaveProperty(
-      'result'
     );
-  } finally {
-    await runtime.dispose();
+    try {
+      const attempts = await runtime.runPromise(Attempts);
+      const observed = await runtime.runPromise(attempts.observe('pending-result'));
+      expect(observed).toMatchObject({
+        phase,
+        elapsedMs: 1000,
+        launch: { requestId: 'pending-result', revision: 3, deadline: 121000, ...launch },
+      });
+      expect(observed).not.toHaveProperty('result');
+    } finally {
+      await runtime.dispose();
+    }
   }
-});
+);
 
 it.each([
   {

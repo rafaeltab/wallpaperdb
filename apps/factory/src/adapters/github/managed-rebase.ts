@@ -4,6 +4,7 @@ import { Unavailable } from '../../capabilities/job/index.js';
 import {
   validBranchName,
   type PublishedRebase,
+  type PullComparison,
   type RebaseHosting,
   type TargetHistory,
 } from '../../capabilities/rebase/index.js';
@@ -31,12 +32,13 @@ const writeTopic = comparison.omit({
   statusCheckRollup: true,
   author: true,
 });
+const destinationPull = writeTopic.omit({ baseRefName: true });
 const writeComparison = z.object({
   data: z.object({
     repository: z.object({
       topic: writeTopic.nullable(),
       target: z.object({ target: z.object({ oid: head }).nullable() }).nullable(),
-      destination: writeTopic.omit({ baseRefName: true }).nullable().optional(),
+      destination: destinationPull.nullable().optional(),
     }),
   }),
 });
@@ -61,23 +63,20 @@ const changeEvents = z.discriminatedUnion('__typename', [
     beforeCommit: z.object({ oid: head }).nullable(),
   }),
 ]);
+const historyPull = z.object({
+  number: z.number().int().positive(),
+  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+  headRefOid: head,
+  baseRefName: branch,
+  baseRefOid: head,
+  timelineItems: z.object({
+    pageInfo: z.object({ hasPreviousPage: z.boolean() }),
+    nodes: z.array(changeEvents.nullable()).max(100),
+  }),
+});
 const targetHistory = z.object({
   data: z.object({
-    repository: z.object({
-      pullRequest: z
-        .object({
-          number: z.number().int().positive(),
-          state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-          headRefOid: head,
-          baseRefName: branch,
-          baseRefOid: head,
-          timelineItems: z.object({
-            pageInfo: z.object({ hasPreviousPage: z.boolean() }),
-            nodes: z.array(changeEvents.nullable()).max(100),
-          }),
-        })
-        .nullable(),
-    }),
+    repository: z.object({ pullRequest: historyPull.nullable() }),
   }),
 });
 const targetHistoryQuery = `query FactoryOldRebaseTarget($number: Int!) {
@@ -113,17 +112,27 @@ function comparisonRequest(pr: number, target: string, destinationPr?: number) {
   ];
 }
 
+function observedDestinationHead(
+  refHead: string | undefined,
+  destination: z.infer<typeof destinationPull> | null | undefined,
+  target: string,
+  destinationPr?: number
+) {
+  if (destinationPr === undefined) return refHead;
+  if (
+    destination?.number === destinationPr &&
+    destination.state === 'OPEN' &&
+    !destination.isCrossRepository &&
+    destination.headRefName === target &&
+    destination.headRefOid === refHead
+  )
+    return refHead;
+  return undefined;
+}
+
 function observedComparison(value: unknown, pr: number, target: string, destinationPr?: number) {
   const { topic, target: ref, destination } = writeComparison.parse(value).data.repository;
   if (!topic || topic.number !== pr) return undefined;
-  const refHead = ref?.target?.oid;
-  const validDestination =
-    destinationPr === undefined ||
-    (destination?.number === destinationPr &&
-      destination.state === 'OPEN' &&
-      !destination.isCrossRepository &&
-      destination.headRefName === target &&
-      destination.headRefOid === refHead);
   return {
     topic: {
       open: topic.state === 'OPEN',
@@ -132,8 +141,83 @@ function observedComparison(value: unknown, pr: number, target: string, destinat
       head: topic.headRefOid,
       target: topic.baseRefName,
     },
-    destinationHead: validDestination ? refHead : undefined,
+    destinationHead: observedDestinationHead(ref?.target?.oid, destination, target, destinationPr),
   };
+}
+
+type HistoryPull = z.infer<typeof historyPull>;
+type TargetChangeEvent = z.infer<typeof changeEvents>;
+type TargetHistoryEvidence =
+  | { kind: 'boundary' }
+  | { kind: 'incomplete' }
+  | { kind: 'unrelated' }
+  | { kind: 'previous-head'; oid: string };
+
+function matchesTargetComparison(history: HistoryPull, topic: PullComparison) {
+  return (
+    history.number === topic.pr &&
+    history.state === 'OPEN' &&
+    history.headRefOid === topic.head &&
+    history.baseRefName === topic.target &&
+    history.baseRefOid === topic.targetHead
+  );
+}
+
+function targetDeletionEvidence(baseRefName: string | null, target: string): TargetHistoryEvidence {
+  return baseRefName === null || baseRefName === target
+    ? { kind: 'incomplete' }
+    : { kind: 'unrelated' };
+}
+
+function targetForcePushEvidence(
+  event: Extract<TargetChangeEvent, { __typename: 'BaseRefForcePushedEvent' }>,
+  target: string
+): TargetHistoryEvidence {
+  if (!event.ref) return { kind: 'incomplete' };
+  if (event.ref.prefix !== 'refs/heads/' || event.ref.name !== target) return { kind: 'unrelated' };
+  if (!event.beforeCommit) return { kind: 'incomplete' };
+  return { kind: 'previous-head', oid: event.beforeCommit.oid };
+}
+
+function targetHistoryEvidence(
+  event: TargetChangeEvent | null,
+  target: string
+): TargetHistoryEvidence {
+  switch (event?.__typename) {
+    case 'BaseRefChangedEvent':
+      return { kind: 'boundary' };
+    case 'BaseRefDeletedEvent':
+      return targetDeletionEvidence(event.baseRefName, target);
+    case 'BaseRefForcePushedEvent':
+      return targetForcePushEvidence(event, target);
+    default:
+      return { kind: 'incomplete' };
+  }
+}
+
+function observeTargetTimeline(
+  timeline: HistoryPull['timelineItems'],
+  target: string
+): TargetHistory {
+  const previousHeads: string[] = [];
+  // Earlier events belong to the previous target assignment.
+  for (const event of [...timeline.nodes].reverse()) {
+    const evidence = targetHistoryEvidence(event, target);
+    switch (evidence.kind) {
+      case 'boundary':
+        return { kind: 'observed', previousHeads };
+      case 'incomplete':
+        return { kind: 'incomplete' };
+      case 'previous-head':
+        previousHeads.push(evidence.oid);
+        break;
+      case 'unrelated':
+        break;
+    }
+  }
+  return timeline.pageInfo.hasPreviousPage
+    ? { kind: 'incomplete' }
+    : { kind: 'observed', previousHeads };
 }
 
 function observeRebasePull(
@@ -219,34 +303,8 @@ export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): Reba
               signal
             )
           ).data.repository.pullRequest;
-          if (
-            !history ||
-            history.number !== topic.pr ||
-            history.state !== 'OPEN' ||
-            history.headRefOid !== topic.head ||
-            history.baseRefName !== topic.target ||
-            history.baseRefOid !== topic.targetHead
-          )
-            return { kind: 'changed' };
-          const previousHeads: string[] = [];
-          // A target change starts a new comparison. Earlier events belong to its previous target.
-          for (const event of [...history.timelineItems.nodes].reverse()) {
-            if (!event) return { kind: 'incomplete' };
-            if (event.__typename === 'BaseRefChangedEvent')
-              return { kind: 'observed', previousHeads };
-            if (event.__typename === 'BaseRefDeletedEvent') {
-              if (event.baseRefName === null || event.baseRefName === topic.target)
-                return { kind: 'incomplete' };
-              continue;
-            }
-            if (!event.ref) return { kind: 'incomplete' };
-            if (event.ref.prefix !== 'refs/heads/' || event.ref.name !== topic.target) continue;
-            if (!event.beforeCommit) return { kind: 'incomplete' };
-            previousHeads.push(event.beforeCommit.oid);
-          }
-          return history.timelineItems.pageInfo.hasPreviousPage
-            ? { kind: 'incomplete' }
-            : { kind: 'observed', previousHeads };
+          if (!history || !matchesTargetComparison(history, topic)) return { kind: 'changed' };
+          return observeTargetTimeline(history.timelineItems, topic.target);
         },
         catch: (cause) => new Unavailable({ operation: 'observe-rebase-target-history', cause }),
       }).pipe(Effect.withSpan('factory.github.observe-rebase-target-history')),

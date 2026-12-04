@@ -260,6 +260,7 @@ it('observes only managed lineage, replaces historical activity by identity and 
   const directory = await mkdtemp(join(tmpdir(), 'factory-t3-observations-'));
   initializeState(directory);
   const requested: string[] = [];
+  const ownerCursors: (number | undefined)[] = [];
   let update!: (value: unknown) => void;
   let inventoryUpdate!: (value: unknown) => void;
   const thread = (id: string, parentThreadId: string | null) => ({
@@ -280,7 +281,9 @@ it('observes only managed lineage, replaces historical activity by identity and 
         _tag: z.string(),
         id: z.string().optional(),
         tag: z.string().optional(),
-        payload: z.object({ threadId: z.string().optional() }).optional(),
+        payload: z
+          .object({ threadId: z.string().optional(), afterSequence: z.number().optional() })
+          .optional(),
       })
       .parse(raw);
     if (request._tag !== 'Request') return;
@@ -312,8 +315,11 @@ it('observes only managed lineage, replaces historical activity by identity and 
       const id = request.payload?.threadId;
       if (!id) throw new Error('Missing thread');
       requested.push(id);
-      if (id === 'owner')
+      if (id === 'owner') {
+        ownerCursors.push(request.payload?.afterSequence);
         update = (value) => send({ _tag: 'Chunk', requestId: request.id, values: [value] });
+        if (request.payload?.afterSequence !== undefined) return;
+      }
       send({
         _tag: 'Chunk',
         requestId: request.id,
@@ -356,14 +362,20 @@ it('observes only managed lineage, replaces historical activity by identity and 
       });
     }
   });
-  const persisted: { stream: string; update: ObservationCheckpointUpdate }[] = [];
+  const publications: { stream: string; revision: number; update: ObservationCheckpointUpdate }[] =
+    [];
+  let rejectOwnerUpdate = true;
   const checkpoints = sqliteObservationCheckpoints(directory);
   const observer = await t3Observations({
     origin: host.origin,
     checkpoints: {
       read: checkpoints.read,
       publish: (stream, revision, update) => {
-        persisted.push({ stream, update });
+        publications.push({ stream, revision, update });
+        if (rejectOwnerUpdate && stream.endsWith('thread:owner') && update.sequence === 15) {
+          rejectOwnerUpdate = false;
+          return Effect.succeed(false);
+        }
         return checkpoints.publish(stream, revision, update);
       },
     },
@@ -379,7 +391,7 @@ it('observes only managed lineage, replaces historical activity by identity and 
       ])
     );
     expect(observer.inactive('owner', 'run')).toBe('busy');
-    update({
+    const completed = {
       kind: 'event',
       sequence: 15,
       event: {
@@ -395,19 +407,24 @@ it('observes only managed lineage, replaces historical activity by identity and 
           status: 'completed',
         },
       },
-    });
+    };
+    update(completed);
+    await vi.waitFor(() => expect(ownerCursors).toEqual([undefined, 10]), { timeout: 5000 });
+    expect(observer.activity('owner').items).toMatchObject([{ status: 'pending' }]);
+    update(completed);
     await vi.waitFor(() =>
       expect(observer.activity('owner').items).toMatchObject([
         { itemId: 'historical', status: 'completed' },
       ])
     );
     expect(observer.inactive('owner', 'run')).toBe('busy');
-    expect(
-      persisted.find(
-        (entry) => entry.stream.endsWith('thread:owner') && entry.update.sequence === 15
-      )?.update.entities
-    ).toHaveLength(1);
+    const attempts = publications.filter(
+      (entry) => entry.stream.endsWith('thread:owner') && entry.update.sequence === 15
+    );
+    expect(attempts.map(({ revision }) => revision)).toEqual([1, 1]);
+    expect(attempts[1].update.entities).toHaveLength(1);
     inventoryUpdate({ kind: 'thread.updated', sequence: 15, thread: thread('owner', null) });
+    update({ kind: 'synchronized' });
     await vi.waitFor(() => expect(observer.inactive('owner', 'run')).toBe('idle'));
     expect(observer.activity('owner').items).toHaveLength(1);
     inventoryUpdate({

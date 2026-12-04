@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       performance_capture:
-        description: Capture CI runner resources, step timings, and Turbo tasks
+        description: Capture CI runner resources, step timings, Turbo tasks, and test executions
         type: boolean
         default: false
 
@@ -36,6 +36,8 @@ jobs:
         if: env.CI_PERFORMANCE_CAPTURE == 'true'
         continue-on-error: true
         uses: ./.github/actions/start-ci-performance
+        with:
+          test-executions: 'true'
 
       - name: Install locked project tools
         uses: jdx/mise-action@v5
@@ -102,6 +104,7 @@ jobs:
         uses: ./.github/actions/finish-ci-performance
         with:
           job-name: Build, Lint, and Test
+          source-files: vitest-tests.jsonl
           turbo-summaries: 'true'
           turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
           turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}

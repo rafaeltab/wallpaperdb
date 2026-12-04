@@ -16,7 +16,8 @@
     },
     "globalPassThroughEnv": [
         "GITHUB_ACTIONS",
-        "COMPOSE_PROJECT_NAME"
+        "COMPOSE_PROJECT_NAME",
+        "CI_PERFORMANCE_TEST_CAPTURE_DIR"
     ],
     "globalDependencies": [
         "packages/vitest-config/src/**",

@@ -51,11 +51,13 @@ def new_directory():
     return Path(tempfile.mkdtemp(prefix="ci-performance-", dir=os.environ["RUNNER_TEMP"]))
 
 
-def start(profile):
+def start(profile, test_executions):
     began = time.monotonic()
     directory = new_directory()
     write_json(directory / ".start.json", {"clock": clock(), "profile": profile})
     append_command("GITHUB_ENV", "CI_PERFORMANCE_CAPTURE_DIR", directory)
+    if test_executions:
+        append_command("GITHUB_ENV", "CI_PERFORMANCE_TEST_CAPTURE_DIR", directory)
     with (directory / ".sampler.log").open("w") as log:
         subprocess.Popen(
             [sys.executable, "-B", __file__, "sample", str(directory), profile],
@@ -188,6 +190,23 @@ def source_status(directory, name, status):
     return "missing"
 
 
+def copy_extra_jsonl(directory, archive, name):
+    discarded = False
+    with (directory / name).open("rb") as source, archive.open(name, "w", force_zip64=True) as destination:
+        for line in source:
+            try:
+                json.loads(line)
+            except (ValueError, RecursionError):
+                discarded = True
+                continue
+            destination.write(line)
+    interrupted = next(directory.glob(f".{name}.*.running"), None) is not None
+    if discarded or interrupted:
+        warn(f"Keeping available records from incomplete source {name}.")
+        return "partial"
+    return "available"
+
+
 def finish():
     began = time.monotonic()
     existing = os.environ.get("CI_PERFORMANCE_CAPTURE_DIR")
@@ -197,7 +216,8 @@ def finish():
     job = capture_job(directory)
     if start_clock is None:
         warn("The runner sampler did not start.")
-    source_states = dict.fromkeys((*BASE_SOURCES, *extra_sources()), "available")
+    extra = set(extra_sources())
+    source_states = dict.fromkeys((*BASE_SOURCES, *sorted(extra)), "available")
     source_states["runner-samples.jsonl"] = "available" if stopped else "partial"
     source_states["github-job.json"] = "available" if job and job["completed_at"] else "partial"
     if os.environ.get("CAPTURE_TURBO_SUMMARIES") == "true":
@@ -244,6 +264,8 @@ def finish():
                 continue
             if name == "runner-samples.jsonl":
                 manifest["sampling"] = copy_samples(directory, archive)
+            elif name in extra and name.endswith(".jsonl"):
+                sources[name] = copy_extra_jsonl(directory, archive, name)
             else:
                 archive.write(directory / name, name)
         archive.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
@@ -260,6 +282,7 @@ if __name__ == "__main__":
     commands = parser.add_subparsers(dest="command", required=True)
     start_parser = commands.add_parser("start")
     start_parser.add_argument("profile", choices=PROFILES)
+    start_parser.add_argument("--test-executions", action="store_true")
     sample_parser = commands.add_parser("sample")
     sample_parser.add_argument("directory", type=Path)
     sample_parser.add_argument("profile", choices=PROFILES)
@@ -268,7 +291,7 @@ if __name__ == "__main__":
     cache_parser.add_argument("step")
     args = parser.parse_args()
     if args.command == "start":
-        start(args.profile)
+        start(args.profile, args.test_executions)
     elif args.command == "sample":
         sample_runner(args.directory, args.profile)
     elif args.command == "turbo-cache":

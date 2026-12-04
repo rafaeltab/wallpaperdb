@@ -25,6 +25,7 @@ import { relationshipHighlights, stages } from './geometry.js';
 import type {
   Box,
   CanvasFocus,
+  Group,
   Stage,
   TitleMode,
   RelationshipMode,
@@ -216,6 +217,22 @@ function CanvasToolbar({
         <Icon kind="gear" size={18} />
       </button>
     </header>
+  );
+}
+
+function renderParentIssueNumber({ number, url }: CanvasMetadata) {
+  const displayNumber = number ?? '?';
+  return url ? (
+    <a className="cc-parent-number" href={url} target="_blank" rel="noreferrer">
+      #{displayNumber}
+    </a>
+  ) : (
+    <span
+      className="cc-synthetic-number cc-parent-number"
+      data-tip="GitHub destination unavailable"
+    >
+      #{displayNumber}
+    </span>
   );
 }
 
@@ -502,6 +519,86 @@ export function Canvas({
       </div>
     );
   }
+  function renderGroupCollapseButton(group: Group, description: string) {
+    const action = group.collapsed ? 'Expand' : 'Collapse';
+    const stage = stages.find((stage) => stage.id === group.stage);
+    return (
+      <button
+        type="button"
+        className={`cc-collapse ${group.collapsed ? '' : 'cc-expanded'}`}
+        aria-label={`${action} ${description} in ${stage?.name}`}
+        aria-expanded={!group.collapsed}
+        onClick={() => toggleCollapsed(group.key)}
+      >
+        <Icon kind={group.collapsed ? 'expand' : 'collapse'} size={14} />
+      </button>
+    );
+  }
+  function renderGroupHeading(group: Group, isPrimaryParent: boolean) {
+    const parent = group.parent;
+    if (!parent) {
+      return (
+        <div
+          className="cc-parent-head cc-no-parent-heading"
+          style={{
+            height: group.head,
+            width: group.collapsed ? group.headingWidth : undefined,
+          }}
+        >
+          {renderGroupCollapseButton(group, 'unparented issues')}
+          <span className="cc-heading-text cc-unparented-copy">
+            <span>Unparented issues</span>
+            <span className="cc-group-count">{group.ids.length}</span>
+          </span>
+        </div>
+      );
+    }
+    const metadata = issueMetadata[parent];
+    return (
+      <div
+        {...attributes(parent, group.key)}
+        className={`cc-parent-head ${focus?.instance === group.key ? 'cc-parent-focused' : ''}`}
+        style={{ height: group.head - (group.collapsed ? 2 : 0) }}
+      >
+        {renderGroupCollapseButton(group, `parent #${metadata.number}`)}
+        <i className={isPrimaryParent ? 'cc-dot-green' : 'cc-dot-purple'} />
+        <span className="cc-heading-text cc-parent-copy">
+          {renderParentIssueNumber(metadata)}
+          {title(metadata.title, `parent:${group.stage}:${parent}`, 'cc-parent-name')}
+          <span className="cc-group-count">{group.ids.length}</span>
+        </span>
+      </div>
+    );
+  }
+  function renderGroup(group: Group) {
+    const isPrimaryParent = group.parent === fixture.parentIds[0];
+    const highlighted = highlightedParents.has(group.parent ?? -1);
+    const borderColor = highlighted
+      ? routes.find(({ source, target }) =>
+          source === active ? target === group.parent : target === active && source === group.parent
+        )?.color
+      : undefined;
+    return (
+      <section
+        className={`cc-parent-group ${group.parent ? '' : 'cc-unparented'} ${group.collapsed ? 'cc-collapsed' : ''} ${highlighted ? 'cc-group-selected' : ''}`}
+        key={group.key}
+        data-group={group.key}
+        style={
+          {
+            left: group.x,
+            top: group.y,
+            width: group.width,
+            height: group.height,
+            zIndex: 1 + group.depth * 0.1,
+            '--cc-parent-accent': isPrimaryParent ? '#62bea0' : '#b19ad8',
+            borderColor,
+          } as CSSProperties
+        }
+      >
+        {renderGroupHeading(group, isPrimaryParent)}
+      </section>
+    );
+  }
   const activeGroup = data.groups.find((g) => g.key === focus?.instance);
   const activeRecord = records.find((i) => i.id === active),
     incident = routes.filter(isActiveRoute);
@@ -702,101 +799,7 @@ export function Canvas({
               </h2>
             </section>
           ))}
-          {data.groups.map((group) => (
-            <section
-              className={`cc-parent-group ${group.parent ? '' : 'cc-unparented'} ${group.collapsed ? 'cc-collapsed' : ''} ${highlightedParents.has(group.parent ?? -1) ? 'cc-group-selected' : ''}`}
-              key={group.key}
-              data-group={group.key}
-              style={
-                {
-                  left: group.x,
-                  top: group.y,
-                  width: group.width,
-                  height: group.height,
-                  zIndex: 1 + group.depth * 0.1,
-                  '--cc-parent-accent':
-                    group.parent === fixture.parentIds[0] ? '#62bea0' : '#b19ad8',
-                  borderColor: highlightedParents.has(group.parent ?? -1)
-                    ? routes.find(
-                        (r) =>
-                          (r.source === active && r.target === group.parent) ||
-                          (r.target === active && r.source === group.parent)
-                      )?.color
-                    : undefined,
-                } as CSSProperties
-              }
-            >
-              {group.parent ? (
-                <div
-                  {...attributes(group.parent, group.key)}
-                  className={`cc-parent-head ${focus?.instance === group.key ? 'cc-parent-focused' : ''}`}
-                  style={{ height: group.head - (group.collapsed ? 2 : 0) }}
-                >
-                  <button
-                    type="button"
-                    className={`cc-collapse ${group.collapsed ? '' : 'cc-expanded'}`}
-                    aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} parent #${issueMetadata[group.parent].number} in ${stages.find((s) => s.id === group.stage)?.name}`}
-                    aria-expanded={!group.collapsed}
-                    onClick={() => toggleCollapsed(group.key)}
-                  >
-                    <Icon kind={group.collapsed ? 'expand' : 'collapse'} size={14} />
-                  </button>
-                  <i
-                    className={
-                      group.parent === fixture.parentIds[0] ? 'cc-dot-green' : 'cc-dot-purple'
-                    }
-                  />
-                  <span className="cc-heading-text cc-parent-copy">
-                    {issueMetadata[group.parent].url ? (
-                      <a
-                        className="cc-parent-number"
-                        href={issueMetadata[group.parent].url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        #{issueMetadata[group.parent].number ?? '?'}
-                      </a>
-                    ) : (
-                      <span
-                        className="cc-synthetic-number cc-parent-number"
-                        data-tip="GitHub destination unavailable"
-                      >
-                        #{issueMetadata[group.parent].number ?? '?'}
-                      </span>
-                    )}
-                    {title(
-                      issueMetadata[group.parent].title,
-                      `parent:${group.stage}:${group.parent}`,
-                      'cc-parent-name'
-                    )}
-                    <span className="cc-group-count">{group.ids.length}</span>
-                  </span>
-                </div>
-              ) : (
-                <div
-                  className="cc-parent-head cc-no-parent-heading"
-                  style={{
-                    height: group.head,
-                    width: group.collapsed ? group.headingWidth : undefined,
-                  }}
-                >
-                  <button
-                    type="button"
-                    className={`cc-collapse ${group.collapsed ? '' : 'cc-expanded'}`}
-                    aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} unparented issues in ${stages.find((s) => s.id === group.stage)?.name}`}
-                    aria-expanded={!group.collapsed}
-                    onClick={() => toggleCollapsed(group.key)}
-                  >
-                    <Icon kind={group.collapsed ? 'expand' : 'collapse'} size={14} />
-                  </button>
-                  <span className="cc-heading-text cc-unparented-copy">
-                    <span>Unparented issues</span>
-                    <span className="cc-group-count">{group.ids.length}</span>
-                  </span>
-                </div>
-              )}
-            </section>
-          ))}
+          {data.groups.map(renderGroup)}
           {data.panels.map((panel) => (
             <section
               key={panel.key}

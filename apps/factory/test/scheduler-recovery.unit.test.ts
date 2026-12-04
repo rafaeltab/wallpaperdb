@@ -156,7 +156,17 @@ function setup(lostSend = true, immediate = false) {
       ownership: () => Effect.succeed(undefined),
       propose: () =>
         Effect.succeed({
-          selected: [{ issue: 2, reason: 'Independent thin slice', includeCodeFromIssues: [] }],
+          selected: [],
+          additions: [
+            {
+              id: 'implement-2',
+              kind: 'implement',
+              issue: 2,
+              reason: 'Independent thin slice',
+              dependsOn: [],
+              base: { kind: 'main' },
+            },
+          ],
           deferred: [],
         }),
     })

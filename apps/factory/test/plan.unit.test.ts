@@ -281,6 +281,20 @@ it.each([false, true])(
           cycle: { requestId: 'retained', startedAt: 0, concurrency: 1, allowance: 1 },
         })
       );
+    const explicit: Proposal = {
+      selected: [],
+      additions: [
+        {
+          id: 'implement-580',
+          kind: 'implement',
+          issue: 580,
+          reason: selection.reason,
+          dependsOn: [],
+          base: { kind: 'main' },
+        },
+      ],
+      deferred: [],
+    };
     let busy = true;
     let models = 0;
     const runtime = ManagedRuntime.make(
@@ -312,7 +326,7 @@ it.each([false, true])(
               propose: () =>
                 Effect.sync(() => {
                   models++;
-                  return proposal;
+                  return explicit;
                 }),
             })
           )
@@ -322,7 +336,7 @@ it.each([false, true])(
     try {
       const result = runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()));
       if (retained) await expect(result).rejects.toMatchObject({ operation: 'plan-busy' });
-      else expect((await result).selected).toEqual(proposal.selected);
+      else expect(await result).toMatchObject({ additions: explicit.additions });
       expect(models).toBe(retained ? 0 : 1);
     } finally {
       await runtime.dispose();

@@ -14,6 +14,7 @@ import {
   fakeV2Server,
   type FactoryV2Command,
   type FactoryV2CommandReceipt,
+  type FactoryV2IssueSearch,
   type FactoryV2Snapshot,
 } from '../../src/http/index.js';
 import { FactoryApp } from '../src/canvas/app.js';
@@ -809,6 +810,117 @@ it('keeps a valid later-page Start selection when an index change resets paginat
     'Preserve this selected scope'
   );
 });
+
+it.each(['same action', 'different action ID', 'different action version', 'no hit'] as const)(
+  'revalidates a search-only Start selection after a board refresh with %s',
+  async (refresh) => {
+    let board = await sample();
+    const boardIssue = board.entities.issues['issue:1001'];
+    if (boardIssue.metadata.state !== 'known') throw new Error('Expected known sample issue');
+    const issue = {
+      ...boardIssue,
+      id: 'issue:search-only',
+      number: 9999,
+      metadata: {
+        ...boardIssue.metadata,
+        value: { ...boardIssue.metadata.value, title: 'Search-only issue' },
+      },
+    } satisfies typeof boardIssue;
+    const boardAction = board.entities.actions['action:start-1001'];
+    const selectedAction = {
+      ...boardAction,
+      id: 'action:search-only-start',
+      targetId: issue.id,
+      availability: {
+        state: 'available',
+        precondition: 'selected-search-precondition',
+        validUntil: null,
+      },
+    } satisfies typeof boardAction;
+    let hits: FactoryV2IssueSearch['hits'] = [{ issue, startAction: selectedAction }];
+    const commands: FactoryV2Command[] = [];
+    const client = new FactoryClient(async (path, init) => {
+      if (init?.method === 'POST') {
+        const command = JSON.parse(String(init.body));
+        commands.push(command);
+        return json({ commandId: command.commandId, state: 'succeeded', reasons: [] });
+      }
+      const url = new URL(String(path), 'http://controlled.invalid');
+      if (url.pathname.endsWith('/issues/search'))
+        return json({
+          apiVersion: 2,
+          query: url.searchParams.get('q') ?? '',
+          coverage: board.meta.coverage,
+          sources: board.entities.sources,
+          users: board.entities.users,
+          labels: board.entities.labels,
+          repositories: board.entities.repositories,
+          nextPageToken: null,
+          hits,
+        } satisfies FactoryV2IssueSearch);
+      return json(board);
+    });
+    vi.useFakeTimers();
+    await act(async () => {
+      render(<FactoryApp client={client} />);
+    });
+    fireEvent.click(screen.getByRole('button', { name: '+ Start issue' }));
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    fireEvent.click(screen.getByRole('button', { name: '#9999 Search-only issue' }));
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    board = {
+      ...board,
+      entities: {
+        ...board.entities,
+        issues: {
+          ...board.entities.issues,
+          [boardIssue.id]: { ...boardIssue, version: 'refreshed-board-issue' },
+        },
+      },
+    };
+    const refreshedIssue = {
+      ...issue,
+      version: 'refreshed-search-issue',
+      metadata: {
+        ...issue.metadata,
+        value: { ...issue.metadata.value, title: 'Updated search-only issue' },
+      },
+    };
+    const refreshedAction = {
+      ...selectedAction,
+      id: refresh === 'different action ID' ? 'action:replacement' : selectedAction.id,
+      version: refresh === 'different action version' ? 'replacement' : selectedAction.version,
+    } satisfies typeof boardAction;
+    hits = refresh === 'no hit' ? [] : [{ issue: refreshedIssue, startAction: refreshedAction }];
+    await act(async () => window.dispatchEvent(new Event('pageshow')));
+    const context = screen.getByLabelText<HTMLTextAreaElement>('Execution context');
+    fireEvent.change(context, { target: { value: 'Scope edited during refresh' } });
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Start selected issue' }).disabled
+    ).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    expect(context.value).toBe('Scope edited during refresh');
+    if (refresh === 'same action') {
+      expect(screen.getByText('Start #9999 · Updated search-only issue')).toBeTruthy();
+      const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start selected issue' });
+      expect(start.disabled).toBe(false);
+      await act(async () => {
+        fireEvent.click(start);
+      });
+      expect(commands).toEqual([
+        expect.objectContaining({
+          kind: 'start',
+          actionId: selectedAction.id,
+          precondition: 'selected-search-precondition',
+          payload: { context: 'Scope edited during refresh' },
+        }),
+      ]);
+    } else {
+      expect(screen.queryByRole('button', { name: 'Start selected issue' })).toBeNull();
+      expect(commands).toEqual([]);
+    }
+  }
+);
 
 it.each(['passed', 'running', 'queued', 'failed', 'skipped', 'neutral', 'unknown'] as const)(
   'displays current-head %s checks without tested-base metadata',

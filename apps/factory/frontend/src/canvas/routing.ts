@@ -124,6 +124,164 @@ function rounded(points: Point[]) {
   const last = points[points.length - 1];
   return `${d} L${last.x},${last.y}`;
 }
+type Obstacle = { x: number; y: number; right: number; bottom: number };
+type Bounds = { ox: number; oy: number; rx: number; by: number };
+type Range = { min: number; max: number };
+type OccupiedLines = ReadonlyMap<string, readonly Range[]>;
+type Grid = { xs: number[]; ys: number[]; cols: number; rows: number };
+
+function routeGrid(
+  bounds: Bounds,
+  obstacles: readonly Obstacle[],
+  occupiedLines: OccupiedLines,
+  start: Point,
+  end: Point
+): Grid {
+  const { ox, oy, rx, by } = bounds;
+  // Compress empty distances into one step. Cost still uses real pixels, so long detours remain expensive.
+  const xx = new Set([ox, rx, start.x, end.x]),
+    yy = new Set([oy, by, start.y, end.y]);
+  for (const n of obstacles) {
+    for (const x of [n.x - 4, n.x, n.right, n.right + 4]) if (x >= ox && x <= rx) xx.add(x);
+    for (const y of [n.y - 4, n.y, n.bottom, n.bottom + 4]) if (y >= oy && y <= by) yy.add(y);
+  }
+  addOccupiedLanes(bounds, occupiedLines, xx, yy);
+  addGapMidpoints(xx);
+  addGapMidpoints(yy);
+  const xs = [...xx].sort((a, b) => a - b);
+  const ys = [...yy].sort((a, b) => a - b);
+  return { xs, ys, cols: xs.length, rows: ys.length };
+}
+
+function addOccupiedLanes(
+  bounds: Bounds,
+  occupiedLines: OccupiedLines,
+  xx: Set<number>,
+  yy: Set<number>
+) {
+  const { ox, oy, rx, by } = bounds;
+  // Give each used axis nearby parallel lanes. Perpendicular crossings remain available.
+  for (const [key, ranges] of occupiedLines) {
+    const horizontal = key.startsWith('h:'),
+      axis = Number(key.slice(2));
+    const low = horizontal ? oy : ox,
+      high = horizontal ? by : rx;
+    if (
+      axis < low - 8 ||
+      axis > high + 8 ||
+      !ranges.some((r) => r.max >= (horizontal ? ox : oy) && r.min <= (horizontal ? rx : by))
+    )
+      continue;
+    const longRun = ranges.some((r) => r.max - r.min >= 48);
+    for (const lane of longRun ? [axis - 14, axis - 8, axis + 8, axis + 14] : [axis - 8, axis + 8])
+      if (lane >= low && lane <= high) (horizontal ? yy : xx).add(lane);
+  }
+}
+
+function addGapMidpoints(axes: Set<number>) {
+  // Compact gaps need a middle lane when their outer lanes are already occupied.
+  const values = [...axes].sort((a, b) => a - b);
+  for (let i = 1; i < values.length; i++) {
+    const gap = values[i] - values[i - 1];
+    if (gap >= 8 && gap <= 160) axes.add((values[i] + values[i - 1]) / 2);
+  }
+}
+
+function blockedCells({ xs, ys, cols, rows }: Grid, obstacles: readonly Obstacle[]) {
+  const cell = (x: number, y: number) => y * cols + x;
+  const blocked = new Uint8Array(cols * rows);
+  for (const n of obstacles)
+    for (let y = lowerBound(ys, n.y); y < rows && ys[y] <= n.bottom; y++) {
+      const first = lowerBound(xs, n.x),
+        last = lowerBound(xs, n.right);
+      // The original obstacle test includes both boundaries.
+      const until = last < cols && xs[last] === n.right ? last + 1 : last;
+      blocked.fill(1, cell(first, y), cell(until, y));
+    }
+  return blocked;
+}
+
+function parallelCrowding({ xs, ys, cols, rows }: Grid, occupiedLines: OccupiedLines) {
+  // Prefer breathing room along parallel runs, without penalizing crossings or short port fans.
+  const horizontalCrowding = new Float64Array(cols * rows),
+    verticalCrowding = new Float64Array(cols * rows);
+  for (const [key, ranges] of occupiedLines) {
+    const horizontal = key.startsWith('h:'),
+      axis = Number(key.slice(2));
+    const across = horizontal ? ys : xs,
+      along = horizontal ? xs : ys,
+      crowding = horizontal ? horizontalCrowding : verticalCrowding;
+    addLineCrowding(across, along, crowding, axis, ranges, horizontal, cols);
+  }
+  return { horizontalCrowding, verticalCrowding };
+}
+
+function addLineCrowding(
+  across: number[],
+  along: number[],
+  crowding: Float64Array,
+  axis: number,
+  ranges: readonly Range[],
+  horizontal: boolean,
+  cols: number
+) {
+  for (let i = lowerBound(across, axis - 14); i < across.length && across[i] < axis + 14; i++) {
+    const distance = Math.abs(across[i] - axis);
+    if (distance < 1e-6) continue;
+    const strength = 3 * (1 - distance / 14) ** 2;
+    for (const range of ranges) {
+      const length = range.max - range.min;
+      if (length < 48) continue;
+      // A capped cost encourages using nearby space before considering a long detour.
+      const weight = (strength * Math.min(80, length)) / length;
+      for (
+        let j = Math.max(0, lowerBound(along, range.min) - 1);
+        j < along.length - 1 && along[j] < range.max;
+        j++
+      ) {
+        const shared = Math.max(
+          0,
+          Math.min(along[j + 1], range.max) - Math.max(along[j], range.min)
+        );
+        crowding[horizontal ? i * cols + j : j * cols + i] += shared * weight;
+      }
+    }
+  }
+}
+
+function segmentOverlaps({ xs, ys, cols, rows }: Grid, occupiedLines: OccupiedLines) {
+  const cell = (x: number, y: number) => y * cols + x;
+  // Occupied runs stay fixed throughout this search. Only segments on an
+  // occupied axis can overlap. Sum ranges in their original order before
+  // applying the same tolerance as the point-wise overlap calculation.
+  const horizontalOverlap = new Uint8Array(cols * rows),
+    verticalOverlap = new Uint8Array(cols * rows),
+    segmentOverlap = new Float64Array(Math.max(cols, rows));
+  for (const [key, ranges] of occupiedLines) {
+    const horizontal = key.startsWith('h:'),
+      axis = Number(key.slice(2)),
+      across = horizontal ? ys : xs,
+      along = horizontal ? xs : ys,
+      i = lowerBound(across, axis);
+    if (across[i] !== axis) continue;
+    segmentOverlap.fill(0, 0, along.length - 1);
+    for (const range of ranges)
+      for (
+        let j = Math.max(0, lowerBound(along, range.min) - 1);
+        j < along.length - 1 && along[j] < range.max;
+        j++
+      )
+        segmentOverlap[j] += Math.max(
+          0,
+          Math.min(along[j + 1], range.max) - Math.max(along[j], range.min)
+        );
+    const overlap = horizontal ? horizontalOverlap : verticalOverlap;
+    for (let j = 0; j < along.length - 1; j++)
+      if (segmentOverlap[j] > 1e-6) overlap[horizontal ? cell(j, i) : cell(i, j)] = 1;
+  }
+  return { horizontalOverlap, verticalOverlap };
+}
+
 /** A session retains only the preceding completed scene's validated search footprints. */
 export function createCanvasRouter() {
   type Cached = { signatures: string[]; link: CanvasRoute };
@@ -281,125 +439,20 @@ export function createCanvasRouter() {
       }
       const signatures: string[] = [];
       const findRoute = (margin: number) => {
-        const prepared = prepareSearch(margin),
-          { ox, oy, rx, by, obstacles } = prepared;
+        const prepared = prepareSearch(margin);
+        const { obstacles } = prepared;
         signatures.push(signature(prepared));
-        // Compress empty distances into one step. Cost still uses real pixels, so long detours remain expensive.
-        const xx = new Set([ox, rx, start.x, end.x]),
-          yy = new Set([oy, by, start.y, end.y]);
-        for (const n of obstacles) {
-          for (const x of [n.x - 4, n.x, n.right, n.right + 4]) if (x >= ox && x <= rx) xx.add(x);
-          for (const y of [n.y - 4, n.y, n.bottom, n.bottom + 4]) if (y >= oy && y <= by) yy.add(y);
-        }
-        // Give each used axis nearby parallel lanes. Perpendicular crossings remain available.
-        for (const [key, ranges] of occupiedLines) {
-          const horizontal = key.startsWith('h:'),
-            axis = Number(key.slice(2));
-          const low = horizontal ? oy : ox,
-            high = horizontal ? by : rx;
-          if (
-            axis < low - 8 ||
-            axis > high + 8 ||
-            !ranges.some((r) => r.max >= (horizontal ? ox : oy) && r.min <= (horizontal ? rx : by))
-          )
-            continue;
-          const longRun = ranges.some((r) => r.max - r.min >= 48);
-          for (const lane of longRun
-            ? [axis - 14, axis - 8, axis + 8, axis + 14]
-            : [axis - 8, axis + 8])
-            if (lane >= low && lane <= high) (horizontal ? yy : xx).add(lane);
-        }
-        // Compact gaps need a middle lane when their outer lanes are already occupied.
-        for (const axes of [xx, yy]) {
-          const values = [...axes].sort((a, b) => a - b);
-          for (let i = 1; i < values.length; i++) {
-            const gap = values[i] - values[i - 1];
-            if (gap >= 8 && gap <= 160) axes.add((values[i] + values[i - 1]) / 2);
-          }
-        }
-        const xs = [...xx].sort((a, b) => a - b),
-          ys = [...yy].sort((a, b) => a - b),
-          cols = xs.length,
-          rows = ys.length,
-          cell = (x: number, y: number) => y * cols + x;
-        const blocked = new Uint8Array(cols * rows);
-        for (const n of obstacles)
-          for (let y = lowerBound(ys, n.y); y < rows && ys[y] <= n.bottom; y++) {
-            const first = lowerBound(xs, n.x),
-              last = lowerBound(xs, n.right);
-            // The original obstacle test includes both boundaries.
-            const until = last < cols && xs[last] === n.right ? last + 1 : last;
-            blocked.fill(1, cell(first, y), cell(until, y));
-          }
-        // Prefer breathing room along parallel runs, without penalizing crossings or short port fans.
-        const horizontalCrowding = new Float64Array(cols * rows),
-          verticalCrowding = new Float64Array(cols * rows);
-        for (const [key, ranges] of occupiedLines) {
-          const horizontal = key.startsWith('h:'),
-            axis = Number(key.slice(2));
-          const across = horizontal ? ys : xs,
-            along = horizontal ? xs : ys,
-            crowding = horizontal ? horizontalCrowding : verticalCrowding;
-          for (
-            let i = lowerBound(across, axis - 14);
-            i < across.length && across[i] < axis + 14;
-            i++
-          ) {
-            const distance = Math.abs(across[i] - axis);
-            if (distance < 1e-6) continue;
-            const strength = 3 * (1 - distance / 14) ** 2;
-            for (const range of ranges) {
-              const length = range.max - range.min;
-              if (length < 48) continue;
-              // A capped cost encourages using nearby space before considering a long detour.
-              const weight = (strength * Math.min(80, length)) / length;
-              for (
-                let j = Math.max(0, lowerBound(along, range.min) - 1);
-                j < along.length - 1 && along[j] < range.max;
-                j++
-              ) {
-                const shared = Math.max(
-                  0,
-                  Math.min(along[j + 1], range.max) - Math.max(along[j], range.min)
-                );
-                crowding[horizontal ? cell(j, i) : cell(i, j)] += shared * weight;
-              }
-            }
-          }
-        }
+        const geometry = routeGrid(prepared, obstacles, occupiedLines, start, end);
+        const { xs, ys, cols, rows } = geometry;
+        const cell = (x: number, y: number) => y * cols + x;
+        const blocked = blockedCells(geometry, obstacles);
+        const { horizontalCrowding, verticalCrowding } = parallelCrowding(geometry, occupiedLines);
         const sx = xs.indexOf(start.x),
           sy = ys.indexOf(start.y),
           ex = xs.indexOf(end.x),
           ey = ys.indexOf(end.y),
           encode = (x: number, y: number, d: number) => cell(x, y) * 3 + d;
-        // Occupied runs stay fixed throughout this search. Only segments on an
-        // occupied axis can overlap. Sum ranges in their original order before
-        // applying the same tolerance as the point-wise overlap calculation.
-        const horizontalOverlap = new Uint8Array(cols * rows),
-          verticalOverlap = new Uint8Array(cols * rows),
-          segmentOverlap = new Float64Array(Math.max(cols, rows));
-        for (const [key, ranges] of occupiedLines) {
-          const horizontal = key.startsWith('h:'),
-            axis = Number(key.slice(2)),
-            across = horizontal ? ys : xs,
-            along = horizontal ? xs : ys,
-            i = lowerBound(across, axis);
-          if (across[i] !== axis) continue;
-          segmentOverlap.fill(0, 0, along.length - 1);
-          for (const range of ranges)
-            for (
-              let j = Math.max(0, lowerBound(along, range.min) - 1);
-              j < along.length - 1 && along[j] < range.max;
-              j++
-            )
-              segmentOverlap[j] += Math.max(
-                0,
-                Math.min(along[j + 1], range.max) - Math.max(along[j], range.min)
-              );
-          const overlap = horizontal ? horizontalOverlap : verticalOverlap;
-          for (let j = 0; j < along.length - 1; j++)
-            if (segmentOverlap[j] > 1e-6) overlap[horizontal ? cell(j, i) : cell(i, j)] = 1;
-        }
+        const { horizontalOverlap, verticalOverlap } = segmentOverlaps(geometry, occupiedLines);
         const costs = new Float64Array(cols * rows * 3).fill(Infinity),
           previous = new Int32Array(costs.length).fill(-1),
           queue = new Queue(costs.length - 1),

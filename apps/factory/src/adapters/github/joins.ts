@@ -45,7 +45,7 @@ import {
 } from './join-boundary.js';
 
 import {
-  journalGroup as group,
+  type journalGroup as group,
   journalLayer as layer,
   journalLanding as landing,
   journalIntent as intent,

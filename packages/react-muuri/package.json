@@ -20,9 +20,9 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.coverage.json",
-    "coverage": "node ../coverage-tools/bin/coverage.mjs coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
-    "crap": "node ../coverage-tools/bin/crap.mjs report",
-    "check-crap": "node ../coverage-tools/bin/crap.mjs check",
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint --error-on-warnings .",
@@ -44,6 +44,7 @@
     "muuri": "^0.9.5"
   },
   "devDependencies": {
+    "@wallpaperdb/coverage-tools": "workspace:*",
     "@biomejs/biome": "2.6.2",
     "@storybook/addon-essentials": "^8.6.12",
     "@storybook/addon-interactions": "^8.6.12",

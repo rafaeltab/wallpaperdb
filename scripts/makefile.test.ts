@@ -442,7 +442,7 @@ for (const [target, taskName] of [
 		const task = plannedTask(target, "coverage-tools", taskName);
 		expect(task.dependencies).toEqual(
 			expect.arrayContaining([
-				"@wallpaperdb/coverage-tools#build",
+				"@wallpaperdb/coverage-tools#build:tools",
 				"@wallpaperdb/scripts#build",
 			]),
 		);
@@ -462,10 +462,19 @@ test("typecheck cache inputs include test files compiled by the workspace", () =
 test("Gateway coverage builds the coverage tool outside the Gateway build graph", () => {
 	const build = plannedTasks("build", "gateway");
 	expect(build.map((task: { taskId: string }) => task.taskId)).not.toContain(
-		"@wallpaperdb/coverage-tools#build",
+		"@wallpaperdb/coverage-tools#build:tools",
 	);
+	const transit = build.find(
+		(task: { taskId: string }) =>
+			task.taskId === "@wallpaperdb/coverage-tools#build",
+	);
+	expect(Object.keys(transit.inputs).sort()).toEqual([
+		"package.json",
+		"turbo.jsonc",
+	]);
+	expect(transit.dependencies).toEqual([]);
 	const task = plannedTask("coverage", "gateway", "coverage");
-	expect(task.dependencies).toContain("@wallpaperdb/coverage-tools#build");
+	expect(task.dependencies).toContain("@wallpaperdb/coverage-tools#build:tools");
 });
 
 test("the root manifest does not declare the coverage CLI as a dependency", () => {

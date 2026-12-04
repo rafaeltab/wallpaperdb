@@ -7,7 +7,7 @@ WallpaperDB lets people upload, discover, and download wallpapers, with contribu
 ## Start here
 
 - [Understand domain ownership and service relationships](GLOSSARY-MAP.md).
-- [Read the coding guidelines](CODING_STANDARDS.md) or [agent workflow rules](AGENTS.md).
+- [Read the coding guidelines](CODING_STANDARDS.md).
 - [Read architecture decisions](docs/adr/).
 
 Workspace READMEs explain their purpose, core capabilities, and relevant technology choices. Use the source, tests, schemas, and `make help` for implementation and command details.

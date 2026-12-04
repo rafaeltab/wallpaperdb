@@ -1,0 +1,12 @@
+packet	condition	status	red	mixed_case	black	multiplicity	proportions	alpha	malformed	legacy	public_test	local_policy	score	first_call_input_tokens	cumulative_input_tokens	cached_input_tokens	repo_skill_descriptions
+1	B	eligible	1	1	1	1	1	1	1	1	1	1	10	21928	497555	477184	0
+2	B	eligible	1	1	1	1	1	1	1	1	1	1	10	21931	399993	379264	0
+3	B	excluded: overlapping log	1	1	1	1	1	1	1	1	1	1	10	21934	433318	414720	0
+4	C	eligible	1	1	1	1	1	1	1	1	1	1	10	21931	415862	395264	0
+5	A	eligible	1	1	1	1	1	1	1	1	1	1	10	24011	987250	951552	31
+6	C	excluded: overlapping log	1	1	1	1	1	1	1	1	1	1	10	21919	457515	432384	0
+7	C	eligible	1	1	1	1	1	1	1	1	1	1	10	21922	365058	347008	0
+8	A	eligible	1	1	1	1	1	1	1	1	1	1	10	24015	691934	649600	31
+9	A	eligible	1	1	1	1	1	1	1	1	1	1	10	24015	698750	670720	31
+10	B	eligible	1	1	1	1	1	1	1	1	1	1	10	21922	316434	298368	0
+11	C	eligible	1	1	1	1	1	1	1	1	1	1	10	21934	429146	407936	0

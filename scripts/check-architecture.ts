@@ -136,6 +136,17 @@ for (const filename of [
 			errors.push(
 				`${location}: ${owner} depends on external technology ${specifier}`,
 			);
+		if (
+			owner &&
+			filename === path.join(capabilitiesRoot, owner, "index.ts") &&
+			ts.isExportDeclaration(node) &&
+			(!node.exportClause ||
+				!ts.isNamedExports(node.exportClause) ||
+				node.exportClause.elements.length === 0)
+		)
+			errors.push(
+				`${location}: capability entry point must use explicit named exports`,
+			);
 		if (!resolved?.startsWith(`${src}${path.sep}`)) continue;
 		graph.get(filename)?.push(resolved);
 		const module = publicModule(resolved);
@@ -152,22 +163,6 @@ for (const filename of [
 			errors.push(
 				`${location}: ${owner} must not depend on ${path.relative(src, resolved)}`,
 			);
-		if (
-			owner &&
-			filename === path.join(capabilitiesRoot, owner, "index.ts") &&
-			ts.isExportDeclaration(node) &&
-			!node.isTypeOnly
-		) {
-			const exports =
-				node.exportClause && ts.isNamedExports(node.exportClause)
-					? node.exportClause.elements
-					: [];
-			if (exports.length === 0) {
-				errors.push(
-					`${location}: capability entry point must use explicit named exports`,
-				);
-			}
-		}
 	}
 	if (owner && filename === path.join(capabilitiesRoot, owner, "index.ts")) {
 		for (const statement of source.statements) {

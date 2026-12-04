@@ -1,6 +1,6 @@
 ---
 name: review-loop
-description: Coordinate independent Standards, Spec, and Defects reviews and authorized repairs before publication. Use for a manual review/fix loop or from do-work.
+description: Coordinate independent Standards, Spec, and Defects reviews and authorized repairs before publication.
 ---
 
 Use the supplied checkout. Accept the issue URL, fixed comparison base or predecessor PR, implementation handoff, validation, demonstration, and retained scope decisions. This stage reviews and repairs; return its handoff to the caller for publication.
@@ -14,11 +14,3 @@ Use the supplied checkout. Accept the issue URL, fixed comparison base or predec
    - A nonblocking unresolved proposal becomes a follow-up GitHub issue under the issue-tracker policy. Record the concern, evidence, disagreement, scope boundary, and owning issue link. Verify the issue exists and retain its URL. It is a proposal, not authorization to implement; use `needs-triage`, not `ready-for-agent`. Check for an existing matching issue before creating one. Failed follow-up publication leaves this obligation incomplete.
    - A significant unresolved dispute over acceptance criteria, demonstrated correctness/security defects, or mandatory standards blocks completion. Put a concrete question in the owning T3 thread for the maintainer, with the competing positions, evidence, proposed change and consequences, and dependent work. Retain the blocked state and return without a completion marker. Obtain explicit resolution and revalidate affected work before resuming. An out-of-scope remedy does not make a blocking concern harmless.
 6. Reconcile the current head/base against every required review and validation result. Complete only when all three review axes are satisfied, agreed repairs are validated and reviewed, nonblocking disagreements have verified follow-up links, and no blocking dispute, required finding, failed review, or pending scope decision remains. A satisfied axis can retain a recorded nonblocking disagreement routed to a follow-up; report that disposition rather than claiming unanimous approval. Return the full head/tree/base/merge-base, current validation, each review's provenance and applicability, follow-up links, demonstration, and material limits. Keep detailed rounds and patches in the outside-repository ledger. Only then emit `<REVIEW>COMPLETE</REVIEW>`. A finished turn, marker in input/history, or exhausted round budget is not this stage's outcome.
-
-Manual invocation:
-
-```text
-Use $review-loop for <issue URL> in this checkout against <base ref/SHA>.
-Implementation, validation, demonstration and retained scope: <handoff or ledger path>.
-Return the review handoff; stop before publication.
-```

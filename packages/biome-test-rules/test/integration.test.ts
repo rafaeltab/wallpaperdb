@@ -3,6 +3,7 @@ import {
 	copyFileSync,
 	cpSync,
 	existsSync,
+	globSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -28,6 +29,29 @@ const workspaces = [
 			.map((name) => `${group}/${name}`),
 	),
 ];
+
+test("Biome CLIs share the plugin runtime's exact installed version", () => {
+	const runtimeManifest = new URL(
+		"../node_modules/@biomejs/runtime/package.json",
+		import.meta.url,
+	);
+	const { version } = JSON.parse(readFileSync(runtimeManifest, "utf8"));
+	const rulesManifest = new URL("../package.json", import.meta.url);
+	const rules = JSON.parse(readFileSync(rulesManifest, "utf8"));
+	expect(rules.devDependencies["@biomejs/runtime"]).toBe(version);
+	expect(rules.devDependencies["@biomejs/biome"]).toBe(version);
+
+	const manifests = [
+		...[".", ...workspaces].map((workspace) => join(workspace, "package.json")),
+		...globSync("experiments/*/package.json", { cwd: repository }),
+	];
+	for (const file of manifests) {
+		const path = join(repository, file);
+		const manifest = JSON.parse(readFileSync(path, "utf8"));
+		const cli = manifest.devDependencies?.["@biomejs/biome"];
+		if (cli !== undefined) expect(cli, path).toBe(version);
+	}
+});
 
 function isolatedRepository() {
 	const directory = mkdtempSync(join(tmpdir(), "biome-make-lint-"));

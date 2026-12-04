@@ -376,18 +376,29 @@ test("architecture rejects outward application dependencies on adapters", (t) =>
 	);
 });
 
-test("architecture accepts deliberate named re-exports and rejects wildcard exports", (t) => {
+test("architecture accepts deliberate named value and type re-exports", (t) => {
 	const project = fixture(t);
 	validGraph(project);
 	project.source(
-		"capabilities/catalogue/index.ts",
-		"export { normalize } from './private.js';\n",
+		"capabilities/catalogue/contract.ts",
+		"export type Name = string;",
 	);
-	expect(project.run().status).toBe(0);
 	project.source(
 		"capabilities/catalogue/index.ts",
-		"export * from './private.js';\n",
+		"export { normalize } from './private.js';\nexport type { Name } from './contract.js';\n",
 	);
+	expect(project.run().status).toBe(0);
+});
+
+test.for([
+	"export * from './private.js';",
+	"export type * from './private.js';",
+	"export * from 'effect';",
+	"export type * as Contracts from 'effect';",
+])("architecture rejects wildcard re-export %s", (source, t) => {
+	const project = fixture(t);
+	validGraph(project);
+	project.source("capabilities/catalogue/index.ts", source);
 	const result = project.run();
 	expect(result.status).toBe(1);
 	expect(result.stderr).toMatch(

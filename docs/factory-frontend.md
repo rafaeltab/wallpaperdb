@@ -56,18 +56,6 @@ The [activity display](../apps/factory/frontend/src/canvas/activity.tsx) replace
 
 The [request lifetime](../apps/factory/frontend/src/canvas/use-factory.ts) polls local board facts independently of external discovery, bounds attempts, retains the display for two failures and reports Disconnected after three. Successful responses reset the failure count and date the last successful refresh. The display advances elapsed time locally and releases its timers and listeners on unmount. The [browser integration journey](../apps/factory/frontend/test/activity.integration.test.ts) covers live switching, focus, hover, narrow layouts and reduced motion. Set `FACTORY_ACTIVITY_EVIDENCE` to retain its recording and screenshots outside the repository.
 
-## Project item and dependency link publication
-
-The [Project canvas](../apps/factory/frontend/src/canvas/canvas.tsx) publishes the current Project item placement immediately. Initial rendering, collapse and expansion do not wait for Item dependency links. Navigation, selection and current item actions remain available while the viewport reports routing activity through `aria-busy`.
-
-The [routing worker](../apps/factory/frontend/src/canvas/item-dependency-link-worker.ts) publishes its first finished link immediately, then sends additional completed links in batches about every 16 ms. Links are routed in order because terminal reservations and earlier paths affect later paths. Progressive publication preserves that ordering and the final result. A slow individual link can delay the next batch.
-
-The [routing session](../apps/factory/frontend/src/canvas/routing.ts) retains the preceding completed scene's routes. Before reusing a route, it validates every attempted search window against its endpoints, ordered obstacles, terminal reservations and occupied lanes. Unrelated geometry can therefore reuse a route without repeating its path search; a changed dependency invalidates it conservatively.
-
-The [React integration](../apps/factory/frontend/src/canvas/use-item-dependency-links.ts) retains an old visible path during replacement only when its endpoints and terminal fan remain unchanged and newly placed obstacles do not cross it. This temporary visibility check does not certify the final route. The worker still validates or recomputes it. Equal results retain their object and SVG identity, so adding other links does not rewrite an unchanged path. Obsolete progress and completions cannot publish into a newer scene. If routing fails, the current Project items remain available and the canvas reports the error.
-
-The [held-worker browser check](../apps/factory/frontend/test/project-canvas-generation.integration.test.ts) covers immediate item placement, partial links, obsolete results, deletion and SVG retention. The [executor suite](../apps/factory/frontend/test/item-dependency-link-executor.unit.test.ts) checks bounded work, progress, failure and disposal.
-
 ## Measure canvas expansion
 
 Run the [expansion budget check](../apps/factory/frontend/scripts/benchmark-project-canvas-expansion.ts) separately from coverage-instrumented correctness checks:

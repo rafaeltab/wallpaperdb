@@ -1,4 +1,5 @@
 import { retryAction, retryStage } from './retry.js';
+import { retireLandedExecution } from './landing.js';
 import { attemptIntent, matchesRestart, restartAction } from './restart.js';
 import { Effect, Layer, Random, Option } from 'effect';
 import {
@@ -12,7 +13,6 @@ import {
   replacesRunOrder,
   retainedRunOrder,
   retainInitialStage,
-  claimedPublicationStage,
 } from './stages.js';
 import {
   AgentReconciliationPolicy,
@@ -395,65 +395,24 @@ export const JobLive = Layer.effect(
             status.delivery.pr?.kind === 'found' &&
             (observation.kind === 'found' || observation.kind === 'unverified')
           ) {
-            const latestExecution = yield* execution.observe(activeIntent, stage ?? undefined);
-            status.execution = latestExecution;
-            const stopped =
-              (latestExecution.kind === 'found' || latestExecution.kind === 'unverified') &&
-              latestExecution.threadId === observation.threadId &&
-              ['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-                latestExecution.status
-              );
-            const idle =
-              stopped &&
-              (execution.isIdle
-                ? yield* execution
-                    .isIdle(latestExecution.threadId, latestExecution.run?.id ?? null)
-                    .pipe(Effect.catch(() => Effect.succeed(false)))
-                : true);
-            // A new stage, delivery claim or owning run can invalidate the receipt inspection.
-            const publicationEvidenceUnsettled =
-              stopped &&
-              intent.actionId &&
-              !control.publication &&
-              stage?.stage === 'publication' &&
-              !stage.ciRepair &&
-              (owningStage?.index !== stage.index ||
-                control.claimed.length !== before.claimed.length ||
-                ((!observation.run ||
-                  observation.run.id !== latestExecution.run?.id ||
-                  observation.run.ordinal !== latestExecution.run?.ordinal) &&
-                  (yield* claimedPublicationStage(store, stage, before)) !== null));
-            if (!stopped || !idle || publicationEvidenceUnsettled) {
+            const retirement = yield* retireLandedExecution({
+              execution,
+              store,
+              activeIntent,
+              stage,
+              owningStage,
+              observation,
+              before,
+              control,
+              pr: status.delivery.pr,
+            });
+            if (retirement.kind === 'reobserve') return yield* observe(intent, investigationOwned);
+            status.execution = retirement.execution;
+            if (retirement.kind === 'deferred') {
               status.delivery = { ...status.delivery, landed: false, active: true };
-              if (reporting) yield* reporting.observed(generation, status);
-              return status;
+            } else {
+              status.controlRevision = retirement.revision;
             }
-            const pr = status.delivery.pr;
-            if (
-              !(yield* store.saveControl({
-                ...control,
-                revision: control.revision + 1,
-                retirement: {
-                  publication: {
-                    url: pr.url,
-                    commit: pr.commit,
-                    base: pr.base,
-                    lifecycle: pr.lifecycle,
-                  },
-                  execution: {
-                    threadId: latestExecution.threadId,
-                    status: latestExecution.status,
-                    run: latestExecution.run
-                      ? { id: latestExecution.run.id, ordinal: latestExecution.run.ordinal }
-                      : undefined,
-                  },
-                  stageIndex: stage?.index,
-                },
-              }))
-            )
-              return yield* observe(intent, investigationOwned);
-            status.controlRevision = control.revision + 1;
-            yield* execution.release?.(activeIntent) ?? Effect.void;
           }
           if (reporting) yield* reporting.observed(generation, status);
           return status;

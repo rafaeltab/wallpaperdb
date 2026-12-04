@@ -211,11 +211,16 @@ it.each([false, true])(
           }),
         { timeout: 10000, interval: 20 }
       );
-      await vi.waitFor(async () => expect(await starts()).toHaveLength(3), {
-        timeout: 6000,
-        interval: 20,
+      await vi.waitFor(
+        async () =>
+          expect((await starts()).filter((call) => call.args.includes('--worktree'))).toHaveLength(
+            1
+          ),
+        { timeout: 6000, interval: 20 }
+      );
+      expect(await requireFixture(running, 'running').schedule()).toMatchObject({
+        state: { admissions: [{ issue: 581, actionId: 'implement-581' }] },
       });
-      expect((await starts()).filter((call) => call.args.includes('--worktree'))).toHaveLength(1);
     } finally {
       database?.close();
       await running?.close();

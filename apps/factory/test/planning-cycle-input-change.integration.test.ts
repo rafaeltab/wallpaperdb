@@ -29,7 +29,17 @@ it('reconciles a retained automatic planner with changed requirements and replan
     comments: [],
   };
   const proposal = {
-    selected: [{ issue: 581, reason: 'Bounded repair', includeCodeFromIssues: [] }],
+    selected: [],
+    additions: [
+      {
+        id: 'implement-581',
+        kind: 'implement',
+        issue: 581,
+        reason: 'Bounded repair',
+        dependsOn: [],
+        base: { kind: 'main' },
+      },
+    ],
     deferred: [],
   };
   const starts = async () =>

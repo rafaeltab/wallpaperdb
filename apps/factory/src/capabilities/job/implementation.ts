@@ -26,6 +26,8 @@ import {
   type Start,
   type Intent,
   type Delivery,
+  type Observation,
+  type StageRequest,
   type Status,
   Time,
   ContinuationAdmission,
@@ -182,37 +184,17 @@ export const JobLive = Layer.effect(
           if (owner) observedOwnership = { threadId: owner };
           // Execution is an observed fact even if subsequent receipt validation fails.
           // Publish it before any external validation or continuation can fail.
-          if (reporting) {
-            const stage = yield* currentStage(store);
-            const ciRepair = yield* ciRepairOrigin(store, stage);
-            yield* reporting
-              .observed(generation, {
-                kind: 'job',
-                intent,
-                execution:
-                  observation.kind === 'found' &&
-                  owningStage &&
-                  observation.run &&
-                  !currentAnswerRun(owningStage, before, observation.run)
-                    ? { ...observation, question: undefined }
-                    : observation,
-                stageIndex: stage?.index,
-                publicationStartedAt:
-                  stage?.stage === 'publication' ? stage.publicationStartedAt : undefined,
-                elapsedMs: Math.max(0, (yield* time.now()) - intent.createdAt),
-                delivery: stage
-                  ? {
-                      stage: stage.stage,
-                      commit: stage.commit,
-                      ready: false,
-                      landed: false,
-                      ciRepair: ciRepair || undefined,
-                    }
-                  : undefined,
-              })
-              // Provisional reporting cannot prevent cancellation or reconciliation.
-              .pipe(Effect.catch(Effect.logError));
-          }
+          if (reporting)
+            yield* reportProvisionalJob({
+              reporting,
+              generation,
+              store,
+              time,
+              intent,
+              observation,
+              owningStage,
+              control: before,
+            });
           // Reporting persistence may advance control without granting execution authority.
           // Reobserve under a fresh authority snapshot rather than relabel earlier evidence.
           if ((yield* store.readControl()).revision !== before.revision)
@@ -357,38 +339,21 @@ export const JobLive = Layer.effect(
               )));
           const now = yield* time.now();
           const ciRepair = yield* ciRepairOrigin(store, stage);
-          const status = {
-            kind: 'job' as const,
-            controlRevision: control.revision,
-            stageIndex: stage?.index,
-            publicationStartedAt:
-              stage?.stage === 'publication' ? stage.publicationStartedAt : undefined,
-            reconciliation: control.reconciliation
-              ? {
-                  attempts: control.reconciliation.attempts,
-                  migrated: control.reconciliation.migrated,
-                  limit: policy?.limit ?? defaultAgentReconciliationLimit,
-                  revision: control.revision,
-                }
-              : undefined,
+          const retry = publicationLanded
+            ? undefined
+            : yield* restartAction(store, execution, activeIntent, control, stage, observation);
+          const status = observedJobStatus({
             intent: { ...intent, branch: activeIntent.branch },
-            publication: control.publication,
-            cancelled: intent.actionId && control.cancelled ? true : undefined,
-            prerequisite: control.cancelled ? undefined : control.prerequisite,
+            control,
+            stage,
             resume,
-            retry: publicationLanded
-              ? undefined
-              : yield* restartAction(store, execution, activeIntent, control, stage, observation),
-            execution: observation,
-            delivery: delivery
-              ? {
-                  ...delivery,
-                  active: delivery.active ?? !delivery.ready,
-                  ciRepair: ciRepair || undefined,
-                }
-              : delivery,
-            elapsedMs: Math.max(0, now - intent.createdAt),
-          };
+            retry,
+            observation,
+            delivery,
+            ciRepair,
+            now,
+            reconciliationLimit: policy?.limit ?? defaultAgentReconciliationLimit,
+          });
           if (
             status.delivery?.landed &&
             status.delivery.active === false &&
@@ -898,6 +863,124 @@ function retainOwnership(
 
 export function trustedAuthor(author: string) {
   return ['rafaeltab', 'zero-two-rafaeltab'].includes(author);
+}
+
+function reportProvisionalJob({
+  reporting,
+  generation,
+  store,
+  time,
+  intent,
+  observation,
+  owningStage,
+  control,
+}: {
+  reporting: JobReporting;
+  generation: number;
+  store: JobStore;
+  time: Time;
+  intent: Intent;
+  observation: Observation;
+  owningStage: StageRequest | null;
+  control: Control;
+}) {
+  return Effect.gen(function* () {
+    const stage = yield* currentStage(store);
+    const ciRepair = yield* ciRepairOrigin(store, stage);
+    yield* reporting
+      .observed(generation, {
+        kind: 'job',
+        intent,
+        execution: provisionalExecution(observation, owningStage, control),
+        stageIndex: stage?.index,
+        publicationStartedAt:
+          stage?.stage === 'publication' ? stage.publicationStartedAt : undefined,
+        elapsedMs: Math.max(0, (yield* time.now()) - intent.createdAt),
+        delivery: stage
+          ? {
+              stage: stage.stage,
+              commit: stage.commit,
+              ready: false,
+              landed: false,
+              ciRepair: ciRepair || undefined,
+            }
+          : undefined,
+      })
+      // Provisional reporting cannot prevent cancellation or reconciliation.
+      .pipe(Effect.catch(Effect.logError));
+  });
+}
+
+function provisionalExecution(
+  observation: Observation,
+  owningStage: StageRequest | null,
+  control: Control
+) {
+  return observation.kind === 'found' &&
+    owningStage &&
+    observation.run &&
+    !currentAnswerRun(owningStage, control, observation.run)
+    ? { ...observation, question: undefined }
+    : observation;
+}
+
+type ObservedJob = Extract<Status, { kind: 'job' }>;
+
+function observedJobStatus({
+  intent,
+  control,
+  stage,
+  resume,
+  retry,
+  observation,
+  delivery,
+  ciRepair,
+  now,
+  reconciliationLimit,
+}: {
+  intent: Intent;
+  control: Control;
+  stage: StageRequest | null;
+  resume: ObservedJob['resume'];
+  retry: ObservedJob['retry'];
+  observation: Observation;
+  delivery: Delivery | undefined;
+  ciRepair: boolean;
+  now: number;
+  reconciliationLimit: number;
+}) {
+  return {
+    kind: 'job' as const,
+    controlRevision: control.revision,
+    stageIndex: stage?.index,
+    publicationStartedAt: stage?.stage === 'publication' ? stage.publicationStartedAt : undefined,
+    reconciliation: reconciliationStatus(control, reconciliationLimit),
+    intent,
+    publication: control.publication,
+    cancelled: intent.actionId && control.cancelled ? true : undefined,
+    prerequisite: control.cancelled ? undefined : control.prerequisite,
+    resume,
+    retry,
+    execution: observation,
+    delivery: observedDelivery(delivery, ciRepair),
+    elapsedMs: Math.max(0, now - intent.createdAt),
+  };
+}
+
+function reconciliationStatus(control: Control, limit: number) {
+  if (!control.reconciliation) return undefined;
+  return {
+    attempts: control.reconciliation.attempts,
+    migrated: control.reconciliation.migrated,
+    limit,
+    revision: control.revision,
+  };
+}
+
+function observedDelivery(delivery: Delivery | undefined, ciRepair: boolean): Delivery | undefined {
+  return delivery
+    ? { ...delivery, active: delivery.active ?? !delivery.ready, ciRepair: ciRepair || undefined }
+    : delivery;
 }
 
 function retiredStatus(

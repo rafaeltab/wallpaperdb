@@ -12,8 +12,18 @@ export function factoryStatus(
   maintenance: readonly Maintenance[],
   question: boolean,
   pr?: PullRequest,
-  mergeability?: 'clean' | 'conflicting' | 'pending' | 'unknown',
+  mergeability?: Mergeability,
   head = pr?.metadata.state === 'known' ? pr.metadata.value.comparison.headOid : undefined
+): StatusCode | undefined {
+  return ownershipStatus(jobs, maintenance, question) ?? workerStatus(jobs, pr, mergeability, head);
+}
+
+type Mergeability = 'clean' | 'conflicting' | 'pending' | 'unknown';
+
+function ownershipStatus(
+  jobs: readonly Job[],
+  maintenance: readonly Maintenance[],
+  question: boolean
 ): StatusCode | undefined {
   if (
     maintenance.some((m) => m.phase === 'manual-recovery') ||
@@ -27,6 +37,15 @@ export function factoryStatus(
   if (jobs.some((j) => j.activity === 'observation-unavailable')) return 'unknown';
   if (jobs.some((j) => j.activity === 'continuation-pending' || j.activity === 'resume-pending'))
     return 'continuation-pending';
+  return undefined;
+}
+
+function workerStatus(
+  jobs: readonly Job[],
+  pr: PullRequest | undefined,
+  mergeability: Mergeability | undefined,
+  head: string | undefined
+): StatusCode | undefined {
   if (
     jobs.some(
       (j) =>
@@ -43,59 +62,77 @@ export function factoryStatus(
         ['finished', 'interrupted'].includes(j.execution.value.state)
     )
   ) {
-    if (providerStatus(pr, mergeability, head) === 'conflict') return 'conflict';
-    if (
-      (jobs[0]?.stage === 'ci' || jobs.some((j) => j.activity === 'manual-continuation')) &&
-      pr?.metadata.state === 'known' &&
-      pr?.checks.state === 'known' &&
-      pr.checks.value.comparison.headOid === head &&
-      pr.checks.value.state === 'pending'
-    )
-      return 'ci-running';
-    return jobs.some((j) => j.activity === 'manual-continuation')
-      ? 'awaiting-verification'
-      : 'completion-unverified';
+    return stoppedWorkerStatus(jobs, pr, mergeability, head);
   }
   if (jobs.some((j) => j.execution.state === 'unknown')) return 'launching';
   if (jobs.some((j) => j.activity === 'repairing')) return 'repairing-ci';
   return jobs[0] ? stageStatus[jobs[0].stage] : undefined;
 }
+
+function stoppedWorkerStatus(
+  jobs: readonly Job[],
+  pr: PullRequest | undefined,
+  mergeability: Mergeability | undefined,
+  head: string | undefined
+): StatusCode {
+  if (providerStatus(pr, mergeability, head) === 'conflict') return 'conflict';
+  const manualContinuation = jobs.some((job) => job.activity === 'manual-continuation');
+  if ((jobs[0]?.stage === 'ci' || manualContinuation) && currentCheckState(pr, head) === 'pending')
+    return 'ci-running';
+  return manualContinuation ? 'awaiting-verification' : 'completion-unverified';
+}
+
 export function providerStatus(
   pr: PullRequest | undefined,
-  mergeability?: 'clean' | 'conflicting' | 'pending' | 'unknown',
+  mergeability?: Mergeability,
   head = pr?.metadata.state === 'known' ? pr.metadata.value.comparison.headOid : undefined,
   preferCurrentCi = false
 ): StatusCode | undefined {
   if (!pr) return undefined;
+  const readiness = currentPullStatus(pr, mergeability, head);
+  if (readiness) return readiness;
+  const ci = currentCheckState(pr, head);
+  if (ci === 'failed') return 'ci-failed';
+  if (preferCurrentCi && ci === 'pending') return 'ci-running';
+  if (currentReviewRequired(pr, head)) return 'needs-review';
+  return ci === 'pending' ? 'ci-running' : undefined;
+}
+
+function currentPullStatus(
+  pr: PullRequest,
+  mergeability: Mergeability | undefined,
+  head: string | undefined
+): StatusCode | undefined {
   if (pr.readiness.state === 'landed' && pr.readiness.comparison.headOid === head) return 'landed';
-  if (
-    (mergeability ??
-      (pr.metadata.state === 'known' && pr.metadata.value.comparison.headOid === head
-        ? pr.metadata.value.mergeability
-        : undefined)) === 'conflicting'
-  )
-    return 'conflict';
+  if ((mergeability ?? currentObservedMergeability(pr, head)) === 'conflicting') return 'conflict';
   if (pr.readiness.state === 'ready' && pr.readiness.comparison.headOid === head) return 'ready';
-  const currentChecks =
-    pr.metadata.state === 'known' &&
+  return undefined;
+}
+
+function currentObservedMergeability(pr: PullRequest, head: string | undefined) {
+  return pr.metadata.state === 'known' && pr.metadata.value.comparison.headOid === head
+    ? pr.metadata.value.mergeability
+    : undefined;
+}
+
+function currentCheckState(pr: PullRequest | undefined, head: string | undefined) {
+  return pr?.metadata.state === 'known' &&
     pr.checks.state === 'known' &&
-    pr.checks.value.comparison.headOid === head;
-  if (currentChecks && pr.checks.state === 'known' && pr.checks.value.state === 'failed')
-    return 'ci-failed';
-  const pending =
-    currentChecks && pr.checks.state === 'known' && pr.checks.value.state === 'pending';
-  if (preferCurrentCi && pending) return 'ci-running';
-  if (
+    pr.checks.value.comparison.headOid === head
+    ? pr.checks.value.state
+    : undefined;
+}
+
+function currentReviewRequired(pr: PullRequest, head: string | undefined) {
+  return (
     pr.reviews.state === 'known' &&
     pr.reviews.value.state === 'required' &&
     pr.metadata.state === 'known' &&
     pr.reviews.value.comparison.headOid === head &&
     !pr.metadata.value.draft
-  )
-    return 'needs-review';
-  if (pending) return 'ci-running';
-  return undefined;
+  );
 }
+
 export function attention(code: StatusCode): Attention {
   switch (code) {
     case 'manual-recovery':

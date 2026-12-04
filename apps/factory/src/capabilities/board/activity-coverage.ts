@@ -1,4 +1,6 @@
+import type { RecoveryStatus } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
+import { jobObservationFailed } from './job-activity.js';
 import type { ActivityCategory, FactoryActivity } from './model.js';
 
 const categories: readonly ActivityCategory[] = [
@@ -13,49 +15,82 @@ const categories: readonly ActivityCategory[] = [
 
 /** Coverage describes observed lifecycles, independently of delivery acceptance. */
 export function managedCoverage(input: ScheduleSnapshot, items: FactoryActivity['items']) {
+  const recoveries = observedRecoveries(input);
+  const admissions = admissionCoverage(input, items);
+  const recovery = recoveryCoverage(recoveries);
+  const complete = admissions.complete && recovery.complete && claimsCovered(input, recoveries);
+  const uncertainty: string[] = [];
+  if (!complete) uncertainty.push('Managed execution or wait coverage is incomplete.');
+  if (admissions.unresolved || recovery.unresolved)
+    uncertainty.push('Managed execution outcome requires reconciliation or manual intervention.');
+  return { complete, categories, uncertainty };
+}
+
+function observedRecoveries(input: ScheduleSnapshot) {
   // Live restack facts supersede cached facts for that owner, but the cache also
   // contains independent publication and boundary recoveries absent from restacks.
-  const recoveries = [
-    ...(input.restackActivities ?? []),
-    ...(input.recoveries ?? []).filter(
+  const live = input.restackActivities ?? [];
+  const retained = input.recoveries ?? [];
+  return [
+    ...live,
+    ...retained.filter(
       (recovery) =>
-        !input.restackActivities?.some(
-          (live) => live.issue === recovery.issue && live.pr === recovery.pr
-        )
+        !live.some((current) => current.issue === recovery.issue && current.pr === recovery.pr)
     ),
   ];
+}
+
+function admissionCoverage(input: ScheduleSnapshot, items: FactoryActivity['items']) {
   let complete = true;
   let unresolved = false;
-  for (const admission of input.state.admissions) {
-    const work = input.localWork.find((w) => w.intent?.issue === admission.issue);
-    if (work?.control.cancelled || work?.control.released || work?.control.retirement) continue;
-    const job = input.jobs.find((j) => j.kind === 'job' && j.intent.issue === admission.issue);
-    if (job?.kind !== 'job') {
-      complete = false;
-      continue;
-    }
-    const observation = input.observations.items?.[`job:${job.intent.id}`];
-    if (
-      (observation?.failedAt !== undefined &&
-        observation.failedAt >= (observation.observedAt ?? 0)) ||
-      (job.execution.kind !== 'found' && job.execution.kind !== 'unverified') ||
-      !job.delivery
-    ) {
+  for (const { issue } of input.state.admissions) {
+    if (inactiveAdmission(input, issue)) continue;
+    const job = observedJob(input, issue);
+    if (!job) {
       complete = false;
       continue;
     }
     if (job.delivery.activity === 'manual-recovery') unresolved = true;
-    if (items.some((item) => item.issue === admission.issue)) continue;
-    if (
-      ['completed', 'idle', 'cancelled', 'rolled_back', 'failed', 'interrupted'].includes(
-        job.execution.status
-      )
-    ) {
+    if (items.some((item) => item.issue === issue)) continue;
+    if (executionStopped(job.execution.status)) {
       if (!job.delivery.ready && !job.delivery.landed) unresolved = true;
     } else {
       complete = false;
     }
   }
+  return { complete, unresolved };
+}
+
+function inactiveAdmission(input: ScheduleSnapshot, issue: number) {
+  const control = input.localWork.find((work) => work.intent?.issue === issue)?.control;
+  return control && (control.cancelled || control.released || control.retirement);
+}
+
+function observedJob(input: ScheduleSnapshot, issue: number) {
+  const job = input.jobs.find(
+    (candidate) => candidate.kind === 'job' && candidate.intent.issue === issue
+  );
+  if (
+    job?.kind !== 'job' ||
+    !job.delivery ||
+    jobObservationFailed(input.observations, job.intent.id)
+  )
+    return undefined;
+  const execution = job.execution;
+  return execution.kind === 'found' || execution.kind === 'unverified'
+    ? { delivery: job.delivery, execution }
+    : undefined;
+}
+
+function executionStopped(status: string) {
+  return ['completed', 'idle', 'cancelled', 'rolled_back', 'failed', 'interrupted'].includes(
+    status
+  );
+}
+
+function recoveryCoverage(recoveries: readonly RecoveryStatus[]) {
+  let complete = true;
+  let unresolved = false;
   for (const recovery of recoveries) {
     if (recovery.phase === 'complete') continue;
     if (recovery.phase === undefined || recovery.bindingAvailable === false) complete = false;
@@ -63,21 +98,19 @@ export function managedCoverage(input: ScheduleSnapshot, items: FactoryActivity[
     else if (recovery.phase === 'awaiting-answer' && (!recovery.questionId || !recovery.question))
       complete = false;
   }
+  return { complete, unresolved };
+}
+
+function claimsCovered(input: ScheduleSnapshot, recoveries: readonly RecoveryStatus[]) {
   const claims = [
     ...(input.state.recovering ?? []),
     ...(input.state.resuming ?? []).map((claim) => claim.issue),
   ];
-  for (const issue of claims) {
+  return claims.every((issue) => {
     const recovery = recoveries.find((owner) => owner.issue === issue);
-    if (
-      !input.reconciliation?.some((owner) => owner.issue === issue) &&
-      !(recovery?.phase && recovery.bindingAvailable !== false)
-    )
-      complete = false;
-  }
-  const uncertainty: string[] = [];
-  if (!complete) uncertainty.push('Managed execution or wait coverage is incomplete.');
-  if (unresolved)
-    uncertainty.push('Managed execution outcome requires reconciliation or manual intervention.');
-  return { complete, categories, uncertainty };
+    return (
+      input.reconciliation?.some((owner) => owner.issue === issue) ||
+      Boolean(recovery?.phase && recovery.bindingAvailable !== false)
+    );
+  });
 }

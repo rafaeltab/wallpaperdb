@@ -3814,6 +3814,29 @@ it('distinguishes malformed, different-scope and expired live change cursors', a
   }
 });
 
+it.each([
+  {
+    description: 'the exact payload',
+    payload: { scope: 'other', epoch: 'fixture', revision: 0 },
+    result: { kind: 'resync-required', reason: 'different-scope' },
+  },
+  {
+    description: 'an unknown payload field',
+    payload: { scope: 'other', epoch: 'fixture', revision: 0, extra: true },
+    result: {
+      _tag: 'BoardFailure',
+      reason: 'invalid-input',
+      message: 'Invalid change cursor.',
+      commandId: null,
+    },
+  },
+])('classifies a canonical cursor with $description', async ({ payload, result }) => {
+  const board = await boardCapability({ scopeId: 'test', initial });
+  const cursor = Buffer.from(JSON.stringify(payload)).toString('base64url');
+
+  expect(board.changes(cursor)).toEqual(result);
+});
+
 it('does not date older rich metadata with a later legacy-only observation after rollback', async () => {
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

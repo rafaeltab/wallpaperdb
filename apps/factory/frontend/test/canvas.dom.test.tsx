@@ -1649,6 +1649,27 @@ it('preserves the chosen cancel action and precondition while confirmation is op
     precondition: 'second-original',
   });
 });
+it.each([
+  { key: 'Enter', input: '{Enter}' },
+  { key: 'Space', input: ' ' },
+])('locks Canvas card selection with $key', async ({ input }) => {
+  const board = await sample();
+  const user = userEvent.setup();
+  render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
+
+  const card = await screen.findByRole('group', { name: 'Select Add a searchable issue list' });
+  act(() => card.focus());
+  await user.keyboard(input);
+  const fit = screen.getByRole('button', { name: 'Fit all nodes' });
+  act(() => fit.focus());
+
+  expect(document.activeElement).toBe(fit);
+  const selection = screen.getByRole('toolbar', { name: 'Selected item actions' });
+  expect(within(selection).getByRole('link', { name: '#1001' }).getAttribute('href')).toBe(
+    'https://example.invalid/factory/issues/1001'
+  );
+});
+
 it('shows both relationship directions initially and restores both when the active filter is clicked again', async () => {
   let board = await sample();
   const edge = board.entities.relationships['relationship:blocker'];

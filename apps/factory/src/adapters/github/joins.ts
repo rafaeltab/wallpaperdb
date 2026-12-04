@@ -292,10 +292,17 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       ? z.object({ key: z.string() }).parse(saved).key
       : (operation.writerKey ?? id(operation.numbers));
   };
+  const hasReplayState = async (dir: string) =>
+    !!((await read(dir, 'seed.json')) || (await read(dir, 'intent.json')));
   const released = async (key: string) => {
     const dir = join(config.directory, key);
     const owner = await read(dir, 'owner.json');
-    if (!owner) return !!(await completed(dir));
+    if (!owner) {
+      if (await completed(dir)) return true;
+      // Old maintenance claimed branches before verifying the replay boundary.
+      // Only a retained seed or intent authorizes replay after cutover.
+      return !!(await read(dir, 'boundary-problem.json')) && !(await hasReplayState(dir));
+    }
     const { parent, generation: previous } = writerOwnerRecord.parse(owner);
     // Only the authoritative append chooses the successor. A lost append
     // response or an old completion must not release an active repair.
@@ -2407,7 +2414,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
   };
   const pendingBoundary = async (dir: string, signal?: AbortSignal) => {
     const saved = await read(dir, 'boundary-problem.json');
-    if (!saved) return [];
+    if (!saved || !(await hasReplayState(dir))) return [];
     const operation = await effective(dir);
     if (operation && (await completed(dir)) && (await operationFactsValid(operation, signal)))
       return [];

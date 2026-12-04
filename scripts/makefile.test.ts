@@ -474,7 +474,9 @@ test("Gateway coverage builds the coverage tool outside the Gateway build graph"
 	]);
 	expect(transit.dependencies).toEqual([]);
 	const task = plannedTask("coverage", "gateway", "coverage");
-	expect(task.dependencies).toContain("@wallpaperdb/coverage-tools#build:tools");
+	expect(task.dependencies).toContain(
+		"@wallpaperdb/coverage-tools#build:tools",
+	);
 });
 
 test("the root manifest does not declare the coverage CLI as a dependency", () => {

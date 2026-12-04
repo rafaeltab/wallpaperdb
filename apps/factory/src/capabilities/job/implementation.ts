@@ -296,6 +296,83 @@ export const JobLive = Layer.effect(
             }
             return undefined;
           });
+        const observeExecution = (before: Control) =>
+          Effect.gen(function* () {
+            const restart = before.restart?.index ?? 0;
+            const activeIntent = attemptIntent(intent, restart);
+            const latestStage = yield* currentStage(store);
+            const owningStage = latestStage && latestStage.index >= restart ? latestStage : null;
+            const observation = yield* execution.observe(activeIntent, owningStage ?? undefined);
+            executionKnown = observation.kind === 'found';
+            yield* retainQuestionClosure(store, observation);
+            yield* retainQuestionObservation(store, owningStage, observation);
+            const owner =
+              observation.kind === 'found' ? observation.threadId : owningStage?.threadId;
+            return { activeIntent, owningStage, observation, owner };
+          });
+        type ExecutionObservation = Effect.Success<ReturnType<typeof observeExecution>>;
+        const observePublication = (
+          before: Control,
+          { activeIntent, owningStage, observation }: ExecutionObservation
+        ) =>
+          Effect.gen(function* () {
+            const cancelled = (yield* store.readControl()).cancelled;
+            if (
+              cancelled &&
+              (observation.kind === 'found' ||
+                (observation.kind === 'unverified' && observation.ownershipVerified))
+            )
+              yield* execution.interrupt(activeIntent, observation.threadId);
+            // Backfill existing publications from the issue adapter, including failed CI.
+            // This association is ownership evidence and does not assert readiness.
+            const observedPublication = before.publication?.url;
+            if (cancelled || observedPublication) return observedPublication;
+            const publication = yield* backfillObservedPublication(
+              store,
+              issues,
+              activeIntent,
+              owningStage
+            );
+            if (!publication) return observedPublication;
+            if (observedOwnership) observedOwnership.prUrl = publication.url;
+            return publication.url;
+          });
+        const finishObservation = (
+          before: Control,
+          { activeIntent, owningStage, observation }: ExecutionObservation,
+          delivery: Delivery | undefined
+        ) =>
+          Effect.gen(function* () {
+            const control = yield* store.readControl();
+            if ((control.restart?.index ?? 0) !== (before.restart?.index ?? 0))
+              return 'reobserve' as const;
+            if (control.released) return releasedStatus(intent, control, yield* time.now());
+            const stage = yield* currentStage(store);
+            if (control.retirement)
+              return retiredStatus(
+                { ...intent, branch: activeIntent.branch },
+                control,
+                control.retirement,
+                yield* time.now()
+              );
+            const status = yield* observeFinalStatus(
+              activeIntent,
+              control,
+              stage,
+              observation,
+              delivery
+            );
+            const landing = yield* applyObservedLanding(
+              status,
+              activeIntent,
+              stage,
+              owningStage,
+              observation,
+              before,
+              control
+            );
+            return landing === 'reobserve' ? landing : status;
+          });
         return yield* Effect.gen(function* () {
           const before = yield* store.readControl();
           const terminal = yield* retainedTerminalStatus({
@@ -309,15 +386,8 @@ export const JobLive = Layer.effect(
             if (reporting) yield* reporting.observed(generation, terminal);
             return terminal;
           }
-          const activeIntent = attemptIntent(intent, before.restart?.index ?? 0);
-          const latestStage = yield* currentStage(store);
-          const owningStage =
-            latestStage && latestStage.index >= (before.restart?.index ?? 0) ? latestStage : null;
-          const observation = yield* execution.observe(activeIntent, owningStage ?? undefined);
-          executionKnown = observation.kind === 'found';
-          yield* retainQuestionClosure(store, observation);
-          yield* retainQuestionObservation(store, owningStage, observation);
-          const owner = observation.kind === 'found' ? observation.threadId : owningStage?.threadId;
+          const observed = yield* observeExecution(before);
+          const { activeIntent, owningStage, observation, owner } = observed;
           if (owner) observedOwnership = { threadId: owner };
           // Execution is an observed fact even if subsequent receipt validation fails.
           // Publish it before any external validation or continuation can fail.
@@ -336,71 +406,16 @@ export const JobLive = Layer.effect(
           // Reobserve under a fresh authority snapshot rather than relabel earlier evidence.
           if ((yield* store.readControl()).revision !== before.revision)
             return yield* observe(intent, investigationOwned);
-          const cancelled = (yield* store.readControl()).cancelled;
-          if (
-            cancelled &&
-            (observation.kind === 'found' ||
-              (observation.kind === 'unverified' && observation.ownershipVerified))
-          )
-            yield* execution.interrupt(activeIntent, observation.threadId);
-          // Backfill existing publications from the issue adapter, including failed CI.
-          // This association is ownership evidence and does not assert readiness.
-          let observedPublication = before.publication?.url;
-          if (!cancelled && !observedPublication) {
-            const publication = yield* backfillObservedPublication(
-              store,
-              issues,
-              activeIntent,
-              owningStage
-            );
-            if (publication) {
-              observedPublication = publication.url;
-              if (observedOwnership) observedOwnership.prUrl = publication.url;
-            }
-          }
-          const delivery: Delivery | undefined = yield* reconcileObservedDelivery(
+          const observedPublication = yield* observePublication(before, observed);
+          const delivery = yield* reconcileObservedDelivery(
             activeIntent,
             before,
             owningStage,
             observation
           );
           yield* retainReconciledDelivery(observation, delivery, owner, observedPublication);
-          const control = yield* store.readControl();
-          if ((control.restart?.index ?? 0) !== (before.restart?.index ?? 0))
-            return yield* observe(intent, investigationOwned);
-          if (control.released) {
-            const status = releasedStatus(intent, control, yield* time.now());
-            if (reporting) yield* reporting.observed(generation, status);
-            return status;
-          }
-          const stage = yield* currentStage(store);
-          if (control.retirement) {
-            const status = retiredStatus(
-              { ...intent, branch: activeIntent.branch },
-              control,
-              control.retirement,
-              yield* time.now()
-            );
-            if (reporting) yield* reporting.observed(generation, status);
-            return status;
-          }
-          const status = yield* observeFinalStatus(
-            activeIntent,
-            control,
-            stage,
-            observation,
-            delivery
-          );
-          const landing = yield* applyObservedLanding(
-            status,
-            activeIntent,
-            stage,
-            owningStage,
-            observation,
-            before,
-            control
-          );
-          if (landing === 'reobserve') return yield* observe(intent, investigationOwned);
+          const status = yield* finishObservation(before, observed, delivery);
+          if (status === 'reobserve') return yield* observe(intent, investigationOwned);
           if (reporting) yield* reporting.observed(generation, status);
           return status;
         }).pipe(

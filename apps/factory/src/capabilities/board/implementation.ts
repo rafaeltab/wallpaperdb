@@ -215,129 +215,140 @@ export function makeBoard(config: {
         receipts.set(request.commandId, record);
         return { kind: 'accepted' as const, receipt: record.receipt };
       }).pipe(lock.withPermits(1), Effect.withSpan('factory.board.submit'));
+    const finishPending = (record: CommandRecord) =>
+      Effect.gen(function* () {
+        yield* store.finish(record);
+        receipts.delete(record.request.commandId);
+      });
+    const preparePending = (record: CommandRecord) =>
+      Effect.gen(function* () {
+        if (uncertainAccepts.has(record.request.commandId)) {
+          // An insert can commit and still report failure. Only the exact durable
+          // accepted request grants authority to proceed; memory alone never does.
+          const retained = yield* store.command(record.request.commandId);
+          uncertainAccepts.delete(record.request.commandId);
+          if (
+            retained?.receipt.state !== 'accepted' ||
+            version(retained.request) !== version(record.request)
+          ) {
+            receipts.delete(record.request.commandId);
+            return;
+          }
+          record = retained;
+          receipts.set(record.request.commandId, retained);
+        }
+        // A computed outcome may still need persistence. Never execute it again.
+        if (record.receipt.state !== 'accepted') {
+          yield* finishPending(record);
+          return;
+        }
+        if (uncertainClaims.has(record.request.commandId)) {
+          const retained = yield* store.command(record.request.commandId);
+          uncertainClaims.delete(record.request.commandId);
+          if (retained?.receipt.state === 'running') {
+            const uncertain: CommandRecord = {
+              ...record,
+              receipt: {
+                ...record.receipt,
+                state: 'uncertain',
+                version: '3',
+                reasons: [
+                  {
+                    code: 'claim-outcome-uncertain',
+                    message:
+                      'Command ownership could not be confirmed. Reconcile the owning operation before retrying.',
+                  },
+                ],
+              },
+            };
+            receipts.set(record.request.commandId, uncertain);
+            yield* finishPending(uncertain);
+            return;
+          }
+          if (retained?.receipt.state !== 'accepted') {
+            receipts.delete(record.request.commandId);
+            return;
+          }
+        }
+        return record;
+      });
+    const processAccepted = (record: CommandRecord) =>
+      Effect.gen(function* () {
+        const action = current.snapshot.entities.actions[record.request.actionId];
+        const stale = validate(record.request, action);
+        let result: Effect.Success<ReturnType<BoardCommands['execute']>>;
+        if (stale || !action)
+          result = {
+            state: 'rejected',
+            result: null,
+            reasons: [
+              { code: 'stale-action', message: 'The accepted action changed before execution.' },
+            ],
+          };
+        else {
+          const running = {
+            ...record,
+            receipt: { ...record.receipt, state: 'running' as const, version: '2' },
+          };
+          if (
+            !(yield* store
+              .claim(running)
+              .pipe(
+                Effect.tapError(() =>
+                  Effect.sync(() => uncertainClaims.add(record.request.commandId))
+                )
+              ))
+          ) {
+            const winner = yield* store.command(record.request.commandId);
+            if (winner && winner.receipt.state === 'accepted')
+              receipts.set(record.request.commandId, winner);
+            else receipts.delete(record.request.commandId);
+            return;
+          }
+          receipts.set(record.request.commandId, running);
+          result = yield* commands
+            .execute(record.request, action, input, {
+              planningNotice: record.planningNotice,
+              retryTarget: record.retryTarget,
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logError('V2 command outcome is uncertain', cause).pipe(
+                  Effect.as({
+                    state: 'uncertain' as const,
+                    result: null,
+                    reasons: [
+                      {
+                        code: 'execution-unavailable',
+                        message:
+                          'Observe the owning operation and reconcile its outcome before retrying.',
+                      },
+                    ],
+                  })
+                )
+              )
+            );
+        }
+        const completed = {
+          ...record,
+          receipt: {
+            ...record.receipt,
+            ...result,
+            version: '3',
+            completedAt:
+              result.state === 'uncertain' ? null : new Date(yield* time.now()).toISOString(),
+          },
+        };
+        receipts.set(record.request.commandId, completed);
+        yield* finishPending(completed);
+      });
     const processPending = (commandId?: string) =>
       Effect.gen(function* () {
-        for (let record of [...receipts.values()].filter(
+        for (const record of [...receipts.values()].filter(
           (r) => r.receipt.state !== 'running' && (!commandId || r.request.commandId === commandId)
         )) {
-          if (uncertainAccepts.has(record.request.commandId)) {
-            // An insert can commit and still report failure. Only the exact durable
-            // accepted request grants authority to proceed; memory alone never does.
-            const retained = yield* store.command(record.request.commandId);
-            uncertainAccepts.delete(record.request.commandId);
-            if (
-              retained?.receipt.state !== 'accepted' ||
-              version(retained.request) !== version(record.request)
-            ) {
-              receipts.delete(record.request.commandId);
-              continue;
-            }
-            record = retained;
-            receipts.set(record.request.commandId, retained);
-          }
-          // A computed outcome may still need persistence. Never execute it again.
-          if (record.receipt.state !== 'accepted') {
-            yield* store.finish(record);
-            receipts.delete(record.request.commandId);
-            continue;
-          }
-          if (uncertainClaims.has(record.request.commandId)) {
-            const retained = yield* store.command(record.request.commandId);
-            uncertainClaims.delete(record.request.commandId);
-            if (retained?.receipt.state === 'running') {
-              const uncertain: CommandRecord = {
-                ...record,
-                receipt: {
-                  ...record.receipt,
-                  state: 'uncertain',
-                  version: '3',
-                  reasons: [
-                    {
-                      code: 'claim-outcome-uncertain',
-                      message:
-                        'Command ownership could not be confirmed. Reconcile the owning operation before retrying.',
-                    },
-                  ],
-                },
-              };
-              receipts.set(record.request.commandId, uncertain);
-              yield* store.finish(uncertain);
-              receipts.delete(record.request.commandId);
-              continue;
-            }
-            if (retained?.receipt.state !== 'accepted') {
-              receipts.delete(record.request.commandId);
-              continue;
-            }
-          }
-          const action = current.snapshot.entities.actions[record.request.actionId];
-          const stale = validate(record.request, action);
-          let result: Effect.Success<ReturnType<BoardCommands['execute']>>;
-          if (stale || !action)
-            result = {
-              state: 'rejected',
-              result: null,
-              reasons: [
-                { code: 'stale-action', message: 'The accepted action changed before execution.' },
-              ],
-            };
-          else {
-            const running = {
-              ...record,
-              receipt: { ...record.receipt, state: 'running' as const, version: '2' },
-            };
-            if (
-              !(yield* store
-                .claim(running)
-                .pipe(
-                  Effect.tapError(() =>
-                    Effect.sync(() => uncertainClaims.add(record.request.commandId))
-                  )
-                ))
-            ) {
-              const winner = yield* store.command(record.request.commandId);
-              if (winner && winner.receipt.state === 'accepted')
-                receipts.set(record.request.commandId, winner);
-              else receipts.delete(record.request.commandId);
-              continue;
-            }
-            receipts.set(record.request.commandId, running);
-            result = yield* commands
-              .execute(record.request, action, input, {
-                planningNotice: record.planningNotice,
-                retryTarget: record.retryTarget,
-              })
-              .pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logError('V2 command outcome is uncertain', cause).pipe(
-                    Effect.as({
-                      state: 'uncertain' as const,
-                      result: null,
-                      reasons: [
-                        {
-                          code: 'execution-unavailable',
-                          message:
-                            'Observe the owning operation and reconcile its outcome before retrying.',
-                        },
-                      ],
-                    })
-                  )
-                )
-              );
-          }
-          const completed = {
-            ...record,
-            receipt: {
-              ...record.receipt,
-              ...result,
-              version: '3',
-              completedAt:
-                result.state === 'uncertain' ? null : new Date(yield* time.now()).toISOString(),
-            },
-          };
-          receipts.set(record.request.commandId, completed);
-          yield* store.finish(completed);
-          receipts.delete(record.request.commandId);
+          const accepted = yield* preparePending(record);
+          if (accepted) yield* processAccepted(accepted);
         }
       }).pipe(worker.withPermits(1), Effect.withSpan('factory.board.commands'));
     yield* publish(config.initial, config.initialPlan);

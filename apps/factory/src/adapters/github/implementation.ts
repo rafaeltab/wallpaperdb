@@ -29,6 +29,7 @@ export function githubIssues(
   config: {
     project: string;
     read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
+    registerStack?: Issues['registerStack'];
     base: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciEvidence?: Parameters<typeof prerequisiteReadiness>[0]['ciEvidence'];
@@ -447,7 +448,7 @@ export function githubIssues(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.github.replay-repair')
       ),
-    registerStack: stackRegistration(gh),
+    registerStack: config.registerStack ?? stackRegistration(gh),
     pullRequest: (intent, purpose, owningUrl) =>
       Effect.gen(function* () {
         const replay = yield* Effect.tryPromise({

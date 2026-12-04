@@ -1141,7 +1141,11 @@ export async function runProtocol(
           headRefOid: head,
           headRefName: item.branch,
           baseRefName: item.base,
-          baseRefOid: needs('baseRefOid') ? git('rev-parse', item.base) : undefined,
+          baseRefOid: needs('baseRefOid')
+            ? item.observeRemoteBase
+              ? git('ls-remote', '--heads', 'origin', `refs/heads/${item.base}`).split(/\s/)[0]
+              : git('rev-parse', item.base)
+            : undefined,
           author: item.author === undefined ? { login: 'rafaeltab' } : item.author,
           body: item.body ?? '',
           comments: item.comments ?? [],
@@ -1224,9 +1228,13 @@ export async function runProtocol(
                 },
               ]
             : []);
-        result = groups.filter((group: { number: number; pull_requests: { number: number }[] }) =>
-          group.pull_requests.some((pr: { number: number }) => pr.number === requested)
+        const membership = groups.filter(
+          (group: { number: number; pull_requests: { number: number }[] }) =>
+            group.pull_requests.some((pr: { number: number }) => pr.number === requested)
         );
+        if (requested === 101 && Array.isArray(membership) && membership.length > 0)
+          await hold('confirm-group');
+        result = membership;
       }
       const boundary = stackWrite
         ? 'group'

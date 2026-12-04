@@ -18,7 +18,7 @@ async function withPublication(
     advancedTopicHead?: string;
   },
   verify: (fixture: {
-    register: () => Promise<'registered' | 'standalone' | 'unregistered'>;
+    register: () => Promise<'registered' | 'standalone' | 'unregistered' | 'scheduled'>;
     writes: () => Promise<number>;
     hostedGroups: () => Promise<unknown>;
   }) => Promise<void>

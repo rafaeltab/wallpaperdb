@@ -667,15 +667,7 @@ export function relationshipHighlights(
     prerequisites.delete(id);
     dependants.delete(id);
   }
-  if (active !== undefined && parentIds.includes(active) && mode === 'direct')
-    for (const [child, parent] of Object.entries(parents))
-      if (parent === active) prerequisites.add(Number(child));
-  // Traverse through parents, but omit them from the results when their highlights are hidden.
-  if (mode === 'transitive')
-    for (const parent of parentIds) {
-      prerequisites.delete(parent);
-      dependants.delete(parent);
-    }
+  applyParentRelationshipHighlights(active, parents, parentIds, mode, prerequisites, dependants);
   const related = new Set<number>([
     ...(direction !== 'dependants' ? prerequisites : []),
     ...(direction !== 'prerequisites' ? dependants : []),
@@ -689,4 +681,23 @@ export function relationshipHighlights(
     parentIds.filter((id) => related.has(id) && (mode !== 'transitive' || id === active))
   );
   return { prerequisites, dependants, related, highlightedParents, activeEdges };
+}
+
+function applyParentRelationshipHighlights(
+  active: number | undefined,
+  parents: Record<number, number>,
+  parentIds: number[],
+  mode: RelationshipMode,
+  prerequisites: Set<number>,
+  dependants: Set<number>
+) {
+  if (active !== undefined && parentIds.includes(active) && mode === 'direct')
+    for (const [child, parent] of Object.entries(parents))
+      if (parent === active) prerequisites.add(Number(child));
+  // Traverse through parents, but omit them from the results when their highlights are hidden.
+  if (mode === 'transitive')
+    for (const parent of parentIds) {
+      prerequisites.delete(parent);
+      dependants.delete(parent);
+    }
 }

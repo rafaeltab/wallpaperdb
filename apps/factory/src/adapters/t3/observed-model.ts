@@ -91,44 +91,61 @@ export function applyObservedEvent(current: Projection, raw: unknown): Projectio
       thread: entity.extend({ id: z.literal(current.thread.id) }).parse(event.payload),
     };
   }
-  if (event.type === 'thread.pull-request-link-updated') {
-    const link = z.object({ url: z.string() }).passthrough().parse(event.payload);
-    const links = z
-      .array(z.object({ url: z.string() }).passthrough())
-      .parse(current.thread.pullRequests ?? []);
-    return {
-      ...current,
-      thread: {
-        ...current.thread,
-        pullRequests: [...links.filter((value) => value.url !== link.url), link],
-      },
-    };
+  return applySpecializedEvent(current, event.type, event.payload);
+}
+
+function applySpecializedEvent(current: Projection, type: string, payload: unknown) {
+  switch (type) {
+    case 'thread.pull-request-link-updated':
+      return updatePullRequestLink(current, payload);
+    case 'provider-session.detached':
+      return detachProviderSession(current, payload);
+    case 'run.background-work-cancelled':
+      return recordBackgroundCancellation(current, payload);
+    case 'checkpoint.rollback-requested':
+      return current;
+    default:
+      throw new Error('Unsupported T3 event requires an authoritative snapshot');
   }
-  if (event.type === 'provider-session.detached') {
-    const { providerSessionId } = z.object({ providerSessionId: z.string() }).parse(event.payload);
-    return {
-      ...current,
-      providerSessions: z
-        .array(entity)
-        .parse(current.providerSessions ?? [])
-        .filter((value) => value.id !== providerSessionId),
-    };
-  }
-  if (event.type === 'run.background-work-cancelled') {
-    const change = z
-      .object({ runId: z.string(), restartCancelledBackgroundWork: z.array(z.unknown()) })
-      .parse(event.payload);
-    return {
-      ...current,
-      runs: current.runs.map((run) =>
-        run.id === change.runId
-          ? { ...run, restartCancelledBackgroundWork: change.restartCancelledBackgroundWork }
-          : run
-      ),
-    };
-  }
-  if (event.type === 'checkpoint.rollback-requested') return current;
-  throw new Error('Unsupported T3 event requires an authoritative snapshot');
+}
+
+function updatePullRequestLink(current: Projection, payload: unknown) {
+  const link = z.object({ url: z.string() }).passthrough().parse(payload);
+  const links = z
+    .array(z.object({ url: z.string() }).passthrough())
+    .parse(current.thread.pullRequests ?? []);
+  return {
+    ...current,
+    thread: {
+      ...current.thread,
+      pullRequests: [...links.filter((value) => value.url !== link.url), link],
+    },
+  };
+}
+
+function detachProviderSession(current: Projection, payload: unknown) {
+  const { providerSessionId } = z.object({ providerSessionId: z.string() }).parse(payload);
+  return {
+    ...current,
+    providerSessions: z
+      .array(entity)
+      .parse(current.providerSessions ?? [])
+      .filter((value) => value.id !== providerSessionId),
+  };
+}
+
+function recordBackgroundCancellation(current: Projection, payload: unknown) {
+  const change = z
+    .object({ runId: z.string(), restartCancelledBackgroundWork: z.array(z.unknown()) })
+    .parse(payload);
+  return {
+    ...current,
+    runs: current.runs.map((run) =>
+      run.id === change.runId
+        ? { ...run, restartCancelledBackgroundWork: change.restartCancelledBackgroundWork }
+        : run
+    ),
+  };
 }
 
 export function observedThread(value: Projection, metadata?: Shell) {
@@ -150,17 +167,18 @@ export function observedThread(value: Projection, metadata?: Shell) {
   const active = runs.find((run) =>
     ['preparing', 'queued', 'starting', 'running', 'waiting'].includes(run.status)
   );
-  const latest = runs[0];
+  const latest = runs[0] ?? { id: null, ordinal: null, status: 'idle' };
+  const { id: activeRunId, status } = active ?? { id: null, status: latest.status };
   return {
     ...thread,
     threadId: thread.id,
     providerInstanceId: thread.modelSelection.instanceId,
     model: thread.modelSelection.model,
     runCount: runs.length,
-    latestRunId: latest?.id ?? null,
-    latestRunOrdinal: latest?.ordinal ?? null,
-    activeRunId: active?.id ?? null,
-    status: active?.status ?? latest?.status ?? 'idle',
+    latestRunId: latest.id,
+    latestRunOrdinal: latest.ordinal,
+    activeRunId,
+    status,
     pendingRequestCount: value.runtimeRequests.filter((request) => request.status === 'pending')
       .length,
     blockedOnThreadWait: metadata?.blockedOnThreadWait,

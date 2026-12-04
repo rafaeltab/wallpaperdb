@@ -12,6 +12,7 @@ import { websocketProtocol } from './fixtures/websocket.js';
 
 type ReplaySeed = {
   readonly runs: readonly object[];
+  readonly latestRunId?: string | null;
   readonly attempts?: readonly object[];
   readonly turnItems?: readonly object[];
   readonly pullRequests?: readonly { url: string; watching: boolean }[];
@@ -21,7 +22,8 @@ async function withObservedReplay(
   seed: ReplaySeed,
   verify: (
     observer: Awaited<ReturnType<typeof t3Observations>>,
-    push: (values: unknown[]) => void
+    push: (values: unknown[]) => void,
+    pushShell: (sequence: number) => void
   ) => Promise<void>
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'factory-replay-observation-'));
@@ -32,11 +34,14 @@ async function withObservedReplay(
     projectId: 'project',
     lineage: { parentThreadId: null },
     status: 'completed',
-    latestRunId: 'stable',
+    latestRunId: seed.latestRunId === undefined ? 'stable' : seed.latestRunId,
     activeRunId: null,
+    blockedOnThreadWait: false,
+    pendingBackgroundTasks: [],
     pullRequests: seed.pullRequests ?? [],
   };
   let push!: (values: unknown[]) => void;
+  let pushShell!: (values: unknown[]) => void;
   const host = await websocketProtocol((raw, send) => {
     const request = z
       .object({ _tag: z.string(), id: z.string().optional(), tag: z.string().optional() })
@@ -50,6 +55,7 @@ async function withObservedReplay(
         exit: { _tag: 'Success', value: { snapshotSequence: 10, threads: [], projects: [] } },
       });
     } else if (request.tag === 'orchestration.subscribeShell') {
+      pushShell = reply;
       reply([
         {
           kind: 'snapshot',
@@ -90,7 +96,11 @@ async function withObservedReplay(
   });
   try {
     observer.retain('owner');
-    await verify(observer, (values) => push(values));
+    await verify(
+      observer,
+      (values) => push(values),
+      (sequence) => pushShell([{ kind: 'thread.updated', sequence, thread }])
+    );
   } finally {
     await observer.close();
     await host.close();
@@ -102,6 +112,131 @@ const replayEvent = (sequence: number, type: string, payload: unknown) => ({
   kind: 'event',
   sequence,
   event: { threadId: 'owner', type, payload },
+});
+
+it('uses the highest-ordinal active run for status while retaining the latest run identity', async () => {
+  await withObservedReplay(
+    {
+      runs: [
+        { id: 'older-active', ordinal: 1, status: 'running' },
+        { id: 'stable', ordinal: 4, status: 'completed' },
+        { id: 'newer-active', ordinal: 3, status: 'waiting' },
+        { id: 'older-finished', ordinal: 2, status: 'failed' },
+      ],
+    },
+    async (observer) => {
+      await vi.waitFor(() =>
+        expect(observer.activity('owner').thread).toMatchObject({
+          latestRunId: 'stable',
+          latestRunOrdinal: 4,
+          activeRunId: 'newer-active',
+          status: 'waiting',
+        })
+      );
+    }
+  );
+});
+
+it('reports idle status and no run identity for a thread with no runs', async () => {
+  await withObservedReplay({ runs: [], latestRunId: null }, async (observer) => {
+    await vi.waitFor(() =>
+      expect(observer.activity('owner').thread).toMatchObject({
+        latestRunId: null,
+        latestRunOrdinal: null,
+        activeRunId: null,
+        status: 'idle',
+      })
+    );
+  });
+});
+
+it('uses the replacement thread details and retains shell authority on metadata updates', async () => {
+  const linked = { url: 'https://github.com/rafaeltab/wallpaperdb/pull/42', watching: false };
+  await withObservedReplay(
+    { runs: [{ id: 'stable', ordinal: 1, status: 'completed' }], pullRequests: [linked] },
+    async (observer, push) => {
+      await vi.waitFor(() =>
+        expect(observer.activity('owner').thread.pullRequests).toEqual([linked])
+      );
+      push([
+        replayEvent(11, 'thread.metadata-updated', {
+          id: 'owner',
+          title: 'Renamed owner',
+          projectId: 'project',
+          lineage: { parentThreadId: null },
+          branch: null,
+          worktreePath: null,
+          modelSelection: { instanceId: 'codex', model: 'gpt-6.1-sol' },
+          blockedOnThreadWait: true,
+        }),
+      ]);
+      await vi.waitFor(() =>
+        expect(observer.activity('owner').thread).toMatchObject({
+          title: 'Renamed owner',
+          blockedOnThreadWait: false,
+          pullRequests: undefined,
+        })
+      );
+    }
+  );
+});
+
+it('does not hide timeline items until a run is rolled back', async () => {
+  await withObservedReplay(
+    {
+      runs: [{ id: 'stable', ordinal: 1, status: 'completed' }],
+      turnItems: [
+        {
+          id: 'output',
+          threadId: 'owner',
+          runId: 'stable',
+          ordinal: 1,
+          type: 'assistant_message',
+          status: 'completed',
+        },
+      ],
+    },
+    async (observer, push, pushShell) => {
+      const observation = () => observer.inactive('owner', 'stable');
+      const timeline = () => observer.activity('owner').items.map(({ itemId }) => itemId);
+      await vi.waitFor(() => expect(observation()).toBe('idle'));
+      expect(timeline()).toEqual(['output']);
+
+      push([replayEvent(11, 'checkpoint.rollback-requested', { checkpointId: 'checkpoint' })]);
+      await vi.waitFor(() => expect(observation()).toBe('busy'));
+      pushShell(11);
+      await vi.waitFor(() => expect(observation()).toBe('idle'));
+      expect(timeline()).toEqual(['output']);
+
+      push([replayEvent(12, 'run.updated', { id: 'stable', ordinal: 1, status: 'rolled_back' })]);
+      await vi.waitFor(() => expect(timeline()).toEqual([]));
+    }
+  );
+});
+
+it('keeps a completed thread busy until its streamed runtime request resolves', async () => {
+  await withObservedReplay(
+    { runs: [{ id: 'stable', ordinal: 1, status: 'completed' }] },
+    async (observer, push, pushShell) => {
+      await vi.waitFor(() => expect(observer.inactive('owner', 'stable')).toBe('idle'));
+      expect(observer.activity('owner').thread.pendingRequestCount).toBe(0);
+
+      const request = { id: 'request-1', status: 'pending' };
+      push([replayEvent(11, 'runtime-request.updated', request)]);
+      pushShell(11);
+      await vi.waitFor(() => {
+        expect(observer.activity('owner').thread.pendingRequestCount).toBe(1);
+        expect(observer.inactive('owner', 'stable')).toBe('busy');
+      });
+
+      push([replayEvent(12, 'runtime-request.updated', { ...request, status: 'resolved' })]);
+      pushShell(12);
+      await vi.waitFor(() => {
+        expect(observer.activity('owner').thread.pendingRequestCount).toBe(0);
+        expect(observer.inactive('owner', 'stable')).toBe('idle');
+      });
+    }
+  );
 });
 
 it('filters rolled back, cancelled and superseded timeline items through streamed observations', async () => {

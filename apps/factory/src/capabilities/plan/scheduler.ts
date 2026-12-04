@@ -557,6 +557,27 @@ export const SchedulerLive = Layer.effect(
               }
               return undefined;
             });
+          const startRevalidatedSelection = (
+            prepared: Effect.Success<ReturnType<Issues['inspect']>>,
+            inspectedRevision: number,
+            pinnedBase: string
+          ) =>
+            Effect.gen(function* () {
+              // Retain blocked preparation for retry while independent selections can proceed.
+              if (!dispatchable(prepared, selectionJobs(prepared), selection.includeCodeFromIssues))
+                return 'next' as const;
+              snapshot = yield* readStatus();
+              if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId)
+                return 'stop' as const;
+              const current =
+                snapshot.state.revision === inspectedRevision ? prepared : yield* inspect();
+              if (!current) return 'stop' as const;
+              if (!dispatchable(current, selectionJobs(current), selection.includeCodeFromIssues))
+                return 'next' as const;
+              return (yield* startPreparedSelection(selection, pinnedBase, current, snapshot))
+                ? ('next' as const)
+                : ('stop' as const);
+            });
           let inspected = yield* inspect();
           if (!inspected) return;
           if (snapshot.state.admissions.some((item) => item.issue === selection.issue)) continue;
@@ -595,18 +616,10 @@ export const SchedulerLive = Layer.effect(
             if (!inspected) return;
             inspectedRevision = snapshot.state.revision;
           }
-          // Retain blocked preparation for retry while independent selections can proceed.
-          if (!dispatchable(inspected, selectionJobs(inspected), selection.includeCodeFromIssues))
-            continue;
-          snapshot = yield* readStatus();
-          if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
-          if (snapshot.state.revision !== inspectedRevision) {
-            inspected = yield* inspect();
-            if (!inspected) return;
-          }
-          if (!dispatchable(inspected, selectionJobs(inspected), selection.includeCodeFromIssues))
-            continue;
-          if (!(yield* startPreparedSelection(selection, selectionBase, inspected, snapshot)))
+          if (
+            (yield* startRevalidatedSelection(inspected, inspectedRevision, selectionBase)) ===
+            'stop'
+          )
             return;
         }
         const state = yield* store.read();

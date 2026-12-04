@@ -1503,7 +1503,12 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       const dir = repair ? join(config.directory, repair.parent) : ownerDir;
       if (repair && !(await read(dir, `repair-${repair.generation}.json`))) return true;
       const operation = await effective(dir);
-      if (!operation) return true;
+      if (!operation) {
+        // A legacy writer could claim branches before saving any journal records.
+        if (!repair && /^[a-f0-9]{64}$/.test(key) && (await recordNames(dir)).length === 0)
+          continue;
+        return true;
+      }
       const marker = publishedBranchesName(operation);
       if (await read(dir, marker)) continue;
       if (!(await branchComparisonsPublished(operation, signal, true))) return true;
@@ -2227,10 +2232,16 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     };
   };
   const recoveryNumbers = async (key: string, layers: readonly Layer[]) => {
-    const saved = await read(join(config.directory, key), 'request.json');
-    const numbers = saved
-      ? z.object({ numbers: z.array(z.number().int()).max(100) }).parse(saved).numbers
-      : layers.map((item) => item.issue);
+    const dir = join(config.directory, key);
+    const saved = await read(dir, 'request.json');
+    if (saved) {
+      const { numbers } = z.object({ numbers: z.array(z.number().int()).max(100) }).parse(saved);
+      return id(numbers) === key ? numbers : null;
+    }
+    const numbers = layers.map((item) => item.issue);
+    // Legacy maintenance saved its landing and seed before writing the request.
+    const landed = landing.nullable().parse(await read(dir, 'landing.json'));
+    if (landed) numbers.unshift(-landed.anchor.pr);
     // Older records are usable only when their original identity is reconstructable.
     return id(numbers) === key ? numbers : null;
   };

@@ -497,6 +497,7 @@ it("packages a failed job's available sources and reports those that never start
 				CAPTURE_GITHUB_TOKEN: undefined,
 				CAPTURE_SOURCE_FILES: "start.json omitted.json",
 				CAPTURE_TURBO_SUMMARIES: undefined,
+				CAPTURE_DOCKER_BUILDS: undefined,
 			},
 		});
 		expect(result.status, result.stderr).toBe(0);
@@ -636,6 +637,7 @@ it("saves live CPU and memory samples with the actual sampling bounds", async ()
 			CAPTURE_GITHUB_TOKEN: undefined,
 			CAPTURE_SOURCE_FILES: undefined,
 			CAPTURE_TURBO_SUMMARIES: undefined,
+			CAPTURE_DOCKER_BUILDS: undefined,
 		};
 		const start = spawnSync("python3", ["-B", capture, "start", "full"], {
 			encoding: "utf8",

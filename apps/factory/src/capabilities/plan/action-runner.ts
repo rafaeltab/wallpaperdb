@@ -31,6 +31,8 @@ type Resolution =
   | { readonly kind: 'blocked' }
   | { readonly kind: 'failed'; readonly reason: string };
 
+type PublishedActionRecord = Extract<ActionRecord, { state: 'published' }>;
+
 type ActionOutcome =
   | PublishedActionResult
   | { readonly kind: 'pending' }
@@ -132,68 +134,23 @@ export function actionRunner(
       }),
     resolve: (action: ImplementationAction, plan: readonly ActionRecord[]) =>
       Effect.gen(function* () {
-        const reference = action.base;
-        let expected: ConcreteImplementationBase;
-        if (reference.kind !== 'action') {
-          expected = reference;
-        } else {
-          const source = plan.find(({ action }) => action.id === reference.id);
-          const result = implementationPublication(reference.id, plan);
-          if (!result)
-            return {
-              kind: 'failed',
-              reason: 'Published implementation base is unavailable',
-            } as const;
-          if (
-            source?.state === 'published' &&
-            !changedRebase(source.result) &&
-            source.action.kind !== 'ci-repair'
-          )
-            return { kind: 'failed', reason: unchangedRebaseBaseReason } as const;
-          const { pr, head } = result;
-          expected = { kind: 'pr', pr, head, issue: reference.issue, includes: reference.includes };
-        }
+        const expected = expectedImplementationBase(action.base, plan);
+        if (expected.kind === 'failed') return expected;
+
         const includeCodeFromIssues = includedIssues(action);
         const facts = yield* issues.inspect(action.issue, {
           includeCodeFromIssues,
           explicit: true,
         });
-        if (!eligible({ ...facts, blockersReady: true }))
-          return { kind: 'failed', reason: 'Issue is no longer authorized' } as const;
-        const { prerequisite, selectionBase } = facts;
-        if (facts.joinRequired)
-          return { kind: 'failed', reason: 'Proposed base requires a legacy join' } as const;
-        if (facts.comparisonInvalid)
-          return {
-            kind: 'failed',
-            reason: facts.blockedReason ?? 'Proposed base lacks verified required code',
-          } as const;
-        if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase) {
-          if (
-            expected.kind === 'pr' &&
-            !repairPending(expected.pr, plan) &&
-            (yield* implementationBaseSuperseded(issues, expected.pr, expected.head))
-          )
-            return { kind: 'failed', reason: 'Proposed PR base was superseded' } as const;
-          return { kind: 'blocked' } as const;
-        }
-        const { base, prBase, evidence, pullRequest } = prerequisite;
-        if (!matchesImplementationBase(expected, prerequisite, selectionBase))
-          return { kind: 'failed', reason: 'Resolved base differs from proposed base' } as const;
-        return {
-          kind: 'resolved',
-          command: {
-            actionId: action.id,
-            issue: action.issue,
-            base,
-            basePullRequest: pullRequest,
-            prBase,
-            prerequisiteEvidence: evidence,
-            includeCodeFromIssues,
-            selectionBase,
-            context: '',
-          },
-        } as const;
+        const resolution = resolveInspectedBase(action, expected, facts, includeCodeFromIssues);
+        if (
+          resolution.kind === 'blocked' &&
+          expected.kind === 'pr' &&
+          !repairPending(expected.pr, plan) &&
+          (yield* implementationBaseSuperseded(issues, expected.pr, expected.head))
+        )
+          return { kind: 'failed', reason: 'Proposed PR base was superseded' } as const;
+        return resolution;
       }),
     run: (
       action: ImplementationAction,
@@ -275,10 +232,56 @@ export function actionRunner(
   };
 }
 
-function pullResult(reference: PullInput, plan: readonly ActionRecord[]) {
-  if (reference.kind === 'pr') return reference;
-  const result = publicationFor(reference.id, plan);
-  return result && { kind: 'pr' as const, pr: result.pr, head: result.head };
+function expectedImplementationBase(
+  reference: ImplementationAction['base'],
+  plan: readonly ActionRecord[]
+): ConcreteImplementationBase | Extract<Resolution, { kind: 'failed' }> {
+  if (reference.kind !== 'action') return reference;
+
+  const producer = plan.find(({ action }) => action.id === reference.id);
+  if (producer?.state !== 'published')
+    return { kind: 'failed', reason: 'Published implementation base is unavailable' };
+
+  const { pr, head } = implementationPublication(producer, plan);
+  if (!changedRebase(producer.result) && producer.action.kind !== 'ci-repair')
+    return { kind: 'failed', reason: unchangedRebaseBaseReason };
+  return { kind: 'pr', pr, head, issue: reference.issue, includes: reference.includes };
+}
+
+function resolveInspectedBase(
+  action: ImplementationAction,
+  expected: ConcreteImplementationBase,
+  facts: Effect.Success<ReturnType<Issues['inspect']>>,
+  includeCodeFromIssues: readonly number[]
+): Resolution {
+  if (!eligible({ ...facts, blockersReady: true }))
+    return { kind: 'failed', reason: 'Issue is no longer authorized' };
+  const { prerequisite, selectionBase } = facts;
+  if (facts.joinRequired) return { kind: 'failed', reason: 'Proposed base requires a legacy join' };
+  if (facts.comparisonInvalid)
+    return {
+      kind: 'failed',
+      reason: facts.blockedReason ?? 'Proposed base lacks verified required code',
+    };
+  if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase)
+    return { kind: 'blocked' };
+  const { base, prBase, evidence, pullRequest } = prerequisite;
+  if (!matchesImplementationBase(expected, prerequisite, selectionBase))
+    return { kind: 'failed', reason: 'Resolved base differs from proposed base' };
+  return {
+    kind: 'resolved',
+    command: {
+      actionId: action.id,
+      issue: action.issue,
+      base,
+      basePullRequest: pullRequest,
+      prBase,
+      prerequisiteEvidence: evidence,
+      includeCodeFromIssues,
+      selectionBase,
+      context: '',
+    },
+  };
 }
 
 function repairPending(pr: number, plan: readonly ActionRecord[]) {
@@ -288,15 +291,14 @@ function repairPending(pr: number, plan: readonly ActionRecord[]) {
   );
 }
 
-function implementationPublication(id: string, plan: readonly ActionRecord[]) {
-  const producer = plan.find(({ action }) => action.id === id);
-  if (producer?.state !== 'published') return undefined;
+function implementationPublication(producer: PublishedActionRecord, plan: readonly ActionRecord[]) {
+  const { id } = producer.action;
   const origin = producer.action.kind === 'conflict-resolution' ? producer.action.rebase : id;
   const reachable = new Set([origin]);
   const owning = origin === id ? producer : plan.find(({ action }) => action.id === origin);
   let latest =
     owning?.state === 'published'
-      ? (owning.repairObservedRevision ?? owning.publishedRevision ?? 0)
+      ? observedPublicationRevision(owning)
       : (producer.publishedRevision ?? 0);
   let result = producer.result;
   for (const record of plan) {
@@ -306,7 +308,7 @@ function implementationPublication(id: string, plan: readonly ActionRecord[]) {
       reachable.has(record.action.dependsOn[0])
     ) {
       reachable.add(record.action.id);
-      const revision = record.repairObservedRevision ?? record.publishedRevision ?? 0;
+      const revision = observedPublicationRevision(record);
       if (revision >= latest) {
         result = record.result;
         latest = revision;
@@ -314,6 +316,16 @@ function implementationPublication(id: string, plan: readonly ActionRecord[]) {
     }
   }
   return result;
+}
+
+function observedPublicationRevision(record: PublishedActionRecord) {
+  return record.repairObservedRevision ?? record.publishedRevision ?? 0;
+}
+
+function pullResult(reference: PullInput, plan: readonly ActionRecord[]) {
+  if (reference.kind === 'pr') return reference;
+  const result = publicationFor(reference.id, plan);
+  return result && { kind: 'pr' as const, pr: result.pr, head: result.head };
 }
 
 function publicationFor(id: string, plan: readonly ActionRecord[]) {

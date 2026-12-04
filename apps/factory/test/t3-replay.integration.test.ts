@@ -23,7 +23,7 @@ async function withObservedReplay(
   verify: (
     observer: Awaited<ReturnType<typeof t3Observations>>,
     push: (values: unknown[]) => void,
-    pushShell: (sequence: number) => void
+    pushShell: (sequence: number, title?: string) => void
   ) => Promise<void>
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'factory-replay-observation-'));
@@ -99,7 +99,8 @@ async function withObservedReplay(
     await verify(
       observer,
       (values) => push(values),
-      (sequence) => pushShell([{ kind: 'thread.updated', sequence, thread }])
+      (sequence, title = thread.title) =>
+        pushShell([{ kind: 'thread.updated', sequence, thread: { ...thread, title } }])
     );
   } finally {
     await observer.close();
@@ -222,8 +223,12 @@ it('keeps a completed thread busy until its streamed runtime request resolves', 
       expect(observer.activity('owner').thread.pendingRequestCount).toBe(0);
 
       const request = { id: 'request-1', status: 'pending' };
+      const currentTitle = 'Owner with fresh shell metadata';
+      pushShell(11, currentTitle);
+      await vi.waitFor(() =>
+        expect(observer.list('project')).toEqual([{ threadId: 'owner', title: currentTitle }])
+      );
       push([replayEvent(11, 'runtime-request.updated', request)]);
-      pushShell(11);
       await vi.waitFor(() => {
         expect(observer.activity('owner').thread.pendingRequestCount).toBe(1);
         expect(observer.inactive('owner', 'stable')).toBe('busy');

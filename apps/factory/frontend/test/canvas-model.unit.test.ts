@@ -606,10 +606,20 @@ it('displays a cyclic prerequisite component beside another dependency chain', a
     },
   };
   const graph = layout(board, new Set());
-  expect(new Set(graph.boxes.map((box) => box.item.item.id))).toEqual(new Set(Object.keys(items)));
   expect(
-    graph.boxes.every((box) => [box.x, box.y, box.width, box.height].every(Number.isFinite))
-  ).toBe(true);
+    graph.boxes.map(({ item, x, y, width, height }) => ({
+      id: item.item.id,
+      x,
+      y,
+      width,
+      height,
+    }))
+  ).toEqual([
+    { id: 'item:1002', x: 44, y: 250, width: 384, height: 82 },
+    { id: 'item:1001', x: 44, y: 108, width: 384, height: 82 },
+    { id: 'item:1005', x: 468, y: 250, width: 384, height: 82 },
+    { id: 'item:1007', x: 468, y: 108, width: 384, height: 82 },
+  ]);
 });
 
 it.each([

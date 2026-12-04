@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Effect } from 'effect';
+import { Effect, Option } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { fileScheduleStore, fileStore, jobStateDirectory } from '../src/adapters/store/index.js';
 import type { Start } from '../src/capabilities/job/index.js';
@@ -322,6 +323,27 @@ async function exercise(
             args.includes('repos/rafaeltab/wallpaperdb/stacks?pull_request=103')
           )
         ).toBe(false);
+        await vi.waitFor(async () => {
+          const stopped = await Effect.runPromise(
+            // Let the active scheduling cycle finish before testing shutdown.
+            schedule.withCycle(
+              Effect.promise(async () => {
+                const serverClosed = once(final.app.server, 'close');
+                const closing = final.close();
+                await serverClosed;
+                await writeFile(join(host.directory, 'release-confirm-group'), '');
+                await closing;
+              })
+            )
+          );
+          expect(Option.isSome(stopped)).toBe(true);
+        }, options);
+        const closed = JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8'));
+        expect(closed.groups).toEqual([
+          { number: 900, pull_requests: [{ number: 101 }, { number: 102 }, { number: 103 }] },
+        ]);
+        running = await startFactory(configuration);
+        final = running;
       } finally {
         await writeFile(join(host.directory, 'release-group'), '');
         await writeFile(join(host.directory, 'release-confirm-group'), '');

@@ -3048,6 +3048,45 @@ it('accepts unfinished code supplied through a rebase destination chain', async 
   }
 });
 
+it('rejects an action base when its retained predecessor is outside current planning context', async () => {
+  const f = fixture();
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false })
+    );
+    const current = f.snapshot();
+    expect(
+      await Effect.runPromise(
+        f.store.save({
+          ...current,
+          revision: current.revision + 1,
+          actions: [{ state: 'queued', action: implementationAction('predecessor', 1) }],
+        })
+      )
+    ).toBe(true);
+    f.setIssues([issue(2)]);
+    f.proposeActions([
+      {
+        id: 'moved',
+        kind: 'rebase',
+        reason: 'Prepare the queued predecessor on the release branch',
+        dependsOn: ['predecessor'],
+        topic: { kind: 'action', id: 'predecessor' },
+        destination: { kind: 'branch', branch: 'release' },
+      },
+      {
+        ...implementationAction('consumer', 2, ['moved']),
+        base: { kind: 'action', id: 'moved', issue: 1, includes: [] },
+      },
+    ]);
+    const preview = await f.runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()));
+    expect(preview.rejected).toEqual([{ issue: 2, reason: 'Unknown included issue' }]);
+    expect(preview.additions).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it.each(['destination', 'topic'] as const)(
   'checks inherited code when C is the rebase %s',
   async (role) => {

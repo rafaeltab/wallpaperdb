@@ -7789,6 +7789,89 @@ it.each(['an exclusion changes', 'a newer head fails'] as const)(
   }
 );
 
+it.each(['current', 'stale', 'unavailable'] as const)(
+  'settles a stopped repair when the final CI observation is %s',
+  async (receipt) => {
+    const head = 'c'.repeat(40);
+    const attempted = 'E2E Tests';
+    const finalFailure = 'Container E2E Tests';
+    const excluded = 'Optional audit';
+    let stoppedAction: string | undefined;
+    const released: { id: string; state: ActionRecord['state'] | undefined }[] = [];
+    const f = fixture(undefined, {}, undefined, {
+      observe: (_, repair) =>
+        Effect.gen(function* () {
+          if (!repair || repair.id !== stoppedAction)
+            return { kind: 'failed' as const, head, checks: [attempted] };
+          if (receipt === 'unavailable')
+            return yield* Effect.fail(
+              new Unavailable({ operation: 'controlled-final-observation', cause: 'offline' })
+            );
+          if (receipt === 'stale') yield* Effect.promise(() => configure([excluded]));
+          return { kind: 'failed' as const, head, checks: [attempted, finalFailure, excluded] };
+        }),
+      run: (repair) =>
+        Effect.sync(() => {
+          stoppedAction = repair.id;
+          return { kind: 'stopped' as const, attemptedChecks: [attempted] };
+        }),
+      release: (repair) =>
+        Effect.sync(() => {
+          const saved = f.snapshot().actions?.find(({ action }) => action.id === repair.id);
+          released.push({ id: repair.id, state: saved?.state });
+        }),
+    });
+    const configure = async (ignoredCiChecks: readonly string[]) => {
+      const state = f.snapshot();
+      expect(
+        await f.run((scheduler) =>
+          scheduler.configure({
+            revision: state.controlsRevision ?? state.revision,
+            concurrency: 1,
+            allowance: 1,
+            paused: false,
+            ignoredCiChecks,
+          })
+        )
+      ).toBe('saved');
+    };
+    try {
+      await configure([]);
+      f.setIssues([]);
+      f.proposeActions([]);
+      const state = f.snapshot();
+      const revision = state.revision + 1;
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...state,
+            revision,
+            actions: [repairSource(head, 'moved', 'main', 'new-base', base, revision)],
+          })
+        )
+      ).toBe(true);
+
+      await f.run((scheduler) => scheduler.tick(base));
+
+      expect(stoppedAction).toBeDefined();
+      const actions = f.snapshot().actions ?? [];
+      const settled = actions.find(({ action }) => action.id === stoppedAction);
+      if (receipt === 'current') {
+        expect(settled).toMatchObject({ state: 'failed', attemptedChecks: [attempted] });
+        expect(released).toEqual([{ id: stoppedAction, state: 'failed' }]);
+      } else {
+        expect(settled).toMatchObject({
+          state: 'queued',
+          failingChecks: receipt === 'stale' ? [attempted, finalFailure] : [attempted],
+        });
+        expect(released).toEqual([]);
+      }
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+
 it('retains a failed check on a changed head before worker ownership is verified', async () => {
   const head = 'c'.repeat(40);
   const advanced = 'd'.repeat(40);

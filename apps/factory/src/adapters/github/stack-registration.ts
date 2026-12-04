@@ -1,4 +1,4 @@
-import { Effect } from 'effect';
+import { Deferred, Effect, type Scope } from 'effect';
 import { z } from 'zod';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { contextualPromise } from './context.js';
@@ -8,6 +8,7 @@ import { readStackMembership, writeStack } from './stacks.js';
 type Gh = Parameters<typeof readStackMembership>[0];
 type Register = NonNullable<Issues['registerStack']>;
 type Publication = Parameters<Register>[0];
+type RegistrationResult = Exclude<Effect.Success<ReturnType<Register>>, 'scheduled'>;
 type Registration =
   | { kind: 'registered' | 'standalone' | 'unregistered' }
   | { kind: 'write'; members: readonly number[]; stack?: number };
@@ -21,7 +22,9 @@ const pullSchema = z.object({
   baseRefName: z.string(),
 });
 
-export function stackRegistration(gh: Gh): Register {
+export function stackRegistration(
+  gh: Gh
+): (publication: Publication) => Effect.Effect<RegistrationResult, Unavailable> {
   return (publication) => {
     const fields = { parent: publication.parent.pr, topic: publication.topic.pr };
     return contextualPromise({
@@ -60,6 +63,36 @@ export function stackRegistration(gh: Gh): Register {
       Effect.withSpan('factory.github.register-native-stack')
     );
   };
+}
+
+export function scheduleStackRegistration(gh: Gh, scope: Scope.Scope): Register {
+  const register = stackRegistration(gh);
+  const pending = new Map<number, Deferred.Deferred<void>>();
+  return (publication) =>
+    Effect.gen(function* () {
+      const { parent, topic } = publication;
+      // An extension observes membership after its parent's pending attempt settles.
+      const previous = [pending.get(parent.pr), pending.get(topic.pr)];
+      const done = yield* Deferred.make<void>();
+      pending.set(topic.pr, done);
+      yield* Effect.forkIn(
+        Effect.gen(function* () {
+          for (const attempt of previous) {
+            if (attempt) yield* Deferred.await(attempt);
+          }
+          yield* register(publication).pipe(Effect.ignore);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (pending.get(topic.pr) === done) pending.delete(topic.pr);
+            }).pipe(Effect.andThen(Deferred.succeed(done, undefined)))
+          )
+        ),
+        scope,
+        { uninterruptible: false }
+      );
+      return 'scheduled' as const;
+    }).pipe(Effect.uninterruptible);
 }
 
 async function observe(

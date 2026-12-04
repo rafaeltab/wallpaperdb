@@ -281,7 +281,7 @@ export interface Issues {
   registerStack?(publication: {
     readonly parent: { readonly pr: number; readonly branch: string };
     readonly topic: { readonly pr: number; readonly branch: string; readonly head: string };
-  }): Effect.Effect<'registered' | 'standalone' | 'unregistered', Unavailable>;
+  }): Effect.Effect<'registered' | 'standalone' | 'unregistered' | 'scheduled', Unavailable>;
   /** Authoritative PR identity check. Unavailable observations do not prove a changed base. */
   observeImplementationBase?(
     pr: number

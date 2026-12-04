@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
@@ -10,25 +10,82 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
+async function sampleBoard() {
+  const app = fakeV2Server({ epoch: 'notices' });
+  try {
+    return (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+  } finally {
+    await app.close();
+  }
+}
+const failure = {
+  attemptId: 'attempt-1',
+  code: 'model-deadline' as const,
+  message: 'Automatic planning did not complete within its model deadline.',
+  attemptStartedAt: '2026-11-08T12:00:00.000Z',
+  modelHandedOffAt: '2026-11-08T12:03:00.000Z',
+  deadline: '2026-11-08T12:13:00.000Z',
+  failedAt: '2026-11-08T12:14:00.000Z',
+  attemptElapsedMs: 840000,
+  modelElapsedMs: 660000,
+  threadId: null,
+  runId: 'exact-run',
+};
+
+it('shows unavailable T3 metadata for a known planning thread', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const sample = await sampleBoard();
+  const threadId = 'thread:exact-env/planner-thread';
+  const board: FactoryV2Snapshot = {
+    ...sample,
+    meta: {
+      ...sample.meta,
+      factory: {
+        ...sample.meta.factory,
+        planning: {
+          ...sample.meta.factory.planning,
+          consecutiveModelDeadlineFailures: 1,
+          pendingNoticeCount: 1,
+          notice: {
+            id: 'planning-notice:first',
+            version: 'first-v1',
+            createdAt: failure.failedAt,
+            acknowledgedAt: null,
+            failures: [{ ...failure, threadId }],
+          },
+        },
+      },
+    },
+    entities: {
+      ...sample.entities,
+      threads: {
+        ...sample.entities.threads,
+        [threadId]: {
+          id: threadId,
+          version: '1',
+          metadata: {
+            state: 'unknown',
+            sourceId: 'source:t3',
+            reason: 'Planner metadata unavailable',
+          },
+          association: { state: 'unknown', reasons: [] },
+        },
+      },
+    },
+  };
+  const client = new FactoryClient(async () => new Response(JSON.stringify(board)));
+  render(<FactoryApp client={client} />);
+
+  const notice = within(await screen.findByRole('region', { name: 'Planning needs attention' }));
+  const row = within(notice.getByRole('listitem'));
+  expect(row.getByText('Planner in T3 unavailable')).toBeTruthy();
+  expect(row.queryByRole('link', { name: /Planner in T3/ })).toBeNull();
+});
+
 it('requires an explicit seen acknowledgement for the displayed failures and keeps resume separate', async () => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-  const app = fakeV2Server({ epoch: 'notices' });
-  const sample = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
-  await app.close();
+  const sample = await sampleBoard();
   const actionId = `action:acknowledge-planning-failures/${sample.meta.factory.id}` as const;
-  const failure = {
-    attemptId: 'attempt-1',
-    code: 'model-deadline' as const,
-    message: 'Automatic planning did not complete within its model deadline.',
-    attemptStartedAt: '2026-11-08T12:00:00.000Z',
-    modelHandedOffAt: '2026-11-08T12:03:00.000Z',
-    deadline: '2026-11-08T12:13:00.000Z',
-    failedAt: '2026-11-08T12:14:00.000Z',
-    attemptElapsedMs: 840000,
-    modelElapsedMs: 660000,
-    threadId: null,
-    runId: 'exact-run',
-  };
   let board: FactoryV2Snapshot = {
     ...sample,
     meta: {

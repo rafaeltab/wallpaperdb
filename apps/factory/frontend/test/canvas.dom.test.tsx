@@ -1232,6 +1232,61 @@ it('keeps failed checks and detail check names visible without URLs', async () =
   expect(check.closest('li')?.textContent).toContain('Previous head');
 });
 
+it('shows the reviewer with the partial head-only evidence in Details', async () => {
+  const seed = await sample();
+  const pr = seed.entities.pullRequests['pr:2003'];
+  if (pr.reviews.state !== 'known') throw new Error('Expected sampled review evidence');
+  const item = seed.entities.items['item:1003'];
+  const reviewer = seed.entities.users['user:demo'];
+  const avatarUrl = 'https://example.invalid/reviewer.png';
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    entities: {
+      ...seed.entities,
+      users: { ...seed.entities.users, [reviewer.id]: { ...reviewer, avatarUrl } },
+      pullRequests: {
+        ...seed.entities.pullRequests,
+        [pr.id]: {
+          ...pr,
+          reviews: {
+            ...pr.reviews,
+            value: {
+              ...pr.reviews.value,
+              comparison: { ...pr.reviews.value.comparison, baseOid: null, baseRef: null },
+              complete: false,
+            },
+          },
+        },
+      },
+    },
+  };
+  const client = new FactoryClient(async (path) =>
+    String(path).includes('/items/')
+      ? json({
+          apiVersion: 2,
+          itemId: item.id,
+          itemVersion: item.version,
+          observedAt: board.committedAt,
+          questions: [],
+          checkRuns: { state: 'unknown', sourceId: 'source:github', reason: 'Not observed.' },
+        })
+      : json(board)
+  );
+  const user = userEvent.setup();
+  render(<FactoryApp client={client} />);
+  await user.click(
+    await screen.findByRole('group', { name: 'Select Expose observation metadata' })
+  );
+  await user.click(screen.getByRole('button', { name: 'Details' }));
+
+  const panel = within(screen.getByRole('dialog', { name: 'Work item details' }));
+  const summary = within(
+    panel.getByTitle('required. Head-only evidence; tested base unknown. Partial reviews')
+  );
+  expect(summary.getByText('Head-only evidence; tested base unknown')).toBeTruthy();
+  expect(summary.getByRole('img', { name: 'demo-reviewer' }).getAttribute('src')).toBe(avatarUrl);
+});
+
 it('shows unavailable prerequisite metadata and its verification reason in Details', async () => {
   const seed = await sample();
   const prerequisite = seed.entities.issues['issue:1002'];

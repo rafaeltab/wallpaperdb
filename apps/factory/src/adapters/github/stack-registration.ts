@@ -104,11 +104,7 @@ async function observe(
     );
     if (landed?.branch === 'main') return { kind: 'standalone' };
   }
-  if (
-    lower.state !== 'OPEN' ||
-    upper.baseRefName !== parent.branch ||
-    upper.headRefOid !== topic.head
-  )
+  if (lower.state !== 'OPEN' || upper.baseRefName !== parent.branch)
     return { kind: 'unregistered' };
   // The topic lookup can see an append that happened after the parent lookup.
   if (
@@ -119,7 +115,7 @@ async function observe(
     )
   )
     return { kind: 'registered' };
-  if (topicGroups.length > 0) return { kind: 'unregistered' };
+  if (upper.headRefOid !== topic.head || topicGroups.length > 0) return { kind: 'unregistered' };
   if (parentGroups.length === 0) return { kind: 'write', members: [parent.pr, topic.pr] };
   const [group] = parentGroups;
   if (parentGroups.length === 1 && group.pull_requests.at(-1)?.number === parent.pr)

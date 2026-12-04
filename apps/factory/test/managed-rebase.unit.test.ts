@@ -482,6 +482,22 @@ it('revalidates the pinned destination before completing a same-target no-op', a
   expect(f.get()).toMatchObject({ topic: { head: old, target: 'main' }, pushes: 0, edits: 0 });
 });
 
+it('fails a same-target no-op when the final topic observation shows a moved destination', async () => {
+  const f = fixture(old, true);
+  const staged = await prepare(f.service());
+  const moved = commit('e');
+  f.duringDestinationRead(() => f.duringTopicRead(() => f.moveDestination(moved)));
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toEqual({
+    kind: 'failed',
+    reason: 'Pinned destination comparison changed',
+  });
+  expect(f.get()).toMatchObject({
+    topic: { head: old, target: 'main', targetHead: moved },
+    pushes: 0,
+    edits: 0,
+  });
+});
+
 it('holds publication when the topic is pushed during the destination read', async () => {
   const f = fixture(old, true);
   const staged = await prepare(f.service());

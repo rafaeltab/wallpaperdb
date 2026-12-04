@@ -23,6 +23,11 @@ const checkpoint = (progress: RebaseProgress) => ({ kind: 'checkpoint' as const,
 
 type Replayed = Extract<RebaseProgress, { phase: 'replayed' }>;
 
+interface PublicationComparison {
+  readonly topic: PullComparison;
+  readonly verifiedDestination: string;
+}
+
 function destinationPull(request: RebaseRequest) {
   return request.destination.kind === 'pr' ? request.destination.pr : undefined;
 }
@@ -163,28 +168,23 @@ export function managedRebase(
       return yield* pushPinnedReplay(request, replay);
     });
 
-  const publish = (request: RebaseRequest, replay: Replayed) =>
+  const readPublishedTopic = (request: RebaseRequest, replay: Replayed) =>
     Effect.gen(function* () {
-      const { comparison, head, classification } = replay;
-      const { branch, expectedHead, previousTarget, target, onto } = comparison;
-      const destinationPr = destinationPull(request);
-      const observeComparison = () =>
-        host.observeComparison(request.topic.pr, target, destinationPr);
-      const pushOutcome = yield* ensureReplayedHead(request, replay);
-      if (pushOutcome) return pushOutcome;
+      if ((yield* git.remoteHead(replay.comparison.branch)) !== replay.head) return undefined;
+      const current = yield* host.observe(request.topic.pr);
+      return current.head === replay.head ? current : undefined;
+    });
 
-      const readPublishedTopic = () =>
-        Effect.gen(function* () {
-          if ((yield* git.remoteHead(branch)) !== head) return undefined;
-          const current = yield* host.observe(request.topic.pr);
-          return current.head === head ? current : undefined;
-        });
-      let current = yield* readPublishedTopic();
+  const observePublication = (request: RebaseRequest, replay: Replayed) =>
+    Effect.gen(function* () {
+      const { head, comparison } = replay;
+      const { branch, expectedHead, previousTarget, target, onto } = comparison;
+      const current = yield* readPublishedTopic(request, replay);
       if (!current) return pending;
       if (!writableBranch(current, branch)) return failed('Published PR is no longer writable');
       const publicationObserved =
         head !== expectedHead || (previousTarget !== target && current.target === target);
-      let verifiedDestination = yield* verifiedDestinationHead(
+      const verifiedDestination = yield* verifiedDestinationHead(
         request,
         target,
         onto,
@@ -193,60 +193,108 @@ export function managedRebase(
       if (!verifiedDestination)
         return publicationObserved ? pending : failed('Pinned destination comparison changed');
       // The destination read can overlap an independent push or retarget of the topic.
-      current = yield* readPublishedTopic();
-      if (!current) return pending;
-      if (!writableBranch(current, branch)) return failed('Published PR is no longer writable');
-      if (current.target !== target) {
-        if (current.target !== previousTarget)
-          return failed('Published PR was retargeted by another writer');
-        if ((yield* destinationHead(request, target)) !== verifiedDestination) return pending;
-        if ((yield* git.remoteHead(branch)) !== head) return pending;
-        const edited = yield* host.retarget({
-          pr: current.pr,
-          branch,
-          head,
-          previousTarget,
-          target,
-          destinationHead: verifiedDestination,
-          destinationPr,
-        });
-        if (!edited) return pending;
-        verifiedDestination = yield* verifiedDestinationHead(request, target, onto, true);
-        if (!verifiedDestination) return pending;
-        current = yield* readPublishedTopic();
-        if (!writableBranch(current, branch) || current.target !== target) return pending;
-      }
+      const topic = yield* readPublishedTopic(request, replay);
+      if (!topic) return pending;
+      if (!writableBranch(topic, branch)) return failed('Published PR is no longer writable');
+      return { topic, verifiedDestination };
+    });
+
+  const ensurePublishedTarget = (
+    request: RebaseRequest,
+    replay: Replayed,
+    observed: PublicationComparison
+  ) =>
+    Effect.gen(function* () {
+      const { head, comparison } = replay;
+      const { branch, previousTarget, target, onto } = comparison;
+      const { topic, verifiedDestination } = observed;
+      if (topic.target === target) return observed;
+      if (topic.target !== previousTarget)
+        return failed('Published PR was retargeted by another writer');
+      if ((yield* destinationHead(request, target)) !== verifiedDestination) return pending;
+      if ((yield* git.remoteHead(branch)) !== head) return pending;
+      const edited = yield* host.retarget({
+        pr: topic.pr,
+        branch,
+        head,
+        previousTarget,
+        target,
+        destinationHead: verifiedDestination,
+        destinationPr: destinationPull(request),
+      });
+      if (!edited) return pending;
+      const updatedDestination = yield* verifiedDestinationHead(request, target, onto, true);
+      if (!updatedDestination) return pending;
+      const retargeted = yield* readPublishedTopic(request, replay);
+      if (!writableBranch(retargeted, branch) || retargeted.target !== target) return pending;
+      return { topic: retargeted, verifiedDestination: updatedDestination };
+    });
+
+  const reconcilePublishedDestination = (
+    request: RebaseRequest,
+    replay: Replayed,
+    observed: PublicationComparison
+  ) =>
+    Effect.gen(function* () {
+      const { head, comparison } = replay;
+      const { branch, expectedHead, previousTarget, target, onto } = comparison;
+      const { topic, verifiedDestination } = observed;
+      const observedDestination = topic.targetHead;
+      if (observedDestination === verifiedDestination) return { topic };
       const observedPublication = head !== expectedHead || previousTarget !== target;
-      if (current.targetHead !== verifiedDestination) {
-        const observedDestination = current.targetHead;
-        if (!(yield* validDestinationHead(observedDestination, onto, observedPublication)))
-          return observedPublication ? pending : failed('Pinned destination comparison changed');
-        // Ancestry verification can fetch objects. Check the same comparison again before completion.
-        if ((yield* destinationHead(request, target)) !== observedDestination) return pending;
-        current = yield* readPublishedTopic();
-        if (
-          !writableBranch(current, branch) ||
-          current.target !== target ||
-          current.targetHead !== observedDestination
-        )
-          return pending;
-      }
-      if (destinationPr !== undefined) {
-        const observed = yield* observeComparison();
-        if (
-          !observed ||
-          !writableBranch(observed.topic, branch) ||
-          observed.topic.head !== head ||
-          observed.topic.target !== target ||
-          observed.destinationHead !== current.targetHead
-        )
-          return pending;
-      }
+      if (!(yield* validDestinationHead(observedDestination, onto, observedPublication)))
+        return observedPublication ? pending : failed('Pinned destination comparison changed');
+      // Ancestry verification can fetch objects. Check the same comparison again before completion.
+      if ((yield* destinationHead(request, target)) !== observedDestination) return pending;
+      const refreshed = yield* readPublishedTopic(request, replay);
+      if (
+        !writableBranch(refreshed, branch) ||
+        refreshed.target !== target ||
+        refreshed.targetHead !== observedDestination
+      )
+        return pending;
+      return { topic: refreshed };
+    });
+
+  const matchesPublishedPullComparison = (
+    request: RebaseRequest,
+    replay: Replayed,
+    topic: PullComparison
+  ) =>
+    Effect.gen(function* () {
+      const destinationPr = destinationPull(request);
+      if (destinationPr === undefined) return true;
+      const { branch, target } = replay.comparison;
+      const observed = yield* host.observeComparison(request.topic.pr, target, destinationPr);
+      if (!observed) return false;
+      return (
+        writableBranch(observed.topic, branch) &&
+        observed.topic.head === replay.head &&
+        observed.topic.target === target &&
+        observed.destinationHead === topic.targetHead
+      );
+    });
+
+  const publish = (request: RebaseRequest, replay: Replayed) =>
+    Effect.gen(function* () {
+      const pushOutcome = yield* ensureReplayedHead(request, replay);
+      if (pushOutcome) return pushOutcome;
+      const observed = yield* observePublication(request, replay);
+      if ('kind' in observed) return observed;
+      const targeted = yield* ensurePublishedTarget(request, replay, observed);
+      if ('kind' in targeted) return targeted;
+      const reconciled = yield* reconcilePublishedDestination(request, replay, targeted);
+      if ('kind' in reconciled) return reconciled;
+      const { topic } = reconciled;
+      if (!(yield* matchesPublishedPullComparison(request, replay, topic))) return pending;
+
+      const { comparison, head, classification } = replay;
+      const { branch, expectedHead, previousTarget, target, onto } = comparison;
       return {
         kind: 'published',
         result: {
-          pr: current.pr,
-          url: current.url,
+          pr: topic.pr,
+          url: topic.url,
           head,
           branch,
           previousHead: expectedHead,

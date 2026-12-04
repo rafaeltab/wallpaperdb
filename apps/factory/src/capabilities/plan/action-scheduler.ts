@@ -1,6 +1,6 @@
 import { Deferred, Effect, Fiber, Queue, Schedule, Semaphore } from 'effect';
 import type { ObserveAdmission, Start, Status, Unavailable } from '../job/index.js';
-import type { PublishedRebase } from '../rebase/index.js';
+import type { PublishedRebase, RebaseProgress } from '../rebase/index.js';
 import type {
   ActionRecord,
   ImplementationAction,
@@ -144,6 +144,40 @@ function stateWithActionResult(
         ? state.admissions.filter((admission) => admission.actionId !== id)
         : state.admissions,
   };
+}
+
+function actionsWithRebaseCheckpoint(
+  actions: readonly ActionRecord[],
+  action: RebaseAction,
+  progress: RebaseProgress
+): readonly ActionRecord[] {
+  const next: ActionRecord[] = actions.map((record) =>
+    record.action.id === action.id
+      ? {
+          action,
+          state: 'running',
+          progress,
+          ...(record.state === 'running' &&
+            record.conflictSlot &&
+            progress.phase !== 'replayed' && { conflictSlot: true }),
+        }
+      : record
+  );
+  if (
+    progress.phase === 'conflicted' &&
+    !actions.some(({ action: entry }) => entry.id === conflictActionId(action.id))
+  )
+    next.push({
+      state: 'running',
+      action: {
+        id: conflictActionId(action.id),
+        kind: 'conflict-resolution',
+        reason: 'Git reported a conflict replaying the pinned topic',
+        dependsOn: [],
+        rebase: action.id,
+      },
+    });
+  return next;
 }
 
 function needsConflictSlot(record: PendingRebase) {
@@ -605,15 +639,24 @@ export function actionScheduler({
             !current.state.paused &&
             current.recoveries !== undefined &&
             hasRecoveryCapacity(current);
+          const inspectConflictReservation = (current: ScheduleStatus, id: string) => {
+            const actions = current.state.actions ?? [];
+            const record = actions.find(({ action }) => action.id === id);
+            if (record?.state !== 'running' || current.state.paused)
+              return { kind: 'ineligible' } as const;
+            if (record.conflictSlot) return { kind: 'held' } as const;
+            if (!canReserveConflict(current)) return { kind: 'ineligible' } as const;
+            return { kind: 'needs-refresh', actions, record } as const;
+          };
+
           const reserveConflict = (id: string) =>
             Effect.gen(function* () {
               for (;;) {
                 const current = yield* snapshot();
-                const actions = current.state.actions ?? [];
-                const record = actions.find(({ action }) => action.id === id);
-                if (record?.state !== 'running' || current.state.paused) return false;
-                if (record.conflictSlot) return true;
-                if (!canReserveConflict(current)) return false;
+                const reservation = inspectConflictReservation(current, id);
+                if (reservation.kind === 'ineligible') return false;
+                if (reservation.kind === 'held') return true;
+                const { actions, record } = reservation;
                 // Status can replace a durable legacy claim with a live worker.
                 // Observe both capacity representations against the same revision.
                 if (!(yield* refreshActiveRecoveries())) {
@@ -635,6 +678,37 @@ export function actionScheduler({
                   return true;
               }
             });
+
+          function* saveRebaseCheckpoint(candidate: PendingRebase, progress: RebaseProgress) {
+            const { action } = candidate;
+            for (;;) {
+              const current = yield* store.read();
+              const actions = current.actions ?? [];
+              if (
+                !actions.some(
+                  (record) => record.action.id === action.id && record.state === candidate.state
+                )
+              )
+                return;
+              // Pinning only observes refs. Check the current owners in the same
+              // revision that saves the reservation, before replay can publish.
+              if (
+                progress.phase === 'pinned' &&
+                rebaseOverlaps(actions, action.id, progress.comparison)
+              ) {
+                blocked.set(action.id, progress.comparison);
+                return;
+              }
+              if (
+                yield* store.save({
+                  ...current,
+                  revision: current.revision + 1,
+                  actions: actionsWithRebaseCheckpoint(actions, action, progress),
+                })
+              )
+                return;
+            }
+          }
 
           const advance = (candidate: PendingRebase, plan: readonly ActionRecord[]) =>
             Effect.gen(function* () {
@@ -666,60 +740,8 @@ export function actionScheduler({
                 if (recorded) yield* runner.registerRebaseStack(action, plan, outcome);
                 return changedRebase(outcome);
               }
-              const progress = outcome.progress;
-              for (;;) {
-                const current = yield* store.read();
-                const actions = current.actions ?? [];
-                if (
-                  !actions.some(
-                    (record) => record.action.id === action.id && record.state === candidate.state
-                  )
-                )
-                  return;
-                // Pinning only observes refs. Check the current owners in the same
-                // revision that saves the reservation, before replay can publish.
-                if (
-                  progress.phase === 'pinned' &&
-                  rebaseOverlaps(actions, action.id, progress.comparison)
-                ) {
-                  blocked.set(action.id, progress.comparison);
-                  return;
-                }
-                const next: ActionRecord[] = actions.map((record) =>
-                  record.action.id === action.id
-                    ? {
-                        action,
-                        state: 'running',
-                        progress,
-                        ...(record.state === 'running' &&
-                          record.conflictSlot &&
-                          progress.phase !== 'replayed' && { conflictSlot: true }),
-                      }
-                    : record
-                );
-                if (
-                  progress.phase === 'conflicted' &&
-                  !actions.some(({ action: entry }) => entry.id === conflictActionId(action.id))
-                )
-                  next.push({
-                    state: 'running',
-                    action: {
-                      id: conflictActionId(action.id),
-                      kind: 'conflict-resolution',
-                      reason: 'Git reported a conflict replaying the pinned topic',
-                      dependsOn: [],
-                      rebase: action.id,
-                    },
-                  });
-                if (
-                  yield* store.save({
-                    ...current,
-                    revision: current.revision + 1,
-                    actions: next,
-                  })
-                )
-                  return;
-              }
+              yield* saveRebaseCheckpoint(candidate, outcome.progress);
+              return undefined;
             });
 
           const dispatchCandidate = (

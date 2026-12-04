@@ -3832,6 +3832,96 @@ it('rechecks live recovery capacity when a legacy recovery replaces its durable 
   }
 });
 
+it('does not reserve a conflict slot or start recovery when pause wins the save', async () => {
+  let recoveries = 0;
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: () =>
+        Effect.sync(() => {
+          recoveries++;
+          return { kind: 'pending' } as const;
+        }),
+    }
+  );
+  factory.readRecoveries(() => Effect.succeed([]));
+  try {
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          concurrency: 1,
+          paused: false,
+          actions: [
+            {
+              state: 'running',
+              action: {
+                kind: 'rebase',
+                id: 'move',
+                reason: 'Connect the stack',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+              progress: {
+                phase: 'conflicted',
+                id: 'move',
+                comparison: {
+                  branch: 'topic',
+                  target: 'main',
+                  previousTarget: 'old-base',
+                  expectedHead: base,
+                  boundary: base,
+                  onto: base,
+                  checks: [],
+                },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    let pauseWon = false;
+    factory.beforeSave((next) =>
+      Effect.gen(function* () {
+        if (
+          pauseWon ||
+          !next.actions?.some(
+            (entry) => entry.action.id === 'move' && entry.state === 'running' && entry.conflictSlot
+          )
+        )
+          return;
+        const current = factory.snapshot();
+        pauseWon = yield* factory.store
+          .save({
+            ...current,
+            revision: current.revision + 1,
+            controlsRevision: (current.controlsRevision ?? current.revision) + 1,
+            paused: true,
+          })
+          .pipe(Effect.orDie);
+      })
+    );
+
+    await factory.run((scheduler) => scheduler.tick(base));
+    expect(pauseWon).toBe(true);
+    expect(factory.snapshot().paused).toBe(true);
+    expect(factory.snapshot().actions).toEqual([
+      expect.objectContaining({
+        action: expect.objectContaining({ id: 'move' }),
+        state: 'running',
+      }),
+    ]);
+    expect(factory.snapshot().actions?.[0]).not.toHaveProperty('conflictSlot');
+    expect(recoveries).toBe(0);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
 it('keeps an uncertain rebase active and replans after a permanent failure', async () => {
   let failed = false;
   const factory = fixture(

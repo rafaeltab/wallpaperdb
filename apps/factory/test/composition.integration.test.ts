@@ -99,7 +99,11 @@ it('validates host configuration before serving and composes the real driving an
           });
         }
       }
-      const running = await startFactory({ ...configuration, FACTORY_HOST: '127.0.0.1' });
+      const running = await startFactory({
+        ...configuration,
+        FACTORY_HOST: '127.0.0.1',
+        FACTORY_T3_CONNECT_ORIGIN: 'https://t3.example.invalid',
+      });
       try {
         const second = await startFactory({ ...configuration, FACTORY_HOST: '127.0.0.1' });
         try {
@@ -120,6 +124,31 @@ it('validates host configuration before serving and composes the real driving an
     await host.cleanup();
   }
 });
+
+it.each([
+  'http://t3.example.invalid',
+  'https://user@t3.example.invalid',
+  'https://user:pass@t3.example.invalid',
+  'https://t3.example.invalid/session',
+  'https://t3.example.invalid/?session=some-value',
+  'https://t3.example.invalid/#session',
+])('rejects a T3 browser connection URL that is not a bare HTTPS origin (%s)', async (origin) => {
+  await expect(
+    startFactory({
+      FACTORY_PROJECT: '/factory-project',
+      FACTORY_T3_PROJECT_ID: 'project-id',
+      FACTORY_BASE: 'a'.repeat(40),
+      FACTORY_T3_BINARY: '/bin/t3',
+      FACTORY_STATE: '/factory-state',
+      FACTORY_T3_CONNECT_ORIGIN: origin,
+    })
+  ).rejects.toMatchObject({
+    issues: expect.arrayContaining([
+      expect.objectContaining({ path: ['FACTORY_T3_CONNECT_ORIGIN'] }),
+    ]),
+  });
+});
+
 it('recovers incomplete implementation checks and then follows implement, review-loop and publish exactly once', async () => {
   const host = await protocol({ origin: true });
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };

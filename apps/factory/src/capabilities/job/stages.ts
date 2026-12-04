@@ -56,40 +56,15 @@ export function reconcileStages(
     if (((yield* store.readControl()).restart?.index ?? 0) !== initialIndex) return undefined;
     // Landing is an external delivery fact, independent of the worker receipt.
     // Check it before recovering or sending any further stage instructions.
-    if (
-      (observation.kind === 'found' || observation.kind === 'unverified') &&
-      ['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-        observation.status
-      )
-    ) {
-      const pr = yield* issues
-        .pullRequest(intent, intent.actionId ? 'landing' : undefined)
-        .pipe(Effect.catch(() => Effect.succeed(null)));
-      if (pr?.kind === 'found' && pr.landed && execution.isIdle) {
-        const idle = yield* execution
-          .isIdle(observation.threadId, observation.run?.id ?? null)
-          .pipe(Effect.catch(() => Effect.succeed(false)));
-        // Receipt read or write failures leave the job available for another reconciliation.
-        if (idle && intent.actionId && !authority.publication)
-          yield* recoverLandedPublication(
-            store,
-            execution,
-            intent,
-            observation.threadId,
-            authority,
-            pr
-          );
-        return {
-          stage: 'ci' as const,
-          commit: pr.commit,
-          pr,
-          ready: false,
-          landed: idle,
-          active: !idle,
-          progress: idle ? undefined : 'Landing verified; managed work is active or unverified.',
-        };
-      }
-    }
+    const landing = yield* reconcileObservedLanding(
+      store,
+      execution,
+      issues,
+      intent,
+      observation,
+      authority
+    );
+    if (landing) return landing;
     if (observation.kind !== 'found') return undefined;
     yield* retainInitialStage(store, intent, initialIndex, observation.threadId);
     yield* recoverManualRepair(store);
@@ -110,6 +85,67 @@ export function reconcileStages(
     });
   }).pipe(Effect.withSpan('factory.job.stages'));
 }
+
+function reconcileObservedLanding(
+  store: JobStore,
+  execution: Execution,
+  issues: Issues,
+  intent: Intent,
+  observation: Observation,
+  authority: Control
+) {
+  return Effect.gen(function* () {
+    if (observation.kind !== 'found' && observation.kind !== 'unverified') return undefined;
+    if (
+      !['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
+        observation.status
+      )
+    )
+      return undefined;
+
+    const pr = yield* issues
+      .pullRequest(intent, intent.actionId ? 'landing' : undefined)
+      .pipe(Effect.catch(() => Effect.succeed(null)));
+    if (pr?.kind !== 'found' || !pr.landed) return undefined;
+    return yield* settleLandedDelivery(store, execution, intent, observation, authority, pr);
+  });
+}
+
+function settleLandedDelivery(
+  store: JobStore,
+  execution: Execution,
+  intent: Intent,
+  observation: Extract<Observation, { kind: 'found' | 'unverified' }>,
+  authority: Control,
+  pr: Extract<PullRequestObservation, { kind: 'found' }>
+) {
+  return Effect.gen(function* () {
+    if (!execution.isIdle) return undefined;
+    const idle = yield* execution
+      .isIdle(observation.threadId, observation.run?.id ?? null)
+      .pipe(Effect.catch(() => Effect.succeed(false)));
+    // Receipt read or write failures leave the job available for another reconciliation.
+    if (idle && intent.actionId && !authority.publication)
+      yield* recoverLandedPublication(
+        store,
+        execution,
+        intent,
+        observation.threadId,
+        authority,
+        pr
+      );
+    return {
+      stage: 'ci' as const,
+      commit: pr.commit,
+      pr,
+      ready: false,
+      landed: idle,
+      active: !idle,
+      progress: idle ? undefined : 'Landing verified; managed work is active or unverified.',
+    };
+  });
+}
+
 function deliver(store: JobStore, execution: Execution, intent: Intent, request: StageRequest) {
   return Effect.gen(function* () {
     if (request.previousRunId === null || request.observedRunId) return;

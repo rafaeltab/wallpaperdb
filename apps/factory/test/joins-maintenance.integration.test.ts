@@ -349,37 +349,84 @@ it('leaves ordinary survivors in place after a partial merge until an explicit r
   }
 });
 
-it('releases legacy maintenance claims that never prepared a replay', async () => {
+async function saveLegacyClaims(root: string, key: string, branches: readonly string[]) {
+  for (const branch of branches) {
+    const resource = createHash('sha256').update(`branch:${branch}`).digest('hex');
+    await writeFile(join(root, 'writers', resource, 'writer-0.json'), JSON.stringify({ key }));
+  }
+}
+
+it.each(['an interrupted provider read', 'a recorded boundary problem'])(
+  'releases legacy maintenance claims left by %s before replay preparation',
+  async (interruption) => {
+    const f = await landedFixture({ retain: false });
+    const root = f.config.joins.directory;
+    const key = createHash('sha256')
+      .update(JSON.stringify([-101, 2, 3, 4]))
+      .digest('hex');
+    const survivors = f.config.prerequisites.slice(1).map((item) => ({
+      ...item,
+      branch: f.joinState.prs[item.pr].branch,
+      prBase: f.joinState.prs[item.pr].base,
+      url: `https://github.com/rafaeltab/wallpaperdb/pull/${item.pr}`,
+    }));
+    try {
+      // The old maintenance writer claimed branches before reading the boundary.
+      await saveLegacyClaims(
+        root,
+        key,
+        survivors.map(({ branch }) => branch)
+      );
+      if (interruption === 'a recorded boundary problem')
+        await writeFile(join(root, key, 'boundary-problem.json'), JSON.stringify(survivors));
+
+      const reopened = githubIssues(f.config, f.readGitHub);
+      await Effect.runPromise(required(reopened.reconcile)());
+      expect(await Effect.runPromise(required(reopened.retainedPublicationPending)(['B']))).toBe(
+        false
+      );
+      expect(await Effect.runPromise(required(reopened.recoveries)())).toEqual([]);
+      for (const { branch, commit } of survivors)
+        expect(f.git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`).split(/\s/)[0]).toBe(
+          commit
+        );
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it('keeps a legacy writer claim with a retained request guarded', async () => {
   const f = await landedFixture({ retain: false });
   const root = f.config.joins.directory;
-  const key = createHash('sha256')
-    .update(JSON.stringify([-101, 2, 3, 4]))
-    .digest('hex');
-  const survivors = f.config.prerequisites.slice(1).map((item) => ({
-    ...item,
-    branch: f.joinState.prs[item.pr].branch,
-    prBase: f.joinState.prs[item.pr].base,
-    url: `https://github.com/rafaeltab/wallpaperdb/pull/${item.pr}`,
-  }));
+  const numbers = [2, 4];
+  const key = createHash('sha256').update(JSON.stringify(numbers)).digest('hex');
   try {
-    // The old maintenance writer claimed the branches before finding that the
-    // closed issue did not yet have a verified containing boundary.
-    await writeFile(join(root, key, 'boundary-problem.json'), JSON.stringify(survivors));
-    for (const { branch } of survivors) {
-      const resource = createHash('sha256').update(`branch:${branch}`).digest('hex');
-      await writeFile(join(root, 'writers', resource, 'writer-0.json'), JSON.stringify({ key }));
-    }
+    await saveLegacyClaims(root, key, ['B', 'C']);
+    await writeFile(join(root, key, 'request.json'), JSON.stringify({ numbers }));
+    const pending = required(f.issues.retainedPublicationPending);
+    expect(await Effect.runPromise(pending(['B']))).toBe(true);
+    expect(await Effect.runPromise(pending(['unrelated']))).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
 
-    const reopened = githubIssues(f.config, f.readGitHub);
-    await Effect.runPromise(required(reopened.reconcile)());
-    expect(await Effect.runPromise(required(reopened.retainedPublicationPending)(['B']))).toBe(
-      false
-    );
-    expect(await Effect.runPromise(required(reopened.recoveries)())).toEqual([]);
-    for (const { branch, commit } of survivors)
-      expect(f.git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`).split(/\s/)[0]).toBe(
-        commit
-      );
+it('resumes legacy maintenance interrupted between the seed and request writes', async () => {
+  const f = await landedFixture();
+  const root = f.config.joins.directory;
+  const numbers = [-101, 2, 3, 4];
+  const key = createHash('sha256').update(JSON.stringify(numbers)).digest('hex');
+  try {
+    await saveLegacyClaims(root, key, ['B', 'D', 'C']);
+    await unlink(join(root, key, 'request.json'));
+    const pending = required(f.issues.retainedPublicationPending);
+    expect(await Effect.runPromise(pending(['B', 'main']))).toBe(true);
+
+    await Effect.runPromise(required(f.issues.reconcile)());
+    const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
+    expect(f.git('log', '--format=%s', `${f.merged}..${head}`)).toBe('C\nD\nB');
+    expect(await Effect.runPromise(pending(['B', 'C', 'D']))).toBe(false);
   } finally {
     await f.close();
   }

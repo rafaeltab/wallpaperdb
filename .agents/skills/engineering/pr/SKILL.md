@@ -50,4 +50,4 @@ Use the repository's glossary terms and keep the body brief.
 
 **Evidence.** Show what happened before and after the change. For visible changes, use screenshots when available. For executable changes, identify the test or command and show the observed results.
 
-**Merge Danger.** Say whether rollback is cheap or the change is hard to reverse. Identify the affected callers, surfaces or data and the concrete consequence of a regression.
+**Merge Danger.** Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors. Identify the affected callers, surfaces or data and the concrete consequence of a regression.

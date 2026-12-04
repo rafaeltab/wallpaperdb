@@ -558,7 +558,7 @@ it('retains submitted reviews while applying approvals and checks only to the cu
 it.each([
   { case: 'verified', status: 'ahead', mergeBase: 'a', ambiguous: false, accepted: true },
   { case: 'wrong merge base', status: 'ahead', mergeBase: 'b', ambiguous: false, accepted: false },
-  { case: 'diverged', status: 'diverged', mergeBase: 'a', ambiguous: false, accepted: false },
+  { case: 'diverged', status: 'diverged', mergeBase: 'b', ambiguous: false, accepted: false },
   { case: 'ambiguous', status: 'ahead', mergeBase: 'a', ambiguous: true, accepted: false },
 ])(
   'records only a verified open PR base ($case)',
@@ -572,7 +572,11 @@ it.each([
         baseRefOid: parent.headRefOid,
       };
       const openPulls = ambiguous
-        ? [parent, tip, { ...pr(45, 'OPEN'), headRefName: parent.headRefName }]
+        ? [
+            parent,
+            tip,
+            { ...pr(45, 'OPEN'), headRefName: parent.headRefName, baseRefName: 'maintenance' },
+          ]
         : [parent, tip];
       await host.save({ planning: { candidates: [], issues: [], openPulls } });
       const comparisons: string[] = [];

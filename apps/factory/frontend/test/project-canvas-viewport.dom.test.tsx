@@ -154,10 +154,10 @@ it('fits and zooms with keyboard shortcuts while leaving focused text input alon
   expect(world.style.transform).toBe('translate(12px,12px) scale(0.9)');
   search.blur();
 
-  expect(fireEvent.keyDown(item, { key: 'F' })).toBe(false);
+  expect(fireEvent.keyDown(document.body, { key: 'F' })).toBe(false);
   expect(world.style.transform).toBe('translate(40px,20px) scale(0.5)');
-  expect(fireEvent.keyDown(item, { key: '=' })).toBe(false);
+  expect(fireEvent.keyDown(document.body, { key: '=' })).toBe(false);
   expect(world.style.transform).toContain('scale(0.6)');
-  expect(fireEvent.keyDown(item, { key: '-' })).toBe(false);
+  expect(fireEvent.keyDown(document.body, { key: '-' })).toBe(false);
   expect(world.style.transform).toContain('scale(0.5)');
 });

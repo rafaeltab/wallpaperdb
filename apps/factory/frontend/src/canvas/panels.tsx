@@ -105,6 +105,33 @@ export function ActionButton({
     </button>
   );
 }
+function controlsSubmission({
+  board,
+  base,
+  baseScope,
+  paused,
+  commandsBlocked,
+}: {
+  board: Board;
+  base: Board['meta']['factory'];
+  baseScope: Board['scopeId'];
+  paused: boolean;
+  commandsBlocked: boolean;
+}) {
+  const stale = baseScope !== board.scopeId || base.version !== board.meta.factory.version;
+  const planningBlocked = planningResumeBlocked(board);
+  const resumeBlocked = planningBlocked && !paused;
+  const action = base.actionIds
+    .map((id) => board.entities.actions[id])
+    .find((a) => a?.kind === 'configure');
+  const submitAction = stale || resumeBlocked ? undefined : action;
+  return {
+    stale,
+    planningBlocked,
+    submitAction,
+    applyDisabled: submitAction?.availability.state !== 'available' || commandsBlocked,
+  };
+}
 export function Controls({
   board,
   factory,
@@ -139,11 +166,13 @@ export function Controls({
     base.admission.limit.kind === 'limited' ? String(base.admission.limit.maximum) : ''
   );
   const [error, setError] = useState('');
-  const stale = baseScope !== board.scopeId || base.version !== board.meta.factory.version;
-  const resumeBlocked = planningResumeBlocked(board) && !paused;
-  const action = base.actionIds
-    .map((id) => board.entities.actions[id])
-    .find((a) => a?.kind === 'configure');
+  const { stale, planningBlocked, submitAction, applyDisabled } = controlsSubmission({
+    board,
+    base,
+    baseScope,
+    paused,
+    commandsBlocked: factory.commandsBlocked,
+  });
   return (
     <Panel name="Factory controls" close={close} feedback={<CommandFeedback factory={factory} />}>
       {board.meta.factory.permissions && (
@@ -162,8 +191,8 @@ export function Controls({
             return { kind: 'limited', maximum } as const;
           };
           try {
-            if (action && !stale && !resumeBlocked)
-              void factory.submit(action, {
+            if (submitAction)
+              void factory.submit(submitAction, {
                 kind: 'configure',
                 payload: {
                   paused,
@@ -186,7 +215,7 @@ export function Controls({
           Pause new admissions
         </label>
         <p>Existing jobs continue when admissions are paused.</p>
-        {planningResumeBlocked(board) && (
+        {planningBlocked && (
           <p>
             Acknowledge the planning failures before resuming. You can still edit limits while
             paused.
@@ -229,15 +258,7 @@ export function Controls({
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        <button
-          type="submit"
-          disabled={
-            action?.availability.state !== 'available' ||
-            stale ||
-            factory.commandsBlocked ||
-            resumeBlocked
-          }
-        >
+        <button type="submit" disabled={applyDisabled}>
           Apply controls
         </button>
       </form>

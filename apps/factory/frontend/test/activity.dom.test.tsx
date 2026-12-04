@@ -118,11 +118,12 @@ it('advances durations and relative age locally, preserves the absolute timestam
   );
   fireEvent.mouseEnter(screen.getByRole('group', { name: 'Factory activity' }));
   const panel = screen.getByRole('region', { name: 'Factory activity details' });
-  const updated = within(panel).getByText(/Updated/).textContent;
+  const updated = within(panel).getByText('Updated 2026-11-17 12:00:00 UTC');
+  expect(updated.getAttribute('datetime')).toBe('2026-11-17T12:00:00.000Z');
   await act(() => vi.advanceTimersByTimeAsync(62000));
   expect(within(panel).getByText('1m 2s')).toBeTruthy();
   expect(within(panel).getByTitle('0 hours 1 minutes 2 seconds ago')).toBeTruthy();
-  expect(within(panel).getByText(/Updated/).textContent).toBe(updated);
+  expect(within(panel).getByText('Updated 2026-11-17 12:00:00 UTC')).toBe(updated);
   rerender(<FactoryActivity facts={{ ...facts, items: [] }} paused={false} refresh={refresh} />);
   expect(screen.getByRole('button', { name: /Idle/ })).toBeTruthy();
   rerender(<FactoryActivity facts={facts} paused={false} refresh={{ ...refresh, failures: 3 }} />);
@@ -257,21 +258,34 @@ it('counts distinct reviewing issues, advances locally and recalculates after th
     startedAt: '2026-11-17T11:58:00Z',
     reason: 'Reviewing',
   };
-  const newer = { ...older, id: 'review-2', issue: 2, startedAt: '2026-11-17T11:59:00Z' };
+  const newer = {
+    ...older,
+    id: 'review-2',
+    issue: 2,
+    startedAt: '2026-11-17T11:59:00Z',
+    reason: 'Checking review evidence',
+  };
   const implementation = {
     ...older,
     id: 'implementation',
     issue: 3,
     category: 'implementing' as const,
   };
-  const items = [older, newer, { ...older, id: 'duplicate' }, implementation, ...facts.items];
+  const items = [
+    older,
+    newer,
+    { ...older, id: 'duplicate', reason: 'Confirming review completion' },
+    implementation,
+    ...facts.items,
+  ];
   const { rerender } = render(
     <FactoryActivity facts={{ ...facts, items }} paused={false} refresh={refresh} />
   );
   expect(screen.getByRole('button', { name: /Reviewing 2 issues.*1m 0s/ })).toBeTruthy();
   fireEvent.focus(screen.getByRole('button'));
-  const tile = screen.getByText('Reviewing').parentElement;
-  if (!tile) throw new Error('Missing review tile');
+  const tile = screen.getByTitle(
+    'Reviewing. Checking review evidence. Confirming review completion'
+  );
   expect(within(tile).getByRole('img', { name: 'Active' })).toBeTruthy();
   expect(within(tile).getByText('2 issues')).toBeTruthy();
   await act(() => vi.advanceTimersByTimeAsync(2000));

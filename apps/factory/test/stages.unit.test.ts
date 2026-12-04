@@ -52,11 +52,14 @@ async function verifyPublicationLifecycle(actionId?: string) {
     Layer.succeed(Time, { now: () => Effect.succeed(now) }),
     Layer.succeed(Issues, {
       registerStack: (publication) =>
-        Effect.sync(() => registrations.push(publication)).pipe(
-          Effect.andThen(
-            Effect.fail(new Unavailable({ operation: 'register-native-stack', cause: null }))
-          )
-        ),
+        Effect.gen(function* () {
+          expect((yield* store.readControl()).publication).toMatchObject({
+            pr: publication.topic.pr,
+            commit: publication.topic.head,
+          });
+          registrations.push(publication);
+          return yield* new Unavailable({ operation: 'register-native-stack', cause: null });
+        }),
       pullRequest: (_intent, purpose, url) => {
         if (ciPending && purpose === undefined) return Effect.never;
         if (ciUnavailable && purpose === undefined)

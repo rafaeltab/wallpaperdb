@@ -98,11 +98,22 @@ it('retries a rejected registration while the PRs still form the same stack', as
   });
 });
 
-it('accepts a standalone topic that GitHub retargeted to main when the parent landed', async () => {
+it('accepts a standalone topic that GitHub rebased onto main when the parent landed', async () => {
   await withPublication({ failure: 'land-parent' }, async ({ register, writes }) => {
     expect(await register()).toBe('standalone');
     expect(await writes()).toBe(1);
   });
+});
+
+it('accepts the newer topic membership when another writer appends it during reconciliation', async () => {
+  await withPublication(
+    { groups: [group(42, [100, 101])], failure: 'concurrent-append' },
+    async ({ register, hostedGroups, writes }) => {
+      expect(await register()).toBe('registered');
+      expect(await writes()).toBe(1);
+      expect(await hostedGroups()).toEqual([group(42, [100, 101, 102])]);
+    }
+  );
 });
 
 it('stops trying when the topic is retargeted and its parent is still open', async () => {

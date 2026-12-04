@@ -18,6 +18,20 @@ it('preserves a missing Project item dependency endpoint without inventing a lin
   ).toEqual([]);
 });
 
+it('marks the fallback link as failed when neither endpoint has a usable position', () => {
+  expect(
+    computeItemDependencyLinks({
+      nodes: [
+        { id: 1, x: 0, y: 0, width: NaN, height: 0 },
+        { id: 2, x: 50, y: 100, width: 10, height: NaN, bottomPort: { x: NaN, width: 10 } },
+      ],
+      edges: [{ source: 1, target: 2 }],
+      width: 800,
+      height: 400,
+    })
+  ).toMatchObject([{ source: 1, target: 2, failed: true }]);
+});
+
 it.each(goldens)(
   'preserves exact Project canvas dependency-link geometry for $name',
   ({ input, links }) => {

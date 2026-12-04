@@ -282,6 +282,42 @@ function segmentOverlaps({ xs, ys, cols, rows }: Grid, occupiedLines: OccupiedLi
   return { horizontalOverlap, verticalOverlap };
 }
 
+function routeMoves(
+  cols: number,
+  { horizontalOverlap, verticalOverlap }: ReturnType<typeof segmentOverlaps>,
+  { horizontalCrowding, verticalCrowding }: ReturnType<typeof parallelCrowding>
+) {
+  function move(dx: number, dy: number, overlap: Uint8Array, crowding: Float64Array) {
+    const cellOffset = dy * cols + dx;
+    // A segment is stored at its left or top endpoint.
+    return {
+      dx,
+      dy,
+      axis: dy === 0 ? 0 : 1,
+      cellOffset,
+      segmentOffset: Math.min(0, cellOffset),
+      overlap,
+      crowding,
+    };
+  }
+  // Neighbor order breaks ties between paths with the same score.
+  return [
+    move(1, 0, horizontalOverlap, horizontalCrowding),
+    move(-1, 0, horizontalOverlap, horizontalCrowding),
+    move(0, 1, verticalOverlap, verticalCrowding),
+    move(0, -1, verticalOverlap, verticalCrowding),
+  ];
+}
+
+function traceRoute({ xs, ys, cols }: Grid, previous: Int32Array, final: number) {
+  const path: Point[] = [];
+  for (let at = final; at !== -1; at = previous[at]) {
+    const p = Math.floor(at / 3);
+    path.push({ x: xs[p % cols], y: ys[Math.floor(p / cols)] });
+  }
+  return final < 0 ? undefined : path.reverse();
+}
+
 /** A session retains only the preceding completed scene's validated search footprints. */
 export function createCanvasRouter() {
   type Cached = { signatures: string[]; link: CanvasRoute };
@@ -446,73 +482,56 @@ export function createCanvasRouter() {
         const { xs, ys, cols, rows } = geometry;
         const cell = (x: number, y: number) => y * cols + x;
         const blocked = blockedCells(geometry, obstacles);
-        const { horizontalCrowding, verticalCrowding } = parallelCrowding(geometry, occupiedLines);
+        const crowding = parallelCrowding(geometry, occupiedLines);
         const sx = xs.indexOf(start.x),
           sy = ys.indexOf(start.y),
           ex = xs.indexOf(end.x),
           ey = ys.indexOf(end.y),
           encode = (x: number, y: number, d: number) => cell(x, y) * 3 + d;
-        const { horizontalOverlap, verticalOverlap } = segmentOverlaps(geometry, occupiedLines);
+        const overlaps = segmentOverlaps(geometry, occupiedLines);
+        const moves = routeMoves(cols, overlaps, crowding);
         const costs = new Float64Array(cols * rows * 3).fill(Infinity),
           previous = new Int32Array(costs.length).fill(-1),
           queue = new Queue(costs.length - 1),
           initial = encode(sx, sy, 2);
         costs[initial] = 0;
         queue.push(initial, 0);
-        let final = -1;
-        while (queue.length) {
-          const current = queue.pop();
-          if (current === undefined) break;
+        for (let current = queue.pop(); current !== undefined; current = queue.pop()) {
           const at = Math.floor(current / 3),
             x = at % cols,
             y = Math.floor(at / cols),
             dir = current % 3,
-            baseCost = costs[current];
-          if (queue.score > baseCost + Math.abs(xs[x] - end.x) + Math.abs(ys[y] - end.y) + 1e-6)
-            continue;
-          if (x === ex && y === ey) {
-            final = current;
-            break;
-          }
-          // Keep the established +x, -x, +y, -y order without tuple iterators.
-          for (let move = 0; move < 4; move++) {
-            const horizontal = move < 2,
-              forward = move % 2 === 0,
-              step = forward ? 1 : -1,
-              nx = horizontal ? x + step : x,
-              ny = horizontal ? y : y + step,
-              nextCell = at + (horizontal ? step : step * cols),
-              d = horizontal ? 0 : 1;
+            baseCost = costs[current],
+            px = xs[x],
+            py = ys[y];
+          if (queue.score > baseCost + Math.abs(px - end.x) + Math.abs(py - end.y) + 1e-6) continue;
+          if (x === ex && y === ey) return traceRoute(geometry, previous, current);
+          for (let index = 0; index < moves.length; index++) {
+            const move = moves[index],
+              nx = x + move.dx,
+              ny = y + move.dy,
+              nextCell = at + move.cellOffset;
             if (nx < 0 || nx >= cols || ny < 0 || ny >= rows || blocked[nextCell]) continue;
-            const next = nextCell * 3 + d;
+            const next = nextCell * 3 + move.axis;
             // Every step adds nonnegative distance, turn and crowding costs.
             if (baseCost >= costs[next]) continue;
-            const px = xs[x],
-              py = ys[y],
-              qx = xs[nx],
-              qy = ys[ny];
-            const overlapCache = horizontal ? horizontalOverlap : verticalOverlap,
-              segment = forward ? at : nextCell;
-            if (overlapCache[segment]) continue;
+            const qx = xs[nx],
+              qy = ys[ny],
+              segment = at + move.segmentOffset;
+            if (move.overlap[segment]) continue;
             const cost =
               baseCost +
               Math.abs(px - qx) +
               Math.abs(py - qy) +
-              (d !== dir ? 5 : 0) +
-              (horizontal ? horizontalCrowding[segment] : verticalCrowding[segment]);
+              (move.axis !== dir ? 5 : 0) +
+              move.crowding[segment];
             if (cost >= costs[next]) continue;
             costs[next] = cost;
             previous[next] = current;
             queue.push(next, cost + Math.abs(qx - end.x) + Math.abs(qy - end.y));
           }
         }
-        const grid: Point[] = [];
-        for (let at = final; at !== -1; at = previous[at]) {
-          const p = Math.floor(at / 3);
-          grid.push({ x: xs[p % cols], y: ys[Math.floor(p / cols)] });
-        }
-        grid.reverse();
-        return final < 0 ? undefined : grid;
+        return undefined;
       };
       const grid = findRoute(margins[0]) ?? findRoute(margins[1]) ?? findRoute(margins[2]);
       const points = grid ? tidy([from, ...grid, to]) : [from, to];

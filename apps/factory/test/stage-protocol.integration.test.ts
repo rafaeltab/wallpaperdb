@@ -842,6 +842,133 @@ it.each(['message', 'user_input_request'])(
       ).toHaveLength(0);
     })
 );
+
+const settledActivityThread = {
+  threadId: 'thread-live',
+  latestRunId: 'run-1',
+  activeRunId: null,
+  status: 'completed',
+  pendingRequestCount: 0,
+  pendingBackgroundTasks: [],
+  blockedOnThreadWait: false,
+};
+
+function observeIdle(adapter: Fixture['adapter'], threadId: string, runId: string) {
+  if (!adapter.isIdle) throw new Error('Missing receipt-independent inactivity observation');
+  return Effect.runPromise(adapter.isIdle(threadId, runId));
+}
+
+it.each([
+  { visibility: 'local', sourceThreadId: 'thread-live', expected: null },
+  {
+    visibility: 'local',
+    sourceThreadId: 'unrelated',
+    expected: { idle: false, waitingForGitHub: true },
+  },
+  {
+    visibility: 'inherited',
+    sourceThreadId: 'thread-live',
+    expected: { idle: false, waitingForGitHub: true },
+  },
+])(
+  'checks $visibility activity from $sourceThreadId after an earlier watched page',
+  ({ visibility, sourceThreadId, expected }) =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      await host.save({
+        overrides: { status: 'completed' },
+        messages: [instruction(intent, request), response(intent, host.base)],
+        activityPages: [
+          {
+            thread: { ...settledActivityThread, pullRequests: [{ watching: true }] },
+            items: [],
+            hasMore: true,
+            nextPosition: 0,
+          },
+          {
+            thread: { ...settledActivityThread, pullRequests: [] },
+            items: [
+              {
+                itemId: 'pending',
+                runId: 'earlier-run',
+                type: 'message',
+                status: 'pending',
+                text: null,
+                visibility,
+                sourceThreadId,
+              },
+            ],
+            hasMore: false,
+            nextPosition: null,
+          },
+        ],
+      });
+      const observed = await Effect.runPromise(adapter.inspectStage(intent, request));
+      if (expected === null) expect(observed).toBeNull();
+      else expect(observed).toMatchObject(expected);
+    })
+);
+
+it('reuses an unwatched PR lookup across activity pages that omit enrichment', () =>
+  stageFixture(async ({ host, adapter, request }) => {
+    await host.save({
+      activityPages: [
+        { thread: settledActivityThread, items: [], hasMore: true, nextPosition: 0 },
+        { thread: settledActivityThread, items: [], hasMore: false, nextPosition: null },
+      ],
+      watcherReplies: {
+        'thread-live': { structuredContent: { pullRequests: [], nextCursor: null } },
+      },
+    });
+
+    const callsBefore = (await host.calls()).length;
+    expect(await observeIdle(adapter, request.threadId, 'run-1')).toBe(true);
+    const calls = (await host.calls())
+      .slice(callsBefore)
+      .filter((call) => call.args[0] === 'acp-mcp-call')
+      .map((call) => call.args[1]);
+    expect(calls).toEqual([
+      't3_thread_list',
+      't3_thread_read',
+      'list_thread_pull_requests',
+      't3_thread_read',
+    ]);
+  }));
+
+it('requires omitted watcher evidence even after an earlier page reports a wait', () =>
+  stageFixture(async ({ host, adapter, request }) => {
+    await host.save({
+      activityPages: [
+        {
+          thread: { ...settledActivityThread, blockedOnThreadWait: true, pullRequests: [] },
+          items: [],
+          hasMore: true,
+          nextPosition: 0,
+        },
+        { thread: settledActivityThread, items: [], hasMore: false, nextPosition: null },
+      ],
+      watcherReplies: { 'thread-live': { isError: true } },
+    });
+    await expect(observeIdle(adapter, request.threadId, 'run-1')).rejects.toMatchObject({
+      operation: 'observe-managed-inactivity',
+    });
+  }));
+
+it.each([null, 0, -1])('rejects a later activity page with next position %j', (nextPosition) =>
+  stageFixture(async ({ host, adapter, request }) => {
+    const thread = { ...settledActivityThread, pullRequests: [] };
+    await host.save({
+      activityPages: [
+        { thread, items: [], hasMore: true, nextPosition: 0 },
+        { thread, items: [], hasMore: true, nextPosition },
+      ],
+    });
+    expect(await observeIdle(adapter, request.threadId, 'run-1')).toBe(false);
+    expect((await host.calls()).filter((call) => call.args[1] === 't3_thread_read')).toHaveLength(
+      2
+    );
+  })
+);
+
 it('cannot accept a response when the actual instruction has fallen out of retained history', () =>
   stageFixture(async ({ host, adapter, intent, request }) => {
     await host.save({

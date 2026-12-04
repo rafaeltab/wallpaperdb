@@ -1,45 +1,5 @@
-import type { CSSProperties } from 'react';
-import { pullRequestIcons } from './octicons.js';
 import type { Action, WorkItem } from '../../../src/http/index.js';
-import { type Board, type PullRequest, metadataIssue, subject, title } from './model.js';
-export function Icon({
-  kind,
-}: {
-  kind: 'issue' | 'pr' | 'draft' | 'collapse' | 'expand' | 'play' | 'stop' | 'eye' | 'settings';
-}) {
-  if (kind === 'pr' || kind === 'draft')
-    return (
-      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-        <path d={pullRequestIcons[kind === 'pr' ? 'pr' : 'draft-pr']} />
-      </svg>
-    );
-  const paths = {
-    issue: 'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 4v4m0 2h.01',
-    pr: 'M4 2v12M2 4h4m5-2 3 3-3 3m3-3H9v7m-2 2h4',
-    draft: 'M4 2v12m7-12v2m0 3v2m0 3v2',
-    collapse: 'm3 4 4 4-4 4m10-8-4 4 4 4',
-    expand: 'm6 4-4 4 4 4m4-8 4 4-4 4',
-    play: 'm5 2 9 6-9 6Z',
-    stop: 'M3 3h10v10H3Z',
-    eye: 'M1 8s2-5 7-5 7 5 7 5-2 5-7 5-7-5-7-5Zm9 0a2 2 0 1 0-4 0 2 2 0 0 0 4 0',
-    settings: 'M2 4h12M2 12h12M5 2v4m6 4v4',
-  };
-  return (
-    <svg
-      aria-hidden="true"
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.25"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d={paths[kind]} />
-    </svg>
-  );
-}
+import type { Board, PullRequest } from './model.js';
 export function External({
   href,
   children,
@@ -95,44 +55,6 @@ export function ThreadLink({
       </span>
     );
   return <External href={href}>{label ?? `T3 · ${meta.title}`}</External>;
-}
-export function Labels({ board, item }: { board: Board; item: WorkItem }) {
-  const issue = metadataIssue(board, item),
-    entity = issue ?? subject(board, item);
-  if (entity?.metadata.state !== 'known') return <span>Labels unavailable</span>;
-  return (
-    <span className="fc-labels">
-      {entity.metadata.value.labelIds.map((id) => {
-        const label = board.entities.labels[id];
-        return label ? (
-          <span
-            key={id}
-            className="fc-label"
-            style={
-              {
-                '--label': `#${/^[0-9a-f]{6}$/i.test(label.color) ? label.color : '888888'}`,
-              } as CSSProperties
-            }
-          >
-            {label.name}
-          </span>
-        ) : null;
-      })}
-    </span>
-  );
-}
-export function Fields({ board, item }: { board: Board; item: WorkItem }) {
-  const project = metadataIssue(board, item)?.project;
-  const data = project?.state === 'known' ? project.value : undefined;
-  return (
-    <span
-      className="fc-fields"
-      title={data ? 'Priority and size' : 'Priority and size unavailable'}
-    >
-      <span>{data?.priority?.name ?? (data ? '—' : '?')}</span>
-      <span className="fc-size">{data?.size?.name ?? (data ? '—' : '?')}</span>
-    </span>
-  );
 }
 export function comparisonLabel(
   pr: PullRequest,
@@ -209,74 +131,6 @@ export function Reviews({ board, pr }: { board: Board; pr: PullRequest }) {
     </span>
   );
 }
-export function CardContent({
-  board,
-  item,
-  native,
-}: {
-  board: Board;
-  item: WorkItem;
-  native: boolean;
-}) {
-  const entity = subject(board, item);
-  const pr =
-    item.subject.kind === 'pull-request'
-      ? board.entities.pullRequests[item.subject.pullRequestId]
-      : undefined;
-  return (
-    <>
-      <div className="fc-card-top">
-        <span className="fc-number">
-          <Icon
-            kind={
-              pr
-                ? pr.metadata.state === 'known' && pr.metadata.value.draft
-                  ? 'draft'
-                  : 'pr'
-                : 'issue'
-            }
-          />
-          <External href={entity?.metadata.state === 'known' ? entity.metadata.value.url : null}>
-            #{entity?.number ?? '?'}
-          </External>
-        </span>
-        {pr &&
-          item.subject.kind === 'pull-request' &&
-          item.subject.issueIds.map((id) => (
-            <span key={id} className="fc-muted">
-              #{board.entities.issues[id]?.number ?? '?'}
-            </span>
-          ))}
-        {pr && (
-          <span className="fc-pr-title" title={title(entity)}>
-            {title(entity)}
-          </span>
-        )}
-        <span
-          className={`fc-status fc-status-${item.status.code}${item.status.active ? ' fc-active' : ''}`}
-        >
-          {item.status.label}
-          <i />
-        </span>
-        <Fields board={board} item={item} />
-      </div>
-      {!pr && <div className="fc-title">{title(entity)}</div>}
-      <div className="fc-card-bottom">
-        <Labels board={board} item={item} />
-        {pr && (
-          <>
-            <Checks pr={pr} />
-            <Reviews board={board} pr={pr} />
-          </>
-        )}
-        <span className="fc-thread">
-          <Threads board={board} item={item} native={native} />
-        </span>
-      </div>
-    </>
-  );
-}
-
 export const retryExplanation =
   'Retry starts with fresh context and a clean checkout at the original base. The previous attempt is retained.';
 export function actionLabel(board: Board, item: WorkItem, action: Action) {

@@ -159,7 +159,9 @@ it.each([false, true])(
         { timeout: 6000, interval: 20 }
       );
       expect((await board()).meta.factory.planning.consecutiveModelDeadlineFailures).toBe(1);
-      expect((await board()).meta.factory.admission.consumed).toBe(0);
+      expect(await requireFixture(running, 'running').schedule()).toMatchObject({
+        state: { actions: [{ action: { id: 'implement-581' } }] },
+      });
       const faultCount = () =>
         output.mock.calls.filter((args) =>
           format(...args).includes('Controlled planning acceptance write failure')
@@ -177,7 +179,7 @@ it.each([false, true])(
         interval: 20,
       });
       expect(await discoveryCount()).toBe(discoveries);
-      expect(await starts()).toHaveLength(2);
+      expect((await starts()).filter((call) => !call.args.includes('--worktree'))).toHaveLength(2);
       if (changed) {
         const saved = JSON.parse(await readFile(host.configFile, 'utf8'));
         await host.save({

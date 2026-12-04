@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { command } from '../../platform/index.js';
+import { ancestor } from './ancestry.js';
 import { landingEvidence } from './landing.js';
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const snapshot = z.object({
@@ -32,7 +33,7 @@ export interface LandedPrerequisite {
   readonly tip: string;
   readonly originalHead?: string;
 }
-/** Find a unique closing PR that delivered to main and fetch the current base for admission. */
+/** Find delivery from a unique closing PR and verify that the current default tip supplies its code. */
 export async function landedPrerequisite(
   project: string,
   number: number,
@@ -55,8 +56,12 @@ export async function landedPrerequisite(
   if (issue.state !== 'CLOSED' || issue.closedByPullRequestsReferences.pageInfo.hasNextPage)
     return null;
   const target = repository.defaultBranchRef;
-  if (target.name !== 'main') return null;
-  const landing = await closingPullRequest(issue.closedByPullRequestsReferences.nodes, gh, signal);
+  const landing = await closingPullRequest(
+    issue.closedByPullRequestsReferences.nodes,
+    target.name,
+    gh,
+    signal
+  );
   if (!landing) return null;
   // Explicit object fetch avoids FETCH_HEAD, tracking ref and working branch
   // races with other admissions. No checkout, reset or operator pin is changed.
@@ -66,6 +71,7 @@ export async function landedPrerequisite(
     project,
     signal
   );
+  if (!(await ancestor(project, landing.commit, target.target.oid, signal))) return null;
   return {
     issue: number,
     pr: landing.pr,
@@ -78,6 +84,7 @@ export async function landedPrerequisite(
 }
 async function closingPullRequest(
   references: readonly { number: number; url: string }[],
+  defaultBranch: string,
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   signal?: AbortSignal
 ) {
@@ -85,7 +92,7 @@ async function closingPullRequest(
   for (const reference of references) {
     const url = `https://github.com/rafaeltab/wallpaperdb/pull/${reference.number}`;
     if (reference.url !== url) throw new Error('Mismatched closing PR');
-    const landing = await landingEvidence(gh, { url }, signal);
+    const landing = await landingEvidence(gh, { url, defaultBranch }, signal);
     if (landing) delivered.push({ pr: reference.number, ...landing });
   }
   return delivered.length === 1 ? delivered[0] : null;

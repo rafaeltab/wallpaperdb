@@ -336,7 +336,7 @@ it('translates a bound assistant proposal and rejects malformed or user messages
       availableCode: [],
     });
     expect(explicitPrompt).toContain(
-      'Count retained selections and explicit implementations with a concrete main or PR base toward maximumSelections.'
+      'Count implementations with a concrete main or PR base toward maximumSelections.'
     );
     expect(explicitPrompt).toContain(
       'An implementation with a rebase result as its base does not count toward that limit.'

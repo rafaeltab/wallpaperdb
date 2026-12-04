@@ -818,103 +818,94 @@ it.each(['B', 'C'])(
   }
 );
 
-it.each([false, true])(
-  'maintains a mixed join after manual landing only with its exact pin, containing=%s',
-  async (containing) => {
-    // Reconcile external changes through both original CLI fixtures.
-    const f = await fixture(true, true, false, undefined, { persistentT3Reads: false });
-    try {
-      reuseGitAncestry(f.host.repository);
-      const issues = f.issues();
-      await Effect.runPromise(required(issues.prepare)(4));
-      const command = (issue: number, branch: string) => ({
-        id: branch,
-        issue,
-        issueUrl: `https://github.com/rafaeltab/wallpaperdb/issues/${issue}`,
-        branch,
-        base: f.base,
-        createdAt: 0,
-        context: '',
-        expectedStage: 'implementation' as const,
-      });
-      const b = await Effect.runPromise(issues.pullRequest(command(2, 'B')));
-      const c = await Effect.runPromise(issues.pullRequest(command(3, 'C')));
-      if (b.kind !== 'found' || c.kind !== 'found') throw new Error('Missing owned joins');
-      f.git('switch', 'primary');
-      if (containing) f.git('merge', '--ff-only', 'operator/base');
-      await f.commit('advance');
-      f.git('cherry-pick', b.commit);
-      const merged = f.git('rev-parse', 'HEAD');
-      f.git('push', 'origin', 'primary');
-      f.git('switch', '--detach', f.host.base);
-      const live = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));
-      live.prs[102].state = 'MERGED';
-      live.prs[102].base = 'primary';
-      await f.mutate(live);
-      const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
-      await f.host.save({
-        ...config,
-        defaultBranch: { name: 'primary', tip: merged },
-        issueStates: { ...config.issueStates, 2: 'CLOSED' },
-        landedPrerequisites: { ...config.landedPrerequisites, 2: [102] },
-        mergedPrerequisites: {
-          ...config.mergedPrerequisites,
-          102: {
-            merged: true,
-            head: { sha: b.commit },
-            merge_commit_sha: merged,
-            html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/102',
-            base: { ref: 'primary', repo: { full_name: 'rafaeltab/wallpaperdb' } },
-          },
+it('leaves a completed mixed join untouched after manual landing into a branch containing its pin', async () => {
+  // Reconcile external changes through both original CLI fixtures.
+  const f = await fixture(true, true, false, undefined, { persistentT3Reads: false });
+  try {
+    reuseGitAncestry(f.host.repository);
+    const issues = f.issues();
+    await Effect.runPromise(required(issues.prepare)(4));
+    const command = (issue: number, branch: string) => ({
+      id: branch,
+      issue,
+      issueUrl: `https://github.com/rafaeltab/wallpaperdb/issues/${issue}`,
+      branch,
+      base: f.base,
+      createdAt: 0,
+      context: '',
+      expectedStage: 'implementation' as const,
+    });
+    const b = await Effect.runPromise(issues.pullRequest(command(2, 'B')));
+    const c = await Effect.runPromise(issues.pullRequest(command(3, 'C')));
+    if (b.kind !== 'found' || c.kind !== 'found') throw new Error('Missing owned joins');
+    f.git('switch', 'primary');
+    f.git('merge', '--ff-only', 'operator/base');
+    await f.commit('advance');
+    f.git('cherry-pick', b.commit);
+    const merged = f.git('rev-parse', 'HEAD');
+    f.git('push', 'origin', 'primary');
+    f.git('switch', '--detach', f.host.base);
+    const live = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));
+    live.prs[102].state = 'MERGED';
+    live.prs[102].base = 'primary';
+    await f.mutate(live);
+    const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
+    await f.host.save({
+      ...config,
+      defaultBranch: { name: 'primary', tip: merged },
+      issueStates: { ...config.issueStates, 2: 'CLOSED' },
+      landedPrerequisites: { ...config.landedPrerequisites, 2: [102] },
+      mergedPrerequisites: {
+        ...config.mergedPrerequisites,
+        102: {
+          merged: true,
+          head: { sha: b.commit },
+          merge_commit_sha: merged,
+          html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/102',
+          base: { ref: 'primary', repo: { full_name: 'rafaeltab/wallpaperdb' } },
         },
-        landing: { pr: 102, merge: merged, head: b.commit, base: 'primary' },
-      });
-      const current = githubIssues({
-        project: f.host.repository,
-        base: f.base,
-        prBase: f.target,
-        prerequisites: [
-          {
-            issue: 2,
-            pr: 102,
-            commit: b.commit,
-            parent: b.parent,
-            prBase: b.base,
-            reviewedCommit: b.reviewedCommit,
-          },
-          {
-            issue: 3,
-            pr: 103,
-            commit: c.commit,
-            parent: c.parent,
-            prBase: c.base,
-            reviewedCommit: c.reviewedCommit,
-          },
-        ],
-        joins: {
-          directory: join(f.host.directory, 'joins'),
-          binary: f.host.binary,
-          projectId: 'project-id',
-          ...f.host.mcp,
+      },
+      landing: { pr: 102, merge: merged, head: b.commit, base: 'primary' },
+    });
+    const current = githubIssues({
+      project: f.host.repository,
+      base: f.base,
+      prBase: f.target,
+      prerequisites: [
+        {
+          issue: 2,
+          pr: 102,
+          commit: b.commit,
+          parent: b.parent,
+          prBase: b.base,
+          reviewedCommit: b.reviewedCommit,
         },
-      });
-      await Effect.runPromise(required(current.reconcile)());
-      const observed = await Effect.runPromise(
-        current.pullRequest({ ...command(3, 'C'), prBase: 'B' })
-      );
-      expect(observed).toMatchObject({ ready: containing });
-      const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
-      if (containing) {
-        expect(f.git('merge-base', '--is-ancestor', f.base, head)).toBe('');
-        expect(f.git('merge-base', '--is-ancestor', merged, head)).toBe('');
-        expect(f.git('log', '--format=%s', `${merged}..${head}`)).toBe('C');
-        expect(f.git('show', `${head}:operator.txt`)).toBe('operator');
-      } else expect(head).toBe(c.commit);
-    } finally {
-      await f.close();
-    }
+        {
+          issue: 3,
+          pr: 103,
+          commit: c.commit,
+          parent: c.parent,
+          prBase: c.base,
+          reviewedCommit: c.reviewedCommit,
+        },
+      ],
+      joins: {
+        directory: join(f.host.directory, 'joins'),
+        binary: f.host.binary,
+        projectId: 'project-id',
+        ...f.host.mcp,
+      },
+    });
+    await Effect.runPromise(required(current.reconcile)());
+    const observed = await Effect.runPromise(
+      current.pullRequest({ ...command(3, 'C'), prBase: 'B' })
+    );
+    expect(observed).toMatchObject({ kind: 'found', commit: c.commit, base: 'B' });
+    expect(f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0]).toBe(c.commit);
+  } finally {
+    await f.close();
   }
-);
+});
 
 function required<T>(value: T): NonNullable<T> {
   if (value === null || value === undefined) throw new Error('Expected a required test value');

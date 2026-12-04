@@ -1567,6 +1567,42 @@ it('retries local selection persistence across restart without buying another mo
     await f.runtime.dispose();
   }
 });
+
+it('keeps the proposed actions pending when their acceptance loses the schedule revision', async () => {
+  const f = fixture();
+  let plans = 0;
+  let advanced = false;
+  f.duringPlan(() => plans++);
+  try {
+    f.beforeSave((next) =>
+      Effect.gen(function* () {
+        if (advanced || next.cycle?.selected === undefined || !next.actions?.length) return;
+        advanced = true;
+        const current = f.snapshot();
+        expect(
+          yield* f.store.save({ ...current, revision: current.revision + 1 }).pipe(Effect.orDie)
+        ).toBe(true);
+      })
+    );
+
+    await f.run((s) => s.tick(base));
+    const requestId = f.snapshot().cycle?.requestId;
+    expect(advanced).toBe(true);
+    expect(requestId).toBeDefined();
+    expect(f.snapshot().cycle?.selected).toBeUndefined();
+    expect(f.snapshot().actions).toBeUndefined();
+    expect(f.launches).toEqual([]);
+
+    await f.run((s) => s.tick(base));
+    expect(f.launches).toEqual([1]);
+    expect(f.snapshot().actions?.map(({ action }) => action.id)).toEqual([`work-1-${requestId}`]);
+    expect(f.snapshot().cycle).toBeUndefined();
+    expect(plans).toBe(1);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it('uses the owned preparation reservation at concurrency one and automatically launches its selection', async () => {
   const f = fixture();
   f.setIssues([{ ...issue(5), blockersReady: false, joinRequired: true }]);

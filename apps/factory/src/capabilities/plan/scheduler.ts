@@ -677,100 +677,156 @@ export const SchedulerLive = Layer.effect(
         )
           yield* saveCycle(state, undefined, readDispatchStatus);
       });
-    const planCycle = (
-      observeAdmission?: ObserveAdmission,
-      observeRecoveries?: ObserveRecoveries
+    type ReadScheduleStatus = () => ReturnType<typeof status>;
+    const recoverAcceptedCycle = (
+      cycle: ExecutionCycle,
+      snapshot: ScheduleStatus,
+      readStatus: ReadScheduleStatus
     ) =>
       Effect.gen(function* () {
-        const readStatus = () => status(observeAdmission, observeRecoveries);
-        let snapshot = yield* readStatus();
-        if (snapshot.state.paused) return snapshot;
-        let cycle = snapshot.state.cycle;
-        if (cycle?.selected !== undefined) {
-          if (cycle.modelAttemptId) yield* planningSafety.accepted(cycle.modelAttemptId);
-          if (cycle.selected.length) return { kind: 'dispatch-legacy' as const, cycle };
-          const input = yield* source.read();
-          if (
-            requirementsIdentity(input, []) === cycle.scope &&
-            cycle.concurrency === snapshot.state.concurrency &&
-            cycle.allowance === snapshot.state.allowance
-          ) {
-            lastInput = planningInputIdentity({
-              ...input,
-              actionPlan: snapshot.state.actions,
-              scheduleRevision: undefined,
-            });
-            yield* saveCycle(snapshot.state, undefined, readStatus);
-            return yield* readStatus();
-          }
-          if (!(yield* saveCycle(snapshot.state, undefined, readStatus)))
-            return yield* readStatus();
-          snapshot = yield* readStatus();
-          cycle = undefined;
-        }
-        if (!available(snapshot) && !managedRebase) return snapshot;
-        let gathered: PlanningInput | undefined;
-        if (!cycle) {
-          const gatheredAt = yield* time.now();
-          const input = yield* discovery?.poll() ?? source.poll?.() ?? source.read();
-          if (
-            !input ||
-            ((!available(snapshot) || !hasFrontier(input, snapshot.state)) &&
-              !(managedRebase && hasRebaseInputs({ ...input, actionPlan: snapshot.state.actions })))
-          )
-            return snapshot;
-          const signature = planningInputIdentity({
+        if (cycle.modelAttemptId) yield* planningSafety.accepted(cycle.modelAttemptId);
+        if (cycle.selected?.length) return { kind: 'dispatch-legacy' as const, cycle };
+        const input = yield* source.read();
+        if (
+          requirementsIdentity(input, []) === cycle.scope &&
+          dispatchControlsMatch(cycle, snapshot.state)
+        ) {
+          lastInput = planningInputIdentity({
             ...input,
             actionPlan: snapshot.state.actions,
             scheduleRevision: undefined,
           });
-          if (signature === lastInput) return snapshot;
-          cycle = {
-            requestId: `cycle-${yield* time.now()}-${yield* Random.nextInt}`,
-            startedAt: gatheredAt,
-            concurrency: snapshot.state.concurrency,
-            allowance: snapshot.state.allowance,
-          };
-          if (!(yield* saveCycle(snapshot.state, cycle, readStatus))) return yield* readStatus();
-          // Only the cycle reservation changed this revision. Preserve the gathered
-          // requirements and controls; post-model discovery still verifies them.
-          gathered = { ...input, scheduleRevision: snapshot.state.revision + 1 };
+          yield* saveCycle(snapshot.state, undefined, readStatus);
+          return { kind: 'done' as const, snapshot: yield* readStatus() };
         }
-        const free = Math.min(
-          snapshot.state.concurrency === -1
-            ? Infinity
-            : snapshot.state.concurrency -
-                slots(snapshot.state, snapshot.jobs) -
-                recoverySlots(snapshot),
-          snapshot.state.allowance === -1
-            ? Infinity
-            : snapshot.state.allowance - snapshot.state.admissions.length
-        );
-        const preview = yield* plan
-          .preview({
-            input: gathered,
-            maximumSelections: Number.isFinite(free) ? Math.max(0, free) : undefined,
-            requestId: cycle.requestId,
-            automatic: true,
-            attemptStartedAt: cycle.startedAt,
-            progress: () => Effect.void,
-          })
-          .pipe(
-            Effect.tapError(() =>
-              Effect.gen(function* () {
-                const ownership = planner
-                  ? yield* planner.ownership(false, cycle.requestId)
-                  : undefined;
-                if (ownership?.retired) {
-                  const state = yield* store.read();
-                  if (state.cycle?.requestId === cycle.requestId)
-                    yield* saveCycle(state, undefined, readStatus);
-                }
-              })
-            )
-          );
+        if (!(yield* saveCycle(snapshot.state, undefined, readStatus)))
+          return { kind: 'done' as const, snapshot: yield* readStatus() };
+        return { kind: 'continue' as const, snapshot: yield* readStatus() };
+      });
+    const canPlanFromInput = (input: PlanningInput, snapshot: ScheduleStatus) =>
+      (available(snapshot) && hasFrontier(input, snapshot.state)) ||
+      (managedRebase && hasRebaseInputs({ ...input, actionPlan: snapshot.state.actions }));
+    const reservePlanningCycle = (snapshot: ScheduleStatus, readStatus: ReadScheduleStatus) =>
+      Effect.gen(function* () {
+        const gatheredAt = yield* time.now();
+        const input = yield* discovery?.poll() ?? source.poll?.() ?? source.read();
+        if (!input || !canPlanFromInput(input, snapshot))
+          return { kind: 'done' as const, snapshot };
+        const signature = planningInputIdentity({
+          ...input,
+          actionPlan: snapshot.state.actions,
+          scheduleRevision: undefined,
+        });
+        if (signature === lastInput) return { kind: 'done' as const, snapshot };
+        const cycle = {
+          requestId: `cycle-${yield* time.now()}-${yield* Random.nextInt}`,
+          startedAt: gatheredAt,
+          concurrency: snapshot.state.concurrency,
+          allowance: snapshot.state.allowance,
+        };
+        if (!(yield* saveCycle(snapshot.state, cycle, readStatus)))
+          return { kind: 'done' as const, snapshot: yield* readStatus() };
+        // Only the cycle reservation changed this revision. Preserve the gathered
+        // requirements and controls; post-model discovery still verifies them.
+        const gathered = { ...input, scheduleRevision: snapshot.state.revision + 1 };
+        return { kind: 'continue' as const, cycle, gathered };
+      });
+    const maximumPlanningSelections = (snapshot: ScheduleStatus) => {
+      const { state, jobs } = snapshot;
+      const free = Math.min(
+        state.concurrency === -1
+          ? Infinity
+          : state.concurrency - slots(state, jobs) - recoverySlots(snapshot),
+        state.allowance === -1 ? Infinity : state.allowance - state.admissions.length
+      );
+      return Number.isFinite(free) ? Math.max(0, free) : undefined;
+    };
+    const clearRetiredPlanningCycle = (cycle: ExecutionCycle, readStatus: ReadScheduleStatus) =>
+      Effect.gen(function* () {
+        const ownership = planner ? yield* planner.ownership(false, cycle.requestId) : undefined;
+        if (!ownership?.retired) return;
+        const state = yield* store.read();
+        if (state.cycle?.requestId === cycle.requestId)
+          yield* saveCycle(state, undefined, readStatus);
+      });
+    const previewPlanningCycle = (
+      snapshot: ScheduleStatus,
+      cycle: ExecutionCycle,
+      gathered: PlanningInput | undefined,
+      readStatus: ReadScheduleStatus
+    ) =>
+      plan
+        .preview({
+          input: gathered,
+          maximumSelections: maximumPlanningSelections(snapshot),
+          requestId: cycle.requestId,
+          automatic: true,
+          attemptStartedAt: cycle.startedAt,
+          progress: () => Effect.void,
+        })
+        .pipe(Effect.tapError(() => clearRetiredPlanningCycle(cycle, readStatus)));
+    type PlanningPreview = Effect.Success<ReturnType<Plan['preview']>>;
+    const acceptPlannedActions = (
+      snapshot: ScheduleStatus,
+      accepted: ExecutionCycle,
+      additions: NonNullable<PlanningPreview['additions']>,
+      readStatus: ReadScheduleStatus
+    ) =>
+      Effect.gen(function* () {
+        if (
+          !(yield* store.save({
+            ...snapshot.state,
+            revision: snapshot.state.revision + 1,
+            controlsRevision: snapshot.state.controlsRevision ?? snapshot.state.revision,
+            cycle: accepted,
+            actions: [
+              ...(snapshot.state.actions ?? []),
+              ...additions.map((action) => ({ action, state: 'queued' as const })),
+            ],
+          }))
+        )
+          return yield* readStatus();
+        if (accepted.modelAttemptId) yield* planningSafety.accepted(accepted.modelAttemptId);
+        const acceptedState = yield* store.read();
+        if (acceptedState.cycle?.requestId === accepted.requestId)
+          yield* store.save({
+            ...acceptedState,
+            revision: acceptedState.revision + 1,
+            cycle: undefined,
+          });
+        return { kind: 'dispatch-actions' as const, snapshot };
+      });
+    const acceptPreview = (
+      snapshot: ScheduleStatus,
+      cycle: ExecutionCycle,
+      preview: PlanningPreview,
+      readStatus: ReadScheduleStatus
+    ) =>
+      Effect.gen(function* () {
+        // Retain the completed attempt before acceptance bookkeeping. Legacy selections
+        // can only be dispatched from an already accepted cycle read above.
+        const accepted: ExecutionCycle = {
+          ...cycle,
+          selected: [],
+          scope: requirementsIdentity(preview.input, []),
+          modelAttemptId: preview.modelAttemptId,
+        };
+        if (preview.additions?.length)
+          return yield* acceptPlannedActions(snapshot, accepted, preview.additions, readStatus);
+        if (!(yield* saveCycle(snapshot.state, accepted, readStatus))) return yield* readStatus();
+        if (preview.modelAttemptId) yield* planningSafety.accepted(preview.modelAttemptId);
+        lastInput = planningInputIdentity({ ...preview.input, scheduleRevision: undefined });
+        yield* saveCycle(yield* store.read(), undefined, readStatus);
+        return yield* readStatus();
+      });
+    const finalizePlanningPreview = (
+      cycle: ExecutionCycle,
+      preview: PlanningPreview,
+      readStatus: ReadScheduleStatus
+    ) =>
+      Effect.gen(function* () {
         if (preview.kind === 'paused') return yield* readStatus();
-        snapshot = yield* readStatus();
+        const snapshot = yield* readStatus();
         if (
           preview.kind === 'stale' ||
           preview.input.scheduleRevision !== snapshot.state.revision
@@ -789,48 +845,34 @@ export const SchedulerLive = Layer.effect(
           else yield* replan(snapshot.state, readStatus);
           return yield* readStatus();
         }
-        if (preview.additions?.length) {
-          if (
-            !(yield* store.save({
-              ...snapshot.state,
-              revision: snapshot.state.revision + 1,
-              controlsRevision: snapshot.state.controlsRevision ?? snapshot.state.revision,
-              cycle: {
-                ...cycle,
-                selected: [],
-                scope: requirementsIdentity(preview.input, []),
-                modelAttemptId: preview.modelAttemptId,
-              },
-              actions: [
-                ...(snapshot.state.actions ?? []),
-                ...preview.additions.map((action) => ({ action, state: 'queued' as const })),
-              ],
-            }))
-          )
-            return yield* readStatus();
-          if (preview.modelAttemptId) yield* planningSafety.accepted(preview.modelAttemptId);
-          const acceptedState = yield* store.read();
-          if (acceptedState.cycle?.requestId === cycle.requestId)
-            yield* store.save({
-              ...acceptedState,
-              revision: acceptedState.revision + 1,
-              cycle: undefined,
-            });
-          return { kind: 'dispatch-actions' as const, snapshot };
+        return yield* acceptPreview(snapshot, cycle, preview, readStatus);
+      });
+    const planCycle = (
+      observeAdmission?: ObserveAdmission,
+      observeRecoveries?: ObserveRecoveries
+    ) =>
+      Effect.gen(function* () {
+        const readStatus = () => status(observeAdmission, observeRecoveries);
+        let snapshot = yield* readStatus();
+        if (snapshot.state.paused) return snapshot;
+        let cycle = snapshot.state.cycle;
+        if (cycle?.selected !== undefined) {
+          const recovery = yield* recoverAcceptedCycle(cycle, snapshot, readStatus);
+          if (recovery.kind === 'dispatch-legacy') return recovery;
+          if (recovery.kind === 'done') return recovery.snapshot;
+          snapshot = recovery.snapshot;
+          cycle = undefined;
         }
-        // Retain the completed attempt before acceptance bookkeeping. Legacy selections
-        // can only be dispatched from an already accepted cycle read above.
-        const accepted: ExecutionCycle = {
-          ...cycle,
-          selected: [],
-          scope: requirementsIdentity(preview.input, []),
-          modelAttemptId: preview.modelAttemptId,
-        };
-        if (!(yield* saveCycle(snapshot.state, accepted, readStatus))) return yield* readStatus();
-        if (preview.modelAttemptId) yield* planningSafety.accepted(preview.modelAttemptId);
-        lastInput = planningInputIdentity({ ...preview.input, scheduleRevision: undefined });
-        yield* saveCycle(yield* store.read(), undefined, readStatus);
-        return yield* readStatus();
+        if (!available(snapshot) && !managedRebase) return snapshot;
+        let gathered: PlanningInput | undefined;
+        if (!cycle) {
+          const reservation = yield* reservePlanningCycle(snapshot, readStatus);
+          if (reservation.kind === 'done') return reservation.snapshot;
+          cycle = reservation.cycle;
+          gathered = reservation.gathered;
+        }
+        const preview = yield* previewPlanningCycle(snapshot, cycle, gathered, readStatus);
+        return yield* finalizePlanningPreview(cycle, preview, readStatus);
       });
     const tick = () =>
       Effect.gen(function* () {

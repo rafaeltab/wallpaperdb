@@ -12,7 +12,15 @@ import type { Factory } from './use-factory.js';
 import { CommandFeedback } from './feedback.js';
 import { planningResumeBlocked } from './planning-notice.js';
 import { ExecutionControls, ExecutionSummary, inheritedExecution } from './execution-controls.js';
-import { type Board, type Issue, subject, title, metadataIssue, issueIds } from './model.js';
+import {
+  type Board,
+  type Issue,
+  type PullRequest,
+  subject,
+  title,
+  metadataIssue,
+  issueIds,
+} from './model.js';
 import { IgnoredCiChecks } from './ignored-ci-checks.js';
 import {
   Checks,
@@ -447,17 +455,12 @@ export function Details({
         ? board.entities.pullRequests[item.subject.pullRequestId]
         : undefined;
   const issue = metadataIssue(board, item);
-  const prerequisites = Object.values(board.entities.relationships).filter(
-    (r) => r.kind === 'prerequisite' && issueIds(item).includes(r.dependantIssueId)
-  );
   return (
     <Panel name="Work item details" close={close} feedback={<CommandFeedback factory={factory} />}>
       <h3>{title(entity)}</h3>
       <p>
-        <External href={entity?.metadata.state === 'known' ? entity.metadata.value.url : null}>
-          #{entity?.number}
-        </External>{' '}
-        · {item.status.label}
+        <External href={entityMetadataHref(entity)}>#{entity?.number}</External> ·{' '}
+        {item.status.label}
       </p>
       {issue && (
         <section>
@@ -467,33 +470,7 @@ export function Details({
           ))}
         </section>
       )}
-      {prerequisites.length > 0 && (
-        <section>
-          <h3>Prerequisites</h3>
-          <ul>
-            {prerequisites.map((edge) => {
-              if (edge.kind !== 'prerequisite') return null;
-              const prerequisite = board.entities.issues[edge.prerequisiteIssueId];
-              return (
-                <li key={edge.id}>
-                  <External
-                    href={
-                      prerequisite?.metadata.state === 'known'
-                        ? prerequisite.metadata.value.url
-                        : null
-                    }
-                  >
-                    #{prerequisite?.number} {title(prerequisite)}
-                  </External>{' '}
-                  · {edge.satisfaction.state}
-                  {'reasons' in edge.satisfaction &&
-                    edge.satisfaction.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+      <DetailPrerequisites board={board} item={item} />
       <p>Human attention: {item.attention.state}</p>
       {item.attention.state !== 'none' && (
         <ul>
@@ -548,61 +525,178 @@ export function Details({
             pr.readiness.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
         </>
       )}
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : !details ? (
-        <p role="status">Loading versioned details…</p>
-      ) : (
-        <>
-          {details.questions.map((q) => (
-            <p key={`${q.jobId}:${q.id}`}>{q.text}</p>
-          ))}
-          {details.checkRuns.state === 'known' ? (
-            <ul>
-              {details.checkRuns.value.map((run) => (
-                <li key={run.id}>
-                  <External href={run.url}>{run.name}</External> · {run.state} ·{' '}
-                  {board.meta.factory.ignoredCiChecks?.includes(run.name) && 'Ignored for CI · '}
-                  {pr
-                    ? checkHeadLabel(pr, run.comparison)
-                    : `Head ${run.comparison.headOid.slice(0, 7)} · base ${run.comparison.baseOid?.slice(0, 7) ?? 'unknown'}`}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>Check runs unavailable: {details.checkRuns.reason}</p>
-          )}
-        </>
-      )}
+      <VersionedDetailEvidence
+        error={error}
+        details={details}
+        pr={pr}
+        ignored={board.meta.factory.ignoredCiChecks}
+      />
+      <DetailActions board={board} item={item} factory={factory} native={native} />
+    </Panel>
+  );
+}
+type Relationship = Board['entities']['relationships'][keyof Board['entities']['relationships']];
+type PrerequisiteRelationship = Extract<Relationship, { kind: 'prerequisite' }>;
+
+function entityMetadataHref(entity: ReturnType<typeof subject> | undefined) {
+  return entity?.metadata.state === 'known' ? entity.metadata.value.url : null;
+}
+
+function DetailPrerequisites({ board, item }: { board: Board; item: WorkItem }) {
+  const issues = issueIds(item);
+  const prerequisites = Object.values(board.entities.relationships).filter(
+    (edge): edge is PrerequisiteRelationship =>
+      edge.kind === 'prerequisite' && issues.includes(edge.dependantIssueId)
+  );
+  if (!prerequisites.length) return null;
+  return (
+    <section>
+      <h3>Prerequisites</h3>
+      <ul>
+        {prerequisites.map((edge) => (
+          <PrerequisiteRow
+            key={edge.id}
+            edge={edge}
+            issue={board.entities.issues[edge.prerequisiteIssueId]}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function PrerequisiteRow({
+  edge,
+  issue,
+}: {
+  edge: PrerequisiteRelationship;
+  issue: Issue | undefined;
+}) {
+  return (
+    <li>
+      <External href={entityMetadataHref(issue)}>
+        #{issue?.number} {title(issue)}
+      </External>{' '}
+      · {edge.satisfaction.state}
+      {'reasons' in edge.satisfaction &&
+        edge.satisfaction.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
+    </li>
+  );
+}
+
+function VersionedDetailEvidence({
+  error,
+  details,
+  pr,
+  ignored,
+}: {
+  error: string;
+  details: FactoryV2ItemDetails | undefined;
+  pr: PullRequest | undefined;
+  ignored: readonly string[] | undefined;
+}) {
+  if (error) return <p role="alert">{error}</p>;
+  if (!details) return <p role="status">Loading versioned details…</p>;
+  return (
+    <>
+      {details.questions.map((q) => (
+        <p key={`${q.jobId}:${q.id}`}>{q.text}</p>
+      ))}
+      <VersionedCheckRuns checks={details.checkRuns} pr={pr} ignored={ignored} />
+    </>
+  );
+}
+
+type VersionedChecks = FactoryV2ItemDetails['checkRuns'];
+type VersionedCheck = Extract<VersionedChecks, { state: 'known' }>['value'][number];
+
+function VersionedCheckRuns({
+  checks,
+  pr,
+  ignored,
+}: {
+  checks: VersionedChecks;
+  pr: PullRequest | undefined;
+  ignored: readonly string[] | undefined;
+}) {
+  if (checks.state !== 'known') return <p>Check runs unavailable: {checks.reason}</p>;
+  return (
+    <ul>
+      {checks.value.map((run) => (
+        <VersionedCheckRow key={run.id} run={run} pr={pr} ignored={ignored} />
+      ))}
+    </ul>
+  );
+}
+
+function VersionedCheckRow({
+  run,
+  pr,
+  ignored,
+}: {
+  run: VersionedCheck;
+  pr: PullRequest | undefined;
+  ignored: readonly string[] | undefined;
+}) {
+  return (
+    <li>
+      <External href={run.url}>{run.name}</External> · {run.state} ·{' '}
+      {ignored?.includes(run.name) && 'Ignored for CI · '}
+      {versionedComparisonLabel(pr, run.comparison)}
+    </li>
+  );
+}
+
+function versionedComparisonLabel(
+  pr: PullRequest | undefined,
+  comparison: VersionedCheck['comparison']
+) {
+  if (pr) return checkHeadLabel(pr, comparison);
+  const base = comparison.baseOid?.slice(0, 7) ?? 'unknown';
+  return `Head ${comparison.headOid.slice(0, 7)} · base ${base}`;
+}
+
+function detailCommand(kind: Action['kind']): kind is 'resume' | 'retry' | 'cancel' {
+  return kind === 'resume' || kind === 'retry' || kind === 'cancel';
+}
+
+function DetailActions({
+  board,
+  item,
+  factory,
+  native,
+}: {
+  board: Board;
+  item: WorkItem;
+  factory: Factory;
+  native: boolean;
+}) {
+  return (
+    <>
       {item.actionIds.some((id) => board.entities.actions[id]?.kind === 'retry') && (
         <p>{retryExplanation}</p>
       )}
       <div className="fc-panel-actions">
         <Threads board={board} item={item} native={native} />
         {item.actionIds.map((id) => {
-          const a = board.entities.actions[id];
+          const action = board.entities.actions[id];
+          if (!action || !detailCommand(action.kind)) return null;
+          const kind = action.kind;
           return (
-            a &&
-            (a.kind === 'resume' || a.kind === 'retry' || a.kind === 'cancel') && (
-              <ActionButton
-                key={id}
-                action={a}
-                busy={factory.commandsBlocked}
-                label={actionLabel(board, item, a)}
-                onClick={() =>
-                  void factory.submit(a, {
-                    kind: a.kind === 'resume' ? 'resume' : a.kind === 'retry' ? 'retry' : 'cancel',
-                    payload: {},
-                  })
-                }
-              />
-            )
+            <ActionButton
+              key={id}
+              action={action}
+              busy={factory.commandsBlocked}
+              label={actionLabel(board, item, action)}
+              onClick={() => void factory.submit(action, { kind, payload: {} })}
+            />
           );
         })}
       </div>
-    </Panel>
+    </>
   );
 }
+
 export function Plan({
   board,
   client,

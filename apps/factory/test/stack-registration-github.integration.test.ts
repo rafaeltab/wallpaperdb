@@ -10,6 +10,7 @@ const group = (number: number, members: readonly number[]) => ({
   pull_requests: members.map((number) => ({ number })),
 });
 type Registration = ReturnType<typeof scheduledStackRegistrations>;
+type Publication = Parameters<Registration['schedule']>[0];
 
 async function withPublication(
   options: {
@@ -20,10 +21,12 @@ async function withPublication(
     nativeParent?: boolean;
   },
   verify: (fixture: {
-    register: () => Promise<'registered' | 'standalone' | 'unregistered' | 'scheduled'>;
+    register: (
+      publication?: Publication
+    ) => Promise<'registered' | 'standalone' | 'unregistered' | 'scheduled'>;
     writes: () => Promise<number>;
     hostedGroups: () => Promise<unknown>;
-    publication: Parameters<Registration['schedule']>[0];
+    publication: Publication;
     readGitHub: Awaited<ReturnType<typeof protocol>>['readGitHub'];
   }) => Promise<void>
 ) {
@@ -87,7 +90,7 @@ async function withPublication(
     await verify({
       publication,
       readGitHub: host.readGitHub,
-      register: () => Effect.runPromise(registerStack(publication)),
+      register: (expected = publication) => Effect.runPromise(registerStack(expected)),
       writes: async () =>
         (await host.calls()).filter(
           ({ binary, args }: { binary: string; args: string[] }) =>
@@ -153,6 +156,37 @@ it('accepts a manually registered stack with the correct order', async () => {
   );
 });
 
+it('leaves a stack alone when another PR separates the parent and topic', async () => {
+  await withPublication({ groups: [group(42, [101, 103, 102])] }, async ({ register, writes }) => {
+    expect(await register()).toBe('unregistered');
+    expect(await writes()).toBe(0);
+  });
+});
+
+it.each([
+  { reason: 'the parent has a higher member', groups: [group(42, [101, 103])] },
+  {
+    reason: 'the parent belongs to multiple stacks',
+    groups: [group(42, [100, 101]), group(43, [99, 101])],
+  },
+])('does not append when $reason', async ({ groups }) => {
+  await withPublication({ groups }, async ({ register, writes }) => {
+    expect(await register()).toBe('unregistered');
+    expect(await writes()).toBe(0);
+  });
+});
+
+it('rejects adjacent membership when the topic branch differs from the publication', async () => {
+  await withPublication(
+    { groups: [group(42, [101, 102])] },
+    async ({ register, publication, writes }) => {
+      const expected = { ...publication, topic: { ...publication.topic, branch: 'other-topic' } };
+      expect(await register(expected)).toBe('unregistered');
+      expect(await writes()).toBe(0);
+    }
+  );
+});
+
 it('accepts confirmed membership after a lost response and a later push to the topic', async () => {
   await withPublication(
     { lose: 'group', advancedTopicHead: 'b'.repeat(40) },
@@ -162,6 +196,14 @@ it('accepts confirmed membership after a lost response and a later push to the t
       expect(await writes()).toBe(1);
     }
   );
+});
+
+it('does not create a stack when the topic has moved since publication', async () => {
+  await withPublication({}, async ({ register, publication, writes }) => {
+    const expected = { ...publication, topic: { ...publication.topic, head: 'b'.repeat(40) } };
+    expect(await register(expected)).toBe('unregistered');
+    expect(await writes()).toBe(0);
+  });
 });
 
 it('retries a rejected registration while the PRs still form the same stack', async () => {

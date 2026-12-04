@@ -23,7 +23,7 @@ import {
   LocalSnapshot,
 } from '../capabilities/observe/index.js';
 import { resolve } from 'node:path';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Effect, Exit, Layer, ManagedRuntime, Scope } from 'effect';
 import { z } from 'zod';
 import {
   AgentReconciliationPolicy,
@@ -92,6 +92,7 @@ import {
   githubPlanning,
   githubObservations,
   githubRequests,
+  scheduleStackRegistration,
   githubPermissionObservations,
   githubRebaseHosting,
   verifyCiRepairComparison,
@@ -235,6 +236,11 @@ export async function startFactory(
       signal: requests.signal,
     });
     startupCleanup.push(() => github.drain());
+    const stackRegistrations = await Effect.runPromise(Scope.make());
+    const registerStack = scheduleStackRegistration(github, stackRegistrations);
+    const closeStackRegistrations = () =>
+      Effect.runPromise(Scope.close(stackRegistrations, Exit.void));
+    startupCleanup.push(closeStackRegistrations);
     await command('git', ['cat-file', '-e', `${configuration.FACTORY_BASE}^{commit}`], project);
     const help = await command(
       configuration.FACTORY_T3_BINARY,
@@ -334,6 +340,7 @@ export async function startFactory(
     ): Parameters<typeof githubIssues>[0] => ({
       project,
       read,
+      registerStack,
       ignoredCiChecks,
       ciEvidence,
       ciRevision: scheduleStore.revision,
@@ -952,6 +959,7 @@ export async function startFactory(
             clearTimeout(deadline);
             requests.abort();
             await Promise.allSettled([
+              closeStackRegistrations(),
               github.drain(),
               runtime.dispose(),
               observerRuntime.dispose(),

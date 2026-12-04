@@ -187,6 +187,39 @@ async function exercise(
     };
     const publishedA = await publish(owner(a), 101, 'A');
     const publishedB = await publish(owner(b), 102, 'B');
+    let thirdHead: string | undefined;
+    if (classification === 'clean') {
+      git(host.repository, 'switch', '-c', 'third', host.base);
+      await writeFile(join(host.repository, 'C.txt'), 'C');
+      git(host.repository, 'add', 'C.txt');
+      git(host.repository, 'commit', '-m', 'C');
+      thirdHead = git(host.repository, 'rev-parse', 'HEAD');
+      git(host.repository, 'push', 'origin', 'third');
+      git(host.repository, 'switch', 'main');
+      const current = await readState();
+      expect(
+        await Effect.runPromise(
+          schedule.save({
+            ...current,
+            revision: current.revision + 1,
+            actions: [
+              ...(current.actions ?? []),
+              {
+                state: 'queued',
+                action: {
+                  id: 'extend-stack',
+                  kind: 'rebase',
+                  reason: 'Put C on the published rebase of B',
+                  dependsOn: ['stack'],
+                  topic: { kind: 'pr', pr: 103, head: thirdHead },
+                  destination: { kind: 'action', id: 'stack' },
+                },
+              },
+            ],
+          })
+        )
+      ).toBe(true);
+    }
     const originalHeads = { 101: publishedA.commit, 102: publishedB.commit };
     const provider = {
       ...settings,
@@ -203,7 +236,7 @@ async function exercise(
             omitRecoveryClassification: classification === 'unclassified',
           }),
       overrides: { status: 'completed' },
-      ...(classification === 'clean' && { hold: 'group' }),
+      ...(classification === 'clean' && { holds: ['group', 'confirm-group'] }),
       pendingChecks: { 101: 'always' as const, 102: 'rewritten' as const },
       join: {
         blockers: [],
@@ -214,6 +247,7 @@ async function exercise(
         prs: {
           101: { branch: publishedA.branch, base: 'main' },
           102: { branch: publishedB.branch, base: 'main' },
+          ...(thirdHead && { 103: { branch: 'third', base: 'main', observeRemoteBase: true } }),
         },
       },
     };
@@ -260,11 +294,36 @@ async function exercise(
     if (classification === 'clean') {
       try {
         await vi.waitFor(async () => {
-          expect(await readFile(join(host.directory, 'held'), 'utf8')).toBe('group');
+          expect(await readFile(join(host.directory, 'held-group'), 'utf8')).toBe('group');
         }, options);
         expect(await action('stack')).toMatchObject({ state: 'published', result: { pr: 102 } });
+        await vi.waitFor(
+          async () => {
+            expect(await action('extend-stack')).toMatchObject({
+              state: 'running',
+              progress: { phase: 'replayed' },
+            });
+          },
+          { ...options, timeout: 8000 }
+        );
+        await writeFile(join(host.directory, 'release-group'), '');
+        await vi.waitFor(async () => {
+          expect(await readFile(join(host.directory, 'held-confirm-group'), 'utf8')).toBe(
+            'confirm-group'
+          );
+          expect(await action('extend-stack')).toMatchObject({
+            state: 'published',
+            result: { pr: 103 },
+          });
+        }, options);
+        expect(
+          (await host.calls()).some(({ args }) =>
+            args.includes('repos/rafaeltab/wallpaperdb/stacks?pull_request=103')
+          )
+        ).toBe(false);
       } finally {
-        await writeFile(join(host.directory, 'release'), '');
+        await writeFile(join(host.directory, 'release-group'), '');
+        await writeFile(join(host.directory, 'release-confirm-group'), '');
       }
     }
     const rewritten = await vi.waitFor(async () => {
@@ -315,7 +374,14 @@ async function exercise(
       const observed = JSON.parse(await readFile(hostedPath, 'utf8'));
       expect(observed.prs['102'].base).toBe(publishedA.branch);
       expect(observed.groups).toEqual([
-        { number: 900, pull_requests: [{ number: 101 }, { number: 102 }] },
+        {
+          number: 900,
+          pull_requests: [
+            { number: 101 },
+            { number: 102 },
+            ...(thirdHead ? [{ number: 103 }] : []),
+          ],
+        },
       ]);
       return observed;
     }, postRestartOptions);

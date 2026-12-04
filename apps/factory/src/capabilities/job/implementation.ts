@@ -141,38 +141,18 @@ export const JobLive = Layer.effect(
         };
         return yield* Effect.gen(function* () {
           const before = yield* store.readControl();
-          if (before.released) {
-            const status = releasedStatus(intent, before, yield* time.now());
-            if (reporting) yield* reporting.observed(generation, status);
-            return status;
-          }
-          if (
-            intent.actionId &&
-            !before.ownership &&
-            (yield* store.launchClaim?.() ?? Effect.succeed('unclaimed')) === 'rejected'
-          ) {
-            const status = {
-              kind: 'job' as const,
-              intent,
-              execution: { kind: 'absent' as const },
-              elapsedMs: Math.max(0, (yield* time.now()) - intent.createdAt),
-              launchRejected: true,
-            };
-            if (reporting) yield* reporting.observed(generation, status);
-            return status;
+          const terminal = yield* retainedTerminalStatus({
+            intent,
+            control: before,
+            store,
+            execution,
+            time,
+          });
+          if (terminal) {
+            if (reporting) yield* reporting.observed(generation, terminal);
+            return terminal;
           }
           const activeIntent = attemptIntent(intent, before.restart?.index ?? 0);
-          if (before.retirement) {
-            const status = retiredStatus(
-              { ...intent, branch: activeIntent.branch },
-              before,
-              before.retirement,
-              yield* time.now()
-            );
-            yield* execution.release?.(activeIntent) ?? Effect.void;
-            if (reporting) yield* reporting.observed(generation, status);
-            return status;
-          }
           const latestStage = yield* currentStage(store);
           const owningStage =
             latestStage && latestStage.index >= (before.restart?.index ?? 0) ? latestStage : null;
@@ -209,18 +189,14 @@ export const JobLive = Layer.effect(
           // Backfill existing publications from the issue adapter, including failed CI.
           // This association is ownership evidence and does not assert readiness.
           let observedPublication = before.publication?.url;
-          if (
-            !cancelled &&
-            !observedPublication &&
-            owningStage &&
-            ['publication', 'babysitting', 'ci'].includes(owningStage.stage) &&
-            !(yield* store.readControl()).ownership?.prUrl
-          ) {
-            const publication = yield* issues.pullRequest(
+          if (!cancelled && !observedPublication) {
+            const publication = yield* backfillObservedPublication(
+              store,
+              issues,
               activeIntent,
-              activeIntent.actionId ? 'comparison' : undefined
+              owningStage
             );
-            if (publication.kind === 'found') {
+            if (publication) {
               observedPublication = publication.url;
               if (observedOwnership) observedOwnership.prUrl = publication.url;
             }
@@ -863,6 +839,67 @@ function retainOwnership(
 
 export function trustedAuthor(author: string) {
   return ['rafaeltab', 'zero-two-rafaeltab'].includes(author);
+}
+
+function retainedTerminalStatus({
+  intent,
+  control,
+  store,
+  execution,
+  time,
+}: {
+  intent: Intent;
+  control: Control;
+  store: JobStore;
+  execution: Execution;
+  time: Time;
+}): Effect.Effect<ObservedJob | undefined, Unavailable> {
+  return Effect.gen(function* () {
+    if (control.released) return releasedStatus(intent, control, yield* time.now());
+    if (yield* rejectedUnownedLaunch(intent, control, store)) {
+      return {
+        kind: 'job',
+        intent,
+        execution: { kind: 'absent' },
+        elapsedMs: Math.max(0, (yield* time.now()) - intent.createdAt),
+        launchRejected: true,
+      };
+    }
+    if (!control.retirement) return undefined;
+    const activeIntent = attemptIntent(intent, control.restart?.index ?? 0);
+    const status = retiredStatus(
+      { ...intent, branch: activeIntent.branch },
+      control,
+      control.retirement,
+      yield* time.now()
+    );
+    yield* execution.release?.(activeIntent) ?? Effect.void;
+    return status;
+  });
+}
+
+function rejectedUnownedLaunch(intent: Intent, control: Control, store: JobStore) {
+  if (!intent.actionId || control.ownership) return Effect.succeed(false);
+  return (store.launchClaim?.() ?? Effect.succeed('unclaimed')).pipe(
+    Effect.map((claim) => claim === 'rejected')
+  );
+}
+
+function backfillObservedPublication(
+  store: JobStore,
+  issues: Issues,
+  intent: Intent,
+  stage: StageRequest | null
+) {
+  return Effect.gen(function* () {
+    if (!stage || !['publication', 'babysitting', 'ci'].includes(stage.stage)) return undefined;
+    if ((yield* store.readControl()).ownership?.prUrl) return undefined;
+    const publication = yield* issues.pullRequest(
+      intent,
+      intent.actionId ? 'comparison' : undefined
+    );
+    return publication.kind === 'found' ? publication : undefined;
+  });
 }
 
 function reportProvisionalJob({

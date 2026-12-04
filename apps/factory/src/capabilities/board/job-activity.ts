@@ -90,7 +90,7 @@ export function appendPublicationActivities(
     const control = input.localWork.find((work) => work.intent?.id === job.intent.id)?.control;
     const delivery = job.delivery;
     if (
-      publicationBlocked(control, job.stageIndex) ||
+      stageActivityBlocked(control, job.stageIndex) ||
       !publishingDelivery(delivery, restackPRs) ||
       !publishingExecution(job)
     )
@@ -111,7 +111,7 @@ export function appendPublicationActivities(
   }
 }
 
-function publicationBlocked(control: Control | undefined, stageIndex: Job['stageIndex']) {
+export function stageActivityBlocked(control: Control | undefined, stageIndex: Job['stageIndex']) {
   return (
     control &&
     (control.cancelled ||

@@ -3,6 +3,15 @@ import type { ScheduleSnapshot } from '../observe/index.js';
 import type { Action, ActionKind, BoardSnapshot, ItemDetails } from './model.js';
 import { entity, jobId, version } from './values.js';
 import type { RetryTarget } from './contract.js';
+type MakeAction = (
+  kind: ActionKind,
+  targetId: Action['targetId'],
+  available: boolean,
+  message: string,
+  basis: unknown
+) => Action['id'];
+type Factory = BoardSnapshot['meta']['factory'];
+
 export function actions(
   snapshot: BoardSnapshot,
   input: ScheduleSnapshot,
@@ -10,13 +19,7 @@ export function actions(
   retryTargets: Readonly<Record<string, RetryTarget>>
 ): BoardSnapshot {
   const result: Record<Action['id'], Action> = {};
-  const make = (
-    kind: ActionKind,
-    targetId: Action['targetId'],
-    available: boolean,
-    message: string,
-    basis: unknown
-  ) => {
+  const make: MakeAction = (kind, targetId, available, message, basis) => {
     const id = `action:${kind}/${targetId}` as const;
     const permissionsBlocked =
       input.permissions?.automationBlocked &&
@@ -42,8 +45,34 @@ export function actions(
     return id;
   };
   const factory = snapshot.meta.factory;
+  const actionIds = factoryActions(snapshot, input.state, make);
+  const workerCapacity = hasWorkerCapacity(factory);
+  issueStartActions(snapshot, input.state.revision, workerCapacity, make);
+  for (const admission of input.state.admissions) {
+    jobActions(admission.issue, input, retryTargets, workerCapacity, make);
+  }
+  return {
+    ...snapshot,
+    meta: {
+      ...snapshot.meta,
+      factory: entity({ ...factory, actionIds }),
+    },
+    entities: {
+      ...snapshot.entities,
+      actions: result,
+      items: itemsWithActions(snapshot, details, result),
+    },
+  };
+}
+
+function factoryActions(
+  snapshot: BoardSnapshot,
+  state: ScheduleSnapshot['state'],
+  make: MakeAction
+) {
+  const factory = snapshot.meta.factory;
   const configure = make('configure', factory.id, true, '', {
-    revision: input.state.controlsRevision ?? input.state.revision,
+    revision: state.controlsRevision ?? state.revision,
     planning: factory.planning,
   });
   const acknowledge = make(
@@ -61,68 +90,101 @@ export function actions(
     factory.id,
     !currentPlan || currentPlan.phase === 'succeeded' || currentPlan.phase === 'failed',
     'A planning attempt is outstanding.',
-    input.state.revision
+    state.revision
   );
-  const capacity =
+  return [configure, preview, acknowledge];
+}
+
+function hasWorkerCapacity(factory: Factory) {
+  return (
     !factory.paused &&
     (factory.concurrency.limit.kind === 'unlimited' ||
-      factory.concurrency.occupied < factory.concurrency.limit.maximum) &&
-    (factory.admission.limit.kind === 'unlimited' ||
-      factory.admission.consumed < factory.admission.limit.maximum);
+      factory.concurrency.occupied < factory.concurrency.limit.maximum)
+  );
+}
+
+function issueStartActions(
+  snapshot: BoardSnapshot,
+  revision: number,
+  workerCapacity: boolean,
+  make: MakeAction
+) {
+  const { admission } = snapshot.meta.factory;
+  const capacity =
+    workerCapacity &&
+    (admission.limit.kind === 'unlimited' || admission.consumed < admission.limit.maximum);
   for (const i of Object.values(snapshot.entities.issues))
     make(
       'start',
       i.id,
       capacity && i.eligibility.state === 'allowed',
       'Issue eligibility, capacity, pause or admission allowance prevents start.',
-      { revision: input.state.revision, eligibility: i.eligibility, version: i.version }
+      { revision, eligibility: i.eligibility, version: i.version }
     );
-  for (const admission of input.state.admissions) {
-    const current = input.jobs.find((j) => j.kind === 'job' && j.intent.issue === admission.issue);
-    const work = input.localWork.find((w) => w.intent?.issue === admission.issue);
-    const id = jobId(admission.issue);
-    const cancelled = work?.control.cancelled;
-    const retryTarget = retryTargets[`action:retry/${id}`];
-    const retryCapacity =
-      !factory.paused &&
-      (factory.concurrency.limit.kind === 'unlimited' ||
-        factory.concurrency.occupied < factory.concurrency.limit.maximum) &&
-      !(input.state.resuming ?? []).some((claim) => claim.issue === admission.issue);
-    make(
-      'retry',
-      id,
-      !!retryTarget && !cancelled && retryCapacity,
-      retryTarget
-        ? 'Pause, capacity or retained launch responsibility prevents retry.'
-        : 'No confirmed unsuccessful implementation attempt is available to retry.',
-      retryTarget
-    );
-    make(
-      'cancel',
-      id,
-      current?.kind === 'job' && !cancelled,
-      'No observed cancellable owning job.',
-      { job: work?.intent?.id, control: work?.control.revision }
-    );
-    make(
-      'resume',
-      id,
-      current?.kind === 'job' && !!current.resume && !cancelled,
-      'No current continuation is available.',
-      {
-        job: work?.intent?.id,
-        control: work?.control.revision,
-        resume: current?.kind === 'job' ? current.resume : null,
-      }
-    );
-  }
-  const items = Object.fromEntries(
+}
+
+function jobActions(
+  issue: number,
+  input: ScheduleSnapshot,
+  retryTargets: Readonly<Record<string, RetryTarget>>,
+  workerCapacity: boolean,
+  make: MakeAction
+) {
+  const current = input.jobs.find((job) => job.kind === 'job' && job.intent.issue === issue);
+  const work = input.localWork.find((local) => local.intent?.issue === issue);
+  const id = jobId(issue);
+  const cancelled = work?.control.cancelled;
+  const retryCapacity =
+    workerCapacity && !(input.state.resuming ?? []).some((claim) => claim.issue === issue);
+  retryAction(id, retryTargets[`action:retry/${id}`], !cancelled && retryCapacity, make);
+  continuationActions(id, current, work, make);
+}
+
+function continuationActions(
+  id: ReturnType<typeof jobId>,
+  current: ScheduleSnapshot['jobs'][number] | undefined,
+  work: ScheduleSnapshot['localWork'][number] | undefined,
+  make: MakeAction
+) {
+  const basis = { job: work?.intent?.id, control: work?.control.revision };
+  const cancellable = current?.kind === 'job' && !work?.control.cancelled;
+  make('cancel', id, cancellable, 'No observed cancellable owning job.', basis);
+  const resume = current?.kind === 'job' ? current.resume : null;
+  make('resume', id, cancellable && !!resume, 'No current continuation is available.', {
+    ...basis,
+    resume,
+  });
+}
+
+function retryAction(
+  id: ReturnType<typeof jobId>,
+  target: RetryTarget | undefined,
+  available: boolean,
+  make: MakeAction
+) {
+  make(
+    'retry',
+    id,
+    !!target && available,
+    target
+      ? 'Pause, capacity or retained launch responsibility prevents retry.'
+      : 'No confirmed unsuccessful implementation attempt is available to retry.',
+    target
+  );
+}
+
+function itemsWithActions(
+  snapshot: BoardSnapshot,
+  details: Readonly<Record<string, ItemDetails>>,
+  actions: Readonly<Record<Action['id'], Action>>
+) {
+  return Object.fromEntries(
     Object.values(snapshot.entities.items).map((item) => {
       const targets = [
         ...(item.subject.kind === 'issue' ? [item.subject.issueId] : []),
         ...item.jobIds,
       ];
-      const actionIds = Object.values(result)
+      const actionIds = Object.values(actions)
         .filter((a) => targets.some((t) => t === a.targetId))
         .map((a) => a.id);
       const pr =
@@ -145,12 +207,4 @@ export function actions(
       ];
     })
   );
-  return {
-    ...snapshot,
-    meta: {
-      ...snapshot.meta,
-      factory: entity({ ...factory, actionIds: [configure, preview, acknowledge] }),
-    },
-    entities: { ...snapshot.entities, actions: result, items },
-  };
 }

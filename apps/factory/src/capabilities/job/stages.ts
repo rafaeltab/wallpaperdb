@@ -241,34 +241,9 @@ function readiness(
     const evidence = publication ? yield* execution.inspectStage(intent, publication) : null;
     const pr = yield* issues.pullRequest(intent);
     const retained = (yield* store.readControl()).prerequisite;
-    const cached = retainedAssociation(retained, pr);
-    const fresh = publicationMatches(evidence, accepted, pr, !!observation?.manual);
-    // A fresh fully checked/reviewed/published state can update readiness after
-    // manual work. The accepted stage journal remains immutable and never rewinds.
-    const commit = fresh && evidence ? evidence.commit : accepted.commit;
-    const verifiedCommit =
-      pr.kind === 'found' && retained?.url === pr.url && retained.base === pr.base
-        ? retained.commit
-        : accepted.commit;
-    const unchanged =
-      observation?.manual &&
-      evidence?.worktreeClean === true &&
-      evidence.idle !== false &&
-      !evidence.responseObserved &&
-      evidence.commit === verifiedCommit &&
-      pr.kind === 'found' &&
-      pr.commit === verifiedCommit &&
-      ['completed', 'idle'].includes(observation.status);
-    const ownerActive =
-      observation &&
-      !['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-        observation.status
-      );
-    const matches = fresh || !!unchanged || (!observation?.manual && !ownerActive && cached);
-    if (
-      (pr.kind === 'found' && pr.manualRecovery) ||
-      (manualReplay(pr, commit, cached) && !observation?.manual)
-    )
+    const evaluated = assessPublicationEvidence(accepted, evidence, pr, retained, observation);
+    const { cached, commit, matches } = evaluated;
+    if (publicationNeedsManualRecovery(pr, commit, cached, observation))
       return {
         stage: 'ci' as const,
         commit: accepted.commit,
@@ -299,31 +274,115 @@ function readiness(
         pr,
       };
     }
-    const pending = maintenanceDelivery(pr, commit);
-    const result = pending ?? observedReadiness(pr, matches, commit);
-    if (
-      (matches || pending !== null) &&
-      !ownerActive &&
-      pr.kind === 'found' &&
-      !result.ready &&
-      !result.landed &&
-      !pr.manualRecovery
-    )
-      return {
-        ...result,
-        activity: 'waiting-for-ci' as const,
-        // The separate repair action takes over the slot for this failed comparison.
-        ...(pr.managedRebase && pr.ci?.failed && { active: false }),
-        // A retained ready publication ends the original interval. Its later rerun has no known start.
-        waitStartedAt:
-          pr.commit === accepted.commit &&
-          !observation?.manual &&
-          !(retained?.url === pr.url && retained.commit === pr.commit && retained.base === pr.base)
-            ? accepted.ciStartedAt
-            : undefined,
-      };
-    return result;
+    return projectCiDelivery(pr, evaluated, accepted, retained, observation);
   });
+}
+
+type ReadinessObservation = Extract<Observation, { kind: 'found' }>;
+
+function publicationNeedsManualRecovery(
+  pr: PullRequestObservation,
+  commit: string,
+  cached: boolean,
+  observation: ReadinessObservation | undefined
+) {
+  return (
+    (pr.kind === 'found' && pr.manualRecovery) ||
+    (manualReplay(pr, commit, cached) && !observation?.manual)
+  );
+}
+
+function assessPublicationEvidence(
+  accepted: StageRequest,
+  evidence: StageEvidence | null,
+  pr: PullRequestObservation,
+  retained: Control['prerequisite'],
+  observation: ReadinessObservation | undefined
+) {
+  const cached = retainedAssociation(retained, pr);
+  const fresh = publicationMatches(evidence, accepted, pr, !!observation?.manual);
+  // A fresh fully checked/reviewed/published state can update readiness after
+  // manual work. The accepted stage journal remains immutable and never rewinds.
+  const commit = fresh && evidence ? evidence.commit : accepted.commit;
+  const unchanged = unchangedManualPublication(accepted, evidence, pr, retained, observation);
+  const ownerActive =
+    observation &&
+    !['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
+      observation.status
+    );
+  const matches = fresh || !!unchanged || (!observation?.manual && !ownerActive && cached);
+  return { cached, commit, matches, ownerActive };
+}
+
+function unchangedManualPublication(
+  accepted: StageRequest,
+  evidence: StageEvidence | null,
+  pr: PullRequestObservation,
+  retained: Control['prerequisite'],
+  observation: ReadinessObservation | undefined
+) {
+  const verifiedCommit =
+    pr.kind === 'found' && sameRetainedPublication(pr, retained)
+      ? retained.commit
+      : accepted.commit;
+  return (
+    observation?.manual &&
+    evidence?.worktreeClean === true &&
+    evidence.idle !== false &&
+    !evidence.responseObserved &&
+    evidence.commit === verifiedCommit &&
+    pr.kind === 'found' &&
+    pr.commit === verifiedCommit &&
+    ['completed', 'idle'].includes(observation.status)
+  );
+}
+
+function projectCiDelivery(
+  pr: PullRequestObservation,
+  { commit, matches, ownerActive }: ReturnType<typeof assessPublicationEvidence>,
+  accepted: StageRequest,
+  retained: Control['prerequisite'],
+  observation: ReadinessObservation | undefined
+) {
+  const pending = maintenanceDelivery(pr, commit);
+  const result = pending ?? observedReadiness(pr, matches, commit);
+  if (
+    (matches || pending !== null) &&
+    !ownerActive &&
+    pr.kind === 'found' &&
+    !result.ready &&
+    !result.landed &&
+    !pr.manualRecovery
+  )
+    return {
+      ...result,
+      activity: 'waiting-for-ci' as const,
+      // The separate repair action takes over the slot for this failed comparison.
+      ...(pr.managedRebase && pr.ci?.failed && { active: false }),
+      // A retained ready publication ends the original interval. Its later rerun has no known start.
+      waitStartedAt: originalCiWaitStart(accepted, pr, retained, observation),
+    };
+  return result;
+}
+
+function originalCiWaitStart(
+  accepted: StageRequest,
+  pr: Extract<PullRequestObservation, { kind: 'found' }>,
+  retained: Control['prerequisite'],
+  observation: ReadinessObservation | undefined
+) {
+  return pr.commit === accepted.commit &&
+    !observation?.manual &&
+    !(sameRetainedPublication(pr, retained) && retained.commit === pr.commit)
+    ? accepted.ciStartedAt
+    : undefined;
+}
+
+function sameRetainedPublication(
+  pr: Extract<PullRequestObservation, { kind: 'found' }>,
+  retained: Control['prerequisite']
+): retained is NonNullable<Control['prerequisite']> {
+  return retained?.url === pr.url && retained.base === pr.base;
 }
 
 function retainPublication(

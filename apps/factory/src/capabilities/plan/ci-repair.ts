@@ -990,6 +990,114 @@ export function reconcileCiRepairs(
           true
         );
     });
+  const parkRepair = (action: CiRepairAction) =>
+    replace(action.id, (current) =>
+      current.map((record) =>
+        record.state === 'running' && record.action.id === action.id
+          ? { ...record, state: 'queued' }
+          : record
+      )
+    );
+  const reconcileStoppedRepair = (
+    publication: RepairSource,
+    action: CiRepairAction,
+    outcome: Extract<Effect.Success<ReturnType<ActionRunner['runRepair']>>, { kind: 'stopped' }>
+  ) =>
+    Effect.gen(function* () {
+      const { id: source, comparison } = publication;
+      const { head } = comparison;
+      // A stopped worker may have pushed after the preflight read.
+      const beforeFinal = yield* store.read();
+      const attempt = latestAttempt(repairsFor(beforeFinal.actions ?? [], source), head);
+      if (attempt?.state !== 'running' || attempt.action.id !== action.id) return;
+      const finalProbe = yield* beginPassProbe(publication, attempt);
+      const final = yield* runner.observeRepair(comparison, action).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning('Stopped repair needs another CI observation', {
+            id: action.id,
+            operation: error.operation,
+          }).pipe(Effect.as(undefined))
+        )
+      );
+      const finalFailure = observedRepairFailure(final);
+      if (final?.kind === 'superseded') {
+        if (final.live && finalFailure)
+          yield* replace(
+            action.id,
+            (records, revision, _, ignored) =>
+              retainSupersededFailure(records, comparison, final, revision, ignored),
+            true
+          );
+        yield* parkRepair(action);
+        return;
+      }
+      const retainFinal = (
+        records: readonly ActionRecord[],
+        revision: number,
+        ignored: readonly string[],
+        stop: boolean
+      ) => {
+        if (!finalFailure) return records;
+        const checks = finalFailure.checks.filter((name) => !ignored.includes(name));
+        if (!checks.length) return records;
+        const selected = repairSources(records).get(action.pr);
+        const attempt = probeRecord(records, publication);
+        if (
+          !sameRepairSource(selected, publication) ||
+          attempt?.state !== 'running' ||
+          attempt.action.id !== action.id
+        ) {
+          if (stop) return records;
+          return (
+            retainScopedFailure(
+              records,
+              selected,
+              { ...comparison, ...finalFailure, checks },
+              revision,
+              {
+                source: publication,
+                verifiedAction: workerVerifiedCi(final) ? action.id : undefined,
+              }
+            ) ?? records
+          );
+        }
+        const failure = { head: finalFailure.head, checks };
+        const retained =
+          failure.head === head
+            ? recordFailure(records, publication, { ...comparison, checks }, revision, ignored).plan
+            : recordAdvancedFailure(records, action, failure, revision, workerVerifiedCi(final));
+        return stop
+          ? stopRepair(retained, action, outcome.attemptedChecks, failure, revision, ignored)
+          : retained;
+      };
+      if (final?.kind === 'failed') {
+        const failed = yield* replace(action.id, (records, revision, controlsRevision, ignored) => {
+          const attempt = probeRecord(records, publication);
+          if (
+            finalProbe?.controlsRevision !== controlsRevision ||
+            attempt?.state !== 'running' ||
+            attempt.action.id !== action.id ||
+            attempt.ciPassProbe !== finalProbe.revision
+          )
+            return records;
+          return retainFinal(records, revision, ignored, true);
+        });
+        if (failed) {
+          yield* runner.releaseRepair(action, comparison);
+          return;
+        }
+      }
+      if (finalFailure)
+        yield* replace(
+          action.id,
+          (records, revision, _, ignored) => retainFinal(records, revision, ignored, false),
+          true
+        );
+      const published =
+        final?.kind === 'passing' && (yield* acceptPass(publication, final, finalProbe, true));
+      if (published) yield* runner.releaseRepair(action, comparison);
+      else yield* parkRepair(action);
+    });
   return Effect.gen(function* () {
     const state = yield* store.read();
     if (state.paused) return;
@@ -1228,118 +1336,9 @@ export function reconcileCiRepairs(
                 );
               }),
           });
-          const park = () =>
-            replace(action.id, (current) =>
-              current.map((record) =>
-                record.state === 'running' && record.action.id === action.id
-                  ? { ...record, state: 'queued' }
-                  : record
-              )
-            );
-          if (outcome === 'parked') yield* park();
+          if (outcome === 'parked') yield* parkRepair(action);
           if (typeof outcome !== 'object') return;
-
-          // A stopped worker may have pushed after the preflight read.
-          const beforeFinal = yield* store.read();
-          const attempt = latestAttempt(repairsFor(beforeFinal.actions ?? [], source), head);
-          if (attempt?.state !== 'running' || attempt.action.id !== action.id) return;
-          const finalProbe = yield* beginPassProbe(publication, attempt);
-          const final = yield* runner.observeRepair(comparison, action).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning('Stopped repair needs another CI observation', {
-                id: action.id,
-                operation: error.operation,
-              }).pipe(Effect.as(undefined))
-            )
-          );
-          const finalFailure = observedRepairFailure(final);
-          if (final?.kind === 'superseded') {
-            if (final.live && finalFailure)
-              yield* replace(
-                action.id,
-                (records, revision, _, ignored) =>
-                  retainSupersededFailure(records, comparison, final, revision, ignored),
-                true
-              );
-            yield* park();
-            return;
-          }
-          const retainFinal = (
-            records: readonly ActionRecord[],
-            revision: number,
-            ignored: readonly string[],
-            stop: boolean
-          ) => {
-            if (!finalFailure) return records;
-            const checks = finalFailure.checks.filter((name) => !ignored.includes(name));
-            if (!checks.length) return records;
-            const selected = repairSources(records).get(action.pr);
-            const attempt = probeRecord(records, publication);
-            if (
-              !sameRepairSource(selected, publication) ||
-              attempt?.state !== 'running' ||
-              attempt.action.id !== action.id
-            ) {
-              if (stop) return records;
-              return (
-                retainScopedFailure(
-                  records,
-                  selected,
-                  { ...comparison, ...finalFailure, checks },
-                  revision,
-                  {
-                    source: publication,
-                    verifiedAction: workerVerifiedCi(final) ? action.id : undefined,
-                  }
-                ) ?? records
-              );
-            }
-            const failure = { head: finalFailure.head, checks };
-            const retained =
-              failure.head === head
-                ? recordFailure(records, publication, { ...comparison, checks }, revision, ignored)
-                    .plan
-                : recordAdvancedFailure(
-                    records,
-                    action,
-                    failure,
-                    revision,
-                    workerVerifiedCi(final)
-                  );
-            return stop
-              ? stopRepair(retained, action, outcome.attemptedChecks, failure, revision, ignored)
-              : retained;
-          };
-          if (final?.kind === 'failed') {
-            const failed = yield* replace(
-              action.id,
-              (records, revision, controlsRevision, ignored) => {
-                const attempt = probeRecord(records, publication);
-                if (
-                  finalProbe?.controlsRevision !== controlsRevision ||
-                  attempt?.state !== 'running' ||
-                  attempt.action.id !== action.id ||
-                  attempt.ciPassProbe !== finalProbe.revision
-                )
-                  return records;
-                return retainFinal(records, revision, ignored, true);
-              }
-            );
-            if (failed) {
-              yield* runner.releaseRepair(action, comparison);
-              return;
-            }
-          }
-          if (finalFailure)
-            yield* replace(
-              action.id,
-              (records, revision, _, ignored) => retainFinal(records, revision, ignored, false),
-              true
-            );
-          const published =
-            final?.kind === 'passing' && (yield* acceptPass(publication, final, finalProbe, true));
-          if (published) yield* runner.releaseRepair(action, comparison);
-          else yield* park();
+          yield* reconcileStoppedRepair(publication, action, outcome);
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning('CI repair outcome remains uncertain', {

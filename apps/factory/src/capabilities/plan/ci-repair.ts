@@ -694,6 +694,54 @@ function stopRepair(
     : ended;
 }
 
+function recordCurrentFailure(
+  plan: readonly ActionRecord[],
+  selected: RepairSource | undefined,
+  source: RepairSource,
+  observation: ObservedCiFailure,
+  revision: number,
+  ignored: readonly string[]
+) {
+  const current =
+    source.id === selected?.id && source.comparison.head === selected.comparison.head
+      ? plan
+      : restoreRepairSource(plan, source, revision);
+  if (source.comparison.head !== observation.head)
+    return {
+      actions: retainChangedHeadFailure(current, source, observation, revision),
+      record: undefined,
+      launchChecks: [],
+    };
+
+  const { plan: updated, record } = recordFailure(current, source, observation, revision, ignored);
+  const actions = confirmRecordedFailure(
+    plan,
+    updated,
+    source,
+    observation.observedAfterRevision,
+    revision
+  );
+  const attempted = record
+    ? attemptedRepairChecks(plan, source, passingRevisions(plan))
+    : undefined;
+  const launchChecks = attempted ? observation.checks.filter((name) => !attempted.has(name)) : [];
+  return { actions, record, launchChecks };
+}
+
+function confirmRecordedFailure(
+  plan: readonly ActionRecord[],
+  updated: readonly ActionRecord[],
+  source: RepairSource,
+  readAfter: number | undefined,
+  revision: number
+) {
+  return readAfter !== undefined &&
+    (source.confirmedRevision === undefined ||
+      (updated !== plan && source.confirmedRevision <= readAfter))
+    ? confirmRepairSource(updated, source, revision)
+    : updated;
+}
+
 /** Record an authoritative failure under the policy of the saved revision. */
 export function retainCiFailure(
   store: ScheduleStore,
@@ -776,28 +824,14 @@ export function retainCiFailure(
         continue;
       }
       if (!source || !matchesTarget) return noRepair;
-      const current =
-        source.id === selected?.id && source.comparison.head === selected.comparison.head
-          ? plan
-          : restoreRepairSource(plan, source, state.revision + 1);
-      const { plan: updated, record } =
-        source.comparison.head === observation.head
-          ? recordFailure(current, source, applicable, state.revision + 1, ignored)
-          : {
-              plan: retainChangedHeadFailure(current, source, applicable, state.revision + 1),
-              record: undefined,
-            };
-      const actions =
-        readAfter !== undefined &&
-        source.comparison.head === observation.head &&
-        (source.confirmedRevision === undefined ||
-          (updated !== plan && source.confirmedRevision <= readAfter))
-          ? confirmRepairSource(updated, source, state.revision + 1)
-          : updated;
-      const attempted = record
-        ? attemptedRepairChecks(plan, source, passingRevisions(plan))
-        : undefined;
-      const launchChecks = attempted ? checks.filter((name) => !attempted.has(name)) : [];
+      const { actions, record, launchChecks } = recordCurrentFailure(
+        plan,
+        selected,
+        source,
+        applicable,
+        state.revision + 1,
+        ignored
+      );
       if (actions === plan) return { state, record, launchChecks };
       const next = { ...state, revision: state.revision + 1, actions };
       if (yield* store.save(next)) return { state: next, record, launchChecks };

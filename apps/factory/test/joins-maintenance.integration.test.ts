@@ -356,10 +356,17 @@ async function saveLegacyClaims(root: string, key: string, branches: readonly st
   }
 }
 
-it.each(['an interrupted provider read', 'a recorded boundary problem'])(
+it.each([
+  'an interrupted provider read',
+  'a recorded boundary problem',
+  'the boundary write',
+  'the landing write',
+] as const)(
   'releases legacy maintenance claims left by %s before replay preparation',
   async (interruption) => {
-    const f = await landedFixture({ retain: false });
+    const hasBoundary =
+      interruption === 'the boundary write' || interruption === 'the landing write';
+    const f = await landedFixture({ retain: hasBoundary });
     const root = f.config.joins.directory;
     const key = createHash('sha256')
       .update(JSON.stringify([-101, 2, 3, 4]))
@@ -379,6 +386,12 @@ it.each(['an interrupted provider read', 'a recorded boundary problem'])(
       );
       if (interruption === 'a recorded boundary problem')
         await writeFile(join(root, key, 'boundary-problem.json'), JSON.stringify(survivors));
+      if (hasBoundary) {
+        const journal = join(root, key);
+        await unlink(join(journal, 'request.json'));
+        await unlink(join(journal, 'seed.json'));
+        if (interruption === 'the boundary write') await unlink(join(journal, 'landing.json'));
+      }
 
       const reopened = githubIssues(f.config, f.readGitHub);
       await Effect.runPromise(required(reopened.reconcile)());
@@ -396,21 +409,31 @@ it.each(['an interrupted provider read', 'a recorded boundary problem'])(
   }
 );
 
-it('keeps a legacy writer claim with a retained request guarded', async () => {
-  const f = await landedFixture({ retain: false });
-  const root = f.config.joins.directory;
-  const numbers = [2, 4];
-  const key = createHash('sha256').update(JSON.stringify(numbers)).digest('hex');
-  try {
-    await saveLegacyClaims(root, key, ['B', 'C']);
-    await writeFile(join(root, key, 'request.json'), JSON.stringify({ numbers }));
-    const pending = required(f.issues.retainedPublicationPending);
-    expect(await Effect.runPromise(pending(['B']))).toBe(true);
-    expect(await Effect.runPromise(pending(['unrelated']))).toBe(false);
-  } finally {
-    await f.close();
+it.each(['request only', 'request and ordinary join boundary'] as const)(
+  'keeps a legacy writer claim guarded after saving the %s',
+  async (prefix) => {
+    const f = await landedFixture({ retain: false });
+    const root = f.config.joins.directory;
+    const numbers = [2, 4];
+    const key = createHash('sha256').update(JSON.stringify(numbers)).digest('hex');
+    try {
+      await saveLegacyClaims(root, key, ['B', 'C']);
+      await writeFile(join(root, key, 'request.json'), JSON.stringify({ numbers }));
+      if (prefix === 'request and ordinary join boundary') {
+        const base = f.host.base;
+        await writeFile(
+          join(root, key, 'boundary.json'),
+          JSON.stringify({ base, prBase: 'main', pin: base, landed: [] })
+        );
+      }
+      const pending = required(f.issues.retainedPublicationPending);
+      expect(await Effect.runPromise(pending(['B']))).toBe(true);
+      expect(await Effect.runPromise(pending(['unrelated']))).toBe(false);
+    } finally {
+      await f.close();
+    }
   }
-});
+);
 
 it('resumes legacy maintenance interrupted between the seed and request writes', async () => {
   const f = await landedFixture();

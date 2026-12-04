@@ -48,14 +48,12 @@ async function withPublication(
           })
         ),
       writes: async () =>
-        (await host.calls())
-          .filter(
-            ({ binary, args }: { binary: string; args: string[] }) =>
-              binary === 'gh' &&
-              args.includes('POST') &&
-              args.some((arg) => arg.startsWith('repos/rafaeltab/wallpaperdb/stacks'))
-          )
-          .length,
+        (await host.calls()).filter(
+          ({ binary, args }: { binary: string; args: string[] }) =>
+            binary === 'gh' &&
+            args.includes('POST') &&
+            args.some((arg) => arg.startsWith('repos/rafaeltab/wallpaperdb/stacks'))
+        ).length,
       hostedGroups: async () =>
         JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8')).groups,
     });

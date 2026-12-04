@@ -54,7 +54,7 @@ FILTER = $(if $(PACKAGE),--filter=$(TURBO_PACKAGE))
 TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
 
 .PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-mutation \
-        format lint lint-fix check-types check run docker-status docker-run \
+        format lint lint-skills lint-fix check-types check run docker-status docker-run \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs \
         migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
         coverage coverage-tasks coverage-summary crap check-crap \
@@ -123,6 +123,9 @@ format: ## Format workspace code (optional PACKAGE)
 
 lint: ## Lint workspace code (optional PACKAGE)
 	@$(TURBO) run lint $(TURBO_FLAGS) --log-order grouped
+
+lint-skills: ## Check repository skill layout and unique names
+	@node scripts/check-skill-layout.ts
 
 lint-fix: ## Fix workspace lint issues (optional PACKAGE)
 	@$(TURBO) run lint:fix $(TURBO_FLAGS) --log-order grouped

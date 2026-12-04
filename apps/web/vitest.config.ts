@@ -9,6 +9,7 @@ import { configDefaults, type ViteUserConfig } from 'vitest/config';
 const domTests = ['test/**/*.dom.test.{ts,tsx}'];
 
 export const configuration = {
+  envDir: false,
   plugins: [TanStackRouterVite(), react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   test: {
@@ -37,6 +38,10 @@ export const configuration = {
           environment: 'jsdom',
           include: domTests,
           setupFiles: ['./test/setup.ts'],
+          env: {
+            VITE_BASE_PATH: '/web',
+            VITE_CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from('clerk.wallpaperdb.invalid$').toString('base64')}`,
+          },
         },
       },
     ],

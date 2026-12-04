@@ -99,6 +99,63 @@ function importPaths(source: import("typescript").SourceFile) {
 	return imports;
 }
 
+function runtimeReferences(source: import("typescript").SourceFile) {
+	const namespaces = new Set<string>();
+	const bindings = new Map<string, string>();
+	for (const statement of source.statements) {
+		if (
+			!ts.isImportDeclaration(statement) ||
+			!ts.isStringLiteral(statement.moduleSpecifier) ||
+			statement.moduleSpecifier.text !== "effect" ||
+			statement.importClause?.isTypeOnly
+		)
+			continue;
+		const imports = statement.importClause?.namedBindings;
+		if (!imports) continue;
+		if (ts.isNamespaceImport(imports)) namespaces.add(imports.name.text);
+		else
+			for (const binding of imports.elements)
+				if (!binding.isTypeOnly)
+					bindings.set(
+						binding.name.text,
+						(binding.propertyName ?? binding.name).text,
+					);
+	}
+
+	const references: import("typescript").Node[] = [];
+	function visit(node: import("typescript").Node) {
+		if (
+			ts.isPropertyAccessExpression(node) ||
+			ts.isElementAccessExpression(node)
+		) {
+			const target = node.expression;
+			const module = ts.isIdentifier(target)
+				? bindings.get(target.text)
+				: ts.isPropertyAccessExpression(target) &&
+						ts.isIdentifier(target.expression) &&
+						namespaces.has(target.expression.text)
+					? target.name.text
+					: undefined;
+			const member = ts.isPropertyAccessExpression(node)
+				? node.name.text
+				: ts.isStringLiteral(node.argumentExpression)
+					? node.argumentExpression.text
+					: "";
+			if (
+				(module === "ManagedRuntime" && member === "make") ||
+				(module === "Effect" &&
+					/^run(?:Fork|Callback|Promise(?:Exit)?|Sync(?:Exit)?)(?:With)?$/.test(
+						member,
+					))
+			)
+				references.push(node);
+		}
+		ts.forEachChild(node, visit);
+	}
+	if (bindings.size || namespaces.size) visit(source);
+	return references;
+}
+
 const sourceFiles = files(src);
 const graph: Map<string, string[]> = new Map(
 	sourceFiles.map((filename: string) => [filename, []]),
@@ -114,9 +171,31 @@ for (const filename of [
 		true,
 	);
 	const owner = capability(filename);
+	const isCapabilityEntry =
+		owner && filename === path.join(capabilitiesRoot, owner, "index.ts");
+	if (owner) {
+		for (const node of runtimeReferences(source)) {
+			const line =
+				source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+			errors.push(
+				`${path.relative(repo, filename)}:${line}: capabilities cannot run or construct Effect runtimes; declare effects for the caller to run`,
+			);
+		}
+	}
 	for (const { specifier, node } of importPaths(source)) {
 		const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
 		const location = `${path.relative(repo, filename)}:${line}`;
+		if (
+			isCapabilityEntry &&
+			ts.isExportDeclaration(node) &&
+			(!node.exportClause ||
+				!ts.isNamedExports(node.exportClause) ||
+				node.exportClause.elements.length === 0)
+		) {
+			errors.push(
+				`${location}: capability entry point must use explicit named exports`,
+			);
+		}
 		const resolved = ts.resolveModuleName(
 			specifier,
 			filename,
@@ -152,24 +231,8 @@ for (const filename of [
 			errors.push(
 				`${location}: ${owner} must not depend on ${path.relative(src, resolved)}`,
 			);
-		if (
-			owner &&
-			filename === path.join(capabilitiesRoot, owner, "index.ts") &&
-			ts.isExportDeclaration(node) &&
-			!node.isTypeOnly
-		) {
-			const exports =
-				node.exportClause && ts.isNamedExports(node.exportClause)
-					? node.exportClause.elements
-					: [];
-			if (exports.length === 0) {
-				errors.push(
-					`${location}: capability entry point must use explicit named exports`,
-				);
-			}
-		}
 	}
-	if (owner && filename === path.join(capabilitiesRoot, owner, "index.ts")) {
+	if (isCapabilityEntry) {
 		for (const statement of source.statements) {
 			if (
 				ts.isFunctionDeclaration(statement) ||

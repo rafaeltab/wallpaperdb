@@ -1,0 +1,30 @@
+name: Skill layout
+
+on:
+  push:
+    branches: [main]
+    paths: &skill-paths
+      - '.agents/skills/**'
+      - '.github/workflows/agent-skills.yml'
+      - 'Makefile'
+      - 'mise.toml'
+      - 'mise.lock'
+      - 'scripts/check-skill-layout.ts'
+      - 'scripts/mise-shell.sh'
+      - 'scripts/toolchain.ts'
+  pull_request:
+    paths: *skill-paths
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v5
+        with:
+          version: '2026.10.17'
+          install_args: --locked
+      - run: make lint-skills

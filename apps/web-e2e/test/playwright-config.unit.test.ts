@@ -252,6 +252,7 @@ export default {
               E2E_ARTIFACTS_DIR: directory,
               PLAYWRIGHT_HTML_OUTPUT_DIR: undefined,
               PLAYWRIGHT_HTML_REPORT: undefined,
+              TEST_WORKER_INDEX: undefined,
             },
           },
         );

@@ -5474,6 +5474,11 @@ it('reports only current retained managed CI waits through the detailed endpoint
     expect(board.snapshot().meta.activity?.items).toEqual([]);
     await board.publish({
       ...snapshot,
+      jobs: [{ ...current, delivery: { ...delivery, waitCommit: 'validated-head' } }],
+    });
+    expect(board.snapshot().meta.activity?.items).toEqual([]);
+    await board.publish({
+      ...snapshot,
       jobs: [
         {
           ...current,
@@ -5485,7 +5490,30 @@ it('reports only current retained managed CI waits through the detailed endpoint
         },
       ],
     });
-    expect(board.snapshot().meta.activity?.items).toHaveLength(1);
+    expect(board.snapshot().meta.activity?.items).toMatchObject([
+      { id: 'ci-wait:parked-owner:unknown:validated-head' },
+    ]);
+    await board.publish({
+      ...snapshot,
+      jobs: [
+        {
+          ...current,
+          delivery: {
+            ...delivery,
+            activity: 'continuation-pending',
+            stage: 'babysitting',
+            waitStartedAt: undefined,
+          },
+        },
+      ],
+    });
+    expect(board.snapshot().meta.activity?.items).toMatchObject([
+      {
+        category: 'waiting-for-ci',
+        startedAt: null,
+        reason: 'Managed GitHub wait and continuation watchdog',
+      },
+    ]);
     await board.publish({ ...snapshot, state: { ...snapshot.state, admissions: [] } });
     expect(board.snapshot().meta.activity?.items).toEqual([]);
   } finally {

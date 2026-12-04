@@ -1,0 +1,7 @@
+# Scope Coverage Tools cache invalidation
+
+Coverage Tools merges test reports and calculates CRAP scores. A change to that CLI should refresh those reports while preserving cached application builds. Turbo follows workspace dev dependencies through `^build`. It also [includes source from the root workspace's direct and transitive dependencies in the global hash](https://turborepo.dev/docs/crafting-your-repository/caching#root-workspace-dependencies).
+
+Coverage tasks explicitly depend on the CLI's [`build:tools` task](../../packages/coverage-tools/turbo.jsonc). Consumers outside the root's dependency graph can keep the dev dependency and use the installed CLI. Their `^build` traversal reaches a scriptless Coverage Tools task that hashes only its manifest and Turbo configuration, so edits to CLI source leave ordinary build hashes stable. Changes to the manifest or Turbo configuration can still invalidate builds. Repository-wide checks that explicitly read CLI source also rerun when it changes.
+
+The root, Scripts, Biome Test Rules, and CRAP TypeScript Core call the [CLI scripts](../../packages/coverage-tools/package.json) by workspace name. Adding a dev dependency in any of those workspaces would put Coverage Tools source back in the global hash, and adding one in CRAP TypeScript Core would also create a package cycle. Invoking by workspace name lets Coverage Tools own its CLI entry point without committing to a shared command dispatcher.

@@ -33,34 +33,18 @@ export function watchdog(
     if (!explicitWait(observation, request, evidence))
       return yield* suspended(store, issues, intent, request, delivery, observation.status);
 
-    const pr = yield* issues.pullRequest(intent);
-    if (pr.kind !== 'found' || !pr.ci || pr.commit !== evidence.commit) return delivery;
+    const pr = yield* pullRequestAtCommit(issues, intent, evidence.commit);
+    if (!pr?.ci) return delivery;
     const progress = `${pr.commit}:${pr.ci.progress}`;
     const now = yield* time.now();
-    let saved = yield* store.readWait();
+    const saved = yield* readWaitWithResumedTiming(store, now);
     const waitingDelivery = { ...delivery, pr, waitCommit: evidence.commit };
-    if (saved?.startedAt === null) {
-      const next = { ...saved, revision: saved.revision + 1, startedAt: now };
-      if (yield* store.saveWait(next)) saved = next;
-    }
     if (!saved || saved.progress !== progress)
       return yield* recordProgress(store, saved, progress, now, waitingDelivery);
-    if (evidence.idle === false)
-      return {
-        ...waitingDelivery,
-        activity: 'waiting-for-github' as const,
-        waitStartedAt: saved.startedAt ?? undefined,
-        deadline: saved.deadline,
-      };
+    if (evidence.idle === false) return githubWaitDelivery(waitingDelivery, saved);
     if (saved.nudged)
       return yield* recoverContinuation(store, request, saved, waitingDelivery, send);
-    if (now < saved.deadline)
-      return {
-        ...waitingDelivery,
-        activity: 'waiting-for-github' as const,
-        waitStartedAt: saved.startedAt ?? undefined,
-        deadline: saved.deadline,
-      };
+    if (now < saved.deadline) return githubWaitDelivery(waitingDelivery, saved);
     return yield* continueWaiting(store, request, evidence, saved, waitingDelivery, send);
   });
 }
@@ -71,6 +55,20 @@ function explicitWait(
 ): evidence is StageEvidence {
   if (!evidence?.waitingForGitHub) return false;
   return observation.status === 'completed' && evidence.stageIndex === request.index;
+}
+function pullRequestAtCommit(issues: Issues, intent: Intent, commit: string) {
+  return Effect.gen(function* () {
+    const pr = yield* issues.pullRequest(intent);
+    return pr.kind === 'found' && pr.commit === commit ? pr : undefined;
+  });
+}
+function readWaitWithResumedTiming(store: JobStore, now: number) {
+  return Effect.gen(function* () {
+    const saved = yield* store.readWait();
+    if (saved?.startedAt !== null) return saved;
+    const next = { ...saved, revision: saved.revision + 1, startedAt: now };
+    return (yield* store.saveWait(next)) ? next : saved;
+  });
 }
 function suspended(
   store: JobStore,
@@ -84,27 +82,30 @@ function suspended(
     const saved = yield* store.readWait();
     const pending = saved?.continuation?.index === request.index;
     const repairing = ['running', 'preparing', 'starting'].includes(status);
-    if (
-      saved &&
-      typeof saved.startedAt === 'number' &&
-      (repairing || !pending) &&
-      status !== 'waiting-for-input'
-    )
-      yield* store.saveWait({ ...saved, revision: saved.revision + 1, startedAt: null });
-    if (status === 'waiting-for-input') yield* interruptForQuestion(store, saved);
-    if (pending) {
-      const pr =
-        !repairing && status !== 'waiting-for-input' ? yield* issues.pullRequest(intent) : null;
-      return {
-        ...delivery,
-        activity: 'continuation-pending' as const,
-        waitStartedAt: repairing ? undefined : (saved.startedAt ?? undefined),
-        pr: pr?.kind === 'found' && pr.commit === request.commit ? pr : undefined,
-        deadline: saved.deadline,
-      };
-    }
-    return delivery;
+    const question = status === 'waiting-for-input';
+    if (question) yield* interruptForQuestion(store, saved);
+    else if (repairing || !pending) yield* clearWaitStart(store, saved);
+    if (!pending) return delivery;
+    const pr =
+      !repairing && !question
+        ? yield* pullRequestAtCommit(issues, intent, request.commit)
+        : undefined;
+    return {
+      ...delivery,
+      activity: 'continuation-pending' as const,
+      waitStartedAt: repairing ? undefined : (saved.startedAt ?? undefined),
+      pr,
+      deadline: saved.deadline,
+    };
   });
+}
+function githubWaitDelivery(delivery: Delivery, saved: WaitState): Delivery {
+  return {
+    ...delivery,
+    activity: 'waiting-for-github',
+    waitStartedAt: saved.startedAt ?? undefined,
+    deadline: saved.deadline,
+  };
 }
 function recordProgress(
   store: JobStore,
@@ -123,12 +124,7 @@ function recordProgress(
       nudged: false,
     };
     if (!(yield* store.saveWait(next))) return delivery;
-    return {
-      ...delivery,
-      activity: 'waiting-for-github' as const,
-      waitStartedAt: next.startedAt ?? undefined,
-      deadline: next.deadline,
-    };
+    return githubWaitDelivery(delivery, next);
   });
 }
 function recoverContinuation(
@@ -212,6 +208,12 @@ function interruptForQuestion(store: JobStore, saved: WaitState | null) {
 export function endWait(store: JobStore) {
   return Effect.gen(function* () {
     const saved = yield* store.readWait();
+    yield* clearWaitStart(store, saved);
+  });
+}
+
+function clearWaitStart(store: JobStore, saved: WaitState | null) {
+  return Effect.gen(function* () {
     if (saved && typeof saved.startedAt === 'number')
       yield* store.saveWait({ ...saved, revision: saved.revision + 1, startedAt: null });
   });

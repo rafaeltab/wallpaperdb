@@ -877,6 +877,10 @@ it.each([
 				"docker-events.jsonl": status,
 				"docker-samples.jsonl": status,
 			});
+			expect(files["runner-metadata.json"]).toMatchObject({
+				visible_vcpus: expect.any(Number),
+			});
+			expect(files["runner-samples.jsonl"].length).toBeGreaterThan(0);
 			const rows = reachable ? [] : undefined;
 			expect(files["docker-events.jsonl"]).toEqual(rows);
 			expect(files["docker-samples.jsonl"]).toEqual(rows);

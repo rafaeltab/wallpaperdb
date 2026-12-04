@@ -29,7 +29,13 @@ import {
 import { fileScheduleStore, fileStore } from '../src/adapters/store/index.js';
 import { t3Execution } from '../src/adapters/t3/index.js';
 import { expect, it, vi } from 'vitest';
-import { githubIssues, githubRequests } from '../src/adapters/github/index.js';
+import { githubIssues, githubRebaseHosting, githubRequests } from '../src/adapters/github/index.js';
+import { gitRebaseSource } from '../src/adapters/git/index.js';
+import {
+  managedRebase,
+  type PublishedRebase,
+  type RebaseProgress,
+} from '../src/capabilities/rebase/index.js';
 import { startFactory } from '../src/composition/index.js';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
@@ -71,7 +77,7 @@ async function saveLanding(
   }
   await f.host.save(next);
 }
-async function landedFixture(options: Parameters<typeof fixture>[0] = {}) {
+async function landedFixture(options: Parameters<typeof fixture>[0] & { retain?: boolean } = {}) {
   const f = await fixture({ ...options, looseHeadReads: true });
   const { host, git } = f;
   const initial = JSON.parse(await readFile(host.configFile, 'utf8'));
@@ -111,6 +117,41 @@ async function landedFixture(options: Parameters<typeof fixture>[0] = {}) {
       ...f.host.mcp,
     },
   };
+  if (options.retain !== false) {
+    // Restore the durable seed accepted before the cutover. Reconciliation may
+    // finish this operation with the same parents and landed code.
+    const numbers = [-101, 2, 3, 4];
+    const key = createHash('sha256').update(JSON.stringify(numbers)).digest('hex');
+    const directory = join(config.joins.directory, key);
+    const layers = config.prerequisites.map((item) => ({
+      ...item,
+      branch: joinState.prs[item.pr].branch,
+      prBase: joinState.prs[item.pr].base,
+      url: `https://github.com/rafaeltab/wallpaperdb/pull/${item.pr}`,
+    }));
+    const proof = {
+      issue: 1,
+      pr: 101,
+      url: layers[0].url,
+      commit: merged,
+      originalHead: a,
+      branch: 'main',
+      tip: merged,
+    };
+    for (const [file, value] of Object.entries({
+      'request.json': { numbers },
+      'seed.json': layers.slice(1),
+      'boundary.json': { base: merged, prBase: 'main', pin: host.base, landed: [proof] },
+      'landing.json': {
+        anchor: layers[0],
+        commit: merged,
+        branch: 'main',
+        covered: [a],
+        removed: [101],
+      },
+    }))
+      await writeFile(join(directory, file), JSON.stringify(value));
+  }
   return {
     ...f,
     a,
@@ -236,63 +277,62 @@ it('defers retained maintenance on the destination of a composed managed checkpo
   }
 });
 
-it('maintains issue-only descendants through the shared budget after landing without replaying A', async () => {
-  const f = await landedFixture();
+it('leaves ordinary survivors in place after a partial merge until an explicit rebase', async () => {
+  const f = await landedFixture({ retain: false });
   const { host, git, merged } = f;
-  const stop = new AbortController();
-  let quotaTime = Date.now();
-  const pacingDelays: number[] = [];
-  const read = githubRequests({
-    project: host.repository,
-    directory: host.directory,
-    signal: stop.signal,
-    clock: {
-      now: () => quotaTime,
-      wait: async (delay, signal) => {
-        signal.throwIfAborted();
-        pacingDelays.push(delay);
-        quotaTime += delay;
-      },
-    },
-  });
-  const issues = githubIssues({ ...f.config, read });
+  const { issues } = f;
+  const head = (branch: string) =>
+    git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`).split(/\s/)[0];
+  const before = [f.b, f.d, f.c];
   try {
-    reuseGitAncestry(host.repository);
-    if (!issues.reconcile) throw new Error('Missing reconciliation');
-    await Effect.runPromise(issues.reconcile());
-    const head = git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
-    expect(git('log', '--format=%s', `${merged}..${head}`)).toBe('C\nD\nB');
-    expect(git('ls-tree', '--name-only', head)).toBe('A.txt\nB.txt\nC.txt\nD.txt\nunrelated.txt');
-    expect(git('rev-list', '--merges', `${host.base}..${head}`)).toBe('');
-    expect(git('rev-parse', 'A')).toBe(f.a);
-    const live = JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8'));
-    expect(live.prs['102'].base).toBe('main');
-    expect(live.prs['103'].base).toBe('B');
-    expect(live.prs['104'].base).toBe('D');
-    expect(live.members).toEqual(
-      [102, 103, 104].map((number) => `https://github.com/rafaeltab/wallpaperdb/pull/${number}`)
-    );
-    const reopened = githubIssues({ ...f.config, read });
-    if (!reopened.reconcile) throw new Error('Missing reconciliation');
-    await Effect.runPromise(reopened.reconcile());
-    expect(git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0]).toBe(head);
-    expect(pacingDelays).toContain(1000);
-    console.log(
-      JSON.stringify({
-        provenance:
-          'Production Issues reconciliation, real isolated Git/worktrees/bare remote and durable operation files. Controlled authenticated GitHub/T3/CI protocols; acceptance and original reviews are operator assertions. No live model or real repository writes.',
-        landed: merged,
-        downstream: head,
-        history: git('log', '--format=%s', `${merged}..${head}`),
-        prBases: ['main', 'B', 'D'],
-        nativeMembers: [102, 103, 104],
+    await saveLanding(f, {
+      join: { ...f.joinState, members: [], groups: [] },
+    });
+    await Effect.runPromise(required(issues.reconcile)());
+    expect(['B', 'D', 'C'].map(head)).toEqual(before);
+    const hosting = githubRebaseHosting(
+      githubRequests({
+        project: host.repository,
+        directory: host.directory,
+        signal: AbortSignal.timeout(10_000),
       })
     );
+    const targets = () =>
+      Effect.runPromise(Effect.forEach([102, 103, 104], (pr) => hosting.observe(pr))).then(
+        (comparisons) => comparisons.map(({ target }) => target)
+      );
+    expect(await targets()).toEqual(['A', 'B', 'A']);
+
+    const rebase = managedRebase(hosting, gitRebaseSource(host.repository));
+    const request = {
+      actionId: 'rebase-b-after-a-landed',
+      topic: { pr: 102, head: f.b },
+      destination: { kind: 'branch' as const, branch: 'main' },
+    };
+    let progress: RebaseProgress | undefined;
+    let published: PublishedRebase | undefined;
+    for (let step = 0; step < 4; step++) {
+      const result = await Effect.runPromise(rebase.advance(request, progress));
+      if (result.kind === 'published') {
+        published = result.result;
+        break;
+      }
+      if (result.kind !== 'checkpoint') throw new Error(JSON.stringify(result));
+      progress = result.progress;
+    }
+    const result = required(published);
+    expect(result).toMatchObject({ pr: 102, onto: merged, target: 'main' });
+    expect(['B', 'D', 'C'].map(head)).toEqual([result.head, f.d, f.c]);
+    expect(git('log', '--format=%s', `${merged}..${result.head}`)).toBe('B');
+    expect(await targets()).toEqual(['main', 'B', 'A']);
+    console.log(
+      `Ordinary partial merge: survivors retained ${before.join(', ')}. Explicit rebase published B as ${result.head} onto ${merged}.`
+    );
   } finally {
-    stop.abort();
     await f.close();
   }
 });
+
 it.each(['closed', 'divergent'] as const)(
   'preserves a %s descendant and reports manual recovery after landing',
   async (kind) => {
@@ -534,32 +574,6 @@ it('reserves the released recovery slot before a COMPLEX review send alongside u
   }
 });
 
-it('removes every already-landed layer when several rebase merges precede observation', async () => {
-  const f = await landedFixture();
-  try {
-    f.git('switch', 'main');
-    f.git('cherry-pick', f.b);
-    const mergedB = f.git('rev-parse', 'HEAD');
-    f.git('push', 'origin', 'main');
-    f.git('switch', '--detach', f.host.base);
-    Object.assign(f.joinState.prs[102], { base: 'main', state: 'MERGED' });
-    await saveLanding(f, {
-      join: f.joinState,
-      landing: { merge: f.merged, head: f.a, merges: { 102: { merge: mergedB, head: f.b } } },
-    });
-    if (!f.issues.reconcile) throw new Error('Missing reconciliation');
-    await Effect.runPromise(f.issues.reconcile());
-    const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
-    expect(f.git('log', '--format=%s', `${mergedB}..${head}`)).toBe('C\nD');
-    const live = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));
-    expect(live.members).toEqual(
-      [103, 104].map((number) => `https://github.com/rafaeltab/wallpaperdb/pull/${number}`)
-    );
-    expect(live.prs[103].base).toBe('main');
-  } finally {
-    await f.close();
-  }
-});
 it('retargets the final PR to default with its pinned boundary and dissolves its native stack', async () => {
   const f = await landedFixture({ cCommits: 2 });
   try {
@@ -794,338 +808,6 @@ it('keeps retained maintenance on the latest published target after repeated ret
     await f.close();
   }
 });
-it.each([false, true])(
-  'retains issue boundaries and original review through successive default landings with pending CI %s',
-  async (pendingCI) => {
-    const f = await landedFixture();
-    const intent = (issue: number, branch: string, base: string, prBase: string) => ({
-      id: branch,
-      issue,
-      issueUrl: `https://github.com/rafaeltab/wallpaperdb/issues/${issue}`,
-      branch,
-      base,
-      prBase,
-      context: '',
-      createdAt: 0,
-      expectedStage: 'implementation' as const,
-    });
-    try {
-      reuseGitAncestry(f.host.repository);
-      if (!f.issues.reconcile) throw new Error('Missing reconciliation');
-      const owning = join(f.host.directory, 'owning-C-successive');
-      if (!pendingCI) f.git('worktree', 'add', owning, 'C');
-      await Effect.runPromise(f.issues.reconcile());
-      const assertions: import('../src/adapters/github/index.js').VerifiedPrerequisite[] =
-        f.config.prerequisites.slice(0, 1);
-      for (const command of [
-        intent(2, 'B', f.a, 'A'),
-        intent(3, 'D', f.b, 'B'),
-        intent(4, 'C', f.a, 'A'),
-      ]) {
-        const observed = await Effect.runPromise(f.issues.pullRequest(command));
-        if (observed.kind !== 'found' || !observed.parent)
-          throw new Error('Missing replay association');
-        assertions.push({
-          issue: command.issue,
-          pr: command.issue + 100,
-          commit: observed.commit,
-          parent: observed.parent,
-          reviewedCommit: observed.reviewedCommit,
-          prBase: observed.base,
-          branch: command.branch,
-        });
-      }
-      const b = assertions.find((item) => item.issue === 2);
-      if (!b) throw new Error('Missing B');
-      f.git('switch', 'main');
-      await writeFile(join(f.host.repository, 'next.txt'), 'next default advance');
-      f.git('add', '.');
-      f.git('commit', '-m', 'next');
-      f.git('cherry-pick', b.commit);
-      const mergedB = f.git('rev-parse', 'HEAD');
-      f.git('push', 'origin', 'main');
-      f.git('switch', '--detach', f.host.base);
-      const live = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));
-      Object.assign(live.prs[102], { base: 'main', state: 'MERGED' });
-      live.prs[103].base = 'main';
-      if (pendingCI) live.newCI = 'FAILURE';
-      await writeFile(join(f.host.directory, 'join-live.json'), JSON.stringify(live));
-      await saveLanding(f, {
-        join: live,
-        landing: {
-          merge: f.merged,
-          head: f.a,
-          merges: { 102: { merge: mergedB, head: b.commit } },
-        },
-      });
-      const current = githubIssues({ ...f.config, prerequisites: assertions }, f.readGitHub);
-      if (!current.reconcile) throw new Error('Missing reconciliation');
-      expect(await Effect.runPromise(current.recoveries?.() ?? Effect.succeed([]))).toEqual([]);
-      expect(await Effect.runPromise(current.pullRequest(intent(3, 'D', f.b, 'B')))).toMatchObject({
-        ready: false,
-        maintenancePending: true,
-        manualRecovery: false,
-      });
-      await Effect.runPromise(current.reconcile());
-      if (pendingCI) {
-        expect(
-          await Effect.runPromise(current.pullRequest(intent(3, 'D', f.b, 'B')))
-        ).toMatchObject({ ready: false, maintenancePending: true, manualRecovery: false });
-        expect(await Effect.runPromise(current.recoveries?.() ?? Effect.succeed([]))).toEqual([]);
-        const pending = JSON.parse(
-          await readFile(join(f.host.directory, 'join-live.json'), 'utf8')
-        );
-        pending.newCI = 'SUCCESS';
-        await writeFile(join(f.host.directory, 'join-live.json'), JSON.stringify(pending));
-        await Effect.runPromise(current.reconcile());
-      }
-      const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
-      expect(f.git('log', '--format=%s', `${mergedB}..${head}`)).toBe('C\nD');
-      if (!pendingCI) {
-        const command = intent(4, 'C', f.a, 'A');
-        const failed = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));
-        failed.newCI = 'FAILURE';
-        await writeFile(join(f.host.directory, 'join-live.json'), JSON.stringify(failed));
-        const observed = await Effect.runPromise(current.pullRequest(command));
-        if (
-          observed.kind !== 'found' ||
-          !observed.parent ||
-          !observed.base ||
-          !observed.previousHead
-        )
-          throw new Error('Missing current comparison');
-        expect(await Effect.runPromise(required(current.repairReplay)(command, head))).toBe(true);
-        const execution = t3Execution({
-          ...f.host.mcp,
-          project: f.host.repository,
-          projectId: 'project-id',
-          binary: f.host.binary,
-        });
-        const store = fileStore(join(f.host.directory, 'successive-stage'));
-        await Effect.runPromise(
-          store.saveStage({
-            index: 3,
-            stage: 'babysitting',
-            threadId: 'owner-C',
-            commit: head,
-            previousRunId: 'published',
-            ordinal: 4,
-            comparison: {
-              base: observed.parent,
-              prBase: observed.base,
-              previousHead: observed.previousHead,
-              owningHeads: observed.owningHeads,
-            },
-          })
-        );
-        const request = await Effect.runPromise(store.readStage(3));
-        if (!request) throw new Error('Missing durable request');
-        if (!request.comparison) throw new Error('Missing persisted comparison');
-        await expect(
-          Effect.runPromise(
-            store.saveStage({
-              ...request,
-              index: 4,
-              comparison: { ...request.comparison, owningHeads: ['not-a-sha'] },
-            })
-          )
-        ).rejects.toMatchObject({ _tag: 'Unavailable' });
-        expect(await Effect.runPromise(store.claimStage(3))).toBe(true);
-        expect(await Effect.runPromise(store.claimStage(3))).toBe(false);
-        const resource = {
-          threadId: 'owner-C',
-          title: 'Factory C',
-          projectId: 'project-id',
-          providerInstanceId: 'codex',
-          model: 'gpt-6.1-sol',
-          branch: 'C',
-          worktreePath: owning,
-          status: 'completed',
-          latestRunId: 'published',
-          runCount: 3,
-          pendingRequestCount: 0,
-        };
-        const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
-        await f.host.save({ ...config, joinWriter: false });
-        const git = (...args: string[]) =>
-          execFileSync('git', ['-C', owning, ...args], { encoding: 'utf8' }).trim();
-        const prior = assertions.find((a) => a.issue === 4)?.commit;
-        if (!prior) throw new Error('Missing earlier replay');
-        for (const [candidate, allowed, dirty] of [
-          [f.a, false, false],
-          [f.c, false, true],
-          [f.c, true, false],
-          [prior, true, false],
-        ] as const) {
-          git('reset', '--hard', candidate);
-          if (dirty) await writeFile(join(owning, 'dirty.txt'), 'dirty');
-          await writeFile(join(f.host.directory, 'resource.json'), JSON.stringify(resource));
-          if (allowed) {
-            expect(await Effect.runPromise(execution.observe(command, request))).toMatchObject({
-              kind: 'found',
-            });
-            if (candidate === prior)
-              expect(await Effect.runPromise(execution.observe(command))).toMatchObject({
-                kind: 'found',
-              });
-            await Effect.runPromise(execution.sendStage(command, request));
-            expect(
-              (await Effect.runPromise(execution.inspectStage(command, request)))?.accepted
-            ).not.toBe(true);
-          } else
-            await expect(
-              Effect.runPromise(execution.sendStage(command, request))
-            ).rejects.toMatchObject({ _tag: 'Unavailable' });
-          if (dirty) await unlink(join(owning, 'dirty.txt'));
-        }
-        expect(
-          (await f.host.calls()).filter(
-            (c) => ['send', 't3_thread_send'].includes(c.args[1]) && !c.args.includes('--help')
-          )
-        ).toHaveLength(2);
-      }
-
-      expect(await Effect.runPromise(current.pullRequest(intent(2, 'B', f.a, 'A')))).toMatchObject({
-        landed: true,
-        reviewedCommit: f.b,
-        commit: b.commit,
-      });
-    } finally {
-      await f.close();
-    }
-  }
-);
-it.each(['valid', 'conflicting', 'retired-target'] as const)(
-  'retains equivalent same-head certificates after a fast-forward landing, case=%s',
-  async (kind) => {
-    const conflicting = kind === 'conflicting';
-    const f = await landedFixture();
-    const command = (issue: number, branch: string, base: string, prBase: string) => ({
-      id: branch,
-      issue,
-      issueUrl: `https://github.com/rafaeltab/wallpaperdb/issues/${issue}`,
-      branch,
-      base,
-      prBase,
-      context: '',
-      createdAt: 0,
-      expectedStage: 'implementation' as const,
-    });
-    try {
-      reuseGitAncestry(f.host.repository);
-      if (!f.issues.reconcile) throw new Error('Missing reconciliation');
-      await Effect.runPromise(f.issues.reconcile());
-      const assertions: import('../src/adapters/github/index.js').VerifiedPrerequisite[] =
-        f.config.prerequisites.slice(0, 1);
-      for (const intent of [
-        command(2, 'B', f.a, 'A'),
-        command(3, 'D', f.b, 'B'),
-        command(4, 'C', f.a, 'A'),
-      ]) {
-        const observed = await Effect.runPromise(f.issues.pullRequest(intent));
-        if (observed.kind !== 'found' || !observed.parent)
-          throw new Error('Missing initial replay');
-        assertions.push({
-          issue: intent.issue,
-          pr: intent.issue + 100,
-          commit: observed.commit,
-          parent: observed.parent,
-          reviewedCommit: observed.reviewedCommit,
-          prBase: observed.base,
-          branch: intent.branch,
-        });
-      }
-      const b = assertions.find((item) => item.issue === 2);
-      const c = assertions.find((item) => item.issue === 4);
-      if (!b || !c) throw new Error('Missing replay assertions');
-      f.git('switch', 'main');
-      f.git('merge', '--ff-only', b.commit);
-      f.git('push', 'origin', 'main');
-      f.git('switch', '--detach', f.host.base);
-      f.git('push', 'origin', '--delete', 'B');
-      const path = join(f.host.directory, 'join-live.json');
-      const live = JSON.parse(await readFile(path, 'utf8'));
-      Object.assign(live.prs[102], { base: 'main', state: 'MERGED', head: b.commit });
-      live.prs[103].base = 'main';
-      await writeFile(path, JSON.stringify(live));
-      await saveLanding(f, {
-        join: live,
-        landing: {
-          merge: f.merged,
-          head: f.a,
-          merges: { 102: { merge: b.commit, head: b.commit } },
-        },
-      });
-      const current = githubIssues({ ...f.config, prerequisites: assertions }, f.readGitHub);
-      if (!current.reconcile) throw new Error('Missing current reconciliation');
-      await Effect.runPromise(current.reconcile());
-      if (kind === 'retired-target') {
-        const d = assertions.find((item) => item.issue === 3);
-        if (!d) throw new Error('Missing D replay');
-        f.git('switch', 'main');
-        f.git('merge', '--ff-only', d.commit);
-        f.git('push', 'origin', 'main');
-        f.git('switch', '--detach', f.host.base);
-        f.git('push', 'origin', '--delete', 'D');
-        const state = JSON.parse(await readFile(path, 'utf8'));
-        Object.assign(state.prs[103], { base: 'main', state: 'MERGED', head: d.commit });
-        state.prs[104].base = 'main';
-        await writeFile(path, JSON.stringify(state));
-        await saveLanding(f, {
-          join: state,
-          landing: {
-            merge: f.merged,
-            head: f.a,
-            merges: {
-              102: { merge: b.commit, head: b.commit },
-              103: { merge: d.commit, head: d.commit },
-            },
-          },
-        });
-        await Effect.runPromise(current.reconcile());
-      }
-      if (conflicting) {
-        const root = join(f.host.directory, 'joins');
-        for (const key of await readdir(root)) {
-          if (!/^[a-f0-9]{64}$/.test(key)) continue;
-          const path = join(root, key, 'intent.json');
-          const saved = JSON.parse(await readFile(path, 'utf8'));
-          if (!saved.members.includes(102)) continue;
-          const replay = saved.replay.find((item: { issue: number }) => item.issue === 4);
-          replay.reviewedCommit = f.b;
-          await writeFile(path, JSON.stringify(saved));
-        }
-      }
-      const observed = await Effect.runPromise(current.pullRequest(command(4, 'C', f.a, 'A')));
-      expect(observed).toMatchObject({ ready: !conflicting, commit: c.commit });
-      if (!conflicting) expect(observed).toMatchObject({ reviewedCommit: f.c });
-      const recoveries = await Effect.runPromise(required(current.recoveries)());
-      if (conflicting)
-        expect(recoveries).toContainEqual(
-          expect.objectContaining({
-            issue: 4,
-            active: false,
-            progress: 'Replay association is uncertain; manual recovery required',
-          })
-        );
-      else
-        expect(recoveries).not.toContainEqual(
-          expect.objectContaining({
-            issue: 4,
-            progress: expect.stringContaining('manual recovery'),
-          })
-        );
-      expect(f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0]).toBe(c.commit);
-      const after = JSON.parse(await readFile(path, 'utf8'));
-      expect(after.members).toEqual(
-        [103, 104].map((number) => `https://github.com/rafaeltab/wallpaperdb/pull/${number}`)
-      );
-    } finally {
-      await f.close();
-    }
-  }
-);
-
 it('surfaces a concurrent expected-head lease conflict during landing maintenance without overwriting the external tip', async () => {
   const f = await landedFixture();
   try {
@@ -1152,126 +834,6 @@ done
     expect(await Effect.runPromise(reopened.recoveries())).toContainEqual(
       expect.objectContaining({ active: false, progress: expect.stringContaining('head-conflict') })
     );
-  } finally {
-    await f.close();
-  }
-});
-it('bounds landing facts to the affected family despite retained unrelated landings', async () => {
-  const f = await landedFixture();
-  try {
-    reuseGitAncestry(f.host.repository);
-    const history = f.git('rev-parse', 'main^');
-    f.git('branch', 'history', history);
-    f.git('push', 'origin', 'history');
-    const prerequisites = [...f.config.prerequisites];
-    const prs = { ...f.joinState.prs };
-    const merges: Record<number, { merge: string; head: string }> = {};
-    for (let index = 0; index < 101; index++) {
-      const issue = 200 + index;
-      const pr = 100 + issue;
-      prerequisites.push({ issue, pr, commit: history, parent: f.host.base });
-      prs[pr] = { branch: 'history', base: 'main', state: 'MERGED', head: history };
-      merges[pr] = { merge: history, head: history };
-    }
-    await saveLanding(f, {
-      join: { ...f.joinState, prs },
-      landing: { merge: f.merged, head: f.a, merges },
-    });
-    const config = { ...f.config, prerequisites };
-    for (let i = 0; i < 2; i++) {
-      const issues = githubIssues(config, f.readGitHub);
-      await Effect.runPromise(required(issues.reconcile)());
-      expect(
-        await Effect.runPromise(
-          issues.pullRequest({
-            id: 'C-history',
-            issue: 4,
-            issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/4',
-            base: f.host.base,
-            branch: 'C',
-            context: '',
-            createdAt: 0,
-            expectedStage: 'implementation',
-          })
-        )
-      ).toMatchObject({ ready: true, reviewedCommit: f.c });
-    }
-    const root = join(f.host.directory, 'joins');
-    const key = (await readdir(root)).find((name) => /^[a-f0-9]{64}$/.test(name));
-    if (!key) throw new Error('Missing maintenance boundary');
-    const boundary = JSON.parse(await readFile(join(root, key, 'boundary.json'), 'utf8'));
-    expect(boundary.pin).toBe(f.host.base);
-    expect(boundary.landed.map((fact: { issue: number }) => fact.issue)).toEqual([1]);
-    expect(f.git('ls-remote', '--heads', 'origin', 'refs/heads/history').split(/\s/)[0]).toBe(
-      history
-    );
-  } finally {
-    await f.close();
-  }
-});
-
-it('parks an oversized affected family without blocking reconciliation of retained publications', async () => {
-  const f = await landedFixture();
-  try {
-    const prerequisites: import('../src/adapters/github/index.js').VerifiedPrerequisite[] = [
-      ...f.config.prerequisites,
-    ];
-    const prs: Record<string, { branch: string; base: string; state?: string }> = {
-      ...f.joinState.prs,
-    };
-    const branches = Array.from({ length: 97 }, (_, index) => `extra-${index}`);
-    const author = f.git('var', 'GIT_AUTHOR_IDENT');
-    const committer = f.git('var', 'GIT_COMMITTER_IDENT');
-    const data = (value: string) => `data ${Buffer.byteLength(value)}\n${value}\n`;
-    // Build the linear branch chain from C in one Git call.
-    const history = branches
-      .map(
-        (branch, index) =>
-          `commit refs/heads/${branch}\nmark :${index + 1}\nauthor ${author}\ncommitter ${committer}\n` +
-          data(`${branch}\n`) +
-          `from ${index === 0 ? f.c : `:${index}`}\nM 100644 inline extra.txt\n` +
-          data(String(index))
-      )
-      .join('');
-    execFileSync('git', ['-C', f.host.repository, 'fast-import', '--quiet', '--done'], {
-      input: `${history}done\n`,
-    });
-    const heads = f
-      .git('rev-parse', ...branches.map((branch) => `refs/heads/${branch}`))
-      .split('\n');
-    let parent = f.c;
-    let previousBranch = 'C';
-    for (const [index, branch] of branches.entries()) {
-      const head = required(heads[index]);
-      prerequisites.push({ issue: 200 + index, pr: 300 + index, commit: head, parent });
-      prs[String(300 + index)] = { branch, base: previousBranch };
-      previousBranch = branch;
-      parent = head;
-    }
-    f.git('push', 'origin', ...branches);
-    f.git('switch', '--detach', f.host.base);
-    await saveLanding(f, {
-      join: { ...f.joinState, prs },
-      landing: { merge: f.merged, head: f.a },
-    });
-    const config = { ...f.config, prerequisites };
-    for (const issues of [githubIssues(config, f.readGitHub), githubIssues(config, f.readGitHub)]) {
-      if (!issues.reconcile || !issues.recoveries) throw new Error('Missing reconciliation');
-      await Effect.runPromise(issues.reconcile());
-      expect(await Effect.runPromise(issues.recoveries())).toContainEqual(
-        expect.objectContaining({
-          active: false,
-          progress: expect.stringContaining('100-layer maintenance limit'),
-        })
-      );
-    }
-    expect(f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0]).toBe(f.c);
-    expect(f.git('ls-remote', '--heads', 'origin', 'refs/heads/extra-96').split(/\s/)[0]).toBe(
-      parent
-    );
-    expect(
-      (await f.host.calls()).filter((call) => call.args[0] === 'pr' && call.args[1] === 'edit')
-    ).toHaveLength(0);
   } finally {
     await f.close();
   }
@@ -1419,108 +981,6 @@ it.each(['closed', 'head', 'base', 'base-default', 'base-default-parents'] as co
     }
   }
 );
-it.each([false, true])(
-  'preserves unpinned operator PR boundaries after landing with automatic retarget %s',
-  async (retargeted) => {
-    const f = await landedFixture();
-    try {
-      if (retargeted) {
-        f.joinState.prs[102].base = 'main';
-        f.joinState.prs[104].base = 'main';
-        await saveLanding(f, { join: f.joinState, landing: { merge: f.merged, head: f.a } });
-      }
-      const issues = githubIssues(
-        {
-          ...f.config,
-          prerequisites: f.config.prerequisites.map(({ issue, pr, commit }) => ({
-            issue,
-            pr,
-            commit,
-          })),
-        },
-        f.readGitHub
-      );
-      if (!issues.reconcile) throw new Error('Missing reconciliation');
-      await Effect.runPromise(issues.reconcile());
-      const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
-      expect(f.git('log', '--format=%s', `${f.merged}..${head}`)).toBe('C\nD\nB');
-      expect(f.git('rev-list', '--merges', `${f.merged}..${head}`)).toBe('');
-    } finally {
-      await f.close();
-    }
-  }
-);
-it.each([false, true])(
-  'distinguishes automatic retarget from a known pre-landing external edit across reopen %s',
-  async (knownExternal) => {
-    const f = await fixture();
-    try {
-      const initial = JSON.parse(await readFile(f.host.configFile, 'utf8'));
-      const state = initial.join;
-      const a = f.git('rev-parse', 'A');
-      const b = f.git('rev-parse', 'B');
-      const config = {
-        project: f.host.repository,
-        base: f.host.base,
-        prerequisites: [
-          { issue: 1, pr: 101, commit: a, parent: f.host.base, prBase: 'main', branch: 'A' },
-          { issue: 2, pr: 102, commit: b, parent: a, prBase: 'A', branch: 'B' },
-          { issue: 3, pr: 103, commit: f.d, parent: b, prBase: 'B', branch: 'D' },
-          { issue: 4, pr: 104, commit: f.c, parent: a, prBase: 'A', branch: 'C' },
-        ],
-        joins: {
-          directory: join(f.host.directory, 'joins'),
-          binary: f.host.binary,
-          projectId: 'project-id',
-          ...f.host.mcp,
-        },
-      };
-      if (knownExternal) state.prs[102].base = 'main';
-      await saveLanding(f, { join: state });
-      const read = knownExternal ? undefined : f.readGitHub;
-      const observing = githubIssues(config, read);
-      if (!observing.reconcile) throw new Error('Missing reconciliation');
-      await Effect.runPromise(observing.reconcile());
-      f.git('switch', 'main');
-      await writeFile(join(f.host.repository, 'advance.txt'), 'default advance');
-      f.git('add', '.');
-      f.git('commit', '-m', 'advance');
-      f.git('cherry-pick', a);
-      const merged = f.git('rev-parse', 'HEAD');
-      f.git('push', 'origin', 'main');
-      f.git('switch', '--detach', f.host.base);
-      Object.assign(state.prs[101], { base: 'main', state: 'MERGED' });
-      state.prs[102].base = 'main';
-      await writeFile(join(f.host.directory, 'join-live.json'), JSON.stringify(state));
-      await saveLanding(f, { join: state, landing: { merge: merged, head: a } });
-      const reopened = githubIssues(config, read);
-      if (!reopened.reconcile || !reopened.recoveries) throw new Error('Missing reconciliation');
-      await Effect.runPromise(reopened.reconcile());
-      const bHead = f.git('ls-remote', '--heads', 'origin', 'refs/heads/B').split(/\s/)[0];
-      if (knownExternal) {
-        expect(bHead).toBe(b);
-        expect(await Effect.runPromise(reopened.recoveries())).toContainEqual(
-          expect.objectContaining({
-            issue: 2,
-            active: false,
-            progress: expect.stringContaining('manual recovery'),
-          })
-        );
-        expect(
-          (await f.host.calls()).filter((call) => call.args[0] === 'pr' && call.args[1] === 'edit')
-        ).toHaveLength(0);
-      } else {
-        expect(bHead).not.toBe(b);
-        const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
-        expect(f.git('log', '--format=%s', `${merged}..${head}`)).toBe('C\nD\nB');
-        expect(await Effect.runPromise(reopened.recoveries())).toEqual([]);
-      }
-    } finally {
-      await f.close();
-    }
-  }
-);
-
 it.each([
   { completed: false, legacy: false },
   { completed: true, legacy: false },

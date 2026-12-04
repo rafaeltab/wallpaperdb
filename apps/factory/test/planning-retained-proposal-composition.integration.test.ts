@@ -122,11 +122,15 @@ it('processes a retained selection even when its input matches an older deferred
       planner: {
         status: 'completed',
         proposal: {
-          selected: [
+          selected: [],
+          additions: [
             {
+              id: 'implement-581',
+              kind: 'implement',
               issue: 581,
               reason: 'The new model selects the restored input',
-              includeCodeFromIssues: [],
+              dependsOn: [],
+              base: { kind: 'main' },
             },
           ],
           deferred: [],

@@ -404,28 +404,10 @@ export function githubIssues(
         try: (signal) => joins?.publicationPending(branches, signal) ?? Promise.resolve(false),
         catch: (cause) => new Unavailable({ operation: 'observe-retained-publication', cause }),
       }).pipe(Effect.withSpan('factory.github.retained-publication')),
-    reconcile: (admitRecovery, observePrerequisites) =>
+    reconcile: (admitRecovery) =>
       contextualPromise({
         admitRecovery,
-        try: async (signal) => {
-          await joins?.reconcile(signal);
-          const read = (observeAdmission?: ObserveAdmission) =>
-            config.readyPrerequisites?.(undefined, observeAdmission) ?? Effect.succeed([]);
-          const dynamic = await runInContext(
-            observePrerequisites ? observePrerequisites(read) : read(),
-            signal
-          );
-          const rebases = await runInContext(managedRebases, signal);
-          await joins?.maintain(
-            [
-              ...dynamic,
-              ...config.prerequisites.filter(
-                (item) => !dynamic.some((current) => current.issue === item.issue)
-              ),
-            ].map((assertion) => projectedAssertion(assertion, rebases)),
-            signal
-          );
-        },
+        try: (signal) => joins?.reconcile(signal) ?? Promise.resolve(),
         catch: (cause) => new Unavailable({ operation: 'reconcile-prerequisite-joins', cause }),
       }).pipe(
         Effect.tapError((error) => Effect.logError(error)),
@@ -545,30 +527,6 @@ function replayAssertions(
     );
     return changed ? { ...item, commit: changed.next } : item;
   });
-}
-
-/** The retained maintenance path sees the already published comparison,
- * so it does not mistake a managed rebase for an untracked target change. */
-function projectedAssertion(assertion: VerifiedPrerequisite, rebases: readonly PublishedRebase[]) {
-  let current = assertion;
-  for (const rebase of rebases) {
-    if (
-      rebase.pr !== assertion.pr ||
-      rebase.previousHead !== current.commit ||
-      (current.branch && rebase.branch !== current.branch) ||
-      (current.prBase && rebase.previousTarget !== current.prBase)
-    )
-      continue;
-    current = {
-      ...current,
-      commit: rebase.head,
-      branch: rebase.branch,
-      prBase: rebase.target,
-      parent: rebase.onto,
-      reviewedCommit: current.reviewedCommit ?? current.commit,
-    };
-  }
-  return current;
 }
 
 type Replay = Awaited<ReturnType<ReturnType<typeof prerequisiteJoin>['replayFor']>>;

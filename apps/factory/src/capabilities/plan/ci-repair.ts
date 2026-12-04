@@ -1132,6 +1132,39 @@ export function reconcileCiRepairs(
       if (published) yield* runner.releaseRepair(action, comparison);
       else yield* parkRepair(action);
     });
+  const reconcileIdleComparison = (
+    publication: RepairSource,
+    observed: Extract<RepairObservation, { kind: 'pending' | 'passing' }>,
+    knownHeadFailure: boolean,
+    existing: ActionRecord | undefined,
+    retainedRecord: ActionRecord | undefined
+  ) =>
+    Effect.gen(function* () {
+      const { id: source, comparison, retired } = publication;
+      const { head } = comparison;
+      const reopened =
+        retired &&
+        ((observed.kind === 'pending' && observed.comparisonOpen) ||
+          (observed.kind === 'passing' && observed.head === head));
+      if (reopened || (knownHeadFailure && !retired && !existing && !retainedRecord))
+        yield* replace(source, (records, revision, _, ignored) => {
+          if (!sameRepairSource(repairSources(records).get(comparison.pr), publication))
+            return records;
+          const updated =
+            knownHeadFailure && !activeRepair(latestAttempt(repairsFor(records, source), head))
+              ? recordFailure(
+                  records,
+                  publication,
+                  { ...comparison, checks: [] },
+                  revision,
+                  ignored
+                ).plan
+              : records;
+          return reopened
+            ? confirmRepairSource(reopenRepairSource(updated, publication), publication, revision)
+            : updated;
+        });
+    });
   return Effect.gen(function* () {
     const state = yield* store.read();
     if (state.paused) return;
@@ -1285,33 +1318,13 @@ export function reconcileCiRepairs(
             (observed.kind === 'pending' || observed.kind === 'passing') &&
             existing?.state !== 'running'
           ) {
-            const reopened =
-              retired &&
-              ((observed.kind === 'pending' && observed.comparisonOpen) ||
-                (observed.kind === 'passing' && observed.head === head));
-            if (reopened || (knownHeadFailure && !retired && !existing && !retained?.record))
-              yield* replace(source, (records, revision, _, ignored) => {
-                if (!sameRepairSource(repairSources(records).get(comparison.pr), publication))
-                  return records;
-                const updated =
-                  knownHeadFailure &&
-                  !activeRepair(latestAttempt(repairsFor(records, source), head))
-                    ? recordFailure(
-                        records,
-                        publication,
-                        { ...comparison, checks: [] },
-                        revision,
-                        ignored
-                      ).plan
-                    : records;
-                return reopened
-                  ? confirmRepairSource(
-                      reopenRepairSource(updated, publication),
-                      publication,
-                      revision
-                    )
-                  : updated;
-              });
+            yield* reconcileIdleComparison(
+              publication,
+              observed,
+              knownHeadFailure,
+              existing,
+              retained?.record
+            );
             return;
           }
           const readyToRepair =

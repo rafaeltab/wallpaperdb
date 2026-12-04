@@ -96,7 +96,7 @@ export function reconcileStages(
     yield* recoverReconciliation(store);
     const waiting = yield* currentStage(store);
     if (!waiting || waiting.threadId !== observation.threadId) return undefined;
-    return yield* reconcileStage(
+    return yield* reconcileStage({
       store,
       execution,
       issues,
@@ -106,8 +106,8 @@ export function reconcileStages(
       time,
       continuation,
       reconciliationLimit,
-      authority
-    );
+      authority,
+    });
   }).pipe(Effect.withSpan('factory.job.stages'));
 }
 function deliver(store: JobStore, execution: Execution, intent: Intent, request: StageRequest) {
@@ -526,18 +526,22 @@ function isReady(pr: PullRequestObservation) {
   return pr.kind === 'found' && pr.ready;
 }
 
-function reconcileStage(
-  store: JobStore,
-  execution: Execution,
-  issues: Issues,
-  intent: Intent,
-  waiting: StageRequest,
-  observation: Extract<Observation, { kind: 'found' }>,
-  time: Time,
-  continuation: ContinuationAdmission | undefined,
-  reconciliationLimit: number,
-  authority: Control
-) {
+type StageReconciliation = {
+  store: JobStore;
+  execution: Execution;
+  issues: Issues;
+  intent: Intent;
+  waiting: StageRequest;
+  observation: Extract<Observation, { kind: 'found' }>;
+  time: Time;
+  continuation: ContinuationAdmission | undefined;
+  reconciliationLimit: number;
+  authority: Control;
+};
+
+function reconcileStage(stage: StageReconciliation) {
+  const { store, execution, issues, intent, waiting, observation, time, reconciliationLimit } =
+    stage;
   return Effect.gen(function* () {
     const control = yield* controlForStage(store, waiting);
     if (
@@ -564,6 +568,13 @@ function reconcileStage(
         observation,
         reconciliationLimit
       );
+    return yield* reconcileDeliveredStage(stage);
+  });
+}
+
+function reconcileDeliveredStage(stage: StageReconciliation) {
+  const { store, execution, issues, intent, waiting, reconciliationLimit, authority } = stage;
+  return Effect.gen(function* () {
     yield* deliver(store, execution, intent, waiting);
     const observed = yield* execution.inspectStage(intent, waiting);
     const evidence = yield* associateStage(store, observed, waiting);
@@ -594,50 +605,112 @@ function reconcileStage(
         activity: 'manual-recovery' as const,
         progress: 'Unexpected comparison base; manual recovery required.',
       };
-    const verified = completedEvidence(evidence) ? evidence : null;
+    const receipt = yield* verifyStageReceipt(issues, intent, waiting, evidence);
+    if (receipt.kind !== 'verified')
+      return yield* reconcilePendingReceipt(stage, receipt, delivery);
+    return yield* advanceVerifiedReceipt(stage, receipt, delivery);
+  });
+}
+
+type ReceiptDecision =
+  | {
+      kind: 'verified';
+      evidence: StageEvidence;
+      publicationToRetain?: Extract<PullRequestObservation, { kind: 'found' }>;
+    }
+  | { kind: 'pending'; evidence: StageEvidence | null }
+  | { kind: 'publication-mismatch'; evidence: StageEvidence };
+
+function verifyStageReceipt(
+  issues: Issues,
+  intent: Intent,
+  waiting: StageRequest,
+  evidence: StageEvidence | null
+): Effect.Effect<ReceiptDecision, Unavailable> {
+  return Effect.gen(function* () {
+    if (!completedEvidence(evidence)) return { kind: 'pending', evidence };
+    if (waiting.stage !== 'publication' && waiting.stage !== 'babysitting')
+      return { kind: 'verified', evidence };
     const explicitPublication = Boolean(intent.actionId && waiting.stage === 'publication');
-    const publication =
-      verified && ['publication', 'babysitting'].includes(waiting.stage)
-        ? yield* issues.pullRequest(intent, explicitPublication ? 'comparison' : undefined)
-        : null;
-    const publicationValid =
-      !publication || matchingPublication(publication, verified, explicitPublication);
-    if (!verified || !publicationValid) {
-      if (waiting.stage === 'babysitting') {
-        const reconciled = yield* terminalCI(store, issues, intent, waiting, observation, evidence);
-        if (reconciled) return reconciled;
-      }
-      const reconciliation = yield* requestReconciliation(
+    const publication = yield* issues.pullRequest(
+      intent,
+      explicitPublication ? 'comparison' : undefined
+    );
+    if (!matchingPublication(publication, evidence, explicitPublication))
+      return { kind: 'publication-mismatch', evidence };
+    return {
+      kind: 'verified',
+      evidence,
+      publicationToRetain: explicitPublication ? publication : undefined,
+    };
+  });
+}
+
+function reconcilePendingReceipt(
+  {
+    store,
+    execution,
+    issues,
+    intent,
+    waiting,
+    observation,
+    time,
+    reconciliationLimit,
+  }: StageReconciliation,
+  receipt: Exclude<ReceiptDecision, { kind: 'verified' }>,
+  delivery: Delivery
+) {
+  return Effect.gen(function* () {
+    if (waiting.stage === 'babysitting') {
+      const reconciled = yield* terminalCI(
         store,
-        waiting,
-        verified && !publicationValid
-          ? { ...verified, rejection: { kind: 'publication-mismatch' as const } }
-          : evidence,
-        reconciliationLimit
-      );
-      if (reconciliation) return reconciliation;
-      return yield* pendingDelivery(
-        store,
-        execution,
         issues,
         intent,
         waiting,
         observation,
-        time,
-        evidence,
-        delivery
+        receipt.evidence
       );
+      if (reconciled) return reconciled;
     }
+    const reconciliation = yield* requestReconciliation(
+      store,
+      waiting,
+      receipt.kind === 'publication-mismatch'
+        ? { ...receipt.evidence, rejection: { kind: 'publication-mismatch' } }
+        : receipt.evidence,
+      reconciliationLimit
+    );
+    if (reconciliation) return reconciliation;
+    return yield* pendingDelivery(
+      store,
+      execution,
+      issues,
+      intent,
+      waiting,
+      observation,
+      time,
+      receipt.evidence,
+      delivery
+    );
+  });
+}
+
+function advanceVerifiedReceipt(
+  { store, execution, issues, intent, waiting, time, continuation }: StageReconciliation,
+  { evidence, publicationToRetain }: Extract<ReceiptDecision, { kind: 'verified' }>,
+  delivery: Delivery
+) {
+  return Effect.gen(function* () {
     // This run has conclusively finished. A pending journal or descendant
     // recovery keeps the receipt unaccepted, without occupying another worker slot.
-    if (!(yield* acceptReplayRepair(issues, intent, waiting, verified)))
+    if (!(yield* acceptReplayRepair(issues, intent, waiting, evidence)))
       return { ...delivery, active: false };
-    if (!(yield* continuationAllowed(intent, waiting, verified, continuation)))
+    if (!(yield* continuationAllowed(intent, waiting, evidence, continuation)))
       return { ...delivery, active: false };
-    if (explicitPublication && publication?.kind === 'found') {
+    if (publicationToRetain) {
       const { basePullRequest, prBase, branch } = intent;
-      const { number, commit } = publication;
-      const retained = yield* retainPublication(store, publication);
+      const { number, commit } = publicationToRetain;
+      const retained = yield* retainPublication(store, publicationToRetain);
       if (retained && basePullRequest && prBase && number && issues.registerStack)
         yield* issues
           .registerStack({
@@ -646,7 +719,7 @@ function reconcileStage(
           })
           .pipe(Effect.ignore);
     }
-    return yield* advance(store, execution, issues, intent, waiting, verified, time);
+    return yield* advance(store, execution, issues, intent, waiting, evidence, time);
   });
 }
 

@@ -17,13 +17,16 @@ export function appendImplementationActivities(input: ScheduleSnapshot, items: I
     );
     const control = input.localWork.find((work) => work.intent?.issue === admission.issue)?.control;
     if (control?.cancelled || control?.released || !job || !implementing(job)) continue;
-    if (implementationObservationFailed(input.observations, job)) continue;
+    if (jobObservationFailed(input.observations, job.intent.id)) continue;
     items.push(implementationItem(job));
   }
 }
 
-function implementationObservationFailed(observations: ScheduleSnapshot['observations'], job: Job) {
-  const observation = observations.items?.[`job:${job.intent.id}`];
+export function jobObservationFailed(
+  observations: ScheduleSnapshot['observations'],
+  jobId: string
+) {
+  const observation = observations.items?.[`job:${jobId}`];
   return (
     observation?.failedAt !== undefined && observation.failedAt >= (observation.observedAt ?? 0)
   );

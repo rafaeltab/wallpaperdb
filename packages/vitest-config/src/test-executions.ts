@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 export class TestExecutionLog {
 	private readonly runId = randomUUID();
+	private readonly filename: string;
 	private readonly path: string;
 	private readonly marker: string;
 	private readonly packageName = process.env.npm_package_name || null;
@@ -11,10 +12,8 @@ export class TestExecutionLog {
 	private readonly turboHash = process.env.TURBO_HASH || null;
 	private failed = false;
 
-	constructor(
-		directory: string,
-		private readonly filename: string,
-	) {
+	constructor(directory: string, filename: string) {
+		this.filename = filename;
 		this.path = join(directory, filename);
 		this.marker = join(directory, `.${filename}.${this.runId}.running`);
 		this.write(() => writeFileSync(this.marker, ""));

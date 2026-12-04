@@ -465,9 +465,13 @@ it.each([
   }
 );
 
-it.each([false, true])(
-  'retains a provisional question through metadata failure and unavailable observation, new run=%s',
-  async (newRun) => {
+it.each([
+  { newRun: false, concurrentTiming: false },
+  { newRun: true, concurrentTiming: false },
+  { newRun: false, concurrentTiming: true },
+])(
+  'retains a provisional question through unavailable observations (new run=$newRun, concurrent timing=$concurrentTiming)',
+  async ({ newRun, concurrentTiming }) => {
     const store = controlledStore();
     const intent = {
       id: 'provisional-729',
@@ -497,8 +501,25 @@ it.each([false, true])(
     let staleOrdinal = 1;
     const baseOrdinal = newRun ? 10 : 1;
     const reports: import('../src/capabilities/job/index.js').Status[] = [];
+    let timingRecorded = false;
+    const saveControl: JobStore['saveControl'] = (next, stage) =>
+      Effect.gen(function* () {
+        const answerWait = next.answerWait;
+        if (stage || !concurrentTiming || timingRecorded || answerWait?.question?.id !== 'q2')
+          return yield* store.saveControl(next, stage);
+        const current = yield* store.readControl();
+        timingRecorded = yield* store.saveControl({
+          ...current,
+          revision: current.revision + 1,
+          answerWait: {
+            ...answerWait,
+            question: { id: 'q2', text: 'Previous replacement text', startedAt: 2000 },
+          },
+        });
+        return yield* store.saveControl(next);
+      });
     const deps = Layer.mergeAll(
-      Layer.succeed(JobStore, store),
+      Layer.succeed(JobStore, { ...store, saveControl }),
       Layer.succeed(JobReporting, {
         begin: () => Effect.succeed(1),
         accepted: () => Effect.void,
@@ -551,7 +572,11 @@ it.each([false, true])(
                       : closed
                         ? undefined
                         : replacement
-                          ? { id: 'q2', text: 'Replacement decision', startedAt: 2000 }
+                          ? {
+                              id: 'q2',
+                              text: 'Replacement decision',
+                              startedAt: concurrentTiming ? undefined : 2000,
+                            }
                           : { id: 'q1', text: 'First decision', startedAt: 1000 },
                   closedQuestions: noQuestionOrdinal
                     ? []
@@ -590,8 +615,9 @@ it.each([false, true])(
     expect(await run(Effect.exit(Effect.flatMap(Job, (job) => job.status())))).toMatchObject({
       _tag: 'Failure',
     });
+    expect(timingRecorded).toBe(concurrentTiming);
     expect(await Effect.runPromise(store.readControl())).toMatchObject({
-      answerWait: { question: { id: 'q2', startedAt: 2000 } },
+      answerWait: { question: { id: 'q2', text: 'Replacement decision', startedAt: 2000 } },
     });
     unavailable = true;
     await run(Effect.flatMap(Job, (job) => job.status()));

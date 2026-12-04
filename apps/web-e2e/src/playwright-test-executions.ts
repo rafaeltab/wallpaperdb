@@ -4,10 +4,19 @@ import type {
   Reporter,
   Suite,
   TestCase,
+  TestError,
   TestResult,
 } from "@playwright/test/reporter";
 import { TestExecutionLog } from "@wallpaperdb/vitest-config/test-executions";
 import { relative } from "node:path";
+
+// Playwright reports an unexpected worker exit without a stack or elapsed time.
+function isWorkerExit(error: TestError) {
+  return (
+    !error.stack &&
+    error.message?.startsWith("Error: worker process exited unexpectedly (")
+  );
+}
 
 export default class PlaywrightTestExecutions implements Reporter {
   private readonly directory: string;
@@ -29,16 +38,9 @@ export default class PlaywrightTestExecutions implements Reporter {
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
-    if (result.workerIndex === -1 || this.skipped.has(test.id)) return;
-    // Playwright's synthetic worker-exit result has no measured elapsed time.
-    const workerExited =
-      result.duration === 0 &&
-      result.errors.some((error) =>
-        error.message?.startsWith(
-          "Error: worker process exited unexpectedly (",
-        ),
-      );
+    const workerExited = result.errors.some(isWorkerExit);
     this.incomplete ||= workerExited;
+    if (result.workerIndex === -1 || this.skipped.has(test.id)) return;
     this.log?.record({
       test_id: test.id,
       title: test.title,
@@ -48,11 +50,16 @@ export default class PlaywrightTestExecutions implements Reporter {
       worker: result.workerIndex,
       parallel_index: result.parallelIndex,
       start_ms: result.startTime.getTime(),
-      duration_ms: workerExited ? null : result.duration,
+      duration_ms:
+        workerExited && result.duration === 0 ? null : result.duration,
       outcome: result.status,
       retry: result.retry,
       repeat_index: test.repeatEachIndex,
     });
+  }
+
+  onError(error: TestError) {
+    if (isWorkerExit(error)) this.incomplete = true;
   }
 
   onEnd(result: FullResult) {

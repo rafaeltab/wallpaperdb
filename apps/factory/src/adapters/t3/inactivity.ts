@@ -22,6 +22,8 @@ const snapshot = z.object({
   hasMore: z.boolean(),
   nextPosition: z.number().nullable(),
 });
+type ActivityPage = z.infer<typeof snapshot>;
+
 /** A complete supported-system snapshot, including descendants below finished parents.
  * Resolve omitted watcher enrichment through authoritative PR metadata. */
 export async function inactiveLineage(
@@ -78,7 +80,6 @@ async function inactiveThread(
   let waiting = false;
   let authoritativeWaiting: boolean | undefined;
   let afterPosition = -1;
-  const positions = new Set<number>();
   for (;;) {
     const parsed = snapshot.safeParse(
       await call(
@@ -88,35 +89,48 @@ async function inactiveThread(
       )
     );
     if (!parsed.success) return 'busy';
-    const { thread, items, hasMore, nextPosition } = parsed.data;
-    if (
-      thread.threadId !== owner ||
-      (expectedRun !== undefined && thread.latestRunId !== expectedRun) ||
-      thread.activeRunId !== null ||
-      !['idle', 'completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-        thread.status
-      ) ||
-      thread.pendingRequestCount !== 0 ||
-      thread.pendingBackgroundTasks.length > 0 ||
-      items.some(
-        (item) =>
-          item.sourceThreadId === owner &&
-          item.visibility === 'local' &&
-          ['pending', 'running', 'waiting'].includes(item.status)
-      )
-    )
-      return 'busy';
-    if (!thread.pullRequests && authoritativeWaiting === undefined)
-      authoritativeWaiting = await watchedPullRequests(call, owner, signal);
-    waiting ||=
-      thread.blockedOnThreadWait ||
-      (thread.pullRequests?.some((pr) => pr.watching) ?? authoritativeWaiting === true);
+    if (isBusyActivityPage(parsed.data, owner, expectedRun)) return 'busy';
+    const { thread, hasMore, nextPosition } = parsed.data;
+    if (!thread.pullRequests)
+      authoritativeWaiting ??= await watchedPullRequests(call, owner, signal);
+    waiting ||= hasWaitingActivity(thread, authoritativeWaiting);
     if (!hasMore) return waiting ? 'waiting' : 'idle';
-    if (nextPosition === null || positions.has(nextPosition) || nextPosition <= afterPosition)
-      return 'busy';
-    positions.add(nextPosition);
+    if (nextPosition === null || nextPosition <= afterPosition) return 'busy';
     afterPosition = nextPosition;
   }
+}
+
+function isBusyActivityPage(
+  { thread, items }: ActivityPage,
+  owner: string,
+  expectedRun: string | null | undefined
+) {
+  return (
+    thread.threadId !== owner ||
+    (expectedRun !== undefined && thread.latestRunId !== expectedRun) ||
+    thread.activeRunId !== null ||
+    !['idle', 'completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
+      thread.status
+    ) ||
+    thread.pendingRequestCount !== 0 ||
+    thread.pendingBackgroundTasks.length > 0 ||
+    items.some(
+      (item) =>
+        item.sourceThreadId === owner &&
+        item.visibility === 'local' &&
+        ['pending', 'running', 'waiting'].includes(item.status)
+    )
+  );
+}
+
+function hasWaitingActivity(
+  thread: ActivityPage['thread'],
+  authoritativeWaiting: boolean | undefined
+) {
+  return (
+    thread.blockedOnThreadWait ||
+    (thread.pullRequests?.some((pr) => pr.watching) ?? authoritativeWaiting === true)
+  );
 }
 
 async function watchedPullRequests(

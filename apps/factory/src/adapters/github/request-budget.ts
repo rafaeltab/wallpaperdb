@@ -111,6 +111,78 @@ export function requestBudget(directory: string, clock: RequestClock = requestCl
     const now = clock.now();
     return Math.max(due(names, now), mutation ? state.mutationAt : 0) - now;
   };
+  const recordQuotaSample = (response: RateResponse, now: number) => {
+    const parsed = sample.safeParse(response);
+    if (!response.resource || !parsed.success) return;
+    const name = response.resource;
+    const current = get(name);
+    const observed = parsed.data;
+    const previous = current.samples.find((s) => s.reset === observed.reset);
+    if (previous) observed.remaining = Math.min(previous.remaining, observed.remaining);
+    const otherWindows = current.samples.filter((s) => s.reset > now && s.reset !== observed.reset);
+    current.samples = [...otherWindows, observed].slice(-8);
+    if (otherWindows.length >= 8)
+      state.blockedUntil = Math.max(
+        state.blockedUntil,
+        Math.max(...otherWindows.map((s) => s.reset))
+      );
+    return name;
+  };
+  const recordSecondaryBackoff = (response: RateResponse, now: number) => {
+    const after = response.retryAfter;
+    if (after === undefined) {
+      if (![403, 429].includes(response.status)) return;
+      // An exhausted primary window already blocks dispatch until its reset.
+      if (response.remaining === 0 && response.reset && response.reset > now) return;
+    }
+    state.secondaryFailures = Math.min(32, state.secondaryFailures + 1);
+    const retry =
+      after === undefined
+        ? NaN
+        : /^\d+(?:\.\d+)?$/.test(after)
+          ? now + Number(after) * 1000
+          : Date.parse(after);
+    const until = Number.isFinite(retry)
+      ? retry
+      : now + 60_000 * 2 ** Math.min(6, state.secondaryFailures - 1);
+    state.blockedUntil = Math.max(state.blockedUntil, until);
+  };
+  const refundReservationEstimates = (
+    reservation: Reservation,
+    accounted: ReadonlySet<string>,
+    now: number
+  ) => {
+    // Refund only this reservation's unpaid interval. Expired estimates have
+    // already paced traffic and cannot erase a later uncertain operation.
+    for (const [name, window] of reservation.charges) {
+      if (!accounted.has(name)) continue;
+      const refund = Math.max(0, window.end - Math.max(now, window.start));
+      const current = get(name);
+      current.nextAt = Math.max(now, current.nextAt - refund);
+      for (const other of pending) {
+        const later = other.charges.get(name);
+        if (other !== reservation && later && later.start >= window.end) {
+          later.start -= refund;
+          later.end -= refund;
+        }
+      }
+    }
+  };
+  const chargeObservedCost = (name: string, cost: number, now: number) => {
+    const current = get(name);
+    const at = Math.max(now, current.nextAt);
+    // CLI calls may use a different resource than their estimate. A paid
+    // response establishes usage; zero-cost bootstrap metadata does not.
+    if (cost > 0) current.used = true;
+    // Completed costs belong to their observed quota windows. Earlier uncertain
+    // reservations and independent secondary backoff keep their own deadlines.
+    current.nextAt = Math.max(
+      at,
+      ...current.samples
+        .filter((s) => s.reset > now)
+        .map((s) => Math.min(s.reset + 1000, at + sampleInterval(name, now, s) * cost))
+    );
+  };
   return {
     cycleReady() {
       return due(cycleResources(), clock.now(), true) <= clock.now();
@@ -165,77 +237,13 @@ export function requestBudget(directory: string, clock: RequestClock = requestCl
         const now = clock.now();
         const accounted = new Set<string>();
         for (const response of responses) {
-          const parsed = sample.safeParse(response);
-          if (response.resource && parsed.success) {
-            const name = response.resource,
-              current = get(name),
-              value = parsed.data;
-            const previous = current.samples.find((s) => s.reset === value.reset);
-            if (previous) value.remaining = Math.min(previous.remaining, value.remaining);
-            const remaining = current.samples.filter(
-              (s) => s.reset > now && s.reset !== value.reset
-            );
-            current.samples = [...remaining, value].slice(-8);
-            if (remaining.length >= 8)
-              state.blockedUntil = Math.max(
-                state.blockedUntil,
-                Math.max(...remaining.map((s) => s.reset))
-              );
-            accounted.add(name);
-          }
-          if (response.retryAfter !== undefined || [403, 429].includes(response.status)) {
-            if (
-              response.retryAfter === undefined &&
-              response.remaining === 0 &&
-              response.reset &&
-              response.reset > now
-            )
-              continue;
-            state.secondaryFailures = Math.min(32, state.secondaryFailures + 1);
-            const after = response.retryAfter;
-            const retry =
-              after === undefined
-                ? NaN
-                : /^\d+(?:\.\d+)?$/.test(after)
-                  ? now + Number(after) * 1000
-                  : Date.parse(after);
-            const until = Number.isFinite(retry)
-              ? retry
-              : now + 60_000 * 2 ** Math.min(6, state.secondaryFailures - 1);
-            state.blockedUntil = Math.max(state.blockedUntil, until);
-          }
+          const name = recordQuotaSample(response, now);
+          if (name !== undefined) accounted.add(name);
+          recordSecondaryBackoff(response, now);
         }
         if (accounted.size) {
-          // Refund only this reservation's unpaid interval. Expired estimates have
-          // already paced traffic and cannot erase a later uncertain operation.
-          for (const [name, window] of reservation.charges) {
-            if (!accounted.has(name)) continue;
-            const refund = Math.max(0, window.end - Math.max(now, window.start));
-            get(name).nextAt = Math.max(now, get(name).nextAt - refund);
-            for (const other of pending) {
-              const later = other.charges.get(name);
-              if (other !== reservation && later && later.start >= window.end) {
-                later.start -= refund;
-                later.end -= refund;
-              }
-            }
-          }
-          for (const name of accounted) {
-            const current = get(name),
-              cost = costs.get(name) ?? 2,
-              at = Math.max(now, current.nextAt);
-            // CLI calls may use a different resource than their estimate. A paid
-            // response establishes usage; zero-cost bootstrap metadata does not.
-            if (cost > 0) current.used = true;
-            // Completed costs belong to their observed quota windows. Earlier uncertain
-            // reservations and independent secondary backoff keep their own deadlines.
-            current.nextAt = Math.max(
-              at,
-              ...current.samples
-                .filter((s) => s.reset > now)
-                .map((s) => Math.min(s.reset + 1000, at + sampleInterval(name, now, s) * cost))
-            );
-          }
+          refundReservationEstimates(reservation, accounted, now);
+          for (const name of accounted) chargeObservedCost(name, costs.get(name) ?? 2, now);
         }
         if (success && state.blockedUntil <= now) state.secondaryFailures = 0;
         save();

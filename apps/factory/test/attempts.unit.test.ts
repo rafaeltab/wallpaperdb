@@ -114,7 +114,23 @@ it('returns a conflict without inventing a resource when a competing accepted at
   }
 });
 
-it('keeps an unfinished attempt observable until freshness/result persist even when its bound proposal succeeded', async () => {
+it.each([
+  {
+    description: 'a successful bound proposal',
+    launch: { retired: true, phase: 'succeeded', run: { threadId: 'thread', runId: 'run' } },
+    phase: 'discovery',
+  },
+  {
+    description: 'a retained bound run without a phase',
+    launch: { run: { threadId: 'thread', runId: 'run' } },
+    phase: 'running',
+  },
+  {
+    description: 'a retained unbound claim without a phase',
+    launch: {},
+    phase: 'uncertain',
+  },
+] as const)('observes retained discovery with $description', async ({ launch, phase }) => {
   const store = controlledAttemptStore();
   await Effect.runPromise(
     store.create({
@@ -136,9 +152,7 @@ it('keeps an unfinished attempt observable until freshness/result persist even w
                 requestId: 'pending-result',
                 revision: 3,
                 deadline: 121000,
-                retired: true,
-                phase: 'succeeded' as const,
-                run: { threadId: 'thread', runId: 'run' },
+                ...launch,
               }),
             propose: () => Effect.die('No launch'),
           }),
@@ -154,9 +168,9 @@ it('keeps an unfinished attempt observable until freshness/result persist even w
   try {
     const attempts = await runtime.runPromise(Attempts);
     expect(await runtime.runPromise(attempts.observe('pending-result'))).toMatchObject({
-      phase: 'discovery',
+      phase,
       elapsedMs: 1000,
-      launch: { phase: 'succeeded' },
+      launch: { requestId: 'pending-result', revision: 3, deadline: 121000, ...launch },
     });
     expect(await runtime.runPromise(attempts.observe('pending-result'))).not.toHaveProperty(
       'result'

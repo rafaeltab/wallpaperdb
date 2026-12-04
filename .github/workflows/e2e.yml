@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       performance_capture:
-        description: Capture runner resources, step timings, Turbo tasks, test executions, and Docker builds
+        description: Capture runner resources, step timings, Turbo tasks, tests, and Docker activity
         type: boolean
         default: false
 
@@ -94,6 +94,11 @@ jobs:
                 "containerd-snapshotter": true
               }
             }
+
+      - name: Start Docker runtime capture
+        if: env.CI_PERFORMANCE_CAPTURE == 'true'
+        continue-on-error: true
+        run: python3 -B scripts/ci-performance/capture.py start-docker
 
       - name: Set up Docker builder
         uses: docker/setup-buildx-action@v4
@@ -205,6 +210,7 @@ jobs:
           source-files: playwright-tests.jsonl
           turbo-summaries: 'true'
           docker-builds: 'true'
+          docker-runtime: 'true'
           turbo-cache-override-step: *browser-test-step
           turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
           turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}
@@ -231,6 +237,7 @@ jobs:
         with:
           turbo-summaries: 'true'
           test-executions: 'true'
+          docker-runtime: 'true'
 
       - name: Install locked project tools
         uses: jdx/mise-action@v5
@@ -280,6 +287,7 @@ jobs:
         with:
           job-name: Container E2E Tests
           source-files: vitest-tests.jsonl
+          docker-runtime: 'true'
           turbo-summaries: 'true'
           turbo-cache-override-step: *container-test-step
           turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}

@@ -218,6 +218,7 @@ async function finishWithJobApi(
 					CAPTURE_TURBO_SUMMARIES: undefined,
 					CAPTURE_TURBO_CACHE_OVERRIDE_STEP: undefined,
 					CAPTURE_DOCKER_BUILDS: undefined,
+					CAPTURE_DOCKER_RUNTIME: undefined,
 					CI_PERFORMANCE_CAPTURE_DIR: undefined,
 					no_proxy: "127.0.0.1",
 					...env,
@@ -625,6 +626,7 @@ it("packages a failed job's available sources and reports those that never start
 				CAPTURE_SOURCE_FILES: "start.json omitted.json",
 				CAPTURE_TURBO_SUMMARIES: undefined,
 				CAPTURE_DOCKER_BUILDS: undefined,
+				CAPTURE_DOCKER_RUNTIME: undefined,
 			},
 		});
 		expect(result.status, result.stderr).toBe(0);
@@ -798,6 +800,159 @@ it("keeps collected runner data when the GitHub job response is truncated", asyn
 	}
 });
 
+it.each([
+	{ stream: "through teardown", interrupted: false },
+	{ stream: "after an interruption", interrupted: true },
+])(
+	"packages Docker lifecycle events and resource samples $stream",
+	async ({ interrupted }) => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-docker-runtime-"));
+		const socket = join(directory, "engine.sock");
+		const container = "a".repeat(64);
+		const shortLived = "b".repeat(64);
+		const eventTime = Math.floor(Date.now() / 1000) * 1000;
+		let eventStream: ServerResponse | undefined;
+		const event = (id: string, action: string) =>
+			JSON.stringify({
+				Type: "container",
+				Action: action,
+				Actor: {
+					ID: id,
+					Attributes: { name: "test-service", private_label: "hidden" },
+				},
+				timeNano: eventTime * 1_000_000,
+			}) + "\n";
+		const engine = createServer((request, response) => {
+			const path = request.url?.replace(/^\/v[\d.]+/, "");
+			response.setHeader("Content-Type", "application/json");
+			if (path?.startsWith("/events?")) {
+				for (const [id, action] of [
+					[container, "start"],
+					[container, "health_status: healthy"],
+					[shortLived, "start"],
+					[shortLived, "die"],
+					[container, "restart"],
+				]) {
+					response.write(event(id, action));
+				}
+				eventStream = response;
+				if (interrupted) response.end();
+				return;
+			}
+			if (path === "/containers/json") {
+				response.end(JSON.stringify([{ Id: container }]));
+				return;
+			}
+			if (path?.startsWith(`/containers/${container}/stats?`)) {
+				response.end(
+					JSON.stringify({
+						read: new Date().toISOString(),
+						cpu_stats: { cpu_usage: { total_usage: 125_000_000 } },
+						memory_stats: { usage: 8100, limit: 32768 },
+						blkio_stats: {
+							io_service_bytes_recursive: [
+								{ op: "read", value: 512 },
+								{ op: "write", value: 2048 },
+							],
+						},
+						networks: { eth0: { rx_bytes: 420, tx_bytes: 270 } },
+					}),
+				);
+				return;
+			}
+			response.writeHead(404).end();
+		});
+		try {
+			await new Promise<void>((resolve, reject) => {
+				engine.once("error", reject);
+				engine.listen(socket, resolve);
+			});
+			const envFile = join(directory, "env");
+			await promisify(execFile)(
+				"python3",
+				["-B", capture, "start", "full", "--docker-runtime"],
+				{
+					timeout: 5000,
+					env: {
+						...process.env,
+						RUNNER_TEMP: directory,
+						GITHUB_ENV: envFile,
+						DOCKER_HOST: `unix://${socket}`,
+						DOCKER_CONTEXT: undefined,
+					},
+				},
+			);
+			const captureDir = readCommandFile(envFile, "CI_PERFORMANCE_CAPTURE_DIR");
+			await expect
+				.poll(
+					() => {
+						const events = join(captureDir, "docker-events.jsonl");
+						const samples = join(captureDir, "docker-samples.jsonl");
+						return (
+							existsSync(events) &&
+							readFileSync(events, "utf8").includes('"restart"') &&
+							existsSync(samples) &&
+							readFileSync(samples, "utf8").endsWith("\n")
+						);
+					},
+					{ timeout: 3500 },
+				)
+				.toBe(true);
+			if (!interrupted) eventStream?.write(event(container, "stop"));
+			const { files } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{
+					CI_PERFORMANCE_CAPTURE_DIR: captureDir,
+					CAPTURE_DOCKER_RUNTIME: "true",
+					CAPTURE_WORKLOAD_STATUS: "failure",
+				},
+			);
+			expect(files["manifest.json"]).toMatchObject({
+				workload_status: "failure",
+				sources: {
+					"docker-events.jsonl": interrupted ? "partial" : "available",
+					"docker-samples.jsonl": "available",
+					"runner-samples.jsonl": "available",
+				},
+			});
+			const events = files["docker-events.jsonl"];
+			expect(events.map((event: { action: string }) => event.action)).toEqual([
+				"start",
+				"health_status: healthy",
+				"start",
+				"die",
+				"restart",
+				...(interrupted ? [] : ["stop"]),
+			]);
+			expect(events[3]).toMatchObject({
+				container_id: shortLived,
+				timestamp_ms: eventTime,
+				name: "test-service",
+			});
+			expect(JSON.stringify(events)).not.toContain("private_label");
+			expect(files["docker-samples.jsonl"][0]).toMatchObject({
+				container_id: container,
+				clock: {
+					timestamp: expect.any(String),
+					monotonic_us: expect.any(Number),
+				},
+				cpu_usage_ns: 125_000_000,
+				memory_usage_bytes: 8100,
+				memory_limit_bytes: 32768,
+				block_read_bytes: 512,
+				block_write_bytes: 2048,
+				network_rx_bytes: 420,
+				network_tx_bytes: 270,
+			});
+		} finally {
+			engine.closeAllConnections();
+			engine.close();
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
 it("saves live CPU and memory samples with the actual sampling bounds", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 	try {
@@ -810,6 +965,7 @@ it("saves live CPU and memory samples with the actual sampling bounds", async ()
 			CAPTURE_SOURCE_FILES: undefined,
 			CAPTURE_TURBO_SUMMARIES: undefined,
 			CAPTURE_DOCKER_BUILDS: undefined,
+			CAPTURE_DOCKER_RUNTIME: undefined,
 		};
 		const start = spawnSync("python3", ["-B", capture, "start", "full"], {
 			encoding: "utf8",

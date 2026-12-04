@@ -10,6 +10,9 @@ inputs:
   test-executions:
     description: Enable test execution reporters for workloads in the capture.
     default: 'false'
+  docker-runtime:
+    description: Start collecting container events and resource samples from the current Docker Engine.
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -18,10 +21,14 @@ runs:
         CAPTURE_PROFILE: ${{ inputs.runner-profile }}
         CAPTURE_TURBO_SUMMARIES: ${{ inputs.turbo-summaries }}
         CAPTURE_TEST_EXECUTIONS: ${{ inputs.test-executions }}
+        CAPTURE_DOCKER_RUNTIME: ${{ inputs.docker-runtime }}
       run: |
         args=("$CAPTURE_PROFILE")
         if [[ "$CAPTURE_TEST_EXECUTIONS" == 'true' ]]; then
           args+=(--test-executions)
+        fi
+        if [[ "$CAPTURE_DOCKER_RUNTIME" == 'true' ]]; then
+          args+=(--docker-runtime)
         fi
         python3 -B "$GITHUB_ACTION_PATH/../../../scripts/ci-performance/capture.py" start "${args[@]}" ||
           echo '::warning title=CI performance capture::Could not start runner collection.'

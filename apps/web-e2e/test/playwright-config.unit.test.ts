@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -134,18 +135,30 @@ describe("buildWebE2EConfig", () => {
   it.each([
     {
       scenario: "retry",
+      partial: false,
       spec: `test("retries", async ({}, info) => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(info.retry).toBe(1);
 });
 test.skip("never ran", () => {});`,
       expected: [
-        { title: "retries", outcome: "failed", retry: 0 },
-        { title: "retries", outcome: "passed", retry: 1 },
+        {
+          title: "retries",
+          duration_ms: expect.any(Number),
+          outcome: "failed",
+          retry: 0,
+        },
+        {
+          title: "retries",
+          duration_ms: expect.any(Number),
+          outcome: "passed",
+          retry: 1,
+        },
       ],
     },
     {
       scenario: "worker crash",
+      partial: true,
       spec: `test("worker exits", async ({}, info) => {
   if (info.retry === 0) process.exit(19);
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -158,12 +171,17 @@ test.skip("never ran", () => {});`,
           outcome: "failed",
           retry: 0,
         },
-        { title: "worker exits", outcome: "passed", retry: 1 },
+        {
+          title: "worker exits",
+          duration_ms: expect.any(Number),
+          outcome: "passed",
+          retry: 1,
+        },
       ],
     },
   ])(
     "records Playwright attempts after a $scenario and keeps the normal reports",
-    ({ spec, expected }) => {
+    ({ spec, expected, partial }) => {
       const directory = mkdtempSync(
         join(tmpdir(), "playwright-test-executions-"),
       );
@@ -222,6 +240,13 @@ ${spec}
           .split(/\n+/)
           .map((line) => JSON.parse(line));
         expect(events).toMatchObject(expected);
+        expect(
+          readdirSync(directory).some(
+            (name) =>
+              name.startsWith(".playwright-tests.jsonl.") &&
+              name.endsWith(".running"),
+          ),
+        ).toBe(partial);
         for (const event of events) {
           expect(event.project).toBe("fixture");
           expect(event.file).toBe("fixture.spec.mjs");

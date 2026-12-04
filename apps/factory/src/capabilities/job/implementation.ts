@@ -27,6 +27,7 @@ import {
   type Intent,
   type Delivery,
   type Observation,
+  type Resume,
   type Retry,
   type RunOrder,
   type StageRequest,
@@ -496,6 +497,29 @@ export const JobLive = Layer.effect(
         yield* store.saveStage(request);
         return yield* observe(intent, true);
       });
+    const resetReconciliation = (intent: Intent, command: Extract<Resume, { runId: string }>) =>
+      Effect.gen(function* () {
+        const control = yield* store.readControl();
+        const stage = yield* currentStage(store);
+        if (!matchesReconciliationReset(intent, control, stage, command))
+          return { kind: 'rejected' as const };
+        const owner = yield* execution.observe(
+          attemptIntent(intent, control.restart?.index ?? 0),
+          stage ?? undefined
+        );
+        if (owner.kind !== 'found' || owner.run?.id !== command.runId)
+          return { kind: 'rejected' as const };
+        if (
+          !(yield* store.saveControl({
+            ...control,
+            revision: control.revision + 1,
+            reconciliation: { attempts: 0, migrated: false },
+            dependencyRecovery: undefined,
+          }))
+        )
+          return { kind: 'rejected' as const };
+        return yield* observe(intent);
+      });
     const deferInitialLaunch = (command: Start, existing: Intent | null) =>
       Effect.gen(function* () {
         const occupied = { kind: 'occupied' as const };
@@ -661,35 +685,8 @@ export const JobLive = Layer.effect(
         Effect.gen(function* () {
           const intent = yield* store.read();
           if (!intent) return { kind: 'rejected' as const };
-          if ('runId' in command && command.resetReconciliation) {
-            const control = yield* store.readControl();
-            const stage = yield* currentStage(store);
-            if (
-              intent.id !== command.jobId ||
-              control.cancelled ||
-              control.released ||
-              control.retirement ||
-              control.revision !== command.revision ||
-              stage?.index !== command.index
-            )
-              return { kind: 'rejected' as const };
-            const owner = yield* execution.observe(
-              attemptIntent(intent, control.restart?.index ?? 0),
-              stage ?? undefined
-            );
-            if (owner.kind !== 'found' || owner.run?.id !== command.runId)
-              return { kind: 'rejected' as const };
-            if (
-              !(yield* store.saveControl({
-                ...control,
-                revision: control.revision + 1,
-                reconciliation: { attempts: 0, migrated: false },
-                dependencyRecovery: undefined,
-              }))
-            )
-              return { kind: 'rejected' as const };
-            return yield* observe(intent);
-          }
+          if ('runId' in command && command.resetReconciliation)
+            return yield* resetReconciliation(intent, command);
           const stage = (yield* currentStage(store))?.stage;
           if ('runId' in command)
             return yield* investigate(
@@ -782,6 +779,23 @@ function matchesResume(
     control.parked.question.id === command.questionId
   );
 }
+
+function matchesReconciliationReset(
+  intent: Intent,
+  control: Control,
+  stage: StageRequest | null,
+  command: Extract<Resume, { runId: string }>
+) {
+  return (
+    intent.id === command.jobId &&
+    !control.cancelled &&
+    !control.released &&
+    !control.retirement &&
+    control.revision === command.revision &&
+    stage?.index === command.index
+  );
+}
+
 function resumable(
   observed: import('./contract.js').Observation,
   waiting: import('./contract.js').StageRequest

@@ -350,6 +350,35 @@ it('requires explicit revision-checked reset after budget exhaustion and preserv
     await f.close();
   }
 });
+it('preserves the exhausted reconciliation budget when the provider run advances', async () => {
+  const f = await fixture(1);
+  try {
+    f.state({ idle: true });
+    await f.status();
+    await f.status();
+    f.state({ idle: true });
+    const exhausted = await f.status();
+    if (exhausted.kind !== 'job') throw new Error('Missing job');
+    const control = await Effect.runPromise(f.store.readControl());
+    expect(control.reconciliation?.attempts).toBe(1);
+    expect(exhausted.execution).toMatchObject({ run: { id: 'run-2' } });
+
+    f.state({ run: 3 });
+    expect(
+      await f.resume({
+        jobId: exhausted.intent.id,
+        index: requireFixture(exhausted.stageIndex, 'exhausted.stageIndex'),
+        runId: 'run-2',
+        revision: control.revision,
+        resetReconciliation: true,
+      })
+    ).toEqual({ kind: 'rejected' });
+    expect((await Effect.runPromise(f.store.readControl())).reconciliation?.attempts).toBe(1);
+    expect(f.sends).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
 it('does not reconcile unverified or busy work even when checks failed', async () => {
   const f = await fixture();
   try {

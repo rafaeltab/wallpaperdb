@@ -13,7 +13,7 @@ If coverage or CRAP score fails due to a bug in measurement, you're allowed to s
 
 ## Environment
 
-Run repository tasks through [Make](Makefile). You can verify the [pinned toolchain](mise.toml) with `make toolchain`.
+Run repository tasks through [Make](Makefile).
 
 ## Agent skills
 
@@ -33,4 +33,4 @@ When changing domain behavior or recording decisions, read [domain documentation
 
 ### Documentation
 
-For documentation changes, follow the [documentation guidelines](docs/coding-standards/project-organization.md#documentation). Update the authoritative document and link to source for commands, configuration, APIs, and implementation details. Track unfinished work in issues; keep temporary handoffs and investigation notes outside the repository.
+Follow the [documentation guidelines](docs/coding-standards/project-organization.md#documentation). Edit the authoritative guide and link to source. Track unfinished work in issues. Keep temporary handoffs and investigation notes outside the repository.

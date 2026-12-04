@@ -1826,6 +1826,33 @@ it('blocks ordinary pickup on the discovered prerequisite then admits a fresh ge
   }
 });
 
+it('starts the next generation with the latest saved context even when it is empty', async () => {
+  const f = fixture();
+  try {
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...f.snapshot(),
+          revision: 0,
+          released: [
+            { jobId: '1', admission: { issue: 1, base, context: 'Earlier scope' } },
+            { jobId: '1:1', admission: { issue: 1, base, generation: 1, context: '' } },
+            { jobId: '2', admission: { issue: 2, base, context: 'Unrelated scope' } },
+          ],
+        })
+      )
+    ).toBe(true);
+    await f.reopen();
+
+    expect(
+      await f.run((s) => s.start({ issue: 1, base, context: 'New request scope' }))
+    ).toMatchObject({ kind: 'job', intent: { id: '1:2', generation: 2, context: '' } });
+    expect(f.snapshot().admissions).toMatchObject([{ issue: 1, generation: 2, context: '' }]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it('retains admission and allowance when cancellation wins before handback release commits', async () => {
   const f = fixture();
   try {

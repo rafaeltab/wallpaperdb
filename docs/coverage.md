@@ -18,6 +18,8 @@ Use the filename without its extension to select a test with `make test-focused`
 
 In native Node tests, pass fake dependencies through explicit interfaces or replace methods on a dependency object.
 
+If a measurement bug causes a coverage or CRAP gate to fail, you may waive that gate and record it as passing by exception. Identify the measurement bug in the result.
+
 ## Converter maintenance
 
 Vitest uses the stock V8-to-Istanbul converter. Changes to the converter, Vitest or compilation strategy require rerunning the coverage-tools workspace controls and full configured coverage.

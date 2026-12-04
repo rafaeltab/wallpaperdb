@@ -31,6 +31,7 @@ type RepairSource = {
 };
 type PassingObservation = Extract<RepairObservation, { kind: 'passing' }>;
 type SupersededObservation = Extract<RepairObservation, { kind: 'superseded' }>;
+type DepartedObservation = Extract<RepairObservation, { kind: 'closed' | 'superseded' }>;
 
 function sameRepairSource(left: RepairSource | undefined, right: RepairSource | undefined) {
   return (
@@ -806,6 +807,60 @@ export function retainCiFailure(
   );
 }
 
+function sameAttempt(left: ActionRecord | undefined, right: ActionRecord | undefined) {
+  return left?.action.id === right?.action.id && left?.state === right?.state;
+}
+
+function matchesDepartureWitness(
+  plan: readonly ActionRecord[],
+  publication: RepairSource,
+  observed: DepartedObservation,
+  last: ActionRecord | undefined,
+  probeRevision: number | undefined
+) {
+  const { id, comparison } = publication;
+  const selected = repairSources(plan).get(comparison.pr);
+  const attempt = latestAttempt(repairsFor(plan, id), comparison.head);
+  return (
+    sameRepairSource(selected, publication) &&
+    (observed.kind !== 'closed' || selected?.confirmedRevision === publication.confirmedRevision) &&
+    sameAttempt(attempt, last) &&
+    (probeRevision === undefined || probeRecord(plan, publication)?.ciPassProbe === probeRevision)
+  );
+}
+
+function restoreDepartedComparison(
+  current: readonly ActionRecord[],
+  remaining: readonly ActionRecord[],
+  publication: RepairSource,
+  observed: SupersededObservation,
+  revision: number,
+  ignored: readonly string[]
+) {
+  const live = observed.live;
+  if (!live) return remaining;
+  const { id, comparison } = publication;
+  const restored = knownRepairSource(current, {
+    pr: comparison.pr,
+    url: comparison.url,
+    ...live,
+  });
+  if (!restored || (restored.id === id && restored.comparison.head === comparison.head))
+    return remaining;
+
+  const raw = observedRepairFailure(observed);
+  return recordFailure(
+    restoreRepairSource(remaining, restored, revision),
+    restored,
+    {
+      ...restored.comparison,
+      checks: raw?.head === live.head ? raw.checks : [],
+    },
+    revision,
+    ignored
+  ).plan;
+}
+
 export function reconcileCiRepairs(
   store: ScheduleStore,
   runner: Pick<
@@ -844,7 +899,7 @@ export function reconcileCiRepairs(
       const current = repairSources(plan).get(source.comparison.pr);
       if (!sameRepairSource(current, source)) return plan;
       const last = probeRecord(plan, source);
-      if (last?.action.id !== attempt.action.id || last.state !== attempt.state) return plan;
+      if (!sameAttempt(last, attempt)) return plan;
       return plan.map((record) => (record === last ? { ...record, ciPassProbe } : record));
     });
   const acceptPass = (
@@ -881,6 +936,59 @@ export function reconcileCiRepairs(
         });
       });
       if (saved) yield* runner.releaseRepair(action, comparison);
+    });
+  const reconcileDepartedComparison = (
+    publication: RepairSource,
+    observed: DepartedObservation,
+    last: ActionRecord | undefined,
+    active: CiRepairAction | undefined,
+    probe: Effect.Success<ReturnType<typeof beginPassProbe>>
+  ) =>
+    Effect.gen(function* () {
+      const { id: source, comparison, retired } = publication;
+      const id = active?.id;
+      const live = observed.kind === 'superseded' ? observed.live : undefined;
+      let saved = false;
+      if (live || id || (observed.kind === 'closed' && !retired))
+        saved = Boolean(
+          yield* replace(source, (current, revision, _, ignored) => {
+            if (!matchesDepartureWitness(current, publication, observed, last, probe?.revision))
+              return current;
+
+            const remaining = id
+              ? failAction(current, id, 'CI repair comparison was superseded')
+              : current;
+            if (observed.kind === 'superseded')
+              return restoreDepartedComparison(
+                current,
+                remaining,
+                publication,
+                observed,
+                revision,
+                ignored
+              );
+
+            // Retirement and dependent failure must survive restart together.
+            return remaining.map((record) =>
+              record.state === 'published' && record.action.id === source
+                ? {
+                    ...record,
+                    repairRetired: true,
+                    repairRecheckAt: now + reopenProbeInterval,
+                    repairConfirmedRevision: revision,
+                  }
+                : record
+            );
+          })
+        );
+      if (saved && active) yield* settleWorker(active, comparison);
+      if (!saved && observed.kind === 'superseded' && observed.rawFailure)
+        yield* replace(
+          source,
+          (records, revision, _, ignored) =>
+            retainSupersededFailure(records, comparison, observed, revision, ignored),
+          true
+        );
     });
   return Effect.gen(function* () {
     const state = yield* store.read();
@@ -1009,69 +1117,7 @@ export function reconcileCiRepairs(
           const observed = yield* runner.observeRepair(comparison, active, verifyKnownHeadPass);
           const id = active?.id;
           if (observed.kind === 'superseded' || observed.kind === 'closed') {
-            const live = observed.kind === 'superseded' ? observed.live : undefined;
-            let saved = false;
-            if (live || id || (observed.kind === 'closed' && !retired))
-              saved = Boolean(
-                yield* replace(source, (current, revision, _, ignored) => {
-                  const selected = repairSources(current).get(comparison.pr);
-                  const attempt = latestAttempt(repairsFor(current, source), head);
-                  if (
-                    !sameRepairSource(selected, publication) ||
-                    (observed.kind === 'closed' &&
-                      selected?.confirmedRevision !== publication.confirmedRevision) ||
-                    attempt?.action.id !== last?.action.id ||
-                    attempt?.state !== last?.state ||
-                    (probe && probeRecord(current, publication)?.ciPassProbe !== probe.revision)
-                  )
-                    return current;
-                  let remaining = id
-                    ? failAction(current, id, 'CI repair comparison was superseded')
-                    : current;
-                  if (live) {
-                    const restored = knownRepairSource(current, {
-                      pr: comparison.pr,
-                      url: comparison.url,
-                      ...live,
-                    });
-                    if (restored && (restored.id !== source || restored.comparison.head !== head)) {
-                      remaining = restoreRepairSource(remaining, restored, revision);
-                      const raw = observedRepairFailure(observed);
-                      remaining = recordFailure(
-                        remaining,
-                        restored,
-                        {
-                          ...restored.comparison,
-                          checks: raw?.head === live.head ? raw.checks : [],
-                        },
-                        revision,
-                        ignored
-                      ).plan;
-                    }
-                  }
-                  // Retirement and dependent failure must survive restart together.
-                  return observed.kind === 'closed'
-                    ? remaining.map((record) =>
-                        record.state === 'published' && record.action.id === source
-                          ? {
-                              ...record,
-                              repairRetired: true,
-                              repairRecheckAt: now + reopenProbeInterval,
-                              repairConfirmedRevision: revision,
-                            }
-                          : record
-                      )
-                    : remaining;
-                })
-              );
-            if (saved && active) yield* settleWorker(active, comparison);
-            if (!saved && observed.kind === 'superseded' && observed.rawFailure)
-              yield* replace(
-                source,
-                (records, revision, _, ignored) =>
-                  retainSupersededFailure(records, comparison, observed, revision, ignored),
-                true
-              );
+            yield* reconcileDepartedComparison(publication, observed, last, active, probe);
             return;
           }
           const failure = observedRepairFailure(observed);

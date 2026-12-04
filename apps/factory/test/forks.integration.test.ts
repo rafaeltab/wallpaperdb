@@ -89,6 +89,7 @@ it('runs B and C concurrently from ready A with meaningful linear fork compariso
             scheduleRevision: state.revision,
             admissions: state.admissions.map((item) => item.issue),
             capacity: { concurrency: 2, admission: 2 },
+            availableCode: [{ issue: 573, pr: 591, commit: a }],
             issues: [574, 575].map((number) => ({
               number,
               url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
@@ -121,13 +122,17 @@ it('runs B and C concurrently from ready A with meaningful linear fork compariso
         ownership: () => Effect.succeed(undefined),
         propose: (input) =>
           Effect.succeed({
-            selected: [574, 575]
+            selected: [],
+            additions: [574, 575]
               .filter((issue) => !input.admissions?.includes(issue))
               .slice(0, input.maximumSelections)
               .map((issue) => ({
+                id: `fork-${issue}`,
+                kind: 'implement' as const,
                 issue,
                 reason: 'Independent forks',
-                includeCodeFromIssues: [573],
+                dependsOn: [],
+                base: { kind: 'pr' as const, issue: 573, pr: 591, head: a },
               })),
             deferred: [],
           }),

@@ -1014,7 +1014,11 @@ export async function runProtocol(
       if (stackWrite && state.stackWriteFailure) {
         const failure = state.stackWriteFailure;
         if (failure !== 'always') delete state.stackWriteFailure;
-        if (failure === 'land-parent') state.prs['101'].state = 'MERGED';
+        if (failure === 'land-parent') {
+          state.prs['101'].state = 'MERGED';
+          state.prs['102'].head = 'b'.repeat(40);
+        }
+        if (failure === 'concurrent-append') state.appendOnTopicStackRead = true;
         if (failure === 'land-parent' || failure === 'retarget-topic')
           state.prs['102'].base = 'main';
         save();
@@ -1202,6 +1206,12 @@ export async function runProtocol(
           );
         else state.members = [];
       } else if (args[0] === 'api' && args[1].includes('/stacks')) {
+        const requested = Number(args[1].match(/pull_request=(\d+)/)?.[1]);
+        if (requested === 102 && state.appendOnTopicStackRead) {
+          delete state.appendOnTopicStackRead;
+          state.groups[0].pull_requests.push({ number: 102 });
+          save();
+        }
         const groups =
           state.groups ??
           (state.members.length
@@ -1214,7 +1224,6 @@ export async function runProtocol(
                 },
               ]
             : []);
-        const requested = Number(args[1].match(/pull_request=(\d+)/)?.[1]);
         result = groups.filter((group: { number: number; pull_requests: { number: number }[] }) =>
           group.pull_requests.some((pr: { number: number }) => pr.number === requested)
         );

@@ -228,6 +228,148 @@ export const PlanLive = Layer.effect(
     let activity: PlanningActivity = {};
     let pending = false;
     let verification: { readonly startedAt: number } | null = null;
+    type PreviewAttempt = Parameters<Plan['preview']>[0];
+    const readPreviewInput = (attempt: PreviewAttempt) =>
+      Effect.gen(function* () {
+        if (attempt) yield* attempt.progress('discovery');
+        const observed = attempt?.input ?? (yield* (discovery ?? source).read());
+        const retained = store ? yield* store.read() : undefined;
+        return boundedInput({
+          ...observed,
+          actionPlan: retained ? (retained.actions ?? []) : observed.actionPlan,
+          maximumSelections: attempt?.maximumSelections ?? observed.maximumSelections,
+        });
+      });
+    const blocksProposal = (input: PlanningInput, attempt: PreviewAttempt) => {
+      const canProposeRebase = input.actionPlan !== undefined && hasRebaseInputs(input);
+      return (
+        (!input.maximumSelections && !canProposeRebase) || (input.paused && attempt?.automatic)
+      );
+    };
+    const previewWithoutProposal = (input: PlanningInput): Preview => ({
+      kind: 'preview' as const,
+      selected: [],
+      rejected: input.issues.map((issue) => ({
+        issue: issue.number,
+        reason:
+          exclusion(issue) ??
+          (knownJobs(input).some((job) => job.kind === 'job' && job.intent.issue === issue.number)
+            ? 'Already active or parked'
+            : input.admissions?.includes(issue.number)
+              ? 'Already admitted'
+              : 'No available selection capacity'),
+      })),
+      input,
+    });
+    const runPreviewPlanner = (input: PlanningInput, attempt: PreviewAttempt) =>
+      Effect.gen(function* () {
+        if (attempt) yield* attempt.progress('handoff');
+        const startedAt = yield* now();
+        const propose = (prepared?: Effect.Effect<void>) => {
+          const { requestId, automatic, attemptStartedAt } = attempt ?? {};
+          return planner.propose(input, { requestId, automatic, attemptStartedAt, prepared });
+        };
+        const proposal = yield* (discovery ? discovery.prepare(propose) : propose()).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              activity = {};
+            })
+          )
+        );
+        return { proposal, startedAt };
+      });
+    const interruptedPreview = (kind: 'paused' | 'stale', input: PlanningInput): Preview =>
+      kind === 'paused'
+        ? { kind, selected: [], rejected: [], input }
+        : {
+            kind,
+            selected: [],
+            rejected: [
+              {
+                issue: 0,
+                reason:
+                  'Inputs changed; the previous bound planner was reconciled. Gather and replan.',
+              },
+            ],
+            input,
+          };
+    const readModelAttempt = (attempt: PreviewAttempt) =>
+      Effect.gen(function* () {
+        const ownership = attempt?.automatic ? yield* planner.ownership(false) : undefined;
+        return ownership?.automatic && ownership.phase === 'succeeded' && ownership.run
+          ? ownership.requestId
+          : undefined;
+      });
+    const verifyActionBackedSelections = (
+      proposal: Proposal,
+      preview: Preview,
+      selected: Proposal['selected']
+    ): Effect.Effect<Preview | undefined, Unavailable> =>
+      Effect.gen(function* () {
+        if (!selected.length) return undefined;
+        const { input, modelAttemptId } = preview;
+        const fresh = yield* source.read();
+        if (requirementsIdentity(input, selected) !== requirementsIdentity(fresh, selected))
+          return {
+            kind: 'preview' as const,
+            selected: [],
+            rejected: [
+              ...preview.rejected,
+              ...selected.map(({ issue }) => ({
+                issue,
+                reason: 'Issue requirements changed during planning',
+              })),
+            ],
+            input,
+            modelAttemptId,
+          };
+        const checked = validateActionProposal(proposal, {
+          ...fresh,
+          actionPlan: fresh.actionPlan ?? input.actionPlan,
+          maximumSelections: input.maximumSelections,
+        });
+        if (!checked.additions.length)
+          return { kind: 'preview' as const, ...checked, input, modelAttemptId };
+        return undefined;
+      });
+    const verifyPreview = (
+      proposal: Proposal,
+      preview: Preview,
+      attempt: PreviewAttempt
+    ): Effect.Effect<Preview | undefined, Unavailable> =>
+      Effect.gen(function* () {
+        const { selected, input, modelAttemptId } = preview;
+        if (selected.length) {
+          verification = { startedAt: yield* Clock.currentTimeMillis };
+          if (attempt) yield* attempt.progress('freshness');
+        }
+        const implementations = new Map(
+          proposal.additions
+            ?.filter(isImplementation)
+            .map((action) => [action.issue, action] as const)
+        );
+        const actionBacked = selected.filter(
+          (selection) => implementations.get(selection.issue)?.base.kind === 'action'
+        );
+        const unavailable = yield* Effect.forEach(selected, (selection) => {
+          const action = implementations.get(selection.issue);
+          const base = action?.base;
+          if (base?.kind === 'action') return Effect.succeed(undefined);
+          return Effect.map(
+            source.verify(selection, action && base ? { ...action, base } : undefined),
+            (reason) => (reason ? { issue: selection.issue, reason } : undefined)
+          );
+        });
+        if (unavailable.some(Boolean))
+          return {
+            kind: 'preview' as const,
+            selected: [],
+            rejected: [...preview.rejected, ...unavailable.filter((item) => item !== undefined)],
+            input,
+            modelAttemptId,
+          };
+        return yield* verifyActionBackedSelections(proposal, preview, actionBacked);
+      });
     return {
       verification: () => Effect.sync(() => verification),
       activity: () =>
@@ -255,136 +397,19 @@ export const PlanLive = Layer.effect(
           pending = true;
           activity = {};
           return yield* Effect.gen(function* () {
-            if (attempt) yield* attempt.progress('discovery');
-            const observed = attempt?.input ?? (yield* (discovery ?? source).read());
-            const retained = store ? yield* store.read() : undefined;
-            const input = boundedInput({
-              ...observed,
-              actionPlan: retained ? (retained.actions ?? []) : observed.actionPlan,
-              maximumSelections: attempt?.maximumSelections ?? observed.maximumSelections,
-            });
-            const canProposeRebase = input.actionPlan !== undefined && hasRebaseInputs(input);
-            if (
-              (!input.maximumSelections && !canProposeRebase) ||
-              (input.paused && attempt?.automatic)
-            )
-              return {
-                kind: 'preview' as const,
-                selected: [],
-                rejected: input.issues.map((issue) => ({
-                  issue: issue.number,
-                  reason:
-                    exclusion(issue) ??
-                    (knownJobs(input).some(
-                      (job) => job.kind === 'job' && job.intent.issue === issue.number
-                    )
-                      ? 'Already active or parked'
-                      : input.admissions?.includes(issue.number)
-                        ? 'Already admitted'
-                        : 'No available selection capacity'),
-                })),
-                input,
-              };
-            if (attempt) yield* attempt.progress('handoff');
-            const startedAt = yield* now();
-            const propose = (prepared?: Effect.Effect<void>) =>
-              planner.propose(input, {
-                requestId: attempt?.requestId,
-                automatic: attempt?.automatic,
-                attemptStartedAt: attempt?.attemptStartedAt,
-                prepared,
-              });
-            const proposal = yield* (discovery ? discovery.prepare(propose) : propose()).pipe(
-              Effect.ensuring(
-                Effect.sync(() => {
-                  activity = {};
-                })
-              )
-            );
-            if ('kind' in proposal) {
-              if (proposal.kind === 'paused')
-                return { kind: 'paused' as const, selected: [], rejected: [], input };
-              return {
-                kind: 'stale' as const,
-                selected: [],
-                rejected: [
-                  {
-                    issue: 0,
-                    reason:
-                      'Inputs changed; the previous bound planner was reconciled. Gather and replan.',
-                  },
-                ],
-                input,
-              };
-            }
-            const ownership = attempt?.automatic ? yield* planner.ownership(false) : undefined;
-            const modelAttemptId =
-              ownership?.automatic && ownership.phase === 'succeeded' && ownership.run
-                ? ownership.requestId
-                : undefined;
+            const input = yield* readPreviewInput(attempt);
+            if (blocksProposal(input, attempt)) return previewWithoutProposal(input);
+            const { proposal, startedAt } = yield* runPreviewPlanner(input, attempt);
+            if ('kind' in proposal) return interruptedPreview(proposal.kind, input);
+            const modelAttemptId = yield* readModelAttempt(attempt);
             const validated =
               input.actionPlan !== undefined || proposal.additions
                 ? validateActionProposal(proposal, input)
                 : validate(proposal, input);
-            if (validated.selected.length) {
-              verification = { startedAt: yield* Clock.currentTimeMillis };
-              if (attempt) yield* attempt.progress('freshness');
-            }
-            const implementations = new Map(
-              proposal.additions
-                ?.filter(isImplementation)
-                .map((action) => [action.issue, action] as const)
-            );
-            const actionBacked = validated.selected.filter(
-              (selection) => implementations.get(selection.issue)?.base.kind === 'action'
-            );
-            const unavailable = yield* Effect.forEach(validated.selected, (selection) => {
-              const action = implementations.get(selection.issue);
-              const base = action?.base;
-              if (base?.kind === 'action') return Effect.succeed(undefined);
-              return Effect.map(
-                source.verify(selection, action && base ? { ...action, base } : undefined),
-                (reason) => (reason ? { issue: selection.issue, reason } : undefined)
-              );
-            });
-            if (unavailable.some(Boolean))
-              return {
-                kind: 'preview' as const,
-                selected: [],
-                rejected: [
-                  ...validated.rejected,
-                  ...unavailable.filter((item) => item !== undefined),
-                ],
-                input,
-                modelAttemptId,
-              };
-            if (actionBacked.length) {
-              const fresh = yield* source.read();
-              if (
-                requirementsIdentity(input, actionBacked) !==
-                requirementsIdentity(fresh, actionBacked)
-              )
-                return {
-                  kind: 'preview' as const,
-                  selected: [],
-                  rejected: [
-                    ...validated.rejected,
-                    ...actionBacked.map(({ issue }) => ({
-                      issue,
-                      reason: 'Issue requirements changed during planning',
-                    })),
-                  ],
-                  input,
-                  modelAttemptId,
-                };
-              const checked = validateActionProposal(proposal, {
-                ...fresh,
-                actionPlan: fresh.actionPlan ?? input.actionPlan,
-                maximumSelections: input.maximumSelections,
-              });
-              if (!checked.additions.length)
-                return { kind: 'preview' as const, ...checked, input, modelAttemptId };
-            }
+            const preview: Preview = { kind: 'preview', ...validated, input, modelAttemptId };
+            const rejected = yield* verifyPreview(proposal, preview, attempt);
+            if (rejected) return rejected;
+
             // An empty validated selection is not evidence of an empty proposal.
             // Invalid or unverifiable selected work must remain unknown.
             const proposedCount = proposal.selected.length + (proposal.additions?.length ?? 0);
@@ -398,12 +423,7 @@ export const PlanLive = Layer.effect(
                   startedAt,
                 },
               };
-            return {
-              kind: 'preview' as const,
-              ...validated,
-              input,
-              modelAttemptId,
-            };
+            return preview;
           }).pipe(
             Effect.ensuring(
               Effect.sync(() => {

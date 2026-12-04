@@ -4,6 +4,7 @@ import { Unavailable } from '../src/capabilities/job/index.js';
 import {
   ciRepairChecks,
   type ActionRecord,
+  currentCiRepairComparisons,
   type ObservedCiFailure,
   retainCiFailure,
 } from '../src/capabilities/plan/index.js';
@@ -221,6 +222,52 @@ function publication(
     },
   };
 }
+
+it.each([
+  { advancedRevision: undefined, advances: false },
+  { advancedRevision: 9, advances: false },
+  { advancedRevision: 10, advances: false },
+  { advancedRevision: 11, advances: true },
+])(
+  'advances the observed comparison only with newer terminal evidence (revision $advancedRevision)',
+  ({ advancedRevision, advances }) => {
+    const observedHead = 'c'.repeat(40);
+    const advancedHead = 'd'.repeat(40);
+    const comparison = {
+      pr: 42,
+      url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+      branch: 'topic',
+      target: 'base-a',
+      head: 'b'.repeat(40),
+    };
+    const checks = ['E2E Tests'];
+    const source = {
+      ...publication('moved', 8, { ...comparison, checks }),
+      repairObservedHead: observedHead,
+      repairObservedRevision: 10,
+    };
+    const failed: ActionRecord = {
+      action: {
+        kind: 'ci-repair',
+        id: `repair:42:${observedHead}:8:1`,
+        reason: 'Repair failed checks',
+        pr: comparison.pr,
+        head: observedHead,
+        dependsOn: ['moved'],
+      },
+      state: 'failed',
+      reason: 'Worker stopped',
+      failedHead: advancedHead,
+      advancedFailures: [
+        { head: advancedHead, checks, observedRevision: advancedRevision, verified: true },
+      ],
+    };
+
+    expect(currentCiRepairComparisons([failed, source])).toEqual([
+      { ...comparison, head: advances ? advancedHead : observedHead, revision: advances ? 11 : 10 },
+    ]);
+  }
+);
 
 it('uses the revision saved during failed verification even when the evidence is already retained', async () => {
   const store = controlledScheduleStore();

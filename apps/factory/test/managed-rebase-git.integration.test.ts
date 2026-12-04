@@ -146,6 +146,17 @@ it('retains the old fork point when the parent PR has already been rebased', asy
   expect(await git(['diff', '--name-only', parent.head, child.head])).toBe('topic');
 });
 
+it('does not pin a fork point when the possible old bases diverged', async () => {
+  const { git, boundary, onto, source } = await repository();
+  await git(['switch', 'topic']);
+  await git(['merge', '--no-edit', onto]);
+  const head = await git(['rev-parse', 'HEAD']);
+
+  const result = await Effect.runPromise(source.boundary(head, [boundary, onto]));
+
+  expect(result).toBeUndefined();
+});
+
 rebaseSourceContract(async () => {
   const { git, boundary, expectedHead, onto, commit, source } = await repository();
   return {

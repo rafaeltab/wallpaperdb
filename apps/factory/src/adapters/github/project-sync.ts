@@ -119,6 +119,29 @@ function indexProjectContentsAndPruneDetails({ members, details }: State) {
   return { contents, pointers };
 }
 
+type ProjectMember = State['members'][number];
+type ProjectDetail = State['details'][string];
+
+function detailMarker(pointer: ProjectMember) {
+  return JSON.stringify([pointer.id, pointer.updatedAt, pointer.content?.updatedAt]);
+}
+
+function reusableDetail(
+  pointer: ProjectMember | undefined,
+  cached: ProjectDetail | undefined,
+  fresh: boolean
+) {
+  if (fresh || !pointer || !cached || cached.marker !== detailMarker(pointer)) return undefined;
+  // GitHub markers have second precision. Verify an early capture again
+  // after the marker settles so a second edit in that second is retained.
+  const settledAt =
+    Math.max(
+      Date.parse(pointer.updatedAt),
+      Date.parse(pointer.content?.updatedAt ?? pointer.updatedAt)
+    ) + timestampSettlingMs;
+  return cached.fetchedAt >= settledAt ? cached : undefined;
+}
+
 /** A private GitHub transport cache. It cannot authorize planning or execution. */
 export function projectSynchronization(options: ProjectSynchronizationOptions = {}) {
   const recordName = options.content
@@ -192,29 +215,19 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
           const pending: number[] = [];
           for (const number of new Set(numbers)) {
             const key = `${kind}/${number}`;
-            const pointer = pointers.get(key);
-            const marker = pointer
-              ? JSON.stringify([pointer.id, pointer.updatedAt, pointer.content?.updatedAt])
-              : undefined;
-            const cached = next.details[key];
-            // GitHub markers have second precision. Verify an early capture again
-            // after the marker settles so a second edit in that second is retained.
-            const settledAt = pointer
-              ? Math.max(
-                  Date.parse(pointer.updatedAt),
-                  Date.parse(pointer.content?.updatedAt ?? pointer.updatedAt)
-                ) + timestampSettlingMs
-              : Infinity;
-            if (!fresh && marker && cached?.marker === marker && cached.fetchedAt >= settledAt)
-              result.set(number, cached.value);
+            const cached = reusableDetail(pointers.get(key), next.details[key], fresh);
+            if (cached) result.set(number, cached.value);
             else pending.push(number);
           }
+          const { aliasPrefix, objectField } =
+            kind === 'Issue'
+              ? { aliasPrefix: 'i', objectField: 'issue' }
+              : { aliasPrefix: 'p', objectField: 'pullRequest' };
           for (let offset = 0; offset < pending.length; offset += 20) {
             const batch = pending.slice(offset, offset + 20);
             const selection = batch
               .map(
-                (number) =>
-                  `${kind === 'Issue' ? 'i' : 'p'}${number}:${kind === 'Issue' ? 'issue' : 'pullRequest'}(number:${number}) { ${fields} }`
+                (number) => `${aliasPrefix}${number}:${objectField}(number:${number}) { ${fields} }`
               )
               .join(' ');
             const raw = z
@@ -231,18 +244,14 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
                 )
               );
             for (const number of batch) {
-              const value = raw.data.repository[`${kind === 'Issue' ? 'i' : 'p'}${number}`];
+              const value = raw.data.repository[`${aliasPrefix}${number}`];
               if (!value) throw new Error('Missing project content');
               result.set(number, value);
               const key = `${kind}/${number}`;
               const pointer = pointers.get(key);
               if (pointer && !fresh)
                 next.details[key] = {
-                  marker: JSON.stringify([
-                    pointer.id,
-                    pointer.updatedAt,
-                    pointer.content?.updatedAt,
-                  ]),
+                  marker: detailMarker(pointer),
                   fetchedAt: startedAt,
                   value,
                 };

@@ -80,7 +80,13 @@ it('retains native merged PRs, open PRs without issues and owner-specific projec
       githubObservations(host.repository, () => Effect.succeed([])).read()
     );
     expect(facts.issues).toMatchObject([
-      { projectStatus: 'Planned', projectPriority: 'P2', projectSize: 'M', pullRequests: [42] },
+      {
+        projectDetails: undefined,
+        projectStatus: 'Planned',
+        projectPriority: 'P2',
+        projectSize: 'M',
+        pullRequests: [42],
+      },
     ]);
     expect(facts.pullRequests.find((p) => p.number === 42)).toMatchObject({
       state: 'MERGED',
@@ -473,6 +479,76 @@ it('reports incomplete reviewer identities when GitHub requests review from a te
     );
     expect(facts.pullRequests[0]).toMatchObject({ reviewers: [], reviewersComplete: false });
   }));
+
+it('retains exact approval evidence when some reviewer identities are unavailable', async () =>
+  withGithub(async (host) => {
+    const pull = {
+      ...pr(43, 'OPEN'),
+      reviewDecision: 'APPROVED',
+      reviews: connection([{ state: 'APPROVED', author: null, commit: { oid: 'a'.repeat(40) } }]),
+      reviewRequests: connection([
+        {
+          requestedReviewer: {
+            __typename: 'User',
+            id: 'U2',
+            login: 'requested',
+            avatarUrl: null,
+            url: 'https://github.com/requested',
+          },
+        },
+      ]),
+    };
+    await host.save({ planning: { candidates: [], issues: [], openPulls: [pull] } });
+    const facts = await Effect.runPromise(
+      githubObservations(host.repository, () => Effect.succeed([])).read()
+    );
+    expect(facts.pullRequests[0]).toMatchObject({
+      review: 'APPROVED',
+      reviewersComplete: false,
+      reviewers: [{ user: { login: 'requested' }, state: 'requested', head: null }],
+    });
+  }));
+
+const projectItem = {
+  project: { id: 'P7', title: 'WallpaperDB', number: 7, owner: { login: 'rafaeltab' } },
+  fieldValueByName: { name: 'Planned', optionId: 'planned' },
+  priority: { name: 'P2', optionId: 'normal' },
+  size: { name: 'M', optionId: 'medium' },
+};
+
+it.each([
+  {
+    kind: 'owner project',
+    items: [projectItem],
+    details: {
+      projectId: 'P7',
+      status: { name: 'Planned', id: 'planned', rank: null },
+      priority: { name: 'P2', id: 'normal', rank: 2 },
+      size: { name: 'M', id: 'medium', rank: 2 },
+    },
+  },
+  {
+    kind: 'no membership',
+    items: [],
+    details: { projectId: null, status: null, priority: null, size: null },
+  },
+  {
+    kind: 'another owner',
+    items: [
+      { ...projectItem, project: { ...projectItem.project, owner: { login: 'other-owner' } } },
+    ],
+    details: undefined,
+  },
+])('translates structured project details for $kind', async ({ items, details }) =>
+  withGithub(async (host) => {
+    await host.save({ planning: { candidates: [1], issues: [issue], projectItems: items } });
+    const facts = await Effect.runPromise(
+      githubObservations(host.repository, () => Effect.succeed([])).read()
+    );
+    expect(facts.issues).toHaveLength(1);
+    expect(facts.issues[0].projectDetails).toEqual(details);
+  })
+);
 
 it('retains submitted reviews while applying approvals and checks only to the current head', async () =>
   withGithub(async (host) => {

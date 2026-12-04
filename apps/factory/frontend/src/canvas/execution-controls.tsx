@@ -13,6 +13,8 @@ const permissionLabels = {
   auto: 'Automatic within sandbox',
   'full-access': 'Full access without approvals',
 };
+const inherited = 'Inherited/default';
+
 export function ExecutionControls({
   settings,
   catalog,
@@ -24,10 +26,12 @@ export function ExecutionControls({
 }) {
   const modelChoicesId = useId();
   const model = catalog?.models.find((m) => m.id === settings.model);
+  const disabled = !catalog;
+  const modelUnavailableReason = model ? 'unavailable' : 'verify on save';
   return (
     <fieldset>
       <legend>Execution settings</legend>
-      {!catalog && (
+      {disabled && (
         <p role="status">
           Execution choices are unavailable. Check the T3 connection. Scheduling controls can still
           be saved.
@@ -40,7 +44,7 @@ export function ExecutionControls({
           list={modelChoicesId}
           required
           maxLength={200}
-          disabled={!catalog}
+          disabled={disabled}
           value={settings.model}
           onChange={(e) => change({ ...settings, model: e.target.value })}
         />
@@ -54,85 +58,42 @@ export function ExecutionControls({
         Type a supported model ID if it is missing from suggestions. Save the model to load its
         available effort and mode choices.
       </p>
-      <label>
-        Reasoning effort
-        <select
-          aria-label="Reasoning effort"
-          disabled={!catalog}
-          value={settings.effort ?? ''}
-          onChange={(e) => change({ ...settings, effort: e.target.value || null })}
-        >
-          <option value="">Inherited/default</option>
-          {settings.effort && !model?.efforts.includes(settings.effort) && (
-            <option value={settings.effort}>
-              {settings.effort} ({model ? 'unavailable' : 'verify on save'})
-            </option>
-          )}
-          {model?.efforts.map((effort) => (
-            <option key={effort} value={effort}>
-              {effort}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Execution mode
-        <select
-          aria-label="Execution mode"
-          disabled={!catalog}
-          value={settings.mode ?? ''}
-          onChange={(e) =>
-            change({
-              ...settings,
-              mode:
-                e.target.value === 'standard'
-                  ? 'standard'
-                  : e.target.value === 'fast'
-                    ? 'fast'
-                    : null,
-            })
-          }
-        >
-          <option value="">Inherited/default</option>
-          {settings.mode && !model?.modes.includes(settings.mode) && (
-            <option value={settings.mode}>
-              {settings.mode} ({model ? 'unavailable' : 'verify on save'})
-            </option>
-          )}
-          {model?.modes.map((mode) => (
-            <option key={mode} value={mode}>
-              {mode === 'fast' ? 'Fast' : 'Standard'}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Permission level
-        <select
-          aria-label="Permission level"
-          disabled={!catalog}
-          value={settings.permissionLevel ?? ''}
-          onChange={(e) =>
-            change({
-              ...settings,
-              permissionLevel: catalog?.permissionLevels.find((p) => p === e.target.value) ?? null,
-            })
-          }
-        >
-          <option value="">Inherited/default</option>
-          {settings.permissionLevel &&
-            !catalog?.permissionLevels.includes(settings.permissionLevel) && (
-              <option value={settings.permissionLevel}>
-                {settings.permissionLevel} (unavailable)
-              </option>
-            )}
-          {catalog?.permissionLevels.map((level) => (
-            <option key={level} value={level}>
-              {permissionLabels[level]}
-            </option>
-          ))}
-        </select>
-      </label>
+      <ExecutionSelect
+        label="Reasoning effort"
+        disabled={disabled}
+        value={settings.effort}
+        choices={model?.efforts}
+        unavailableReason={modelUnavailableReason}
+        onChange={(value) => change({ ...settings, effort: value || null })}
+      />
+      <ExecutionSelect
+        label="Execution mode"
+        disabled={disabled}
+        value={settings.mode}
+        choices={model?.modes}
+        unavailableReason={modelUnavailableReason}
+        labelChoice={(mode) => (mode === 'fast' ? 'Fast' : 'Standard')}
+        onChange={(value) =>
+          change({
+            ...settings,
+            mode: value === 'standard' || value === 'fast' ? value : null,
+          })
+        }
+      />
+      <ExecutionSelect
+        label="Permission level"
+        disabled={disabled}
+        value={settings.permissionLevel}
+        choices={catalog?.permissionLevels}
+        unavailableReason="unavailable"
+        labelChoice={(level) => permissionLabels[level]}
+        onChange={(value) =>
+          change({
+            ...settings,
+            permissionLevel: catalog?.permissionLevels.find((level) => level === value) ?? null,
+          })
+        }
+      />
       <p>
         Fast requests priority processing, independently of reasoning effort. Inherited values use
         T3 defaults.
@@ -148,6 +109,49 @@ export function ExecutionControls({
     </fieldset>
   );
 }
+
+function ExecutionSelect<Choice extends string>({
+  label,
+  disabled,
+  value,
+  choices = [],
+  unavailableReason,
+  labelChoice,
+  onChange,
+}: {
+  label: string;
+  disabled: boolean;
+  value: Choice | null;
+  choices?: readonly Choice[];
+  unavailableReason: 'unavailable' | 'verify on save';
+  labelChoice?: (choice: Choice) => string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label>
+      {label}
+      <select
+        aria-label={label}
+        disabled={disabled}
+        value={value ?? ''}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">{inherited}</option>
+        {value && !choices.includes(value) && (
+          <option value={value}>
+            {value} ({unavailableReason})
+          </option>
+        )}
+        {choices.map((choice) => (
+          <option key={choice} value={choice}>
+            {labelChoice ? labelChoice(choice) : choice}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 type ObservedExecution = {
   model: string;
   effort: string | null;
@@ -163,7 +167,6 @@ type ExecutionLabels = {
 };
 
 const unknown = 'Unknown';
-const inherited = 'Inherited/default';
 const effectiveUnknown = 'Inherited/default (effective value unknown)';
 const unknownExecution: ExecutionLabels = {
   model: unknown,

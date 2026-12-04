@@ -70,7 +70,18 @@ it.each([false, true])(
 );
 
 it('retains discovered publication ownership when receipt inspection fails', async () => {
-  const f = await fixture();
+  const store = controlledStore();
+  const failures: { operation: string; prUrl?: string }[] = [];
+  const f = await fixture(3, store, undefined, {
+    begin: () => Effect.succeed(1),
+    accepted: () => Effect.void,
+    failed: (_generation, _intent, operation) =>
+      Effect.gen(function* () {
+        const control = yield* store.readControl();
+        failures.push({ operation, prUrl: control.ownership?.prUrl });
+      }),
+    observed: () => Effect.void,
+  });
   try {
     for (let stage = 0; stage < 2; stage++) {
       f.state({ accepted: true, idle: true });
@@ -80,6 +91,10 @@ it('retains discovered publication ownership when receipt inspection fails', asy
     await expect(f.status()).rejects.toMatchObject({ operation: 'inspect-stage' });
     expect(await Effect.runPromise(f.store.readControl())).toMatchObject({
       ownership: { threadId: 'owner', prUrl: 'https://github.com/rafaeltab/wallpaperdb/pull/999' },
+    });
+    expect(failures).toContainEqual({
+      operation: 'inspect-stage',
+      prUrl: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
     });
   } finally {
     await f.close();

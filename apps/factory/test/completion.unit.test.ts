@@ -905,26 +905,38 @@ it.each([
   }
 );
 
-it('retains landed work until the completed owner and all managed descendants are idle', async () => {
-  const f = await fixture();
-  try {
-    f.state({
-      observationStatus: 'completed',
-      landed: true,
-      managedIdle: false,
-      inspectFailed: true,
-    });
-    expect(await f.status()).toMatchObject({ delivery: { landed: false, active: true } });
-    expect(f.releases).toEqual([]);
-    expect(f.sends).toEqual([]);
-    f.state({ managedIdle: true });
-    expect(await f.status()).toMatchObject({ delivery: { landed: true, active: false } });
-    expect(f.releases).toEqual([757]);
-    expect(f.sends).toEqual([]);
-  } finally {
-    await f.close();
+it.each([
+  { reason: 'managed work is active', managedIdle: false },
+  { reason: 'managed idleness is unavailable', managedIdle: 'unavailable' },
+] as const)(
+  'retains landed work while $reason and releases once idleness is verified',
+  async ({ managedIdle }) => {
+    const f = await fixture();
+    try {
+      f.state({
+        observationStatus: 'completed',
+        landed: true,
+        managedIdle,
+        inspectFailed: true,
+      });
+      expect(await f.status()).toMatchObject({
+        delivery: {
+          landed: false,
+          active: true,
+          progress: 'Landing verified; managed work is active or unverified.',
+        },
+      });
+      expect(f.releases).toEqual([]);
+      expect(f.sends).toEqual([]);
+      f.state({ managedIdle: true });
+      expect(await f.status()).toMatchObject({ delivery: { landed: true, active: false } });
+      expect(f.releases).toEqual([757]);
+      expect(f.sends).toEqual([]);
+    } finally {
+      await f.close();
+    }
   }
-});
+);
 
 it('keeps verified retirement after releasing the managed observation subscription', async () => {
   const f = await fixture();

@@ -41,18 +41,10 @@ export function sqliteObservations(directory: string): ObservationStore & Report
             const legacyObservedAt = prior
               ? undefined
               : tx.select().from(table).where(eq(table.id, 1)).get()?.observedAt;
-            const value = {
-              observedAt: prior?.observedAt ?? legacyObservedAt ?? 0,
-              facts:
-                prior?.facts ??
-                (legacyObservedAt == null
-                  ? { issues: [], pullRequests: [] }
-                  : {
-                      issues: tx.select().from(githubIssues).all(),
-                      pullRequests: tx.select().from(githubPulls).all(),
-                    }),
-              reporting: { ...prior?.reporting, generation, items: prior?.reporting?.items ?? {} },
-            };
+            const value = beginReporting(prior, legacyObservedAt, generation, () => ({
+              issues: tx.select().from(githubIssues).all(),
+              pullRequests: tx.select().from(githubPulls).all(),
+            }));
             tx.insert(githubRichFacts)
               .values({ id: 1, value })
               .onConflictDoUpdate({ target: githubRichFacts.id, set: { value } })
@@ -101,26 +93,10 @@ export function sqliteObservations(directory: string): ObservationStore & Report
             .from(githubRichFacts)
             .where(eq(githubRichFacts.id, 1))
             .get()?.value;
-          return {
-            startedAt: row?.startedAt ?? undefined,
-            observedAt: row?.observedAt ?? undefined,
-            failedAt: row?.failedAt ?? undefined,
-            error: row?.error ?? undefined,
-            items: rich?.reporting?.items,
-            facts:
-              rich !== undefined &&
-              (rich.reporting !== undefined || rich.observedAt === row?.observedAt)
-                ? rich.facts
-                : row?.observedAt == null
-                  ? undefined
-                  : {
-                      issues: db.select().from(githubIssues).all(),
-                      pullRequests: db.select().from(githubPulls).all(),
-                    },
-            jobs: row?.jobs ?? undefined,
-            recoveries: row?.recoveries ?? undefined,
-            jobsObservedAt: row?.jobsObservedAt ?? undefined,
-          };
+          return projectObservation(row, rich, () => ({
+            issues: db.select().from(githubIssues).all(),
+            pullRequests: db.select().from(githubPulls).all(),
+          }));
         })
       ),
     refresh: (value) =>
@@ -211,6 +187,55 @@ export function sqliteObservations(directory: string): ObservationStore & Report
         })
       ),
   };
+}
+
+function beginReporting(
+  prior: RichFacts | undefined,
+  legacyObservedAt: number | null | undefined,
+  generation: number,
+  readLegacyFacts: () => Facts
+): RichFacts {
+  return {
+    observedAt: prior?.observedAt ?? legacyObservedAt ?? 0,
+    facts:
+      prior?.facts ??
+      (legacyObservedAt == null ? { issues: [], pullRequests: [] } : readLegacyFacts()),
+    reporting: { ...prior?.reporting, generation, items: prior?.reporting?.items ?? {} },
+  };
+}
+
+function projectObservation(
+  row: ObservationRow | undefined,
+  rich: RichFacts | undefined,
+  readLegacyFacts: () => Facts
+) {
+  return {
+    ...refreshObservation(row),
+    items: rich?.reporting?.items,
+    facts: readableFacts(rich, row?.observedAt, readLegacyFacts),
+    jobs: row?.jobs ?? undefined,
+    recoveries: row?.recoveries ?? undefined,
+    jobsObservedAt: row?.jobsObservedAt ?? undefined,
+  };
+}
+
+function refreshObservation(row: ObservationRow | undefined) {
+  return {
+    startedAt: row?.startedAt ?? undefined,
+    observedAt: row?.observedAt ?? undefined,
+    failedAt: row?.failedAt ?? undefined,
+    error: row?.error ?? undefined,
+  };
+}
+
+function readableFacts(
+  rich: RichFacts | undefined,
+  observedAt: number | null | undefined,
+  readLegacyFacts: () => Facts
+) {
+  if (rich !== undefined && (rich.reporting !== undefined || rich.observedAt === observedAt))
+    return rich.facts;
+  return observedAt == null ? undefined : readLegacyFacts();
 }
 
 type RichFacts = (typeof githubRichFacts.$inferSelect)['value'];

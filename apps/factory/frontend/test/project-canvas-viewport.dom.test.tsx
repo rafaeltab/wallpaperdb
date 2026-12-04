@@ -116,7 +116,9 @@ it('pans and zooms at the pointer while leaving wheel events on navigation contr
   expect(wheel(item, { shiftKey: true, deltaY: 10 })).toBe(true);
   expect(world.style.transform).toBe('translate(-18px,2px) scale(0.9)');
 
-  expect(wheel(item, { ctrlKey: true, clientX: 120, clientY: 80, deltaY: 100 })).toBe(true);
+  expect(wheel(item, { ctrlKey: true, clientX: 120, clientY: 80, deltaX: 20, deltaY: 100 })).toBe(
+    true
+  );
   const [x, y, scale] = world.style.transform.match(/-?[\d.]+/g)?.map(Number) ?? [];
   expect(scale).toBeCloseTo(0.9 * Math.exp(-0.2));
   expect((20 - x) / scale).toBeCloseTo((20 + 18) / 0.9);

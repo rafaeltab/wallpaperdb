@@ -1,10 +1,11 @@
 import { Effect } from 'effect';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { factoryServer, type FactoryV2Snapshot } from '../src/http/index.js';
 import {
   makeBoard,
   BoardStore,
   BoardCommands,
+  type Board,
   type BoardRecord,
   type CommandRecord,
 } from '../src/capabilities/board/index.js';
@@ -2701,6 +2702,104 @@ it('counts parked questions and manual recovery once, keeps automatic recovery o
   } finally {
     await app.close();
   }
+});
+
+function configureCommand(board: Board) {
+  const action = Object.values(board.snapshot().entities.actions).find(
+    (action) => action.kind === 'configure'
+  );
+  if (action?.availability.state !== 'available') throw new Error('Configure unavailable');
+  return {
+    commandId: '00000000-0000-4000-8000-000000000009',
+    actionId: action.id,
+    precondition: action.availability.precondition,
+    kind: 'configure',
+    payload: {
+      paused: false,
+      concurrency: { kind: 'limited', maximum: 1 },
+      admissionAllowance: { kind: 'limited', maximum: 3 },
+    },
+  } as const;
+}
+
+it('discards an ambiguously accepted request when a different payload owns its command ID', async () => {
+  const durable = controlledBoardStore();
+  const winner = await boardCapability({ scopeId: 'command-authority', initial, store: durable });
+  const request = configureCommand(winner);
+  const winningRequest = { ...request, payload: { ...request.payload, paused: true } };
+  const claim = vi.fn(durable.claim);
+  const execute = vi.fn<BoardCommands['execute']>(() =>
+    Effect.succeed({ state: 'succeeded', result: null, reasons: [] })
+  );
+  const failure = new Unavailable({ operation: 'accept', cause: null });
+  const board = await boardCapability({
+    scopeId: 'command-authority',
+    initial,
+    store: {
+      ...durable,
+      claim,
+      accept: () => winner.submit(winningRequest).pipe(Effect.andThen(Effect.fail(failure))),
+    },
+    commands: { execute },
+  });
+
+  await expect(Effect.runPromise(board.submit(request))).rejects.toMatchObject({
+    _tag: 'Unavailable',
+    operation: 'accept',
+  });
+  await Effect.runPromise(board.processPending());
+
+  expect(claim).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+  expect(board.hasPending()).toBe(false);
+  expect(await Effect.runPromise(board.receipt(request.commandId))).toMatchObject({
+    state: 'accepted',
+    version: '1',
+  });
+  expect(await Effect.runPromise(board.submit(request))).toMatchObject({
+    reason: 'command-id-reused',
+  });
+});
+
+it('persists an uncertain execution outcome after a failed receipt write without executing again', async () => {
+  const durable = controlledBoardStore();
+  const execute = vi.fn<BoardCommands['execute']>(() =>
+    Effect.fail(new Unavailable({ operation: 'execute', cause: null }))
+  );
+  const finish = vi
+    .fn(durable.finish)
+    .mockImplementationOnce(() =>
+      Effect.fail(new Unavailable({ operation: 'finish', cause: null }))
+    );
+  const board = await boardCapability({
+    scopeId: 'uncertain-execution',
+    initial,
+    store: { ...durable, finish },
+    commands: { execute },
+  });
+  const request = configureCommand(board);
+  expect(await Effect.runPromise(board.submit(request))).toMatchObject({ kind: 'accepted' });
+
+  await expect(Effect.runPromise(board.processPending())).rejects.toMatchObject({
+    _tag: 'Unavailable',
+    operation: 'finish',
+  });
+  expect(await Effect.runPromise(board.receipt(request.commandId))).toMatchObject({
+    state: 'running',
+    version: '2',
+  });
+  expect(board.hasPending()).toBe(true);
+
+  await Effect.runPromise(board.processPending());
+
+  expect(await Effect.runPromise(board.receipt(request.commandId))).toMatchObject({
+    state: 'uncertain',
+    version: '3',
+    completedAt: null,
+    reasons: [{ code: 'execution-unavailable' }],
+  });
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(board.hasPending()).toBe(false);
 });
 
 it('keeps an interrupted accepted command uncertain and prevents its old worker from executing it', async () => {

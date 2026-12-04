@@ -13,7 +13,7 @@ import {
 import { command } from '../../platform/index.js';
 import { factoryCiInstructions, receiptInstructions, stageExecution } from './stages.js';
 import { ObservationUnknown, type T3Observations } from './observations.js';
-import { latestRunFields, readLatestRun } from './runs.js';
+import { latestRunFields, type ObservedRun, readLatestRun } from './runs.js';
 const associations = z.object({
   pullRequests: z.array(z.object({ url: z.string().url(), source: z.string() })),
 });
@@ -44,6 +44,9 @@ const detail = z.object({
     ...latestRunFields,
   }),
 });
+type Thread = z.infer<typeof detail>['thread'];
+type ObservationResult = Observation & { failure?: Unavailable };
+
 const identity = (intent: Intent) => `[factory:${intent.id}]`;
 const title = (intent: Intent) =>
   `Factory #${intent.issue}${intent.issueTitle ? `: ${intent.issueTitle.replace(/\s+/g, ' ').trim().slice(0, 180)}` : ''} ${identity(intent)}`;
@@ -68,6 +71,51 @@ export function t3Execution(config: {
     return command(config.binary, ['thread', ...args, '--json'], config.project, signal).then(
       (text) => JSON.parse(text)
     );
+  };
+  const selectThread = async (
+    intent: Intent,
+    repair: StageRequest | undefined,
+    signal: AbortSignal
+  ): Promise<string | Extract<Observation, { kind: 'absent' | 'ambiguous' }>> => {
+    config.observations?.retainJob(
+      intent.issue,
+      intent.id.replace(/:retry-\d+$/, ''),
+      repair?.threadId
+    );
+    if (repair) return repair.threadId;
+    const matches = listing
+      .parse(await call(['list', '--project', config.projectId], signal))
+      .filter((item) => matchesTitle(item.title, intent));
+    if (matches.length === 0)
+      return {
+        kind: config.observations && !config.observations.inventoryReady() ? 'ambiguous' : 'absent',
+      };
+    const [match] = matches;
+    if (matches.length !== 1 || !match) return { kind: 'ambiguous' };
+    return match.threadId;
+  };
+  const readThread = async (
+    threadId: string,
+    journalOwned: boolean,
+    signal: AbortSignal
+  ): Promise<
+    | { kind: 'identified'; thread: Thread }
+    | Extract<Observation, { kind: 'ambiguous' | 'unverified' }>
+  > => {
+    let observed: unknown;
+    try {
+      observed = await call(['show', threadId, '--messages', '1'], signal);
+    } catch (cause) {
+      if (cause instanceof ObservationUnknown)
+        return journalOwned
+          ? { kind: 'unverified', threadId, status: 'unknown' }
+          : { kind: 'ambiguous' };
+      throw cause;
+    }
+    const { thread } = detail.parse(observed);
+    if (thread.threadId !== threadId || thread.projectId !== config.projectId)
+      return { kind: 'ambiguous' };
+    return { kind: 'identified', thread };
   };
   const inactive = (threadId: string, runId: string | null, signal?: AbortSignal) =>
     config.observations
@@ -134,116 +182,12 @@ ${receiptInstructions(intent, 'implementation')}`,
       ),
     observe: (intent: Intent, repair?: StageRequest) =>
       Effect.tryPromise({
-        try: async (signal): Promise<Observation & { failure?: Unavailable }> => {
-          config.observations?.retainJob(
-            intent.issue,
-            intent.id.replace(/:retry-\d+$/, ''),
-            repair?.threadId
-          );
-          const matches = repair
-            ? [{ threadId: repair.threadId, title: title(intent) }]
-            : listing
-                .parse(await call(['list', '--project', config.projectId], signal))
-                .filter((item) => matchesTitle(item.title, intent));
-          if (matches.length === 0)
-            return {
-              kind:
-                config.observations && !config.observations.inventoryReady()
-                  ? 'ambiguous'
-                  : 'absent',
-            };
-          if (matches.length !== 1) return { kind: 'ambiguous' };
-          const match = matches[0];
-          if (!match) return { kind: 'ambiguous' };
-          let observed: unknown;
-          try {
-            observed = await call(['show', match.threadId, '--messages', '1'], signal);
-          } catch (cause) {
-            if (cause instanceof ObservationUnknown)
-              return repair
-                ? { kind: 'unverified', threadId: repair.threadId, status: 'unknown' }
-                : { kind: 'ambiguous' };
-            throw cause;
-          }
-          const { thread } = detail.parse(observed);
-          if (thread.threadId !== match.threadId || thread.projectId !== config.projectId)
-            return { kind: 'ambiguous' };
-          let run: Awaited<ReturnType<typeof latestRun>>;
-          const unverified = (): Observation =>
-            repair
-              ? {
-                  kind: 'unverified',
-                  threadId: repair.threadId,
-                  status: thread.status,
-                  run,
-                }
-              : { kind: 'ambiguous' };
-          const binding = z
-            .object({
-              projectId: z.literal(config.projectId),
-              title: z.string().refine((value) => matchesTitle(value, intent)),
-              threadId: z.literal(match.threadId),
-              providerInstanceId: z.literal('codex'),
-              model: z.literal(intent.execution?.model ?? 'gpt-6.1-sol'),
-              branch: z.literal(intent.branch),
-              worktreePath: z
-                .string()
-                .min(1)
-                .refine((path) => path !== config.project),
-            })
-            .safeParse(thread);
-          if (!binding.success && !repair) return unverified();
-          try {
-            run = await latestRun(thread, signal);
-            if (!binding.success) return unverified();
-            const worktree = binding.data.worktreePath;
-            const branch = (
-              await command('git', ['branch', '--show-current'], worktree, signal)
-            ).trim();
-            await verifyObservedHead(worktree, intent, thread.threadId, repair, signal);
-            if (branch !== intent.branch) return unverified();
-            if (
-              thread.latestRunId &&
-              !run &&
-              (config.observations || (config.mcpEndpoint && config.mcpAuthorizationFile))
-            )
-              return {
-                kind: 'unverified',
-                ownershipVerified: true,
-                threadId: thread.threadId,
-                status: thread.status,
-              };
-            const questions = await questionObservation(config, thread, signal, intent.id);
-            return {
-              ...questions,
-              run: run
-                ? {
-                    ...run,
-                    ordinalSource: 'provider',
-                    startedAt: questions.runStartedAt
-                      ? Date.parse(questions.runStartedAt)
-                      : undefined,
-                  }
-                : undefined,
-              kind: 'found',
-              threadId: thread.threadId,
-              status: thread.pendingRequestCount > 0 ? 'waiting-for-input' : thread.status,
-              worktree,
-              branch,
-              model: thread.model,
-              observedExecution: intent.execution
-                ? await observeExecutionSettings(config, thread.threadId, signal)
-                : undefined,
-            };
-          } catch (error) {
-            // Checkout/receipt verification cannot erase a known worker lifecycle.
-            if (repair && !signal.aborted)
-              return {
-                ...unverified(),
-                failure: new Unavailable({ operation: 'observe-binding', cause: error }),
-              };
-            throw error;
-          }
+        try: async (signal): Promise<ObservationResult> => {
+          const selected = await selectThread(intent, repair, signal);
+          if (typeof selected !== 'string') return selected;
+          const observed = await readThread(selected, Boolean(repair), signal);
+          if (observed.kind !== 'identified') return observed;
+          return observeIdentifiedThread(config, intent, observed.thread, repair, signal);
         },
         catch: (cause) => new Unavailable({ operation: 'observe', cause }),
       }).pipe(
@@ -323,9 +267,98 @@ ${receiptInstructions(intent, 'implementation')}`,
   };
 }
 
+async function observeIdentifiedThread(
+  config: Parameters<typeof t3Execution>[0],
+  intent: Intent,
+  thread: Thread,
+  repair: StageRequest | undefined,
+  signal: AbortSignal
+): Promise<ObservationResult> {
+  let run: ObservedRun | undefined;
+  const unverified = (): Observation =>
+    repair
+      ? {
+          kind: 'unverified',
+          threadId: repair.threadId,
+          status: thread.status,
+          run,
+        }
+      : { kind: 'ambiguous' };
+  const binding = z
+    .object({
+      title: z.string().refine((value) => matchesTitle(value, intent)),
+      providerInstanceId: z.literal('codex'),
+      model: z.literal(intent.execution?.model ?? 'gpt-6.1-sol'),
+      branch: z.literal(intent.branch),
+      worktreePath: z
+        .string()
+        .min(1)
+        .refine((path) => path !== config.project),
+    })
+    .safeParse(thread);
+  if (!binding.success && !repair) return unverified();
+  try {
+    run = await readLatestRun(config, thread, signal);
+    if (!binding.success) return unverified();
+    const worktree = binding.data.worktreePath;
+    const branch = (await command('git', ['branch', '--show-current'], worktree, signal)).trim();
+    await verifyObservedHead(worktree, intent, thread.threadId, repair, signal);
+    if (branch !== intent.branch) return unverified();
+    return await observeVerifiedThread(config, intent, thread, { worktree, branch }, run, signal);
+  } catch (error) {
+    // Checkout/receipt verification cannot erase a known worker lifecycle.
+    if (repair && !signal.aborted)
+      return {
+        ...unverified(),
+        failure: new Unavailable({ operation: 'observe-binding', cause: error }),
+      };
+    throw error;
+  }
+}
+
+async function observeVerifiedThread(
+  config: Parameters<typeof t3Execution>[0],
+  intent: Intent,
+  thread: Thread,
+  checkout: { worktree: string; branch: string },
+  run: ObservedRun | undefined,
+  signal: AbortSignal
+): Promise<Observation> {
+  if (
+    thread.latestRunId &&
+    !run &&
+    (config.observations || (config.mcpEndpoint && config.mcpAuthorizationFile))
+  )
+    return {
+      kind: 'unverified',
+      ownershipVerified: true,
+      threadId: thread.threadId,
+      status: thread.status,
+    };
+  const questions = await questionObservation(config, thread, signal, intent.id);
+  return {
+    ...questions,
+    run: run
+      ? {
+          ...run,
+          ordinalSource: 'provider',
+          startedAt: questions.runStartedAt ? Date.parse(questions.runStartedAt) : undefined,
+        }
+      : undefined,
+    kind: 'found',
+    threadId: thread.threadId,
+    status: thread.pendingRequestCount > 0 ? 'waiting-for-input' : thread.status,
+    ...checkout,
+    model: thread.model,
+    observedExecution: intent.execution
+      ? await observeExecutionSettings(config, thread.threadId, signal)
+      : undefined,
+  };
+}
+
 async function questionObservation(
   config: Parameters<typeof t3Execution>[0],
-  thread: z.infer<typeof detail>['thread'],
+  thread: Thread,
   signal?: AbortSignal,
   jobId?: string
 ) {

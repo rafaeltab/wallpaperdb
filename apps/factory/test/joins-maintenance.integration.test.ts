@@ -349,6 +349,42 @@ it('leaves ordinary survivors in place after a partial merge until an explicit r
   }
 });
 
+it('releases legacy maintenance claims that never prepared a replay', async () => {
+  const f = await landedFixture({ retain: false });
+  const root = f.config.joins.directory;
+  const key = createHash('sha256')
+    .update(JSON.stringify([-101, 2, 3, 4]))
+    .digest('hex');
+  const survivors = f.config.prerequisites.slice(1).map((item) => ({
+    ...item,
+    branch: f.joinState.prs[item.pr].branch,
+    prBase: f.joinState.prs[item.pr].base,
+    url: `https://github.com/rafaeltab/wallpaperdb/pull/${item.pr}`,
+  }));
+  try {
+    // The old maintenance writer claimed the branches before finding that the
+    // closed issue did not yet have a verified containing boundary.
+    await writeFile(join(root, key, 'boundary-problem.json'), JSON.stringify(survivors));
+    for (const { branch } of survivors) {
+      const resource = createHash('sha256').update(`branch:${branch}`).digest('hex');
+      await writeFile(join(root, 'writers', resource, 'writer-0.json'), JSON.stringify({ key }));
+    }
+
+    const reopened = githubIssues(f.config, f.readGitHub);
+    await Effect.runPromise(required(reopened.reconcile)());
+    expect(await Effect.runPromise(required(reopened.retainedPublicationPending)(['B']))).toBe(
+      false
+    );
+    expect(await Effect.runPromise(required(reopened.recoveries)())).toEqual([]);
+    for (const { branch, commit } of survivors)
+      expect(f.git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`).split(/\s/)[0]).toBe(
+        commit
+      );
+  } finally {
+    await f.close();
+  }
+});
+
 it.each(['closed', 'divergent'] as const)(
   'preserves a %s descendant and reports manual recovery after landing',
   async (kind) => {

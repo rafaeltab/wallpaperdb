@@ -16,6 +16,7 @@ import urllib.request
 import zipfile
 
 import docker_builds
+import docker_runtime
 import runner
 import turbo
 
@@ -51,7 +52,7 @@ def new_directory():
     return Path(tempfile.mkdtemp(prefix="ci-performance-", dir=os.environ["RUNNER_TEMP"]))
 
 
-def start(profile, test_executions):
+def start(profile, test_executions, capture_docker):
     began = time.monotonic()
     directory = new_directory()
     write_json(directory / ".start.json", {"clock": clock(), "profile": profile})
@@ -64,6 +65,20 @@ def start(profile, test_executions):
             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
         )
     print(f"Started the CI runner sampler in {time.monotonic() - began:.3f}s")
+    if capture_docker:
+        start_docker(directory)
+
+
+def start_docker(directory):
+    seconds, nanos = divmod(time.time_ns(), 1_000_000_000)
+    try:
+        with (directory / ".docker-runtime.log").open("w") as log:
+            subprocess.Popen(
+                [sys.executable, "-B", __file__, "sample-docker", str(directory), f"{seconds}.{nanos:09d}"],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+            )
+    except OSError:
+        warn("Could not start Docker runtime collection.")
 
 
 def sample_runner(directory, profile):
@@ -173,10 +188,24 @@ def capture_job(directory):
         return None
 
 
+def stop_docker(directory):
+    if not (directory / ".docker-runtime.log").exists():
+        return False
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        if (directory / ".docker-runtime-stopped").exists():
+            return True
+        if (directory / ".docker-runtime-failed").exists():
+            break
+        time.sleep(0.05)
+    return False
+
+
 def extra_sources():
     for name in os.environ.get("CAPTURE_SOURCE_FILES", "").split():
         if re.fullmatch(r"[a-z0-9][a-z0-9._-]*\.jsonl?", name) and name not in (
-            *BASE_SOURCES, "manifest.json", turbo.RUNS_SOURCE, turbo.CACHE_SOURCE, docker_builds.SOURCE
+            *BASE_SOURCES, "manifest.json", turbo.RUNS_SOURCE, turbo.CACHE_SOURCE, docker_builds.SOURCE,
+            *docker_runtime.SOURCES,
         ):
             yield name
         else:
@@ -190,7 +219,7 @@ def source_status(directory, name, status):
     return "missing"
 
 
-def copy_extra_jsonl(directory, archive, name):
+def copy_extra_jsonl(directory, archive, name, status):
     discarded = False
     with (directory / name).open("rb") as source, archive.open(name, "w", force_zip64=True) as destination:
         for line in source:
@@ -206,7 +235,7 @@ def copy_extra_jsonl(directory, archive, name):
     if discarded or interrupted:
         warn(f"Keeping available records from incomplete source {name}.")
         return "partial"
-    return "available"
+    return status
 
 
 def finish():
@@ -231,10 +260,14 @@ def finish():
         )
     if os.environ.get("CAPTURE_DOCKER_BUILDS") == "true":
         source_states[docker_builds.SOURCE] = docker_builds.collect(directory / docker_builds.SOURCE, start_clock, warn)
+    runtime_states = {}
+    if os.environ.get("CAPTURE_DOCKER_RUNTIME") == "true":
+        runtime_states = docker_runtime.source_states(directory, stop_docker(directory), warn)
     sources = {
         name: status if status == "missing" else source_status(directory, name, status)
         for name, status in source_states.items()
     }
+    sources.update(runtime_states)
     if stopped and sources["runner-samples.jsonl"] == "missing":
         warn("The runner sampler did not record any samples.")
     manifest = {
@@ -266,8 +299,8 @@ def finish():
                 continue
             if name == "runner-samples.jsonl":
                 manifest["sampling"] = copy_samples(directory, archive)
-            elif name in extra and name.endswith(".jsonl"):
-                sources[name] = copy_extra_jsonl(directory, archive, name)
+            elif name in runtime_states or (name in extra and name.endswith(".jsonl")):
+                sources[name] = copy_extra_jsonl(directory, archive, name, status)
             else:
                 archive.write(directory / name, name)
         archive.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
@@ -285,17 +318,33 @@ if __name__ == "__main__":
     start_parser = commands.add_parser("start")
     start_parser.add_argument("profile", choices=PROFILES)
     start_parser.add_argument("--test-executions", action="store_true")
+    start_parser.add_argument("--docker-runtime", action="store_true")
     sample_parser = commands.add_parser("sample")
     sample_parser.add_argument("directory", type=Path)
     sample_parser.add_argument("profile", choices=PROFILES)
+    commands.add_parser("start-docker")
+    docker_parser = commands.add_parser("sample-docker")
+    docker_parser.add_argument("directory", type=Path)
+    docker_parser.add_argument("since")
     commands.add_parser("finish")
     cache_parser = commands.add_parser("turbo-cache")
     cache_parser.add_argument("step")
     args = parser.parse_args()
     if args.command == "start":
-        start(args.profile, args.test_executions)
+        start(args.profile, args.test_executions, args.docker_runtime)
     elif args.command == "sample":
         sample_runner(args.directory, args.profile)
+    elif args.command == "start-docker":
+        directory = os.environ.get("CI_PERFORMANCE_CAPTURE_DIR")
+        if directory:
+            start_docker(Path(directory))
+    elif args.command == "sample-docker":
+        try:
+            docker_runtime.collect(args.directory, args.since, clock)
+        except Exception:
+            if args.directory.is_dir():
+                (args.directory / ".docker-runtime-failed").touch()
+            raise
     elif args.command == "turbo-cache":
         directory = os.environ.get("CI_PERFORMANCE_CAPTURE_DIR")
         if directory:

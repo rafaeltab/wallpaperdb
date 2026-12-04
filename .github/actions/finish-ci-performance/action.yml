@@ -13,6 +13,9 @@ inputs:
   turbo-summaries:
     description: Include native Turbo run summaries from the checked-out workspace.
     default: 'false'
+  docker-runtime:
+    description: Include container lifecycle events and resource samples from the job.
+    default: 'false'
   docker-builds:
     description: Include timing and cache outcomes from the job's Docker Buildx builder.
     default: 'false'
@@ -37,6 +40,7 @@ runs:
         CAPTURE_WORKLOAD_STATUS: ${{ job.status }}
         CAPTURE_SOURCE_FILES: ${{ inputs.source-files }}
         CAPTURE_TURBO_SUMMARIES: ${{ inputs.turbo-summaries }}
+        CAPTURE_DOCKER_RUNTIME: ${{ inputs.docker-runtime }}
         CAPTURE_DOCKER_BUILDS: ${{ inputs.docker-builds }}
         CAPTURE_TURBO_CACHE_OVERRIDE_STEP: ${{ inputs.turbo-cache-override-step }}
         CAPTURE_TURBO_CACHE_ELIGIBLE: ${{ inputs.turbo-cache-eligible }}

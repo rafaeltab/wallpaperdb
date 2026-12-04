@@ -57,10 +57,8 @@ export class FactoryClient {
   }
   async receipt(id: string) {
     const receipt = await this.json<FactoryV2CommandReceipt>(`/commands/${encodeURIComponent(id)}`);
-    if (this.activeCommand?.commandId === id) {
-      this.uncertain = receipt.state === 'uncertain' ? this.activeCommand : null;
-      if (receipt.state === 'succeeded' || receipt.state === 'rejected') this.activeCommand = null;
-    }
+    if (this.activeCommand?.commandId === id)
+      this.updateCommandFromReceipt(this.activeCommand, receipt);
     return receipt;
   }
   get uncertainCommand() {
@@ -94,6 +92,10 @@ export class FactoryClient {
     if (receipt.state !== 'uncertain') this.uncertain = null;
     return receipt;
   }
+  private updateCommandFromReceipt(command: FactoryV2Command, receipt: FactoryV2CommandReceipt) {
+    this.uncertain = receipt.state === 'uncertain' ? command : null;
+    if (receipt.state === 'succeeded' || receipt.state === 'rejected') this.activeCommand = null;
+  }
   private async send(command: FactoryV2Command) {
     this.pending = true;
     this.activeCommand = command;
@@ -114,8 +116,7 @@ export class FactoryClient {
         throw new Error(result.detail ?? result.title ?? 'Command rejected');
       }
       const receipt: FactoryV2CommandReceipt = result;
-      this.uncertain = receipt.state === 'uncertain' ? command : null;
-      if (receipt.state === 'succeeded' || receipt.state === 'rejected') this.activeCommand = null;
+      this.updateCommandFromReceipt(command, receipt);
       return receipt;
     } catch (error) {
       if (error instanceof TypeError || error instanceof SyntaxError) {

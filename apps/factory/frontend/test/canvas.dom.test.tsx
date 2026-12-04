@@ -1,9 +1,24 @@
-import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+  waitFor,
+} from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
+import {
+  fakeV2Server,
+  type FactoryV2Command,
+  type FactoryV2CommandReceipt,
+  type FactoryV2Snapshot,
+} from '../../src/http/index.js';
 import { FactoryApp } from '../src/canvas/app.js';
 import { FactoryClient } from '../src/canvas/client.js';
+import { useFactory } from '../src/canvas/use-factory.js';
 const json = (value: unknown) =>
   new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 async function sample() {
@@ -385,6 +400,57 @@ it('saves an observed CI check and removes the rule after the check disappears',
   } finally {
     await app.close();
   }
+});
+
+it('reserves the command across competing operations in the same React turn', async () => {
+  const board = await sample();
+  const action = board.entities.actions['action:preview'];
+  let finishPost: (response: Response) => void = () => {
+    throw new Error('Expected a pending command request');
+  };
+  const postResponse = new Promise<Response>((resolve) => {
+    finishPost = resolve;
+  });
+  const posted: FactoryV2Command[] = [];
+  const client = new FactoryClient(async (_path, init) => {
+    if (init?.method !== 'POST') return json(board);
+    posted.push(JSON.parse(String(init.body)));
+    return postResponse;
+  });
+  const { result } = renderHook(() => useFactory(client));
+  await waitFor(() => expect(result.current.board).toBeDefined());
+
+  let submission: Promise<void> | undefined;
+  await act(async () => {
+    submission = result.current.submit(action, { kind: 'preview-plan', payload: {} });
+    await result.current.observe();
+  });
+  expect(posted).toHaveLength(1);
+  expect(result.current.busy).toBe(true);
+  expect(result.current.commandError).toBe('');
+
+  await act(async () => {
+    finishPost(
+      json({
+        commandId: posted[0].commandId,
+        version: '1',
+        actionId: action.id,
+        state: 'succeeded',
+        acceptedAt: '2026-01-01T00:00:00.000Z',
+        completedAt: '2026-01-01T00:00:01.000Z',
+        reasons: [],
+        result: null,
+        resultingCursor: null,
+      } satisfies FactoryV2CommandReceipt)
+    );
+    await submission;
+  });
+  expect(result.current.receipt).toMatchObject({
+    commandId: posted[0].commandId,
+    state: 'succeeded',
+  });
+  expect(result.current.busy).toBe(false);
+  expect(result.current.commandError).toBe('');
 });
 
 it('allows a fresh command after a definitive stale-action rejection', async () => {

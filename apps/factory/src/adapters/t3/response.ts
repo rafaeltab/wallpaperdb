@@ -84,31 +84,30 @@ function malformedResponse(text: string, matchesField = responseField) {
   const start = /^\s*(?:```[^\r\n]*\r?\n\s*)?\{/.exec(text);
   if (!start) return false;
   let depth = 0;
-  let key = false;
+  let mayStartField = false;
   for (let index = start[0].length - 1; index < text.length; index++) {
-    const character = text[index];
+    const character = text.charAt(index);
     if (character === '"') {
       const end = stringEnd(text, index);
       if (end >= text.length) return false;
-      const tail = text.slice(end + 1);
-      if (depth === 1 && (key || /^\s*:/.test(tail))) {
-        if (matchesField(responseValue(text.slice(index, end + 1)), tail)) return true;
-        key = false;
-      } else if (depth === 1) {
-        key = true;
+      if (depth === 1) {
+        const tail = text.slice(end + 1);
+        const isField: boolean = mayStartField || /^\s*:/.test(tail);
+        if (isField && matchesField(responseValue(text.slice(index, end + 1)), tail)) return true;
+        mayStartField = !isField;
       }
       index = end;
-    } else if (character === '{' || character === '[') {
-      depth++;
-      if (depth === 1) key = true;
-    } else if (character === '}' || character === ']') {
-      depth--;
-      if (depth === 1) key = true;
-    } else if (depth === 1 && character !== ':' && character?.trim()) {
-      key = true;
+    } else {
+      depth += bracketDepthChange(character);
+      if (depth === 1 && /[^\s:]/.test(character)) mayStartField = true;
     }
   }
   return false;
+}
+function bracketDepthChange(character: string) {
+  if (character === '{' || character === '[') return 1;
+  if (character === '}' || character === ']') return -1;
+  return 0;
 }
 function stringEnd(text: string, start: number) {
   for (let index = start + 1; index < text.length; index++) {
@@ -117,6 +116,7 @@ function stringEnd(text: string, start: number) {
   }
   return text.length;
 }
+const responseKinds = ['state', 'dependencies'];
 function responseField(key: unknown, tail: string) {
   if (key === 'jobId' || key === 'version') return true;
   if (key !== 'kind') return false;
@@ -125,9 +125,11 @@ function responseField(key: unknown, tail: string) {
   const value = tail.slice(separator[0].length);
   if (!value.startsWith('"')) return false;
   const raw = value.slice(0, stringEnd(value, 0) + 1);
-  const kinds = ['state', 'dependencies'];
   const kind = responseValue(raw);
-  if (kind !== undefined) return kinds.some((candidate) => candidate === kind);
+  if (kind !== undefined) return responseKinds.some((candidate) => candidate === kind);
+  return matchesResponseKindPrefix(raw);
+}
+function matchesResponseKindPrefix(raw: string) {
   let prefix = '';
   for (let index = 1; index < raw.length; index++) {
     let character = raw.charAt(index);
@@ -141,7 +143,7 @@ function responseField(key: unknown, tail: string) {
       return true;
     }
     prefix += character;
-    if (!kinds.some((candidate) => candidate.startsWith(prefix))) return false;
+    if (!responseKinds.some((candidate) => candidate.startsWith(prefix))) return false;
   }
   return true;
 }

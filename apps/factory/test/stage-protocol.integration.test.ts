@@ -542,6 +542,7 @@ it.each([
   String.raw`{"kind":"st\u0061te`,
   '{"note":"{ not structural }","version":1,',
   '{"checks":{"lint":false} "jobId":"1",',
+  '{"checks":[{"lint":false}] "jobId"',
   '{"checks":{"lint":false} "kind":"state",',
   '{"checks":"failed" "jobId":"1",',
   '{"checks":false "jobId":"1",',
@@ -570,6 +571,7 @@ it.each([
       accepted: false,
       responseObserved: true,
       idle: true,
+      rejection: { kind: 'invalid-response' },
     });
     await host.save({ overrides, messages: [...messages, malformed, success] });
     expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toMatchObject({

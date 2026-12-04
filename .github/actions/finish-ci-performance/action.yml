@@ -34,6 +34,7 @@ runs:
     - id: bundle
       shell: bash
       env:
+        NODE_USE_ENV_PROXY: '1'
         CAPTURE_JOB_NAME: ${{ inputs.job-name }}
         CAPTURE_CHECKOUT_SHA: ${{ inputs.checkout-sha }}
         CAPTURE_GITHUB_TOKEN: ${{ github.token }}
@@ -46,7 +47,7 @@ runs:
         CAPTURE_TURBO_CACHE_ELIGIBLE: ${{ inputs.turbo-cache-eligible }}
         CAPTURE_TURBO_CACHE_SETUP_OUTCOME: ${{ inputs.turbo-cache-setup-outcome }}
       run: |
-        python3 -B "$GITHUB_ACTION_PATH/../../../scripts/ci-performance/capture.py" finish ||
+        node "$GITHUB_ACTION_PATH/../../../scripts/ci-performance/capture.ts" finish ||
           echo '::warning title=CI performance capture::Could not prepare the capture ZIP.'
 
     - id: upload

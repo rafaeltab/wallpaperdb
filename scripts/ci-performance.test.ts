@@ -4,6 +4,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -15,7 +16,7 @@ import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
 const capture = fileURLToPath(
-	new URL("ci-performance/capture.py", import.meta.url),
+	new URL("ci-performance/capture.ts", import.meta.url),
 );
 
 function readCommandFile(path: string, key: string) {
@@ -27,23 +28,38 @@ function readCommandFile(path: string, key: string) {
 }
 
 function readArchive(path: string) {
-	const contents = spawnSync(
-		"python3",
-		[
-			"-c",
-			`import json, sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as archive:
-    print(json.dumps({
-        name: [json.loads(row) for row in archive.read(name).splitlines()]
-            if name.endswith(".jsonl") else json.loads(archive.read(name))
-        for name in archive.namelist()
-    }))`,
-			path,
-		],
-		{ encoding: "utf8", timeout: 5000 },
-	);
-	expect(contents.status, contents.stderr).toBe(0);
-	return JSON.parse(contents.stdout);
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-zip-"));
+	try {
+		const args = ["-q", path, "-d", directory];
+		let result = spawnSync("unzip", args, { encoding: "utf8", timeout: 5000 });
+		if (
+			result.error &&
+			"code" in result.error &&
+			result.error.code === "ENOENT"
+		) {
+			result = spawnSync("busybox", ["unzip", ...args], {
+				encoding: "utf8",
+				timeout: 5000,
+			});
+		}
+		expect(result.status, result.stderr).toBe(0);
+		return Object.fromEntries(
+			readdirSync(directory).map((name) => {
+				const content = readFileSync(join(directory, name), "utf8");
+				return [
+					name,
+					name.endsWith(".jsonl")
+						? content
+								.split("\n")
+								.filter((line) => line.trim())
+								.map((line) => JSON.parse(line))
+						: JSON.parse(content),
+				];
+			}),
+		);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
 }
 
 function runVitestFixture(directory: string, tests: string) {
@@ -199,8 +215,8 @@ async function finishWithJobApi(
 			throw new Error("Missing test API port");
 		const output = join(directory, "outputs");
 		const result = await promisify(execFile)(
-			"python3",
-			["-B", capture, "finish"],
+			process.execPath,
+			[capture, "finish"],
 			{
 				timeout: 5000,
 				env: {
@@ -498,8 +514,8 @@ it("records local-only E2E test cache settings even when remote caching is confi
 	};
 	try {
 		const result = spawnSync(
-			"python3",
-			["-B", capture, "turbo-cache", "Run E2E tests"],
+			process.execPath,
+			[capture, "turbo-cache", "Run E2E tests"],
 			{
 				encoding: "utf8",
 				timeout: 5000,
@@ -608,7 +624,7 @@ it("packages a failed job's available sources and reports those that never start
 	try {
 		const output = join(directory, "outputs");
 		writeFileSync(join(directory, "start.json"), JSON.stringify(producerData));
-		const result = spawnSync("python3", ["-B", capture, "finish"], {
+		const result = spawnSync(process.execPath, [capture, "finish"], {
 			encoding: "utf8",
 			timeout: 5000,
 			env: {
@@ -803,8 +819,8 @@ it("keeps collected runner data when the GitHub job response is truncated", asyn
 async function startDockerFixture(directory: string, socket: string) {
 	const envFile = join(directory, "env");
 	await promisify(execFile)(
-		"python3",
-		["-B", capture, "start", "full", "--docker-runtime"],
+		process.execPath,
+		[capture, "start", "full", "--docker-runtime"],
 		{
 			timeout: 5000,
 			env: {
@@ -912,16 +928,19 @@ it.each([
 		const shortLived = "b".repeat(64);
 		const eventTime = Math.floor(Date.now() / 1000) * 1000;
 		let eventStream: ServerResponse | undefined;
-		const event = (id: string, action: string) =>
-			JSON.stringify({
+		// Encode raw nanoseconds near a millisecond boundary to catch number rounding.
+		const nanos = BigInt(eventTime + 1) * 1_000_000n - 1n;
+		const event = (id: string, action: string) => {
+			const identity = JSON.stringify({
 				Type: "container",
 				Action: action,
 				Actor: {
 					ID: id,
 					Attributes: { name: "test-service", private_label: "hidden" },
 				},
-				timeNano: eventTime * 1_000_000,
-			}) + "\n";
+			});
+			return `${identity.slice(0, -1)},"timeNano":${nanos}}\n`;
+		};
 		const engine = createServer((request, response) => {
 			const path = request.url?.replace(/^\/v[\d.]+/, "");
 			response.setHeader("Content-Type", "application/json");
@@ -1052,7 +1071,7 @@ it("saves live CPU and memory samples with the actual sampling bounds", async ()
 			CAPTURE_DOCKER_BUILDS: undefined,
 			CAPTURE_DOCKER_RUNTIME: undefined,
 		};
-		const start = spawnSync("python3", ["-B", capture, "start", "full"], {
+		const start = spawnSync(process.execPath, [capture, "start", "full"], {
 			encoding: "utf8",
 			timeout: 5000,
 			env,
@@ -1071,7 +1090,7 @@ it("saves live CPU and memory samples with the actual sampling bounds", async ()
 				{ timeout: 3500 },
 			)
 			.toBe(true);
-		const finish = spawnSync("python3", ["-B", capture, "finish"], {
+		const finish = spawnSync(process.execPath, [capture, "finish"], {
 			encoding: "utf8",
 			timeout: 5000,
 			env: { ...env, CI_PERFORMANCE_CAPTURE_DIR: captureDir },
@@ -1118,6 +1137,78 @@ it("saves live CPU and memory samples with the actual sampling bounds", async ()
 		expect(
 			samples[1].clock.monotonic_us - samples[0].clock.monotonic_us,
 		).toBeGreaterThanOrEqual(900_000);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+it("starts capture with the pinned Node runtime before installing dependencies", () => {
+	for (const [workflow, expectedJobs] of [
+		["ci", 1],
+		["e2e", 2],
+		["mutation", 1],
+	] as const) {
+		const source = readFileSync(
+			new URL(`../.github/workflows/${workflow}.yml`, import.meta.url),
+			"utf8",
+		);
+		const jobs = source
+			.split(/^ {2}(?=[\w-]+:\n)/m)
+			.filter((job) =>
+				job.includes("uses: ./.github/actions/start-ci-performance"),
+			);
+		expect(jobs).toHaveLength(expectedJobs);
+		for (const job of jobs) {
+			expect(job).toMatch(/uses: jdx\/mise-action@/);
+			expect(job).toMatch(/run: make install/);
+			expect(job.indexOf("uses: jdx/mise-action@")).toBeLessThan(
+				job.indexOf("uses: ./.github/actions/start-ci-performance"),
+			);
+			expect(
+				job.indexOf("uses: ./.github/actions/start-ci-performance"),
+			).toBeLessThan(job.indexOf("run: make install"));
+		}
+	}
+});
+
+it("keeps the Mutation profile to CPU and memory", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+	try {
+		const envFile = join(directory, "env");
+		const result = spawnSync(
+			process.execPath,
+			[capture, "start", "cpu-memory"],
+			{
+				encoding: "utf8",
+				timeout: 5000,
+				env: { ...process.env, RUNNER_TEMP: directory, GITHUB_ENV: envFile },
+			},
+		);
+		expect(result.status, result.stderr).toBe(0);
+		const captureDir = readCommandFile(envFile, "CI_PERFORMANCE_CAPTURE_DIR");
+		const samples = join(captureDir, "runner-samples.jsonl");
+		await expect
+			.poll(
+				() =>
+					existsSync(samples) && readFileSync(samples, "utf8").endsWith("\n"),
+				{ timeout: 3500 },
+			)
+			.toBe(true);
+		const { files } = await finishWithJobApi(
+			directory,
+			(response) => response.writeHead(404).end(),
+			{ CI_PERFORMANCE_CAPTURE_DIR: captureDir },
+		);
+		expect(files["manifest.json"]).toMatchObject({
+			runner_profile: "cpu-memory",
+			sources: { "runner-samples.jsonl": "available" },
+		});
+		expect(Object.keys(files["runner-samples.jsonl"][0]).sort()).toEqual([
+			"clock",
+			"cpu_ticks",
+			"memory_kib",
+			"runnable_processes",
+		]);
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}

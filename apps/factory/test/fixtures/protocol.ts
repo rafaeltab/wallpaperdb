@@ -1237,6 +1237,8 @@ export async function runProtocol(
             : null;
       if (state.lose === boundary && boundary) {
         state.lose = null;
+        if (boundary === 'group' && state.advancedTopicHead)
+          state.prs['102'].head = state.advancedTopicHead;
         save();
         process.exit(1);
       }

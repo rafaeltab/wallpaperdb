@@ -11,7 +11,12 @@ const group = (number: number, members: readonly number[]) => ({
 });
 
 async function withPublication(
-  options: { groups?: readonly ReturnType<typeof group>[]; failure?: string; lose?: 'group' },
+  options: {
+    groups?: readonly ReturnType<typeof group>[];
+    failure?: string;
+    lose?: 'group';
+    advancedTopicHead?: string;
+  },
   verify: (fixture: {
     register: () => Promise<'registered' | 'standalone' | 'unregistered'>;
     writes: () => Promise<number>;
@@ -29,6 +34,7 @@ async function withPublication(
         members: [],
         groups: options.groups ?? [],
         lose: options.lose,
+        advancedTopicHead: options.advancedTopicHead,
         stackWriteFailure: options.failure,
         prs: {
           101: { branch: 'parent', base: 'main', head: host.base },
@@ -82,12 +88,15 @@ it('accepts a manually registered stack with the correct order', async () => {
   );
 });
 
-it('accepts membership observed after a registration response was lost', async () => {
-  await withPublication({ lose: 'group' }, async ({ register, hostedGroups, writes }) => {
-    expect(await register()).toBe('registered');
-    expect(await hostedGroups()).toEqual([group(900, [101, 102])]);
-    expect(await writes()).toBe(1);
-  });
+it('accepts confirmed membership after a lost response and a later push to the topic', async () => {
+  await withPublication(
+    { lose: 'group', advancedTopicHead: 'b'.repeat(40) },
+    async ({ register, hostedGroups, writes }) => {
+      expect(await register()).toBe('registered');
+      expect(await hostedGroups()).toEqual([group(900, [101, 102])]);
+      expect(await writes()).toBe(1);
+    }
+  );
 });
 
 it('retries a rejected registration while the PRs still form the same stack', async () => {

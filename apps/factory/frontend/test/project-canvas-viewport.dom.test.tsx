@@ -78,3 +78,84 @@ it('flushes the final drag position before pointer release and suppresses its ba
   );
   expect(suppress.current).toBe(true);
 });
+
+it('pans and zooms at the pointer while leaving wheel events on navigation controls alone', () => {
+  const onNavigate = vi.fn();
+  const { getByRole, getByText } = render(
+    <ProjectCanvasViewport
+      width={1200}
+      height={800}
+      areas={[]}
+      boxes={[]}
+      onCollapse={() => {}}
+      onExpand={() => {}}
+      onNavigate={onNavigate}
+      suppressCanvasClick={{ current: false }}
+    >
+      <span>Project item</span>
+    </ProjectCanvasViewport>
+  );
+  const item = getByText('Project item');
+  const world = item.parentElement;
+  const viewport = world?.parentElement;
+  if (!world || !viewport) throw new Error('Expected Project canvas viewport');
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 680, 530));
+
+  function wheel(target: HTMLElement, options: WheelEventInit) {
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...options });
+    fireEvent(target, event);
+    return event.defaultPrevented;
+  }
+
+  expect(wheel(getByRole('button', { name: 'Zoom in' }), { deltaY: 20 })).toBe(false);
+  expect(world.style.transform).toBe('translate(12px,12px) scale(0.9)');
+  expect(onNavigate).not.toHaveBeenCalled();
+
+  expect(wheel(item, { deltaX: 20, deltaY: 10 })).toBe(true);
+  expect(world.style.transform).toBe('translate(-8px,2px) scale(0.9)');
+  expect(wheel(item, { shiftKey: true, deltaY: 10 })).toBe(true);
+  expect(world.style.transform).toBe('translate(-18px,2px) scale(0.9)');
+
+  expect(wheel(item, { ctrlKey: true, clientX: 120, clientY: 80, deltaY: 100 })).toBe(true);
+  const [x, y, scale] = world.style.transform.match(/-?[\d.]+/g)?.map(Number) ?? [];
+  expect(scale).toBeCloseTo(0.9 * Math.exp(-0.2));
+  expect((20 - x) / scale).toBeCloseTo((20 + 18) / 0.9);
+  expect((30 - y) / scale).toBeCloseTo((30 - 2) / 0.9);
+  expect(onNavigate).toHaveBeenCalledTimes(3);
+});
+
+it('fits and zooms with keyboard shortcuts while leaving focused text input alone', () => {
+  const { getByRole, getByText } = render(
+    <ProjectCanvasViewport
+      width={1200}
+      height={800}
+      areas={[]}
+      boxes={[]}
+      onCollapse={() => {}}
+      onExpand={() => {}}
+      onNavigate={() => {}}
+      suppressCanvasClick={{ current: false }}
+    >
+      <span>Project item</span>
+      <input aria-label="Search Project items" />
+    </ProjectCanvasViewport>
+  );
+  const item = getByText('Project item');
+  const world = item.parentElement;
+  const viewport = world?.parentElement;
+  if (!world || !viewport) throw new Error('Expected Project canvas viewport');
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 680, 530));
+
+  const search = getByRole('textbox', { name: 'Search Project items' });
+  search.focus();
+  for (const key of ['f', '=', '-']) expect(fireEvent.keyDown(search, { key })).toBe(true);
+  expect(world.style.transform).toBe('translate(12px,12px) scale(0.9)');
+  search.blur();
+
+  expect(fireEvent.keyDown(item, { key: 'F' })).toBe(false);
+  expect(world.style.transform).toBe('translate(40px,20px) scale(0.5)');
+  expect(fireEvent.keyDown(item, { key: '=' })).toBe(false);
+  expect(world.style.transform).toContain('scale(0.6)');
+  expect(fireEvent.keyDown(item, { key: '-' })).toBe(false);
+  expect(world.style.transform).toContain('scale(0.5)');
+});

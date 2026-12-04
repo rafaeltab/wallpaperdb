@@ -131,16 +131,51 @@ describe("buildWebE2EConfig", () => {
     ]);
   });
 
-  it("adds execution timing for each Playwright attempt and keeps the normal reports", () => {
-    const directory = mkdtempSync(
-      join(tmpdir(), "playwright-test-executions-"),
-    );
-    const cli = fileURLToPath(import.meta.resolve("@playwright/test/cli"));
-    const buildConfig = new URL("../src/playwright-config.ts", import.meta.url);
-    try {
-      writeFileSync(
-        join(directory, "fixture.config.mjs"),
-        `import { buildWebE2EConfig } from ${JSON.stringify(buildConfig.pathname)};
+  it.each([
+    {
+      scenario: "retry",
+      spec: `test("retries", async ({}, info) => {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(info.retry).toBe(1);
+});
+test.skip("never ran", () => {});`,
+      expected: [
+        { title: "retries", outcome: "failed", retry: 0 },
+        { title: "retries", outcome: "passed", retry: 1 },
+      ],
+    },
+    {
+      scenario: "worker crash",
+      spec: `test("worker exits", async ({}, info) => {
+  if (info.retry === 0) process.exit(19);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(info.retry).toBe(1);
+});`,
+      expected: [
+        {
+          title: "worker exits",
+          duration_ms: null,
+          outcome: "failed",
+          retry: 0,
+        },
+        { title: "worker exits", outcome: "passed", retry: 1 },
+      ],
+    },
+  ])(
+    "records Playwright attempts after a $scenario and keeps the normal reports",
+    ({ spec, expected }) => {
+      const directory = mkdtempSync(
+        join(tmpdir(), "playwright-test-executions-"),
+      );
+      const cli = fileURLToPath(import.meta.resolve("@playwright/test/cli"));
+      const buildConfig = new URL(
+        "../src/playwright-config.ts",
+        import.meta.url,
+      );
+      try {
+        writeFileSync(
+          join(directory, "fixture.config.mjs"),
+          `import { buildWebE2EConfig } from ${JSON.stringify(buildConfig.pathname)};
 export default {
   ...buildWebE2EConfig(process.env),
   testDir: ".",
@@ -148,60 +183,61 @@ export default {
   projects: [{ name: "fixture" }],
 };
 `,
-      );
-      writeFileSync(
-        join(directory, "fixture.spec.mjs"),
-        `import { expect, test } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@playwright/test")))};
-test("retries", ({}, info) => expect(info.retry).toBe(1));
-test.skip("never ran", () => {});
-`,
-      );
-
-      const started = Date.now();
-      const result = spawnSync(
-        process.execPath,
-        [cli, "test", "--config", "fixture.config.mjs"],
-        {
-          cwd: directory,
-          encoding: "utf8",
-          timeout: 30_000,
-          env: {
-            ...process.env,
-            CI: "true",
-            CI_PERFORMANCE_TEST_CAPTURE_DIR: directory,
-            E2E_ARTIFACTS_DIR: directory,
-          },
-        },
-      );
-      expect(result.status, result.stderr).toBe(1);
-      expect(result.stdout, result.stderr).toMatch(/1 flaky/);
-      expect(existsSync(join(directory, "playwright-report/index.html"))).toBe(
-        true,
-      );
-      const events = readFileSync(
-        join(directory, "playwright-tests.jsonl"),
-        "utf8",
-      )
-        .trimEnd()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      expect(events).toMatchObject([
-        { title: "retries", outcome: "failed", retry: 0 },
-        { title: "retries", outcome: "passed", retry: 1 },
-      ]);
-      for (const event of events) {
-        expect(event.project).toBe("fixture");
-        expect(event.file).toBe("fixture.spec.mjs");
-        expect(event.worker).toBeGreaterThanOrEqual(0);
-        expect(event.start_ms).toBeGreaterThanOrEqual(started);
-        expect(event.start_ms + event.duration_ms).toBeLessThanOrEqual(
-          Date.now(),
         );
+        writeFileSync(
+          join(directory, "fixture.spec.mjs"),
+          `import { expect, test } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@playwright/test")))};
+${spec}
+`,
+        );
+
+        const started = Date.now();
+        const result = spawnSync(
+          process.execPath,
+          [cli, "test", "--config", "fixture.config.mjs"],
+          {
+            cwd: directory,
+            encoding: "utf8",
+            timeout: 30_000,
+            env: {
+              ...process.env,
+              CI: "true",
+              CI_PERFORMANCE_TEST_CAPTURE_DIR: directory,
+              E2E_ARTIFACTS_DIR: directory,
+              PLAYWRIGHT_HTML_OUTPUT_DIR: undefined,
+              PLAYWRIGHT_HTML_REPORT: undefined,
+            },
+          },
+        );
+        expect(result.status, result.stderr).toBe(1);
+        expect(result.stdout, result.stderr).toMatch(/1 flaky/);
+        expect(
+          existsSync(join(directory, "playwright-report/index.html")),
+        ).toBe(true);
+        const events = readFileSync(
+          join(directory, "playwright-tests.jsonl"),
+          "utf8",
+        )
+          .trim()
+          .split(/\n+/)
+          .map((line) => JSON.parse(line));
+        expect(events).toMatchObject(expected);
+        for (const event of events) {
+          expect(event.project).toBe("fixture");
+          expect(event.file).toBe("fixture.spec.mjs");
+          expect(event.worker).toBeGreaterThanOrEqual(0);
+          expect(event.start_ms).toBeGreaterThanOrEqual(started);
+          if (event.duration_ms !== null)
+            expect(event.duration_ms).toBeGreaterThan(0);
+          expect(event.start_ms + (event.duration_ms ?? 0)).toBeLessThanOrEqual(
+            Date.now(),
+          );
+        }
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
       }
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   it("keeps auth setup isolated from dependent browser specs", () => {
     const config = buildWebE2EConfig({} as NodeJS.ProcessEnv);

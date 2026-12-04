@@ -194,6 +194,8 @@ def copy_extra_jsonl(directory, archive, name):
     discarded = False
     with (directory / name).open("rb") as source, archive.open(name, "w", force_zip64=True) as destination:
         for line in source:
+            if not line.strip():
+                continue
             try:
                 json.loads(line)
             except (ValueError, RecursionError):

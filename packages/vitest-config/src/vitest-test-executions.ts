@@ -32,8 +32,8 @@ export class VitestTestExecutions implements Reporter {
 	}
 
 	onTestRunEnd(
-		...[, , reason]: Parameters<NonNullable<Reporter["onTestRunEnd"]>>
+		...[, errors, reason]: Parameters<NonNullable<Reporter["onTestRunEnd"]>>
 	) {
-		if (reason !== "interrupted") this.log?.finish();
+		if (reason !== "interrupted" && !errors.length) this.log?.finish();
 	}
 }

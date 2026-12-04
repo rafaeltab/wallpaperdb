@@ -46,18 +46,50 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
 	return JSON.parse(contents.stdout);
 }
 
-it("keeps normal Vitest output and records the tests that actually ran", () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
+function runVitestFixture(directory: string, tests: string) {
 	const workspace = fileURLToPath(new URL("../", import.meta.url));
 	const testDirectory = join(directory, "scripts");
 	const vitest = fileURLToPath(
 		new URL("./vitest.mjs", import.meta.resolve("vitest/package.json")),
 	);
+	mkdirSync(testDirectory);
+	writeFileSync(
+		join(testDirectory, "example.test.ts"),
+		`import { expect, test } from ${JSON.stringify(import.meta.resolve("vitest"))};
+${tests}`,
+	);
+	return spawnSync(
+		process.execPath,
+		[
+			vitest,
+			"run",
+			"--config",
+			join(workspace, "vitest.config.ts"),
+			"--root",
+			directory,
+			"--coverage.enabled=false",
+			"scripts/example.test.ts",
+		],
+		{
+			cwd: workspace,
+			encoding: "utf8",
+			timeout: 30_000,
+			env: {
+				...process.env,
+				CI_PERFORMANCE_TEST_CAPTURE_DIR: directory,
+				GITHUB_STEP_SUMMARY: join(directory, "github-step-summary.md"),
+			},
+		},
+	);
+}
+
+it("keeps normal Vitest output and records the tests that actually ran", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
 	try {
-		mkdirSync(testDirectory);
-		writeFileSync(
-			join(testDirectory, "example.test.ts"),
-			`import { expect, test } from ${JSON.stringify(import.meta.resolve("vitest"))};
+		const started = Date.now();
+		const result = runVitestFixture(
+			directory,
+			`
 test("passes", () => expect(true).toBe(true));
 let attempts = 0;
 test("retries", { retry: 1 }, () => expect(++attempts).toBe(2));
@@ -65,35 +97,13 @@ test("fails", () => expect(false).toBe(true));
 test.skip("never ran", () => {});
 `,
 		);
-		const started = Date.now();
-		const result = spawnSync(
-			process.execPath,
-			[
-				vitest,
-				"run",
-				"--config",
-				join(workspace, "vitest.config.ts"),
-				"--root",
-				directory,
-				"--coverage.enabled=false",
-				"scripts/example.test.ts",
-			],
-			{
-				cwd: workspace,
-				encoding: "utf8",
-				timeout: 30_000,
-				env: {
-					...process.env,
-					CI_PERFORMANCE_TEST_CAPTURE_DIR: directory,
-				},
-			},
-		);
 		expect(result.status, result.stderr).toBe(1);
 		expect(result.stdout).toMatch(/1 failed/);
-		const events = readFileSync(join(directory, "vitest-tests.jsonl"), "utf8")
-			.trimEnd()
-			.split("\n")
-			.map((line) => JSON.parse(line));
+		const { files } = await finishTestFixture(directory);
+		expect(files["manifest.json"].sources["vitest-tests.jsonl"]).toBe(
+			"available",
+		);
+		const events = files["vitest-tests.jsonl"];
 		expect(events).toMatchObject([
 			{ title: "passes", outcome: "passed", retry_count: 0 },
 			{ title: "retries", outcome: "passed", retry_count: 1 },
@@ -102,6 +112,7 @@ test.skip("never ran", () => {});
 		for (const event of events) {
 			expect(event.file).toBe("scripts/example.test.ts");
 			expect(event.worker).toBeGreaterThan(0);
+			expect(event.duration_ms).toBeGreaterThan(0);
 			expect(event.start_ms).toBeGreaterThanOrEqual(started);
 			expect(event.start_ms + event.duration_ms).toBeLessThanOrEqual(
 				Date.now(),
@@ -111,6 +122,48 @@ test.skip("never ran", () => {});
 		rmSync(directory, { recursive: true, force: true });
 	}
 });
+
+it("marks Vitest data partial when a worker crashes after recording a test", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
+	try {
+		const result = runVitestFixture(
+			directory,
+			`
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+test("passes before a worker crash", () => expect(true).toBe(true));
+test("crashes the worker", async () => {
+  const log = join(process.env.CI_PERFORMANCE_TEST_CAPTURE_DIR, "vitest-tests.jsonl");
+  await expect.poll(() => existsSync(log)).toBe(true);
+  process.kill(process.pid, "SIGKILL");
+});
+`,
+		);
+		expect(result.status, result.stderr).toBe(1);
+		expect(result.stderr).toMatch(/worker.*exited/i);
+		const { files } = await finishTestFixture(directory);
+		expect(files["manifest.json"].sources["vitest-tests.jsonl"]).toBe(
+			"partial",
+		);
+		expect(files["vitest-tests.jsonl"]).toMatchObject([
+			{ title: "passes before a worker crash", outcome: "passed" },
+		]);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+function finishTestFixture(directory: string) {
+	return finishWithJobApi(
+		directory,
+		(response) => response.writeHead(404).end(),
+		{
+			CI_PERFORMANCE_CAPTURE_DIR: directory,
+			CAPTURE_SOURCE_FILES: "vitest-tests.jsonl",
+			CAPTURE_WORKLOAD_STATUS: "failure",
+		},
+	);
+}
 
 async function finishWithJobApi(
 	directory: string,
@@ -610,6 +663,11 @@ it("keeps complete test executions when a reporter is interrupted", async () => 
 			`${JSON.stringify(event)}\n{"run_id":`,
 		);
 		writeFileSync(join(directory, ".vitest-tests.jsonl.fixture.running"), "");
+		const laterRun = runVitestFixture(
+			directory,
+			'test("runs after the interrupted reporter", () => expect(true).toBe(true));',
+		);
+		expect(laterRun.status, laterRun.stderr).toBe(0);
 		const { files } = await finishWithJobApi(
 			directory,
 			(response) => response.writeHead(404).end(),
@@ -626,7 +684,10 @@ it("keeps complete test executions when a reporter is interrupted", async () => 
 				"playwright-tests.jsonl": "missing",
 			},
 		});
-		expect(files["vitest-tests.jsonl"]).toEqual([event]);
+		expect(files["vitest-tests.jsonl"]).toMatchObject([
+			event,
+			{ title: "runs after the interrupted reporter", outcome: "passed" },
+		]);
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}

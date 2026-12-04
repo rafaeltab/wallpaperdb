@@ -28,7 +28,8 @@ export class TestExecutionLog {
 				turbo_hash: this.turboHash,
 				...execution,
 			};
-			appendFileSync(this.path, `${JSON.stringify(row)}\n`);
+			// Start at a new line even if another writer left a truncated record.
+			appendFileSync(this.path, `\n${JSON.stringify(row)}\n`);
 		});
 	}
 

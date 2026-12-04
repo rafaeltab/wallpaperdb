@@ -14,6 +14,7 @@ export default class PlaywrightTestExecutions implements Reporter {
   private readonly skipped = new Set<string>();
   private root = "";
   private log?: TestExecutionLog;
+  private incomplete = false;
 
   constructor({ directory }: { directory: string }) {
     this.directory = directory;
@@ -29,6 +30,15 @@ export default class PlaywrightTestExecutions implements Reporter {
 
   onTestEnd(test: TestCase, result: TestResult) {
     if (result.workerIndex === -1 || this.skipped.has(test.id)) return;
+    // Playwright's synthetic worker-exit result has no measured elapsed time.
+    const workerExited =
+      result.duration === 0 &&
+      result.errors.some((error) =>
+        error.message?.startsWith(
+          "Error: worker process exited unexpectedly (",
+        ),
+      );
+    this.incomplete ||= workerExited;
     this.log?.record({
       test_id: test.id,
       title: test.title,
@@ -38,7 +48,7 @@ export default class PlaywrightTestExecutions implements Reporter {
       worker: result.workerIndex,
       parallel_index: result.parallelIndex,
       start_ms: result.startTime.getTime(),
-      duration_ms: result.duration,
+      duration_ms: workerExited ? null : result.duration,
       outcome: result.status,
       retry: result.retry,
       repeat_index: test.repeatEachIndex,
@@ -46,7 +56,11 @@ export default class PlaywrightTestExecutions implements Reporter {
   }
 
   onEnd(result: FullResult) {
-    if (result.status !== "interrupted" && result.status !== "timedout")
+    if (
+      !this.incomplete &&
+      result.status !== "interrupted" &&
+      result.status !== "timedout"
+    )
       this.log?.finish();
   }
 

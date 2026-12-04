@@ -17,6 +17,8 @@ import { plannerState } from './planner-state.js';
 import { command, proposedActionSchema } from '../../platform/index.js';
 import { mcpCall } from './questions.js';
 class ModelDeadline extends Error {}
+type PlannerInput = Parameters<IPlanner['propose']>[0];
+type PlannerAttempt = Parameters<IPlanner['propose']>[1];
 const numbers = z.array(z.number().int().positive().safe()).max(1000);
 const reason = z.string().min(1).max(16000);
 const proposalSchema = z
@@ -97,6 +99,7 @@ export function t3Planner(config: {
   let needsRecovery = true;
   const terminal = (status: string) =>
     ['idle', 'completed', 'interrupted', 'failed', 'cancelled'].includes(status);
+  const successfulStatus = (status: string) => ['completed', 'idle'].includes(status);
   const observedRuns = new Map<string, string>();
   const observe = async (
     run: { threadId: string; runId: string },
@@ -127,6 +130,8 @@ export function t3Planner(config: {
     };
   };
   type Record = Awaited<ReturnType<typeof journal.save>>;
+  type BoundRun = NonNullable<Record['run']>;
+  type Observation = Awaited<ReturnType<typeof observe>>;
   const reportDeadline = async (record: Record) => {
     if (
       !record.automatic ||
@@ -162,11 +167,7 @@ export function t3Planner(config: {
       { threadId: run.threadId, runId: run.runId, reason: 'Factory model deadline exceeded' },
       signal
     );
-  const terminalAt = async (
-    record: Record,
-    detail: Awaited<ReturnType<typeof observe>>,
-    signal: AbortSignal
-  ) => {
+  const terminalAt = async (record: Record, detail: Observation, signal: AbortSignal) => {
     if (record.deadline === undefined) return undefined;
     const evidence = z
       .object({
@@ -193,23 +194,29 @@ export function t3Planner(config: {
     const at = Date.parse(finished);
     return at >= (record.modelHandedOffAt ?? record.deadline - 600000) ? at : undefined;
   };
-  const observeOwned = async (record: Record, signal: AbortSignal) => {
-    if (!record.run || record.deadline === undefined)
-      throw new Error('Missing durable model ownership');
-    const run = record.run;
-    // Confirmed completion and settlement have their own provider budgets.
-    if (record.phase === 'succeeded' || record.phase === 'failed')
-      return observe(run, signal, record.execution);
-    const remaining = record.deadline - Date.now();
-    if (remaining > 0) {
-      const deadline = AbortSignal.timeout(remaining);
-      try {
-        const detail = await observe(run, AbortSignal.any([signal, deadline]), record.execution);
-        if (terminal(detail.thread.status) || Date.now() < record.deadline) return detail;
-      } catch (cause) {
-        if (signal.aborted || !deadline.aborted) throw cause;
-      }
+  const observeBeforeDeadline = async (
+    run: BoundRun,
+    deadline: number,
+    execution: ExecutionSettings | undefined,
+    signal: AbortSignal
+  ) => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return undefined;
+    const timeout = AbortSignal.timeout(remaining);
+    try {
+      const detail = await observe(run, AbortSignal.any([signal, timeout]), execution);
+      if (terminal(detail.thread.status) || Date.now() < deadline) return detail;
+    } catch (cause) {
+      if (signal.aborted || !timeout.aborted) throw cause;
     }
+    return undefined;
+  };
+  const observeAfterDeadline = async (
+    record: Record,
+    run: BoundRun,
+    deadline: number,
+    signal: AbortSignal
+  ) => {
     // Request interruption before another potentially slow observation. An acknowledgement
     // alone never releases ownership, and a lost response still permits terminal evidence.
     let interruptionFailure: unknown;
@@ -222,12 +229,12 @@ export function t3Planner(config: {
       interruptionFailure = cause;
     }
     const detail = await observe(run, signal, record.execution);
-    if (['completed', 'idle'].includes(detail.thread.status)) return detail;
+    if (successfulStatus(detail.thread.status)) return detail;
     if (terminal(detail.thread.status)) {
       const at = await terminalAt(record, detail, signal);
       // A late observation is not proof of a late run. Unknown terminal timing
       // remains a provider failure and cannot advance the model timeout counter.
-      if (at === undefined || at <= record.deadline) return detail;
+      if (at === undefined || at <= deadline) return detail;
     }
     await reportDeadline(record);
     if (terminal(detail.thread.status)) return detail;
@@ -238,54 +245,82 @@ export function t3Planner(config: {
       { cause: interruptionFailure }
     );
   };
+  const observeOwned = async (record: Record, signal: AbortSignal) => {
+    const { run, deadline, execution } = record;
+    if (!run || deadline === undefined) throw new Error('Missing durable model ownership');
+    // Confirmed completion and settlement have their own provider budgets.
+    if (record.phase === 'succeeded' || record.phase === 'failed')
+      return observe(run, signal, execution);
+    const detail = await observeBeforeDeadline(run, deadline, execution, signal);
+    return detail ?? observeAfterDeadline(record, run, deadline, signal);
+  };
+  const confirmedCompletionTime = async (
+    record: Record,
+    detail: Observation,
+    now: number,
+    signal: AbortSignal
+  ) => {
+    if (record.completedAt !== undefined || record.deadline === undefined)
+      return record.completedAt;
+    if (now < record.deadline) return now;
+    // Observation/cleanup latency is not model execution time. Use exact run evidence.
+    const at = await terminalAt(record, detail, signal);
+    if (at === undefined) return undefined;
+    if (at <= record.deadline) return at;
+    await reportDeadline(record);
+    return undefined;
+  };
+  const settlePlannerThread = async (
+    detail: Observation,
+    execution: ExecutionSettings | undefined,
+    signal: AbortSignal
+  ) => {
+    await mcpCall(
+      config,
+      't3_thread_organize',
+      { action: 'settle', threadId: detail.thread.threadId },
+      signal
+    );
+    const settled = await observe(
+      { threadId: detail.thread.threadId, runId: detail.thread.latestRunId },
+      signal,
+      execution
+    );
+    if (!settled.thread.settled) throw new Error('Planner thread settlement is not confirmed');
+  };
+  const recordTerminalObservation = async (
+    record: Record,
+    detail: Observation,
+    successful: boolean,
+    completedAt: number | undefined
+  ) => {
+    const phase = successful ? 'succeeded' : 'failed';
+    if (record.phase === phase && record.completedAt === completedAt && record.retired === false)
+      return record;
+    return journal.save({
+      ...record,
+      revision: record.revision + 1,
+      retired: false,
+      phase,
+      completedAt,
+      observedExecution: detail.observedExecution,
+    });
+  };
   const finish = async (
-    record: Awaited<ReturnType<typeof journal.save>>,
-    detail: Awaited<ReturnType<typeof observe>>,
+    record: Record,
+    detail: Observation,
     signal: AbortSignal,
     consume = true
   ) => {
     if (record.retired && record.settled) return record;
-    const successful = ['completed', 'idle'].includes(detail.thread.status);
+    const successful = successfulStatus(detail.thread.status);
     const now = Date.now();
-    let completedAt = record.completedAt;
-    if (successful && completedAt === undefined && record.deadline !== undefined) {
-      if (now < record.deadline) completedAt = now;
-      else {
-        // Observation/cleanup latency is not model execution time. Use exact run evidence.
-        const at = await terminalAt(record, detail, signal);
-        if (at !== undefined && at <= record.deadline) completedAt = at;
-        else if (at !== undefined) await reportDeadline(record);
-      }
-    }
-    const phase = successful ? 'succeeded' : 'failed';
-    const completed =
-      record.phase === phase && record.completedAt === completedAt && record.retired === false
-        ? record
-        : await journal.save({
-            ...record,
-            revision: record.revision + 1,
-            retired: false,
-            phase,
-            completedAt,
-            observedExecution: detail.observedExecution,
-          });
+    const completedAt = successful
+      ? await confirmedCompletionTime(record, detail, now, signal)
+      : record.completedAt;
+    const completed = await recordTerminalObservation(record, detail, successful, completedAt);
     // Cleanup failure retains this exact completed run, rather than launching a replacement.
-    if (!detail.thread.settled) {
-      await mcpCall(
-        config,
-        't3_thread_organize',
-        { action: 'settle', threadId: detail.thread.threadId },
-        signal
-      );
-      const settled = await observe(
-        { threadId: detail.thread.threadId, runId: detail.thread.latestRunId },
-        signal,
-        record.execution
-      );
-      if (!settled.thread.settled) throw new Error('Planner thread settlement is not confirmed');
-    } else {
-      // Keep the already-settled path explicit for V8 coverage.
-    }
+    if (!detail.thread.settled) await settlePlannerThread(detail, record.execution, signal);
     // Background cleanup does not consume an undelivered timely proposal. The next
     // matching foreground request must still recover it for fresh validation.
     const retired = record.retired === true || consume || !successful || completedAt === undefined;
@@ -301,42 +336,48 @@ export function t3Planner(config: {
     needsRecovery = false;
     return result;
   };
-  const recover = async (
-    input: Parameters<IPlanner['propose']>[0],
-    signal: AbortSignal,
-    requestId?: string
+  const matchesInput = (previous: Record, input: PlannerInput) =>
+    (previous.inputIdentity ?? previous.input) ===
+    (previous.inputIdentity ? planningInputIdentity(input) : JSON.stringify(input));
+  const recoverBoundRequest = async (
+    previous: Record,
+    input: PlannerInput,
+    signal: AbortSignal
   ) => {
+    if (matchesInput(previous, input)) return await poll(previous, signal);
+    // Changed requirements invalidate the proposal, not the exact run's ownership.
+    // Reconcile and settle that run before authorizing a fresh automatic request.
+    const detail = await observeOwned(previous, signal);
+    if (!terminal(detail.thread.status))
+      throw new Error('Previous bound planner remains outstanding after inputs changed');
+    await finish(previous, detail, signal);
+    return { kind: 'stale' as const };
+  };
+  const recoverOutstandingRequest = async (
+    previous: Record,
+    input: PlannerInput,
+    signal: AbortSignal
+  ) => {
+    if (!previous.run)
+      throw new Error('Planner launch is uncertain; operator reconciliation required');
+    const detail = await observeOwned(previous, signal);
+    if (!terminal(detail.thread.status))
+      throw new Error('Previous advisory planner is still outstanding');
+    const completed = await finish(previous, detail, signal);
+    if (
+      matchesInput(previous, input) &&
+      completed.completedAt !== undefined &&
+      successfulStatus(detail.thread.status)
+    )
+      return translateProposal(detail.messages, previous.requestId);
+    return undefined;
+  };
+  const recover = async (input: PlannerInput, signal: AbortSignal, requestId?: string) => {
     const previous = await journal.read();
-    if (previous && requestId === previous.requestId && previous.run) {
-      if (
-        (previous.inputIdentity ?? previous.input) !==
-        (previous.inputIdentity ? planningInputIdentity(input) : JSON.stringify(input))
-      ) {
-        // Changed requirements invalidate the proposal, not the exact run's ownership.
-        // Reconcile and settle that run before authorizing a fresh automatic request.
-        const detail = await observeOwned(previous, signal);
-        if (!terminal(detail.thread.status))
-          throw new Error('Previous bound planner remains outstanding after inputs changed');
-        await finish(previous, detail, signal);
-        return { kind: 'stale' as const };
-      }
-      return await poll(previous, signal);
-    }
-    if (previous && !previous.retired) {
-      if (!previous.run)
-        throw new Error('Planner launch is uncertain; operator reconciliation required');
-      const detail = await observeOwned(previous, signal);
-      if (!terminal(detail.thread.status))
-        throw new Error('Previous advisory planner is still outstanding');
-      const completed = await finish(previous, detail, signal);
-      if (
-        (previous.inputIdentity ?? previous.input) ===
-          (previous.inputIdentity ? planningInputIdentity(input) : JSON.stringify(input)) &&
-        completed.completedAt !== undefined &&
-        ['completed', 'idle'].includes(detail.thread.status)
-      )
-        return translateProposal(detail.messages, previous.requestId);
-    }
+    if (!previous) return undefined;
+    if (requestId === previous.requestId && previous.run)
+      return recoverBoundRequest(previous, input, signal);
+    if (!previous.retired) return recoverOutstandingRequest(previous, input, signal);
     return undefined;
   };
   const poll = async (bound: Awaited<ReturnType<typeof journal.save>>, signal: AbortSignal) => {
@@ -345,7 +386,7 @@ export function t3Planner(config: {
       const detail = await observeOwned(bound, signal);
       if (terminal(detail.thread.status)) {
         const completed = await finish(bound, detail, signal);
-        if (['completed', 'idle'].includes(detail.thread.status)) {
+        if (successfulStatus(detail.thread.status)) {
           if (completed.completedAt === undefined)
             throw new ModelDeadline('Model deadline exceeded');
           return translateProposal(detail.messages, bound.requestId);
@@ -358,6 +399,133 @@ export function t3Planner(config: {
         signal,
       });
     }
+  };
+  const resumePreparedAttempt = async (attempt: NonNullable<PlannerAttempt>) => {
+    const previous = await journal.read();
+    // Acquisition already ended for this bound request, even if background
+    // reconciliation must settle before we can observe its result.
+    if (previous?.run && previous.requestId === attempt.requestId && attempt.prepared)
+      await Effect.runPromise(attempt.prepared);
+  };
+  const preparePrompt = async (input: PlannerInput, requestId: string, revision: number) => {
+    const prompt = plannerMessage(input, requestId);
+    await mkdir(config.stateDirectory, { recursive: true });
+    await writeFile(
+      join(config.stateDirectory, `planner-message-${encodeURIComponent(requestId)}.txt`),
+      prompt,
+      { mode: 0o600 }
+    );
+    if (prompt.length <= maximumPlannerPromptChars) return prompt;
+    await journal.save({
+      revision,
+      requestId,
+      input: JSON.stringify(input),
+      inputIdentity: planningInputIdentity(input),
+      retired: true,
+      phase: 'failed',
+      detail: `Planner message has ${prompt.length} characters; T3 maximum is ${maximumPlannerPromptChars}. No launch claimed.`,
+    });
+    throw new Error(`Planner message exceeds T3 maximum ${maximumPlannerPromptChars} characters`);
+  };
+  const preparePlannerLaunch = async (
+    input: PlannerInput,
+    attempt: PlannerAttempt,
+    signal: AbortSignal
+  ) => {
+    const requestId = attempt?.requestId ?? randomUUID();
+    const current = await journal.read();
+    if (current && !current.retired) throw new Error('Planner state changed concurrently');
+    const revision = (current?.revision ?? -1) + 1;
+    const prompt = await preparePrompt(input, requestId, revision);
+    const execution = await config.readExecution?.();
+    const launch = await prepareExecution(
+      config,
+      {
+        title: `Factory ${attempt?.automatic ? 'automatic plan' : 'plan preview'} ${requestId}`,
+        message: prompt,
+      },
+      execution,
+      signal
+    );
+    return { requestId, revision, execution, launch };
+  };
+  const bindPlannerLaunch = async (
+    intent: Record,
+    launch: Awaited<ReturnType<typeof prepareExecution>>
+  ) => {
+    let launched: { threadId: string; projectId: string; runId: string };
+    try {
+      launched = z
+        .object({
+          threadId: z.string().min(1),
+          projectId: z.literal(config.projectId),
+          runId: z.string().min(1),
+        })
+        .parse(await launch());
+    } catch (cause) {
+      // Only a structured explicit invalid-params response proves non-launch.
+      const rejected = confirmedRejection(cause);
+      await journal.save({
+        ...intent,
+        revision: intent.revision + 1,
+        retired: rejected,
+        phase: rejected ? 'failed' : 'uncertain',
+        detail: rejected
+          ? 'T3 rejected launch with -32602. No worker started.'
+          : 'Launch response unavailable. Operator reconciliation required.',
+      });
+      throw cause;
+    }
+    return journal.save({
+      ...intent,
+      revision: intent.revision + 1,
+      run: launched,
+      phase: 'running',
+    });
+  };
+  const launchPlanner = async (
+    input: PlannerInput,
+    attempt: PlannerAttempt,
+    signal: AbortSignal
+  ) => {
+    const { requestId, revision, execution, launch } = await preparePlannerLaunch(
+      input,
+      attempt,
+      signal
+    );
+    if (attempt?.prepared) await Effect.runPromise(attempt.prepared);
+    const handedOffAt = Date.now();
+    const intent = await journal.save({
+      revision,
+      requestId,
+      input: JSON.stringify(input),
+      inputIdentity: planningInputIdentity(input),
+      automatic: attempt?.automatic,
+      attemptStartedAt: attempt?.attemptStartedAt ?? handedOffAt,
+      modelHandedOffAt: handedOffAt,
+      deadline: Math.min(attempt?.deadline ?? Infinity, handedOffAt + 600000),
+      phase: 'launch-intent',
+      execution,
+    });
+    needsRecovery = true;
+    return bindPlannerLaunch(intent, launch);
+  };
+  const reconcileOwnership = async (previous: Record, signal: AbortSignal) => {
+    const finishReconciliation = startReconciliation();
+    let failure: Unavailable | undefined;
+    try {
+      const detail = await observeOwned(previous, signal);
+      if (terminal(detail.thread.status)) {
+        const next = await finish(previous, detail, signal);
+        return { ownership: ownershipOf(next) };
+      }
+    } catch (cause) {
+      if (!(cause instanceof ModelDeadline)) throw cause;
+      failure = new Unavailable({ operation: 'model-deadline', cause });
+    } finally {
+      finishReconciliation();
+    }
+    return { ownership: ownershipOf(previous), failure };
   };
   return {
     reconcile: () =>
@@ -386,8 +554,7 @@ export function t3Planner(config: {
       Effect.tryPromise({
         try: async (signal) => {
           const previous = await journal.read(requestId);
-          if (!previous) return { ownership: undefined };
-          let failure: Unavailable | undefined;
+          if (!previous) return { ownership: undefined, failure: undefined };
           if (
             reconcile &&
             !requestId &&
@@ -395,22 +562,9 @@ export function t3Planner(config: {
             (!previous.settled || !previous.retired) &&
             !busy &&
             !reconciling
-          ) {
-            const finishReconciliation = startReconciliation();
-            try {
-              const detail = await observeOwned(previous, signal);
-              if (terminal(detail.thread.status)) {
-                const next = await finish(previous, detail, signal);
-                return { ownership: ownershipOf(next) };
-              }
-            } catch (cause) {
-              if (!(cause instanceof ModelDeadline)) throw cause;
-              failure = new Unavailable({ operation: 'model-deadline', cause });
-            } finally {
-              finishReconciliation();
-            }
-          }
-          return { ownership: ownershipOf(previous), failure };
+          )
+            return reconcileOwnership(previous, signal);
+          return { ownership: ownershipOf(previous), failure: undefined };
         },
         catch: (cause) => new Unavailable({ operation: 'planner-observation', cause }),
       }).pipe(
@@ -425,14 +579,7 @@ export function t3Planner(config: {
           if (busy) throw new Error('Planner request already in progress');
           busy = true;
           try {
-            const previous = attempt?.prepared ? await journal.read() : undefined;
-            // Acquisition already ended for this bound request, even if background
-            // reconciliation must settle before we can observe its result.
-            if (previous?.run && previous.requestId === attempt?.requestId && attempt?.prepared) {
-              await Effect.runPromise(attempt.prepared);
-            } else {
-              // Keep the skip path explicit for V8 coverage.
-            }
+            if (attempt?.prepared) await resumePreparedAttempt(attempt);
             await waitForReconciliation(signal);
             const recovered = await recover(input, signal, attempt?.requestId);
             if (recovered) return recovered;
@@ -442,84 +589,7 @@ export function t3Planner(config: {
               !(await config.automaticPolicy.mayLaunch())
             )
               return { kind: 'paused' as const };
-            const requestId = attempt?.requestId ?? randomUUID();
-            const current = await journal.read();
-            if (current && !current.retired) throw new Error('Planner state changed concurrently');
-            const prompt = plannerMessage(input, requestId);
-            await mkdir(config.stateDirectory, { recursive: true });
-            await writeFile(
-              join(config.stateDirectory, `planner-message-${encodeURIComponent(requestId)}.txt`),
-              prompt,
-              { mode: 0o600 }
-            );
-            if (prompt.length > maximumPlannerPromptChars) {
-              await journal.save({
-                revision: (current?.revision ?? -1) + 1,
-                requestId,
-                input: JSON.stringify(input),
-                inputIdentity: planningInputIdentity(input),
-                retired: true,
-                phase: 'failed',
-                detail: `Planner message has ${prompt.length} characters; T3 maximum is ${maximumPlannerPromptChars}. No launch claimed.`,
-              });
-              throw new Error(
-                `Planner message exceeds T3 maximum ${maximumPlannerPromptChars} characters`
-              );
-            }
-            const execution = await config.readExecution?.();
-            const launch = await prepareExecution(
-              config,
-              {
-                title: `Factory ${attempt?.automatic ? 'automatic plan' : 'plan preview'} ${requestId}`,
-                message: prompt,
-              },
-              execution,
-              signal
-            );
-            if (attempt?.prepared) await Effect.runPromise(attempt.prepared);
-            const handedOffAt = Date.now();
-            const intent = await journal.save({
-              revision: (current?.revision ?? -1) + 1,
-              requestId,
-              input: JSON.stringify(input),
-              inputIdentity: planningInputIdentity(input),
-              automatic: attempt?.automatic,
-              attemptStartedAt: attempt?.attemptStartedAt ?? handedOffAt,
-              modelHandedOffAt: handedOffAt,
-              deadline: Math.min(attempt?.deadline ?? Infinity, handedOffAt + 600000),
-              phase: 'launch-intent',
-              execution,
-            });
-            needsRecovery = true;
-            let launched: { threadId: string; projectId: string; runId: string };
-            try {
-              launched = z
-                .object({
-                  threadId: z.string().min(1),
-                  projectId: z.literal(config.projectId),
-                  runId: z.string().min(1),
-                })
-                .parse(await launch());
-            } catch (cause) {
-              // Only a structured explicit invalid-params response proves non-launch.
-              const rejected = confirmedRejection(cause);
-              await journal.save({
-                ...intent,
-                revision: intent.revision + 1,
-                retired: rejected,
-                phase: rejected ? 'failed' : 'uncertain',
-                detail: rejected
-                  ? 'T3 rejected launch with -32602. No worker started.'
-                  : 'Launch response unavailable. Operator reconciliation required.',
-              });
-              throw cause;
-            }
-            const bound = await journal.save({
-              ...intent,
-              revision: intent.revision + 1,
-              run: launched,
-              phase: 'running',
-            });
+            const bound = await launchPlanner(input, attempt, signal);
             return await poll(bound, signal);
           } finally {
             busy = false;

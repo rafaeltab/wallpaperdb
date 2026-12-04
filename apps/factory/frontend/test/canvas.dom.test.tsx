@@ -1466,9 +1466,26 @@ it('shows both relationship directions initially and restores both when the acti
   };
   const user = userEvent.setup();
   render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
-  await user.click(
-    await screen.findByRole('group', { name: 'Select Implement the command centre' })
-  );
+  const activeJob = await screen.findByRole('group', {
+    name: 'Select Implement the command centre',
+  });
+  const statusColor = '#83aff0';
+  const expectedBorder = document.createElement('div').style;
+  expectedBorder.borderColor = statusColor;
+  await user.click(screen.getByRole('group', { name: 'Select Add a searchable issue list' }));
+  expect(activeJob.classList.contains('cc-dimmed')).toBe(true);
+  expect(activeJob.style.borderColor).toBe('');
+  expect(activeJob.style.getPropertyValue('--cc-status-color')).toBe(statusColor);
+
+  await user.click(screen.getByRole('group', { name: 'Select Publish after prerequisites' }));
+  expect(activeJob.classList.contains('cc-related')).toBe(true);
+  expect(activeJob.style.borderColor).toBe(expectedBorder.borderColor);
+  expect(activeJob.style.getPropertyValue('--cc-status-color')).toBe(statusColor);
+
+  await user.click(activeJob);
+  expect(activeJob.classList.contains('cc-selected')).toBe(true);
+  expect(activeJob.style.borderColor).toBe('');
+  expect(activeJob.style.getPropertyValue('--cc-status-color')).toBe(statusColor);
   const filter = screen.getByRole('button', { name: 'Highlight prerequisites' });
   expect(filter.textContent).toContain('1 prerequisites');
   expect(filter.getAttribute('aria-pressed')).toBe('false');

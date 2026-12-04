@@ -236,6 +236,65 @@ export const JobLive = Layer.effect(
               reconciliationLimit: policy?.limit ?? defaultAgentReconciliationLimit,
             });
           });
+        const retainReconciledDelivery = (
+          observation: Observation,
+          delivery: Delivery | undefined,
+          owner: string | undefined,
+          observedPublication: string | undefined
+        ) =>
+          Effect.gen(function* () {
+            // Publish adopted-stage question retention even before another found observation.
+            const reportedStage = yield* currentStage(store);
+            if (reportedStage) yield* controlForStage(store, reportedStage);
+            yield* retainQuestionObservation(store, reportedStage, observation);
+            // Reconciliation can restore a question from an adopted immutable stage.
+            yield* retainQuestionClosure(store, observation);
+            yield* retainPrerequisite(store, delivery);
+            // Verified handback retains its exact revision until admission release.
+            if (owner && delivery?.activity !== 'dependency-handback')
+              yield* retainOwnership(
+                store,
+                owner,
+                delivery?.pr?.kind === 'found' ? delivery.pr.url : observedPublication
+              );
+          });
+        const applyObservedLanding = (
+          status: ReturnType<typeof observedJobStatus>,
+          activeIntent: Intent,
+          stage: StageRequest | null,
+          owningStage: StageRequest | null,
+          observation: Observation,
+          before: Control,
+          control: Control
+        ) =>
+          Effect.gen(function* () {
+            if (
+              status.delivery?.landed &&
+              status.delivery.active === false &&
+              status.delivery.pr?.kind === 'found' &&
+              (observation.kind === 'found' || observation.kind === 'unverified')
+            ) {
+              const retirement = yield* retireLandedExecution({
+                execution,
+                store,
+                activeIntent,
+                stage,
+                owningStage,
+                observation,
+                before,
+                control,
+                pr: status.delivery.pr,
+              });
+              if (retirement.kind === 'reobserve') return 'reobserve' as const;
+              status.execution = retirement.execution;
+              if (retirement.kind === 'deferred') {
+                status.delivery = { ...status.delivery, landed: false, active: true };
+              } else {
+                status.controlRevision = retirement.revision;
+              }
+            }
+            return undefined;
+          });
         return yield* Effect.gen(function* () {
           const before = yield* store.readControl();
           const terminal = yield* retainedTerminalStatus({
@@ -304,20 +363,7 @@ export const JobLive = Layer.effect(
             owningStage,
             observation
           );
-          // Publish adopted-stage question retention even before another found observation.
-          const reportedStage = yield* currentStage(store);
-          if (reportedStage) yield* controlForStage(store, reportedStage);
-          yield* retainQuestionObservation(store, reportedStage, observation);
-          // Reconciliation can restore a question from an adopted immutable stage.
-          yield* retainQuestionClosure(store, observation);
-          yield* retainPrerequisite(store, delivery);
-          // Verified handback retains its exact revision until admission release.
-          if (owner && delivery?.activity !== 'dependency-handback')
-            yield* retainOwnership(
-              store,
-              owner,
-              delivery?.pr?.kind === 'found' ? delivery.pr.url : observedPublication
-            );
+          yield* retainReconciledDelivery(observation, delivery, owner, observedPublication);
           const control = yield* store.readControl();
           if ((control.restart?.index ?? 0) !== (before.restart?.index ?? 0))
             return yield* observe(intent, investigationOwned);
@@ -344,31 +390,16 @@ export const JobLive = Layer.effect(
             observation,
             delivery
           );
-          if (
-            status.delivery?.landed &&
-            status.delivery.active === false &&
-            status.delivery.pr?.kind === 'found' &&
-            (observation.kind === 'found' || observation.kind === 'unverified')
-          ) {
-            const retirement = yield* retireLandedExecution({
-              execution,
-              store,
-              activeIntent,
-              stage,
-              owningStage,
-              observation,
-              before,
-              control,
-              pr: status.delivery.pr,
-            });
-            if (retirement.kind === 'reobserve') return yield* observe(intent, investigationOwned);
-            status.execution = retirement.execution;
-            if (retirement.kind === 'deferred') {
-              status.delivery = { ...status.delivery, landed: false, active: true };
-            } else {
-              status.controlRevision = retirement.revision;
-            }
-          }
+          const landing = yield* applyObservedLanding(
+            status,
+            activeIntent,
+            stage,
+            owningStage,
+            observation,
+            before,
+            control
+          );
+          if (landing === 'reobserve') return yield* observe(intent, investigationOwned);
           if (reporting) yield* reporting.observed(generation, status);
           return status;
         }).pipe(

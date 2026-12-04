@@ -1,4 +1,5 @@
 import { CiRepair } from './contract.js';
+import type { ActionRecord } from './action-contract.js';
 import { reconcileCiRepairs } from './ci-repair.js';
 import { actionRunner } from './action-runner.js';
 import {
@@ -209,33 +210,7 @@ export const SchedulerLive = Layer.effect(
         if (command.actionId && action?.state !== 'queued') return false;
         // Empty reserved jobs still occupy capacity until reconciled. Never release an uncertain launch.
         if (!available(snapshot, action ? batchSlots(state) : 0)) return false;
-        return yield* store.save({
-          ...state,
-          revision: state.revision + 1,
-          actions: action
-            ? state.actions?.map((record) =>
-                record === action ? { ...record, state: 'running' as const } : record
-              )
-            : state.actions,
-          admissions: [
-            ...state.admissions,
-            {
-              ...command,
-              execution: state.execution,
-              ...((state.released ?? []).some((item) => item.admission.issue === command.issue)
-                ? {
-                    generation: (state.released ?? []).filter(
-                      (item) => item.admission.issue === command.issue
-                    ).length,
-                    context:
-                      (state.released ?? [])
-                        .filter((item) => item.admission.issue === command.issue)
-                        .at(-1)?.admission.context ?? command.context,
-                  }
-                : {}),
-            },
-          ],
-        });
+        return yield* store.save(withAdmission(state, command, action));
       });
     const startRetained = (job: Job, admission: Start) =>
       Effect.gen(function* () {
@@ -1097,6 +1072,35 @@ export const SchedulerLive = Layer.effect(
     } satisfies Scheduler;
   })
 );
+
+function withAdmission(
+  state: ScheduleState,
+  command: Start,
+  action: ActionRecord | undefined
+): ScheduleState {
+  const released = (state.released ?? []).filter((item) => item.admission.issue === command.issue);
+  const lastRelease = released.at(-1);
+  const admission = {
+    ...command,
+    execution: state.execution,
+    ...(lastRelease
+      ? {
+          generation: released.length,
+          context: lastRelease.admission.context ?? command.context,
+        }
+      : {}),
+  };
+  return {
+    ...state,
+    revision: state.revision + 1,
+    actions: action
+      ? state.actions?.map((record) =>
+          record === action ? { ...record, state: 'running' as const } : record
+        )
+      : state.actions,
+    admissions: [...state.admissions, admission],
+  };
+}
 
 function validStart(command: Start) {
   return (

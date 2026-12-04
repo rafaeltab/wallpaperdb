@@ -18,6 +18,26 @@ it('preserves a missing Project item dependency endpoint without inventing a lin
   ).toEqual([]);
 });
 
+it('retains the port slots and order of dependencies with a missing endpoint', () => {
+  const links = computeItemDependencyLinks({
+    nodes: [
+      { id: 1, x: 400, y: 60, width: 120, height: 90 },
+      { id: 2, x: 60, y: 60, width: 120, height: 90, bottomPort: { x: 90, width: 60 } },
+    ],
+    edges: [
+      { source: 99, target: 2 },
+      { source: 1, target: 2 },
+      { source: 1, target: 98 },
+    ],
+    width: 800,
+    height: 400,
+  });
+
+  expect(links).toMatchObject([{ source: 1, target: 2, label: 'B', failed: false }]);
+  expect(links[0].points[0]).toEqual({ x: 400, y: 90 });
+  expect(links[0].points.at(-1)).toEqual({ x: 130, y: 150 });
+});
+
 it('marks the fallback link as failed when neither endpoint has a usable position', () => {
   expect(
     computeItemDependencyLinks({

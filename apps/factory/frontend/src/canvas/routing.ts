@@ -318,6 +318,30 @@ function traceRoute({ xs, ys, cols }: Grid, previous: Int32Array, final: number)
   return final < 0 ? undefined : path.reverse();
 }
 
+function edgesAtPhysicalPosition(
+  nodeId: number,
+  physicalKeys: Map<number, string>,
+  edgesByPosition: Map<string, Edge[]>
+): Edge[] {
+  // A collapsed header can represent both a parent and its hidden children.
+  return edgesByPosition.get(physicalKeys.get(nodeId) ?? '') ?? [];
+}
+
+function destinationPort(target: Rect, right: boolean, incoming: Edge[], edge: Edge): Point {
+  return target.header
+    ? {
+        x: right ? target.x + target.width : target.x,
+        y: target.y + (target.height * (incoming.indexOf(edge) + 1)) / (incoming.length + 1),
+      }
+    : {
+        x:
+          (target.bottomPort?.x ?? target.x) +
+          ((target.bottomPort?.width ?? target.width) * (incoming.indexOf(edge) + 1)) /
+            (incoming.length + 1),
+        y: target.y + target.height,
+      };
+}
+
 /** A session retains only the preceding completed scene's validated search footprints. */
 export function createCanvasRouter() {
   type Cached = { signatures: string[]; link: CanvasRoute };
@@ -362,27 +386,15 @@ export function createCanvasRouter() {
       const a = nodeById.get(edge.source),
         b = nodeById.get(edge.target);
       if (!a || !b) return undefined;
-      // A collapsed header can represent both a parent and its hidden children.
-      const outgoing = outgoingByPosition.get(physicalKeys.get(a.id) ?? '') ?? [],
-        incoming = incomingByPosition.get(physicalKeys.get(b.id) ?? '') ?? [],
+      const outgoing = edgesAtPhysicalPosition(a.id, physicalKeys, outgoingByPosition),
+        incoming = edgesAtPhysicalPosition(b.id, physicalKeys, incomingByPosition),
         left = !a.stacked && b.x + b.width / 2 <= a.x + a.width / 2;
       const from = {
         x: left ? a.x : a.x + a.width,
         y: a.y + (a.height * (outgoing.indexOf(edge) + 1)) / (outgoing.length + 1),
       };
       const right = a.x + a.width / 2 > b.x + b.width / 2;
-      const to = b.header
-        ? {
-            x: right ? b.x + b.width : b.x,
-            y: b.y + (b.height * (incoming.indexOf(edge) + 1)) / (incoming.length + 1),
-          }
-        : {
-            x:
-              (b.bottomPort?.x ?? b.x) +
-              ((b.bottomPort?.width ?? b.width) * (incoming.indexOf(edge) + 1)) /
-                (incoming.length + 1),
-            y: b.y + b.height,
-          };
+      const to = destinationPort(b, right, incoming, edge);
       const start = { x: from.x + (left ? -20 : 20), y: from.y },
         end = b.header ? { x: to.x + (right ? 20 : -20), y: to.y } : { x: to.x, y: to.y + 20 };
       return { a, b, from, to, start, end };

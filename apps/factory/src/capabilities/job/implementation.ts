@@ -139,6 +139,62 @@ export const JobLive = Layer.effect(
                 )
               ),
         };
+        const reconcileObservedDelivery = (
+          activeIntent: Intent,
+          before: Control,
+          owningStage: StageRequest | null,
+          observation: Observation
+        ) => {
+          const owningUrl =
+            before.publication?.url ?? before.prerequisite?.url ?? before.ownership?.prUrl;
+          const reportingIssues: Issues = owningUrl
+            ? {
+                ...issues,
+                pullRequest: (intent, purpose, url) =>
+                  issues.pullRequest(intent, purpose, url ?? owningUrl),
+              }
+            : issues;
+          return reconcileStages(
+            store,
+            reportingExecution,
+            reportingIssues,
+            activeIntent,
+            observation,
+            time,
+            continuation,
+            before,
+            policy?.limit ?? defaultAgentReconciliationLimit
+          ).pipe(
+            (work) =>
+              !investigationOwned && owningStage?.previousRunId && !owningStage.observedRunId
+                ? investigate(intent, work, owningStage.stage)
+                : work,
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                if (!intent.actionId) return yield* Effect.fail(error);
+                const publication = (yield* store.readControl()).publication;
+                if (!publication) return yield* Effect.fail(error);
+                const stage = yield* currentStage(store);
+                yield* Effect.logWarning(
+                  'Verified implementation publication retained during observation failure',
+                  {
+                    issue: intent.issue,
+                    operation: error.operation,
+                  }
+                );
+                return {
+                  stage: stage?.stage ?? 'publication',
+                  commit: stage?.commit ?? publication.commit,
+                  ready: false,
+                  landed: false,
+                  active: true,
+                  activity: 'waiting-for-github' as const,
+                  progress: 'Publication verified. Delivery observation unavailable.',
+                } satisfies Delivery;
+              })
+            )
+          );
+        };
         return yield* Effect.gen(function* () {
           const before = yield* store.readControl();
           const terminal = yield* retainedTerminalStatus({
@@ -201,54 +257,11 @@ export const JobLive = Layer.effect(
               if (observedOwnership) observedOwnership.prUrl = publication.url;
             }
           }
-          const owningUrl =
-            before.publication?.url ?? before.prerequisite?.url ?? before.ownership?.prUrl;
-          const reportingIssues: Issues = owningUrl
-            ? {
-                ...issues,
-                pullRequest: (intent, purpose, url) =>
-                  issues.pullRequest(intent, purpose, url ?? owningUrl),
-              }
-            : issues;
-          let delivery: Delivery | undefined = yield* reconcileStages(
-            store,
-            reportingExecution,
-            reportingIssues,
+          let delivery: Delivery | undefined = yield* reconcileObservedDelivery(
             activeIntent,
-            observation,
-            time,
-            continuation,
             before,
-            policy?.limit ?? defaultAgentReconciliationLimit
-          ).pipe(
-            (work) =>
-              !investigationOwned && owningStage?.previousRunId && !owningStage.observedRunId
-                ? investigate(intent, work, owningStage.stage)
-                : work,
-            Effect.catch((error) =>
-              Effect.gen(function* () {
-                if (!intent.actionId) return yield* Effect.fail(error);
-                const publication = (yield* store.readControl()).publication;
-                if (!publication) return yield* Effect.fail(error);
-                const stage = yield* currentStage(store);
-                yield* Effect.logWarning(
-                  'Verified implementation publication retained during observation failure',
-                  {
-                    issue: intent.issue,
-                    operation: error.operation,
-                  }
-                );
-                return {
-                  stage: stage?.stage ?? 'publication',
-                  commit: stage?.commit ?? publication.commit,
-                  ready: false,
-                  landed: false,
-                  active: true,
-                  activity: 'waiting-for-github' as const,
-                  progress: 'Publication verified. Delivery observation unavailable.',
-                } satisfies Delivery;
-              })
-            )
+            owningStage,
+            observation
           );
           // Publish adopted-stage question retention even before another found observation.
           const reportedStage = yield* currentStage(store);

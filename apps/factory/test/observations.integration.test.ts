@@ -10,7 +10,10 @@ import { expect, it } from 'vitest';
 import { sqliteObservations } from '../src/adapters/store/index.js';
 import { githubRichFacts, initializeState, stateConnection } from '../src/platform/index.js';
 import { pullObservation } from './fixtures/v2.js';
-it('retains a legacy pull after beginning and completing an issue-only refresh', async () => {
+it.each([
+  { sequence: 'without begin()', begin: false },
+  { sequence: 'after begin()', begin: true },
+])('retains a legacy pull during an issue-only refresh $sequence', async ({ begin }) => {
   const directory = await mkdtemp(join(tmpdir(), 'factory-observe-legacy-'));
   try {
     const store = sqliteObservations(directory);
@@ -26,7 +29,7 @@ it('retains a legacy pull after beginning and completing an issue-only refresh',
     stateConnection(directory, (db) => db.delete(githubRichFacts).run());
     const legacyPulls = (await Effect.runPromise(store.read())).facts?.pullRequests;
     expect(legacyPulls).toEqual([expect.objectContaining({ number: 42, head: pull.head })]);
-    const generation = await Effect.runPromise(store.begin());
+    const generation = begin ? await Effect.runPromise(store.begin()) : undefined;
     await Effect.runPromise(
       store.refresh({
         startedAt: 30,
@@ -36,6 +39,7 @@ it('retains a legacy pull after beginning and completing an issue-only refresh',
       })
     );
     expect(await Effect.runPromise(store.read())).toMatchObject({
+      observedAt: 40,
       facts: { pullRequests: legacyPulls },
       items: { 'pull:42': { observedAt: 20 } },
     });

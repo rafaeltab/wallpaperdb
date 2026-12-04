@@ -2,11 +2,191 @@ import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { Unavailable } from '../src/capabilities/job/index.js';
 import {
+  ciRepairChecks,
   type ActionRecord,
   type ObservedCiFailure,
   retainCiFailure,
 } from '../src/capabilities/plan/index.js';
+import type {
+  PublishedRebase,
+  PullComparison,
+  RebaseSource,
+} from '../src/capabilities/rebase/index.js';
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
+
+const comparison: PublishedRebase = {
+  pr: 42,
+  url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+  branch: 'topic',
+  head: 'b'.repeat(40),
+  target: 'base-a',
+  previousHead: 'a'.repeat(40),
+  previousTarget: 'main',
+  onto: 'c'.repeat(40),
+  previousChecks: [],
+};
+const advancedHead = 'd'.repeat(40);
+const passingChecks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
+const audit = 'Optional audit';
+
+function observeRepairChecks({
+  live,
+  checkPassingHead = true,
+  source = {},
+  ignored = Effect.die('Unexpected saved CI exclusions read'),
+}: {
+  live?: Partial<PullComparison>;
+  checkPassingHead?: boolean;
+  source?: Partial<Pick<RebaseSource, 'boundary' | 'remoteHead'>>;
+  ignored?: Effect.Effect<readonly string[], Unavailable>;
+}) {
+  return Effect.runPromise(
+    ciRepairChecks(
+      {
+        observe: (pr) =>
+          Effect.sync(() => {
+            expect(pr).toBe(comparison.pr);
+            return {
+              ...comparison,
+              targetHead: comparison.onto,
+              open: true,
+              sameRepository: true,
+              checks: [
+                ...passingChecks.map((name) => ({ name, state: 'passed' as const })),
+                ...(live?.failingNames ?? []).map((name) => ({ name, state: 'failed' as const })),
+              ],
+              ...live,
+            };
+          }),
+      },
+      {
+        remoteHead: () => Effect.die('Unexpected remote head read'),
+        boundary: () => Effect.die('Unexpected ancestry proof'),
+        ...source,
+      },
+      ignored
+    ).observe(comparison, checkPassingHead)
+  );
+}
+
+it.each([
+  { sameRepository: false },
+  { pr: 43 },
+  { url: 'https://github.com/other/wallpaperdb/pull/42' },
+])('rejects an unowned observation even when the host reports it closed (%j)', async (live) => {
+  expect(
+    await observeRepairChecks({ live: { open: false, failingNames: [audit], ...live } })
+  ).toStrictEqual({ kind: 'superseded' });
+});
+
+it('recognizes closure only for the published pull request', async () => {
+  expect(await observeRepairChecks({ live: { open: false, failingNames: [audit] } })).toStrictEqual(
+    { kind: 'closed' }
+  );
+});
+
+it('reports an unchanged open comparison without reading Git or saved exclusions when no failure was observed', async () => {
+  expect(await observeRepairChecks({ checkPassingHead: false })).toStrictEqual({
+    kind: 'pending',
+    comparisonOpen: true,
+  });
+});
+
+it.each([
+  { branch: 'moved-topic', target: 'base-b', remoteHead: comparison.head },
+  { branch: 'moved-topic', target: comparison.target, remoteHead: advancedHead },
+  { branch: comparison.branch, target: 'base-b', remoteHead: advancedHead },
+])(
+  'requires the remote ref to corroborate a moved comparison ($branch, $target, $remoteHead)',
+  async ({ branch, target, remoteHead }) => {
+    const live = { branch, head: advancedHead, target };
+    const result = await observeRepairChecks({
+      live: { ...live, failingNames: [audit] },
+      source: {
+        remoteHead: (branch) =>
+          Effect.sync(() => {
+            expect(branch).toBe(live.branch);
+            return remoteHead;
+          }),
+      },
+    });
+    expect(result).toStrictEqual(
+      remoteHead === advancedHead
+        ? { kind: 'superseded', live, rawFailure: { head: advancedHead, checks: [audit] } }
+        : { kind: 'pending' }
+    );
+  }
+);
+
+it('retains the raw failure of an advanced head without proving ancestry when pinned to the published head', async () => {
+  expect(
+    await observeRepairChecks({
+      checkPassingHead: false,
+      live: { head: advancedHead, failingNames: [audit] },
+      source: { remoteHead: () => Effect.succeed(advancedHead) },
+    })
+  ).toStrictEqual({
+    kind: 'superseded',
+    live: { branch: comparison.branch, head: advancedHead, target: comparison.target },
+    rawFailure: { head: advancedHead, checks: [audit] },
+  });
+});
+
+it('does not classify checks on an advanced head whose ancestry could not be proved', async () => {
+  expect(
+    await observeRepairChecks({
+      live: { head: advancedHead, failingNames: [audit] },
+      source: {
+        remoteHead: () => Effect.succeed(advancedHead),
+        boundary: () => Effect.succeed(comparison.onto),
+      },
+    })
+  ).toStrictEqual({
+    kind: 'superseded',
+    live: { branch: comparison.branch, head: advancedHead, target: comparison.target },
+    rawFailure: { head: advancedHead, checks: [audit] },
+  });
+});
+
+it('classifies a proved advanced head under the saved exclusions and retains its raw failures', async () => {
+  expect(
+    await observeRepairChecks({
+      live: { head: advancedHead, failingNames: [audit] },
+      source: {
+        remoteHead: () => Effect.succeed(advancedHead),
+        boundary: (head, oldBaseHeads) =>
+          Effect.sync(() => {
+            expect(head).toBe(advancedHead);
+            expect(oldBaseHeads).toEqual([comparison.head]);
+            return comparison.head;
+          }),
+      },
+      ignored: Effect.succeed([audit]),
+    })
+  ).toStrictEqual({
+    kind: 'passing',
+    head: advancedHead,
+    checks: passingChecks,
+    ignored: [audit],
+    rawFailure: { head: advancedHead, checks: [audit] },
+  });
+});
+
+it('keeps pending CI on a proved advanced head distinct from the open pinned comparison', async () => {
+  expect(
+    await observeRepairChecks({
+      live: {
+        head: advancedHead,
+        checks: [{ name: 'Build, Lint, and Test', state: 'pending' }],
+      },
+      source: {
+        remoteHead: () => Effect.succeed(advancedHead),
+        boundary: () => Effect.succeed(comparison.head),
+      },
+      ignored: Effect.succeed([]),
+    })
+  ).toStrictEqual({ kind: 'pending', rawFailure: undefined, comparisonOpen: undefined });
+});
 
 function publication(
   id: string,

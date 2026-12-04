@@ -1,6 +1,10 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import { type Issues, Unavailable } from '../../capabilities/job/index.js';
+import {
+  type Issues,
+  type PullRequestObservation,
+  Unavailable,
+} from '../../capabilities/job/index.js';
 import {
   checkMustPass,
   passingChecks,
@@ -183,41 +187,21 @@ export function publication(
           ? lineageFor(evidence.managedRebases)
           : initialLineage;
         const latest = lineage[0];
-        const origin = lineage.at(-1)?.previousHead;
-        const priorReview =
-          origin && known?.url === target.url && known.owningHeads?.includes(origin)
-            ? (known.reviewedCommit ?? known.commit)
-            : undefined;
-        const reviewedCommit = priorReview ?? origin;
+        const reviewedCommit = reviewedLineageCommit(lineage, known, target.url);
         const ignored = evidence?.ignored ?? (await runInContext(ignoredCiChecks, signal));
-        const checks = eligibleChecks(pr.statusCheckRollup, ignored);
-        const retained = evidence ? retainedApplicableChecks(evidence, number, pr.headRefOid) : [];
-        const passed =
-          !(
-            evidence &&
-            hasNewerApplicableFailure(evidence, number, pr.headRefOid, observedAfterRevision)
-          ) &&
-          passingChecks(normalizeChecks(checks), ignored) &&
-          (!retained.length || retainedChecksPassed(rebaseChecks(checks), retained));
-        const failingNames = failed.filter((name) => !ignored.includes(name));
+        const { checks, failingNames, passed } = publicationChecks(
+          pr,
+          number,
+          failed,
+          ignored,
+          evidence,
+          observedAfterRevision
+        );
         const manual = publicationManual(pr, latest?.target ?? base, landing.landed);
         return {
           ...identity,
-          ...((latest || staleComparison) && { number, managedRebase: true as const }),
-          ...(latest &&
-            reviewedCommit && {
-              reviewedCommit,
-              previousHead: latest.previousHead,
-              parent: latest.onto,
-            }),
-          mergeability:
-            pr.mergeable === 'MERGEABLE'
-              ? ('clean' as const)
-              : pr.mergeable === 'CONFLICTING'
-                ? ('conflicting' as const)
-                : pr.mergeable === 'UNKNOWN'
-                  ? ('pending' as const)
-                  : ('unknown' as const),
+          ...managedPublicationFields(number, latest, reviewedCommit, staleComparison),
+          mergeability: publicationMergeability(pr.mergeable),
           ci: {
             failed: failingNames.length > 0,
             failingNames,
@@ -233,6 +217,70 @@ export function publication(
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.publication')
     );
+}
+
+function reviewedLineageCommit(
+  lineage: readonly PublishedRebase[],
+  known: KnownPublication | undefined,
+  url: string
+) {
+  const origin = lineage.at(-1)?.previousHead;
+  const priorReview =
+    origin && known?.url === url && known.owningHeads?.includes(origin)
+      ? (known.reviewedCommit ?? known.commit)
+      : undefined;
+  return priorReview ?? origin;
+}
+
+function managedPublicationFields(
+  number: number,
+  latest: PublishedRebase | undefined,
+  reviewedCommit: string | undefined,
+  staleComparison: boolean
+) {
+  return {
+    ...((latest || staleComparison) && { number, managedRebase: true as const }),
+    ...(latest &&
+      reviewedCommit && {
+        reviewedCommit,
+        previousHead: latest.previousHead,
+        parent: latest.onto,
+      }),
+  };
+}
+
+function publicationChecks(
+  pr: z.infer<typeof schema>,
+  number: number,
+  failed: readonly string[],
+  ignored: readonly string[],
+  evidence: CiEvidence | undefined,
+  observedAfterRevision: number | undefined
+) {
+  const checks = eligibleChecks(pr.statusCheckRollup, ignored);
+  const retained = evidence ? retainedApplicableChecks(evidence, number, pr.headRefOid) : [];
+  const passed =
+    !(
+      evidence && hasNewerApplicableFailure(evidence, number, pr.headRefOid, observedAfterRevision)
+    ) &&
+    passingChecks(normalizeChecks(checks), ignored) &&
+    (!retained.length || retainedChecksPassed(rebaseChecks(checks), retained));
+  return { checks, failingNames: failed.filter((name) => !ignored.includes(name)), passed };
+}
+
+function publicationMergeability(
+  state: string
+): Extract<PullRequestObservation, { kind: 'found' }>['mergeability'] {
+  switch (state) {
+    case 'MERGEABLE':
+      return 'clean';
+    case 'CONFLICTING':
+      return 'conflicting';
+    case 'UNKNOWN':
+      return 'pending';
+    default:
+      return 'unknown';
+  }
 }
 
 // The pinned stage comparison stays in the intent; an independent target-head

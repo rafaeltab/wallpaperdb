@@ -3856,6 +3856,115 @@ it.each([
 );
 
 it.each([
+  { runs: ['passed', 'unknown'], state: 'unknown' },
+  { runs: ['passed', 'running', 'failed'], state: 'failed' },
+] as const)('reports $state for mixed current-head checks $runs', async ({ runs, state }) => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const head = 'a'.repeat(40);
+  const pull = pullObservation(42, {
+    head,
+    evidenceHead: head,
+    checkRuns: runs.map((result) => ({
+      id: result,
+      name: result,
+      state: result,
+      head,
+      url: null,
+      startedAt: null,
+      completedAt: null,
+    })),
+  });
+  const board = await liveBoard({
+    scopeId: 'mixed-check-results',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: { issues: [], pullRequests: [pull] },
+      },
+    },
+  });
+  try {
+    expect(
+      board.snapshot().entities.pullRequests['pr:rafaeltab/wallpaperdb/42'].checks
+    ).toMatchObject({ state: 'known', value: { state } });
+  } finally {
+    board.close();
+  }
+});
+
+it('projects dated PR review evidence even when metadata and check runs are missing', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const reviewedHead = 'c'.repeat(40);
+  const submittedAt = '2026-11-06T11:00:00Z';
+  const pull = pullObservation(42, {
+    title: undefined,
+    checkRuns: undefined,
+    review: 'APPROVED',
+    reviewersComplete: true,
+    reviewers: [
+      {
+        user: {
+          id: 'U1',
+          login: 'reviewer',
+          name: null,
+          avatarUrl: null,
+          url: 'https://github.com/reviewer',
+        },
+        state: 'approved',
+        submittedAt,
+        head: reviewedHead,
+      },
+    ],
+  });
+  const board = await liveBoard({
+    scopeId: 'partial-pull-observation',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: { issues: [], pullRequests: [pull] },
+      },
+    },
+  });
+  try {
+    const { pullRequests, users } = board.snapshot().entities;
+    expect(pullRequests['pr:rafaeltab/wallpaperdb/42']).toMatchObject({
+      metadata: {
+        state: 'unknown',
+        sourceId: 'source:github',
+        reason: 'Refresh rich PR metadata.',
+      },
+      checks: {
+        state: 'unknown',
+        sourceId: 'source:github',
+        reason: 'Individual checks not observed.',
+      },
+      reviews: {
+        state: 'known',
+        sourceId: 'source:github',
+        observedAt: '1970-01-01T00:00:02.000Z',
+        value: {
+          comparison: { headOid: pull.evidenceHead, baseOid: null, baseRef: null },
+          state: 'approved',
+          complete: true,
+          reviewers: [
+            { userId: 'user:U1', state: 'approved', submittedAt, reviewedHeadOid: reviewedHead },
+          ],
+        },
+      },
+    });
+    expect(users['user:U1']).toMatchObject({ login: 'reviewer' });
+  } finally {
+    board.close();
+  }
+});
+
+it.each([
   { itemAt: 2000, collectionAt: undefined },
   { itemAt: 2000, collectionAt: 1000 },
   { itemAt: undefined, collectionAt: 2000 },
@@ -6429,7 +6538,7 @@ it('keeps live restack retirement authoritative while launch reconciliation is a
   }
 });
 
-it('shows current CI running after a clean rebase with retained review evidence', async () => {
+it('distinguishes empty current checks from old-head runs after a clean rebase', async () => {
   const { pullObservation } = await import('./fixtures/v2.js');
   const pr = pullObservation(42, {
     ci: 'PENDING',
@@ -6437,48 +6546,46 @@ it('shows current CI running after a clean rebase with retained review evidence'
     checkRuns: [],
   });
   const old = 'c'.repeat(40);
-  const board = await liveBoard({
-    scopeId: 'published-rebase-current-ci',
-    initial: {
-      ...initial,
-      state: {
-        ...initial.state,
-        actions: [
-          {
-            state: 'published',
-            action: {
-              id: 'rebase-42',
-              kind: 'rebase',
-              reason: 'Move to main',
-              dependsOn: [],
-              topic: { kind: 'pr', pr: 42, head: old },
-              destination: { kind: 'branch', branch: pr.baseBranch },
-            },
-            result: {
-              kind: 'published-pr',
-              pr: 42,
-              url: pr.url,
-              head: pr.head,
-              rebase: {
-                branch: pr.headBranch,
-                previousHead: old,
-                previousTarget: 'old-base',
-                target: pr.baseBranch,
-                onto: pr.base,
-                previousChecks: [],
-              },
+  const input: ScheduleSnapshot = {
+    ...initial,
+    state: {
+      ...initial.state,
+      actions: [
+        {
+          state: 'published',
+          action: {
+            id: 'rebase-42',
+            kind: 'rebase',
+            reason: 'Move to main',
+            dependsOn: [],
+            topic: { kind: 'pr', pr: 42, head: old },
+            destination: { kind: 'branch', branch: pr.baseBranch },
+          },
+          result: {
+            kind: 'published-pr',
+            pr: 42,
+            url: pr.url,
+            head: pr.head,
+            rebase: {
+              branch: pr.headBranch,
+              previousHead: old,
+              previousTarget: 'old-base',
+              target: pr.baseBranch,
+              onto: pr.base,
+              previousChecks: [],
             },
           },
-        ],
-      },
-      observations: {
-        state: 'current',
-        stale: false,
-        observedAt: 2000,
-        facts: { issues: [], pullRequests: [pr] },
-      },
+        },
+      ],
     },
-  });
+    observations: {
+      state: 'current',
+      stale: false,
+      observedAt: 2000,
+      facts: { issues: [], pullRequests: [pr] },
+    },
+  };
+  const board = await liveBoard({ scopeId: 'published-rebase-current-ci', initial: input });
   const app = factoryServer(board);
   try {
     const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
@@ -6488,6 +6595,38 @@ it('shows current CI running after a clean rebase with retained review evidence'
     expect(snapshot.entities.pullRequests['pr:rafaeltab/wallpaperdb/42'].checks).toMatchObject({
       state: 'known',
       value: { state: 'pending', groups: [] },
+    });
+    await board.publish({
+      ...input,
+      observations: {
+        ...input.observations,
+        observedAt: 3000,
+        facts: {
+          issues: [],
+          pullRequests: [
+            {
+              ...pr,
+              checkRuns: [
+                {
+                  id: 'old-build',
+                  name: 'Build',
+                  state: 'passed',
+                  head: old,
+                  url: null,
+                  startedAt: null,
+                  completedAt: null,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    expect(
+      board.snapshot().entities.pullRequests['pr:rafaeltab/wallpaperdb/42'].checks
+    ).toMatchObject({
+      state: 'known',
+      value: { state: 'unknown', groups: [{ id: 'old-build', state: 'passed' }] },
     });
   } finally {
     await app.close();

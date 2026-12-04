@@ -501,7 +501,10 @@ it.each(['expanded', 'target collapsed', 'all collapsed'])(
       next = graph.panels.find((p) => p.key === 'stack:s4');
     if (!target || !next) throw new Error('Expected packed target and following panel');
     expect(next.x).toBe(target.x);
-    expect(next.y).toBeGreaterThanOrEqual(target.y + target.height + 20);
+    expect(next.y - target.y - target.height).toBe(52);
+    expect(target.rows.map((row) => row.item.pr)).toEqual(
+      visibility === 'expanded' ? [13, 12] : []
+    );
     const routes = routeLayout(graph);
     expect(routes).toHaveLength(2);
     expect(routes.every((route) => !route.failed)).toBe(true);

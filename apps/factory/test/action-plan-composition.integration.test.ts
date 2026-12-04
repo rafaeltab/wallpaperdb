@@ -203,6 +203,7 @@ async function exercise(
             omitRecoveryClassification: classification === 'unclassified',
           }),
       overrides: { status: 'completed' },
+      ...(classification === 'clean' && { hold: 'group' }),
       pendingChecks: { 101: 'always' as const, 102: 'rewritten' as const },
       join: {
         blockers: [],
@@ -257,6 +258,16 @@ async function exercise(
     // Downstream work after a complex rebase or a CI repair waits for fresh passing checks.
     const postRestartOptions =
       classification === 'complex' || repairing ? { ...options, timeout: 50000 } : options;
+    if (classification === 'clean') {
+      try {
+        await vi.waitFor(async () => {
+          expect(await readFile(join(host.directory, 'held'), 'utf8')).toBe('group');
+        }, options);
+        expect(await action('stack')).toMatchObject({ state: 'published', result: { pr: 102 } });
+      } finally {
+        await writeFile(join(host.directory, 'release'), '');
+      }
+    }
     const rewritten = await vi.waitFor(async () => {
       const record = await action('stack');
       if (record?.state !== 'published') throw new Error(JSON.stringify(record));
@@ -301,11 +312,14 @@ async function exercise(
       expect(blob).toBe(name);
     }
     const hostedPath = join(host.directory, 'join-live.json');
-    const hosted = JSON.parse(await readFile(hostedPath, 'utf8'));
-    expect(hosted.prs['102'].base).toBe(publishedA.branch);
-    expect(hosted.groups).toEqual([
-      { number: 900, pull_requests: [{ number: 101 }, { number: 102 }] },
-    ]);
+    const hosted = await vi.waitFor(async () => {
+      const observed = JSON.parse(await readFile(hostedPath, 'utf8'));
+      expect(observed.prs['102'].base).toBe(publishedA.branch);
+      expect(observed.groups).toEqual([
+        { number: 900, pull_requests: [{ number: 101 }, { number: 102 }] },
+      ]);
+      return observed;
+    }, postRestartOptions);
 
     await vi.waitFor(async () => {
       expect((await final.schedule()).jobs).toEqual(

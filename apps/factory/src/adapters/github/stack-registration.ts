@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { contextualPromise } from './context.js';
 import { landingEvidence } from './landing.js';
-import { readStacks, writeStack } from './stacks.js';
+import { readStackMembership, writeStack } from './stacks.js';
 
-type Gh = Parameters<typeof readStacks>[0];
+type Gh = Parameters<typeof readStackMembership>[0];
 type Register = NonNullable<Issues['registerStack']>;
 type Publication = Parameters<Register>[0];
 type Registration =
@@ -41,18 +41,22 @@ export function stackRegistration(gh: Gh): Register {
         }
         if (current.kind === 'write')
           throw new Error('GitHub did not confirm stack registration', { cause: failure });
-        return current.kind;
+        return { result: current.kind, cause: failure };
       },
       catch: (cause) => new Unavailable({ operation: 'register-native-stack', cause }),
     }).pipe(
-      Effect.tap((result) =>
+      Effect.tap(({ result, cause }) =>
         result === 'unregistered'
-          ? Effect.logWarning('Native stack registration could not confirm the PR order', fields)
+          ? Effect.logWarning('Native stack registration could not confirm the PR order', {
+              ...fields,
+              cause,
+            })
           : Effect.void
       ),
       Effect.tapError((error) =>
         Effect.logWarning('Native stack registration failed', { ...fields, error })
       ),
+      Effect.map(({ result }) => result),
       Effect.withSpan('factory.github.register-native-stack')
     );
   };
@@ -63,7 +67,8 @@ async function observe(
   { parent, topic }: Publication,
   signal: AbortSignal
 ): Promise<Registration> {
-  const groups = await readStacks(gh, [parent.pr, topic.pr], signal);
+  const parentGroups = await readStackMembership(gh, parent.pr, signal);
+  const topicGroups = await readStackMembership(gh, topic.pr, signal);
   const readPull = async (pr: number) =>
     pullSchema.parse(
       await gh(
@@ -88,8 +93,7 @@ async function observe(
     upper.number !== topic.pr ||
     upper.isCrossRepository ||
     upper.state !== 'OPEN' ||
-    upper.headRefName !== topic.branch ||
-    upper.headRefOid !== topic.head
+    upper.headRefName !== topic.branch
   )
     return { kind: 'unregistered' };
   if (lower.state === 'MERGED' && upper.baseRefName === 'main') {
@@ -100,19 +104,25 @@ async function observe(
     );
     if (landed?.branch === 'main') return { kind: 'standalone' };
   }
-  if (lower.state !== 'OPEN' || upper.baseRefName !== parent.branch)
-    return { kind: 'unregistered' };
-  if (groups.length === 0) return { kind: 'write', members: [parent.pr, topic.pr] };
   if (
-    groups.some(({ pull_requests }) =>
+    lower.state !== 'OPEN' ||
+    upper.baseRefName !== parent.branch ||
+    upper.headRefOid !== topic.head
+  )
+    return { kind: 'unregistered' };
+  // The topic lookup can see an append that happened after the parent lookup.
+  if (
+    topicGroups.some(({ pull_requests }) =>
       pull_requests.some(
         ({ number }, index) => number === parent.pr && pull_requests[index + 1]?.number === topic.pr
       )
     )
   )
     return { kind: 'registered' };
-  const [group] = groups;
-  if (groups.length === 1 && group.pull_requests.at(-1)?.number === parent.pr)
+  if (topicGroups.length > 0) return { kind: 'unregistered' };
+  if (parentGroups.length === 0) return { kind: 'write', members: [parent.pr, topic.pr] };
+  const [group] = parentGroups;
+  if (parentGroups.length === 1 && group.pull_requests.at(-1)?.number === parent.pr)
     return { kind: 'write', members: [topic.pr], stack: group.number };
   return { kind: 'unregistered' };
 }

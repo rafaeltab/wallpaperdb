@@ -108,7 +108,7 @@ export function actionScheduler({
       for (;;) {
         const state = yield* store.read();
         const action = state.actions?.find((record) => record.action.id === id);
-        if (!action || action.state === 'failed' || action.state === 'published') return;
+        if (!action || action.state === 'failed' || action.state === 'published') return false;
         const actions = state.actions ?? [];
         const conflictId = conflictActionId(id);
         let next =
@@ -157,7 +157,7 @@ export function actionScheduler({
                 : state.admissions,
           })
         )
-          return;
+          return true;
       }
     });
   const deferAdmission = (admission: Start) =>
@@ -622,10 +622,11 @@ export function actionScheduler({
                 return;
               }
               if (outcome.kind !== 'checkpoint') {
-                yield* updateAction(action.id, outcome);
+                const recorded = yield* updateAction(action.id, outcome);
                 if (outcome.kind !== 'published-pr') return;
                 observedPublications.add(action.id);
                 observedPublications.add(conflictActionId(action.id));
+                if (recorded) yield* runner.registerRebaseStack(action, plan, outcome);
                 return changedRebase(outcome);
               }
               const progress = outcome.progress;

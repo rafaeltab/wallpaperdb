@@ -24,7 +24,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      CI_PERFORMANCE_CAPTURE: ${{ inputs.performance_capture == true }}
+      CI_PERFORMANCE_CAPTURE: 'true' # Temporary opt-in for this verification PR
       TURBO_RUN_SUMMARY: 'true'
       USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     steps:

@@ -16,7 +16,7 @@ on:
         default: false
 
 env:
-  CI_PERFORMANCE_CAPTURE: ${{ inputs.performance_capture == true }}
+  CI_PERFORMANCE_CAPTURE: 'true' # Temporary opt-in for this verification PR
 
 jobs:
   e2e:

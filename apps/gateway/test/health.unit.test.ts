@@ -7,6 +7,21 @@ import {
 } from './unit/http-fixture.js';
 
 describe('health HTTP contract', () => {
+  it('serves a healthy Gateway response as JSON', async () => {
+    const app = await createHttpApp(httpConfig, {
+      catalogue: new EmptyCatalogue(),
+      admission: { admit: () => Effect.succeed({ _tag: 'Allowed', remaining: 100, reset: 1000 }) },
+    });
+    try {
+      const response = await app.inject({ url: '/health' });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['content-type']).toContain('application/json');
+      expect(response.json()).toMatchObject({ status: 'healthy' });
+    } finally {
+      await app.close();
+    }
+  });
+
   it.each(['degraded', 'unhealthy'] as const)(
     'represents %s health as Problem Details',
     async (status) => {

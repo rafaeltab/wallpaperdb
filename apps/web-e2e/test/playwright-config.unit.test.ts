@@ -136,6 +136,9 @@ describe("buildWebE2EConfig", () => {
     {
       scenario: "retry",
       partial: false,
+      retries: 1,
+      summary: /1 flaky/,
+      workerImport: "",
       spec: `test("retries", async ({}, info) => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(info.retry).toBe(1);
@@ -159,6 +162,9 @@ test.skip("never ran", () => {});`,
     {
       scenario: "worker crash",
       partial: true,
+      retries: 1,
+      summary: /1 flaky/,
+      workerImport: "",
       spec: `test("worker exits", async ({}, info) => {
   if (info.retry === 0) process.exit(19);
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -179,9 +185,29 @@ test.skip("never ran", () => {});`,
         },
       ],
     },
+    {
+      scenario: "crash before a test starts",
+      partial: true,
+      retries: 0,
+      summary: /1 failed/,
+      spec: `test("passes before worker import crash", async () => {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(true).toBe(true);
+});`,
+      workerImport: `if (process.env.TEST_WORKER_INDEX !== undefined) process.exit(19);
+test("never began", () => {});`,
+      expected: [
+        {
+          title: "passes before worker import crash",
+          duration_ms: expect.any(Number),
+          outcome: "passed",
+          retry: 0,
+        },
+      ],
+    },
   ])(
     "records Playwright attempts after a $scenario and keeps the normal reports",
-    ({ spec, expected, partial }) => {
+    ({ spec, expected, partial, retries, summary, workerImport }) => {
       const directory = mkdtempSync(
         join(tmpdir(), "playwright-test-executions-"),
       );
@@ -199,15 +225,17 @@ export default {
   testDir: ".",
   testMatch: "*.spec.mjs",
   projects: [{ name: "fixture" }],
+  retries: ${retries},
 };
 `,
         );
-        writeFileSync(
-          join(directory, "fixture.spec.mjs"),
-          `import { expect, test } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@playwright/test")))};
-${spec}
-`,
-        );
+        const testImport = `import { expect, test } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@playwright/test")))};\n`;
+        writeFileSync(join(directory, "fixture.spec.mjs"), testImport + spec);
+        if (workerImport)
+          writeFileSync(
+            join(directory, "worker-import.spec.mjs"),
+            testImport + workerImport,
+          );
 
         const started = Date.now();
         const result = spawnSync(
@@ -228,7 +256,7 @@ ${spec}
           },
         );
         expect(result.status, result.stderr).toBe(1);
-        expect(result.stdout, result.stderr).toMatch(/1 flaky/);
+        expect(result.stdout, result.stderr).toMatch(summary);
         expect(
           existsSync(join(directory, "playwright-report/index.html")),
         ).toBe(true);

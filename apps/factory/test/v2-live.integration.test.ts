@@ -5709,6 +5709,44 @@ it('reports retained managed answer waits independently of capacity and removes 
   board.close();
 });
 
+it('projects an inactive manual recovery question until the recovery completes', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const recovery = {
+    issue: 1,
+    pr: 'https://github.com/rafaeltab/wallpaperdb/pull/2',
+    phase: 'manual-recovery',
+    classification: 'COMPLEX',
+    active: false,
+    question: 'Approve recovery?',
+    questionId: 'recovery-question',
+    progress: 'Operator response needed',
+  } as const;
+  const input: ScheduleSnapshot = {
+    ...initial,
+    observations: {
+      state: 'current',
+      stale: false,
+      observedAt: 1000,
+      facts: { issues: [], pullRequests: [pullObservation(2)] },
+    },
+    recoveries: [recovery],
+  };
+  const board = await boardCapability({ scopeId: 'inactive-recovery-question', initial: input });
+  const id = 'maintenance:1/2';
+
+  expect(board.snapshot().entities.maintenance[id]).toMatchObject({
+    pullRequestId: 'pr:rafaeltab/wallpaperdb/2',
+    phase: 'manual-recovery',
+    resolution: 'complex',
+    progress: 'Awaiting an answer in the recovery thread.',
+    occupiesCapacity: false,
+  });
+  await Effect.runPromise(
+    board.publish({ ...input, recoveries: [{ ...recovery, phase: 'complete' }] })
+  );
+  expect(board.snapshot().entities.maintenance[id]).toBeUndefined();
+});
+
 it('exposes simultaneous job and recovery answer waits with their own timestamps through HTTP', async () => {
   const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
   const input: ScheduleSnapshot = {

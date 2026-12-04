@@ -6019,33 +6019,63 @@ it('retains provisional CI repair activity before delivery reconciliation', asyn
   const owner = input.jobs[0];
   if (owner.kind !== 'job' || owner.execution.kind !== 'found' || !owner.delivery)
     throw new Error('Expected managed owner');
-  const board = await liveBoard({
-    scopeId: 'provisional-repair-activity',
-    initial: {
-      ...input,
-      localWork: input.localWork.map((work) => ({
+  const snapshot: ScheduleSnapshot = {
+    ...input,
+    localWork: input.localWork.map((work) => ({
+      ...work,
+      control: { ...work.control, parked: undefined },
+    })),
+    jobs: [
+      {
+        ...owner,
+        execution: {
+          ...owner.execution,
+          status: 'running',
+          run: { id: 'repair', ordinal: 1, startedAt: 1500 },
+          question: undefined,
+        },
+        delivery: {
+          stage: 'babysitting',
+          ciRepair: true,
+          commit: owner.delivery.commit,
+          ready: false,
+          landed: false,
+        },
+      },
+    ],
+  };
+  const board = await liveBoard({ scopeId: 'provisional-repair-activity', initial: snapshot });
+  try {
+    expect(board.snapshot().meta.activity?.items).toEqual([
+      {
+        id: 'ci-repair:parked-owner:unknown:babysitting',
+        category: 'implementing',
+        lifecycle: 'current',
+        issue: 1,
+        pullRequest: null,
+        startedAt: null,
+        reason: 'Repairing managed CI failures',
+      },
+    ]);
+    await board.publish({ ...snapshot, state: { ...snapshot.state, admissions: [] } });
+    expect(board.snapshot().meta.activity?.items).toEqual([]);
+    await board.publish({
+      ...snapshot,
+      localWork: snapshot.localWork.map((work) => ({
         ...work,
-        control: { ...work.control, parked: undefined },
-      })),
-      jobs: [
-        {
-          ...owner,
-          execution: { ...owner.execution, status: 'running', question: undefined },
-          delivery: {
-            stage: 'babysitting',
-            ciRepair: true,
-            commit: owner.delivery.commit,
-            ready: false,
-            landed: false,
+        control: {
+          ...work.control,
+          retirement: {
+            publication: {
+              url: 'https://github.com/rafaeltab/wallpaperdb/pull/2',
+              commit: owner.intent.base,
+            },
+            execution: { threadId: 't1', status: 'completed' },
           },
         },
-      ],
-    },
-  });
-  try {
-    expect(board.snapshot().meta.activity?.items).toMatchObject([
-      { category: 'implementing', issue: 1 },
-    ]);
+      })),
+    });
+    expect(board.snapshot().meta.activity?.items).toEqual([]);
   } finally {
     board.close();
   }

@@ -265,6 +265,55 @@ it('requires matching strong entity versions for lazy details', () =>
     ).toEqual(before);
   }));
 
+it('reports completed and running demo check runs for the displayed comparison', () =>
+  contract(async (app) => {
+    const snapshot = await board(app);
+    const item = snapshot.entities.items['item:1004'];
+    if (item.subject.kind !== 'pull-request') throw new Error('Expected the browser checks PR');
+    const { checks } = snapshot.entities.pullRequests[item.subject.pullRequestId];
+    if (checks.state !== 'known') throw new Error('Expected visible demo check groups');
+    const response = await app.inject({
+      url: '/api/v2/items/item%3A1004',
+      headers: { 'if-match': `"${item.version}"` },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().checkRuns).toMatchObject({ state: 'known' });
+    expect(response.json().checkRuns.value).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'check-2004-0',
+          state: 'running',
+          comparison: checks.value.comparison,
+          completedAt: null,
+        }),
+        expect.objectContaining({
+          id: 'check-2004-1',
+          state: 'passed',
+          comparison: checks.value.comparison,
+          completedAt: checks.observedAt,
+        }),
+      ])
+    );
+  }));
+
+it('returns known empty check runs for a demo item without a pull request', () =>
+  contract(async (app) => {
+    const snapshot = await board(app);
+    const item = snapshot.entities.items['item:1001'];
+    const response = await app.inject({
+      url: '/api/v2/items/item%3A1001',
+      headers: { 'if-match': `"${item.version}"` },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().checkRuns).toMatchObject({
+      state: 'known',
+      value: [],
+      observedAt: snapshot.committedAt,
+    });
+  }));
+
 it('accepts a full Unicode start context and rejects an oversized context without changing the board', () =>
   contract(async (app) => {
     const initial = await board(app);

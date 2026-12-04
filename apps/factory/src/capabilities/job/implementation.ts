@@ -495,6 +495,89 @@ export const JobLive = Layer.effect(
         yield* store.saveStage(request);
         return yield* observe(intent, true);
       });
+    const deferInitialLaunch = (command: Start, existing: Intent | null) =>
+      Effect.gen(function* () {
+        const occupied = { kind: 'occupied' as const };
+        if (command.basePullRequest === undefined) return occupied;
+        const reservation = yield* store.read();
+        if (
+          reservation &&
+          (reservation.id !== existing?.id ||
+            !resumableUnclaimedLaunch(yield* store.readControl()) ||
+            (yield* store.launchClaim()) !== 'unclaimed')
+        )
+          return occupied;
+        return { ...occupied, launchDeferred: true as const };
+      });
+    const startWithoutEligibleBase = (
+      command: Start,
+      issue: LaunchIssue,
+      existing: Intent | null
+    ) =>
+      Effect.gen(function* () {
+        if (!command.actionId) return declineStart(existing);
+        const terminal =
+          !eligible({ ...issue, blockersReady: true }) ||
+          issue.comparisonInvalid ||
+          issue.joinRequired ||
+          (issue.blockersReady && issue.prerequisite !== undefined) ||
+          (yield* implementationBaseSuperseded(
+            issues,
+            command.basePullRequest,
+            command.base,
+            command.prBase
+          ));
+        if (!terminal) return yield* deferInitialLaunch(command, existing);
+        if (existing && (yield* rejectUnclaimedLaunch(command.actionId)))
+          return yield* observe(existing);
+        return declineStart(existing);
+      });
+    const claimAndLaunchInitialAttempt = (
+      intent: Intent,
+      prepared: ReturnType<Execution['launch']>
+    ) =>
+      Effect.gen(function* () {
+        if (yield* store.claimLaunch()) {
+          const control = yield* store.readControl();
+          if (control.cancelled || control.released || control.retirement || control.ownership)
+            return yield* observe(intent);
+          const launch = yield* launchOwned(intent, 0, prepared);
+          if (launch.kind === 'submitted' && reporting)
+            yield* reporting.accepted(intent, 'implementation', 0);
+        }
+        return yield* observe(intent);
+      });
+    const startWithEligibleBase = (command: Start, issue: LaunchIssue, existing: Intent | null) =>
+      Effect.gen(function* () {
+        let intent = existing;
+        if (!intent) {
+          const createdAt = yield* time.now();
+          const id = `${createdAt}-${yield* Random.nextInt}-${yield* Random.nextInt}`;
+          intent = {
+            ...command,
+            ...prerequisiteBinding(command, issue.prerequisite),
+            id,
+            createdAt,
+            issueUrl: issue.url,
+            issueTitle: issue.title,
+            branch: `factory/job-${id}`,
+            expectedStage: 'implementation',
+            receiptProtocol: 'delivery-v1',
+          };
+        }
+        const prepared = yield* prepareLaunch(intent);
+        // Provider preparation can outlive a passing CI observation on the PR base.
+        if (
+          !(yield* recheckLaunchBase(command, issue, (current) =>
+            eligibleLaunchBase(command, current)
+          ))
+        )
+          return command.actionId
+            ? yield* deferInitialLaunch(command, existing)
+            : declineStart(existing);
+        if (!existing && !(yield* store.reserve(intent))) return { kind: 'occupied' as const };
+        return yield* claimAndLaunchInitialAttempt(intent, prepared);
+      });
     return {
       retry: (command) =>
         Effect.gen(function* () {
@@ -630,76 +713,19 @@ export const JobLive = Layer.effect(
           }
           // Revalidate the durable comparison, even if a repeated caller supplied different inputs.
           const command = existing ?? requested;
-          const rejected = existing ? { kind: 'occupied' as const } : { kind: 'rejected' as const };
-          if (!validCommand(command)) return rejected;
-          const hold = () =>
-            Effect.gen(function* () {
-              const occupied = { kind: 'occupied' as const };
-              if (command.basePullRequest === undefined) return occupied;
-              const reservation = yield* store.read();
-              if (
-                reservation &&
-                (reservation.id !== existing?.id ||
-                  !resumableUnclaimedLaunch(yield* store.readControl()) ||
-                  (yield* store.launchClaim()) !== 'unclaimed')
-              )
-                return occupied;
-              return { ...occupied, launchDeferred: true as const };
-            });
-          const canLaunch = (issue: LaunchIssue) => eligibleLaunchBase(command, issue);
+          if (!validCommand(command)) return declineStart(existing);
           const issue = yield* inspectLaunchBase(command);
-          if (!canLaunch(issue)) {
-            if (!command.actionId) return rejected;
-            const terminal =
-              !eligible({ ...issue, blockersReady: true }) ||
-              issue.comparisonInvalid ||
-              issue.joinRequired ||
-              (issue.blockersReady && issue.prerequisite !== undefined) ||
-              (yield* implementationBaseSuperseded(
-                issues,
-                command.basePullRequest,
-                command.base,
-                command.prBase
-              ));
-            if (!terminal) return yield* hold();
-            if (existing && (yield* rejectUnclaimedLaunch(command.actionId)))
-              return yield* observe(existing);
-            return rejected;
-          }
-          let intent = existing;
-          if (!intent) {
-            const createdAt = yield* time.now();
-            const id = `${createdAt}-${yield* Random.nextInt}-${yield* Random.nextInt}`;
-            intent = {
-              ...command,
-              ...prerequisiteBinding(command, issue.prerequisite),
-              id,
-              createdAt,
-              issueUrl: issue.url,
-              issueTitle: issue.title,
-              branch: `factory/job-${id}`,
-              expectedStage: 'implementation',
-              receiptProtocol: 'delivery-v1',
-            };
-          }
-          const prepared = yield* prepareLaunch(intent);
-          // Provider preparation can outlive a passing CI observation on the PR base.
-          if (!(yield* recheckLaunchBase(command, issue, canLaunch)))
-            return command.actionId ? yield* hold() : rejected;
-          if (!existing && !(yield* store.reserve(intent))) return { kind: 'occupied' as const };
-          if (yield* store.claimLaunch()) {
-            const control = yield* store.readControl();
-            if (control.cancelled || control.released || control.retirement || control.ownership)
-              return yield* observe(intent);
-            const launch = yield* launchOwned(intent, 0, prepared);
-            if (launch.kind === 'submitted' && reporting)
-              yield* reporting.accepted(intent, 'implementation', 0);
-          }
-          return yield* observe(intent);
+          if (!eligibleLaunchBase(command, issue))
+            return yield* startWithoutEligibleBase(command, issue, existing);
+          return yield* startWithEligibleBase(command, issue, existing);
         }).pipe(Effect.withSpan('factory.job.start')),
     } satisfies Job;
   })
 );
+
+function declineStart(existing: Intent | null) {
+  return existing ? { kind: 'occupied' as const } : { kind: 'rejected' as const };
+}
 
 function validCommand(command: Start): boolean {
   return (

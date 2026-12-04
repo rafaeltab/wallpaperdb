@@ -9,6 +9,7 @@ import {
   Execution,
   Unavailable,
   JobReporting,
+  type Intent,
 } from '../src/capabilities/job/index.js';
 import { controlledStore } from './fixtures/store.js';
 
@@ -1079,7 +1080,7 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
     };
     let loseClaim = true;
     let eligibility: typeof state | 'ci-pending' = 'eligible';
-    let launches = 0;
+    const launches: Intent[] = [];
     const dependencies = Layer.mergeAll(
       Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
       Layer.succeed(JobStore, {
@@ -1091,14 +1092,19 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
       }),
       Layer.succeed(Issues, {
         pullRequest: () => Effect.succeed({ kind: 'absent' }),
-        observeImplementationBase: () =>
-          Effect.sync(() => ({
-            open: true,
-            head: eligibility === 'superseded' ? 'b'.repeat(40) : base,
-            branch: prBase,
-          })),
-        inspect: () =>
+        observeImplementationBase: (pr) =>
+          Effect.sync(() => {
+            expect(pr).toBe(command.basePullRequest);
+            return {
+              open: true,
+              head: eligibility === 'superseded' ? 'b'.repeat(40) : base,
+              branch: prBase,
+            };
+          }),
+        inspect: (number, comparison) =>
           Effect.gen(function* () {
+            expect(number).toBe(command.issue);
+            expect(comparison).toMatchObject({ explicit: true, base, prBase });
             if (eligibility === 'claimed') yield* store.claimLaunch();
             return {
               open: eligibility !== 'unauthorized',
@@ -1120,16 +1126,16 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
         inspectStage: () => Effect.succeed(null),
         sendStage: () => Effect.void,
         observe: () => Effect.succeed({ kind: 'absent' }),
-        launch: () =>
+        launch: (intent) =>
           Effect.sync(() => {
-            launches++;
+            launches.push(intent);
             return { kind: 'uncertain' as const };
           }),
       })
     );
-    const start = () =>
+    const start = (requested = command) =>
       Effect.runPromise(
-        Effect.flatMap(Job, (job) => job.start(command)).pipe(
+        Effect.flatMap(Job, (job) => job.start(requested)).pipe(
           Effect.provide(JobLive.pipe(Layer.provide(dependencies)))
         )
       );
@@ -1137,11 +1143,11 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
       eligibility = 'ci-pending';
       await expect(start()).resolves.toEqual({ kind: 'occupied', launchDeferred: true });
       expect(await Effect.runPromise(store.read())).toBeNull();
-      expect(launches).toBe(0);
+      expect(launches).toHaveLength(0);
       eligibility = 'eligible';
     }
     await expect(start()).rejects.toMatchObject({ operation: 'injected-claim-failure' });
-    expect(launches).toBe(0);
+    expect(launches).toHaveLength(0);
     const retained = await Effect.runPromise(store.read());
     expect(retained).toMatchObject({ actionId: 'first' });
     loseClaim = false;
@@ -1149,7 +1155,7 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
     if (state === 'claimed') {
       await expect(start()).resolves.toEqual({ kind: 'occupied' });
       expect(await Effect.runPromise(store.launchClaim())).toBe('claimed');
-      expect(launches).toBe(0);
+      expect(launches).toHaveLength(0);
       return;
     }
     if (state !== 'eligible') {
@@ -1161,19 +1167,26 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
       });
       eligibility = 'eligible';
       expect(await start()).toEqual(rejected);
-      expect(launches).toBe(0);
+      expect(launches).toHaveLength(0);
       return;
     }
+    const replay = {
+      ...command,
+      base: 'c'.repeat(40),
+      prBase: 'another-base',
+      basePullRequest: 43,
+      context: 'new scope',
+    };
     eligibility = 'ci-pending';
-    await expect(start()).resolves.toEqual({ kind: 'occupied', launchDeferred: true });
+    await expect(start(replay)).resolves.toEqual({ kind: 'occupied', launchDeferred: true });
     expect(await Effect.runPromise(store.launchClaim())).toBe('unclaimed');
     expect(await Effect.runPromise(store.read())).toEqual(retained);
     eligibility = 'eligible';
-    await expect(start()).resolves.toMatchObject({
+    await expect(start(replay)).resolves.toMatchObject({
       kind: 'job',
-      intent: { id: retained?.id, actionId: 'first', base },
+      intent: { id: retained?.id, ...command },
     });
     await expect(start()).resolves.toEqual({ kind: 'occupied' });
-    expect(launches).toBe(1);
+    expect(launches).toEqual([retained]);
   }
 );

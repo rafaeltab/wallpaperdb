@@ -311,7 +311,7 @@ export const JobLive = Layer.effect(
             return { activeIntent, owningStage, observation, owner };
           });
         type ExecutionObservation = Effect.Success<ReturnType<typeof observeExecution>>;
-        const observePublication = (
+        const interruptCancelledOrBackfillPublication = (
           before: Control,
           { activeIntent, owningStage, observation }: ExecutionObservation
         ) =>
@@ -406,7 +406,10 @@ export const JobLive = Layer.effect(
           // Reobserve under a fresh authority snapshot rather than relabel earlier evidence.
           if ((yield* store.readControl()).revision !== before.revision)
             return yield* observe(intent, investigationOwned);
-          const observedPublication = yield* observePublication(before, observed);
+          const observedPublication = yield* interruptCancelledOrBackfillPublication(
+            before,
+            observed
+          );
           const delivery = yield* reconcileObservedDelivery(
             activeIntent,
             before,

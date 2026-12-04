@@ -1,5 +1,13 @@
 import type { WorkItem } from '../../../src/http/index.js';
-import { issueIds, metadataIssue, subject, title, type Board, type Issue } from './model.js';
+import {
+  issueIds,
+  metadataIssue,
+  subject,
+  title,
+  type Board,
+  type Issue,
+  type PullRequest,
+} from './model.js';
 import type { Edge } from './routing.js';
 import type { Stage } from './geometry-types.js';
 
@@ -53,12 +61,7 @@ export function createCanvasProjection() {
     return id;
   }
   return (board: Board): CanvasData => {
-    const metadata: CanvasData['metadata'] = {},
-      items: CanvasItem[] = [];
-    const issueNodes = new Map<string, number[]>(),
-      prNodes = new Map<string, number[]>();
-    const add = (map: Map<string, number[]>, key: string, value: number) =>
-      map.set(key, [...(map.get(key) ?? []), value]);
+    const metadata: CanvasData['metadata'] = {};
     const meta = (entity: ReturnType<typeof subject>, issue?: Issue): CanvasMetadata => {
       const fields = issue?.project.state === 'known' ? issue.project.value : undefined;
       const labels = issue?.metadata ?? entity?.metadata;
@@ -94,43 +97,13 @@ export function createCanvasProjection() {
       meta,
       metadata
     );
-    for (const item of Object.values(board.entities.items)) {
-      const entity = subject(board, item),
-        issue = metadataIssue(board, item),
-        id = identity(item.id);
-      const pr =
-        item.subject.kind === 'pull-request'
-          ? board.entities.pullRequests[item.subject.pullRequestId]
-          : undefined;
-      metadata[id] = meta(entity, issue);
-      const parent = issue && parentIssues.get(issue.id);
-      items.push({
-        id,
-        item,
-        parent: parent ? identity(parent) : undefined,
-        stage: item.section === 'in-review' ? 'review' : item.section,
-        status: item.status.label,
-        active: item.status.active,
-        pr: pr?.number,
-        prState: pr?.metadata.state === 'known' ? pr.metadata.value.state : undefined,
-        prUrl: pr?.metadata.state === 'known' ? pr.metadata.value.url : undefined,
-        draft: pr?.metadata.state === 'known' ? pr.metadata.value.draft : undefined,
-        issueNumbers: issueIds(item).flatMap((key) => {
-          const issue = board.entities.issues[key as keyof Board['entities']['issues']];
-          return issue
-            ? [
-                {
-                  number: issue.number,
-                  url: issue.metadata.state === 'known' ? issue.metadata.value.url : undefined,
-                },
-              ]
-            : [];
-        }),
-        thread: item.threadIds.length > 0,
-      });
-      for (const key of issueIds(item)) add(issueNodes, key, id);
-      if (item.subject.kind === 'pull-request') add(prNodes, item.subject.pullRequestId, id);
-    }
+    const { items, issueNodes, prNodes } = projectWorkCards(
+      board,
+      parentIssues,
+      identity,
+      meta,
+      metadata
+    );
     const stackConnections: Edge[] = [];
     const connections: Edge[] = [],
       keys = new Set<string>();
@@ -207,6 +180,73 @@ export function createCanvasProjection() {
       ],
       selectionContextIds: [...selectionContextIds],
     };
+  };
+}
+
+function projectWorkCards(
+  board: Board,
+  parentIssues: ReadonlyMap<string, string>,
+  identity: (key: string) => number,
+  meta: (entity: ReturnType<typeof subject>, issue?: Issue) => CanvasMetadata,
+  metadata: CanvasData['metadata']
+) {
+  const items: CanvasItem[] = [];
+  const issueNodes = new Map<string, number[]>();
+  const prNodes = new Map<string, number[]>();
+  for (const item of Object.values(board.entities.items)) {
+    const entity = subject(board, item);
+    const issue = metadataIssue(board, item);
+    const id = identity(item.id);
+    const pr =
+      item.subject.kind === 'pull-request'
+        ? board.entities.pullRequests[item.subject.pullRequestId]
+        : undefined;
+    metadata[id] = meta(entity, issue);
+    const parent = issue && parentIssues.get(issue.id);
+    const associated = issueIds(item);
+    items.push(workCard(board, item, id, parent ? identity(parent) : undefined, pr, associated));
+    for (const key of associated) addNode(issueNodes, key, id);
+    if (item.subject.kind === 'pull-request') addNode(prNodes, item.subject.pullRequestId, id);
+  }
+  return { items, issueNodes, prNodes };
+}
+
+function addNode(map: Map<string, number[]>, key: string, value: number) {
+  map.set(key, [...(map.get(key) ?? []), value]);
+}
+
+function workCard(
+  board: Board,
+  item: WorkItem,
+  id: number,
+  parent: number | undefined,
+  pr: PullRequest | undefined,
+  associated: readonly string[]
+): CanvasItem {
+  const prMetadata = pr?.metadata.state === 'known' ? pr.metadata.value : undefined;
+  return {
+    id,
+    item,
+    parent,
+    stage: item.section === 'in-review' ? 'review' : item.section,
+    status: item.status.label,
+    active: item.status.active,
+    pr: pr?.number,
+    prState: prMetadata?.state,
+    prUrl: prMetadata?.url,
+    draft: prMetadata?.draft,
+    issueNumbers: associated.flatMap((key) => {
+      const issue = board.entities.issues[key as keyof Board['entities']['issues']];
+      return issue
+        ? [
+            {
+              number: issue.number,
+              url: issue.metadata.state === 'known' ? issue.metadata.value.url : undefined,
+            },
+          ]
+        : [];
+    }),
+    thread: item.threadIds.length > 0,
   };
 }
 

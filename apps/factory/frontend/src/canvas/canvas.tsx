@@ -477,19 +477,22 @@ export function Canvas({
       },
     };
   }
+  function itemCardEmphasis(id: number) {
+    if (attentionOnly) return attentionIds.has(id) ? 'selected' : 'dimmed';
+    if (active === undefined) return 'neutral';
+    if (active === id) return 'selected';
+    return related.has(id) ? 'related' : 'dimmed';
+  }
   function itemCard(box: Box) {
-    const { item } = box,
-      meta = issueMetadata[item.id],
-      itemStatus = item.status,
-      isActive = active === item.id,
-      isHighlighted = attentionOnly ? attentionIds.has(item.id) : isActive,
-      connected = attentionOnly ? attentionIds.has(item.id) : related.has(item.id),
-      isRelated = !attentionOnly && active !== undefined && connected && !isActive;
+    const { item } = box;
+    const meta = issueMetadata[item.id];
+    const emphasis = itemCardEmphasis(item.id);
+    const statusColor = statusAppearance(item.status).color;
     return (
       <div
         key={item.id}
         {...attributes(item.id)}
-        className={`cc-item ${item.pr ? `cc-pr-row ${box.stacked ? '' : 'cc-solo-pr'}` : 'cc-issue-card'} ${item.active ? 'cc-active-job' : ''} ${isHighlighted ? 'cc-selected' : ''} ${isRelated ? 'cc-related' : ''} ${(attentionOnly || active !== undefined) && !connected ? 'cc-dimmed' : ''} `}
+        className={`cc-item ${item.pr ? `cc-pr-row ${box.stacked ? '' : 'cc-solo-pr'}` : 'cc-issue-card'} ${item.active ? 'cc-active-job' : ''} ${emphasis === 'selected' ? 'cc-selected' : ''} ${emphasis === 'related' ? 'cc-related' : ''} ${emphasis === 'dimmed' ? 'cc-dimmed' : ''} `}
         style={
           {
             left: box.x,
@@ -497,14 +500,10 @@ export function Canvas({
             width: box.width,
             height: box.height,
             borderColor:
-              isHighlighted && item.active
-                ? undefined
-                : (item.pr && isHighlighted) ||
-                    (attentionOnly && connected) ||
-                    (active !== undefined && connected)
-                  ? statusAppearance(itemStatus).color
-                  : undefined,
-            '--cc-status-color': statusAppearance(itemStatus).color,
+              emphasis === 'related' || (emphasis === 'selected' && !item.active)
+                ? statusColor
+                : undefined,
+            '--cc-status-color': statusColor,
           } as CSSProperties
         }
       >

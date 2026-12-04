@@ -39,12 +39,22 @@ const safetySchema = z.object({
   currentNoticeId: z.string().nullable(),
 });
 type Reader = Pick<BetterSQLite3Database, 'select'>;
+type Transaction = Parameters<
+  Parameters<BetterSQLite3Database<Record<string, unknown>>['transaction']>[0]
+>[0];
+type PlanningSafetyChange = Parameters<PlanningSafetyStore['commit']>[0];
 const acceptedName = (id: string) => `planning-accepted-${encodeURIComponent(id)}.json`;
 const isAccepted = (db: Reader, namespace: string, id: string) =>
   !!db
     .select({ name: records.name })
     .from(records)
     .where(and(eq(records.namespace, namespace), eq(records.name, acceptedName(id))))
+    .get();
+const isFailureRecorded = (db: Reader, attemptId: string) =>
+  !!db
+    .select({ id: failures.attemptId })
+    .from(failures)
+    .where(eq(failures.attemptId, attemptId))
     .get();
 const readState = (db: Reader) => {
   const row = db.select().from(safety).where(eq(safety.id, 1)).get();
@@ -87,6 +97,57 @@ const readNotice = (
   };
 };
 
+function writeNotice(
+  tx: Transaction,
+  { notice, expectedNoticeVersion, failure }: PlanningSafetyChange
+): 'conflict' | undefined {
+  if (!notice) return undefined;
+  const current = tx.select().from(notices).where(eq(notices.id, notice.id)).get();
+  if (current?.version !== expectedNoticeVersion) return 'conflict';
+  if (
+    notice.version !== (current?.version ?? 0) + 1 ||
+    notice.failures.length < 1 ||
+    notice.failures.length > 3
+  )
+    throw new Error('Invalid planning notice revision or bound');
+  const value = {
+    id: notice.id,
+    version: notice.version,
+    createdAt: notice.createdAt,
+    acknowledgedAt: notice.acknowledgedAt,
+  };
+  if (current) tx.update(notices).set(value).where(eq(notices.id, notice.id)).run();
+  else tx.insert(notices).values(value).run();
+  if (failure)
+    tx.insert(failures)
+      .values({
+        attemptId: failure.attemptId,
+        noticeId: notice.id,
+        position: notice.failures.length,
+        value: failureSchema.parse(failure),
+      })
+      .run();
+  return undefined;
+}
+
+function appendSchedule(
+  tx: Transaction,
+  namespace: string,
+  { schedule, expectedScheduleRevision }: PlanningSafetyChange
+) {
+  if (!schedule) return;
+  const next = scheduleSchema.parse(schedule);
+  if (next.revision !== expectedScheduleRevision + 1) throw new Error('Invalid schedule revision');
+  if (
+    tx
+      .insert(records)
+      .values({ namespace, name: `schedule-${next.revision}.json`, value: next })
+      .onConflictDoNothing()
+      .run().changes !== 1
+  )
+    throw new Error('Schedule changed concurrently');
+}
+
 export function sqlitePlanningSafety(directory: string): PlanningSafetyStore {
   const operation = <A>(work: () => A) =>
     Effect.try({
@@ -126,13 +187,7 @@ export function sqlitePlanningSafety(directory: string): PlanningSafetyStore {
                   .where(isNull(notices.acknowledgedAt))
                   .get()?.value ?? 0,
               successRecorded: !!attemptId && isAccepted(tx, namespace, attemptId),
-              failureRecorded:
-                !!attemptId &&
-                !!tx
-                  .select({ id: failures.attemptId })
-                  .from(failures)
-                  .where(eq(failures.attemptId, attemptId))
-                  .get(),
+              failureRecorded: !!attemptId && isFailureRecorded(tx, attemptId),
             };
           })
         )
@@ -145,12 +200,7 @@ export function sqlitePlanningSafety(directory: string): PlanningSafetyStore {
               const attemptId = change.failure?.attemptId ?? change.acceptedAttemptId;
               if (
                 attemptId &&
-                (isAccepted(tx, namespace, attemptId) ||
-                  tx
-                    .select({ id: failures.attemptId })
-                    .from(failures)
-                    .where(eq(failures.attemptId, attemptId))
-                    .get())
+                (isAccepted(tx, namespace, attemptId) || isFailureRecorded(tx, attemptId))
               )
                 return 'duplicate' as const;
               if (
@@ -161,34 +211,7 @@ export function sqlitePlanningSafety(directory: string): PlanningSafetyStore {
               const state = safetySchema.parse(change.state);
               if (state.version !== change.expectedVersion + 1)
                 throw new Error('Invalid planning safety revision');
-              if (change.notice) {
-                const notice = change.notice;
-                const current = tx.select().from(notices).where(eq(notices.id, notice.id)).get();
-                if (current?.version !== change.expectedNoticeVersion) return 'conflict' as const;
-                if (
-                  notice.version !== (current?.version ?? 0) + 1 ||
-                  notice.failures.length < 1 ||
-                  notice.failures.length > 3
-                )
-                  throw new Error('Invalid planning notice revision or bound');
-                const value = {
-                  id: notice.id,
-                  version: notice.version,
-                  createdAt: notice.createdAt,
-                  acknowledgedAt: notice.acknowledgedAt,
-                };
-                if (current) tx.update(notices).set(value).where(eq(notices.id, notice.id)).run();
-                else tx.insert(notices).values(value).run();
-                if (change.failure)
-                  tx.insert(failures)
-                    .values({
-                      attemptId: change.failure.attemptId,
-                      noticeId: notice.id,
-                      position: notice.failures.length,
-                      value: failureSchema.parse(change.failure),
-                    })
-                    .run();
-              }
+              if (writeNotice(tx, change) === 'conflict') return 'conflict' as const;
               tx.insert(safety)
                 .values({ id: 1, ...state })
                 .onConflictDoUpdate({ target: safety.id, set: state })
@@ -201,19 +224,7 @@ export function sqlitePlanningSafety(directory: string): PlanningSafetyStore {
                     value: { attemptId: change.acceptedAttemptId },
                   })
                   .run();
-              if (change.schedule) {
-                const next = scheduleSchema.parse(change.schedule);
-                if (next.revision !== change.expectedScheduleRevision + 1)
-                  throw new Error('Invalid schedule revision');
-                if (
-                  tx
-                    .insert(records)
-                    .values({ namespace, name: `schedule-${next.revision}.json`, value: next })
-                    .onConflictDoNothing()
-                    .run().changes !== 1
-                )
-                  throw new Error('Schedule changed concurrently');
-              }
+              appendSchedule(tx, namespace, change);
               return 'saved' as const;
             },
             { behavior: 'immediate' }

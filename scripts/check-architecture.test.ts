@@ -376,24 +376,38 @@ test("architecture rejects outward application dependencies on adapters", (t) =>
 	);
 });
 
-test("architecture accepts deliberate named re-exports and rejects wildcard exports", (t) => {
+test("architecture accepts deliberate named value and type re-exports", (t) => {
 	const project = fixture(t);
 	validGraph(project);
 	project.source(
-		"capabilities/catalogue/index.ts",
-		"export { normalize } from './private.js';\n",
+		"capabilities/catalogue/contract.ts",
+		"export type Name = string;\n",
 	);
-	expect(project.run().status).toBe(0);
 	project.source(
 		"capabilities/catalogue/index.ts",
-		"export * from './private.js';\n",
+		"export { normalize } from './private.js';\nexport type { Name } from './contract.js';\n",
 	);
-	const result = project.run();
-	expect(result.status).toBe(1);
-	expect(result.stderr).toMatch(
-		/capability entry point must use explicit named exports/,
-	);
+	expect(project.run().status).toBe(0);
 });
+
+for (const statement of [
+	"export * from './private.js';",
+	"export type * from './private.js';",
+	"export * as catalogue from './private.js';",
+	"export * from 'effect';",
+	"export * from './missing.js';",
+]) {
+	test(`architecture rejects a bulk re-export at a capability entry: ${statement}`, (t) => {
+		const project = fixture(t);
+		validGraph(project);
+		project.source("capabilities/catalogue/index.ts", statement);
+		const result = project.run();
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(
+			/capability entry point must use explicit named exports/,
+		);
+	});
+}
 
 test("architecture rejects behavior in capability entries", (t) => {
 	const project = fixture(t);
@@ -407,6 +421,44 @@ test("architecture rejects behavior in capability entries", (t) => {
 	expect(result.stderr).toMatch(
 		/capability entry point must declare the contract, not implement behavior/,
 	);
+});
+
+for (const [source, runner] of [
+	[
+		"import { Effect as E } from 'effect';\nexport const run = E.runPromise;",
+		"runPromise",
+	],
+	[
+		"import * as fx from 'effect';\nexport const run = fx.Effect['runSync'];",
+		"runSync",
+	],
+	[
+		"import { ManagedRuntime as Runtime } from 'effect';\nexport const build = Runtime.make;",
+		"make",
+	],
+]) {
+	test(`architecture keeps the Effect runtime operation ${runner} outside capabilities`, (t) => {
+		const project = fixture(t);
+		validGraph(project);
+		project.source("capabilities/catalogue/runtime.ts", source);
+		expect(project.run().stderr).toMatch(
+			/capabilities cannot run or construct Effect runtimes/,
+		);
+	});
+}
+
+test("architecture permits Effect descriptions in capabilities and execution in adapters", (t) => {
+	const project = fixture(t);
+	validGraph(project);
+	project.source(
+		"capabilities/catalogue/program.ts",
+		"import { Effect } from 'effect';\nexport const program = Effect.succeed('catalogue');\n",
+	);
+	project.source(
+		"adapters/search/run.ts",
+		"import { Effect } from 'effect';\nexport const run = Effect.runPromise;\n",
+	);
+	expect(project.run().status).toBe(0);
 });
 
 test("architecture checks literal dynamic imports against entry points", (t) => {

@@ -451,6 +451,62 @@ export const SchedulerLive = Layer.effect(
           state.allowance === cycle.allowance &&
           batchSlots(state) > 0
       );
+    const pinSelectionBase = (
+      state: ScheduleState,
+      requestId: string,
+      issue: number,
+      selectionBase: string | undefined,
+      readStatus: () => Effect.Effect<ScheduleStatus, Unavailable>
+    ) =>
+      Effect.gen(function* () {
+        if (!selectionBase)
+          return yield* Effect.fail(
+            new Unavailable({ operation: 'selection-base-missing', cause: issue })
+          );
+        if (state.cycle?.requestId !== requestId) return undefined;
+        const saved = yield* saveCycle(
+          state,
+          {
+            ...state.cycle,
+            bases: [...(state.cycle.bases ?? []), { issue, base: selectionBase }],
+          },
+          readStatus
+        );
+        return saved ? selectionBase : undefined;
+      });
+    const startPreparedSelection = (
+      selection: NonNullable<ExecutionCycle['selected']>[number],
+      selectionBase: string,
+      inspected: Effect.Success<ReturnType<Issues['inspect']>>,
+      snapshot: ScheduleStatus
+    ) =>
+      Effect.gen(function* () {
+        if (!inspected.prerequisite)
+          return yield* Effect.fail(
+            new Unavailable({ operation: 'selection-comparison-missing', cause: selection.issue })
+          );
+        const command: Start = {
+          issue: selection.issue,
+          includeCodeFromIssues: selection.includeCodeFromIssues,
+          selectionBase,
+          base: inspected.prerequisite.base,
+          prBase: inspected.prerequisite.prBase,
+          prerequisiteEvidence: inspected.prerequisite.evidence,
+          context: '',
+        };
+        if (!(yield* reserve(command, snapshot))) return false;
+        const admission = (yield* store.read()).admissions.find(
+          (item) => item.issue === command.issue
+        );
+        if (!admission) return false;
+        const result = yield* startRetained(yield* pool.job(selection.issue), admission);
+        if (result.kind === 'occupied')
+          yield* Effect.logWarning(
+            'Reserved admission did not report a new started job; retained for reconciliation',
+            { issue: selection.issue, result: result.kind }
+          );
+        return true;
+      });
     const dispatch = (cycle: ExecutionCycle) =>
       Effect.gen(function* () {
         const readStatus = () =>
@@ -520,27 +576,14 @@ export const SchedulerLive = Layer.effect(
             return;
           }
           if (!selectionBase) {
-            selectionBase = inspected.selectionBase;
-            if (!selectionBase)
-              return yield* Effect.fail(
-                new Unavailable({ operation: 'selection-base-missing', cause: selection.issue })
-              );
-            const state = snapshot.state;
-            if (state.cycle?.requestId !== cycle.requestId) return;
-            if (
-              !(yield* saveCycle(
-                state,
-                {
-                  ...state.cycle,
-                  bases: [
-                    ...(state.cycle.bases ?? []),
-                    { issue: selection.issue, base: selectionBase },
-                  ],
-                },
-                readStatus
-              ))
-            )
-              return;
+            selectionBase = yield* pinSelectionBase(
+              snapshot.state,
+              cycle.requestId,
+              selection.issue,
+              inspected.selectionBase,
+              readStatus
+            );
+            if (!selectionBase) return;
           }
           if (inspected.joinRequired) {
             yield* issues.prepare?.(selection.issue, selectedPreparation(cycle), {
@@ -563,30 +606,8 @@ export const SchedulerLive = Layer.effect(
           }
           if (!dispatchable(inspected, selectionJobs(inspected), selection.includeCodeFromIssues))
             continue;
-          if (!inspected.prerequisite)
-            return yield* Effect.fail(
-              new Unavailable({ operation: 'selection-comparison-missing', cause: selection.issue })
-            );
-          const command: Start = {
-            issue: selection.issue,
-            includeCodeFromIssues: selection.includeCodeFromIssues,
-            selectionBase,
-            base: inspected.prerequisite.base,
-            prBase: inspected.prerequisite.prBase,
-            prerequisiteEvidence: inspected.prerequisite.evidence,
-            context: '',
-          };
-          if (!(yield* reserve(command, snapshot))) return;
-          const admission = (yield* store.read()).admissions.find(
-            (item) => item.issue === command.issue
-          );
-          if (!admission) return;
-          const result = yield* startRetained(yield* pool.job(selection.issue), admission);
-          if (result.kind === 'occupied')
-            yield* Effect.logWarning(
-              'Reserved admission did not report a new started job; retained for reconciliation',
-              { issue: selection.issue, result: result.kind }
-            );
+          if (!(yield* startPreparedSelection(selection, selectionBase, inspected, snapshot)))
+            return;
         }
         const state = yield* store.read();
         if (

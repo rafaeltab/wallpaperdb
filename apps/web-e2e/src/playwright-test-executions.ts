@@ -38,9 +38,13 @@ export default class PlaywrightTestExecutions implements Reporter {
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
+    if (result.workerIndex === -1) {
+      this.incomplete ||= result.status === "failed";
+      return;
+    }
+    if (this.skipped.has(test.id)) return;
     const workerExited = result.errors.some(isWorkerExit);
     this.incomplete ||= workerExited;
-    if (result.workerIndex === -1 || this.skipped.has(test.id)) return;
     this.log?.record({
       test_id: test.id,
       title: test.title,
@@ -58,8 +62,8 @@ export default class PlaywrightTestExecutions implements Reporter {
     });
   }
 
-  onError(error: TestError) {
-    if (isWorkerExit(error)) this.incomplete = true;
+  onError() {
+    this.incomplete = true;
   }
 
   onEnd(result: FullResult) {

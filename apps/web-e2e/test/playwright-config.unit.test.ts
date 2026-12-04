@@ -185,28 +185,37 @@ test.skip("never ran", () => {});`,
         },
       ],
     },
-    {
-      scenario: "crash before a test starts",
+    ...[
+      {
+        scenario: "worker exit during spec import",
+        failure: "process.exit(19);",
+      },
+      {
+        scenario: "exception during spec import",
+        failure: 'throw new Error("import failed in the worker");',
+      },
+    ].map(({ scenario, failure }) => ({
+      scenario,
       partial: true,
       retries: 0,
       summary: /1 failed/,
-      spec: `test("passes before worker import crash", async () => {
+      spec: `test("passes before a spec import failure", async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(true).toBe(true);
 });`,
-      workerImport: `if (process.env.TEST_WORKER_INDEX !== undefined) process.exit(19);
+      workerImport: `if (process.env.TEST_WORKER_INDEX !== undefined) { ${failure} }
 test("never began", () => {});`,
       expected: [
         {
-          title: "passes before worker import crash",
+          title: "passes before a spec import failure",
           duration_ms: expect.any(Number),
           outcome: "passed",
           retry: 0,
         },
       ],
-    },
+    })),
   ])(
-    "records Playwright attempts after a $scenario and keeps the normal reports",
+    "records Playwright attempts for $scenario and keeps the normal reports",
     ({ spec, expected, partial, retries, summary, workerImport }) => {
       const directory = mkdtempSync(
         join(tmpdir(), "playwright-test-executions-"),

@@ -938,6 +938,37 @@ export function reconcileCiRepairs(
       });
       if (failed && comparison) yield* settleWorker(action, comparison);
     }
+    const reserveRepairCapacity = (action: CiRepairAction) =>
+      Effect.gen(function* () {
+        for (;;) {
+          const snapshot = yield* status();
+          if (snapshot.state.paused || !hasCapacity(snapshot)) return false;
+          const actions = snapshot.state.actions ?? [];
+          if (
+            actions.some(
+              (entry) =>
+                entry.repairSlot &&
+                entry.action.kind === 'ci-repair' &&
+                entry.action.pr === action.pr
+            )
+          )
+            return false;
+          if (
+            !actions.some((record) => record.action.id === action.id && record.state === 'queued')
+          )
+            return false;
+          if (
+            yield* store.save({
+              ...snapshot.state,
+              revision: snapshot.state.revision + 1,
+              actions: actions.map((record) =>
+                record.action.id === action.id ? { ...record, action, state: 'running' } : record
+              ),
+            })
+          )
+            return true;
+        }
+      });
     yield* Effect.forEach(
       candidates,
       (publication) =>
@@ -1133,40 +1164,7 @@ export function reconcileCiRepairs(
                 record?.state === 'running' && record.action.id === action.id ? launchChecks : []
             );
           };
-          if (current.state !== 'running') {
-            for (;;) {
-              const snapshot = yield* status();
-              if (snapshot.state.paused || !hasCapacity(snapshot)) return;
-              const actions = snapshot.state.actions ?? [];
-              if (
-                actions.some(
-                  (entry) =>
-                    entry.repairSlot &&
-                    entry.action.kind === 'ci-repair' &&
-                    entry.action.pr === action.pr
-                )
-              )
-                return;
-              if (
-                !actions.some(
-                  (record) => record.action.id === action.id && record.state === 'queued'
-                )
-              )
-                return;
-              if (
-                yield* store.save({
-                  ...snapshot.state,
-                  revision: snapshot.state.revision + 1,
-                  actions: actions.map((record) =>
-                    record.action.id === action.id
-                      ? { ...record, action, state: 'running' }
-                      : record
-                  ),
-                })
-              )
-                break;
-            }
-          }
+          if (current.state !== 'running' && !(yield* reserveRepairCapacity(action))) return;
           const outcome = yield* runner.runRepair(action, plan, {
             allowLaunch: readyToRepair !== undefined,
             retainFailures: retainFailure,

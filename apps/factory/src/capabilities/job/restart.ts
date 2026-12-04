@@ -6,8 +6,10 @@ import type {
   Intent,
   JobStore,
   Observation,
+  ObservedRun,
   Retry,
   RetryAction,
+  StageEvidence,
   StageRequest,
 } from './contract.js';
 
@@ -30,30 +32,10 @@ export function restartAction(
   observed: Observation
 ) {
   return Effect.gen(function* () {
-    if (
-      control.cancelled ||
-      control.released ||
-      control.dependencyRecovery ||
-      stage?.handback !== undefined ||
-      control.prerequisite ||
-      control.parked?.index === stage?.index ||
-      stage?.stage !== 'implementation' ||
-      observed.kind !== 'found' ||
-      stage.threadId !== observed.threadId ||
-      observed.question ||
-      !observed.run ||
-      !['completed', 'failed', 'interrupted', 'cancelled'].includes(observed.status)
-    )
-      return undefined;
+    if (restartBlocked(control, stage) || stage?.stage !== 'implementation') return undefined;
+    if (!isStoppedPredecessor(stage, observed)) return undefined;
     const evidence = yield* execution.inspectStage(intent, stage);
-    if (
-      !evidence ||
-      evidence.accepted ||
-      evidence.idle === false ||
-      evidence.runId !== observed.run.id ||
-      evidence.stageIndex !== stage.index
-    )
-      return undefined;
+    if (!matchesRestartEvidence(evidence, stage, observed)) return undefined;
     if (!(yield* associateStage(store, evidence, stage))) return undefined;
     return {
       index: stage.index,
@@ -64,6 +46,48 @@ export function restartAction(
       base: intent.base,
     } satisfies RetryAction;
   });
+}
+
+function restartBlocked(control: Control, stage: StageRequest | null) {
+  return Boolean(
+    control.cancelled ||
+      control.released ||
+      control.dependencyRecovery ||
+      stage?.handback !== undefined ||
+      control.prerequisite ||
+      control.parked?.index === stage?.index
+  );
+}
+
+type ObservedPredecessor = Extract<Observation, { kind: 'found' }> & {
+  readonly run: ObservedRun;
+};
+
+function isStoppedPredecessor(
+  stage: StageRequest,
+  observed: Observation
+): observed is ObservedPredecessor {
+  return (
+    observed.kind === 'found' &&
+    stage.threadId === observed.threadId &&
+    !observed.question &&
+    Boolean(observed.run) &&
+    ['completed', 'failed', 'interrupted', 'cancelled'].includes(observed.status)
+  );
+}
+
+function matchesRestartEvidence(
+  evidence: StageEvidence | null,
+  stage: StageRequest,
+  observed: ObservedPredecessor
+) {
+  if (!evidence) return false;
+  return (
+    !evidence.accepted &&
+    evidence.idle !== false &&
+    evidence.runId === observed.run.id &&
+    evidence.stageIndex === stage.index
+  );
 }
 
 export function matchesRestart(action: RetryAction | undefined, command: Retry) {

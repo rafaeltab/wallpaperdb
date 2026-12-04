@@ -57,8 +57,6 @@ export function createCanvasProjection() {
       items: CanvasItem[] = [];
     const issueNodes = new Map<string, number[]>(),
       prNodes = new Map<string, number[]>();
-    const parentOf: Record<number, number> = {};
-    const parentIssues = new Map<string, string>();
     const add = (map: Map<string, number[]>, key: string, value: number) =>
       map.set(key, [...(map.get(key) ?? []), value]);
     const meta = (entity: ReturnType<typeof subject>, issue?: Issue): CanvasMetadata => {
@@ -90,30 +88,12 @@ export function createCanvasProjection() {
         projectKnown: fields !== undefined,
       };
     };
-    for (const relation of Object.values(board.entities.relationships))
-      if (relation.kind === 'parent' && !parentIssues.has(relation.childIssueId))
-        parentIssues.set(relation.childIssueId, relation.parentIssueId);
-    const parentIds = [...new Set(parentIssues.values())].map((key) => {
-      const id = identity(key),
-        issue = board.entities.issues[key as keyof Board['entities']['issues']];
-      metadata[id] = meta(issue, issue);
-      return id;
-    });
-    // Parent context is a namespace even when the same issue also has a work card.
-    for (const [child, parent] of parentIssues) {
-      if (!parentIssues.has(parent) && child === parent) continue;
-      if (parentIds.includes(identity(child))) {
-        let ancestor: string | undefined = parent,
-          cyclic = child === parent;
-        const seen = new Set([child]);
-        while (ancestor && !cyclic) {
-          if (seen.has(ancestor)) cyclic = true;
-          seen.add(ancestor);
-          ancestor = parentIssues.get(ancestor);
-        }
-        if (!cyclic) parentOf[identity(child)] = identity(parent);
-      }
-    }
+    const { parentIssues, parentIds, parentOf } = projectParentContexts(
+      board,
+      identity,
+      meta,
+      metadata
+    );
     for (const item of Object.values(board.entities.items)) {
       const entity = subject(board, item),
         issue = metadataIssue(board, item),
@@ -228,4 +208,49 @@ export function createCanvasProjection() {
       selectionContextIds: [...selectionContextIds],
     };
   };
+}
+
+function projectParentContexts(
+  board: Board,
+  identity: (key: string) => number,
+  meta: (entity: ReturnType<typeof subject>, issue?: Issue) => CanvasMetadata,
+  metadata: CanvasData['metadata']
+) {
+  const parentIssues = new Map<string, string>();
+  for (const relation of Object.values(board.entities.relationships))
+    if (relation.kind === 'parent' && !parentIssues.has(relation.childIssueId))
+      parentIssues.set(relation.childIssueId, relation.parentIssueId);
+
+  const parentIds = [...new Set(parentIssues.values())].map((key) => {
+    const id = identity(key);
+    const issue = board.entities.issues[key as keyof Board['entities']['issues']];
+    metadata[id] = meta(issue, issue);
+    return id;
+  });
+
+  // Parent context is a namespace even when the same issue also has a work card.
+  const parentOf: CanvasData['parentOf'] = {};
+  for (const [child, parent] of parentIssues) {
+    // A child without a visible heading still reserves its stable identity.
+    const childId = identity(child);
+    if (parentIds.includes(childId) && !parentChainCycles(child, parent, parentIssues))
+      parentOf[childId] = identity(parent);
+  }
+  return { parentIssues, parentIds, parentOf };
+}
+
+function parentChainCycles(
+  child: string,
+  parent: string,
+  parentIssues: ReadonlyMap<string, string>
+) {
+  if (child === parent) return true;
+  const seen = new Set([child]);
+  let ancestor: string | undefined = parent;
+  while (ancestor) {
+    if (seen.has(ancestor)) return true;
+    seen.add(ancestor);
+    ancestor = parentIssues.get(ancestor);
+  }
+  return false;
 }

@@ -1490,6 +1490,22 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
         return false;
     return true;
   };
+  const unpreparedMaintenanceClaim = async (key: string, dir: string) => {
+    if (!/^[a-f0-9]{64}$/.test(key)) return false;
+    const names = await recordNames(dir);
+    if (names.length === 0) return true;
+    // Legacy maintenance wrote the boundary and landing before the seed and request.
+    // Ordinary joins saved their request before the boundary.
+    if (
+      !names.includes('boundary.json') ||
+      names.some((name) => name !== 'boundary.json' && name !== 'landing.json')
+    )
+      return false;
+    if (!joinBoundary.safeParse(await read(dir, 'boundary.json')).success) return false;
+    return (
+      !names.includes('landing.json') || landing.safeParse(await read(dir, 'landing.json')).success
+    );
+  };
   const publicationPending = async (branches: readonly string[], signal?: AbortSignal) => {
     const owners = new Set<string>();
     for (const branch of branches) {
@@ -1504,9 +1520,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       if (repair && !(await read(dir, `repair-${repair.generation}.json`))) return true;
       const operation = await effective(dir);
       if (!operation) {
-        // A legacy writer could claim branches before saving any journal records.
-        if (!repair && /^[a-f0-9]{64}$/.test(key) && (await recordNames(dir)).length === 0)
-          continue;
+        if (!repair && (await unpreparedMaintenanceClaim(key, dir))) continue;
         return true;
       }
       const marker = publishedBranchesName(operation);

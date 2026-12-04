@@ -1,6 +1,8 @@
-import type { Stage } from '../job/index.js';
+import type { Delivery, Stage, Status } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import type { ActivityCategory, FactoryActivity } from './model.js';
+
+type Job = Extract<Status, { kind: 'job' }>;
 
 // Only CI-repair-origin delivery is instrumented here, not general delivery categories.
 const responsibility: Partial<Record<Stage, { category: ActivityCategory; reason: string }>> = {
@@ -11,23 +13,10 @@ const responsibility: Partial<Record<Stage, { category: ActivityCategory; reason
 export function managedRepairs(input: ScheduleSnapshot): FactoryActivity['items'][number][] {
   return input.jobs.flatMap((job) => {
     if (job.kind !== 'job') return [];
-    const control = input.localWork.find((work) => work.intent?.id === job.intent.id)?.control;
     const delivery = job.delivery;
-    const current = delivery?.ciRepair ? responsibility[delivery.stage] : undefined;
-    if (
-      !current ||
-      !delivery ||
-      delivery.ready ||
-      delivery.landed ||
-      delivery.active === false ||
-      control?.cancelled ||
-      control?.released ||
-      control?.retirement ||
-      !input.state.admissions.some((admission) => admission.issue === job.intent.issue) ||
-      job.execution.kind !== 'found' ||
-      job.execution.question ||
-      !['running', 'preparing', 'starting'].includes(job.execution.status)
-    )
+    if (!activeRepairDelivery(delivery)) return [];
+    const current = responsibility[delivery.stage];
+    if (!current || !repairRetainsAuthority(input, job) || !repairExecuting(job.execution))
       return [];
     return [
       {
@@ -42,4 +31,28 @@ export function managedRepairs(input: ScheduleSnapshot): FactoryActivity['items'
       },
     ];
   });
+}
+
+function activeRepairDelivery(delivery: Delivery | undefined): delivery is Delivery {
+  return Boolean(
+    delivery?.ciRepair && !delivery.ready && !delivery.landed && delivery.active !== false
+  );
+}
+
+function repairRetainsAuthority(input: ScheduleSnapshot, job: Job) {
+  const control = input.localWork.find((work) => work.intent?.id === job.intent.id)?.control;
+  return (
+    !control?.cancelled &&
+    !control?.released &&
+    !control?.retirement &&
+    input.state.admissions.some((admission) => admission.issue === job.intent.issue)
+  );
+}
+
+function repairExecuting(execution: Job['execution']) {
+  return (
+    execution.kind === 'found' &&
+    !execution.question &&
+    ['running', 'preparing', 'starting'].includes(execution.status)
+  );
 }

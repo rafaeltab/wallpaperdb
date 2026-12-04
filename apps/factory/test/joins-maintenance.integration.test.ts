@@ -1733,14 +1733,16 @@ it.each(['review', 'publication', 'ci'] as const)(
 );
 
 it.each([
-  { retired: false, pending: false },
-  { retired: true, pending: false },
-  { retired: false, pending: true },
-  { retired: true, pending: true },
+  { retired: false, pending: false, liveCiPolicy: false },
+  { retired: true, pending: false, liveCiPolicy: false },
+  { retired: false, pending: true, liveCiPolicy: false },
+  { retired: true, pending: true, liveCiPolicy: false },
+  { retired: true, pending: false, liveCiPolicy: true },
 ])(
   'admits owned CI repair across authenticated target retirement: %j',
-  async ({ retired, pending }) => {
-    const f = await fixture({ groups: true });
+  async ({ retired, pending, liveCiPolicy }) => {
+    let ignored: readonly string[] = [];
+    const f = await fixture({ groups: true, ignoredCiChecks: Effect.sync(() => ignored) });
     try {
       reuseGitAncestry(f.host.repository);
       await Effect.runPromise(required(f.issues.prepare)(5));
@@ -1821,9 +1823,23 @@ it.each([
       expect(observed).toMatchObject({ ready: false, ci: { failed: true } });
       if (observed.kind !== 'found') throw new Error('Missing current publication');
       expect(observed.manualRecovery).not.toBe(true);
+      const failingNames = liveCiPolicy ? observed.ci?.failingNames : undefined;
+      if (liveCiPolicy && !failingNames?.length) throw new Error('Missing failing check names');
+      const reserve = () =>
+        Effect.runPromise(
+          required(f.reopen().repairReplay)(
+            intent,
+            before.commit,
+            undefined,
+            undefined,
+            failingNames
+          )
+        );
       const root = join(f.host.directory, 'joins');
       const original = (await readdir(root)).find((value) => /^[a-f0-9]{64}$/.test(value));
       if (!original) throw new Error('Missing operation');
+      const comparisonRows = async () =>
+        (await readdir(join(root, original))).filter((value) => value.startsWith('comparison-'));
       if (retired) {
         const successor = createHash('sha256')
           .update(JSON.stringify([4, 6]))
@@ -1837,18 +1853,18 @@ it.each([
             .map((name) => Number(name.match(/\d+/)?.[0]));
           const name = join(claims, `writer-${Math.max(...ordinals) + 1}.json`);
           await writeFile(name, JSON.stringify({ key: successor }));
-          expect(
-            await Effect.runPromise(required(f.reopen().repairReplay)(intent, before.commit))
-          ).toBe(false);
-          expect(
-            (await readdir(join(root, original))).filter((value) => value.startsWith('comparison-'))
-          ).toEqual([]);
+          expect(await reserve()).toBe(false);
+          expect(await comparisonRows()).toEqual([]);
           await unlink(name);
         }
       }
-      expect(
-        await Effect.runPromise(required(f.reopen().repairReplay)(intent, before.commit))
-      ).toBe(true);
+      if (failingNames) {
+        ignored = failingNames;
+        expect(await reserve()).toBe(false);
+        expect(await comparisonRows()).toEqual([]);
+        ignored = [];
+      }
+      expect(await reserve()).toBe(true);
       if (retired) {
         const bindingPath = join(root, original, 'comparison-initial.json');
         const bindingBytes = await readFile(bindingPath, 'utf8');
@@ -1860,9 +1876,7 @@ it.each([
         });
         await writeFile(bindingPath, bindingBytes);
       }
-      expect(
-        await Effect.runPromise(required(f.reopen().repairReplay)(intent, before.commit))
-      ).toBe(true);
+      expect(await reserve()).toBe(true);
       expect(await Effect.runPromise(f.reopen().pullRequest(intent))).toMatchObject({
         commit: before.commit,
         maintenancePending: true,

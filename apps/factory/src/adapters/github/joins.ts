@@ -2922,6 +2922,25 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const boundary = await repairRequestBoundary(record, item, head, current, signal);
     return boundary ? saveRepairRequest(record, item, head, boundary) : false;
   };
+  const verifyCiRepairRequest = async (
+    record: ReplayRecord,
+    item: Intent['replay'][number],
+    head: string,
+    signal?: AbortSignal
+  ) => {
+    const operation = await selectRepairOperation(record, item, signal);
+    if (!operation) return null;
+    const selected = operation.replay.find((value) =>
+      sameReplay(value, item.issue, item.branch, head)
+    );
+    if (!selected) return null;
+    const comparison = { ...record, operation };
+    const current = await repairObservation(comparison, selected, head, undefined, signal);
+    if (!current) return null;
+    const boundary = await repairRequestBoundary(comparison, selected, head, current, signal);
+    if (!boundary || !(await repairWritersReady(operation, item.issue, signal))) return null;
+    return { operation, selected, boundary };
+  };
   const reserveCiRepair = async (
     record: ReplayRecord,
     item: Intent['replay'][number],
@@ -2929,16 +2948,9 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     canRequestRepair: RepairPolicy,
     signal?: AbortSignal
   ) => {
-    const operation = await selectRepairOperation(record, item, signal);
-    const selected = operation?.replay.find((value) =>
-      sameReplay(value, item.issue, item.branch, head)
-    );
-    if (!operation || !selected) return false;
-    const comparison = { ...record, operation };
-    const current = await repairObservation(comparison, selected, head, undefined, signal);
-    if (!current) return false;
-    const boundary = await repairRequestBoundary(comparison, selected, head, current, signal);
-    if (!boundary || !(await repairWritersReady(operation, item.issue, signal))) return false;
+    const request = await verifyCiRepairRequest(record, item, head, signal);
+    if (!request) return false;
+    const { operation, selected, boundary } = request;
     const resources = await repairResources(operation, signal);
     if (!resources) return false;
     const rows = await planRepairClaimRows(record, operation, head, resources);

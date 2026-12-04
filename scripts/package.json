@@ -18,6 +18,7 @@
 		"format:check": "biome format .",
 		"lint": "biome lint --error-on-warnings .",
 		"test:docker-queue": "cd .. && scripts/node_modules/.bin/vitest run scripts/docker-validation.test.ts",
+		"ci:readme-links": "pnpm install --filter @wallpaperdb/scripts --frozen-lockfile --ignore-scripts && node check-readme-links.ts",
 		"test:toolchain": "cd .. && scripts/node_modules/.bin/vitest run scripts/toolchain.test.ts",
 		"test:unit": "cd .. && scripts/node_modules/.bin/vitest run",
 		"test:mutation": "node mutation.ts",
@@ -38,8 +39,10 @@
 		"@biomejs/biome": "2.6.2",
 		"@types/node": "^26.0.1",
 		"@vitest/coverage-v8": "5.0.2",
+		"mdast-util-from-markdown": "2.0.2",
 		"tsx": "^4.22.4",
 		"typescript": "^5.7.2",
+		"unist-util-visit": "5.0.0",
 		"vitest": "5.0.2"
 	}
 }

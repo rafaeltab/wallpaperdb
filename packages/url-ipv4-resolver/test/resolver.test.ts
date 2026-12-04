@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import dns from 'node:dns/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { describe, expect, it, vi } from 'vitest';
 import { resolveUrlIpv4 } from '../src/index.js';
 
 const ipv4Regex = /^(25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3}$/;
@@ -25,6 +27,18 @@ describe('Resolver', () => {
     const result = await resolveUrlIpv4(given);
 
     expect(result).toMatch(ipv4Regex);
+  });
+
+  it('resolves a bare hostname whose final label contains Devanagari digits', async () => {
+    const lookup = vi.spyOn(dns, 'lookup').mockResolvedValue({ family: 4, address: '192.0.2.37' });
+    syncBuiltinESMExports();
+    try {
+      await expect(resolveUrlIpv4('host.१२')).resolves.toBe('192.0.2.37');
+      expect(lookup).toHaveBeenCalledWith('host.१२', { family: 4 });
+    } finally {
+      lookup.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 
   it.each([

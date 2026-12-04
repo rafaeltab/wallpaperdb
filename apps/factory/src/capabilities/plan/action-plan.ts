@@ -275,9 +275,8 @@ function validPull(reference: PullInput, dependsOn: readonly string[], input: Pl
         ({ pr, commit }) => pr === reference.pr && commit === reference.head
       ) ||
       input.actionPlan?.some(
-        ({ state, ...record }) =>
-          state === 'published' &&
-          'result' in record &&
+        (record) =>
+          record.state === 'published' &&
           record.result.pr === reference.pr &&
           record.result.head === reference.head
       ))

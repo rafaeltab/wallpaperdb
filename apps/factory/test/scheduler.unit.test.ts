@@ -5746,6 +5746,53 @@ const repairSource = (
   },
 });
 
+it.each([
+  { name: 'exact publication', pr: 42, head: 'c'.repeat(40), matches: true },
+  { name: 'different head', pr: 42, head: base, matches: false },
+  { name: 'different PR', pr: 43, head: 'c'.repeat(40), matches: false },
+])(
+  'checks retained rebase evidence without implementation candidates: $name',
+  async ({ pr, head, matches }) => {
+    const factory = fixture();
+    factory.setIssues([]);
+    try {
+      const current = factory.snapshot();
+      expect(
+        await factory.runtime.runPromise(
+          factory.store.save({
+            ...current,
+            revision: current.revision + 1,
+            paused: false,
+            actions: [
+              repairSource('c'.repeat(40), 'retained-publication', 'old-base', 'main', base, 0),
+            ],
+          })
+        )
+      ).toBe(true);
+      const move = {
+        id: 'later-rebase',
+        kind: 'rebase',
+        reason: 'Move the published topic to the release branch',
+        dependsOn: [],
+        topic: { kind: 'pr', pr, head },
+        destination: { kind: 'branch', branch: 'release' },
+      } satisfies ProposedAction;
+      factory.proposeActions([move]);
+      const preview = await factory.runtime.runPromise(
+        Effect.flatMap(Plan, (plan) => plan.preview())
+      );
+      expect(preview.input.maximumSelections).toBe(0);
+      expect(preview.selected).toEqual([]);
+      expect(preview.additions).toEqual(matches ? [move] : []);
+      expect(preview.rejected).toEqual(
+        matches ? [] : [{ issue: 0, reason: 'Unknown or invalid rebase input' }]
+      );
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
 it.each([false, true])(
   'queues a distinct failure after the earlier worker stops (check absent: %s)',
   async (absent) => {

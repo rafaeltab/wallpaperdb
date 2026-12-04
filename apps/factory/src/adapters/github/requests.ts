@@ -178,65 +178,12 @@ export function githubRequests(config: {
       ? budget.reserve([], 0)
       : budget.reserve(names, estimate, mutation);
     const result = await requestProcess(config.project, request, signal);
-    let exact = 0,
-      exactPages = 0,
-      malformed = false;
-    const strip = (value: unknown): unknown => {
-      if (Array.isArray(value)) return value.map(strip);
-      const root = object.safeParse(value);
-      if (!root.success) return value;
-      const data = object.safeParse(root.data.data);
-      if (!data.success || !Object.hasOwn(data.data, 'factoryRateLimit')) return value;
-      const parsed = rate.safeParse(data.data.factoryRateLimit);
-      if (!parsed.success) malformed = true;
-      else {
-        exact += parsed.data.cost;
-        exactPages++;
-      }
-      const clean = { ...data.data };
-      delete clean.factoryRateLimit;
-      return { ...root.data, data: clean };
-    };
-    const value = strip(result.value);
-    const costs = new Map<string, number>();
-    for (const response of result.responses) {
-      if (!response.resource) continue;
-      const charge = response.resource === 'graphql' ? 2 : 1;
-      costs.set(response.resource, (costs.get(response.resource) ?? 0) + charge);
-    }
-    if (exactPages) costs.set('graphql', exact);
-    if (result.failure || malformed)
-      for (const name of names) costs.set(name, Math.max(estimate, costs.get(name) ?? 0));
-    const errors = z
-      .object({
-        errors: z
-          .array(z.object({ type: z.string().optional(), message: z.string().optional() }))
-          .optional(),
-      })
-      .safeParse(value);
-    const graphErrors = errors.success ? (errors.data.errors ?? []) : [];
-    const secondary = graphErrors.some(
-      (e) =>
-        e.type === 'RATE_LIMITED' || /secondary rate limit|abuse detection/i.test(e.message ?? '')
+    const { value, accounting, charged, success, secondary, graphErrors } = accountRequestResult(
+      result,
+      names,
+      estimate,
+      entry.probe
     );
-    const responses =
-      (secondary || (result.limited && result.code !== 0)) &&
-      !result.responses.some((r) => r.remaining === 0 || [403, 429].includes(r.status))
-        ? [...result.responses, { status: 429 }]
-        : result.responses;
-    const success = result.code === 0 && !result.failure && !malformed && !graphErrors.length;
-    // A confirmed authorization failure must not throttle independent reads.
-    const accounting =
-      entry.probe && result.diagnostics.includes('permissions') && !result.limited && !secondary
-        ? responses.map((response) =>
-            response.status === 403 && response.remaining !== 0 && !response.retryAfter
-              ? { ...response, status: 200 }
-              : response
-          )
-        : responses;
-    const charged = entry.probe
-      ? new Map(accounting.flatMap(({ resource }) => (resource ? [[resource, 0]] : [])))
-      : costs;
     budget.complete(reservation, accounting, charged, success);
     if (!success) throw failure({ ...result, limited: result.limited || secondary }, graphErrors);
     return { value, oauthScopes: result.responses.at(-1)?.oauthScopes };
@@ -324,8 +271,110 @@ export function githubRequests(config: {
   });
 }
 
+type RequestProcessResult = Awaited<ReturnType<typeof requestProcess>>;
+
+function stripRequestQuota(response: unknown) {
+  let exact = 0,
+    exactPages = 0,
+    malformed = false;
+  const strip = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(strip);
+    const root = object.safeParse(value);
+    if (!root.success) return value;
+    const data = object.safeParse(root.data.data);
+    if (!data.success || !Object.hasOwn(data.data, 'factoryRateLimit')) return value;
+    const parsed = rate.safeParse(data.data.factoryRateLimit);
+    if (!parsed.success) malformed = true;
+    else {
+      exact += parsed.data.cost;
+      exactPages++;
+    }
+    const clean = { ...data.data };
+    delete clean.factoryRateLimit;
+    return { ...root.data, data: clean };
+  };
+  return { value: strip(response), exact, exactPages, malformed };
+}
+
+function requestCharges(
+  result: RequestProcessResult,
+  names: readonly string[],
+  estimate: number,
+  { exact, exactPages, malformed }: ReturnType<typeof stripRequestQuota>
+) {
+  const costs = new Map<string, number>();
+  for (const response of result.responses) {
+    if (!response.resource) continue;
+    const charge = response.resource === 'graphql' ? 2 : 1;
+    costs.set(response.resource, (costs.get(response.resource) ?? 0) + charge);
+  }
+  if (exactPages) costs.set('graphql', exact);
+  if (result.failure || malformed)
+    for (const name of names) costs.set(name, Math.max(estimate, costs.get(name) ?? 0));
+  return costs;
+}
+
+function requestGraphErrors(value: unknown) {
+  const errors = z
+    .object({
+      errors: z
+        .array(z.object({ type: z.string().optional(), message: z.string().optional() }))
+        .optional(),
+    })
+    .safeParse(value);
+  return errors.success ? (errors.data.errors ?? []) : [];
+}
+
+function rateLimitedResponses(result: RequestProcessResult, secondary: boolean) {
+  return (secondary || (result.limited && result.code !== 0)) &&
+    !result.responses.some(
+      (response) => response.remaining === 0 || [403, 429].includes(response.status)
+    )
+    ? [...result.responses, { status: 429 }]
+    : result.responses;
+}
+
+function accountingResponses(
+  result: RequestProcessResult,
+  responses: readonly RateResponse[],
+  secondary: boolean,
+  probe: boolean
+) {
+  // A confirmed authorization failure must not throttle independent reads.
+  if (!probe || !result.diagnostics.includes('permissions') || result.limited || secondary)
+    return responses;
+  return responses.map((response) =>
+    response.status === 403 && response.remaining !== 0 && !response.retryAfter
+      ? { ...response, status: 200 }
+      : response
+  );
+}
+
+function accountRequestResult(
+  result: RequestProcessResult,
+  names: readonly string[],
+  estimate: number,
+  probe: boolean
+) {
+  const quota = stripRequestQuota(result.value);
+  const costs = requestCharges(result, names, estimate, quota);
+  const graphErrors = requestGraphErrors(quota.value);
+  const secondary = graphErrors.some(
+    (error) =>
+      error.type === 'RATE_LIMITED' ||
+      /secondary rate limit|abuse detection/i.test(error.message ?? '')
+  );
+  const responses = rateLimitedResponses(result, secondary);
+  const success = result.code === 0 && !result.failure && !quota.malformed && !graphErrors.length;
+  const accounting = accountingResponses(result, responses, secondary, probe);
+  const charged = probe
+    ? new Map(accounting.flatMap(({ resource }) => (resource ? [[resource, 0]] : [])))
+    : costs;
+  return { value: quota.value, accounting, charged, success, secondary, graphErrors };
+}
+
 function failure(
-  result: Awaited<ReturnType<typeof requestProcess>>,
+  result: RequestProcessResult,
   errors: readonly { type?: string; message?: string }[] = []
 ) {
   const diagnostics = new Set([

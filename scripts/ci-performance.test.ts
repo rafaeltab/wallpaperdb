@@ -46,6 +46,72 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
 	return JSON.parse(contents.stdout);
 }
 
+it("keeps normal Vitest output and records the tests that actually ran", () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
+	const workspace = fileURLToPath(new URL("../", import.meta.url));
+	const testDirectory = join(directory, "scripts");
+	const vitest = fileURLToPath(
+		new URL("./vitest.mjs", import.meta.resolve("vitest/package.json")),
+	);
+	try {
+		mkdirSync(testDirectory);
+		writeFileSync(
+			join(testDirectory, "example.test.ts"),
+			`import { expect, test } from ${JSON.stringify(import.meta.resolve("vitest"))};
+test("passes", () => expect(true).toBe(true));
+let attempts = 0;
+test("retries", { retry: 1 }, () => expect(++attempts).toBe(2));
+test("fails", () => expect(false).toBe(true));
+test.skip("never ran", () => {});
+`,
+		);
+		const started = Date.now();
+		const result = spawnSync(
+			process.execPath,
+			[
+				vitest,
+				"run",
+				"--config",
+				join(workspace, "vitest.config.ts"),
+				"--root",
+				directory,
+				"--coverage.enabled=false",
+				"scripts/example.test.ts",
+			],
+			{
+				cwd: workspace,
+				encoding: "utf8",
+				timeout: 30_000,
+				env: {
+					...process.env,
+					CI_PERFORMANCE_TEST_CAPTURE_DIR: directory,
+				},
+			},
+		);
+		expect(result.status, result.stderr).toBe(1);
+		expect(result.stdout).toMatch(/1 failed/);
+		const events = readFileSync(join(directory, "vitest-tests.jsonl"), "utf8")
+			.trimEnd()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(events).toMatchObject([
+			{ title: "passes", outcome: "passed", retry_count: 0 },
+			{ title: "retries", outcome: "passed", retry_count: 1 },
+			{ title: "fails", outcome: "failed", retry_count: 0 },
+		]);
+		for (const event of events) {
+			expect(event.file).toBe("scripts/example.test.ts");
+			expect(event.worker).toBeGreaterThan(0);
+			expect(event.start_ms).toBeGreaterThanOrEqual(started);
+			expect(event.start_ms + event.duration_ms).toBeLessThanOrEqual(
+				Date.now(),
+			);
+		}
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
 async function finishWithJobApi(
 	directory: string,
 	reply: (response: ServerResponse) => void,

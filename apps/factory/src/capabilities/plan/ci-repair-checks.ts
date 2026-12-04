@@ -1,14 +1,15 @@
 import { Effect } from 'effect';
-import type { Unavailable } from '../../capabilities/job/index.js';
-import type { CiRepairChecks } from '../../capabilities/plan/index.js';
-import type {
-  PublishedRebase,
-  RebaseHosting,
-  RebaseSource,
-} from '../../capabilities/rebase/index.js';
-import { eligibleChecks, usableChecks } from './checks.js';
+import type { Unavailable } from '../job/index.js';
+import type { CiRepairChecks } from './contract.js';
+import {
+  isCheckApplicable,
+  usableChecks,
+  type PublishedRebase,
+  type RebaseHosting,
+  type RebaseSource,
+} from '../rebase/index.js';
 
-export function githubCiRepairChecks(
+export function ciRepairChecks(
   hosting: Pick<RebaseHosting, 'observe'>,
   source: Pick<RebaseSource, 'boundary' | 'remoteHead'>,
   ignoredChecks: Effect.Effect<readonly string[], Unavailable>
@@ -44,13 +45,13 @@ export function githubCiRepairChecks(
         return superseded;
       const ignored = yield* ignoredChecks;
       const passing = usableChecks(current.checks, [], ignored);
-      const failures = observedFailures.filter((name) => !ignored.includes(name));
+      const failures = observedFailures.filter((name) => isCheckApplicable(name, ignored));
       if (passing)
         return {
           kind: 'passing',
           head,
-          checks: eligibleChecks(current.checks, ignored)
-            .filter(({ state }) => state === 'passed')
+          checks: current.checks
+            .filter(({ name, state }) => state === 'passed' && isCheckApplicable(name, ignored))
             .map(({ name }) => name),
           ignored,
           rawFailure,
@@ -70,7 +71,7 @@ export function githubCiRepairChecks(
           } as const);
     }).pipe(
       Effect.tapError((error) => Effect.logError(error)),
-      Effect.withSpan('factory.github.observe-ci-repair')
+      Effect.withSpan('factory.plan.observe-ci-repair')
     );
   return { observe: inspect };
 }

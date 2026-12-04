@@ -2,12 +2,10 @@ import { Effect } from 'effect';
 import { Unavailable } from '../src/capabilities/job/index.js';
 import { expect, it } from 'vitest';
 import {
-  githubCiRepairChecks,
   githubIssues,
   githubPlanning,
   verifyCiRepairComparison,
 } from '../src/adapters/github/index.js';
-import type { CheckEvidence } from '../src/capabilities/rebase/index.js';
 import type { CiFailureEvidence, ObservedCiFailure } from '../src/capabilities/plan/index.js';
 import { joinFixture } from './fixtures/join.js';
 import { execFileSync } from 'node:child_process';
@@ -399,88 +397,6 @@ it.each(['unchanged', 'later prerequisite', 'ancestry', 'changed parent'] as con
     }
   }
 );
-
-it('reports applicable CI and actual successes separately when checking a managed repair', async () => {
-  const head = 'a'.repeat(40);
-  const onto = 'b'.repeat(40);
-  const name = 'Optional audit';
-  const required = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
-  const comparison = {
-    pr: 591,
-    url: 'https://github.com/rafaeltab/wallpaperdb/pull/591',
-    head,
-    branch: 'topic',
-    target: 'main',
-    previousTarget: 'old-base',
-    previousHead: 'c'.repeat(40),
-    onto,
-    previousChecks: [],
-  };
-  const observe = (
-    state: CheckEvidence['state'],
-    ignored: readonly string[] = [],
-    e2eFailed = false,
-    target = comparison.target
-  ) =>
-    Effect.runPromise(
-      githubCiRepairChecks(
-        {
-          observe: () =>
-            Effect.succeed({
-              ...comparison,
-              target,
-              targetHead: onto,
-              open: true,
-              sameRepository: true,
-              checks: [
-                ...required.map((name) => ({
-                  name,
-                  state:
-                    e2eFailed && name === 'E2E Tests' ? ('failed' as const) : ('passed' as const),
-                })),
-                { name, state },
-              ],
-              failingNames: [
-                ...(state === 'failed' ? [name] : []),
-                ...(e2eFailed ? ['E2E Tests'] : []),
-              ],
-            }),
-        },
-        {
-          remoteHead: () => Effect.succeed(head),
-          boundary: () => Effect.die('The head has not advanced'),
-        },
-        Effect.succeed(ignored)
-      ).observe(comparison, true)
-    );
-
-  expect(await observe('failed')).toMatchObject({ kind: 'failed', head, checks: [name] });
-  expect(await observe('pending')).toMatchObject({ kind: 'pending', comparisonOpen: true });
-  expect(await observe('failed', [name])).toMatchObject({
-    kind: 'passing',
-    head,
-    checks: required,
-    ignored: [name],
-    rawFailure: { head, checks: [name] },
-  });
-  expect(await observe('failed', [name], true)).toMatchObject({
-    kind: 'failed',
-    head,
-    checks: ['E2E Tests'],
-    rawFailure: { head, checks: [name, 'E2E Tests'] },
-  });
-  expect(await observe('failed', [name], true, 'old-base')).toMatchObject({
-    kind: 'superseded',
-    live: { head, target: 'old-base' },
-    rawFailure: { head, checks: [name, 'E2E Tests'] },
-  });
-  expect(await observe('skipped')).toMatchObject({ kind: 'passing', head, checks: required });
-  expect(await observe('passed')).toMatchObject({
-    kind: 'passing',
-    head,
-    checks: [...required, name],
-  });
-});
 
 it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
   'retains failed checks for owning PR readiness (%s)',

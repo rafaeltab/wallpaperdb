@@ -396,6 +396,87 @@ export async function t3Observations(config: {
     metadataReady = false;
     let staged: Map<string, Shell> | undefined;
     let sequence = metadataSequence;
+    const updateSequence = z.number().int().nonnegative();
+    const inventoryItem = z.object({ kind: z.string() }).passthrough();
+
+    const stageRow = (rows: Map<string, Shell>, row: Shell, incoming: number) => {
+      if (incoming < (metadataVersions.get(row.id) ?? -1)) return;
+      rows.set(row.id, row);
+      metadataVersions.set(row.id, incoming);
+    };
+    const stageSnapshot = (item: z.infer<typeof inventoryItem>) => {
+      if (item.resolvedRepositoryIdentityRoots !== undefined) return false;
+      const snapshot = z
+        .object({
+          snapshotSequence: updateSequence,
+          threads: z.array(shell),
+          archivedThreads: z.array(shell),
+        })
+        .parse(item.snapshot);
+      if (snapshot.snapshotSequence < metadataSequence)
+        throw new ObservationUnknown('Obsolete T3 inventory');
+      staged = new Map(metadata);
+      const rows = [...snapshot.threads, ...snapshot.archivedThreads];
+      const present = new Set(rows.map((row) => row.id));
+      for (const row of metadata.values()) {
+        if (!present.has(row.id) && row.archivedAt == null)
+          stageRow(staged, { ...row, observationMissing: true }, snapshot.snapshotSequence);
+      }
+      for (const row of rows) stageRow(staged, row, snapshot.snapshotSequence);
+      sequence = snapshot.snapshotSequence;
+      return true;
+    };
+    const stageUpdate = (item: z.infer<typeof inventoryItem>) => {
+      const update = shell.parse(item.thread);
+      const incoming = updateSequence.parse(item.sequence);
+      if (incoming <= sequence) return false;
+      staged ??= new Map(metadata);
+      stageRow(staged, update, incoming);
+      sequence = incoming;
+      return true;
+    };
+    const stageRemoval = async (item: z.infer<typeof inventoryItem>) => {
+      const incoming = updateSequence.parse(item.sequence);
+      if (incoming <= sequence) return false;
+      // The installed shell reports archived changes as active removals.
+      // Refine that identity through metadata, never an unrelated transcript.
+      const id = z.string().parse(item.threadId);
+      const family = z.object({ snapshotSequence: updateSequence, threads: z.array(shell) }).parse(
+        await t3ReadRpc({
+          origin: config.origin,
+          token: credential.token,
+          signal: lifetime(credential, stop.signal),
+          method: 'orchestration.getThreadFamily',
+          payload: { threadId: id },
+        })
+      );
+      staged ??= new Map(metadata);
+      const removed = metadata.get(id);
+      if (removed && !family.threads.some((row) => row.id === id))
+        stageRow(staged, { ...removed, observationMissing: true }, incoming);
+      for (const row of family.threads) stageRow(staged, row, family.snapshotSequence);
+      sequence = incoming;
+      return true;
+    };
+    const advanceProject = (item: z.infer<typeof inventoryItem>) => {
+      const incoming = updateSequence.parse(item.sequence);
+      if (incoming <= sequence) return false;
+      sequence = incoming;
+      return true;
+    };
+    const stageItem = (item: z.infer<typeof inventoryItem>) => {
+      switch (item.kind) {
+        case 'snapshot':
+          return stageSnapshot(item);
+        case 'thread.updated':
+          return stageUpdate(item);
+        case 'project.updated':
+        case 'project.removed':
+          return advanceProject(item);
+        default:
+          throw new ObservationUnknown('Unsupported T3 inventory update');
+      }
+    };
     try {
       await t3Subscription({
         origin: config.origin,
@@ -416,96 +497,14 @@ export async function t3Observations(config: {
             let changed = false;
             let synchronized = metadataReady;
             for (const raw of values) {
-              const item = z.object({ kind: z.string() }).passthrough().parse(raw);
-              if (item.kind === 'snapshot') {
-                if (item.resolvedRepositoryIdentityRoots !== undefined) continue;
-                const snapshot = z
-                  .object({
-                    snapshotSequence: z.number().int().nonnegative(),
-                    threads: z.array(shell),
-                    archivedThreads: z.array(shell),
-                  })
-                  .parse(item.snapshot);
-                if (snapshot.snapshotSequence < metadataSequence)
-                  throw new ObservationUnknown('Obsolete T3 inventory');
-                staged = new Map(metadata);
-                const present = new Set(
-                  [...snapshot.threads, ...snapshot.archivedThreads].map((row) => row.id)
-                );
-                for (const row of metadata.values())
-                  if (
-                    !present.has(row.id) &&
-                    row.archivedAt == null &&
-                    snapshot.snapshotSequence >= (metadataVersions.get(row.id) ?? -1)
-                  ) {
-                    staged.set(row.id, { ...row, observationMissing: true });
-                    metadataVersions.set(row.id, snapshot.snapshotSequence);
-                  }
-                for (const row of [...snapshot.threads, ...snapshot.archivedThreads]) {
-                  if (snapshot.snapshotSequence >= (metadataVersions.get(row.id) ?? -1)) {
-                    staged.set(row.id, row);
-                    metadataVersions.set(row.id, snapshot.snapshotSequence);
-                  }
-                }
-                sequence = snapshot.snapshotSequence;
-                changed = true;
-              } else if (item.kind === 'synchronized') {
+              const item = inventoryItem.parse(raw);
+              if (item.kind === 'synchronized') {
                 synchronized = true;
-              } else if (item.kind === 'thread.updated') {
-                const update = shell.parse(item.thread);
-                const incoming = z.number().int().nonnegative().parse(item.sequence);
-                if (incoming <= sequence) continue;
-                staged ??= new Map(metadata);
-                if (incoming >= (metadataVersions.get(update.id) ?? -1)) {
-                  staged.set(update.id, update);
-                  metadataVersions.set(update.id, incoming);
-                }
-                sequence = incoming;
-                changed = true;
               } else if (item.kind === 'thread.removed') {
-                // The installed shell reports archived changes as active removals.
-                // Refine that identity through metadata, never an unrelated transcript.
-                const incoming = z.number().int().nonnegative().parse(item.sequence);
-                if (incoming > sequence) {
-                  const family = z
-                    .object({
-                      snapshotSequence: z.number().int().nonnegative(),
-                      threads: z.array(shell),
-                    })
-                    .parse(
-                      await t3ReadRpc({
-                        origin: config.origin,
-                        token: credential.token,
-                        signal: lifetime(credential, stop.signal),
-                        method: 'orchestration.getThreadFamily',
-                        payload: { threadId: z.string().parse(item.threadId) },
-                      })
-                    );
-                  staged ??= new Map(metadata);
-                  const removed = metadata.get(z.string().parse(item.threadId));
-                  if (
-                    removed &&
-                    !family.threads.some((row) => row.id === removed.id) &&
-                    incoming >= (metadataVersions.get(removed.id) ?? -1)
-                  ) {
-                    staged.set(removed.id, { ...removed, observationMissing: true });
-                    metadataVersions.set(removed.id, incoming);
-                  }
-                  for (const row of family.threads)
-                    if (family.snapshotSequence >= (metadataVersions.get(row.id) ?? -1)) {
-                      staged.set(row.id, row);
-                      metadataVersions.set(row.id, family.snapshotSequence);
-                    }
-                  sequence = incoming;
-                  changed = true;
-                }
-              } else if (item.kind === 'project.updated' || item.kind === 'project.removed') {
-                const incoming = z.number().int().nonnegative().parse(item.sequence);
-                if (incoming > sequence) {
-                  sequence = incoming;
-                  changed = true;
-                }
-              } else throw new ObservationUnknown('Unsupported T3 inventory update');
+                changed = (await stageRemoval(item)) || changed;
+              } else {
+                changed = stageItem(item) || changed;
+              }
             }
             if (changed || staged) {
               const next = staged ?? new Map(metadata);

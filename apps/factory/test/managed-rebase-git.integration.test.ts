@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Deferred, Effect, Fiber } from 'effect';
@@ -54,6 +54,47 @@ it('replays only the topic suffix in an isolated worktree', async () => {
   expect(await git(['diff', '--name-only', main, result.head])).toBe('new-base\ntopic');
   expect(await git(['rev-parse', 'HEAD'])).toBe(onto);
   expect(await git(['rev-parse', 'topic'])).toBe(expectedHead);
+  expect(await git(['worktree', 'list', '--porcelain'])).not.toContain('detached');
+});
+
+it('honors a rejecting pre-rebase hook and cleans up the isolated worktree', async () => {
+  const { git, boundary, expectedHead, onto, project, source } = await repository();
+  const hooks = join(project, '.git', 'hooks');
+  await git(['config', 'core.hooksPath', hooks]);
+  await writeFile(
+    join(hooks, 'pre-rebase'),
+    '#!/bin/sh\necho "replay denied by checkout policy" >&2\nexit 1\n',
+    { mode: 0o700 }
+  );
+
+  const failure = await Effect.runPromise(
+    Effect.flip(source.replay({ boundary, expectedHead, onto }))
+  );
+  expect(failure).toMatchObject({
+    operation: 'replay-topic',
+    cause: { stderr: expect.stringContaining('replay denied by checkout policy') },
+  });
+  expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(expectedHead);
+  expect(await git(['worktree', 'list', '--porcelain'])).not.toContain('detached');
+});
+
+it('honors configured commit signing during replay', async () => {
+  const { git, boundary, expectedHead, onto, project, source } = await repository();
+  const signer = join(project, '.git', 'test-signer');
+  await writeFile(signer, '#!/bin/sh\nprintf invoked > "$0.invoked"\nexit 1\n', { mode: 0o700 });
+  await git(['config', 'gpg.format', 'openpgp']);
+  await git(['config', 'gpg.openpgp.program', signer]);
+  await git(['config', 'commit.gpgSign', 'true']);
+
+  const failure = await Effect.runPromise(
+    Effect.flip(source.replay({ boundary, expectedHead, onto }))
+  );
+  expect(failure).toMatchObject({
+    operation: 'replay-topic',
+    cause: { stderr: expect.stringContaining('gpg failed to sign') },
+  });
+  expect(await readFile(`${signer}.invoked`, 'utf8')).toBe('invoked');
+  expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(expectedHead);
   expect(await git(['worktree', 'list', '--porcelain'])).not.toContain('detached');
 });
 

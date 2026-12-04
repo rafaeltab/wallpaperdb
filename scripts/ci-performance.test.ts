@@ -800,6 +800,102 @@ it("keeps collected runner data when the GitHub job response is truncated", asyn
 	}
 });
 
+async function startDockerFixture(directory: string, socket: string) {
+	const envFile = join(directory, "env");
+	await promisify(execFile)(
+		"python3",
+		["-B", capture, "start", "full", "--docker-runtime"],
+		{
+			timeout: 5000,
+			env: {
+				...process.env,
+				RUNNER_TEMP: directory,
+				GITHUB_ENV: envFile,
+				DOCKER_HOST: `unix://${socket}`,
+				DOCKER_CONTEXT: undefined,
+			},
+		},
+	);
+	return readCommandFile(envFile, "CI_PERFORMANCE_CAPTURE_DIR");
+}
+
+it.each([
+	{ daemon: "idle", reachable: true },
+	{ daemon: "unavailable", reachable: false },
+])(
+	"distinguishes an $daemon Docker Engine without losing runner data",
+	async ({ reachable }) => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-docker-runtime-"));
+		const socket = join(directory, "engine.sock");
+		let listed = false;
+		const engine = createServer((request, response) => {
+			const path = request.url?.replace(/^\/v[\d.]+/, "");
+			response.setHeader("Content-Type", "application/json");
+			if (path?.startsWith("/events?")) {
+				response.flushHeaders();
+			} else if (path === "/containers/json") {
+				listed = true;
+				response.end("[]");
+			} else {
+				response.writeHead(404).end();
+			}
+		});
+		try {
+			if (reachable) {
+				await new Promise<void>((resolve, reject) => {
+					engine.once("error", reject);
+					engine.listen(socket, resolve);
+				});
+			}
+			const captureDir = await startDockerFixture(directory, socket);
+			await expect
+				.poll(
+					() => {
+						const samples = join(captureDir, "runner-samples.jsonl");
+						return (
+							existsSync(samples) &&
+							readFileSync(samples, "utf8").endsWith("\n") &&
+							(!reachable ||
+								(listed && existsSync(join(captureDir, "docker-events.jsonl"))))
+						);
+					},
+					{ timeout: 3500 },
+				)
+				.toBe(true);
+			const { files, stdout } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{
+					CI_PERFORMANCE_CAPTURE_DIR: captureDir,
+					CAPTURE_DOCKER_RUNTIME: "true",
+				},
+			);
+			const status = reachable ? "available" : "missing";
+			expect(files["manifest.json"].sources).toMatchObject({
+				"runner-metadata.json": "available",
+				"runner-samples.jsonl": "available",
+				"docker-events.jsonl": status,
+				"docker-samples.jsonl": status,
+			});
+			const rows = reachable ? [] : undefined;
+			expect(files["docker-events.jsonl"]).toEqual(rows);
+			expect(files["docker-samples.jsonl"]).toEqual(rows);
+			if (!reachable) {
+				expect(stdout).toContain(
+					"Docker runtime source docker-events.jsonl is missing.",
+				);
+				expect(stdout).toContain(
+					"Docker runtime source docker-samples.jsonl is missing.",
+				);
+			}
+		} finally {
+			engine.closeAllConnections();
+			engine.close();
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
 it.each([
 	{ stream: "through teardown", interrupted: false },
 	{ stream: "after an interruption", interrupted: true },
@@ -867,22 +963,7 @@ it.each([
 				engine.once("error", reject);
 				engine.listen(socket, resolve);
 			});
-			const envFile = join(directory, "env");
-			await promisify(execFile)(
-				"python3",
-				["-B", capture, "start", "full", "--docker-runtime"],
-				{
-					timeout: 5000,
-					env: {
-						...process.env,
-						RUNNER_TEMP: directory,
-						GITHUB_ENV: envFile,
-						DOCKER_HOST: `unix://${socket}`,
-						DOCKER_CONTEXT: undefined,
-					},
-				},
-			);
-			const captureDir = readCommandFile(envFile, "CI_PERFORMANCE_CAPTURE_DIR");
+			const captureDir = await startDockerFixture(directory, socket);
 			await expect
 				.poll(
 					() => {

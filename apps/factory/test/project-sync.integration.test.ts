@@ -103,6 +103,7 @@ function githubFixture(directory: string) {
     now: Date.parse('2026-11-13T12:01:00Z'),
     details: 0,
     failDetails: false,
+    nullDetails: new Set<number>(),
     failRelationships: false,
     pagination: 'complete',
     sync: () => Effect.runPromise(source().read()),
@@ -145,7 +146,7 @@ function githubFixture(directory: string) {
         if (query.includes('body state')) {
           fixture.details++;
           if (fixture.failDetails) throw new Error('Detail collection failed');
-          entries.push([`i${number}`, value]);
+          entries.push([`i${number}`, fixture.nullDetails.has(number) ? null : value]);
         } else if (query.includes('blockedBy')) {
           if (fixture.failRelationships) throw new Error('Relationship collection failed');
           entries.push([
@@ -442,17 +443,55 @@ it('refreshes shared label and project presentation when neither update timestam
   });
 });
 
-it('rechecks details captured before timestamps settle even when both markers stay unchanged', async () => {
-  await withSource(async (fixture) => {
-    fixture.now = Date.parse(timestamp) + 1000;
-    expect((await fixture.sync()).issues[0]?.title).toBe('First requirements');
-    fixture.issues.set(1, {
-      ...issueFixture(),
-      title: 'Changed within the same timestamp',
-      body: 'Requirements changed before the update marker settled',
+it.each(['item', 'content'])(
+  'reuses details only after the later %s timestamp settles',
+  async (later) => {
+    await withSource(async (fixture) => {
+      const newer = '2026-11-13T12:00:30Z';
+      const initial = { ...issueFixture(), updatedAt: later === 'content' ? newer : timestamp };
+      fixture.issues.set(1, initial);
+      fixture.members = [
+        { ...projectMember(initial), updatedAt: later === 'item' ? newer : timestamp },
+      ];
+      fixture.now = Date.parse('2026-11-13T12:01:00Z');
+      expect((await fixture.sync()).issues[0]?.title).toBe('First requirements');
+
+      fixture.issues.set(1, { ...initial, title: 'Changed before the marker settled' });
+      fixture.now = Date.parse('2026-11-13T12:01:30Z');
+      expect((await fixture.sync()).issues[0]?.title).toBe('Changed before the marker settled');
+
+      fixture.issues.set(1, { ...initial, title: 'Unadvertised provider value' });
+      fixture.now++;
+      expect((await fixture.sync()).issues[0]?.title).toBe('Changed before the marker settled');
+      expect(fixture.details).toBe(2);
     });
-    fixture.now += 300_001;
-    expect((await fixture.sync()).issues[0]?.title).toBe('Changed within the same timestamp');
+  }
+);
+
+it('discards earlier issue details when a later alias in the same response is null', async () => {
+  await withSource(async (fixture) => {
+    fixture.issues.set(2, issueFixture(2));
+    fixture.members.push(projectMember(issueFixture(2)));
+    expect((await fixture.sync()).issues.map(({ number }) => number)).toEqual([1, 2]);
+
+    const updatedAt = '2026-11-13T12:00:10Z';
+    const first = { ...issueFixture(), updatedAt, title: 'Detail from failed collection' };
+    const second = { ...issueFixture(2), updatedAt, title: 'Second issue changed' };
+    fixture.issues.set(1, first);
+    fixture.issues.set(2, second);
+    fixture.members = [projectMember(first), projectMember(second)];
+    fixture.now += 60_000;
+    fixture.nullDetails.add(2);
+    await expect(fixture.sync()).rejects.toMatchObject({ _tag: 'Unavailable' });
+    expect(fixture.details).toBe(4);
+
+    fixture.nullDetails.clear();
+    fixture.issues.set(1, { ...first, title: 'Detail from successful retry' });
+    expect((await fixture.sync()).issues.map(({ title }) => title)).toEqual([
+      'Detail from successful retry',
+      'Second issue changed',
+    ]);
+    expect(fixture.details).toBe(6);
   });
 });
 

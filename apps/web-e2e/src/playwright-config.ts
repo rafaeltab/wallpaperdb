@@ -1,5 +1,10 @@
-import { devices, type PlaywrightTestConfig } from "@playwright/test";
+import {
+  devices,
+  type PlaywrightTestConfig,
+  type ReporterDescription,
+} from "@playwright/test";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { BASE_USER_AUTH, resolveAuthStorageStatePath } from "./auth-state.ts";
 import { buildWebE2EBaseUrl } from "./environment-contract.ts";
@@ -23,6 +28,7 @@ export function buildWebE2EConfig(
 > {
   const authSetupProjectName = `setup:${BASE_USER_AUTH.name}`;
   const artifacts = env.E2E_ARTIFACTS_DIR;
+  const captureDirectory = env.CI_PERFORMANCE_TEST_CAPTURE_DIR;
 
   const httpBaseUrl = new URL(buildWebE2EBaseUrl(env));
   httpBaseUrl.protocol = "http:";
@@ -58,6 +64,16 @@ export function buildWebE2EConfig(
             : "playwright-report",
         },
       ],
+      ...(captureDirectory
+        ? [
+            [
+              fileURLToPath(
+                new URL("./playwright-test-executions.ts", import.meta.url),
+              ),
+              { directory: captureDirectory },
+            ] satisfies ReporterDescription,
+          ]
+        : []),
     ],
     use: {
       baseURL: buildWebE2EBaseUrl(env),

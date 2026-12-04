@@ -11,6 +11,10 @@
 		"./defaults": {
 			"types": "./src/defaults.ts",
 			"import": "./dist/defaults.js"
+		},
+		"./test-executions": {
+			"types": "./src/test-executions.ts",
+			"import": "./dist/test-executions.js"
 		}
 	},
 	"scripts": {

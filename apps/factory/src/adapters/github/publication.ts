@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
 import {
+  type Intent,
   type Issues,
   type PullRequestObservation,
   Unavailable,
@@ -62,11 +63,13 @@ interface KnownPublication {
   readonly owningHeads?: readonly string[];
 }
 
+type GitHubRead = (args: string[], signal?: AbortSignal) => Promise<unknown>;
+type PublicationPurpose = Parameters<Issues['pullRequest']>[1];
 type ReceivedPublication = { value: unknown; revision?: number };
 type ReadPublication = (args: string[], signal: AbortSignal) => Promise<ReceivedPublication>;
 
 export function publication(
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  gh: GitHubRead,
   base: string,
   known?: KnownPublication,
   ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([]),
@@ -98,125 +101,198 @@ export function publication(
               urls: [...new Set(managed.map(({ url }) => url))],
             })
           : findPublications(receive, intent.branch, base, known, fields, signal));
-        if (!prs) return { kind: 'ambiguous' as const };
-        if (prs.length === 0) return { kind: 'absent' as const };
-        if (prs.length !== 1) return { kind: 'ambiguous' as const };
-        const received = prs[0];
-        const target = comparisonSchema.parse(received.value);
-        const rebase = managed.find(({ url }) => url === target.url);
-        if (!matches(target, intent.branch)) return { kind: 'ambiguous' as const };
-        const targetChanged = unexpectedTarget(target, base, rebase ?? known);
-        if (purpose && targetChanged) return { kind: 'ambiguous' as const };
-        const number = z
-          .number()
-          .int()
-          .positive()
-          .safe()
-          .parse(Number(pullUrl.exec(target.url)?.[1]));
-        const lineageFor = (snapshots: readonly PublishedRebase[]) =>
-          rebaseLineage(snapshots, {
-            pr: number,
-            branch: intent.branch,
-            head: target.headRefOid,
-            target: target.baseRefName,
-          });
-        const initialLineage = lineageFor(rebases);
-        const comparisonBase = initialLineage[0]?.target ?? base;
-        const identity = {
-          kind: 'found' as const,
-          ...(intent.actionId || purpose || initialLineage.length ? { number } : {}),
-          url: target.url,
-          commit: target.headRefOid,
-          base: target.baseRefName,
-        };
-        if (purpose === 'comparison')
-          return target.state !== 'CLOSED' && target.baseRefName === comparisonBase
-            ? { ...identity, ready: false, landed: false }
-            : { kind: 'ambiguous' as const };
-        if (purpose === 'landing') {
-          const landing = await observeLanding(gh, target, intent.issue, signal);
-          return {
-            ...identity,
-            ready: false,
-            ...landing,
-            comparisonTargetMatched: landing.landed && target.baseRefName === comparisonBase,
-          };
-        }
-        const pr = schema.parse(received.value);
-        const failed =
-          pr.state === 'OPEN'
-            ? pr.statusCheckRollup
-                .filter(ciFailed)
-                .map((check) => ('name' in check ? check.name : check.context))
-            : [];
-        const observedAtRevision = received.revision;
-        const recordFailure = () =>
-          ciEvidence.record && failed.length
-            ? runInContext(
-                ciEvidence.record({
-                  pr: number,
-                  url: pr.url,
-                  head: pr.headRefOid,
-                  branch: pr.headRefName,
-                  target: pr.baseRefName,
-                  checks: failed,
-                  ...(observedAfterRevision !== undefined && { observedAfterRevision }),
-                  ...(observedAtRevision !== undefined && { observedAtRevision }),
-                }),
-                signal
-              )
-            : Promise.resolve(undefined);
-        if (targetChanged) {
-          await recordFailure();
-          return { kind: 'ambiguous' as const };
-        }
-        const ignoredAtStart = await runInContext(ignoredCiChecks, signal);
-        const workflow = await observeWorkflowJobs(
-          pr.headRefOid,
-          eligibleChecks(pr.statusCheckRollup, ignoredAtStart),
-          gh,
-          signal
-        );
-        const landing = await observeLanding(gh, pr, intent.issue, signal);
-        const recorded = await recordFailure();
-        // Provider reads may outlive a settings save. Use the same rules as the recorder.
-        const evidence =
-          recorded ?? (ciEvidence.read ? await runInContext(ciEvidence.read, signal) : undefined);
-        const staleComparison = supersededCiComparison(evidence, number, pr, observedAfterRevision);
-        const lineage = evidence?.managedRebases
-          ? lineageFor(evidence.managedRebases)
-          : initialLineage;
-        const latest = lineage[0];
-        const reviewedCommit = reviewedLineageCommit(lineage, known, target.url);
-        const ignored = evidence?.ignored ?? (await runInContext(ignoredCiChecks, signal));
-        const { checks, failingNames, passed } = publicationChecks(
-          pr,
-          number,
-          failed,
-          ignored,
-          evidence,
-          observedAfterRevision
-        );
-        const manual = publicationManual(pr, latest?.target ?? base, landing.landed);
-        return {
-          ...identity,
-          ...managedPublicationFields(number, latest, reviewedCommit, staleComparison),
-          mergeability: publicationMergeability(pr.mergeable),
-          ci: {
-            failed: failingNames.length > 0,
-            failingNames,
-            progress: checkProgress(checks, workflow, signal),
-          },
-          ready: ready(pr, passed) && !manual && !staleComparison,
-          ...landing,
-          ...manualPublication(manual, landing.lifecycle),
-        };
+        const selected = selectPublication(prs, {
+          branch: intent.branch,
+          base,
+          known,
+          managed,
+          purpose,
+        });
+        if (selected.kind !== 'selected') return selected;
+        const identified = identifyPublication(selected, intent, purpose, rebases, base);
+        if (purpose === 'comparison' || purpose === 'landing')
+          return observePublicationProof(gh, identified, intent.issue, purpose, signal);
+        return observeFullPublication(identified, intent.issue, observedAfterRevision, signal);
       },
       catch: (cause) => new Unavailable({ operation: 'observe-publication', cause }),
     }).pipe(
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.publication')
     );
+
+  async function observeFullPublication(
+    identified: IdentifiedPublication,
+    issue: number,
+    observedAfterRevision: number | undefined,
+    signal: AbortSignal
+  ): Promise<PullRequestObservation> {
+    const { received, number, identity, targetChanged } = identified;
+    const pr = schema.parse(received.value);
+    const failed =
+      pr.state === 'OPEN'
+        ? pr.statusCheckRollup
+            .filter(ciFailed)
+            .map((check) => ('name' in check ? check.name : check.context))
+        : [];
+    const observedAtRevision = received.revision;
+    const recordFailure = () =>
+      ciEvidence.record && failed.length
+        ? runInContext(
+            ciEvidence.record({
+              pr: number,
+              url: pr.url,
+              head: pr.headRefOid,
+              branch: pr.headRefName,
+              target: pr.baseRefName,
+              checks: failed,
+              ...(observedAfterRevision !== undefined && { observedAfterRevision }),
+              ...(observedAtRevision !== undefined && { observedAtRevision }),
+            }),
+            signal
+          )
+        : Promise.resolve(undefined);
+    if (targetChanged) {
+      await recordFailure();
+      return { kind: 'ambiguous' };
+    }
+    const ignoredAtStart = await runInContext(ignoredCiChecks, signal);
+    const workflow = await observeWorkflowJobs(
+      pr.headRefOid,
+      eligibleChecks(pr.statusCheckRollup, ignoredAtStart),
+      gh,
+      signal
+    );
+    const landing = await observeLanding(gh, pr, issue, signal);
+    const recorded = await recordFailure();
+    // Provider reads may outlive a settings save. Use the same rules as the recorder.
+    const evidence =
+      recorded ?? (ciEvidence.read ? await runInContext(ciEvidence.read, signal) : undefined);
+    const { staleComparison, latest, reviewedCommit } = resolvePublicationLineage(
+      identified,
+      pr,
+      known,
+      evidence,
+      observedAfterRevision
+    );
+    const ignored = evidence?.ignored ?? (await runInContext(ignoredCiChecks, signal));
+    const { checks, failingNames, passed } = publicationChecks(
+      pr,
+      number,
+      failed,
+      ignored,
+      evidence,
+      observedAfterRevision
+    );
+    const manual = publicationManual(pr, latest?.target ?? base, landing.landed);
+    return {
+      ...identity,
+      ...managedPublicationFields(number, latest, reviewedCommit, staleComparison),
+      mergeability: publicationMergeability(pr.mergeable),
+      ci: {
+        failed: failingNames.length > 0,
+        failingNames,
+        progress: checkProgress(checks, workflow, signal),
+      },
+      ready: ready(pr, passed) && !manual && !staleComparison,
+      ...landing,
+      ...manualPublication(manual, landing.lifecycle),
+    };
+  }
+}
+
+function selectPublication(
+  candidates: readonly ReceivedPublication[] | null,
+  options: {
+    branch: string;
+    base: string;
+    known: KnownPublication | undefined;
+    managed: readonly PublishedRebase[];
+    purpose: PublicationPurpose;
+  }
+) {
+  if (!candidates) return { kind: 'ambiguous' as const };
+  if (candidates.length === 0) return { kind: 'absent' as const };
+  if (candidates.length !== 1) return { kind: 'ambiguous' as const };
+  const received = candidates[0];
+  const target = comparisonSchema.parse(received.value);
+  const { branch, base, known, managed, purpose } = options;
+  const rebase = managed.find(({ url }) => url === target.url);
+  if (!matches(target, branch)) return { kind: 'ambiguous' as const };
+  const targetChanged = unexpectedTarget(target, base, rebase ?? known);
+  if (purpose && targetChanged) return { kind: 'ambiguous' as const };
+  const number = z
+    .number()
+    .int()
+    .positive()
+    .safe()
+    .parse(Number(pullUrl.exec(target.url)?.[1]));
+  return { kind: 'selected' as const, received, target, targetChanged, number };
+}
+
+type SelectedPublication = Extract<ReturnType<typeof selectPublication>, { kind: 'selected' }>;
+
+function identifyPublication(
+  selected: SelectedPublication,
+  intent: Intent,
+  purpose: PublicationPurpose,
+  rebases: readonly PublishedRebase[],
+  base: string
+) {
+  const { target, number } = selected;
+  const lineageFor = (snapshots: readonly PublishedRebase[]) =>
+    rebaseLineage(snapshots, {
+      pr: number,
+      branch: intent.branch,
+      head: target.headRefOid,
+      target: target.baseRefName,
+    });
+  const initialLineage = lineageFor(rebases);
+  const comparisonBase = initialLineage[0]?.target ?? base;
+  const identity = {
+    kind: 'found' as const,
+    ...(intent.actionId || purpose || initialLineage.length ? { number } : {}),
+    url: target.url,
+    commit: target.headRefOid,
+    base: target.baseRefName,
+  };
+  return { ...selected, identity, lineageFor, initialLineage, comparisonBase };
+}
+
+type IdentifiedPublication = ReturnType<typeof identifyPublication>;
+
+async function observePublicationProof(
+  gh: GitHubRead,
+  { target, identity, comparisonBase }: IdentifiedPublication,
+  issue: number,
+  purpose: NonNullable<PublicationPurpose>,
+  signal: AbortSignal
+): Promise<PullRequestObservation> {
+  if (purpose === 'comparison')
+    return target.state !== 'CLOSED' && target.baseRefName === comparisonBase
+      ? { ...identity, ready: false, landed: false }
+      : { kind: 'ambiguous' };
+
+  const landing = await observeLanding(gh, target, issue, signal);
+  return {
+    ...identity,
+    ready: false,
+    ...landing,
+    comparisonTargetMatched: landing.landed && target.baseRefName === comparisonBase,
+  };
+}
+
+function resolvePublicationLineage(
+  { target, number, lineageFor, initialLineage }: IdentifiedPublication,
+  pr: z.infer<typeof schema>,
+  known: KnownPublication | undefined,
+  evidence: CiEvidence | undefined,
+  observedAfterRevision: number | undefined
+) {
+  const staleComparison = supersededCiComparison(evidence, number, pr, observedAfterRevision);
+  const lineage = evidence?.managedRebases ? lineageFor(evidence.managedRebases) : initialLineage;
+  const latest = lineage[0];
+  const reviewedCommit = reviewedLineageCommit(lineage, known, target.url);
+  return { staleComparison, latest, reviewedCommit };
 }
 
 function reviewedLineageCommit(
@@ -319,7 +395,7 @@ type WorkflowJobs = z.infer<typeof jobsSchema>['jobs'];
 async function observeWorkflowJobs(
   head: string,
   checks: z.infer<typeof schema>['statusCheckRollup'],
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  gh: GitHubRead,
   signal: AbortSignal
 ) {
   const jobs = new Map<string, { jobs: WorkflowJobs } | { error: unknown }>();

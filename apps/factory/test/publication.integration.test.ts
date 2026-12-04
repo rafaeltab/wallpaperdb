@@ -2,6 +2,7 @@ import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues, githubRequests } from '../src/adapters/github/index.js';
 import type { Intent } from '../src/capabilities/job/index.js';
+import type { ObservedCiFailure } from '../src/capabilities/plan/index.js';
 import { protocol } from './fixtures/setup.js';
 it('requires a unique matching PR and mandatory current checks while applying exact-name rules', async () => {
   const host = await protocol();
@@ -152,6 +153,123 @@ it('requires a unique matching PR and mandatory current checks while applying ex
     await host.cleanup();
   }
 });
+it.each([undefined, 'comparison', 'landing'] as const)(
+  'checks a retargeted publication found by the unfiltered lookup (purpose: %s)',
+  async (purpose) => {
+    const head = 'a'.repeat(40);
+    const intent: Intent = {
+      id: 'retargeted',
+      issue: 577,
+      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+      base: head,
+      context: '',
+      branch: 'factory/job-retargeted',
+      createdAt: 1,
+      expectedStage: 'implementation',
+    };
+    const target = {
+      url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+      headRefName: intent.branch,
+      baseRefName: 'other-target',
+      headRefOid: head,
+      state: 'OPEN',
+    };
+    const check = {
+      name: 'E2E Tests',
+      status: 'COMPLETED',
+      conclusion: 'FAILURE',
+      detailsUrl: 'https://github.com/rafaeltab/wallpaperdb/actions/runs/50/job/60',
+    };
+    const fields = 'url,headRefName,baseRefName,headRefOid';
+    const expectedFields = purpose
+      ? `${fields},state`
+      : `${fields},baseRefOid,state,mergeable,isDraft,statusCheckRollup`;
+    const commands: string[][] = [];
+    const revisions: number[] = [];
+    const recorded: ObservedCiFailure[] = [];
+    const adapter = githubIssues(
+      {
+        project: '/unused',
+        base: head,
+        prerequisites: [],
+        ciRevision: Effect.sync(() => {
+          const revision = 10 + commands.length;
+          revisions.push(revision);
+          return revision;
+        }),
+        ignoredCiChecks: Effect.die('Unexpected CI settings read'),
+        ciEvidence: Effect.die('Unexpected fallback CI evidence read'),
+        recordCiFailure: (failure) =>
+          Effect.sync(() => {
+            recorded.push(failure);
+            return { ignored: [], failures: [] };
+          }),
+      },
+      async (args) => {
+        commands.push(args);
+        if (args.includes('--base')) return [];
+        return [
+          purpose
+            ? target
+            : {
+                ...target,
+                baseRefOid: head,
+                mergeable: 'MERGEABLE',
+                isDraft: false,
+                statusCheckRollup: [check],
+              },
+        ];
+      }
+    );
+
+    expect(await Effect.runPromise(adapter.pullRequest(intent, purpose))).toEqual({
+      kind: 'ambiguous',
+    });
+    const lookups = commands.map((args) => {
+      const option = (flag: string) => {
+        const index = args.indexOf(flag);
+        return index === -1 ? undefined : args[index + 1];
+      };
+      return {
+        command: args.slice(0, 2),
+        repo: option('--repo'),
+        state: option('--state'),
+        head: option('--head'),
+        base: option('--base'),
+        fields: new Set(option('--json')?.split(',')),
+      };
+    });
+    const lookup = {
+      command: ['pr', 'list'],
+      repo: 'rafaeltab/wallpaperdb',
+      state: 'all',
+      head: intent.branch,
+      fields: new Set(expectedFields.split(',')),
+    };
+    expect(lookups).toEqual([
+      { ...lookup, base: 'main' },
+      { ...lookup, base: undefined },
+    ]);
+    expect(revisions).toEqual(purpose ? [] : [10, 11, 12]);
+    expect(recorded).toEqual(
+      purpose
+        ? []
+        : [
+            {
+              pr: 999,
+              url: target.url,
+              head,
+              branch: intent.branch,
+              target: target.baseRefName,
+              checks: [check.name],
+              observedAfterRevision: 10,
+              observedAtRevision: 12,
+            },
+          ]
+    );
+  }
+);
+
 async function publicationScenario() {
   const host = await protocol();
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };

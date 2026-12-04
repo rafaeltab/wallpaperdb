@@ -188,12 +188,14 @@ async function preview(
   proposed = proposal,
   changed = false,
   job: PlanningInput['job'] = { kind: 'empty' },
-  verify: PlanningSource['verify'] = () => Effect.succeed(undefined)
+  verify: PlanningSource['verify'] = () => Effect.succeed(undefined),
+  jobs?: PlanningInput['jobs']
 ) {
   let reads = 0;
   const input: PlanningInput = {
     issues,
     job,
+    ...(jobs && { jobs }),
     capacity: { concurrency: issues.length, admission: issues.length },
   };
   const runtime = ManagedRuntime.make(
@@ -432,6 +434,77 @@ it('rejects a proposal that both selects and defers the same issue', async () =>
     deferred: [{ issue: 580, reason: 'API contract unsettled' }],
   });
   expect(result.selected).toEqual([]);
+});
+
+function includedJob(state: 'ready' | 'landed' | 'unresolved'): PlanningInput['job'] {
+  const head = 'a'.repeat(40);
+  return {
+    kind: 'job',
+    intent: {
+      id: 'existing-prerequisite',
+      issue: 581,
+      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/581',
+      base: head,
+      context: '',
+      branch: 'factory/existing-prerequisite',
+      createdAt: 0,
+      expectedStage: 'implementation',
+    },
+    execution: {
+      kind: 'found',
+      threadId: 'prerequisite-thread',
+      status: state === 'unresolved' ? 'running' : 'completed',
+      worktree: '/fixture/prerequisite',
+      branch: 'factory/existing-prerequisite',
+      model: 'gpt-6.1-sol',
+    },
+    elapsedMs: 100,
+    delivery: {
+      stage: 'ci',
+      commit: head,
+      ready: state === 'ready',
+      landed: state === 'landed',
+      active: state === 'unresolved',
+    },
+  };
+}
+
+it.each([
+  { state: 'ready', source: 'scalar', accepted: true },
+  { state: 'landed', source: 'list', accepted: true },
+  { state: 'unresolved', source: 'list', accepted: false },
+] as const)('uses $state $source job evidence for optional code inclusion', async (test) => {
+  const job = includedJob(test.state);
+  const selected = [{ ...selection, includeCodeFromIssues: [581] }];
+  const result = await preview(
+    [issue],
+    { selected, deferred: [] },
+    false,
+    test.source === 'scalar' ? job : { kind: 'empty' },
+    undefined,
+    test.source === 'list' ? [job] : undefined
+  );
+  expect(result.selected).toEqual(test.accepted ? selected : []);
+  expect(result.rejected).toEqual(
+    test.accepted ? [] : [{ issue: 580, reason: 'Unknown included issue' }]
+  );
+});
+
+it.each([
+  { source: 'scalar', reason: 'Included implementation is unresolved' },
+  { source: 'list', reason: 'Prerequisite job is active or parked' },
+] as const)('preserves explicit blocker rejection priority for a $source job', async (test) => {
+  const job = includedJob('unresolved');
+  const result = await preview(
+    [{ ...issue, blockers: [581] }],
+    { selected: [{ ...selection, includeCodeFromIssues: [581] }], deferred: [] },
+    false,
+    test.source === 'scalar' ? job : { kind: 'empty' },
+    undefined,
+    test.source === 'list' ? [job] : undefined
+  );
+  expect(result.selected).toEqual([]);
+  expect(result.rejected).toEqual([{ issue: 580, reason: test.reason }]);
 });
 
 it('validates shared acyclic prerequisite context without blocking preview', async () => {

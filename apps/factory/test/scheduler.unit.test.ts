@@ -1902,6 +1902,11 @@ it.each([
     reason: 'Unknown action dependency',
   },
   {
+    name: 'duplicate unknown dependency',
+    additions: [implementationAction('a', 1, ['missing', 'missing'])],
+    reason: 'Duplicate action dependency',
+  },
+  {
     name: 'cycle',
     additions: [implementationAction('a', 1, ['b']), implementationAction('b', 2, ['a'])],
     reason: 'Cyclic action dependencies',

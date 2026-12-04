@@ -4,6 +4,8 @@ import { z } from 'zod';
 import {
   type Execution,
   type Intent,
+  type Observation,
+  type StageEvidence,
   type StageRequest,
   type ReconciliationReason,
   stageDeliveryIndex,
@@ -31,7 +33,7 @@ export function receiptInstructions(
 \`\`\`typescript
 ${responseShape}
 \`\`\`
-Use version 1, jobId=${JSON.stringify(intent.id)}, implemented=${JSON.stringify(String(intent.issue))} and report your actual comparison in base, initially ${JSON.stringify(intent.base)}. A newer main comparison must preserve the allowed boundary and required unmerged prerequisites. The factory verifies ancestry independently. Unexpected feature bases require manual recovery. If required issue code is missing, use the dependencies response; do not invent a stack. Every true check attests successful required local validation at checked, including formatting and lint. Established repository exemptions require a reason in the retained evidence. checked must match the current clean owning HEAD. ${stage === 'implementation' ? '' : 'reviewed must match checked and attest fresh independent Standards, Spec and Defects reviews at that commit.'} ${['publication', 'babysitting'].includes(stage) ? 'published must also match checked and the authoritative linked PR head.' : ''} Keep detailed validation, review and demonstration evidence in the outside-repository ledger. If prerequisite work is needed, return the dependencies variant without claiming completion or successful checks. Do not invent successful checks or a waiting outcome. Registered waits and PR watchers keep you busy until their continuations settle.`;
+Use version 1, jobId=${JSON.stringify(intent.id)}, implemented=${JSON.stringify(String(intent.issue))} and report your actual comparison in base, initially ${JSON.stringify(intent.base)}. A newer main comparison must preserve the allowed boundary and required unmerged prerequisites. The factory verifies ancestry independently. Unexpected feature bases require manual recovery. If required issue code is missing, use the dependencies response; do not invent a stack. Every true check attests successful required local validation at checked, including formatting and lint. Established repository exemptions require a reason in the retained evidence. checked must match the current clean owning HEAD. ${stage === 'implementation' ? '' : 'reviewed must match checked and attest fresh independent Standards, Spec and Defects reviews at that commit.'} ${requiresPublishedReceipt(stage) ? 'published must also match checked and the authoritative linked PR head.' : ''} Keep detailed validation, review and demonstration evidence in the outside-repository ledger. If prerequisite work is needed, return the dependencies variant without claiming completion or successful checks. Do not invent successful checks or a waiting outcome. Registered waits and PR watchers keep you busy until their continuations settle.`;
 }
 const stageDetail = z.object({
   thread: z.object({
@@ -43,6 +45,11 @@ const stageDetail = z.object({
   }),
   messages: z.array(z.object({ role: z.string(), runId: z.string().optional(), text: z.string() })),
 });
+type StageDetail = z.infer<typeof stageDetail>;
+type FoundBinding = Extract<Observation, { kind: 'found' }>;
+type InspectionPurpose = Parameters<Execution['inspectStage']>[2];
+type StageRun = { detail: StageDetail; run: ObservedRun };
+
 export function stageExecution(
   call: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   observe: Execution['observe'],
@@ -55,7 +62,7 @@ export function stageExecution(
     signal?: AbortSignal
   ) => Promise<'idle' | 'waiting' | 'busy'>,
   latestRun: (
-    thread: z.infer<typeof stageDetail>['thread'],
+    thread: StageDetail['thread'],
     signal?: AbortSignal
   ) => Promise<ObservedRun | undefined>,
   sendMcp?: (
@@ -66,6 +73,103 @@ export function stageExecution(
   ) => Promise<unknown>,
   ciInstructions: Effect.Effect<string, Unavailable> = Effect.succeed(factoryCiInstructions([]))
 ): Pick<Execution, 'inspectStage' | 'sendStage'> {
+  async function readStageRun(
+    binding: FoundBinding,
+    intent: Intent,
+    request: StageRequest,
+    purpose: InspectionPurpose,
+    signal: AbortSignal
+  ): Promise<StageRun | null> {
+    const boundRun = binding.run;
+    if (!boundRun) return unsettledRead(purpose, 'The owning T3 run is unavailable');
+    const raw = await call(['show', request.threadId, '--messages', String(historyWindow)], signal);
+    const detail = stageDetail.parse(raw);
+    const historyChanged = 'T3 publication history changed before receipt verification';
+    if (detail.thread.threadId !== request.threadId || boundRun.id !== detail.thread.latestRunId)
+      return unsettledRead(purpose, historyChanged);
+    detail.messages = scopeStageMessages(detail.messages, intent, request, binding.manual, purpose);
+    if (!isSettledThreadStatus(detail.thread.status) || detail.thread.pendingRequestCount !== 0)
+      return unsettledRead(purpose, 'Owning thread changed before receipt verification');
+    const run = await latestRun(detail.thread, signal);
+    if (!run || run.ordinal !== boundRun.ordinal) return unsettledRead(purpose, historyChanged);
+    return { detail, run };
+  }
+
+  async function verifyStageReceipt(
+    { detail, run }: StageRun,
+    worktree: string,
+    { original, intent }: { original: Intent; intent: Intent },
+    request: StageRequest,
+    signal: AbortSignal
+  ): Promise<StageEvidence | null> {
+    const observed = completedReceipt(detail, intent, request);
+    if (!observed)
+      return pendingWorktree(pendingRun(detail, request, intent, run), worktree, signal);
+
+    const { thread, result } = observed;
+    const checkout = await readWorktreeState(worktree, signal);
+    if (result.checked !== checkout.commit || !checkout.worktreeClean) {
+      // Rejecting success must not erase the exact owning run's evidence.
+      const pending = pendingRun(detail, request, intent, run);
+      return (
+        pending && {
+          ...pending,
+          ...checkout,
+          rejection: { kind: checkout.worktreeClean ? 'head-mismatch' : 'checkout-dirty' },
+        }
+      );
+    }
+    const comparison = await verifiedComparison(
+      worktree,
+      original,
+      intent,
+      result.base,
+      checkout.commit,
+      Boolean(request.comparison),
+      signal
+    );
+    if (!comparison) {
+      const pending = pendingRun(detail, request, intent, run);
+      return (
+        pending && {
+          ...pending,
+          ...checkout,
+          unexpectedBase: true,
+          rejection: { kind: 'comparison-unverified' },
+        }
+      );
+    }
+    return {
+      base: result.base,
+      runId: run.id,
+      ordinal: run.ordinal,
+      ordinalSource: 'provider',
+      commit: checkout.commit,
+      accepted: true,
+      idle: true,
+      worktreeClean: true,
+      stageIndex: request.index,
+      linked:
+        thread.pullRequests?.map((pr) => pr.url) ??
+        (requiresPublishedReceipt(request.stage)
+          ? await linkedPullRequests(request.threadId, signal)
+          : []),
+    };
+  }
+
+  async function sendCliStage(
+    intent: Intent,
+    request: StageRequest,
+    prompt: string,
+    signal: AbortSignal
+  ) {
+    const help = await sendHelp(signal);
+    const key = help.includes('--client-request-id')
+      ? ['--client-request-id', `${intent.id}:stage:${request.index}`]
+      : [];
+    return call(['send', request.threadId, prompt, ...key], signal);
+  }
+
   return {
     sendStage: (original, request) =>
       Effect.gen(function* () {
@@ -80,28 +184,10 @@ export function stageExecution(
           try: async (signal) => {
             if ((await inactive(request.threadId, binding.run?.id ?? null, signal)) !== 'idle')
               throw new Error('Owning agent or descendant is not verified idle');
-            const head = (
-              await command('git', ['rev-parse', 'HEAD'], binding.worktree, signal)
-            ).trim();
-            if (
-              !request.reconciliation &&
-              !request.handback &&
-              (!request.resume || request.stage === 'publication') &&
-              (!deliveryHead(head, request) ||
-                (await command('git', ['status', '--porcelain'], binding.worktree, signal)).trim())
-            )
-              throw new Error('Accepted commit changed before stage delivery');
+            await verifyDeliveryCheckout(binding.worktree, request, signal);
             const prompt = stagePrompt(intent, request, publicationBase(intent, prBase), policy);
-            if (sendMcp) {
-              const response = await sendMcp(intent, request, prompt, signal);
-              z.object({ threadId: z.literal(request.threadId) }).parse(response);
-              return;
-            }
-            const help = await sendHelp(signal);
-            const key = help.includes('--client-request-id')
-              ? ['--client-request-id', `${intent.id}:stage:${request.index}`]
-              : [];
-            const response = await call(['send', request.threadId, prompt, ...key], signal);
+            const send = sendMcp ?? sendCliStage;
+            const response = await send(intent, request, prompt, signal);
             z.object({ threadId: z.literal(request.threadId) }).parse(response);
           },
           catch: (cause) => new Unavailable({ operation: 'deliver-stage-uncertain', cause }),
@@ -123,131 +209,73 @@ export function stageExecution(
         }
         return yield* Effect.tryPromise({
           try: async (signal) => {
-            const unsettled = (reason: string) => {
-              if (purpose) throw new Error(reason);
-              return null;
-            };
-            const boundRun = binding.run;
-            if (!boundRun) return unsettled('The owning T3 run is unavailable');
-            const raw = await call(
-              ['show', request.threadId, '--messages', String(historyWindow)],
-              signal
-            );
-            const detail = stageDetail.parse(raw);
-            if (
-              detail.thread.threadId !== request.threadId ||
-              boundRun.id !== detail.thread.latestRunId
-            )
-              return unsettled('T3 publication history changed before receipt verification');
-            const instruction =
-              purpose || binding.manual
-                ? instructionBoundary(detail.messages, intent, request)
-                : -1;
-            if (purpose && instruction < 0)
-              return unsettled('The publication instruction is unavailable in T3 history');
-            // A manual instruction starts new work, not a new factory stage.
-            // Keep the factory boundary while excluding receipts from before that work.
-            if (binding.manual) {
-              const message = [...detail.messages]
-                .reverse()
-                .find((m) => m.role === 'user' && m.runId === binding.manual?.runId);
-              const manual = message ? detail.messages.indexOf(message) : -1;
-              if (purpose && manual <= instruction)
-                return unsettled('The manual publication instruction is unavailable in T3 history');
-              detail.messages = [
-                ...detail.messages.slice(0, instruction + 1),
-                ...(manual > instruction ? detail.messages.slice(manual) : []),
-              ];
-            }
-            if (
-              !['idle', 'completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-                detail.thread.status
-              ) ||
-              detail.thread.pendingRequestCount !== 0
-            )
-              return unsettled('Owning thread changed before receipt verification');
-            const run = await latestRun(detail.thread, signal);
-            if (!run || run.ordinal !== boundRun.ordinal)
-              return unsettled('T3 publication history changed before receipt verification');
+            const stageRun = await readStageRun(binding, intent, request, purpose, signal);
+            if (!stageRun) return null;
+            const { detail, run } = stageRun;
             const activity = await inactive(request.threadId, run.id, signal);
-            if (activity !== 'idle') {
-              if (purpose) return unsettled('Owning thread or descendant is no longer idle');
-              if (activity !== 'waiting') return null;
-              const pending = pendingRun(detail, request, intent, run);
-              return pendingWorktree(
-                pending ? { ...pending, idle: false, waitingForGitHub: true } : null,
-                binding,
+            if (activity === 'idle')
+              return verifyStageReceipt(
+                stageRun,
+                binding.worktree,
+                { original, intent },
+                request,
                 signal
               );
-            }
-            const observed = outcome(detail, intent, request);
-            if (!observed) {
-              const pending = pendingRun(detail, request, intent, run);
-              return pendingWorktree(pending, binding, signal);
-            }
-            const { thread, result } = observed;
-            const commit = (
-              await command('git', ['rev-parse', 'HEAD'], binding.worktree, signal)
-            ).trim();
-            const dirty = (
-              await command('git', ['status', '--porcelain'], binding.worktree, signal)
-            ).trim();
-            if (result.kind !== 'state' || result.checked !== commit || dirty) {
-              // Rejecting success must not erase the exact owning run's evidence.
-              const pending = pendingRun(detail, request, intent, run);
-              return pending
-                ? {
-                    ...pending,
-                    commit,
-                    worktreeClean: !dirty,
-                    rejection: {
-                      kind: dirty ? ('checkout-dirty' as const) : ('head-mismatch' as const),
-                    },
-                  }
-                : null;
-            }
-            const comparison = await verifiedComparison(
+            if (purpose || activity !== 'waiting')
+              return unsettledRead(purpose, 'Owning thread or descendant is no longer idle');
+            const pending = pendingRun(detail, request, intent, run);
+            return pendingWorktree(
+              pending && { ...pending, idle: false, waitingForGitHub: true },
               binding.worktree,
-              original,
-              intent,
-              result.base,
-              commit,
-              Boolean(request.comparison),
               signal
             );
-            if (!comparison) {
-              const pending = pendingRun(detail, request, intent, run);
-              return pending
-                ? {
-                    ...pending,
-                    commit,
-                    worktreeClean: true,
-                    unexpectedBase: true,
-                    rejection: { kind: 'comparison-unverified' as const },
-                  }
-                : null;
-            }
-            return {
-              base: result.base,
-              runId: run.id,
-              ordinal: run.ordinal,
-              ordinalSource: 'provider' as const,
-              commit,
-              accepted: true,
-              idle: true,
-              worktreeClean: true,
-              stageIndex: request.index,
-              linked:
-                thread.pullRequests?.map((pr) => pr.url) ??
-                (request.stage === 'publication' || request.stage === 'babysitting'
-                  ? await linkedPullRequests(request.threadId, signal)
-                  : []),
-            };
           },
           catch: (cause) => new Unavailable({ operation: 'inspect-stage', cause }),
         }).pipe(Effect.tapError((error) => Effect.logError(error)));
       }).pipe(Effect.withSpan('factory.t3.inspect-stage')),
   };
+}
+
+function unsettledRead(purpose: InspectionPurpose, reason: string): null {
+  if (purpose) throw new Error(reason);
+  return null;
+}
+
+function scopeStageMessages(
+  messages: StageDetail['messages'],
+  intent: Intent,
+  request: StageRequest,
+  manual: FoundBinding['manual'],
+  purpose: InspectionPurpose
+) {
+  if (!purpose && !manual) return messages;
+  const instruction = instructionBoundary(messages, intent, request);
+  if (purpose && instruction < 0)
+    throw new Error('The publication instruction is unavailable in T3 history');
+  if (!manual) return messages;
+
+  // A manual instruction starts new work within the existing factory stage.
+  // Keep the factory boundary while excluding receipts from before that work.
+  const message = [...messages]
+    .reverse()
+    .find((m) => m.role === 'user' && m.runId === manual.runId);
+  const position = message ? messages.indexOf(message) : -1;
+  if (purpose && position <= instruction)
+    throw new Error('The manual publication instruction is unavailable in T3 history');
+  return [
+    ...messages.slice(0, instruction + 1),
+    ...(position > instruction ? messages.slice(position) : []),
+  ];
+}
+
+function isSettledThreadStatus(status: string) {
+  return ['idle', 'completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
+    status
+  );
+}
+
+function requiresPublishedReceipt(stage: StageRequest['stage']) {
+  return stage === 'publication' || stage === 'babysitting';
 }
 
 function comparisonIntent(intent: Intent, request: StageRequest): Intent {
@@ -268,7 +296,7 @@ function stagePrompt(intent: Intent, request: StageRequest, prBase: string, poli
   const skill = request.stage === 'review' ? '$review-loop' : '$publish-pr';
   return `Use ${skill} for ${intent.issueUrl} against PR target ${prBase}, pinned comparison ${intent.base}, in this existing bound checkout. Stage ${request.index} of factory job ${intent.id}; delivery ${deliveryIdentity(intent, request)}; accepted predecessor commit ${request.commit}; reviewed starting commit ${request.commit}. Preserve all requirements, decisions, validation and demo handoffs in this thread. Only this issue is authorized. ${executionInstructions(intent.execution)} Publication must reconcile an existing PR before creating one, keep it concise, link it in T3, leave the issue open, and stop before CI repairs or merging. ${policy} Hosted approval is advisory. ${receiptInstructions(intent, request.stage, deliveryIdentity(intent, request))}`;
 }
-function completed(thread: z.infer<typeof stageDetail>['thread'], request: StageRequest) {
+function completed(thread: StageDetail['thread'], request: StageRequest) {
   return (
     thread.threadId === request.threadId &&
     ['completed', 'idle'].includes(thread.status) &&
@@ -281,37 +309,30 @@ function parseReceipt(text: string) {
   return parsed.success ? parsed.data : null;
 }
 function matchesReceipt(
-  result: z.infer<typeof receiptSchema>,
+  result: Extract<z.infer<typeof receiptSchema>, { kind: 'state' }>,
   intent: Intent,
   request: StageRequest
 ) {
   return (
-    result.kind === 'state' &&
     result.jobId === intent.id &&
     result.implemented === String(intent.issue) &&
     Object.values(result.checks).every(Boolean) &&
     (request.stage === 'implementation' || result.reviewed === result.checked) &&
-    (!['publication', 'babysitting'].includes(request.stage) || result.published === result.checked)
+    (!requiresPublishedReceipt(request.stage) || result.published === result.checked)
   );
 }
-function outcome(raw: unknown, intent: Intent, request: StageRequest) {
-  const detail = stageDetail.safeParse(raw);
-  if (!detail.success || !completed(detail.data.thread, request)) return null;
-  const { thread, messages } = detail.data;
+function completedReceipt(detail: StageDetail, intent: Intent, request: StageRequest) {
+  const { thread, messages } = detail;
+  if (!completed(thread, request)) return null;
   const boundary = instructionBoundary(messages, intent, request);
   if (boundary < 0) return null;
   const latest = latestStructured(messages.slice(boundary + 1));
   const result = latest ? parseReceipt(latest.text) : null;
-  if (!result || !matchesReceipt(result, intent, request)) return null;
+  if (result?.kind !== 'state' || !matchesReceipt(result, intent, request)) return null;
   return { thread, result };
 }
 
-function pendingRun(
-  detail: z.infer<typeof stageDetail>,
-  request: StageRequest,
-  intent: Intent,
-  run: ObservedRun
-) {
+function pendingRun(detail: StageDetail, request: StageRequest, intent: Intent, run: ObservedRun) {
   const waitingForGitHub = false;
   if (run.id === request.previousRunId && !waitingForGitHub) return null;
   return {
@@ -327,17 +348,11 @@ function pendingRun(
   };
 }
 
-function sendBinding(
-  binding: import('../../capabilities/job/index.js').Observation,
-  request: StageRequest
-): binding is Extract<import('../../capabilities/job/index.js').Observation, { kind: 'found' }> {
+function sendBinding(binding: Observation, request: StageRequest): binding is FoundBinding {
   if (
     binding.kind !== 'found' ||
     binding.threadId !== request.threadId ||
-    (request.comparison &&
-      !['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-        binding.status
-      )) ||
+    (request.comparison && !isSettledThreadStatus(binding.status)) ||
     binding.question ||
     binding.status === 'waiting-for-input'
   )
@@ -356,16 +371,8 @@ function resumePrompt(intent: Intent, request: StageRequest, scope: string) {
   return `Resume the existing ${request.stage} stage of this issue job in this owning thread/worktree. Do not admit another job, launch a worker, create another worktree or expand scope. Stage ${request.index} of factory job ${intent.id}; delivery ${deliveryIdentity(intent, request)}; predecessor run ${request.previousRunId}. ${scope}. Keep the existing stage handoffs and watchdog association. Reconcile actual external outcomes before any side effect. For publication, inspect and reuse the existing PR and publication journal before considering creation; never create a duplicate or republish an already matching head. For already successful CI, verify the existing outcome and return the required receipt without starting another watcher or retrying CI. Use ${skills[request.stage]}. ${receiptInstructions(intent, request.stage, deliveryIdentity(intent, request))}`;
 }
 
-function currentResume(
-  binding: Extract<import('../../capabilities/job/index.js').Observation, { kind: 'found' }>,
-  request: StageRequest
-) {
-  return (
-    binding.run?.id === request.previousRunId &&
-    ['completed', 'idle', 'interrupted', 'failed', 'cancelled', 'rolled_back'].includes(
-      binding.status
-    )
-  );
+function currentResume(binding: FoundBinding, request: StageRequest) {
+  return binding.run?.id === request.previousRunId && isSettledThreadStatus(binding.status);
 }
 
 function deliveryIdentity(intent: Intent, request: StageRequest) {
@@ -374,6 +381,22 @@ function deliveryIdentity(intent: Intent, request: StageRequest) {
 
 function publicationBase(intent: Intent, fallback: string) {
   return intent.prBase ?? fallback;
+}
+
+async function verifyDeliveryCheckout(
+  worktree: string,
+  request: StageRequest,
+  signal: AbortSignal
+) {
+  const head = await worktreeHead(worktree, signal);
+  if (
+    request.reconciliation ||
+    request.handback ||
+    (request.resume && request.stage !== 'publication')
+  )
+    return;
+  if (!deliveryHead(head, request) || !(await worktreeIsClean(worktree, signal)))
+    throw new Error('Accepted commit changed before stage delivery');
 }
 
 function deliveryHead(head: string, request: StageRequest) {
@@ -393,14 +416,27 @@ function knownOwningHead(head: string, comparison: StageRequest['comparison']) {
 
 async function pendingWorktree(
   pending: ReturnType<typeof pendingRun>,
-  binding: Extract<import('../../capabilities/job/index.js').Observation, { kind: 'found' }>,
+  worktree: string,
   signal: AbortSignal
 ) {
   if (!pending) return null;
-  const commit = (await command('git', ['rev-parse', 'HEAD'], binding.worktree, signal)).trim();
-  const dirty = (await command('git', ['status', '--porcelain'], binding.worktree, signal)).trim();
-  return { ...pending, commit, worktreeClean: !dirty };
+  return { ...pending, ...(await readWorktreeState(worktree, signal)) };
 }
+
+async function readWorktreeState(worktree: string, signal: AbortSignal) {
+  const commit = await worktreeHead(worktree, signal);
+  const worktreeClean = await worktreeIsClean(worktree, signal);
+  return { commit, worktreeClean };
+}
+
+async function worktreeHead(worktree: string, signal: AbortSignal) {
+  return (await command('git', ['rev-parse', 'HEAD'], worktree, signal)).trim();
+}
+
+async function worktreeIsClean(worktree: string, signal: AbortSignal) {
+  return !(await command('git', ['status', '--porcelain'], worktree, signal)).trim();
+}
+
 function reconciliationPrompt(intent: Intent, request: StageRequest, scope: string) {
   const workflow = {
     implementation:
@@ -447,11 +483,7 @@ function rejectionDescription(reason: ReconciliationReason | undefined) {
   return descriptions[reason.kind];
 }
 
-function pendingResponse(
-  messages: z.infer<typeof stageDetail>['messages'],
-  intent: Intent,
-  request: StageRequest
-) {
+function pendingResponse(messages: StageDetail['messages'], intent: Intent, request: StageRequest) {
   const boundary = instructionBoundary(messages, intent, request);
   const message = latestStructured(boundary >= 0 ? messages.slice(boundary + 1) : messages);
   if (!message) return { rejection: { kind: 'response-missing' as const } };
@@ -459,24 +491,23 @@ function pendingResponse(
   if (value === undefined)
     return { responseObserved: true, rejection: { kind: 'invalid-response' as const } };
   const parsed = receiptSchema.safeParse(value);
-  const version = z.object({ version: z.unknown().optional() }).safeParse(value);
+  const result = parsed.success ? parsed.data : null;
+  const receiptAfterInstruction = boundary >= 0 ? result : null;
   return {
     responseObserved: true,
-    rejection: rejectedState(parsed.success ? parsed.data : null, boundary, intent, request),
-    migrationRequired:
-      boundary >= 0 && parsed.success
-        ? false
-        : version.success && version.data.version !== 1
-          ? true
-          : undefined,
+    rejection: rejectedState(result, boundary, intent, request),
+    migrationRequired: receiptAfterInstruction ? false : receiptMigrationRequired(value),
     dependencies:
-      boundary >= 0 &&
-      parsed.success &&
-      parsed.data.jobId === intent.id &&
-      parsed.data.kind === 'dependencies'
-        ? parsed.data.requireUnimplementedIssues
+      receiptAfterInstruction?.kind === 'dependencies' &&
+      receiptAfterInstruction.jobId === intent.id
+        ? receiptAfterInstruction.requireUnimplementedIssues
         : undefined,
   };
+}
+
+function receiptMigrationRequired(value: unknown) {
+  const version = z.object({ version: z.unknown().optional() }).safeParse(value);
+  return version.success && version.data.version !== 1 ? true : undefined;
 }
 
 function rejectedState(
@@ -499,13 +530,13 @@ function rejectedState(
   if (checks.length) return { kind: 'checks-incomplete', checks };
   if (request.stage !== 'implementation' && result.reviewed !== result.checked)
     return { kind: 'review-unverified' };
-  if (['publication', 'babysitting'].includes(request.stage) && result.published !== result.checked)
+  if (requiresPublishedReceipt(request.stage) && result.published !== result.checked)
     return { kind: 'publication-unverified' };
   return undefined;
 }
 
 function instructionBoundary(
-  messages: z.infer<typeof stageDetail>['messages'],
+  messages: StageDetail['messages'],
   intent: Intent,
   request: StageRequest
 ) {

@@ -9,6 +9,7 @@ import {
   Observations,
   ObservationsLive,
 } from '../src/capabilities/observe/index.js';
+import { command } from '../src/platform/index.js';
 import { controlledObservations } from './fixtures/observations.js';
 import { protocol } from './fixtures/setup.js';
 
@@ -472,6 +473,130 @@ it('reports incomplete reviewer identities when GitHub requests review from a te
     );
     expect(facts.pullRequests[0]).toMatchObject({ reviewers: [], reviewersComplete: false });
   }));
+
+it('retains submitted reviews while applying approvals and checks only to the current head', async () =>
+  withGithub(async (host) => {
+    const head = 'a'.repeat(40);
+    const previous = 'c'.repeat(40);
+    const submittedAt = '2026-11-06T11:00:00Z';
+    const reviewers = [
+      ['APPROVED', 'approved'],
+      ['CHANGES_REQUESTED', 'changes-requested'],
+      ['DISMISSED', 'dismissed'],
+      ['COMMENTED', 'commented'],
+    ] as const;
+    const observed = (number: number, reviewedHead: string) => ({
+      ...pr(number, 'OPEN'),
+      reviewDecision: 'APPROVED',
+      reviewRequests: connection([]),
+      reviews: connection(
+        reviewers.map(([state], index) => ({
+          state,
+          commit: { oid: reviewedHead },
+          author: {
+            id: `U${index}`,
+            login: `reviewer-${index}`,
+            avatarUrl: null,
+            url: `https://github.com/reviewer-${index}`,
+          },
+          submittedAt,
+        }))
+      ),
+      commits: {
+        nodes: [
+          {
+            commit: {
+              oid: reviewedHead,
+              statusCheckRollup: {
+                state: 'SUCCESS',
+                contexts: connection([
+                  { __typename: 'CheckRun', id: 'C1', name: 'CI', conclusion: 'SUCCESS' },
+                ]),
+              },
+            },
+          },
+        ],
+      },
+    });
+    await host.save({
+      planning: {
+        candidates: [],
+        issues: [],
+        openPulls: [observed(43, head), observed(44, previous)],
+      },
+    });
+    const facts = await Effect.runPromise(
+      githubObservations(host.repository, () => Effect.succeed([])).read()
+    );
+    function expectedReviews(reviewedHead: string) {
+      return reviewers.map(([, state], index) => ({
+        user: { login: `reviewer-${index}` },
+        state,
+        submittedAt,
+        head: reviewedHead,
+      }));
+    }
+    expect(facts.pullRequests.find((pull) => pull.number === 43)).toMatchObject({
+      evidenceHead: head,
+      review: 'APPROVED',
+      ci: 'SUCCESS',
+      checkRuns: [{ id: 'C1', state: 'passed', head }],
+      reviewersComplete: true,
+      reviewers: expectedReviews(head),
+    });
+    const stale = facts.pullRequests.find((pull) => pull.number === 44);
+    expect(stale).toMatchObject({
+      evidenceHead: head,
+      review: 'UNKNOWN',
+      ci: 'UNKNOWN',
+      reviewersComplete: true,
+      reviewers: expectedReviews(previous),
+    });
+    expect(stale?.checkRuns).toBeUndefined();
+  }));
+
+it.each([
+  { case: 'verified', status: 'ahead', mergeBase: 'a', ambiguous: false, accepted: true },
+  { case: 'wrong merge base', status: 'ahead', mergeBase: 'b', ambiguous: false, accepted: false },
+  { case: 'diverged', status: 'diverged', mergeBase: 'a', ambiguous: false, accepted: false },
+  { case: 'ambiguous', status: 'ahead', mergeBase: 'a', ambiguous: true, accepted: false },
+])(
+  'records only a verified open PR base ($case)',
+  async ({ status, mergeBase, ambiguous, accepted }) =>
+    withGithub(async (host) => {
+      const parent = pr(43, 'OPEN');
+      const tip = {
+        ...pr(44, 'OPEN'),
+        headRefOid: 'd'.repeat(40),
+        baseRefName: parent.headRefName,
+        baseRefOid: parent.headRefOid,
+      };
+      const openPulls = ambiguous
+        ? [parent, tip, { ...pr(45, 'OPEN'), headRefName: parent.headRefName }]
+        : [parent, tip];
+      await host.save({ planning: { candidates: [], issues: [], openPulls } });
+      const comparisons: string[] = [];
+      const source = githubObservations(
+        host.repository,
+        () => Effect.succeed([]),
+        undefined,
+        (args, signal) => {
+          if (args[0] === 'api' && args[1]?.includes('/compare/')) {
+            comparisons.push(args[1]);
+            return Promise.resolve({ status, merge_base_commit: { sha: mergeBase.repeat(40) } });
+          }
+          return command('gh', args, host.repository, signal).then(JSON.parse);
+        }
+      );
+      const facts = await Effect.runPromise(source.read());
+      expect(comparisons).toEqual(
+        ambiguous
+          ? []
+          : [`repos/rafaeltab/wallpaperdb/compare/${parent.headRefOid}...${tip.headRefOid}`]
+      );
+      expect(facts.verifiedPrBases).toEqual(accepted ? [{ base: 43, tip: 44 }] : []);
+    })
+);
 
 it('collects local closing issue context while ignoring foreign repository references', async () =>
   withGithub(async (host) => {

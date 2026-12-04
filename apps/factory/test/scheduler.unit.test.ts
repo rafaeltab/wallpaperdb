@@ -115,6 +115,7 @@ function fixture(
   let publicationSources: import('../src/capabilities/plan/index.js').PlanningInput['publicationSources'];
   let basePullRequest: number | undefined;
   let observedBase: { open: boolean; head: string } | undefined;
+  const observedBasePullRequests: number[] = [];
   let inspectGate: (...args: Parameters<Issues['inspect']>) => Effect.Effect<void> = () =>
     Effect.void;
   let statusGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
@@ -315,11 +316,14 @@ function fixture(
                 : i
             );
         }),
-      observeImplementationBase: () =>
-        Effect.sync(() => ({
-          branch: 'factory/issue-4',
-          ...(observedBase ?? { open: true, head: base }),
-        })),
+      observeImplementationBase: (pr) =>
+        Effect.sync(() => {
+          observedBasePullRequests.push(pr);
+          return {
+            branch: 'factory/issue-4',
+            ...(observedBase ?? { open: true, head: base }),
+          };
+        }),
       inspect: (number, candidate) =>
         inspectGate(number, candidate).pipe(
           Effect.andThen(
@@ -494,6 +498,7 @@ function fixture(
     setObservedBase: (value: typeof observedBase) => {
       observedBase = value;
     },
+    observedBasePullRequests,
     gateStatus: (gate: typeof statusGate) => {
       statusGate = gate;
     },
@@ -2172,11 +2177,21 @@ it('dispatches an independent action while another action is still resolving its
 });
 
 it.each([
-  { name: 'CI pending', head: 'c'.repeat(40), state: 'queued' },
-  { name: 'head superseded', head: 'd'.repeat(40), state: 'failed' },
+  { name: 'CI pending', head: 'c'.repeat(40), outcome: { state: 'queued' } },
+  {
+    name: 'head superseded',
+    head: 'd'.repeat(40),
+    outcome: { state: 'failed', reason: 'Proposed PR base was superseded' },
+  },
+  {
+    name: 'legacy join required despite the changed head',
+    head: 'd'.repeat(40),
+    joinRequired: true,
+    outcome: { state: 'failed', reason: 'Proposed base requires a legacy join' },
+  },
 ])(
-  'distinguishes a temporarily blocked PR base from a superseded one, $name',
-  async ({ head, state }) => {
+  'classifies a PR base after readiness changes during planning, $name',
+  async ({ head, joinRequired, outcome }) => {
     const factory = fixture();
     const pinned = 'c'.repeat(40);
     factory.setIssues([issue(1), issue(4)]);
@@ -2186,11 +2201,19 @@ it.each([
       { ...implementationAction('first', 1), base: { kind: 'pr', issue: 4, pr: 42, head: pinned } },
     ]);
     // The base was available to the planner. Simulate losing verified readiness before dispatch.
-    factory.duringPlan(() => factory.setIssues([{ ...issue(1), blockersReady: false }, issue(4)]));
+    factory.duringPlan(() =>
+      factory.setIssues([{ ...issue(1), blockersReady: false, joinRequired }, issue(4)])
+    );
     try {
       const snapshot = await factory.run((scheduler) => scheduler.tick(base));
-      expect(snapshot.state.actions).toMatchObject([{ action: { id: 'first' }, state }]);
+      expect(snapshot.state.actions).toMatchObject([{ action: { id: 'first' }, ...outcome }]);
+      if (joinRequired) {
+        expect(factory.observedBasePullRequests).toEqual([]);
+      } else {
+        expect(factory.observedBasePullRequests).toContain(42);
+      }
       expect(factory.launches).toEqual([]);
+      expect(factory.preparations).toEqual([]);
     } finally {
       await factory.runtime.dispose();
     }

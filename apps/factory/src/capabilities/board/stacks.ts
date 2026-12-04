@@ -29,6 +29,30 @@ export function stacks(
   const all = [...new Set(edges.flatMap((e) => [e.base, e.tip]))].filter(
     (n) => tables.pullRequests[pullId(n)]
   );
+  const visited = populateLinearStacks(
+    all,
+    next,
+    previous,
+    tables.pullRequests,
+    result,
+    observedAt
+  );
+  if (all.some((n) => !visited.has(n)))
+    diagnostics.push({
+      code: 'cyclic-stack',
+      message: 'Cyclic or ambiguous stack evidence is shown as independent PRs.',
+    });
+  return { relationships, stacks: result, diagnostics };
+}
+
+function populateLinearStacks(
+  all: readonly number[],
+  next: ReadonlyMap<number, readonly number[]>,
+  previous: ReadonlyMap<number, readonly number[]>,
+  pullRequests: Tables['pullRequests'],
+  result: Tables['stacks'],
+  observedAt: string
+) {
   const visited = new Set<number>();
   for (const root of all.filter((n) => {
     const parents = previous.get(n) ?? [];
@@ -45,7 +69,7 @@ export function stacks(
       current = children[0];
     }
     if (chain.length < 2) continue;
-    const base = tables.pullRequests[pullId(root)].metadata;
+    const base = pullRequests[pullId(root)].metadata;
     if (base.state !== 'known') continue;
     const id = `stack:${root}` as const;
     Object.assign(result, {
@@ -57,10 +81,5 @@ export function stacks(
       }),
     });
   }
-  if (all.some((n) => !visited.has(n)))
-    diagnostics.push({
-      code: 'cyclic-stack',
-      message: 'Cyclic or ambiguous stack evidence is shown as independent PRs.',
-    });
-  return { relationships, stacks: result, diagnostics };
+  return visited;
 }

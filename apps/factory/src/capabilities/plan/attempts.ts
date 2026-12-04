@@ -69,13 +69,7 @@ export const AttemptsLive = Layer.effect(
           return {
             ...attempt,
             deadline: launch?.deadline ?? null,
-            phase:
-              attempt.phase === 'discovery' &&
-              launch &&
-              launch.phase !== 'succeeded' &&
-              launch.phase !== 'failed'
-                ? (launch.phase ?? (launch.run ? 'running' : 'uncertain'))
-                : attempt.phase,
+            phase: observedPhase(attempt.phase, launch),
             elapsedMs: Math.max(0, (attempt.finishedAt ?? now) - attempt.startedAt),
             launch,
           };
@@ -156,6 +150,12 @@ export const AttemptsLive = Layer.effect(
     };
   })
 );
+
+function observedPhase(savedPhase: PlanningAttempt['phase'], launch: PlannerOwnership | undefined) {
+  if (savedPhase !== 'discovery' || !launch) return savedPhase;
+  if (launch.phase === 'succeeded' || launch.phase === 'failed') return savedPhase;
+  return launch.phase ?? (launch.run ? 'running' : 'uncertain');
+}
 
 function deadlineDetail(ownership?: PlannerOwnership) {
   if (ownership && !ownership.retired) {

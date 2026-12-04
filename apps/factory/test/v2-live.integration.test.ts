@@ -4809,7 +4809,14 @@ it('reports only current admitted publication, preserving its start and simultan
     expect(
       board.snapshot().meta.activity?.items.find((i) => i.category === 'publishing')?.startedAt
     ).toBe('1970-01-01T00:00:02.000Z');
+    const acceptedPublication = { ...publishing, execution: { kind: 'ambiguous' as const } };
+    await board.publish({ ...current, jobs: [acceptedPublication] });
+    expect(board.snapshot().meta.activity?.items).toContainEqual(
+      expect.objectContaining({ category: 'publishing', startedAt: '1970-01-01T00:00:02.000Z' })
+    );
     for (const changed of [
+      { ...acceptedPublication, stageIndex: 3 },
+      { ...acceptedPublication, acknowledgement: undefined },
       { ...publishing, execution: { ...publishing.execution, status: 'completed' } },
       { ...publishing, delivery: { ...publishing.delivery, active: false } },
       { ...publishing, delivery: { ...publishing.delivery, ready: true } },

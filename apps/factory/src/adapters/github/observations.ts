@@ -798,34 +798,28 @@ function selectedChoice(value: z.infer<typeof choice> | null, order: string[] = 
   const rank = order.indexOf(value.name);
   return { id: value.optionId, name: value.name, rank: rank < 0 ? null : rank };
 }
-function checkState(
-  value: string | null | undefined
-): NonNullable<PullObservation['checkRuns']>[number]['state'] {
-  switch (value) {
-    case 'SUCCESS':
-      return 'passed';
-    case 'FAILURE':
-    case 'ERROR':
-    case 'TIMED_OUT':
-    case 'CANCELLED':
-    case 'ACTION_REQUIRED':
-    case 'STARTUP_FAILURE':
-      return 'failed';
-    case 'IN_PROGRESS':
-    case 'PENDING':
-      return 'running';
-    case 'QUEUED':
-    case 'WAITING':
-    case 'REQUESTED':
-    case 'EXPECTED':
-      return 'queued';
-    case 'SKIPPED':
-      return 'skipped';
-    case 'NEUTRAL':
-      return 'neutral';
-    default:
-      return 'unknown';
-  }
+type CheckRunState = NonNullable<PullObservation['checkRuns']>[number]['state'];
+
+const checkStates: ReadonlyMap<string, CheckRunState> = new Map([
+  ['SUCCESS', 'passed'],
+  ['FAILURE', 'failed'],
+  ['ERROR', 'failed'],
+  ['TIMED_OUT', 'failed'],
+  ['CANCELLED', 'failed'],
+  ['ACTION_REQUIRED', 'failed'],
+  ['STARTUP_FAILURE', 'failed'],
+  ['IN_PROGRESS', 'running'],
+  ['PENDING', 'running'],
+  ['QUEUED', 'queued'],
+  ['WAITING', 'queued'],
+  ['REQUESTED', 'queued'],
+  ['EXPECTED', 'queued'],
+  ['SKIPPED', 'skipped'],
+  ['NEUTRAL', 'neutral'],
+]);
+
+function checkState(value: string | null | undefined): CheckRunState {
+  return checkStates.get(value ?? '') ?? 'unknown';
 }
 function reviewState(value: string): NonNullable<PullObservation['reviewers']>[number]['state'] {
   switch (value) {

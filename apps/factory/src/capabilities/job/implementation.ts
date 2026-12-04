@@ -27,6 +27,7 @@ import {
   type Intent,
   type Delivery,
   type Observation,
+  type RunOrder,
   type StageRequest,
   type Status,
   Time,
@@ -1162,73 +1163,122 @@ function retainQuestionClosure(
   });
 }
 
+type FoundObservation = Extract<Observation, { kind: 'found' }>;
+type AnswerWait = NonNullable<Control['answerWait']>;
+
 function retainQuestionObservation(
-  store: import('./contract.js').JobStore,
-  stage: import('./contract.js').StageRequest | null,
-  observation: import('./contract.js').Observation
+  store: JobStore,
+  stage: StageRequest | null,
+  observation: Observation
 ) {
   return Effect.gen(function* () {
     if (observation.kind !== 'found' || !stage || stage.threadId !== observation.threadId) return;
     for (;;) {
       const control = yield* store.readControl();
-      if (control.cancelled || control.released || control.retirement) return;
+      if (questionObservationStopped(control)) return;
       const latest = yield* currentStage(store);
       if (latest?.index !== stage.index) return;
-      const previous = control.answerWait;
-      const observedRun = observation.run;
-      if (observedRun && !currentAnswerRun(stage, control, observedRun)) return;
-      const run = retainedRunOrder(observedRun);
-      const isClosed = (id: string) =>
-        observation.closedQuestions?.includes(id) || observation.answeredQuestions?.includes(id);
-      let next = previous;
-      if (observation.question) {
-        const same = previous?.question?.id === observation.question.id;
-        next = {
-          index: stage.index,
-          run,
-          question: {
-            ...observation.question,
-            startedAt:
-              observation.question.startedAt ?? (same ? previous?.question?.startedAt : undefined),
-          },
-          closed: isClosed(observation.question.id) || (same && previous?.closed) || undefined,
-        };
-      } else if (
-        (previous?.question && isClosed(previous.question.id)) ||
-        (run &&
-          (!previous ||
-            previous.index !== stage.index ||
-            (previous.run && run.id !== previous.run.id && run.ordinal > previous.run.ordinal)))
-      ) {
-        next = {
-          index: stage.index,
-          run: run ?? previous?.run,
-          question: previous?.index === stage.index ? previous.question : undefined,
-          closed: true,
-        };
-      } else if (previous && replacesRunOrder(previous.run, run)) {
-        next = { ...previous, run };
-      }
-      const parked = control.parked;
-      // Re-observation after this revision must also see the corrected adoption boundary.
-      const nextParked =
-        parked?.index === stage.index &&
-        parked.run?.id === run?.id &&
-        replacesRunOrder(parked.run, run)
-          ? { ...parked, run }
-          : parked;
-      if (nextParked === parked && JSON.stringify(next) === JSON.stringify(previous)) return;
-      if (
-        yield* store.saveControl({
-          ...control,
-          revision: control.revision + 1,
-          answerWait: next,
-          parked: nextParked,
-        })
-      )
-        return;
+      const update = questionControlUpdate(stage, control, observation);
+      if (!update) return;
+      if (yield* store.saveControl(update)) return;
     }
   });
+}
+
+function questionObservationStopped(control: Control) {
+  return control.cancelled || control.released || control.retirement;
+}
+
+function questionControlUpdate(
+  stage: StageRequest,
+  control: Control,
+  observation: FoundObservation
+) {
+  if (observation.run && !currentAnswerRun(stage, control, observation.run)) return undefined;
+  const run = retainedRunOrder(observation.run);
+  const answerWait = nextAnswerWait(stage.index, control.answerWait, observation, run);
+  const parked = correctedParkedWait(stage.index, control.parked, run);
+  if (
+    parked === control.parked &&
+    JSON.stringify(answerWait) === JSON.stringify(control.answerWait)
+  )
+    return undefined;
+  return { ...control, revision: control.revision + 1, answerWait, parked };
+}
+
+function nextAnswerWait(
+  index: number,
+  previous: Control['answerWait'],
+  observation: FoundObservation,
+  run: RunOrder | undefined
+): Control['answerWait'] {
+  const isClosed = (id: string) =>
+    observation.closedQuestions?.includes(id) || observation.answeredQuestions?.includes(id);
+  if (observation.question)
+    return observedQuestionWait(
+      index,
+      previous,
+      observation.question,
+      run,
+      isClosed(observation.question.id)
+    );
+  if (
+    (previous?.question && isClosed(previous.question.id)) ||
+    advancesAnswerWait(index, previous, run)
+  )
+    return closedAnswerWait(index, previous, run);
+  if (previous && replacesRunOrder(previous.run, run)) return { ...previous, run };
+  return previous;
+}
+
+function observedQuestionWait(
+  index: number,
+  previous: Control['answerWait'],
+  question: NonNullable<AnswerWait['question']>,
+  run: RunOrder | undefined,
+  closed: boolean | undefined
+): AnswerWait {
+  const same = previous?.question?.id === question.id;
+  return {
+    index,
+    run,
+    question: {
+      ...question,
+      startedAt: question.startedAt ?? (same ? previous?.question?.startedAt : undefined),
+    },
+    closed: closed || (same && previous?.closed) || undefined,
+  };
+}
+
+function closedAnswerWait(
+  index: number,
+  previous: Control['answerWait'],
+  run: RunOrder | undefined
+): AnswerWait {
+  return {
+    index,
+    run: run ?? previous?.run,
+    question: previous?.index === index ? previous.question : undefined,
+    closed: true,
+  };
+}
+
+function advancesAnswerWait(
+  index: number,
+  previous: Control['answerWait'],
+  run: RunOrder | undefined
+) {
+  if (!run) return false;
+  if (!previous || previous.index !== index) return true;
+  const priorRun = previous.run;
+  return priorRun && run.id !== priorRun.id && run.ordinal > priorRun.ordinal;
+}
+
+function correctedParkedWait(index: number, parked: Control['parked'], run: RunOrder | undefined) {
+  // Re-observation after this revision must also see the corrected adoption boundary.
+  return parked?.index === index && parked.run?.id === run?.id && replacesRunOrder(parked.run, run)
+    ? { ...parked, run }
+    : parked;
 }
 
 function currentAnswerRun(

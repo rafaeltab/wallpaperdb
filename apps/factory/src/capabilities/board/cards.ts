@@ -126,7 +126,7 @@ function managesCurrentComparison(
   pr: PullRequest | undefined,
   head: string | undefined
 ) {
-  if (!pr || pr.metadata.state !== 'known' || !head) return false;
+  if (pr?.metadata.state !== 'known' || !head) return false;
   const metadata = pr.metadata.value;
   return (
     metadata.state === 'open' &&

@@ -54,6 +54,46 @@ it('uses the configured T3 MCP credential and distinguishes auth rejection from 
   }
 });
 
+it('reports a missing T3 MCP authorization file as missing permission', async () => {
+  const host = await protocol();
+  try {
+    expect(
+      await Effect.runPromise(
+        t3PermissionObservations({
+          ...host.mcp,
+          project: host.repository,
+          binary: host.binary,
+          mcpAuthorizationFile: join(host.directory, 'missing-authorization'),
+        })
+      )
+    ).toEqual({ 't3-orchestration': 'missing' });
+  } finally {
+    await host.cleanup();
+  }
+});
+
+it('leaves startup permission unverified when T3 would reject access after the deadline', async () => {
+  const host = await protocol();
+  try {
+    const binary = await host.nodeCommand(
+      't3-late-rejection',
+      `
+      setTimeout(() => {
+        process.stderr.write('T3 Code MCP endpoint responded with HTTP 403.\\n');
+        process.exitCode = 1;
+      }, 5000);
+    `
+    );
+    expect(
+      await Effect.runPromise(
+        t3PermissionObservations({ ...host.mcp, project: host.repository, binary })
+      )
+    ).toEqual({ 't3-orchestration': 'unverified' });
+  } finally {
+    await host.cleanup();
+  }
+});
+
 it('reports an invalid authorization file without waiting on a pipe writer', async () => {
   const host = await protocol();
   const pipe = join(host.directory, 'authorization.pipe');

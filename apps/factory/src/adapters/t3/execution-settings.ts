@@ -49,35 +49,18 @@ export function t3PermissionObservations(
     // Older CLI-only configurations cannot establish MCP access at startup.
     if (!config.mcpEndpoint && !config.mcpAuthorizationFile)
       return { 't3-orchestration': 'unverified' } satisfies PermissionObservations;
-    const result = yield* Effect.promise(async (signal) => {
+    const result = yield* Effect.promise<{
+      state: 'missing' | 'unverified';
+      reason?: string;
+      status?: string;
+    }>(async (signal) => {
       const probe = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
       try {
         capabilities.parse(await mcpCall(config, 'orchestrator_capabilities', {}, probe));
         // Reading the catalog provides no authority to launch or manage a thread.
-        return { state: 'unverified' } as const;
+        return { state: 'unverified' };
       } catch (error) {
-        const code = error instanceof Error && 'code' in error ? error.code : undefined;
-        const stderr = error instanceof Error && 'stderr' in error ? error.stderr : undefined;
-        const status =
-          typeof stderr === 'string'
-            ? /T3 Code MCP endpoint responded with HTTP (\d{3})\./.exec(stderr)?.[1]
-            : undefined;
-        if (
-          error instanceof MissingMcpAuthorization ||
-          code === 'ENOENT' ||
-          code === 'EACCES' ||
-          status === '401' ||
-          status === '403'
-        )
-          return { state: 'missing' } as const;
-        const reason = probe.aborted
-          ? 'deadline-or-interruption'
-          : status
-            ? 'http-request-failed'
-            : error instanceof SyntaxError || error instanceof z.ZodError
-              ? 'unexpected-provider-response'
-              : 'capability-request-failed';
-        return { state: 'unverified', reason, status } as const;
+        return classifyPermissionProbeFailure(error, probe);
       }
     });
     if (result.reason)
@@ -88,6 +71,46 @@ export function t3PermissionObservations(
       });
     return { 't3-orchestration': result.state } satisfies PermissionObservations;
   }).pipe(Effect.withSpan('factory.t3.startup-permissions'));
+}
+
+function classifyPermissionProbeFailure(error: unknown, probe: AbortSignal) {
+  const { code, status } = permissionProbeDiagnostics(error);
+  if (
+    error instanceof MissingMcpAuthorization ||
+    code === 'ENOENT' ||
+    code === 'EACCES' ||
+    status === '401' ||
+    status === '403'
+  )
+    return { state: 'missing' } as const;
+  return {
+    state: 'unverified',
+    reason: permissionProbeWarningReason(error, probe.aborted, status),
+    status,
+  } as const;
+}
+
+function permissionProbeDiagnostics(error: unknown) {
+  if (!(error instanceof Error)) return { code: undefined, status: undefined };
+  const code = 'code' in error ? error.code : undefined;
+  const stderr = 'stderr' in error ? error.stderr : undefined;
+  const status =
+    typeof stderr === 'string'
+      ? /T3 Code MCP endpoint responded with HTTP (\d{3})\./.exec(stderr)?.[1]
+      : undefined;
+  return { code, status };
+}
+
+function permissionProbeWarningReason(
+  error: unknown,
+  aborted: boolean,
+  status: string | undefined
+) {
+  if (aborted) return 'deadline-or-interruption';
+  if (status) return 'http-request-failed';
+  if (error instanceof SyntaxError || error instanceof z.ZodError)
+    return 'unexpected-provider-response';
+  return 'capability-request-failed';
 }
 
 export function t3ExecutionConfiguration(config: Configuration): ExecutionConfiguration {

@@ -7,7 +7,16 @@ import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { t3CiRepair, t3Execution, t3Observations, t3Restacker } from '../src/adapters/t3/index.js';
 import { fileStore, sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
-import { Execution, Issues, Job, JobLive, JobStore, Time } from '../src/capabilities/job/index.js';
+import {
+  Execution,
+  type Intent,
+  Issues,
+  Job,
+  JobLive,
+  JobStore,
+  type StageRequest,
+  Time,
+} from '../src/capabilities/job/index.js';
 import { initializeState } from '../src/platform/index.js';
 import { protocol } from './fixtures/setup.js';
 import { websocketProtocol } from './fixtures/websocket.js';
@@ -72,7 +81,112 @@ it('retains a manual repair boundary from a provider run in the durable store', 
   }
 });
 
-it('observes a retained owning execution during an outage without invoking a T3 process or releasing completion safeguards', async () => {
+it('distinguishes confirmed absence from unavailable detail for a journal-owned worker', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-execution-inventory-'));
+  initializeState(directory);
+  let finishArchive: (() => void) | undefined;
+  const host = await websocketProtocol((raw, send) => {
+    const request = z
+      .object({ _tag: z.string(), id: z.string().optional(), tag: z.string().optional() })
+      .parse(raw);
+    if (request._tag !== 'Request') return;
+    if (request.tag === 'orchestration.subscribeShell') {
+      send({
+        _tag: 'Chunk',
+        requestId: request.id,
+        values: [
+          {
+            kind: 'snapshot',
+            snapshot: {
+              snapshotSequence: 10,
+              threads: [
+                {
+                  id: 'owner',
+                  projectId: 'project',
+                  title: 'Factory retained',
+                  lineage: { parentThreadId: null },
+                  status: 'completed',
+                  latestRunId: 'run',
+                  activeRunId: null,
+                },
+              ],
+              archivedThreads: [],
+              projects: [],
+            },
+          },
+          { kind: 'synchronized' },
+        ],
+      });
+    } else if (request.tag === 'orchestration.getArchivedShellSnapshot') {
+      finishArchive = () =>
+        send({
+          _tag: 'Exit',
+          requestId: request.id,
+          exit: { _tag: 'Success', value: { snapshotSequence: 10, threads: [], projects: [] } },
+        });
+    }
+  });
+  const observations = await t3Observations({
+    origin: host.origin,
+    checkpoints: sqliteObservationCheckpoints(directory),
+    credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
+    report: () => undefined,
+  });
+  const execution = t3Execution({
+    observations,
+    binary: '/must-not-run-t3',
+    project: directory,
+    projectId: 'project',
+  });
+  const intent = {
+    id: 'retained',
+    issue: 819,
+    issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/819',
+    base: 'a'.repeat(40),
+    context: '',
+    branch: 'factory/retained',
+    createdAt: 0,
+    expectedStage: 'implementation' as const,
+  };
+  const unrelated = { ...intent, id: 'unrelated', issue: 820 };
+  try {
+    await vi.waitFor(() => {
+      expect(finishArchive).toBeDefined();
+      expect(observations.list('project')).toEqual([
+        { threadId: 'owner', title: 'Factory retained' },
+      ]);
+    });
+    expect(await Effect.runPromise(execution.observe(unrelated))).toEqual({ kind: 'ambiguous' });
+    finishArchive?.();
+    await vi.waitFor(() => expect(observations.inventoryReady()).toBe(true));
+    expect(await Effect.runPromise(execution.observe(unrelated))).toEqual({ kind: 'absent' });
+    expect(await Effect.runPromise(execution.observe(intent))).toEqual({ kind: 'ambiguous' });
+    expect(
+      await Effect.runPromise(
+        execution.observe(intent, {
+          index: 0,
+          stage: 'implementation',
+          threadId: 'owner',
+          previousRunId: null,
+          commit: intent.base,
+        })
+      )
+    ).toEqual({ kind: 'unverified', threadId: 'owner', status: 'unknown' });
+  } finally {
+    await observations.close();
+    await host.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+async function retainedWorkerDuringOutage(
+  check: (fixture: {
+    execution: Execution;
+    intent: Intent;
+    request: StageRequest;
+    worktree: string;
+  }) => Promise<void>
+) {
   const git = await protocol();
   const directory = await mkdtemp(join(tmpdir(), 'factory-retained-execution-'));
   initializeState(directory);
@@ -162,7 +276,7 @@ it('observes a retained owning execution during an outage without invoking a T3 
     mcpEndpoint: 'http://must-not-call.invalid/mcp',
     mcpAuthorizationFile: '/must-not-read-mcp-credential',
   });
-  const intent = {
+  const intent: Intent = {
     id: 'retained',
     issue: 819,
     issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/819',
@@ -170,7 +284,7 @@ it('observes a retained owning execution during an outage without invoking a T3 
     context: '',
     branch: 'factory/retained',
     createdAt: 0,
-    expectedStage: 'implementation' as const,
+    expectedStage: 'implementation',
   };
   try {
     await vi.waitFor(async () =>
@@ -184,28 +298,60 @@ it('observes a retained owning execution during an outage without invoking a T3 
     );
     await host.close();
     await vi.waitFor(() => expect(observations.inactive('owner', 'run')).toBe('busy'));
-    expect(await Effect.runPromise(execution.observe(intent))).toMatchObject({
-      kind: 'found',
+    const request: StageRequest = {
+      index: 0,
+      stage: 'implementation',
       threadId: 'owner',
-    });
-    expect(
-      await Effect.runPromise(
-        execution.inspectStage(intent, {
-          index: 0,
-          stage: 'implementation',
-          threadId: 'owner',
-          previousRunId: null,
-          commit: git.base,
-        })
-      )
-    ).toBeNull();
+      previousRunId: null,
+      commit: git.base,
+    };
+    await check({ execution, intent, request, worktree });
   } finally {
     await observations.close();
     await host.close();
     await git.cleanup();
     await rm(directory, { recursive: true, force: true });
   }
-});
+}
+
+it('observes a retained owning execution during an outage without invoking a T3 process or releasing completion safeguards', () =>
+  retainedWorkerDuringOutage(async ({ execution, intent, request }) => {
+    expect(await Effect.runPromise(execution.observe(intent))).toMatchObject({
+      kind: 'found',
+      threadId: 'owner',
+    });
+    expect(await Effect.runPromise(execution.inspectStage(intent, request))).toBeNull();
+  }));
+
+it('preserves the journal-owned lifecycle when execution settings are unavailable', () =>
+  retainedWorkerDuringOutage(async ({ execution, intent, request }) => {
+    const withSettings: Intent = {
+      ...intent,
+      execution: { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: null },
+    };
+    await expect(Effect.runPromise(execution.observe(withSettings))).rejects.toMatchObject({
+      _tag: 'Unavailable',
+      operation: 'observe',
+    });
+    expect(await Effect.runPromise(execution.observe(withSettings, request))).toEqual({
+      kind: 'unverified',
+      threadId: 'owner',
+      status: 'completed',
+      run: { id: 'run', ordinal: 38 },
+    });
+  }));
+
+it('preserves the journal-owned lifecycle when the owning worktree has detached HEAD', () =>
+  retainedWorkerDuringOutage(async ({ execution, intent, request, worktree }) => {
+    execFileSync('git', ['-C', worktree, 'switch', '--detach', intent.base]);
+    expect(await Effect.runPromise(execution.observe(intent))).toEqual({ kind: 'ambiguous' });
+    expect(await Effect.runPromise(execution.observe(intent, request))).toEqual({
+      kind: 'unverified',
+      threadId: 'owner',
+      status: 'completed',
+      run: { id: 'run', ordinal: 38 },
+    });
+  }));
 
 it('keeps an uncertain recovery launch reserved while observation is unavailable, without querying T3 or launching another worker', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'factory-retained-recovery-'));

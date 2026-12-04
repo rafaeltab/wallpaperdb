@@ -17,6 +17,7 @@ import {
   type FactoryV2IssueSearch,
   type FactoryV2Snapshot,
 } from '../../src/http/index.js';
+import { requireFixture } from '../../test/fixtures/required.js';
 import { FactoryApp } from '../src/canvas/app.js';
 import { FactoryClient } from '../src/canvas/client.js';
 import { useFactory } from '../src/canvas/use-factory.js';
@@ -191,6 +192,80 @@ it('preserves a dirty control draft and blocks saving when the observed control 
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Apply controls' }).disabled).toBe(
     true
   );
+});
+it('allows limit changes while admissions remain paused after planning exhaustion', async () => {
+  const seed = await sample();
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    meta: {
+      ...seed.meta,
+      factory: {
+        ...seed.meta.factory,
+        paused: true,
+        planning: {
+          maximumAttempts: 3,
+          consecutiveModelDeadlineFailures: 3,
+          pendingNoticeCount: 1,
+          notice: {
+            id: 'planning-notice:exhausted',
+            version: 'unseen',
+            createdAt: '2026-11-08T12:15:00.000Z',
+            acknowledgedAt: null,
+            failures: [0, 15, 30].map((startMinute) => {
+              const time = (offset: number) =>
+                `2026-11-08T12:${String(startMinute + offset).padStart(2, '0')}:00.000Z`;
+              return {
+                attemptId: `automatic-attempt-${startMinute}`,
+                code: 'model-deadline',
+                message: 'Automatic planning attempt exceeded its model deadline.',
+                attemptStartedAt: time(0),
+                modelHandedOffAt: time(4),
+                deadline: time(15),
+                failedAt: time(15),
+                attemptElapsedMs: 900000,
+                modelElapsedMs: 660000,
+                threadId: null,
+                runId: null,
+              };
+            }),
+          },
+        },
+      },
+    },
+  };
+  const commands: FactoryV2Command[] = [];
+  const client = new FactoryClient(async (_path, init) => {
+    if (init?.method !== 'POST') return json(board);
+    const command: FactoryV2Command = JSON.parse(String(init.body));
+    commands.push(command);
+    return json({ commandId: command.commandId, state: 'succeeded', reasons: [] });
+  });
+  const user = userEvent.setup();
+  render(<FactoryApp client={client} />);
+  await user.click(await screen.findByRole('button', { name: 'Factory settings' }));
+  const controls = within(screen.getByRole('dialog', { name: 'Factory controls' }));
+  const paused = controls.getByRole('checkbox', { name: 'Pause new admissions' });
+  const allowance = controls.getByRole('textbox', { name: 'Admission allowance' });
+  const apply = controls.getByRole<HTMLButtonElement>('button', { name: 'Apply controls' });
+  const form = requireFixture(apply.form, 'Factory controls form');
+  await user.clear(allowance);
+  await user.type(allowance, '12');
+  await user.click(paused);
+  expect(apply.disabled).toBe(true);
+  fireEvent.submit(form);
+  expect(commands).toHaveLength(0);
+
+  await user.click(paused);
+  expect(controls.getByText(/Acknowledge the planning failures before resuming/)).toBeTruthy();
+  expect(apply.disabled).toBe(false);
+  await user.click(apply);
+  await controls.findByText('Command succeeded');
+  expect(commands).toMatchObject([
+    {
+      kind: 'configure',
+      payload: { paused: true, admissionAllowance: { kind: 'limited', maximum: 12 } },
+    },
+  ]);
 });
 it('discards a board response owned by a page lifetime before restoration', async () => {
   const board = await sample();

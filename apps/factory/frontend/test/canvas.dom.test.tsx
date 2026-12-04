@@ -787,6 +787,13 @@ it('keeps failed checks and detail check names visible without URLs', async () =
   if (pr.checks.state !== 'known') throw new Error('Expected known sample checks');
   board = {
     ...board,
+    meta: {
+      ...board.meta,
+      factory: {
+        ...board.meta.factory,
+        ignoredCiChecks: ['Check without a provider link'],
+      },
+    },
     entities: {
       ...board.entities,
       pullRequests: {
@@ -841,7 +848,75 @@ it('keeps failed checks and detail check names visible without URLs', async () =
     await screen.findByRole('group', { name: 'Select Expose observation metadata' })
   );
   await user.click(screen.getByRole('button', { name: 'Details' }));
-  await screen.findByText('Check without a provider link');
+  const check = await screen.findByText('Check without a provider link');
+  expect(check.closest('a')).toBeNull();
+  expect(check.closest('li')?.textContent).toContain('Ignored for CI');
+  expect(check.closest('li')?.textContent).toContain('Previous head');
+});
+
+it('shows unavailable prerequisite metadata and its verification reason in Details', async () => {
+  const seed = await sample();
+  const prerequisite = seed.entities.issues['issue:1002'];
+  const relationship = seed.entities.relationships['relationship:blocker'];
+  const item = seed.entities.items['item:1007'];
+  if (relationship.kind !== 'prerequisite') throw new Error('Expected a prerequisite relation');
+  const reason = 'Current-tree prerequisite verification is unavailable.';
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    entities: {
+      ...seed.entities,
+      issues: {
+        ...seed.entities.issues,
+        [prerequisite.id]: {
+          ...prerequisite,
+          metadata: {
+            state: 'unknown',
+            sourceId: 'source:github',
+            reason: 'Referenced issue metadata has not been collected.',
+          },
+        },
+      },
+      relationships: {
+        ...seed.entities.relationships,
+        [relationship.id]: {
+          ...relationship,
+          satisfaction: { state: 'unknown', reasons: [{ code: 'unverified', message: reason }] },
+        },
+      },
+      items: {
+        ...seed.entities.items,
+        [item.id]: { ...item, actionIds: [...item.actionIds, 'action:start-1007'] },
+      },
+    },
+  };
+  const client = new FactoryClient(async (path) =>
+    String(path).includes('/items/')
+      ? json({
+          apiVersion: 2,
+          itemId: item.id,
+          itemVersion: item.version,
+          observedAt: board.committedAt,
+          questions: [],
+          checkRuns: {
+            state: 'unknown',
+            sourceId: 'source:github',
+            reason: 'Check runs not observed.',
+          },
+        })
+      : json(board)
+  );
+  const user = userEvent.setup();
+  render(<FactoryApp client={client} />);
+  await user.click(
+    await screen.findByRole('group', { name: 'Select Publish after prerequisites' })
+  );
+  await user.click(screen.getByRole('button', { name: 'Details' }));
+  const panel = within(screen.getByRole('dialog', { name: 'Work item details' }));
+  const linkless = panel.getByText('#1002 Title unavailable');
+  expect(linkless.closest('a')).toBeNull();
+  expect(linkless.closest('li')?.textContent).toContain(reason);
+  expect(panel.queryByRole('button', { name: 'Start issue' })).toBeNull();
+  await panel.findByText('Check runs unavailable: Check runs not observed.');
 });
 
 it.each([

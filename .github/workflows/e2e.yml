@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       performance_capture:
-        description: Capture CI runner resources, step timings, Turbo tasks, and Docker builds
+        description: Capture runner resources, step timings, Turbo tasks, test executions, and Docker builds
         type: boolean
         default: false
 
@@ -49,6 +49,7 @@ jobs:
         uses: ./.github/actions/start-ci-performance
         with:
           turbo-summaries: 'true'
+          test-executions: 'true'
 
       - name: Install locked project tools
         uses: jdx/mise-action@v5
@@ -201,6 +202,7 @@ jobs:
         uses: ./.github/actions/finish-ci-performance
         with:
           job-name: E2E Tests
+          source-files: playwright-tests.jsonl
           turbo-summaries: 'true'
           docker-builds: 'true'
           turbo-cache-override-step: *browser-test-step
@@ -228,6 +230,7 @@ jobs:
         uses: ./.github/actions/start-ci-performance
         with:
           turbo-summaries: 'true'
+          test-executions: 'true'
 
       - name: Install locked project tools
         uses: jdx/mise-action@v5
@@ -276,6 +279,7 @@ jobs:
         uses: ./.github/actions/finish-ci-performance
         with:
           job-name: Container E2E Tests
+          source-files: vitest-tests.jsonl
           turbo-summaries: 'true'
           turbo-cache-override-step: *container-test-step
           turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}

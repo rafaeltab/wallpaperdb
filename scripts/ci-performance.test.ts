@@ -595,6 +595,43 @@ it("packages a failed job's available sources and reports those that never start
 	}
 });
 
+it("keeps complete test executions when a reporter is interrupted", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
+	const event = {
+		run_id: "fixture",
+		title: "completed before interruption",
+		start_ms: 1780000000000,
+		duration_ms: 12,
+		outcome: "passed",
+	};
+	try {
+		writeFileSync(
+			join(directory, "vitest-tests.jsonl"),
+			`${JSON.stringify(event)}\n{"run_id":`,
+		);
+		writeFileSync(join(directory, ".vitest-tests.jsonl.fixture.running"), "");
+		const { files } = await finishWithJobApi(
+			directory,
+			(response) => response.writeHead(404).end(),
+			{
+				CI_PERFORMANCE_CAPTURE_DIR: directory,
+				CAPTURE_SOURCE_FILES: "vitest-tests.jsonl playwright-tests.jsonl",
+				CAPTURE_WORKLOAD_STATUS: "failure",
+			},
+		);
+		expect(files["manifest.json"]).toMatchObject({
+			workload_status: "failure",
+			sources: {
+				"vitest-tests.jsonl": "partial",
+				"playwright-tests.jsonl": "missing",
+			},
+		});
+		expect(files["vitest-tests.jsonl"]).toEqual([event]);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
 it("identifies the tested checkout when it differs from the event commit", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
 	const checkoutSha = "8d88c59b17ab1d9e3cfed1ef2db3786f1803d71c";

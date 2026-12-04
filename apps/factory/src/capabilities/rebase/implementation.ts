@@ -48,29 +48,23 @@ export function managedRebase(
   git: RebaseSource,
   resolver?: RebaseResolver
 ): ManagedRebase {
-  const pin = (request: RebaseRequest) =>
+  const pinDestination = (destination: RebaseRequest['destination']) =>
     Effect.gen(function* () {
-      const topic = yield* host.observe(request.topic.pr);
-      if (!writable(topic) || topic.branch === 'main' || topic.head !== request.topic.head)
-        return failed('Topic PR no longer has the proposed open comparison');
-      if ((yield* git.remoteHead(topic.branch)) !== topic.head) return pending;
-      const destination = request.destination;
-      let target: string;
-      let onto: string | undefined;
       if (destination.kind === 'pr') {
         const pull = yield* host.observe(destination.pr);
         if (!writable(pull) || pull.head !== destination.head)
           return failed('Destination PR no longer has the proposed open comparison');
         if ((yield* git.remoteHead(pull.branch)) !== pull.head) return pending;
-        target = pull.branch;
-        onto = pull.head;
-      } else {
-        target = destination.branch;
-        onto = yield* git.remoteHead(target);
-        if (!onto) return failed('Destination branch no longer exists');
+        return { target: pull.branch, onto: pull.head };
       }
-      if (target === topic.branch) return failed('A PR cannot target its own branch');
+      const target = destination.branch;
+      const onto = yield* git.remoteHead(target);
+      if (!onto) return failed('Destination branch no longer exists');
+      return { target, onto };
+    });
 
+  const pinReplayBoundary = (topic: PullComparison) =>
+    Effect.gen(function* () {
       const observedHistory = yield* host.targetHistory(topic);
       if (observedHistory.kind === 'changed') return pending;
       if (observedHistory.kind === 'incomplete')
@@ -82,15 +76,31 @@ export function managedRebase(
         ...observedHistory.previousHeads,
       ]);
       if (!boundary) return failed('Could not establish a unique old replay boundary');
+      return { boundary };
+    });
+
+  const pin = (request: RebaseRequest) =>
+    Effect.gen(function* () {
+      const topic = yield* host.observe(request.topic.pr);
+      if (!writable(topic) || topic.branch === 'main' || topic.head !== request.topic.head)
+        return failed('Topic PR no longer has the proposed open comparison');
+      if ((yield* git.remoteHead(topic.branch)) !== topic.head) return pending;
+
+      const destination = yield* pinDestination(request.destination);
+      if ('kind' in destination) return destination;
+      if (destination.target === topic.branch) return failed('A PR cannot target its own branch');
+
+      const replayBoundary = yield* pinReplayBoundary(topic);
+      if ('kind' in replayBoundary) return replayBoundary;
       return checkpoint({
         phase: 'pinned',
         comparison: {
           expectedHead: topic.head,
-          boundary,
-          onto,
+          boundary: replayBoundary.boundary,
+          onto: destination.onto,
           branch: topic.branch,
           previousTarget: topic.target,
-          target,
+          target: destination.target,
           checks: topic.checks,
         },
       });

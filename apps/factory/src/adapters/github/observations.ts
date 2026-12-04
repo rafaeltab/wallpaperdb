@@ -151,16 +151,50 @@ const issueMetadata = schema.shape.data.shape.repository.shape.issue.omit({
 });
 const issuePresentationFields = `author { login } parent { number url } labels(first:100) { nodes { ${labelFields} } pageInfo { hasNextPage } } assignees(first:100) { nodes { ${userFields} } pageInfo { hasNextPage } } comments { totalCount } projectItems(first:100) { nodes { project { id title number owner { ... on User { login } ... on Organization { login } } } priority:fieldValueByName(name:"Priority") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } size:fieldValueByName(name:"Size") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } } pageInfo { hasNextPage } }`;
 const issueFields = `number url title updatedAt body state ${issuePresentationFields}`;
+type IssueMetadata = z.infer<typeof issueMetadata>;
+
+function projectFacts(
+  items: IssueMetadata['projectItems']['nodes']
+): Pick<IssueObservation, 'projectDetails' | 'projectStatus' | 'projectPriority' | 'projectSize'> {
+  const projectItem = items.find(
+    (item) => item.project.number === 7 && item.project.owner.login === 'rafaeltab'
+  );
+  if (!projectItem)
+    return {
+      projectDetails:
+        items.length === 0
+          ? { projectId: null, status: null, priority: null, size: null }
+          : undefined,
+      projectStatus: null,
+      projectPriority: null,
+      projectSize: null,
+    };
+  const { project, fieldValueByName, priority, size } = projectItem;
+  return {
+    projectDetails: project.id
+      ? {
+          projectId: project.id,
+          status: selectedChoice(fieldValueByName),
+          priority: selectedChoice(priority, ['P0', 'P1', 'P2', 'P3', 'P4']),
+          size: selectedChoice(size, ['XS', 'S', 'M', 'L', 'XL']),
+        }
+      : undefined,
+    projectStatus: fieldValueByName?.name ?? null,
+    projectPriority: priority?.name ?? null,
+    projectSize: size?.name ?? null,
+  };
+}
+
 function translateIssue(
-  issue: z.infer<typeof issueMetadata>,
+  issue: IssueMetadata,
   candidate: boolean,
   blockers: readonly number[],
   parents: readonly number[],
   pullRequests: readonly number[],
   nativeBlockers: readonly number[]
 ): IssueObservation {
-  const projectItem = issue.projectItems.nodes.find(
-    (p) => p.project.number === 7 && p.project.owner.login === 'rafaeltab'
+  const { projectDetails, projectStatus, projectPriority, projectSize } = projectFacts(
+    issue.projectItems.nodes
   );
   return {
     author: issue.author.login,
@@ -171,16 +205,7 @@ function translateIssue(
     assigneeDetails: issue.assignees.nodes.every((a) => a.id && a.url)
       ? issue.assignees.nodes.map((a) => user.parse(a))
       : undefined,
-    projectDetails: projectItem?.project.id
-      ? {
-          projectId: projectItem.project.id,
-          status: selectedChoice(projectItem.fieldValueByName),
-          priority: selectedChoice(projectItem.priority, ['P0', 'P1', 'P2', 'P3', 'P4']),
-          size: selectedChoice(projectItem.size, ['XS', 'S', 'M', 'L', 'XL']),
-        }
-      : issue.projectItems.nodes.length === 0
-        ? { projectId: null, status: null, priority: null, size: null }
-        : undefined,
+    projectDetails,
     nativeParent: issue.parent?.number ?? null,
     nativeBlockers: nativeBlockers,
     number: issue.number,
@@ -190,9 +215,9 @@ function translateIssue(
     candidate,
     labels: issue.labels.nodes.map((l) => l.name),
     assignees: issue.assignees.nodes.map((a) => a.login),
-    projectStatus: projectItem?.fieldValueByName?.name ?? null,
-    projectPriority: projectItem?.priority?.name ?? null,
-    projectSize: projectItem?.size?.name ?? null,
+    projectStatus,
+    projectPriority,
+    projectSize,
     commentCount: issue.comments.totalCount,
     blockers,
     parents,
@@ -228,8 +253,10 @@ export async function observeIssue(
     .flat();
   return observedIssue(schema.parse(raw).data.repository.issue, n, candidate, native);
 }
+type IssueWithAssociations = z.infer<typeof schema>['data']['repository']['issue'];
+
 function observedIssue(
-  issue: z.infer<typeof schema>['data']['repository']['issue'],
+  issue: IssueWithAssociations,
   n: number,
   candidate: boolean,
   native: readonly { number: number; html_url: string }[]
@@ -256,6 +283,19 @@ function observedIssue(
       ].map((m) => Number(m[1])),
     ]),
   ];
+  const prs = associatedPulls(issue, n);
+  const metadata = translateIssue(
+    issue,
+    candidate,
+    blockers,
+    parents,
+    prs.map((p) => p.number),
+    native.map((b) => b.number)
+  );
+  return { metadata, pullRequests: prs };
+}
+
+function associatedPulls(issue: IssueWithAssociations, n: number): AssociatedPull[] {
   const linked = new Map<number, AssociatedPull>();
   for (const pr of issue.closedByPullRequestsReferences.nodes) {
     if (pr.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr.number}`)
@@ -274,16 +314,7 @@ function observedIssue(
       crossReferencedIssues: [n],
     });
   }
-  const prs = [...linked.values()];
-  const metadata = translateIssue(
-    issue,
-    candidate,
-    blockers,
-    parents,
-    prs.map((p) => p.number),
-    native.map((b) => b.number)
-  );
-  return { metadata, pullRequests: prs };
+  return [...linked.values()];
 }
 type EvaluateIssue = (
   number: number
@@ -718,53 +749,76 @@ export function githubObservations(
   };
 }
 
-function translatePull(pr: z.infer<typeof pull>): PullObservation {
+type ParsedPull = z.infer<typeof pull>;
+type PullReviewer = NonNullable<PullObservation['reviewers']>[number];
+
+const rollupStates: ReadonlyMap<string, PullObservation['ci']> = new Map([
+  ['SUCCESS', 'SUCCESS'],
+  ['FAILURE', 'FAILURE'],
+  ['ERROR', 'FAILURE'],
+  ['PENDING', 'PENDING'],
+  ['EXPECTED', 'PENDING'],
+]);
+
+function pullCheckFacts(pr: ParsedPull): Pick<PullObservation, 'ci' | 'checkRuns'> {
   const commit = pr.commits.nodes[0]?.commit;
-  const ci = commit?.oid === pr.headRefOid ? commit.statusCheckRollup?.state : undefined;
+  const rollup = commit?.oid === pr.headRefOid ? commit.statusCheckRollup : undefined;
+  return {
+    ci: rollupStates.get(rollup?.state ?? '') ?? 'UNKNOWN',
+    checkRuns: rollup?.contexts?.nodes.map((check) => ({
+      id: check.id,
+      name: check.name ?? check.context ?? 'Unknown check',
+      state: checkState(check.conclusion ?? check.state ?? check.status),
+      url: check.detailsUrl ?? check.targetUrl ?? null,
+      head: pr.headRefOid,
+      startedAt: check.startedAt ?? null,
+      completedAt: check.completedAt ?? null,
+    })),
+  };
+}
+
+function pullReviewerFacts(
+  pr: ParsedPull
+): Pick<PullObservation, 'reviewersComplete' | 'reviewers'> {
+  const requests = pr.reviewRequests?.nodes;
+  if (!requests) return { reviewersComplete: undefined, reviewers: undefined };
+  const reviews = pr.reviews.nodes;
+  const submitted = reviews.flatMap((review): PullReviewer[] =>
+    review.author
+      ? [
+          {
+            user: review.author,
+            state: reviewState(review.state),
+            submittedAt: review.submittedAt ?? null,
+            head: review.commit?.oid ?? null,
+          },
+        ]
+      : []
+  );
+  const requested = requests.flatMap((request): PullReviewer[] => {
+    const parsed = user.safeParse(request.requestedReviewer);
+    return parsed.success
+      ? [{ user: parsed.data, state: 'requested', submittedAt: null, head: null }]
+      : [];
+  });
+  return {
+    reviewersComplete: submitted.length === reviews.length && requested.length === requests.length,
+    reviewers: [...submitted, ...requested],
+  };
+}
+
+function translatePull(pr: ParsedPull): PullObservation {
+  const { ci, checkRuns } = pullCheckFacts(pr);
+  const { reviewersComplete, reviewers } = pullReviewerFacts(pr);
   return {
     title: pr.title,
     draft: pr.isDraft,
     updatedAt: pr.updatedAt,
     mergeability: pr.mergeable,
     labelDetails: pr.labels?.nodes,
-    checkRuns:
-      commit?.oid === pr.headRefOid
-        ? commit.statusCheckRollup?.contexts?.nodes.map((c) => ({
-            id: c.id,
-            name: c.name ?? c.context ?? 'Unknown check',
-            state: checkState(c.conclusion ?? c.state ?? c.status),
-            url: c.detailsUrl ?? c.targetUrl ?? null,
-            head: commit.oid,
-            startedAt: c.startedAt ?? null,
-            completedAt: c.completedAt ?? null,
-          }))
-        : undefined,
-    reviewersComplete: pr.reviewRequests
-      ? pr.reviews.nodes.every((r) => !!r.author) &&
-        pr.reviewRequests.nodes.every((r) => user.safeParse(r.requestedReviewer).success)
-      : undefined,
-    reviewers: pr.reviewRequests
-      ? [
-          ...pr.reviews.nodes.flatMap((r) =>
-            r.author
-              ? [
-                  {
-                    user: r.author,
-                    state: reviewState(r.state),
-                    submittedAt: r.submittedAt ?? null,
-                    head: r.commit?.oid ?? null,
-                  },
-                ]
-              : []
-          ),
-          ...pr.reviewRequests.nodes.flatMap((r) => {
-            const parsed = user.safeParse(r.requestedReviewer);
-            return parsed.success
-              ? [{ user: parsed.data, state: 'requested' as const, submittedAt: null, head: null }]
-              : [];
-          }),
-        ]
-      : undefined,
+    checkRuns,
+    reviewersComplete,
+    reviewers,
     number: pr.number,
     url: pr.url,
     state: pr.state,
@@ -781,14 +835,7 @@ function translatePull(pr: z.infer<typeof pull>): PullObservation {
       !pr.reviews.nodes.some((r) => r.state === 'APPROVED' && r.commit?.oid === pr.headRefOid)
         ? 'UNKNOWN'
         : (pr.reviewDecision ?? 'UNKNOWN'),
-    ci:
-      ci === 'SUCCESS'
-        ? 'SUCCESS'
-        : ci === 'FAILURE' || ci === 'ERROR'
-          ? 'FAILURE'
-          : ci === 'PENDING' || ci === 'EXPECTED'
-            ? 'PENDING'
-            : 'UNKNOWN',
+    ci,
     evidenceHead: pr.headRefOid,
   };
 }

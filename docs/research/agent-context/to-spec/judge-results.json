@@ -1,0 +1,50 @@
+{
+  "casesPerArtifact": 17,
+  "results": [
+    {
+      "artifact": "B7",
+      "passed": 17,
+      "failures": []
+    },
+    {
+      "artifact": "D3",
+      "passed": 17,
+      "failures": []
+    },
+    {
+      "artifact": "G9",
+      "passed": 17,
+      "failures": []
+    },
+    {
+      "artifact": "H2",
+      "passed": 17,
+      "failures": []
+    },
+    {
+      "artifact": "K4",
+      "passed": 17,
+      "failures": []
+    },
+    {
+      "artifact": "M8",
+      "passed": 17,
+      "failures": []
+    },
+    {
+      "artifact": "P2",
+      "passed": 17,
+      "failures": []
+    },
+    {
+      "artifact": "S6",
+      "passed": 17,
+      "failures": []
+    },
+    {
+      "artifact": "U5",
+      "passed": 17,
+      "failures": []
+    }
+  ]
+}

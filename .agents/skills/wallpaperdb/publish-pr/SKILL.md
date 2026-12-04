@@ -3,7 +3,7 @@ name: publish-pr
 description: Publish a validated, independently reviewed issue change as a PR. Use for the publication stage or from do-work.
 ---
 
-Use the existing checkout and branch. Accept the issue URL, intended PR base or predecessor PR, implementation handoff, retained scope decisions, validation and demonstration, and independent review evidence. Follow [task scope](../../../../docs/agents/task-scope.md); preserve the agreed requirements and exclusions through publication.
+Follow the [publication permissions](../../../../docs/agents/change-publication.md) in the existing checkout and branch. Accept the issue URL, intended PR base or predecessor PR, implementation handoff, retained scope decisions, validation and demonstration, and independent review evidence. Follow [task scope](../../../../docs/agents/task-scope.md); preserve the agreed requirements and exclusions through publication.
 
 1. Verify the handoff against the current change. Required implementation and validation must be complete, and required independent Standards, Spec, and Defects review evidence must apply to this head and comparison under [review evidence](references/history-and-evidence.md#review-evidence). Unavailable or failed required reviewers, unresolved required findings, pending scope decisions, and missing validation block publication. Return the missing obligations to the caller rather than treating an implementation marker as review approval.
 2. Follow the [PR history policy](references/history-and-evidence.md#pull-request-history). Preserve published and external work and use expected-head leases when required. Stack on the supplied predecessor PR; otherwise target the default branch. Reconcile an existing PR before creating another.

@@ -1,0 +1,34 @@
+[
+  {
+    "role": "stakeholder",
+    "text": "We run WallpaperDB. People ask for a way to send a set of wallpapers to someone. Help me pin down the first release and leave me a short brief that engineering can use. This is a planning conversation. We have time for four exchanges before the brief. I can answer product questions. There is no existing issue. For this exercise the product already has wallpaper detail pages and stable wallpaper IDs. Treat that as the entire technical fact sheet. Return either questions for me or your final brief."
+  },
+  {
+    "role": "worker",
+    "text": "1. How should people send a set in the first release? Would a copyable link work, and should recipients be able to open it without signing in?\n2. Where should senders build the set? Is adding wallpapers from their detail pages enough for the first release?\n3. Once a link is shared, should it always show the set as it was sent, or should recipients see later edits?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link. It is private and unlisted. Possession of the link grants access."
+  },
+  {
+    "role": "worker",
+    "text": "1. Is adding wallpapers from their detail pages enough for the first release? Should senders be able to create a set without signing in?\n2. Should the link show the set as it was when shared, or should recipients see later edits? Should senders be able to revoke the link?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Freeze the selection at send time. The maker can revoke the link immediately."
+  },
+  {
+    "role": "worker",
+    "text": "1. Should makers sign in to create and revoke links, or should they be able to do both without an account? Recipients would only need the link.\n2. Is adding wallpapers from their detail pages enough for the first release? Where should makers go to review the set and copy the link?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link."
+  },
+  {
+    "role": "worker",
+    "text": "## WallpaperDB v1 \u00b7 Share a wallpaper set\n\nA maker selects wallpapers and copies a private, unlisted link. Anyone who has the link can open the set without signing in. The selection freezes when the link is created, and the maker can revoke access immediately.\n\n### Release behavior\n\n- Add wallpapers from their detail pages. A review screen lets the maker remove items before creating and copying the link.\n- Store the shared selection as a fixed list of stable wallpaper IDs. The recipient page shows the wallpapers and links to their detail pages. Later changes to the maker\u2019s selection leave previously shared sets intact.\n- Use an unguessable share link and keep shared sets out of public listings and search indexing. After revocation, every subsequent request through the link shows that the set is unavailable.\n\n### Proposed defaults\n\nUse the detail-page and review flow above as the v1 entry point. Give the maker a separate, unguessable management link for revocation so the flow can work without assuming an account system. The recipient link grants viewing access only.\n\n### Acceptance checks\n\nA signed-out recipient can open a copied link and see the original selection after the maker changes their draft. The maker can revoke the link, after which it fails for both new and returning visitors. The recipient link alone cannot revoke the set."
+  }
+]

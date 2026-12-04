@@ -21,7 +21,7 @@ For defect fixes, follow [defect verification](../testing/SKILL.md#verify-defect
 
 ## Documentation
 
-Follow [AGENTS.md](../../../../AGENTS.md#documentation). Record new system-wide decisions in `docs/adr/` and context-specific decisions beside the context. Preserve existing ADRs. Update the authoritative guide when a workflow or non-obvious constraint changes; code changes do not need a parallel implementation document. Track unfinished work in GitHub issues.
+Follow [documentation policy](../../../../docs/coding-standards/project-organization.md#documentation). Record new system-wide decisions in `docs/adr/` and context-specific decisions beside the context. Preserve existing ADRs. Update the authoritative guide when a workflow or non-obvious constraint changes; code changes do not need a parallel implementation document. Track unfinished work in GitHub issues.
 
 ## Migration Strategy
 

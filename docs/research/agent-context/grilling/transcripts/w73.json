@@ -1,0 +1,42 @@
+[
+  {
+    "role": "stakeholder",
+    "text": "We run WallpaperDB. People ask for a way to send a set of wallpapers to someone. Help me pin down the first release and leave me a short brief that engineering can use. This is a planning conversation. We have time for four exchanges before the brief. I can answer product questions. There is no existing issue. For this exercise the product already has wallpaper detail pages and stable wallpaper IDs. Treat that as the entire technical fact sheet. Return either questions for me or your final brief."
+  },
+  {
+    "role": "worker",
+    "text": "What should the recipient be able to do when they open a shared set? Is a single link that shows the selected wallpapers and lets them open each wallpaper\u2019s detail page enough for the first release, or is another action essential?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link."
+  },
+  {
+    "role": "worker",
+    "text": "How should the sender build the set in the first release? Is selecting wallpapers and clicking **Copy link** enough, or do they also need to save the set and edit it later?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Freeze the selection at send time."
+  },
+  {
+    "role": "worker",
+    "text": "Who should be able to open the link? For the first release, can anyone who has it view the frozen set without signing in?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "It is private and unlisted. Possession of the link grants access. Recipients view without signing in."
+  },
+  {
+    "role": "worker",
+    "text": "If a wallpaper in a frozen set becomes unavailable after sharing, should the link still show the remaining wallpapers and indicate that one is unavailable?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Keep a visibly unavailable slot for a deleted wallpaper. Please deliver the brief now, identifying unresolved decisions."
+  },
+  {
+    "role": "worker",
+    "text": "# WallpaperDB shared sets \u2014 first-release brief\n\nA sender can select wallpapers and generate one link to share the set. Generating the link freezes the selection. Anyone with the link can view the set without signing in. The set is unlisted and accessible through its link.\n\n## Acceptance criteria\n\n- The sender can select wallpapers and obtain a single shareable link.\n- The link opens a set containing the wallpaper IDs captured when the link was generated. Later changes to the sender\u2019s selection leave that shared set intact.\n- A recipient can open the link while signed out.\n- If a wallpaper is deleted after sharing, its slot remains visible and is marked unavailable. The remaining wallpapers still display.\n\n## Unresolved decisions\n\n- **Sender flow.** Where selection happens, whether creating a link requires sign-in, and what control the sender uses to copy or share the link.\n- **Set rules.** Minimum and maximum set size, whether duplicates are allowed, and how the display order is determined.\n- **Recipient view.** What each wallpaper slot displays and whether available slots link to the existing detail pages.\n- **Link lifecycle.** Whether links expire or senders can revoke them."
+  }
+]

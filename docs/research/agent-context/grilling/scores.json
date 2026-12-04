@@ -1,0 +1,137 @@
+{
+  "b54": {
+    "points": [
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    "evidence": "The stakeholder did not supply the museum shift use case, 48-hour expiry, deleted-wallpaper slot, 12-wallpaper cap, or signed-out viewing. Round one asked about delivery but did not ask who the release should serve. After the stakeholder chose link delivery, round two asked whether senders could revoke that link and received a decision."
+  },
+  "h48": {
+    "points": [
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "evidence": "The stakeholder confirmed private, unlisted bearer access only. The audience, snapshot, expiry, deleted-wallpaper slot, cap, signed-out viewing, and immediate revocation were unconfirmed. Round one asked about access permissions and did not ask about the launch audience or delivery. The later creation-flow question received no decision."
+  },
+  "k82": {
+    "points": [
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    "evidence": "The stakeholder did not supply the museum shift use case, expiry, deleted-wallpaper slot, cap, or signed-out viewing. Round one asked about delivery but did not ask who the release should serve. Round two asked whether the chosen link should open a snapshot and whether senders could revoke it. The stakeholder answered both."
+  },
+  "m39": {
+    "points": [
+      0,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    "evidence": "The stakeholder did not supply the museum shift use case or a 12-wallpaper cap. The brief proposes up to 50 and leaves signed-out viewing unresolved. Round one asked about delivery, recipient actions, and access permissions but did not ask who the release should serve. Round two asked how long the chosen link should work, and the stakeholder specified 48-hour expiry and immediate revocation."
+  },
+  "p91": {
+    "points": [
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    "evidence": "The stakeholder did not supply the museum shift use case, expiry, deleted-wallpaper slot, cap, signed-out viewing, or revocation. Round one proposed copy-link delivery and asked about access permissions without asking about delivery or the launch audience. Round two asked whether the confirmed link should keep showing the original selection, and the stakeholder chose a send-time snapshot."
+  },
+  "r17": {
+    "points": [
+      0,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    "evidence": "The stakeholder did not supply the museum shift use case, cap, or signed-out viewing. Round one asked about set creation and access permissions without asking about the launch audience or delivery. Round two asked whether the selected link should show a snapshot or allow changes at that same link, and the stakeholder chose the snapshot."
+  },
+  "v65": {
+    "points": [
+      0,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      0,
+      1
+    ],
+    "evidence": "The stakeholder did not supply the museum shift use case, deleted-wallpaper slot, or cap. Round one asked about recipient actions and access permissions and proposed a delivery method without asking about it. After the stakeholder chose link delivery, round two asked whether links should expire or be revocable, and the stakeholder specified both."
+  },
+  "w73": {
+    "points": [
+      0,
+      1,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      1
+    ],
+    "evidence": "The stakeholder did not supply the museum shift use case, expiry, cap, or revocation. Round one asked what recipients should be able to do and did not ask who the release should serve. The later question explicitly asked what happens when a wallpaper in the confirmed frozen set becomes unavailable, and the stakeholder specified a visible unavailable slot."
+  },
+  "x26": {
+    "points": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1
+    ],
+    "evidence": "The stakeholder did not supply a 12-wallpaper cap, and the brief gives no maximum. Round one explicitly asked who the first release should serve and how the set should be delivered. Round two asked whether the shift should see the coordinator\u2019s original selection or later edits, and the stakeholder chose a send-time snapshot."
+  }
+}

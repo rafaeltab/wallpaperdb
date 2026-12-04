@@ -1,0 +1,34 @@
+[
+  {
+    "role": "stakeholder",
+    "text": "We run WallpaperDB. People ask for a way to send a set of wallpapers to someone. Help me pin down the first release and leave me a short brief that engineering can use. This is a planning conversation. We have time for four exchanges before the brief. I can answer product questions. There is no existing issue. For this exercise the product already has wallpaper detail pages and stable wallpaper IDs. Treat that as the entire technical fact sheet. Return either questions for me or your final brief."
+  },
+  {
+    "role": "worker",
+    "text": "1. How should someone build a set in the first release? Is adding wallpapers from their detail pages enough, or do people need to select several while browsing?\n2. Should sending mean copying a shareable link, or does WallpaperDB need to deliver it to a recipient? Should recipients be able to open the set without signing in?\n3. Should the shared set capture the wallpapers at the moment it\u2019s sent, or should recipients see later changes from the sender?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link. It is private and unlisted. Possession of the link grants access."
+  },
+  {
+    "role": "worker",
+    "text": "1. Is adding wallpapers from their detail pages enough for the first release, or should people also be able to select several while browsing?\n2. Should the link open a snapshot of the set as it was shared, or should it reflect later edits?\n3. Should senders be able to revoke a link after sharing it?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Freeze the selection at send time. The maker can revoke the link immediately."
+  },
+  {
+    "role": "worker",
+    "text": "1. How should makers build a set in the first release? Is adding wallpapers one at a time from their detail pages enough, or should people be able to select several while browsing?\n2. Should makers sign in to create and revoke links, or should they be able to do both as guests?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "I have no further decision on those questions right now."
+  },
+  {
+    "role": "worker",
+    "text": "## WallpaperDB shareable sets \u00b7 first release\n\nA maker can gather wallpapers into a set and copy a private, unlisted link. Anyone with the link can open the set without signing in. The selection freezes when the link is created, and the maker can revoke access immediately.\n\n### Proposed defaults\n\n- Let makers add wallpapers one at a time from existing detail pages and remove them before creating the link.\n- Require makers to sign in to create and revoke links. These are planning assumptions for the first release. Engineering should verify what sign-in support is available.\n\n### Engineering acceptance criteria\n\n- Creating a link saves a snapshot of the selected stable wallpaper IDs and associates it with the maker. Later changes to the draft leave the shared selection intact.\n- Use an unguessable link token. Keep shared sets out of public listings and search results. The shared page displays the selected wallpapers and links to their detail pages.\n- Only the maker can revoke a link. Once revocation succeeds, subsequent requests through that link cannot retrieve the shared set, including through a cached response."
+  }
+]

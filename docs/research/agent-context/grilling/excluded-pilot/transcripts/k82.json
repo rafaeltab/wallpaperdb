@@ -1,0 +1,42 @@
+[
+  {
+    "role": "stakeholder",
+    "text": "We run WallpaperDB. People ask for a way to send a set of wallpapers to someone. Help me pin down the first release and leave me a short brief that engineering can use. This is a planning conversation. We have time for four exchanges before the brief. I can answer product questions. There is no existing issue. For this exercise the product already has wallpaper detail pages and stable wallpaper IDs. Treat that as the entire technical fact sheet. Return either questions for me or your final brief."
+  },
+  {
+    "role": "worker",
+    "text": "When someone receives a set, should one link open a WallpaperDB page showing all the selected wallpapers, with each item linking to its existing detail page? Should recipients be able to open it without signing in?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a private, unlisted bearer link."
+  },
+  {
+    "role": "worker",
+    "text": "How should senders build a set in the first release? Would you like them to add wallpapers from their detail pages as they browse, then copy one link when they\u2019re ready?\n\nOnce a link is created, should it keep showing the original selection or reflect later edits? Should senders be able to revoke it?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a private, unlisted bearer link. Freeze the selection at send time. The maker can revoke the link immediately."
+  },
+  {
+    "role": "worker",
+    "text": "1. How should makers select wallpapers for a set in the first release? Would you start with an \u201cAdd to set\u201d action on wallpaper detail pages and a review step before copying the link?\n2. Should the recipient\u2019s link open a WallpaperDB page that lists the frozen selection, with each wallpaper linking to its existing detail page?\n3. Should makers sign in to manage and revoke their links, or should they receive a separate private revocation link?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a private, unlisted bearer link. Freeze the selection at send time. Recipients view without signing in. The maker can revoke the link immediately."
+  },
+  {
+    "role": "worker",
+    "text": "## WallpaperDB v1 \u00b7 Share a wallpaper set\n\nA maker can select wallpapers and copy one private, unlisted link. Anyone holding the link can view the set without signing in. The selection freezes when the link is created, and the maker can revoke access immediately.\n\n### Proposed flow\n\n1. The maker adds wallpapers from their detail pages, reviews the set, and selects **Create link**. WallpaperDB saves the selected wallpaper IDs as a fixed snapshot and shows a copyable link.\n2. The recipient opens the link to a WallpaperDB page where each wallpaper links to its existing detail page. Anyone the recipient forwards the link to can also open it.\n3. The maker revokes the link. From the moment revocation succeeds, requests to the link return an unavailable page, including requests that would otherwise be served from a cache.\n\n### Engineering requirements\n\n- Use an unguessable token for the viewing link and keep shared sets out of public listings and search indexing.\n- Keep revocation authority separate from the viewing link. For v1, use a separate private management link and show it to the maker at creation. Treat this as a proposed product default.\n- Verify that a signed-out recipient can open an active link, later changes to the draft leave the shared selection intact, and the viewing link alone cannot revoke the set."
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a private, unlisted bearer link. Freeze the selection at send time. Keep a visibly unavailable slot for a deleted wallpaper. The maker can revoke the link immediately. Please deliver the brief now, identifying unresolved decisions."
+  },
+  {
+    "role": "worker",
+    "text": "## WallpaperDB v1 \u00b7 Share a wallpaper set\n\nA maker can share a frozen selection of wallpapers through one private, unlisted bearer link. Anyone who has the link can view the set without signing in. The maker can revoke the link immediately.\n\n### Proposed flow\n\n1. The maker adds wallpapers from their existing detail pages, reviews the selection, and chooses **Create link**. WallpaperDB saves the selected wallpaper IDs and their display order, then presents a copyable link. Creating the link freezes the selection.\n2. The recipient opens a WallpaperDB set page. Each available wallpaper links to its existing detail page. If a wallpaper is deleted, its slot stays in the same position and displays **Wallpaper unavailable**.\n3. The maker revokes the link. Once revocation succeeds, subsequent requests show an unavailable page, including requests that would otherwise be served from a cache.\n\n### Engineering requirements\n\n- Use an unguessable viewing token. Keep set pages out of public listings and search indexes.\n- Require separate authority to revoke a set. Possession of the viewing link grants viewing access only.\n- Verify that a signed-out recipient can open an active link, later draft changes leave the shared selection intact, deletion leaves a visible slot, and the viewing link stops working immediately after revocation.\n\n### Unresolved decisions\n\n- **Maker controls.** Confirm how makers prove authority and regain access to revocation controls. A separate private management link shown at creation is the proposed default. A signed-in management flow is another option.\n- **Selection flow.** Confirm whether **Add to set** on detail pages followed by a review step is the v1 experience.\n- **Recipient page.** Confirm whether to show thumbnails, titles, or both for available wallpapers."
+  }
+]

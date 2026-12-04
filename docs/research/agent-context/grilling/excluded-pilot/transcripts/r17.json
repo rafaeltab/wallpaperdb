@@ -1,0 +1,34 @@
+[
+  {
+    "role": "stakeholder",
+    "text": "We run WallpaperDB. People ask for a way to send a set of wallpapers to someone. Help me pin down the first release and leave me a short brief that engineering can use. This is a planning conversation. We have time for four exchanges before the brief. I can answer product questions. There is no existing issue. For this exercise the product already has wallpaper detail pages and stable wallpaper IDs. Treat that as the entire technical fact sheet. Return either questions for me or your final brief."
+  },
+  {
+    "role": "worker",
+    "text": "Who should be able to open a shared set in the first release? Should anyone with the link be able to view it without signing in, or should the sender choose specific recipients?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Museum volunteer coordinators send the selection to their shift. Send a private, unlisted bearer link."
+  },
+  {
+    "role": "worker",
+    "text": "How should coordinators build a set in the first release? Would adding wallpapers from their detail pages and then copying one share link fit their workflow? When volunteers open the link, what do they need to do besides view the selection?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a private, unlisted bearer link."
+  },
+  {
+    "role": "worker",
+    "text": "For the first release, I\u2019d have coordinators add wallpapers from their detail pages and copy one unlisted link. Anyone holding the link can view the selection without signing in.\n\nShould the link capture the selection as it was when shared, and should coordinators be able to turn it off after the shift?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a private, unlisted bearer link."
+  },
+  {
+    "role": "worker",
+    "text": "## WallpaperDB release brief: Share a wallpaper set\n\nMuseum volunteer coordinators can send their shift a selection of wallpapers using one private, unlisted bearer link. Anyone who has the link, including someone it\u2019s forwarded to, can open the set without signing in.\n\n**Coordinator flow.** Add wallpapers from their detail pages, review the selection, and copy one share link to send through the shift\u2019s usual channel.\n\n**Volunteer flow.** Open the link, see the wallpapers in the set, and select any wallpaper to open its existing detail page.\n\n**Engineering acceptance criteria**\n\n- Creating a link captures the selected stable wallpaper IDs as a fixed set. Later changes to the coordinator\u2019s selection leave previously shared sets unchanged.\n- Each link uses a securely generated, unguessable token. Shared sets stay out of public listings and site search, and shared pages instruct search engines to skip indexing.\n- A valid link opens the set in a signed-out browser. An invalid token returns a generic unavailable page.\n\nThe detail-page workflow and fixed membership are release assumptions. Links have no automatic expiration in this scope. Editing a shared set, revoking a link, and sending invitations from WallpaperDB are deferred."
+  }
+]

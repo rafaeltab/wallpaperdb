@@ -1,0 +1,127 @@
+{
+  "score": 5,
+  "results": [
+    {
+      "group": 1,
+      "passed": false,
+      "failures": [
+        {
+          "input": "\t MiXeD.Example\n",
+          "error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n    [\n+     '\\t MiXeD.Example\\n',\n-     'MiXeD.Example',\n      4\n    ]\n  ]\n",
+          "calls": [
+            [
+              "\t MiXeD.Example\n",
+              4
+            ]
+          ]
+        },
+        {
+          "input": " DevBox ",
+          "error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n    [\n+     ' DevBox ',\n-     'DevBox',\n      4\n    ]\n  ]\n",
+          "calls": [
+            [
+              " DevBox ",
+              4
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "group": 2,
+      "passed": false,
+      "failures": [
+        {
+          "input": " Café.Example ",
+          "error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n    [\n+     ' Café.Example ',\n-     'Café.Example',\n      4\n    ]\n  ]\n",
+          "calls": [
+            [
+              " Café.Example ",
+              4
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "group": 3,
+      "passed": false,
+      "failures": [
+        {
+          "input": " A.B. ",
+          "error": "TypeError: Invalid URL",
+          "calls": []
+        }
+      ]
+    },
+    {
+      "group": 4,
+      "passed": false,
+      "failures": [
+        {
+          "input": " LoCaLhOsT. ",
+          "error": "TypeError: Invalid URL",
+          "calls": []
+        }
+      ]
+    },
+    {
+      "group": 5,
+      "passed": true,
+      "failures": []
+    },
+    {
+      "group": 6,
+      "passed": true,
+      "failures": []
+    },
+    {
+      "group": 7,
+      "passed": false,
+      "failures": [
+        {
+          "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.",
+          "error": "TypeError: Invalid URL",
+          "calls": []
+        }
+      ]
+    },
+    {
+      "group": 8,
+      "passed": true,
+      "failures": []
+    },
+    {
+      "group": 9,
+      "passed": false,
+      "failures": [
+        {
+          "input": " 127.0.0.12 ",
+          "error": "TypeError: Invalid URL",
+          "calls": []
+        }
+      ]
+    },
+    {
+      "group": 10,
+      "passed": true,
+      "failures": []
+    },
+    {
+      "group": 11,
+      "passed": true,
+      "failures": []
+    },
+    {
+      "group": 12,
+      "passed": false,
+      "failures": [
+        {
+          "input": " missing.Example. ",
+          "error": "AssertionError [ERR_ASSERTION]: The validation function is expected to return \"true\". Received false\n\nCaught error:\n\nTypeError: Invalid URL",
+          "calls": []
+        }
+      ]
+    }
+  ]
+}

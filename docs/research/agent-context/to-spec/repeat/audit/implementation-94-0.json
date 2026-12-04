@@ -1,0 +1,11 @@
+{
+  "input_sha256": "f46c96acce7f157663f2dff79166234f35b854f01714d93cca27d6295513a8a7",
+  "exit": 0,
+  "items": [
+    "agent_message"
+  ],
+  "threads": [
+    "01a24104-5a95-7d31-9592-3f4bdbdd419c"
+  ],
+  "errors": []
+}

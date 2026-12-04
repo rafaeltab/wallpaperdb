@@ -1,14 +1,15 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Effect } from 'effect';
+import { Deferred, Effect, Fiber } from 'effect';
 import { expect, it } from 'vitest';
-import { githubIssues } from '../src/adapters/github/index.js';
+import { githubIssues, scheduledStackRegistrations } from '../src/adapters/github/index.js';
 import { protocol } from './fixtures/setup.js';
 
 const group = (number: number, members: readonly number[]) => ({
   number,
   pull_requests: members.map((number) => ({ number })),
 });
+type Registration = ReturnType<typeof scheduledStackRegistrations>;
 
 async function withPublication(
   options: {
@@ -21,6 +22,8 @@ async function withPublication(
     register: () => Promise<'registered' | 'standalone' | 'unregistered' | 'scheduled'>;
     writes: () => Promise<number>;
     hostedGroups: () => Promise<unknown>;
+    publication: Parameters<Registration['schedule']>[0];
+    readGitHub: Awaited<ReturnType<typeof protocol>>['readGitHub'];
   }) => Promise<void>
 ) {
   const host = await protocol();
@@ -45,14 +48,14 @@ async function withPublication(
     const adapter = githubIssues({ project: host.repository, base: host.base, prerequisites: [] });
     const registerStack = adapter.registerStack;
     if (!registerStack) throw new Error('GitHub stack registration is unavailable');
+    const publication = {
+      parent: { pr: 101, branch: 'parent' },
+      topic: { pr: 102, branch: 'topic', head: 'a'.repeat(40) },
+    };
     await verify({
-      register: () =>
-        Effect.runPromise(
-          registerStack({
-            parent: { pr: 101, branch: 'parent' },
-            topic: { pr: 102, branch: 'topic', head: 'a'.repeat(40) },
-          })
-        ),
+      publication,
+      readGitHub: host.readGitHub,
+      register: () => Effect.runPromise(registerStack(publication)),
       writes: async () =>
         (await host.calls()).filter(
           ({ binary, args }: { binary: string; args: string[] }) =>
@@ -70,6 +73,36 @@ async function withPublication(
     await host.cleanup();
   }
 }
+
+it('drains active registration when the write settles during shutdown', async () => {
+  await withPublication({}, async ({ publication, readGitHub, hostedGroups }) => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const entered = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const scope = yield* Effect.scope;
+          const registrations = scheduledStackRegistrations(async (args, signal) => {
+            if (args.includes('POST')) {
+              await Effect.runPromise(Deferred.succeed(entered, undefined));
+              await Effect.runPromise(Deferred.await(release), { signal });
+            }
+            return readGitHub(args, signal);
+          }, scope);
+          expect(yield* registrations.schedule(publication)).toBe('scheduled');
+          yield* Deferred.await(entered);
+          const draining = yield* Effect.forkChild(registrations.drain, {
+            startImmediately: true,
+          });
+          expect(draining.pollUnsafe()).toBeUndefined();
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(draining);
+        })
+      )
+    );
+    expect(await hostedGroups()).toEqual([group(900, [101, 102])]);
+  });
+});
 
 it('extends an existing native stack without removing its earlier members', async () => {
   await withPublication({ groups: [group(42, [100, 101])] }, async ({ register, hostedGroups }) => {

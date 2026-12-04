@@ -65,10 +65,10 @@ export function stackRegistration(
   };
 }
 
-export function scheduleStackRegistration(gh: Gh, scope: Scope.Scope): Register {
+export function scheduledStackRegistrations(gh: Gh, scope: Scope.Scope) {
   const register = stackRegistration(gh);
   const pending = new Map<number, Deferred.Deferred<void>>();
-  return (publication) =>
+  const schedule: Register = (publication) =>
     Effect.gen(function* () {
       const { parent, topic } = publication;
       // An extension observes membership after its parent's pending attempt settles.
@@ -93,6 +93,12 @@ export function scheduleStackRegistration(gh: Gh, scope: Scope.Scope): Register 
       );
       return 'scheduled' as const;
     }).pipe(Effect.uninterruptible);
+  return {
+    schedule,
+    drain: Effect.suspend(() =>
+      Effect.forEach([...pending.values()], Deferred.await, { discard: true })
+    ),
+  };
 }
 
 async function observe(

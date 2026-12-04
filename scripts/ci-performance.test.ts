@@ -52,7 +52,7 @@ function runVitestFixture(directory: string, tests: string) {
 	const vitest = fileURLToPath(
 		new URL("./vitest.mjs", import.meta.resolve("vitest/package.json")),
 	);
-	mkdirSync(testDirectory);
+	mkdirSync(testDirectory, { recursive: true });
 	writeFileSync(
 		join(testDirectory, "example.test.ts"),
 		`import { expect, test } from ${JSON.stringify(import.meta.resolve("vitest"))};
@@ -123,24 +123,20 @@ test.skip("never ran", () => {});
 	}
 });
 
-it("marks Vitest data partial when a worker crashes after recording a test", async () => {
+it("keeps earlier Vitest rows when a worker crashes in a later invocation", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
 	try {
-		const result = runVitestFixture(
+		const completed = runVitestFixture(
 			directory,
-			`
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-test("passes before a worker crash", () => expect(true).toBe(true));
-test("crashes the worker", async () => {
-  const log = join(process.env.CI_PERFORMANCE_TEST_CAPTURE_DIR, "vitest-tests.jsonl");
-  await expect.poll(() => existsSync(log)).toBe(true);
-  process.kill(process.pid, "SIGKILL");
-});
-`,
+			'test("passes before a worker crash", () => expect(true).toBe(true));',
 		);
-		expect(result.status, result.stderr).toBe(1);
-		expect(result.stderr).toMatch(/worker.*exited/i);
+		expect(completed.status, completed.stderr).toBe(0);
+		const crashed = runVitestFixture(
+			directory,
+			'test("crashes the worker", () => process.kill(process.pid, "SIGKILL"));',
+		);
+		expect(crashed.status, crashed.stderr).toBe(1);
+		expect(crashed.stderr).toMatch(/worker.*exited/i);
 		const { files } = await finishTestFixture(directory);
 		expect(files["manifest.json"].sources["vitest-tests.jsonl"]).toBe(
 			"partial",

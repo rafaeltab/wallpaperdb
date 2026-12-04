@@ -1,7 +1,8 @@
 import { createContext, useContext } from 'react';
+import type { CheckGroup, ReviewSummary, User } from '../../../src/http/index.js';
 import type { CanvasData, CanvasItem as Item } from './view-model.js';
 import type { TitleMode } from './geometry-types.js';
-import type { Board } from './model.js';
+import type { Board, PullRequest } from './model.js';
 import { checkHeadLabel, comparisonLabel } from './presentation.js';
 import { pullRequestIcons } from './octicons.js';
 export const CanvasContext = createContext<{
@@ -207,128 +208,171 @@ export function CanvasThread({ item }: { item: Item }) {
 }
 export function CanvasEvidence({ item }: { item: Item }) {
   const { board } = useCanvas();
-  const pr =
-    item.item.subject.kind === 'pull-request'
-      ? board.entities.pullRequests[item.item.subject.pullRequestId]
-      : undefined;
+  const subject = item.item.subject;
+  if (subject.kind !== 'pull-request') return null;
+  const pr = board.entities.pullRequests[subject.pullRequestId];
   if (!pr) return null;
-  const checks = pr.checks.state === 'known' ? pr.checks.value : undefined;
-  const groups = checks?.groups.filter(
-    (group) => !board.meta.factory.ignoredCiChecks?.includes(group.name)
-  );
-  const reviews = pr.reviews.state === 'known' ? pr.reviews.value : undefined;
   return (
     <span className="cc-evidence">
-      <fieldset
-        className="cc-checks"
-        aria-label={
-          checks
-            ? `Checks: ${checks.state}. ${checkHeadLabel(pr, checks.comparison)}`
-            : 'Checks unknown'
-        }
-      >
-        {checks && groups ? (
-          groups.map((group) => {
-            const qualifier = checkHeadLabel(pr, checks.comparison),
-              current = qualifier === 'Current head';
-            const detail = `${group.name} · ${group.state} · ${group.completed}/${group.total} · ${group.requirement} · ${qualifier}${checks.complete ? '' : ' · Partial checks'}`;
-            const mark = (
-              <span
-                key={group.id}
-                className={`cc-check ${current ? group.state : 'unknown'}`}
-                data-tip={detail}
-              >
-                <Icon kind={current ? group.state : 'unknown'} />
-              </span>
-            );
-            return group.url && /^https?:/i.test(group.url) ? (
-              <a
-                key={group.id}
-                href={group.url}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={detail}
-              >
-                {mark}
-              </a>
-            ) : (
-              <span role="img" key={group.id} aria-label={detail}>
-                {mark}
-              </span>
-            );
-          })
-        ) : (
-          <span
-            role="img"
-            className="cc-check cc-muted"
-            data-tip="Checks unknown"
-            aria-label="Checks unknown"
-          >
-            ?
-          </span>
-        )}
-        {checks && !groups?.length && (
-          <span
-            role="img"
-            className="cc-muted"
-            data-tip={`Checks: ${checks.state}`}
-            aria-label={`Checks: ${checks.state}`}
-          >
-            —
-          </span>
-        )}
-      </fieldset>
-      {reviews ? (
-        reviews.reviewers.map((review) => {
-          const user = board.entities.users[review.userId];
-          let qualifier = comparisonLabel(pr, reviews.comparison);
-          if (review.state !== 'requested' && review.reviewedHeadOid === null)
-            qualifier = 'Reviewed head unknown';
-          else if (
-            pr.metadata.state === 'known' &&
-            review.reviewedHeadOid !== null &&
-            review.reviewedHeadOid !== pr.metadata.value.comparison.headOid
-          )
-            qualifier = 'Previous comparison';
-          const approved = review.state === 'approved' && qualifier === 'Current comparison';
-          const detail = `${user?.login ?? 'Unknown reviewer'} · ${review.state} · ${qualifier}${reviews.complete ? '' : ' · Partial reviews'}`;
-          return (
-            <span
-              role="img"
-              key={review.userId}
-              className="cc-reviewer"
-              data-tip={detail}
-              aria-label={detail}
-            >
-              {user?.avatarUrl && /^https?:/i.test(user.avatarUrl) ? (
-                <img src={user.avatarUrl} width="18" height="18" alt={user.login} />
-              ) : (
-                <span className="cc-avatar">{user?.login.slice(0, 1) ?? '?'}</span>
-              )}
-              <b className={approved ? 'approved' : 'requested'}>{approved ? '✓' : '·'}</b>
-            </span>
-          );
-        })
-      ) : (
+      <CanvasChecks pr={pr} ignoredChecks={board.meta.factory.ignoredCiChecks} />
+      <CanvasReviews pr={pr} users={board.entities.users} />
+    </span>
+  );
+}
+
+function CanvasChecks({
+  pr,
+  ignoredChecks,
+}: {
+  pr: PullRequest;
+  ignoredChecks: readonly string[] | undefined;
+}) {
+  if (pr.checks.state !== 'known')
+    return (
+      <fieldset className="cc-checks" aria-label="Checks unknown">
         <span
           role="img"
-          className="cc-muted"
-          data-tip="Reviews unknown"
-          aria-label="Reviews unknown"
+          key="unknown"
+          className="cc-check cc-muted"
+          data-tip="Checks unknown"
+          aria-label="Checks unknown"
         >
           ?
         </span>
-      )}
-      {reviews && !reviews.reviewers.length && (
+      </fieldset>
+    );
+
+  const checks = pr.checks.value;
+  const ignored = ignoredChecks ?? [];
+  const groups = checks.groups.filter((group) => !ignored.includes(group.name));
+  const qualifier = checkHeadLabel(pr, checks.comparison);
+  const detailSuffix = checks.complete ? qualifier : `${qualifier} · Partial checks`;
+  return (
+    <fieldset className="cc-checks" aria-label={`Checks: ${checks.state}. ${qualifier}`}>
+      {groups.length ? (
+        groups.map((group) => (
+          <CanvasCheck
+            key={group.id}
+            group={group}
+            displayState={qualifier === 'Current head' ? group.state : 'unknown'}
+            detailSuffix={detailSuffix}
+          />
+        ))
+      ) : (
         <span
           role="img"
+          key="empty"
           className="cc-muted"
-          data-tip={`Reviews: ${reviews.state}`}
-          aria-label={`Reviews: ${reviews.state}`}
+          data-tip={`Checks: ${checks.state}`}
+          aria-label={`Checks: ${checks.state}`}
         >
           —
         </span>
       )}
+    </fieldset>
+  );
+}
+
+function CanvasCheck({
+  group,
+  displayState,
+  detailSuffix,
+}: {
+  group: CheckGroup;
+  displayState: CheckGroup['state'];
+  detailSuffix: string;
+}) {
+  const detail = `${group.name} · ${group.state} · ${group.completed}/${group.total} · ${group.requirement} · ${detailSuffix}`;
+  const mark = (
+    <span className={`cc-check ${displayState}`} data-tip={detail}>
+      <Icon kind={displayState} />
+    </span>
+  );
+  return group.url && /^https?:/i.test(group.url) ? (
+    <a href={group.url} target="_blank" rel="noreferrer" aria-label={detail}>
+      {mark}
+    </a>
+  ) : (
+    <span role="img" aria-label={detail}>
+      {mark}
+    </span>
+  );
+}
+
+type Review = ReviewSummary['reviewers'][number];
+
+function CanvasReviews({ pr, users }: { pr: PullRequest; users: Board['entities']['users'] }) {
+  if (pr.reviews.state !== 'known')
+    return (
+      <span
+        role="img"
+        key="unknown"
+        className="cc-muted"
+        data-tip="Reviews unknown"
+        aria-label="Reviews unknown"
+      >
+        ?
+      </span>
+    );
+
+  const reviews = pr.reviews.value;
+  if (!reviews.reviewers.length)
+    return (
+      <span
+        role="img"
+        key="empty"
+        className="cc-muted"
+        data-tip={`Reviews: ${reviews.state}`}
+        aria-label={`Reviews: ${reviews.state}`}
+      >
+        —
+      </span>
+    );
+
+  const comparison = comparisonLabel(pr, reviews.comparison);
+  const currentHead =
+    pr.metadata.state === 'known' ? pr.metadata.value.comparison.headOid : undefined;
+  const partialSuffix = reviews.complete ? '' : ' · Partial reviews';
+  return reviews.reviewers.map((review) => (
+    <CanvasReviewer
+      key={review.userId}
+      review={review}
+      user={users[review.userId]}
+      qualifier={reviewQualifier(review, currentHead, comparison)}
+      partialSuffix={partialSuffix}
+    />
+  ));
+}
+
+function reviewQualifier(review: Review, currentHead: string | undefined, comparison: string) {
+  if (review.reviewedHeadOid === null)
+    return review.state === 'requested' ? comparison : 'Reviewed head unknown';
+  if (currentHead !== undefined && review.reviewedHeadOid !== currentHead)
+    return 'Previous comparison';
+  return comparison;
+}
+
+function CanvasReviewer({
+  review,
+  user,
+  qualifier,
+  partialSuffix,
+}: {
+  review: Review;
+  user: User | undefined;
+  qualifier: string;
+  partialSuffix: string;
+}) {
+  const approved = review.state === 'approved' && qualifier === 'Current comparison';
+  const detail = `${user?.login ?? 'Unknown reviewer'} · ${review.state} · ${qualifier}${partialSuffix}`;
+  return (
+    <span role="img" className="cc-reviewer" data-tip={detail} aria-label={detail}>
+      {user?.avatarUrl && /^https?:/i.test(user.avatarUrl) ? (
+        <img src={user.avatarUrl} width="18" height="18" alt={user.login} />
+      ) : (
+        <span className="cc-avatar">{user?.login.slice(0, 1) ?? '?'}</span>
+      )}
+      <b className={approved ? 'approved' : 'requested'}>{approved ? '✓' : '·'}</b>
     </span>
   );
 }

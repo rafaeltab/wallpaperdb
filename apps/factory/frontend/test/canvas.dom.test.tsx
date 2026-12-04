@@ -847,6 +847,114 @@ it.each(['passed', 'running', 'queued', 'failed', 'skipped', 'neutral', 'unknown
   }
 );
 
+it('keeps visible partial checks in provider order and only links HTTP destinations', async () => {
+  const seed = await sample();
+  const pr = seed.entities.pullRequests['pr:2003'];
+  if (pr.checks.state !== 'known') throw new Error('Expected known sample checks');
+  const [ci, browser, coverage] = pr.checks.value.groups;
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    meta: {
+      ...seed.meta,
+      factory: { ...seed.meta.factory, ignoredCiChecks: [browser.name] },
+    },
+    entities: {
+      ...seed.entities,
+      pullRequests: {
+        ...seed.entities.pullRequests,
+        [pr.id]: {
+          ...pr,
+          checks: {
+            ...pr.checks,
+            value: {
+              ...pr.checks.value,
+              comparison: { ...pr.checks.value.comparison, headOid: 'previous-head' },
+              complete: false,
+              groups: [{ ...coverage, url: 'ftp://example.invalid/coverage' }, browser, ci],
+            },
+          },
+        },
+      },
+    },
+  };
+  render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
+  const card = await screen.findByRole('group', { name: 'Select Expose observation metadata' });
+  const checks = within(card).getByLabelText('Checks: passed. Previous head');
+  const coverageTip = 'Coverage · passed · 1/1 · required · Previous head · Partial checks';
+  const ciTip = 'CI · passed · 1/1 · required · Previous head · Partial checks';
+  const mark = within(checks).getByRole('img', { name: coverageTip });
+  const link = within(checks).getByRole('link', { name: ciTip });
+  expect(Array.from(checks.children)).toEqual([mark, link]);
+  expect(link.getAttribute('href')).toBe('https://example.invalid/checks/2003/0');
+  expect(link.getAttribute('target')).toBe('_blank');
+  expect(link.getAttribute('rel')).toBe('noreferrer');
+  expect(mark.querySelector('.cc-check.unknown')?.getAttribute('data-tip')).toBe(coverageTip);
+  expect(link.querySelector('.cc-check.unknown')?.getAttribute('data-tip')).toBe(ciTip);
+  expect(mark.querySelector('svg circle[r="2"]')).toBeTruthy();
+  expect(link.querySelector('svg circle[r="2"]')).toBeTruthy();
+});
+
+it.each([
+  {
+    observation: 'unavailable',
+    checksLabel: 'Checks unknown',
+    checkMark: 'Checks unknown',
+    reviewMark: 'Reviews unknown',
+    symbol: '?',
+  },
+  {
+    observation: 'known but empty',
+    checksLabel: 'Checks: passed. Current head',
+    checkMark: 'Checks: passed',
+    reviewMark: 'Reviews: required',
+    symbol: '—',
+  },
+])('shows $observation check and review evidence with distinct markers', async (scenario) => {
+  const seed = await sample();
+  const pr = seed.entities.pullRequests['pr:2003'];
+  if (pr.checks.state !== 'known' || pr.reviews.state !== 'known')
+    throw new Error('Expected known sample evidence');
+  const unavailable = {
+    state: 'unknown' as const,
+    sourceId: pr.checks.sourceId,
+    reason: 'Observation unavailable',
+  };
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    meta: {
+      ...seed.meta,
+      factory: {
+        ...seed.meta.factory,
+        ignoredCiChecks: pr.checks.value.groups.map((group) => group.name),
+      },
+    },
+    entities: {
+      ...seed.entities,
+      pullRequests: {
+        ...seed.entities.pullRequests,
+        [pr.id]: {
+          ...pr,
+          checks: scenario.observation === 'unavailable' ? unavailable : pr.checks,
+          reviews:
+            scenario.observation === 'unavailable'
+              ? unavailable
+              : { ...pr.reviews, value: { ...pr.reviews.value, reviewers: [] } },
+        },
+      },
+    },
+  };
+  render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
+  const card = await screen.findByRole('group', { name: 'Select Expose observation metadata' });
+  const checks = within(card).getByRole('group', { name: scenario.checksLabel });
+  const check = within(checks).getByRole('img', { name: scenario.checkMark });
+  const review = within(card).getByRole('img', { name: scenario.reviewMark });
+  expect(Array.from(checks.children)).toEqual([check]);
+  expect(check.textContent).toBe(scenario.symbol);
+  expect(review.textContent).toBe(scenario.symbol);
+  expect(check.getAttribute('data-tip')).toBe(scenario.checkMark);
+  expect(review.getAttribute('data-tip')).toBe(scenario.reviewMark);
+});
+
 it('keeps failed checks and detail check names visible without URLs', async () => {
   let board = await sample();
   const pr = board.entities.pullRequests['pr:2003'];
@@ -1033,6 +1141,47 @@ it.each([
   render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
   const reviewer = await screen.findByLabelText(`demo-reviewer · approved · ${scenario.qualifier}`);
   expect(!!reviewer.querySelector('b.approved')).toBe(scenario.approved);
+});
+
+it('shows ordered partial review evidence with avatar and missing-user fallbacks', async () => {
+  const seed = await sample();
+  const pr = seed.entities.pullRequests['pr:2003'];
+  if (pr.reviews.state !== 'known') throw new Error('Expected known sample reviews');
+  const [review] = pr.reviews.value.reviewers;
+  const user = seed.entities.users['user:demo'];
+  const avatarUrl = 'https://example.invalid/avatar';
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    entities: {
+      ...seed.entities,
+      users: { ...seed.entities.users, [user.id]: { ...user, avatarUrl } },
+      pullRequests: {
+        ...seed.entities.pullRequests,
+        [pr.id]: {
+          ...pr,
+          reviews: {
+            ...pr.reviews,
+            value: {
+              ...pr.reviews.value,
+              complete: false,
+              reviewers: [{ ...review, userId: 'user:missing' }, review],
+            },
+          },
+        },
+      },
+    },
+  };
+  render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
+  const card = await screen.findByRole('group', { name: 'Select Expose observation metadata' });
+  const reviewers = within(card).getAllByRole('img', { name: /Partial reviews$/ });
+  const labels = [
+    'Unknown reviewer · requested · Current comparison · Partial reviews',
+    'demo-reviewer · requested · Current comparison · Partial reviews',
+  ];
+  expect(reviewers.map((mark) => mark.getAttribute('aria-label'))).toEqual(labels);
+  expect(reviewers.map((mark) => mark.getAttribute('data-tip'))).toEqual(labels);
+  expect(reviewers[0].textContent).toBe('?·');
+  expect(within(reviewers[1]).getByAltText('demo-reviewer').getAttribute('src')).toBe(avatarUrl);
 });
 
 it('retains supported browser links when native T3 links are unavailable', async () => {

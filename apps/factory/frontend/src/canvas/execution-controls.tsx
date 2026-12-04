@@ -148,6 +148,30 @@ export function ExecutionControls({
     </fieldset>
   );
 }
+type ObservedExecution = {
+  model: string;
+  effort: string | null;
+  serviceTier: string | null;
+  permissionLevel: string;
+};
+
+type ExecutionLabels = {
+  model: string;
+  effort: string;
+  mode: string;
+  permissionLevel: string;
+};
+
+const unknown = 'Unknown';
+const inherited = 'Inherited/default';
+const effectiveUnknown = 'Inherited/default (effective value unknown)';
+const unknownExecution: ExecutionLabels = {
+  model: unknown,
+  effort: unknown,
+  mode: unknown,
+  permissionLevel: unknown,
+};
+
 export function ExecutionSummary({
   settings,
   observed,
@@ -155,39 +179,53 @@ export function ExecutionSummary({
 }: {
   settings: Settings | undefined;
   observedModel?: string;
-  observed?: {
-    model: string;
-    effort: string | null;
-    serviceTier: string | null;
-    permissionLevel: string;
-  };
+  observed?: ObservedExecution;
 }) {
   return (
     <div>
-      <p>
-        Captured model: {settings?.model ?? 'Unknown'}. Effort:{' '}
-        {settings ? (settings.effort ?? 'Inherited/default') : 'Unknown'}. Mode:{' '}
-        {settings ? (settings.mode ?? 'Inherited/default') : 'Unknown'}. Permission level:{' '}
-        {settings
-          ? settings.permissionLevel
-            ? permissionLabels[settings.permissionLevel]
-            : 'Inherited/default'
-          : 'Unknown'}
-        .
-      </p>
-      <p>
-        Observed model: {observed?.model ?? observedModel ?? 'Unknown'}. Effort:{' '}
-        {observed ? (observed.effort ?? 'Inherited/default (effective value unknown)') : 'Unknown'}.
-        Mode:{' '}
-        {observed
-          ? observed.serviceTier === 'priority'
-            ? 'Fast'
-            : observed.serviceTier === 'default'
-              ? 'Standard'
-              : (observed.serviceTier ?? 'Inherited/default (effective value unknown)')
-          : 'Unknown'}
-        . Permission level: {observed?.permissionLevel ?? 'Unknown'}.
-      </p>
+      <ExecutionSummaryRow label="Captured" labels={capturedLabels(settings)} />
+      <ExecutionSummaryRow label="Observed" labels={observedLabels(observed, observedModel)} />
     </div>
   );
+}
+
+function ExecutionSummaryRow({ label, labels }: { label: string; labels: ExecutionLabels }) {
+  return (
+    <p>
+      {label} model: {labels.model}. Effort: {labels.effort}. Mode: {labels.mode}. Permission level:{' '}
+      {labels.permissionLevel}.
+    </p>
+  );
+}
+
+function capturedLabels(settings: Settings | undefined): ExecutionLabels {
+  if (!settings) return unknownExecution;
+  return {
+    model: settings.model ?? unknown,
+    effort: settings.effort ?? inherited,
+    mode: settings.mode ?? inherited,
+    permissionLevel: settings.permissionLevel
+      ? permissionLabels[settings.permissionLevel]
+      : inherited,
+  };
+}
+
+function observedLabels(
+  observed: ObservedExecution | undefined,
+  observedModel: string | undefined
+): ExecutionLabels {
+  const model = observed?.model ?? observedModel ?? unknown;
+  if (!observed) return { ...unknownExecution, model };
+  return {
+    model,
+    effort: observed.effort ?? effectiveUnknown,
+    mode: observedModeLabel(observed.serviceTier),
+    permissionLevel: observed.permissionLevel ?? unknown,
+  };
+}
+
+function observedModeLabel(tier: string | null) {
+  if (tier === 'priority') return 'Fast';
+  if (tier === 'default') return 'Standard';
+  return tier ?? effectiveUnknown;
 }

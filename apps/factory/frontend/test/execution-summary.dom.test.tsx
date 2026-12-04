@@ -1,0 +1,82 @@
+import { cleanup, render, screen } from '@testing-library/react';
+import type { ComponentProps } from 'react';
+import { afterEach, expect, it } from 'vitest';
+import { ExecutionSummary } from '../src/canvas/execution-controls.js';
+
+const inheritedSettings = {
+  model: 'captured-model',
+  effort: null,
+  mode: null,
+  permissionLevel: null,
+};
+const providerExecution = {
+  model: 'observed-model',
+  permissionLevel: 'provider-permission',
+};
+
+afterEach(cleanup);
+
+it('distinguishes missing execution details from a captured request for inherited settings', () => {
+  const view = render(<ExecutionSummary settings={undefined} />);
+  expect(
+    screen.getByText(
+      'Captured model: Unknown. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
+    )
+  ).toBeDefined();
+  expect(
+    screen.getByText(
+      'Observed model: Unknown. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
+    )
+  ).toBeDefined();
+
+  view.rerender(<ExecutionSummary settings={inheritedSettings} observedModel="legacy-model" />);
+  expect(
+    screen.getByText(
+      'Captured model: captured-model. Effort: Inherited/default. Mode: Inherited/default. Permission level: Inherited/default.'
+    )
+  ).toBeDefined();
+  expect(
+    screen.getByText(
+      'Observed model: legacy-model. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
+    )
+  ).toBeDefined();
+});
+
+it.each([
+  { serviceTier: 'priority', effort: 'high', modeLabel: 'Fast', effortLabel: 'high' },
+  { serviceTier: 'default', effort: 'low', modeLabel: 'Standard', effortLabel: 'low' },
+  { serviceTier: 'economy', effort: 'medium', modeLabel: 'economy', effortLabel: 'medium' },
+  {
+    serviceTier: null,
+    effort: null,
+    modeLabel: 'Inherited/default (effective value unknown)',
+    effortLabel: 'Inherited/default (effective value unknown)',
+  },
+])(
+  'shows reported execution settings separately from the captured request ($serviceTier)',
+  ({ serviceTier, effort, modeLabel, effortLabel }) => {
+    const settings: ComponentProps<typeof ExecutionSummary>['settings'] = {
+      model: 'captured-model',
+      effort: 'low',
+      mode: 'fast',
+      permissionLevel: 'approval-required',
+    };
+    render(
+      <ExecutionSummary
+        settings={settings}
+        observedModel="legacy-model"
+        observed={{ ...providerExecution, serviceTier, effort }}
+      />
+    );
+    expect(
+      screen.getByText(
+        'Captured model: captured-model. Effort: low. Mode: fast. Permission level: Approval required.'
+      )
+    ).toBeDefined();
+    expect(
+      screen.getByText(
+        `Observed model: observed-model. Effort: ${effortLabel}. Mode: ${modeLabel}. Permission level: provider-permission.`
+      )
+    ).toBeDefined();
+  }
+);

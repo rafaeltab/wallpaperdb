@@ -538,6 +538,62 @@ export function t3Restacker(
     });
     return true;
   };
+  type RecoveryPresentation = Awaited<ReturnType<typeof presentation>>;
+  const pendingReviewPresentation = (
+    display: RecoveryPresentation,
+    saved: unknown,
+    head: string | null,
+    reviewDelivery: unknown
+  ) => {
+    const accepted = head ? matchingResolution(saved, head) : null;
+    // Retain classification for display only. Incomplete review never carries a
+    // commit into the capability's readiness path.
+    return reviewDelivery && accepted?.success
+      ? {
+          ...display,
+          phase: 'reviewing' as const,
+          classification: accepted.data.classification,
+          progress: 'Awaiting independent review-loop',
+        }
+      : display;
+  };
+  const settleResolution = async (
+    observed: RecoveryObservation,
+    display: RecoveryPresentation,
+    saved: unknown,
+    signal?: AbortSignal
+  ) => {
+    const head = await currentHead(observed, signal);
+    const reviewDelivery = await journal.read('review-delivery.json');
+    const pending = pendingReviewPresentation(display, saved, head, reviewDelivery);
+    if (!observed.run || !(await idle(observed, signal))) return pending;
+    if (
+      reviewDelivery &&
+      !observed.messages.some(
+        (message) =>
+          message.role === 'user' &&
+          (message.text.includes(`Factory instruction ${operation.id}:review.`) ||
+            message.text.includes(`"${operation.id}:review"`))
+      )
+    )
+      return {
+        ...pending,
+        phase: 'reviewing' as const,
+        progress: 'Recovery review delivery pending reconciliation',
+      };
+    const phase = reviewDelivery ? ('review' as const) : ('resolve' as const);
+    const response = head ? await receipt(observed, phase, head, signal) : null;
+    if (!head || !response) {
+      return { ...pending, ...(await reconcile(observed, observed.run, phase, signal)) };
+    } else {
+      return {
+        ...pending,
+        ...(saved
+          ? await savedResolution(saved, observed, head, phase, response.outcome, signal)
+          : await acceptResolution(observed, observed.run, head, signal)),
+      };
+    }
+  };
   const execution = {
     resolve: async (signal?: AbortSignal) => {
       const changedOwner = async () => {
@@ -588,47 +644,7 @@ export function t3Restacker(
           classification: parsed.success ? parsed.data.classification : undefined,
         };
       }
-      const head = await currentHead(observed, signal);
-      const reviewDelivery = await journal.read('review-delivery.json');
-      const accepted = head ? matchingResolution(saved, head) : null;
-      // Retain classification for display only. Incomplete review never carries a
-      // commit into the capability's readiness path.
-      const pending =
-        reviewDelivery && accepted?.success
-          ? {
-              ...display,
-              phase: 'reviewing' as const,
-              classification: accepted.data.classification,
-              progress: 'Awaiting independent review-loop',
-            }
-          : display;
-      if (!observed.run || !(await idle(observed, signal))) return pending;
-      if (
-        reviewDelivery &&
-        !observed.messages.some(
-          (message) =>
-            message.role === 'user' &&
-            (message.text.includes(`Factory instruction ${operation.id}:review.`) ||
-              message.text.includes(`"${operation.id}:review"`))
-        )
-      )
-        return {
-          ...pending,
-          phase: 'reviewing' as const,
-          progress: 'Recovery review delivery pending reconciliation',
-        };
-      const phase = reviewDelivery ? ('review' as const) : ('resolve' as const);
-      const response = head ? await receipt(observed, phase, head, signal) : null;
-      if (!head || !response) {
-        return { ...pending, ...(await reconcile(observed, observed.run, phase, signal)) };
-      } else {
-        return {
-          ...pending,
-          ...(saved
-            ? await savedResolution(saved, observed, head, phase, response.outcome, signal)
-            : await acceptResolution(observed, observed.run, head, signal)),
-        };
-      }
+      return settleResolution(observed, display, saved, signal);
     },
     review: async (commit: string, signal?: AbortSignal) => {
       const observed = await observe(signal);

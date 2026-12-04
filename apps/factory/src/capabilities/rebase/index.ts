@@ -10,4 +10,5 @@ export type {
   RebaseProgress,
   RebaseRequest,
 } from './contract.js';
+export { checkMustPass, isCheckApplicable, passingChecks, usableChecks } from './checks.js';
 export { comparisonChanged, matchesRebasedPull, rebaseLineage, reusableChecks } from './history.js';

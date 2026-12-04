@@ -12,12 +12,12 @@ import {
   retainedApplicableChecks,
   retainedChecksPassed,
   supersededCiComparison,
-  usableChecks,
   type CiEvidence,
 } from './checks.js';
 import {
   rebaseLineage,
   reusableChecks,
+  usableChecks,
   validBranchName,
   type PublishedRebase,
 } from '../../capabilities/rebase/index.js';

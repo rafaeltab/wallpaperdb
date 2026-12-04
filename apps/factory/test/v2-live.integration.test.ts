@@ -3974,6 +3974,72 @@ it('exposes T3 metadata with evidenced issue associations without turning indepe
   }
 });
 
+it('retains existing same-repository pulls in the order reported by a closing-reference thread', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const pullLinks = [
+    ['rafaeltab/wallpaperdb', 19],
+    ['another-owner/another-repo', 20],
+    ['rafaeltab/wallpaperdb', 21],
+    ['rafaeltab/wallpaperdb', 18],
+  ] as const;
+  const association = {
+    issue: 461,
+    evidence: 'github-closing-reference',
+    observedAt: 1000,
+  } as const;
+  const board = await boardCapability({
+    scopeId: 'thread-pull-associations',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 1000,
+        facts: {
+          issues: [],
+          pullRequests: [pullObservation(18), pullObservation(19), pullObservation(20)],
+        },
+      },
+      threads: {
+        state: 'current',
+        stale: false,
+        observedAt: 1000,
+        facts: {
+          environmentId: 'environment-one',
+          projectId: 'project-one',
+          threads: [
+            {
+              threadId: 'closing-thread',
+              title: 'Reviewed issue 461',
+              createdAt: null,
+              updatedAt: null,
+              status: 'completed',
+              branch: null,
+              worktree: null,
+              associationState: 'evidenced',
+              associations: [association, association],
+              pullRequests: pullLinks.map(([repository, number]) => ({
+                repository,
+                number,
+                url: `https://github.com/${repository}/pull/${number}`,
+              })),
+            },
+          ],
+        },
+      },
+    },
+  });
+
+  expect(
+    board.snapshot().entities.threads['thread:environment-one/closing-thread'].association
+  ).toEqual({
+    state: 'confirmed',
+    issueIds: ['issue:rafaeltab/wallpaperdb/461'],
+    pullRequestIds: ['pr:rafaeltab/wallpaperdb/19', 'pr:rafaeltab/wallpaperdb/18'],
+    evidence: 'closing-reference',
+  });
+});
+
 it('dates incremental issue facts independently and exposes retained item failures without declaring the collection fresh', async () => {
   const { issueObservation } = await import('./fixtures/v2.js');
   const input: ScheduleSnapshot = {

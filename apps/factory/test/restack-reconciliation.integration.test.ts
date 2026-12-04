@@ -360,36 +360,84 @@ const prepare = (f: Awaited<ReturnType<typeof joinFixture>>) =>
 const recoveries = (f: Awaited<ReturnType<typeof joinFixture>>) =>
   Effect.runPromise(f.reopen().recoveries?.() ?? Effect.succeed([]));
 
+function journaledRestack(f: Awaited<ReturnType<typeof persistentFixture>>) {
+  const directory = join(f.host.directory, 'recovery-journal');
+  const journal = {
+    read: (name: string) => readRecord(directory, name),
+    write: publisher(directory),
+  };
+  const open = (storage = journal) =>
+    t3Restacker(
+      {
+        ...f.host.mcp,
+        binary: f.host.binary,
+        project: f.host.repository,
+        projectId: 'project-id',
+      },
+      {
+        id: 'ace104',
+        issue: 4,
+        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
+        oldHead: f.c,
+        parent: f.git('rev-parse', 'A'),
+        onto: f.d,
+        context: '',
+      },
+      storage
+    );
+  return { journal, open };
+}
+
+it('delivers the persisted reconciliation intention after losing a competing reservation', async () => {
+  const f = await persistentFixture({
+    conflict: true,
+    restack: { outcome: 'SIMPLE', stale: true, resolveRunCount: 22, resolveOrdinal: 7 },
+  });
+  try {
+    const { journal, open } = journaledRestack(f);
+    const intention = 'reconciliation-1.json';
+    const winner = {
+      index: 1,
+      phase: 'resolve',
+      kind: 'migration',
+      attempts: 0,
+      migrated: true,
+      threadId: 'restacker',
+      runId: 'resolve-run',
+      ordinal: 7,
+      progress: 'Migrating recovery response to version 1',
+    };
+    const losingRestack = open({
+      ...journal,
+      write: async (name, value) => {
+        if (name === intention) expect(await journal.write(name, winner)).toBe(true);
+        return journal.write(name, value);
+      },
+    });
+
+    expect(await Effect.runPromise(losingRestack.resolve())).toMatchObject({
+      phase: 'resolving',
+      progress: winner.progress,
+    });
+    expect(await journal.read(intention)).toEqual(winner);
+    expect(await journal.read('reconciliation-send-1.json')).toEqual(winner);
+    const sends = (await f.host.calls()).filter((call) => call.args[1] === 'send');
+    expect(sends.map((call) => call.args[2])).toEqual(['restacker']);
+    expect(sends[0]?.args[3]).toContain(
+      'Restack reconciliation ace104:1. Your response format is obsolete or unsupported.'
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 it('keeps the send claim without delivering after cancellation and reopen', async () => {
   const f = await persistentFixture({
     conflict: true,
     restack: { outcome: 'SIMPLE', stale: true },
   });
   try {
-    const directory = join(f.host.directory, 'recovery-journal');
-    const journal = {
-      read: (name: string) => readRecord(directory, name),
-      write: publisher(directory),
-    };
-    const open = (storage = journal) =>
-      t3Restacker(
-        {
-          ...f.host.mcp,
-          binary: f.host.binary,
-          project: f.host.repository,
-          projectId: 'project-id',
-        },
-        {
-          id: 'ace104',
-          issue: 4,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
-          oldHead: f.c,
-          parent: f.git('rev-parse', 'A'),
-          onto: f.d,
-          context: '',
-        },
-        storage
-      );
+    const { journal, open } = journaledRestack(f);
     const claim = 'reconciliation-send-1.json';
     const interrupted = open({
       ...journal,

@@ -55,7 +55,7 @@ function repairFailureOnHead(record: ActionRecord, head: string) {
   return record.advancedFailures?.find((failure) => failure.head === head && failure.verified);
 }
 
-function repairPublications(plan: readonly ActionRecord[]) {
+function publishedRepairSources(plan: readonly ActionRecord[]) {
   const sources = new Map<string, RepairSource>();
   for (const record of plan) {
     if (
@@ -78,6 +78,11 @@ function repairPublications(plan: readonly ActionRecord[]) {
       recheckAt: record.repairRecheckAt,
     });
   }
+  return sources;
+}
+
+function repairPublications(plan: readonly ActionRecord[]) {
+  const sources = publishedRepairSources(plan);
   for (const record of plan) {
     const { action } = record;
     if (action.kind !== 'ci-repair' || record.state !== 'failed') continue;
@@ -493,7 +498,7 @@ function publishPassingRepair(
   workerStopped = false
 ) {
   const { head, checks } = observation;
-  const { pr, url, branch, target, onto } = source.comparison;
+  const { pr } = source.comparison;
   const latest = repairSources(plan).get(pr);
   if (!sameRepairSource(latest, source)) return plan;
   const attempts = repairsFor(plan, source.id);
@@ -511,14 +516,33 @@ function publishPassingRepair(
     const clearedFailure = failures.some((name) => checks.includes(name));
     if (!unpublishedHead && !clearedFailure) return plan;
   }
-  const publication: ActionRecord = {
+  const publication = passingRepairPublication(
+    source,
+    observation,
+    active,
+    attempts.length,
+    publishedRevision,
+    workerStopped
+  );
+  return active
+    ? plan.map((record) => (record === active ? publication : record))
+    : [...plan, publication];
+}
+
+function passingRepairPublication(
+  source: RepairSource,
+  observation: PassingObservation,
+  active: ReturnType<typeof activeRepair>,
+  attemptCount: number,
+  publishedRevision: number,
+  workerStopped: boolean
+): Extract<ActionRecord, { state: 'published' }> {
+  const { head, checks } = observation;
+  const { pr, url, branch, target, onto } = source.comparison;
+  return {
     action:
       active?.action ??
-      newRepairAction(
-        source,
-        attempts.length,
-        'Applicable CI passed after the repair worker stopped'
-      ),
+      newRepairAction(source, attemptCount, 'Applicable CI passed after the repair worker stopped'),
     state: 'published',
     publishedRevision,
     failingChecks: active?.failingChecks,
@@ -542,9 +566,6 @@ function publishPassingRepair(
       },
     },
   };
-  return active
-    ? plan.map((record) => (record === active ? publication : record))
-    : [...plan, publication];
 }
 
 function recordAdvancedFailure(

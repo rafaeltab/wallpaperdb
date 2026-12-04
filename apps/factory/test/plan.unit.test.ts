@@ -846,7 +846,12 @@ it.each([
   try {
     const plan = await runtime.runPromise(Plan);
     if (!plan.activity) throw new Error('Missing planning activity read port');
-    await runtime.runPromise(plan.preview().pipe(Effect.exit));
+    const preview = await runtime.runPromise(plan.preview().pipe(Effect.exit));
+    if (outcome === 'mixed-empty-additions')
+      expect(preview).toMatchObject({
+        _tag: 'Success',
+        value: { kind: 'preview', selected: [], additions: [] },
+      });
     const facts = await runtime.runPromise(plan.activity());
     expect(facts.current).toBeUndefined();
     if (outcome === 'eligible' || outcome === 'no-eligible')

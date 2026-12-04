@@ -1,6 +1,6 @@
 # Launch planned batches from one snapshot
 
-[Explicit action plans](0012-execute-explicit-action-plans.md) supersede batch-owned base preparation in the accepted target design.
+[Explicit action plans](0012-execute-explicit-action-plans.md) supersede batch-owned base preparation for new work.
 
 The maintainer explicitly accepts the risk of external requirements changing after planning collection, including the possibility of retrying an affected task. Implementation is tracked in [issue #784](https://github.com/rafaeltab/wallpaperdb/issues/784). This supersedes the full-input freshness checks in [ADR 0005](0005-build-planner-directed-bases-in-one-execution-cycle.md).
 

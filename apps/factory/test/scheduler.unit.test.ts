@@ -46,7 +46,6 @@ import {
   Issues,
   type Intent,
   type Job,
-  type ObservePrerequisites,
   type Status,
 } from '../src/capabilities/job/index.js';
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
@@ -110,6 +109,7 @@ function fixture(
           }),
   };
   let explicit: readonly ProposedAction[] | undefined;
+  let legacySelection: number | undefined;
   let onVerify = () => {};
   let availableCode: import('../src/capabilities/plan/index.js').PlanningInput['availableCode'];
   let publicationSources: import('../src/capabilities/plan/index.js').PlanningInput['publicationSources'];
@@ -135,8 +135,6 @@ function fixture(
   let retainedBranches: readonly string[] = [];
   let prepared = false;
   let reconciliation: () => void = () => {};
-  let retainedObservation: (observe?: ObservePrerequisites) => Effect.Effect<void, Unavailable> =
-    () => Effect.void;
   let duringPlan: (() => void) | undefined;
   const statuses = new Map<number, Status>();
   const launches: number[] = [];
@@ -296,10 +294,7 @@ function fixture(
       recoveries: () => readRecoveries(),
       retainedPublicationPending: (branches) =>
         Effect.sync(() => branches.some((branch) => retainedBranches.includes(branch))),
-      reconcile: (_, observe) =>
-        Effect.sync(() => reconciliation()).pipe(
-          Effect.andThen(Effect.suspend(() => retainedObservation(observe)))
-        ),
+      reconcile: () => Effect.sync(() => reconciliation()),
       prepare: (number, authorize) =>
         Effect.gen(function* () {
           if (authorize) preparationDecisions.push(yield* authorize(number));
@@ -364,30 +359,39 @@ function fixture(
           duringPlan?.();
           yield* planGate;
           observePlan?.(_input);
+          if (legacySelection !== undefined)
+            return {
+              selected: [
+                {
+                  issue: legacySelection,
+                  reason: 'Join implicitly',
+                  includeCodeFromIssues: [3, 4],
+                },
+              ],
+              deferred: [],
+            };
           if (explicit) return { selected: [], deferred: [], additions: explicit };
-          const proposal = {
-            selected: issues
-              .filter(
-                (i) =>
-                  !_input.admissions?.includes(i.number) &&
-                  !i.blockers.some((number) =>
-                    _input.jobs?.some(
-                      (job) =>
-                        job.kind === 'job' &&
-                        job.intent.issue === number &&
-                        !job.delivery?.ready &&
-                        !job.delivery?.landed
-                    )
+          const additions = issues
+            .filter(
+              (i) =>
+                i.blockersReady &&
+                !i.joinRequired &&
+                !_input.admissions?.includes(i.number) &&
+                !i.blockers.some((number) =>
+                  _input.jobs?.some(
+                    (job) =>
+                      job.kind === 'job' &&
+                      job.intent.issue === number &&
+                      !job.delivery?.ready &&
+                      !job.delivery?.landed
                   )
-              )
-              .slice(0, _input.maximumSelections)
-              .map((i) => ({
-                issue: i.number,
-                reason: 'Thin user-facing slice',
-                includeCodeFromIssues: i.blockers,
-              })),
-            deferred: [],
-          };
+                )
+            )
+            .slice(0, _input.maximumSelections)
+            .map((i) =>
+              implementationAction(`work-${i.number}-${attempt?.requestId ?? 'preview'}`, i.number)
+            );
+          const proposal = { selected: [], additions, deferred: [] };
           if (attempt?.requestId) proposals.set(attempt.requestId, proposal);
           return proposal;
         }),
@@ -442,9 +446,6 @@ function fixture(
     retainUnclaimedIntent: (intent: Intent) => {
       unclaimedIntents.set(intent.issue, intent);
     },
-    duringRetainedObservation: (work: typeof retainedObservation) => {
-      retainedObservation = work;
-    },
     retainPublicationBranches: (branches: readonly string[]) => {
       retainedBranches = branches;
     },
@@ -453,6 +454,29 @@ function fixture(
     },
     beforeSave: (work: (next: ScheduleState) => Effect.Effect<void>) => {
       beforeSave = work;
+    },
+    proposeLegacySelection: (number: number) => {
+      legacySelection = number;
+    },
+    retainSelection: (...selected: readonly { issue: number; blockers?: readonly number[] }[]) => {
+      const current = snapshot();
+      return Effect.runPromise(
+        store.save({
+          ...current,
+          revision: current.revision + 1,
+          cycle: {
+            requestId: 'pre-cutover-selection',
+            startedAt: 0,
+            concurrency: current.concurrency,
+            allowance: current.allowance,
+            selected: selected.map(({ issue, blockers }) => ({
+              issue,
+              reason: 'Accepted before cutover',
+              includeCodeFromIssues: blockers ?? [],
+            })),
+          },
+        })
+      );
     },
     proposeActions: (value: readonly ProposedAction[]) => {
       explicit = value;
@@ -1053,9 +1077,16 @@ it('admits both forks at the verified prerequisite tip and retains their PR targ
         },
       }))
     );
+    f.setAvailableCode([{ issue: 1, pr: 10, commit: a }], 10);
+    f.proposeActions(
+      [2, 3].map((number) => ({
+        ...implementationAction(`fork-${number}`, number),
+        base: { kind: 'pr', issue: 1, pr: 10, head: a },
+      }))
+    );
     await f.run((s) => s.tick(base));
     expect(f.launches).toEqual([1, 2, 3]);
-    expect(f.snapshot().admissions.slice(1)).toEqual(
+    expect(f.snapshot().admissions.slice(1)).toMatchObject(
       [2, 3].map((number) => ({
         issue: number,
         includeCodeFromIssues: [1],
@@ -1095,20 +1126,18 @@ it('preserves the full supported maintainer context when binding prerequisite ev
   }
 });
 
-it('prepares a divergent join before reserving E and launches only from its verified tree', async () => {
+it('rejects a new planner selection and a manual start that require an implicit join', async () => {
   const f = fixture();
   try {
     f.setIssues([{ ...issue(5), blockers: [3, 4], blockersReady: false, joinRequired: true }]);
+    f.proposeLegacySelection(5);
     await f.run((s) => s.tick(base));
-    expect(f.preparations).toEqual([5]);
+    expect(await f.run((s) => s.start({ issue: 5, base, context: '' }))).toEqual({
+      kind: 'rejected',
+    });
+    expect(f.preparations).toEqual([]);
     expect(f.launches).toEqual([]);
     expect(f.snapshot().admissions).toEqual([]);
-    f.prepareSucceeds();
-    await f.run((s) => s.tick(base));
-    expect(f.snapshot().admissions).toMatchObject([
-      { issue: 5, base: 'b'.repeat(40), prBase: 'factory/C' },
-    ]);
-    expect(f.launches).toEqual([5]);
   } finally {
     await f.runtime.dispose();
   }
@@ -1124,6 +1153,7 @@ it('starts an independent selection while retaining a blocked preparation across
   ]);
   try {
     await f.run((s) => s.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false }));
+    await f.retainSelection({ issue: 5, blockers: [3, 4] }, { issue: 6 });
     await f.run((s) => s.tick(base));
     expect(f.launches).toEqual([6]);
     expect(f.snapshot().admissions.map((a) => a.issue)).toEqual([6]);
@@ -1135,7 +1165,7 @@ it('starts an independent selection while retaining a blocked preparation across
     await f.run((s) => s.tick(base));
     expect(f.launches).toEqual([6, 5]);
     expect(f.snapshot().cycle).toBeUndefined();
-    expect(plans).toBe(1);
+    expect(plans).toBe(0);
   } finally {
     await f.runtime.dispose();
   }
@@ -1149,10 +1179,11 @@ it('retries selected join preparation without asking the advisory planner again 
   });
   f.setIssues([{ ...issue(5), blockers: [3, 4], blockersReady: false, joinRequired: true }]);
   try {
+    await f.retainSelection({ issue: 5, blockers: [3, 4] });
     await f.run((s) => s.tick(base));
     f.prepareSucceeds();
     await f.run((s) => s.tick(base));
-    expect(plans).toBe(1);
+    expect(plans).toBe(0);
     expect(f.preparations).toEqual([5, 5]);
     expect(f.launches).toEqual([5]);
   } finally {
@@ -1190,6 +1221,7 @@ it('reconciles an existing join while its prerequisite CI wait occupies the last
     };
     f.statuses.set(3, ready);
     f.setIssues([{ ...issue(5), blockers: [3, 4], blockersReady: false, joinRequired: true }]);
+    await f.retainSelection({ issue: 5, blockers: [3, 4] });
     await f.run((s) => s.tick(base));
     expect(f.launches).toEqual([3]);
     f.statuses.set(3, { ...ready, delivery: { ...ready.delivery, ready: false } });
@@ -1424,13 +1456,14 @@ it('retains the accepted batch through restart and preparation without another c
   });
   f.setIssues([{ ...issue(5), blockersReady: false, joinRequired: true }]);
   try {
+    await f.retainSelection({ issue: 5 });
     await f.run((s) => s.tick(base));
     expect(f.snapshot().cycle?.selected?.map((s) => s.issue)).toEqual([5]);
     f.failDiscovery();
     await f.reopen();
     f.prepareSucceeds();
     await f.run((s) => s.tick(base));
-    expect(plans).toBe(1);
+    expect(plans).toBe(0);
     expect(f.launches).toEqual([5]);
     expect(f.snapshot().cycle).toBeUndefined();
   } finally {
@@ -1500,6 +1533,7 @@ it('uses the owned preparation reservation at concurrency one and automatically 
   f.setIssues([{ ...issue(5), blockersReady: false, joinRequired: true }]);
   f.prepareSucceeds();
   try {
+    await f.retainSelection({ issue: 5 });
     await f.run((s) => s.tick(base));
     expect(f.preparationDecisions).toEqual([true]);
     expect(f.launches).toEqual([5]);
@@ -1561,13 +1595,14 @@ it('retains a planned selection when its external title changes during preparati
   });
   f.setIssues([{ ...issue(5), blockersReady: false, joinRequired: true }]);
   try {
+    await f.retainSelection({ issue: 5 });
     await f.run((s) => s.tick(base));
     f.setIssues([
       { ...issue(5), title: 'Changed authorized task', blockersReady: false, joinRequired: true },
     ]);
     f.prepareSucceeds();
     await f.run((s) => s.tick(base));
-    expect(plans).toBe(1);
+    expect(plans).toBe(0);
     expect(f.launches).toEqual([5]);
   } finally {
     await f.runtime.dispose();
@@ -1589,6 +1624,7 @@ it.each([false, true])(
     f.setIssues([selected, included]);
     try {
       await f.run((s) => s.configure({ revision: 0, concurrency: 1, allowance: 1, paused: false }));
+      await f.retainSelection({ issue: 5, blockers: [3] });
       await f.run((s) => s.tick(base));
       const evidence = `Verified issue-only join: https://github.com/rafaeltab/wallpaperdb/pull/103 at ${'b'.repeat(40)}, tree ${'c'.repeat(40)}, parent ${'d'.repeat(40)}. CI passed on this replayed tree. Original independent review commit ${'e'.repeat(40)}; prior published head ${'f'.repeat(40)}. Automatic replays retain original review; conflict recovery records classification and applicable review separately in durable operation state.`;
       f.setIssues([
@@ -1606,7 +1642,7 @@ it.each([false, true])(
       f.prepareSucceeds();
       await f.run((s) => s.tick(base));
       expect(f.launches).toEqual([5]);
-      expect(plans).toBe(1);
+      expect(plans).toBe(0);
     } finally {
       await f.runtime.dispose();
     }
@@ -4414,7 +4450,7 @@ it.each(['after launch', 'during status', 'during the final status sweep'] as co
 );
 
 it.each([
-  'retained prerequisites',
+  // Existing work can be observed through each of these scheduler paths.
   'a retained admission',
   'the final status sweep',
   'an older owner read',
@@ -4582,18 +4618,6 @@ it.each([
           : Effect.void
       );
     }
-    if (phase === 'retained prerequisites') {
-      factory.duringRetainedObservation(
-        (observe) =>
-          observe?.((record) =>
-            Effect.gen(function* () {
-              const read = Effect.sync(saveReceipt);
-              yield* record?.(admissions[0], read) ?? read;
-              yield* hold;
-            })
-          ) ?? Effect.void
-      );
-    }
     const reads = new Map<number, number>();
     factory.gateStatus((number) =>
       Effect.gen(function* () {
@@ -4611,7 +4635,7 @@ it.each([
           saveReceipt();
           return;
         }
-        if (phase === 'retained prerequisites' || count !== 2) return;
+        if (count !== 2) return;
         if (number === 1 && !retainedAdmission) saveReceipt();
         if (number === 2) {
           if (retainedAdmission) saveReceipt();

@@ -126,11 +126,15 @@ it.each([false, true])(
         planner: {
           status: 'completed',
           proposal: {
-            selected: [
+            selected: [],
+            additions: [
               {
+                id: 'implement-581',
+                kind: 'implement',
                 issue: 581,
                 reason: 'Eligible bounded implementation',
-                includeCodeFromIssues: [],
+                dependsOn: [],
+                base: { kind: 'main' },
               },
             ],
             deferred: [],

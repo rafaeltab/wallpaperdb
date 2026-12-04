@@ -1685,7 +1685,17 @@ it('submits one retained advisory preview through v2 while the composed factory 
     {
       planner: {
         proposal: {
-          selected: [{ issue: 577, reason: 'Advisory selection', includeCodeFromIssues: [] }],
+          selected: [],
+          additions: [
+            {
+              id: 'implement-577',
+              kind: 'implement',
+              issue: 577,
+              reason: 'Advisory selection',
+              dependsOn: [],
+              base: { kind: 'main' },
+            },
+          ],
           deferred: [],
         },
       },

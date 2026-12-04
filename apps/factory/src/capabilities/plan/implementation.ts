@@ -322,9 +322,10 @@ export const PlanLive = Layer.effect(
               ownership?.automatic && ownership.phase === 'succeeded' && ownership.run
                 ? ownership.requestId
                 : undefined;
-            const validated = proposal.additions
-              ? validateActionProposal(proposal, input)
-              : validate(proposal, input);
+            const validated =
+              input.actionPlan !== undefined || proposal.additions
+                ? validateActionProposal(proposal, input)
+                : validate(proposal, input);
             if (validated.selected.length) {
               verification = { startedAt: yield* Clock.currentTimeMillis };
               if (attempt) yield* attempt.progress('freshness');

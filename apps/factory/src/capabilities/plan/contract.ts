@@ -83,7 +83,7 @@ export interface PlanningIssue {
 }
 export interface PlanningInput {
   readonly actionPlan?: readonly ActionRecord[];
-  /** Current limit for retained selections and implementations with concrete bases. */
+  /** Current limit for new implementations with concrete bases. */
   readonly maximumSelections?: number;
   /** Accepted issue and PR associations before CI eligibility is applied. */
   readonly publicationSources?: readonly { readonly issue: number; readonly pr: number }[];
@@ -102,8 +102,7 @@ export interface PlanningInput {
 }
 /** Complete bounded discovery, including parent and blocker context. Failure must not yield partial facts. */
 export interface PlanningSource {
-  /** Read-only verification of the exact requested code and mandatory blockers. Allows
-   * verified divergent code whose automatic base construction remains in this cycle.
+  /** Read-only verification of the requested comparison and mandatory blockers.
    * For an action-backed base, Plan refreshes requirements with read and the runner
    * verifies exact code and mandatory blockers once that rebase publishes. */
   verify(

@@ -717,7 +717,8 @@ it('observes actual default landing after external retarget while keeping featur
     await f.host.save({
       respectPRFilters: true,
       prs: [{ ...f.pr, baseRefName: 'feature', state: 'MERGED' }],
-      landing: { ...landing, base: 'feature' },
+      landing: { ...landing, base: 'feature', mergedAt: '2026-12-03T12:46:08Z' },
+      nativeLandingStacks: [],
     });
     expect(await Effect.runPromise(f.adapter.pullRequest(intent))).toMatchObject({
       ready: false,

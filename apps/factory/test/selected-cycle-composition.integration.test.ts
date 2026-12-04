@@ -58,11 +58,15 @@ it('composes capacity, explicit code inclusion, base verification and automatic 
       },
       planner: {
         proposal: {
-          selected: [
+          selected: [],
+          additions: [
             {
+              id: 'implement-on-verified-code',
+              kind: 'implement',
               issue: 581,
               reason: 'Requires the already verified issue code',
-              includeCodeFromIssues: [573],
+              dependsOn: [],
+              base: { kind: 'pr', issue: 573, pr: 591, head: code },
             },
           ],
           deferred: [],

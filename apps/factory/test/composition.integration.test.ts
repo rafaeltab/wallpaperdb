@@ -406,7 +406,17 @@ it('continuously admits a validated semantic plan through production adapters wi
     planning: { issues: [candidate] },
     planner: {
       proposal: {
-        selected: [{ issue: 581, reason: 'Thin end-to-end experiment', includeCodeFromIssues: [] }],
+        selected: [],
+        additions: [
+          {
+            id: 'implement-581',
+            kind: 'implement',
+            issue: 581,
+            reason: 'Thin end-to-end experiment',
+            dependsOn: [],
+            base: { kind: 'main' },
+          },
+        ],
         deferred: [],
       },
     },

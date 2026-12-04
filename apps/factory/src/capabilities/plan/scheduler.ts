@@ -17,7 +17,6 @@ import {
   ExecutionConfiguration,
   supportsExecutionSettings,
   eligible,
-  eligibleToPrepare,
   type Start,
   type Job,
   type Status,
@@ -332,7 +331,7 @@ export const SchedulerLive = Layer.effect(
       });
     const reconcile = () =>
       Effect.gen(function* () {
-        yield* issues.reconcile?.(admitRecovery, withReceiptDispatch) ?? Effect.void;
+        yield* issues.reconcile?.(admitRecovery) ?? Effect.void;
         const state = yield* store.read();
         for (const admission of state.admissions) {
           if (admission.actionId) continue;
@@ -412,19 +411,6 @@ export const SchedulerLive = Layer.effect(
           if (value.kind === 'job' && value.intent.id === id) return job;
         }
         return null;
-      });
-    const prepareIssue = (
-      number: number,
-      jobs: readonly Status[],
-      initial?: Effect.Success<ReturnType<Issues['inspect']>>
-    ) =>
-      Effect.gen(function* () {
-        let issue = initial ?? (yield* issues.inspect(number));
-        if (issue.joinRequired && !locallyBlocked(issue.blockers, jobs)) {
-          yield* issues.prepare?.(number, admitRecovery) ?? Effect.void;
-          issue = yield* issues.inspect(number);
-        }
-        return issue;
       });
     const saveCycle = (
       state: ScheduleState,
@@ -752,18 +738,17 @@ export const SchedulerLive = Layer.effect(
             });
           return { kind: 'dispatch-actions' as const, snapshot };
         }
-        // Retain selection before acceptance bookkeeping or base/launch effects. Exact request ownership
-        // also replays a completed proposal after a crash or failed local publication.
+        // Retain the completed attempt before acceptance bookkeeping. Legacy selections
+        // can only be dispatched from an already accepted cycle read above.
         const accepted: ExecutionCycle = {
           ...cycle,
-          selected: preview.selected,
-          scope: requirementsIdentity(preview.input, preview.selected),
+          selected: [],
+          scope: requirementsIdentity(preview.input, []),
           modelAttemptId: preview.modelAttemptId,
         };
         if (!(yield* saveCycle(snapshot.state, accepted, readStatus))) return yield* readStatus();
         if (preview.modelAttemptId) yield* planningSafety.accepted(preview.modelAttemptId);
         lastInput = planningInputIdentity({ ...preview.input, scheduleRevision: undefined });
-        if (accepted.selected?.length) return { kind: 'dispatch-legacy' as const, cycle: accepted };
         yield* saveCycle(yield* store.read(), undefined, readStatus);
         return yield* readStatus();
       });
@@ -918,13 +903,13 @@ export const SchedulerLive = Layer.effect(
             !validStart(command)
           )
             return { kind: 'rejected' as const };
-          let issue = yield* issues.inspect(command.issue);
-          if (!eligibleToPrepare(issue)) return { kind: 'rejected' as const };
-          const before = yield* status();
+          const issue = yield* issues.inspect(command.issue);
+          if (!eligible(issue) || issue.joinRequired) return { kind: 'rejected' as const };
+          const snapshot = yield* status();
           if (
-            before.state.cycle ||
-            !available(before) ||
-            before.state.actions?.some(
+            snapshot.state.cycle ||
+            !available(snapshot) ||
+            snapshot.state.actions?.some(
               (record) =>
                 record.state === 'queued' &&
                 isImplementation(record.action) &&
@@ -932,8 +917,6 @@ export const SchedulerLive = Layer.effect(
             )
           )
             return { kind: 'occupied' as const };
-          issue = yield* prepareIssue(command.issue, before.jobs, issue);
-          const snapshot = yield* status();
           if (
             !dispatchable(
               issue,

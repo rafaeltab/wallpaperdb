@@ -27,7 +27,6 @@ export type {
   ContinuationReceipt,
   RecoveryAdmission,
   ObserveAdmission,
-  ObservePrerequisites,
   Control,
   WaitState,
   Stage,
@@ -42,7 +41,6 @@ export type {
 
 export {
   eligible,
-  eligibleToPrepare,
   trustedAuthor,
   implementationBaseSuperseded,
 } from './implementation.js';

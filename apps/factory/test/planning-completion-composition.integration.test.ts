@@ -33,8 +33,16 @@ it('admits an automatic proposal after discovery outlasts the model time allowan
       },
       planner: {
         proposal: {
-          selected: [
-            { issue: 581, reason: 'Bounded user-facing repair', includeCodeFromIssues: [] },
+          selected: [],
+          additions: [
+            {
+              id: 'implement-581',
+              kind: 'implement',
+              issue: 581,
+              reason: 'Bounded user-facing repair',
+              dependsOn: [],
+              base: { kind: 'main' },
+            },
           ],
           deferred: [],
         },
@@ -178,7 +186,17 @@ it('collects once before model handoff and retains completion across restart', a
       },
       planner: {
         proposal: {
-          selected: [{ issue: 581, reason: 'Authorized repair', includeCodeFromIssues: [] }],
+          selected: [],
+          additions: [
+            {
+              id: 'implement-581',
+              kind: 'implement',
+              issue: 581,
+              reason: 'Authorized repair',
+              dependsOn: [],
+              base: { kind: 'main' },
+            },
+          ],
           deferred: [],
         },
       },

@@ -575,8 +575,18 @@ function reconcileStage(
       return { ...delivery, active: false };
     if (!(yield* continuationAllowed(intent, waiting, verified, continuation)))
       return { ...delivery, active: false };
-    if (intent.actionId && waiting.stage === 'publication' && publication?.kind === 'found')
+    if (explicitPublication && publication?.kind === 'found') {
+      const { basePullRequest, prBase, branch } = intent;
+      const { number, commit } = publication;
+      if (basePullRequest && prBase && number && issues.registerStack)
+        yield* issues
+          .registerStack({
+            parent: { pr: basePullRequest, branch: prBase },
+            topic: { pr: number, branch, head: commit },
+          })
+          .pipe(Effect.ignore);
       yield* retainPublication(store, publication);
+    }
     return yield* advance(store, execution, issues, intent, waiting, verified, time);
   });
 }

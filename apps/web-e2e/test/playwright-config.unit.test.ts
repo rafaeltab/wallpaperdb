@@ -138,6 +138,7 @@ describe("buildWebE2EConfig", () => {
       partial: false,
       retries: 1,
       summary: /1 flaky/,
+      exitCode: 1,
       workerImport: "",
       spec: `test("retries", async ({}, info) => {
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -164,6 +165,7 @@ test.skip("never ran", () => {});`,
       partial: true,
       retries: 1,
       summary: /1 flaky/,
+      exitCode: 1,
       workerImport: "",
       spec: `test("worker exits", async ({}, info) => {
   if (info.retry === 0) process.exit(19);
@@ -185,18 +187,38 @@ test.skip("never ran", () => {});`,
         },
       ],
     },
-    {
-      scenario: "a teardown crash attached to a static skip",
-      partial: true,
+    ...[
+      {
+        scenario: "a teardown crash attached to a static skip",
+        teardown: "process.exit(19);",
+        summary: /1 failed/,
+        exitCode: 1,
+      },
+      {
+        scenario: "a teardown exception attached to a static skip",
+        teardown: 'throw new Error("teardown failed");',
+        summary: /1 failed/,
+        exitCode: 1,
+      },
+      {
+        scenario: "a successful teardown attached to a static skip",
+        teardown: "",
+        summary: /1 passed/,
+        exitCode: 0,
+      },
+    ].map(({ scenario, teardown, summary, exitCode }) => ({
+      scenario,
+      partial: exitCode === 1,
       retries: 0,
-      summary: /1 failed/,
+      summary,
+      exitCode,
       workerImport: "",
       spec: `test("passes before teardown", async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(true).toBe(true);
 });
 test.skip("never ran", () => {});
-test.afterAll(() => process.exit(19));`,
+test.afterAll(() => { ${teardown} });`,
       expected: [
         {
           title: "passes before teardown",
@@ -205,7 +227,7 @@ test.afterAll(() => process.exit(19));`,
           retry: 0,
         },
       ],
-    },
+    })),
     ...[
       {
         scenario: "worker exit during spec import",
@@ -220,6 +242,7 @@ test.afterAll(() => process.exit(19));`,
       partial: true,
       retries: 0,
       summary: /1 failed/,
+      exitCode: 1,
       spec: `test("passes before a spec import failure", async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(true).toBe(true);
@@ -237,7 +260,7 @@ test("never began", () => {});`,
     })),
   ])(
     "records Playwright attempts for $scenario and keeps the normal reports",
-    ({ spec, expected, partial, retries, summary, workerImport }) => {
+    ({ spec, expected, partial, retries, summary, exitCode, workerImport }) => {
       const directory = mkdtempSync(
         join(tmpdir(), "playwright-test-executions-"),
       );
@@ -286,7 +309,7 @@ export default {
             },
           },
         );
-        expect(result.status, result.stderr).toBe(1);
+        expect(result.status, result.stderr).toBe(exitCode);
         expect(result.stdout, result.stderr).toMatch(summary);
         expect(
           existsSync(join(directory, "playwright-report/index.html")),

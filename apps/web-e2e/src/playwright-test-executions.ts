@@ -38,11 +38,15 @@ export default class PlaywrightTestExecutions implements Reporter {
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
+    if (result.workerIndex === -1 || this.skipped.has(test.id)) {
+      // Playwright can attach a worker or teardown error to a test that did not run.
+      this.incomplete ||=
+        result.errors.length > 0 ||
+        (result.status !== "passed" && result.status !== "skipped");
+      return;
+    }
     const workerExited = result.errors.some(isWorkerExit);
-    const neverStarted = result.workerIndex === -1;
-    this.incomplete ||=
-      workerExited || (neverStarted && result.status === "failed");
-    if (neverStarted || this.skipped.has(test.id)) return;
+    this.incomplete ||= workerExited;
     this.log?.record({
       test_id: test.id,
       title: test.title,

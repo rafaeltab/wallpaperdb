@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { Effect } from 'effect';
 import { Unavailable } from '../../capabilities/job/index.js';
 import {
@@ -114,26 +115,8 @@ export function sqliteObservations(directory: string): ObservationStore & Report
             )
               return;
             const changes = refreshChanges(value);
-            if (value.facts) {
-              const prior = tx
-                .select()
-                .from(githubRichFacts)
-                .where(eq(githubRichFacts.id, 1))
-                .get()?.value;
-              const oldIssues = prior?.facts.issues ?? tx.select().from(githubIssues).all();
-              const oldPulls = prior?.facts.pullRequests ?? tx.select().from(githubPulls).all();
-              const lastObservedAt = value.facts.unobserved
-                ? (prior?.observedAt ??
-                  tx.select().from(table).where(eq(table.id, 1)).get()?.observedAt)
-                : undefined;
-              const rich = projectRefreshedFacts(
-                value,
-                value.facts,
-                prior,
-                oldIssues,
-                oldPulls,
-                lastObservedAt
-              );
+            const rich = prepareRefreshedFacts(tx, value);
+            if (rich) {
               const { facts } = rich;
               tx.insert(githubRichFacts)
                 .values({ id: 1, value: rich })
@@ -240,6 +223,9 @@ function readableFacts(
 
 type RichFacts = (typeof githubRichFacts.$inferSelect)['value'];
 type Refresh = Parameters<ObservationStore['refresh']>[0];
+type Transaction = Parameters<
+  Parameters<BetterSQLite3Database<Record<string, unknown>>['transaction']>[0]
+>[0];
 
 function refreshChanges(value: Refresh) {
   return {
@@ -249,6 +235,17 @@ function refreshChanges(value: Refresh) {
       : {}),
     ...(value.failedAt !== undefined ? { failedAt: value.failedAt, error: value.error } : {}),
   };
+}
+
+function prepareRefreshedFacts(tx: Transaction, value: Refresh): RichFacts | undefined {
+  if (!value.facts) return;
+  const prior = tx.select().from(githubRichFacts).where(eq(githubRichFacts.id, 1)).get()?.value;
+  const oldIssues = prior?.facts.issues ?? tx.select().from(githubIssues).all();
+  const oldPulls = prior?.facts.pullRequests ?? tx.select().from(githubPulls).all();
+  const lastObservedAt = value.facts.unobserved
+    ? (prior?.observedAt ?? tx.select().from(table).where(eq(table.id, 1)).get()?.observedAt)
+    : undefined;
+  return projectRefreshedFacts(value, value.facts, prior, oldIssues, oldPulls, lastObservedAt);
 }
 
 function projectRefreshedFacts(

@@ -15,25 +15,47 @@ export interface CiEvidence {
   readonly repairComparisons?: readonly CiRepairComparisonEvidence[];
 }
 
+interface CurrentPullComparison {
+  url: string;
+  headRefName: string;
+  headRefOid: string;
+  baseRefName?: string;
+}
+
 export function supersededCiComparison(
   ci: CiEvidence | undefined,
   pr: number,
-  current: { url: string; headRefName: string; headRefOid: string; baseRefName?: string },
+  current: CurrentPullComparison,
   startedAt: number | undefined
 ) {
+  if (startedAt === undefined) return false;
   return (
-    startedAt !== undefined &&
-    (ci?.repairComparisons?.some(
+    ci?.repairComparisons?.some(
       (comparison) =>
-        comparison.pr === pr &&
-        comparison.url === current.url &&
-        comparison.branch === current.headRefName &&
+        samePullIdentity(comparison, pr, current) &&
         comparison.revision > startedAt &&
-        (comparison.retired ||
-          comparison.head !== current.headRefOid ||
-          comparison.target !== current.baseRefName)
-    ) ??
-      false)
+        comparisonChanged(comparison, current)
+    ) ?? false
+  );
+}
+
+function samePullIdentity(
+  comparison: CiRepairComparisonEvidence,
+  pr: number,
+  current: CurrentPullComparison
+) {
+  return (
+    comparison.pr === pr &&
+    comparison.url === current.url &&
+    comparison.branch === current.headRefName
+  );
+}
+
+function comparisonChanged(comparison: CiRepairComparisonEvidence, current: CurrentPullComparison) {
+  return (
+    comparison.retired ||
+    comparison.head !== current.headRefOid ||
+    comparison.target !== current.baseRefName
   );
 }
 

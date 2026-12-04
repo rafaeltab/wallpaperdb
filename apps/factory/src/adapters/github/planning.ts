@@ -1,7 +1,7 @@
 import { nativeDependencyPages } from './handback.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
-import { Unavailable, type Job } from '../../capabilities/job/index.js';
+import { Unavailable, type Issues, type Job } from '../../capabilities/job/index.js';
 import {
   matchesImplementationBase,
   type PlanningSource,
@@ -25,6 +25,31 @@ const issueSchema = z.object({
     z.object({ author: z.object({ login: z.string() }).nullable(), body: z.string() })
   ),
 });
+type InspectedIssue = Effect.Success<ReturnType<Issues['inspect']>>;
+
+function explicitBaseProblem(
+  issue: InspectedIssue,
+  expected: Parameters<typeof matchesImplementationBase>[0]
+) {
+  if (
+    issue.blockersReady &&
+    !issue.joinRequired &&
+    !issue.recovery?.question &&
+    issue.selectionBase &&
+    issue.prerequisite &&
+    matchesImplementationBase(expected, issue.prerequisite, issue.selectionBase)
+  )
+    return undefined;
+  return issue.blockedReason ?? 'The proposed base is not currently eligible';
+}
+
+function prerequisiteProblem(issue: InspectedIssue) {
+  return (issue.blockersReady || issue.joinRequired) && !issue.recovery?.question
+    ? undefined
+    : (issue.blockedReason ??
+        'Included code or explicit prerequisites are not verified and executable');
+}
+
 export function githubPlanning(
   config: Parameters<typeof githubIssues>[0],
   job: Job,
@@ -41,24 +66,7 @@ export function githubPlanning(
           includeCodeFromIssues: selection.includeCodeFromIssues,
           ...(action ? { explicit: true } : {}),
         }),
-        (issue) => {
-          if (action) {
-            if (
-              issue.blockersReady &&
-              !issue.joinRequired &&
-              !issue.recovery?.question &&
-              issue.selectionBase &&
-              issue.prerequisite &&
-              matchesImplementationBase(action.base, issue.prerequisite, issue.selectionBase)
-            )
-              return undefined;
-            return issue.blockedReason ?? 'The proposed base is not currently eligible';
-          }
-          return (issue.blockersReady || issue.joinRequired) && !issue.recovery?.question
-            ? undefined
-            : (issue.blockedReason ??
-                'Included code or explicit prerequisites are not verified and executable');
-        }
+        (issue) => (action ? explicitBaseProblem(issue, action.base) : prerequisiteProblem(issue))
       ),
     read: () =>
       Effect.gen(function* () {

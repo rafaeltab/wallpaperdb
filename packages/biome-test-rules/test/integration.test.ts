@@ -251,6 +251,7 @@ test("unit coverage combines with the CRAP TypeScript rule inventory", () => {
 			"scripts/operator-inbox.ts",
 			"infra/docker-compose.yml",
 			"packages/coverage-tools/tsconfig.json",
+			"packages/coverage-tools/turbo.jsonc",
 		]) {
 			mkdirSync(dirname(join(directory, file)), { recursive: true });
 			copyFileSync(join(repository, file), join(directory, file));

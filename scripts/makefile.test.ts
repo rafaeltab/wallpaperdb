@@ -535,6 +535,9 @@ test("focused tests select one workspace and serialize builds and tests", () => 
 	expect(output("test-focused", "PACKAGE=root")).toMatch(
 		/pnpm --workspace-root exec vitest run/,
 	);
+	expect(output("test-focused", "PACKAGE=coverage-tools")).toContain(
+		'run build:tools --filter="@wallpaperdb/coverage-tools..." --concurrency=1',
+	);
 });
 
 test("dev defaults to Compose and scopes workspace dev through Turbo", () => {

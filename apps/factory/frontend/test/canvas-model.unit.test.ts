@@ -258,6 +258,53 @@ it('does not let cyclic parent context hide authoritative work items', async () 
   expect(graph.boxes).toHaveLength(Object.keys(board.entities.items).length);
 });
 
+it('keeps an existing selection identity when it becomes a parent context', async () => {
+  const seed = await sample();
+  const relation = Object.values(seed.entities.relationships).find(
+    (edge) => edge.kind === 'parent'
+  );
+  const prerequisite = Object.values(seed.entities.relationships).find(
+    (edge) => edge.kind === 'prerequisite'
+  );
+  if (!relation || !prerequisite) throw new Error('Expected parent and prerequisite relations');
+  const hidden = 'issue:9998' as const;
+  const board = {
+    ...seed,
+    entities: {
+      ...seed.entities,
+      relationships: {
+        [relation.id]: { ...relation, childIssueId: hidden },
+        [prerequisite.id]: {
+          ...prerequisite,
+          prerequisiteIssueId: hidden,
+          dependantIssueId: 'issue:1001' as const,
+        },
+      },
+    },
+  };
+  const project = createCanvasProjection();
+  const first = project(board);
+  const youngerChild = {
+    ...relation,
+    id: 'relationship:new-child' as const,
+    childIssueId: 'issue:9999' as const,
+    parentIssueId: hidden,
+  };
+  const next = project({
+    ...board,
+    entities: {
+      ...board.entities,
+      relationships: { ...board.entities.relationships, [youngerChild.id]: youngerChild },
+    },
+  });
+  expect(next.parentIds).toHaveLength(2);
+  expect(first.selectionContextIds).toHaveLength(1);
+  expect(next.parentIds[0]).toBe(first.parentIds[0]);
+  expect(next.parentOf[next.parentIds[1]]).toBe(first.parentIds[0]);
+  expect(next.parentIds[1]).toBe(first.selectionContextIds?.[0]);
+  expect(next.items.map(({ id }) => id)).toEqual(first.items.map(({ id }) => id));
+});
+
 it('uses PR ancestry for selection while stack ordering supplies its visual connection', async () => {
   const data = createCanvasProjection()(await sample());
   const base = data.items.find((i) => i.item.id === 'item:1003'),

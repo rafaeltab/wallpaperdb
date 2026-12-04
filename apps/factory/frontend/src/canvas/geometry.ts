@@ -53,7 +53,7 @@ function compareRank(
     Number(leftKnown) - Number(rightKnown) || (a[rank] ?? Infinity) - (b[rank] ?? Infinity) || 0
   );
 }
-function arrangeIssues(
+function buildIssueUnits(
   members: Item[],
   connections: Edge[],
   heightOf: (item: Item) => number,
@@ -88,7 +88,7 @@ function arrangeIssues(
     }
     components.push(members.filter((i) => ids.has(i.id)));
   }
-  const units = components
+  return components
     .map((items) => {
       const ranks = new Map<number, number>();
       const rank = (item: Item): number => {
@@ -141,6 +141,15 @@ function arrangeIssues(
       };
     })
     .sort((a, b) => Number(b.connected) - Number(a.connected) || compare(a.first, b.first));
+}
+
+function arrangeIssues(
+  members: Item[],
+  connections: Edge[],
+  heightOf: (item: Item) => number,
+  issueMetadata: CanvasData['metadata']
+) {
+  const units = buildIssueUnits(members, connections, heightOf, issueMetadata);
   const placements: { item: Item; x: number; y: number; width: number; height: number }[] = [];
   const columnHeights = [0, 0],
     occupied = [false, false];

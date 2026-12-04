@@ -10,11 +10,22 @@ import { sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
 import { initializeState } from '../src/platform/index.js';
 import { websocketProtocol } from './fixtures/websocket.js';
 
-it('projects visible timeline items and updates one PR link through streamed observations', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'factory-replay-visibility-'));
+type ReplaySeed = {
+  readonly runs: readonly object[];
+  readonly attempts?: readonly object[];
+  readonly turnItems?: readonly object[];
+  readonly pullRequests?: readonly { url: string; watching: boolean }[];
+};
+
+async function withObservedReplay(
+  seed: ReplaySeed,
+  verify: (
+    observer: Awaited<ReturnType<typeof t3Observations>>,
+    push: (values: unknown[]) => void
+  ) => Promise<void>
+) {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-replay-observation-'));
   initializeState(directory);
-  const linked = { url: 'https://github.com/rafaeltab/wallpaperdb/pull/42', watching: true };
-  const retained = { url: 'https://github.com/rafaeltab/wallpaperdb/pull/43', watching: true };
   const thread = {
     id: 'owner',
     title: 'Owner',
@@ -23,17 +34,8 @@ it('projects visible timeline items and updates one PR link through streamed obs
     status: 'completed',
     latestRunId: 'stable',
     activeRunId: null,
-    pullRequests: [linked, retained],
+    pullRequests: seed.pullRequests ?? [],
   };
-  const run = (id: string, ordinal: number) => ({ id, ordinal, status: 'completed' });
-  const item = (id: string, runId: string, ordinal: number, type: string) => ({
-    id,
-    threadId: 'owner',
-    runId,
-    ordinal,
-    type,
-    status: 'completed',
-  });
   let push!: (values: unknown[]) => void;
   const host = await websocketProtocol((raw, send) => {
     const request = z
@@ -68,33 +70,12 @@ it('projects visible timeline items and updates one PR link through streamed obs
               worktreePath: null,
               modelSelection: { instanceId: 'codex', model: 'gpt-6.1-sol' },
             },
-            runs: [
-              run('rollback', 1),
-              { ...run('queued', 2), status: 'queued' },
-              run('hidden', 3),
-              run('explicit', 4),
-              run('stable', 5),
-            ],
-            attempts: ['hidden', 'explicit'].map((runId) => ({
-              id: `${runId}-attempt`,
-              runId,
-              rootNodeId: `${runId}-node`,
-              status: 'superseded',
-            })),
+            runs: seed.runs,
+            attempts: seed.attempts ?? [],
             runtimeRequests: [],
             providerThreads: [],
             messages: [],
-            turnItems: [
-              item('survives', 'stable', 5, 'assistant_message'),
-              { ...item('superseded', 'hidden', 2, 'run_interrupt_result'), nodeId: 'hidden-node' },
-              {
-                ...item('explicit-result', 'explicit', 4, 'run_interrupt_result'),
-                nodeId: 'explicit-node',
-              },
-              item('request', 'explicit', 3, 'run_interrupt_request'),
-              { ...item('queued-user', 'queued', 1, 'user_message'), inputIntent: 'queued_turn' },
-              item('rolled-back-output', 'rollback', 0, 'assistant_message'),
-            ],
+            turnItems: seed.turnItems ?? [],
           },
         },
         { kind: 'synchronized' },
@@ -109,39 +90,97 @@ it('projects visible timeline items and updates one PR link through streamed obs
   });
   try {
     observer.retain('owner');
-    const ids = () => observer.activity('owner').items.map(({ itemId }) => itemId);
-    await vi.waitFor(() =>
-      expect(ids()).toEqual([
-        'rolled-back-output',
-        'queued-user',
-        'request',
-        'explicit-result',
-        'survives',
-      ])
-    );
-
-    const event = (sequence: number, type: string, payload: unknown) => ({
-      kind: 'event',
-      sequence,
-      event: { threadId: 'owner', type, payload },
-    });
-    const updated = { ...linked, watching: false };
-    push([
-      event(11, 'run.updated', { ...run('rollback', 1), status: 'rolled_back' }),
-      event(12, 'run.updated', { ...run('queued', 2), status: 'cancelled' }),
-      event(13, 'thread.pull-request-link-updated', updated),
-    ]);
-    await vi.waitFor(() => {
-      expect(ids()).toEqual(['request', 'explicit-result', 'survives']);
-      const links = observer.activity('owner').thread.pullRequests;
-      expect(links).toHaveLength(2);
-      expect(links).toEqual(expect.arrayContaining([retained, updated]));
-    });
+    await verify(observer, (values) => push(values));
   } finally {
     await observer.close();
     await host.close();
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+const replayEvent = (sequence: number, type: string, payload: unknown) => ({
+  kind: 'event',
+  sequence,
+  event: { threadId: 'owner', type, payload },
+});
+
+it('filters rolled back, cancelled and superseded timeline items through streamed observations', async () => {
+  const run = (id: string, ordinal: number) => ({ id, ordinal, status: 'completed' });
+  const item = (id: string, runId: string, ordinal: number, type: string) => ({
+    id,
+    threadId: 'owner',
+    runId,
+    ordinal,
+    type,
+    status: 'completed',
+  });
+  await withObservedReplay(
+    {
+      runs: [
+        run('rollback', 1),
+        { ...run('queued', 2), status: 'queued' },
+        run('hidden', 3),
+        run('explicit', 4),
+        run('stable', 5),
+      ],
+      attempts: ['hidden', 'explicit'].map((runId) => ({
+        id: `${runId}-attempt`,
+        runId,
+        rootNodeId: `${runId}-node`,
+        status: 'superseded',
+      })),
+      turnItems: [
+        item('survives', 'stable', 5, 'assistant_message'),
+        { ...item('superseded', 'hidden', 2, 'run_interrupt_result'), nodeId: 'hidden-node' },
+        {
+          ...item('explicit-result', 'explicit', 4, 'run_interrupt_result'),
+          nodeId: 'explicit-node',
+        },
+        item('request', 'explicit', 3, 'run_interrupt_request'),
+        { ...item('queued-user', 'queued', 1, 'user_message'), inputIntent: 'queued_turn' },
+        item('rolled-back-output', 'rollback', 0, 'assistant_message'),
+      ],
+    },
+    async (observer, push) => {
+      const ids = () => observer.activity('owner').items.map(({ itemId }) => itemId);
+      await vi.waitFor(() =>
+        expect(ids()).toEqual([
+          'rolled-back-output',
+          'queued-user',
+          'request',
+          'explicit-result',
+          'survives',
+        ])
+      );
+      push([
+        replayEvent(11, 'run.updated', { ...run('rollback', 1), status: 'rolled_back' }),
+        replayEvent(12, 'run.updated', { ...run('queued', 2), status: 'cancelled' }),
+      ]);
+      await vi.waitFor(() => expect(ids()).toEqual(['request', 'explicit-result', 'survives']));
+    }
+  );
+});
+
+it('updates a streamed PR link by URL without replacing the other link', async () => {
+  const linked = { url: 'https://github.com/rafaeltab/wallpaperdb/pull/42', watching: true };
+  const retained = { url: 'https://github.com/rafaeltab/wallpaperdb/pull/43', watching: true };
+  await withObservedReplay(
+    {
+      runs: [{ id: 'stable', ordinal: 1, status: 'completed' }],
+      pullRequests: [linked, retained],
+    },
+    async (observer, push) => {
+      const links = () => observer.activity('owner').thread.pullRequests;
+      await vi.waitFor(() => expect(links()).toEqual([linked, retained]));
+      const updated = { ...linked, watching: false };
+      push([replayEvent(11, 'thread.pull-request-link-updated', updated)]);
+      await vi.waitFor(() => {
+        const current = links();
+        expect(current).toHaveLength(2);
+        expect(current).toEqual(expect.arrayContaining([retained, updated]));
+      });
+    }
+  );
 });
 
 it.each([

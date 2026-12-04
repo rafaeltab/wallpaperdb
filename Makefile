@@ -99,7 +99,7 @@ test: ## Run workspace test scripts (optional PACKAGE)
 
 test-focused: ## Build the workspace and run selected tests serially (requires PACKAGE; optional ARGS)
 	$(if $(PACKAGE),,$(error test-focused requires PACKAGE, e.g. make test-focused PACKAGE=web))
-	@$(TURBO) run build --filter="$(TURBO_PACKAGE)..." --concurrency=1
+	@$(TURBO) run $(if $(filter coverage-tools,$(PACKAGE)),build:tools,build) --filter="$(TURBO_PACKAGE)..." --concurrency=1
 	@pnpm $(PNPM_PACKAGE) exec vitest run --maxWorkers=1 --no-file-parallelism $(ARGS)
 
 test-unit: ## Run unit tests (no containers; optional PACKAGE)

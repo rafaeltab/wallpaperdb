@@ -779,14 +779,6 @@ export function Plan({
   const action = board.meta.factory.actionIds
     .map((a) => board.entities.actions[a])
     .find((a) => a?.kind === 'preview-plan');
-  const attempt = data?.attempt,
-    result = attempt?.result;
-  const issueName = (issueId: string) => {
-    const issue = data?.entities.issues[issueId as keyof typeof board.entities.issues];
-    return issue ? `#${issue.number} ${title(issue)}` : 'Issue unavailable';
-  };
-  const selected = result?.selected ?? [];
-  const plannerThread = attempt?.threadId ? data?.entities.threads[attempt.threadId] : undefined;
   return (
     <Panel name="Plan preview" close={close} feedback={<CommandFeedback factory={factory} />}>
       <p>This proposal is advisory. Generating it does not start work.</p>
@@ -801,99 +793,113 @@ export function Plan({
       {error && <p role="alert">{error}</p>}
       {!id && <p>No plan preview yet.</p>}
       {id && !data && !error && <p role="status">Loading plan…</p>}
-      {attempt && (
-        <>
-          <h3>{attempt.phase}</h3>
-          <p>{attempt.progress}</p>
-          <ExecutionSummary
-            settings={attempt.executionSettings}
-            observed={attempt.observedExecution}
-          />
-          <p>Applicability: {attempt.applicability}</p>
-          <p>
-            Started {attempt.startedAt}
-            {attempt.deadline !== null && <> · Model deadline {attempt.deadline}</>}
-          </p>
-          {plannerThread && (
-            <ThreadLink thread={plannerThread} native={native} label="Planner in T3" />
-          )}
-          {result && (
-            <>
-              <h3>Proposed work</h3>
-              <div className="fc-plan-graph">
-                <svg aria-hidden="true" width="560" height={Math.max(60, selected.length * 100)}>
-                  <defs>
-                    <marker
-                      id="plan-arrow"
-                      markerWidth="7"
-                      markerHeight="7"
-                      refX="6"
-                      refY="3"
-                      orient="auto"
-                    >
-                      <path d="M0 0L6 3L0 6" fill="none" stroke="currentColor" />
-                    </marker>
-                  </defs>
-                  {selected.flatMap((s, i) =>
-                    s.includeCodeFromIssues.map((dep) => {
-                      const target = selected.findIndex((s) => s.issueId === dep);
-                      if (target < 0) return null;
-                      return (
-                        <path
-                          key={`${s.issueId}:${dep}`}
-                          d={`M480 ${i * 100 + 30}H${510 + i * 8}V${target * 100 + 30}H480`}
-                          fill="none"
-                          stroke="#8ebca9"
-                          markerEnd="url(#plan-arrow)"
-                        />
-                      );
-                    })
-                  )}
-                </svg>
-                <ol>
-                  {selected.map((s) => (
-                    <li key={s.issueId}>
-                      <strong>{issueName(s.issueId)}</strong>
-                      <p>{s.reason}</p>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-              {selected.map((s) => (
-                <section key={s.issueId}>
-                  <h4>{issueName(s.issueId)}</h4>
-                  <p>
-                    Include code from:{' '}
-                    {s.includeCodeFromIssues.length
-                      ? s.includeCodeFromIssues.map(issueName).join(', ')
-                      : 'None'}
-                  </p>
-                </section>
-              ))}
-              <h3>Deferred</h3>
-              {result.deferred.length ? (
-                result.deferred.map((s) => (
-                  <p key={s.issueId}>
-                    {issueName(s.issueId)} · {s.reason}
-                  </p>
-                ))
-              ) : (
-                <p>None</p>
-              )}
-              <h3>Rejected</h3>
-              {result.rejected.length ? (
-                result.rejected.map((s) => (
-                  <p key={s.issueId}>
-                    {issueName(s.issueId)} · {s.reason}
-                  </p>
-                ))
-              ) : (
-                <p>None</p>
-              )}
-            </>
-          )}
-        </>
-      )}
+      {renderPlanAttempt(data, native)}
     </Panel>
+  );
+}
+
+function renderPlanAttempt(data: FactoryV2PlanDetails | undefined, native: boolean) {
+  if (!data?.attempt) return null;
+  const { attempt, entities } = data;
+  const plannerThread = attempt.threadId ? entities.threads[attempt.threadId] : undefined;
+  return (
+    <>
+      <h3>{attempt.phase}</h3>
+      <p>{attempt.progress}</p>
+      <ExecutionSummary settings={attempt.executionSettings} observed={attempt.observedExecution} />
+      <p>Applicability: {attempt.applicability}</p>
+      <p>
+        Started {attempt.startedAt}
+        {attempt.deadline !== null && <> · Model deadline {attempt.deadline}</>}
+      </p>
+      {plannerThread && <ThreadLink thread={plannerThread} native={native} label="Planner in T3" />}
+      {attempt.result && renderPlanResult(attempt.result, entities.issues)}
+    </>
+  );
+}
+
+function renderPlanResult(
+  result: NonNullable<FactoryV2PlanDetails['attempt']['result']>,
+  issues: FactoryV2PlanDetails['entities']['issues']
+) {
+  const issueName = (id: Issue['id']) => {
+    const issue = issues[id];
+    return issue ? `#${issue.number} ${title(issue)}` : 'Issue unavailable';
+  };
+  const selected = result.selected ?? [];
+  return (
+    <>
+      <h3>Proposed work</h3>
+      <div className="fc-plan-graph">
+        <svg aria-hidden="true" width="560" height={Math.max(60, selected.length * 100)}>
+          <defs>
+            <marker
+              id="plan-arrow"
+              markerWidth="7"
+              markerHeight="7"
+              refX="6"
+              refY="3"
+              orient="auto"
+            >
+              <path d="M0 0L6 3L0 6" fill="none" stroke="currentColor" />
+            </marker>
+          </defs>
+          {selected.flatMap((s, i) =>
+            s.includeCodeFromIssues.map((dep) => {
+              const target = selected.findIndex((s) => s.issueId === dep);
+              if (target < 0) return null;
+              return (
+                <path
+                  key={`${s.issueId}:${dep}`}
+                  d={`M480 ${i * 100 + 30}H${510 + i * 8}V${target * 100 + 30}H480`}
+                  fill="none"
+                  stroke="#8ebca9"
+                  markerEnd="url(#plan-arrow)"
+                />
+              );
+            })
+          )}
+        </svg>
+        <ol>
+          {selected.map((s) => (
+            <li key={s.issueId}>
+              <strong>{issueName(s.issueId)}</strong>
+              <p>{s.reason}</p>
+            </li>
+          ))}
+        </ol>
+      </div>
+      {selected.map((s) => (
+        <section key={s.issueId}>
+          <h4>{issueName(s.issueId)}</h4>
+          <p>
+            Include code from:{' '}
+            {s.includeCodeFromIssues.length
+              ? s.includeCodeFromIssues.map(issueName).join(', ')
+              : 'None'}
+          </p>
+        </section>
+      ))}
+      <h3>Deferred</h3>
+      {result.deferred.length ? (
+        result.deferred.map((s) => (
+          <p key={s.issueId}>
+            {issueName(s.issueId)} · {s.reason}
+          </p>
+        ))
+      ) : (
+        <p>None</p>
+      )}
+      <h3>Rejected</h3>
+      {result.rejected.length ? (
+        result.rejected.map((s) => (
+          <p key={s.issueId}>
+            {issueName(s.issueId)} · {s.reason}
+          </p>
+        ))
+      ) : (
+        <p>None</p>
+      )}
+    </>
   );
 }

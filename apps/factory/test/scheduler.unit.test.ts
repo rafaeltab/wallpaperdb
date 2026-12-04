@@ -1171,6 +1171,45 @@ it('starts an independent selection while retaining a blocked preparation across
   }
 });
 
+it('retains a legacy batch when its first admission loses the schedule revision', async () => {
+  const f = fixture();
+  let plans = 0;
+  let advanced = false;
+  f.duringPlan(() => plans++);
+  f.setIssues([issue(5), issue(6)]);
+  try {
+    await f.run((s) => s.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false }));
+    await f.retainSelection({ issue: 5 }, { issue: 6 });
+    f.beforeSave((next) =>
+      Effect.gen(function* () {
+        if (advanced || next.admissions[0]?.issue !== 5) return;
+        advanced = true;
+        const current = f.snapshot();
+        expect(
+          yield* f.store.save({ ...current, revision: current.revision + 1 }).pipe(Effect.orDie)
+        ).toBe(true);
+      })
+    );
+
+    await f.run((s) => s.tick(base));
+    expect(advanced).toBe(true);
+    expect(f.launches).toEqual([]);
+    expect(f.snapshot().admissions).toEqual([]);
+    expect(f.snapshot().cycle).toMatchObject({
+      requestId: 'pre-cutover-selection',
+      selected: [{ issue: 5 }, { issue: 6 }],
+      bases: [{ issue: 5, base }],
+    });
+
+    await f.run((s) => s.tick(base));
+    expect(f.launches).toEqual([5, 6]);
+    expect(f.snapshot().cycle).toBeUndefined();
+    expect(plans).toBe(0);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it('retries selected join preparation without asking the advisory planner again for unchanged input', async () => {
   const f = fixture();
   let plans = 0;

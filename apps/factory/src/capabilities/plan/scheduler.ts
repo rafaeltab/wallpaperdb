@@ -507,129 +507,175 @@ export const SchedulerLive = Layer.effect(
           );
         return true;
       });
-    const dispatch = (cycle: ExecutionCycle) =>
+    const readDispatchStatus = () =>
       Effect.gen(function* () {
-        const readStatus = () =>
-          Effect.gen(function* () {
-            for (;;) {
-              const observed = yield* withReceiptDispatch(status);
-              // Keep capacity evidence tied to the revision that the reserve will compare.
-              if ((yield* store.read()).revision === observed.state.revision) return observed;
-            }
-          });
-        for (const selection of cycle.selected ?? []) {
-          let snapshot = yield* readStatus();
-          const selectionJobs = (
-            inspected: Pick<PlanningIssue, 'blockersReady' | 'joinRequired'>
-          ) => prerequisiteJobs(inspected, snapshot, selection.includeCodeFromIssues);
-          if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId) return;
-          if (snapshot.state.admissions.some((item) => item.issue === selection.issue)) continue;
-          if (
-            snapshot.state.concurrency !== cycle.concurrency ||
-            snapshot.state.allowance !== cycle.allowance
-          ) {
-            yield* Effect.logWarning(
-              'Accepted selection invalidated by controls; gather and replan',
-              { requestId: cycle.requestId, issue: selection.issue }
-            );
-            yield* replan(snapshot.state, readStatus);
-            return;
-          }
-          let selectionBase = snapshot.state.cycle?.bases?.find(
-            (item) => item.issue === selection.issue
-          )?.base;
-          const inspect = () =>
-            Effect.gen(function* () {
-              while (
-                !snapshot.state.paused &&
-                snapshot.state.cycle?.requestId === cycle.requestId &&
-                snapshot.state.concurrency === cycle.concurrency &&
-                snapshot.state.allowance === cycle.allowance
-              ) {
-                const inspected = yield* withReceiptDispatch(() =>
-                  issues.inspect(selection.issue, {
-                    includeCodeFromIssues: selection.includeCodeFromIssues,
-                    selectionBase,
-                  })
-                );
-                if ((yield* store.read()).revision === snapshot.state.revision) return inspected;
-                snapshot = yield* readStatus();
-              }
-              return undefined;
-            });
-          const startRevalidatedSelection = (
-            prepared: Effect.Success<ReturnType<Issues['inspect']>>,
-            inspectedRevision: number,
-            pinnedBase: string
-          ) =>
-            Effect.gen(function* () {
-              // Retain blocked preparation for retry while independent selections can proceed.
-              if (!dispatchable(prepared, selectionJobs(prepared), selection.includeCodeFromIssues))
-                return 'next' as const;
-              snapshot = yield* readStatus();
-              if (snapshot.state.paused || snapshot.state.cycle?.requestId !== cycle.requestId)
-                return 'stop' as const;
-              const current =
-                snapshot.state.revision === inspectedRevision ? prepared : yield* inspect();
-              if (!current) return 'stop' as const;
-              if (!dispatchable(current, selectionJobs(current), selection.includeCodeFromIssues))
-                return 'next' as const;
-              return (yield* startPreparedSelection(selection, pinnedBase, current, snapshot))
-                ? ('next' as const)
-                : ('stop' as const);
-            });
-          let inspected = yield* inspect();
-          if (!inspected) return;
-          if (snapshot.state.admissions.some((item) => item.issue === selection.issue)) continue;
-          let inspectedRevision = snapshot.state.revision;
-          if (
-            !eligible({
-              ...inspected,
-              blockersReady: inspected.blockersReady || !!inspected.joinRequired,
-            }) ||
-            locallyBlocked(selection.includeCodeFromIssues, selectionJobs(inspected))
-          ) {
-            yield* Effect.logWarning(
-              'Accepted selection is no longer executable; gather and replan',
-              { issue: selection.issue, reason: inspected.blockedReason }
-            );
-            yield* replan(snapshot.state, readStatus);
-            return;
-          }
-          if (!selectionBase) {
-            selectionBase = yield* pinSelectionBase(
-              snapshot.state,
-              cycle.requestId,
-              selection.issue,
-              inspected.selectionBase,
-              readStatus
-            );
-            if (!selectionBase) return;
-          }
-          if (inspected.joinRequired) {
-            yield* issues.prepare?.(selection.issue, selectedPreparation(cycle), {
+        for (;;) {
+          const observed = yield* withReceiptDispatch(status);
+          // Keep capacity evidence tied to the revision that the reserve will compare.
+          if ((yield* store.read()).revision === observed.state.revision) return observed;
+        }
+      });
+    const dispatchCycleOpen = (
+      cycle: ExecutionCycle,
+      state: ScheduleState
+    ): state is ScheduleState & { cycle: ExecutionCycle } =>
+      !state.paused && state.cycle?.requestId === cycle.requestId;
+    const dispatchControlsMatch = (cycle: ExecutionCycle, state: ScheduleState) =>
+      state.concurrency === cycle.concurrency && state.allowance === cycle.allowance;
+    type AcceptedSelection = NonNullable<ExecutionCycle['selected']>[number];
+    type SelectionInspection = {
+      inspected: Effect.Success<ReturnType<Issues['inspect']>>;
+      snapshot: ScheduleStatus;
+    };
+    const retainedSelectionBase = (cycle: ExecutionCycle, issue: number) =>
+      cycle.bases?.find((item) => item.issue === issue)?.base;
+    const selectionStillEligible = (
+      selection: AcceptedSelection,
+      { inspected, snapshot }: SelectionInspection
+    ) =>
+      eligible({
+        ...inspected,
+        blockersReady: inspected.blockersReady || !!inspected.joinRequired,
+      }) &&
+      !locallyBlocked(
+        selection.includeCodeFromIssues,
+        prerequisiteJobs(inspected, snapshot, selection.includeCodeFromIssues)
+      );
+    const inspectSelection = (
+      cycle: ExecutionCycle,
+      selection: AcceptedSelection,
+      initial: ScheduleStatus,
+      selectionBase: string | undefined
+    ) =>
+      Effect.gen(function* () {
+        let snapshot = initial;
+        while (
+          dispatchCycleOpen(cycle, snapshot.state) &&
+          dispatchControlsMatch(cycle, snapshot.state)
+        ) {
+          const inspected = yield* withReceiptDispatch(() =>
+            issues.inspect(selection.issue, {
               includeCodeFromIssues: selection.includeCodeFromIssues,
               selectionBase,
-            }) ?? Effect.void;
-            snapshot = yield* readStatus();
-            inspected = yield* inspect();
-            if (!inspected) return;
-            inspectedRevision = snapshot.state.revision;
-          }
-          if (
-            (yield* startRevalidatedSelection(inspected, inspectedRevision, selectionBase)) ===
-            'stop'
-          )
-            return;
+            })
+          );
+          if ((yield* store.read()).revision === snapshot.state.revision)
+            return { inspected, snapshot };
+          snapshot = yield* readDispatchStatus();
+        }
+        return undefined;
+      });
+    const prepareSelection = (
+      cycle: ExecutionCycle,
+      selection: AcceptedSelection,
+      checked: SelectionInspection,
+      selectionBase: string | undefined
+    ) =>
+      Effect.gen(function* () {
+        const { inspected, snapshot } = checked;
+        if (!selectionStillEligible(selection, checked)) {
+          yield* Effect.logWarning(
+            'Accepted selection is no longer executable; gather and replan',
+            { issue: selection.issue, reason: inspected.blockedReason }
+          );
+          yield* replan(snapshot.state, readDispatchStatus);
+          return undefined;
+        }
+        const pinnedBase =
+          selectionBase ||
+          (yield* pinSelectionBase(
+            snapshot.state,
+            cycle.requestId,
+            selection.issue,
+            inspected.selectionBase,
+            readDispatchStatus
+          ));
+        if (!pinnedBase) return undefined;
+        // A pin can advance the revision without replacing the evidence from the original read.
+        if (!inspected.joinRequired) return { checked, pinnedBase };
+
+        yield* issues.prepare?.(selection.issue, selectedPreparation(cycle), {
+          includeCodeFromIssues: selection.includeCodeFromIssues,
+          selectionBase: pinnedBase,
+        }) ?? Effect.void;
+        const refreshed = yield* readDispatchStatus();
+        const prepared = yield* inspectSelection(cycle, selection, refreshed, pinnedBase);
+        return prepared ? { checked: prepared, pinnedBase } : undefined;
+      });
+    const selectionCanDispatch = (
+      selection: AcceptedSelection,
+      { inspected, snapshot }: SelectionInspection
+    ) =>
+      dispatchable(
+        inspected,
+        prerequisiteJobs(inspected, snapshot, selection.includeCodeFromIssues),
+        selection.includeCodeFromIssues
+      );
+    const startRevalidatedSelection = (
+      cycle: ExecutionCycle,
+      selection: AcceptedSelection,
+      prepared: SelectionInspection,
+      pinnedBase: string
+    ) =>
+      Effect.gen(function* () {
+        // Retain blocked preparation for retry while independent selections can proceed.
+        if (!selectionCanDispatch(selection, prepared)) return 'next' as const;
+        const snapshot = yield* readDispatchStatus();
+        if (!dispatchCycleOpen(cycle, snapshot.state)) return 'stop' as const;
+        const current =
+          snapshot.state.revision === prepared.snapshot.state.revision
+            ? { inspected: prepared.inspected, snapshot }
+            : yield* inspectSelection(cycle, selection, snapshot, pinnedBase);
+        if (!current) return 'stop' as const;
+        if (!selectionCanDispatch(selection, current)) return 'next' as const;
+        return (yield* startPreparedSelection(
+          selection,
+          pinnedBase,
+          current.inspected,
+          current.snapshot
+        ))
+          ? ('next' as const)
+          : ('stop' as const);
+      });
+    const alreadyAdmitted = (state: ScheduleState, issue: number) =>
+      state.admissions.some((admission) => admission.issue === issue);
+    const dispatchSelection = (cycle: ExecutionCycle, selection: AcceptedSelection) =>
+      Effect.gen(function* () {
+        const snapshot = yield* readDispatchStatus();
+        if (!dispatchCycleOpen(cycle, snapshot.state)) return 'stop' as const;
+        if (alreadyAdmitted(snapshot.state, selection.issue)) return 'next' as const;
+        if (!dispatchControlsMatch(cycle, snapshot.state)) {
+          yield* Effect.logWarning(
+            'Accepted selection invalidated by controls; gather and replan',
+            { requestId: cycle.requestId, issue: selection.issue }
+          );
+          yield* replan(snapshot.state, readDispatchStatus);
+          return 'stop' as const;
+        }
+        const selectionBase = retainedSelectionBase(snapshot.state.cycle, selection.issue);
+        const checked = yield* inspectSelection(cycle, selection, snapshot, selectionBase);
+        if (!checked) return 'stop' as const;
+        if (alreadyAdmitted(checked.snapshot.state, selection.issue)) return 'next' as const;
+        const prepared = yield* prepareSelection(cycle, selection, checked, selectionBase);
+        if (!prepared) return 'stop' as const;
+        return yield* startRevalidatedSelection(
+          cycle,
+          selection,
+          prepared.checked,
+          prepared.pinnedBase
+        );
+      });
+    const dispatch = (cycle: ExecutionCycle) =>
+      Effect.gen(function* () {
+        for (const selection of cycle.selected ?? []) {
+          if ((yield* dispatchSelection(cycle, selection)) === 'stop') return;
         }
         const state = yield* store.read();
         if (
           state.cycle?.requestId === cycle.requestId &&
-          (cycle.selected ?? []).every((item) =>
-            state.admissions.some((admission) => admission.issue === item.issue)
-          )
+          (cycle.selected ?? []).every((item) => alreadyAdmitted(state, item.issue))
         )
-          yield* saveCycle(state, undefined, readStatus);
+          yield* saveCycle(state, undefined, readDispatchStatus);
       });
     const planCycle = (
       observeAdmission?: ObserveAdmission,

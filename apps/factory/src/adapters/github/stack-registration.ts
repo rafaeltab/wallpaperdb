@@ -6,6 +6,7 @@ import { landingEvidence } from './landing.js';
 import { readStackMembership, writeStack } from './stacks.js';
 
 type Gh = Parameters<typeof readStackMembership>[0];
+type StackMembership = Awaited<ReturnType<typeof readStackMembership>>;
 type Register = NonNullable<Issues['registerStack']>;
 type Publication = Parameters<Register>[0];
 type RegistrationResult = Exclude<Effect.Success<ReturnType<Register>>, 'scheduled'>;
@@ -126,13 +127,9 @@ async function observe(
   const lower = await readPull(parent.pr);
   const upper = await readPull(topic.pr);
   if (
-    lower.number !== parent.pr ||
-    lower.isCrossRepository ||
-    lower.headRefName !== parent.branch ||
-    upper.number !== topic.pr ||
-    upper.isCrossRepository ||
-    upper.state !== 'OPEN' ||
-    upper.headRefName !== topic.branch
+    !matchesPublishedPull(lower, parent) ||
+    !matchesPublishedPull(upper, topic) ||
+    upper.state !== 'OPEN'
   )
     return { kind: 'unregistered' };
   if (lower.state === 'MERGED' && upper.baseRefName === 'main') {
@@ -145,6 +142,21 @@ async function observe(
   }
   if (lower.state !== 'OPEN' || upper.baseRefName !== parent.branch)
     return { kind: 'unregistered' };
+  return planStackRegistration({ parent, topic }, upper.headRefOid, parentGroups, topicGroups);
+}
+
+function matchesPublishedPull(pull: z.infer<typeof pullSchema>, expected: Publication['parent']) {
+  return (
+    pull.number === expected.pr && !pull.isCrossRepository && pull.headRefName === expected.branch
+  );
+}
+
+function planStackRegistration(
+  { parent, topic }: Publication,
+  observedTopicHead: string,
+  parentGroups: StackMembership,
+  topicGroups: StackMembership
+): Registration {
   // The topic lookup can see an append that happened after the parent lookup.
   if (
     topicGroups.some(({ pull_requests }) =>
@@ -154,7 +166,7 @@ async function observe(
     )
   )
     return { kind: 'registered' };
-  if (upper.headRefOid !== topic.head || topicGroups.length > 0) return { kind: 'unregistered' };
+  if (observedTopicHead !== topic.head || topicGroups.length > 0) return { kind: 'unregistered' };
   if (parentGroups.length === 0) return { kind: 'write', members: [parent.pr, topic.pr] };
   const [group] = parentGroups;
   if (parentGroups.length === 1 && group.pull_requests.at(-1)?.number === parent.pr)

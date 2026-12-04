@@ -1,20 +1,52 @@
+import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { completionFixture as fixture } from './fixtures/completion.js';
+import { controlledStore } from './fixtures/store.js';
 
 it('hands validated dependencies to the idle owning agent and releases only after authoritative verification', async () => {
   const f = await fixture();
   try {
-    f.state({ idle: true, dependencies: ['758'] });
+    f.state({ idle: true, dependencies: ['758', '759', '758'] });
     await f.status();
-    expect(f.sends.at(-1)).toMatchObject({ handback: ['758'], threadId: 'owner' });
+    expect(f.sends.at(-1)).toMatchObject({ handback: ['758', '759'], threadId: 'owner' });
     f.state({ idle: true });
     expect(await f.status()).toMatchObject({ delivery: { activity: 'continuation-pending' } });
-    f.state({ idle: true, handbackVerified: true });
+    f.state({ idle: true, dependencies: ['759', '758'], handbackVerified: true });
     expect(await f.status()).toMatchObject({
       delivery: { activity: 'dependency-handback', active: false },
     });
     await f.status();
     expect(f.sends).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+it('keeps handback pending when a competing control write wins the reservation', async () => {
+  const store = controlledStore();
+  let compete = true;
+  const f = await fixture(3, {
+    ...store,
+    saveControl: (control, stage) =>
+      Effect.gen(function* () {
+        if (compete && control.reconciliation?.pending?.handback) {
+          compete = false;
+          const current = yield* store.readControl();
+          yield* store.saveControl({ ...current, revision: current.revision + 1 });
+        }
+        return yield* store.saveControl(control, stage);
+      }),
+  });
+  try {
+    f.state({ idle: true, dependencies: ['758'] });
+    expect(await f.status()).toMatchObject({
+      delivery: { activity: 'continuation-pending', active: true },
+    });
+    expect(await Effect.runPromise(store.readStage(1))).toBeNull();
+    expect(f.sends).toEqual([]);
+
+    await f.status();
+    expect(f.sends).toMatchObject([{ handback: ['758'] }]);
   } finally {
     await f.close();
   }

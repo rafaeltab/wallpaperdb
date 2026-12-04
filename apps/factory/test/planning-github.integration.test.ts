@@ -6,7 +6,11 @@ import {
   githubPlanning,
   verifyCiRepairComparison,
 } from '../src/adapters/github/index.js';
-import type { CiFailureEvidence, ObservedCiFailure } from '../src/capabilities/plan/index.js';
+import type {
+  CiFailureEvidence,
+  CiRepairComparisonEvidence,
+  ObservedCiFailure,
+} from '../src/capabilities/plan/index.js';
 import { joinFixture } from './fixtures/join.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -79,6 +83,24 @@ it('collects full trusted scope, fallback blockers, parent context and job state
       'Closed prerequisite requirements'
     );
     expect(result.job).toEqual({ kind: 'empty' });
+    await host.save({
+      planning: {
+        issues: [
+          issue,
+          {
+            ...issue,
+            number: 577,
+            url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+            body: '',
+          },
+        ],
+      },
+    });
+    expect(
+      await Effect.runPromise(
+        source.verify({ issue: 580, reason: 'Preview', includeCodeFromIssues: [] })
+      )
+    ).toBe('Mandatory prerequisite omitted from inclusion list');
     await host.save({
       planning: { issues: [{ ...issue, url: 'https://github.com/outsider/repo/issues/580' }] },
     });
@@ -427,7 +449,7 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
       onto,
       previousChecks: [],
     };
-    const supersedingComparisons = superseded
+    let comparisonsDuringLookup: readonly CiRepairComparisonEvidence[] = superseded
       ? [
           {
             ...managed,
@@ -438,7 +460,7 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
           },
         ]
       : [];
-    let repairComparisons: typeof supersedingComparisons = [];
+    let repairComparisons: readonly CiRepairComparisonEvidence[] = [];
     const adapter = githubIssues(
       {
         project: '/unused',
@@ -473,7 +495,7 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
       },
       async ([, command]) => {
         revision += 1;
-        repairComparisons = supersedingComparisons;
+        repairComparisons = comparisonsDuringLookup;
         if (failuresDuringLookup) {
           failures = failuresDuringLookup;
           failuresDuringLookup = undefined;
@@ -570,6 +592,31 @@ it.each(['view', 'list', 'retargeted', 'advanced', 'retired'] as const)(
       failuresDuringLookup = [{ pr: 591, head, checks: failed, recordedRevision: 8 }];
       expect(await observe()).toMatchObject({ ready: false, ci: { failed: false } });
       expect(await observe()).toMatchObject({ ready: true, ci: { failed: false } });
+      failures = [];
+      for (const comparison of [
+        { ...managed, retired: true as const, revision: 7 },
+        {
+          ...managed,
+          retired: true as const,
+          revision: 8,
+          pr: 592,
+          url: 'https://github.com/rafaeltab/wallpaperdb/pull/592',
+          branch: 'other-topic',
+        },
+        { ...managed, revision: 8 },
+      ]) {
+        revision = 7;
+        repairComparisons = [];
+        comparisonsDuringLookup = [comparison];
+        const failuresRecorded = recorded.length;
+        expect(await observe()).toMatchObject({
+          kind: 'found',
+          commit: head,
+          ready: true,
+          ci: { failed: false },
+        });
+        expect(recorded).toHaveLength(failuresRecorded);
+      }
     }
   }
 );
@@ -684,7 +731,7 @@ it('verifies an explicit main base while unrelated prerequisite observations are
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
-  const adapter = githubIssues({
+  const config: Parameters<typeof githubIssues>[0] = {
     project: host.repository,
     base: host.base,
     prerequisites: [],
@@ -692,7 +739,8 @@ it('verifies an explicit main base while unrelated prerequisite observations are
       included?.length === 0
         ? Effect.succeed([])
         : Effect.fail(new Unavailable({ operation: 'unrelated-work-unavailable', cause: null })),
-  });
+  };
+  const adapter = githubIssues(config);
   try {
     expect(
       await Effect.runPromise(adapter.inspect(577, { includeCodeFromIssues: [], explicit: true }))
@@ -700,6 +748,39 @@ it('verifies an explicit main base while unrelated prerequisite observations are
       blockersReady: true,
       prerequisite: { base: host.base, prBase: 'main' },
     });
+    const job: Parameters<typeof githubPlanning>[1] = {
+      retry: () => Effect.die('Planning must not retry a job'),
+      readPublication: () => Effect.die('Verification must not read job publications'),
+      status: () => Effect.die('Verification must not read job status'),
+      start: () => Effect.die('Planning must not admit work'),
+      resume: () => Effect.die('Planning must not resume a job'),
+      cancel: () => Effect.die('Planning must not cancel work'),
+    };
+    const source = githubPlanning(config, job);
+    const selection = { issue: 577, reason: 'Pinned main', includeCodeFromIssues: [] };
+    const action = {
+      id: 'implement-577',
+      kind: 'implement' as const,
+      issue: selection.issue,
+      reason: selection.reason,
+      dependsOn: [],
+    };
+    expect(
+      await Effect.runPromise(source.verify(selection, { ...action, base: { kind: 'main' } }))
+    ).toBeUndefined();
+    expect(
+      await Effect.runPromise(
+        source.verify(selection, {
+          ...action,
+          base: { kind: 'pr', issue: 573, pr: 591, head: host.base },
+        })
+      )
+    ).toBe('The proposed base is not currently eligible');
+    expect(
+      await Effect.runPromise(
+        githubPlanning({ ...config, readyPrerequisites: undefined }, job).verify(selection)
+      )
+    ).toBeUndefined();
   } finally {
     process.env.PATH = previous.path;
     if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;

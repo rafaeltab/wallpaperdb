@@ -8,7 +8,7 @@ import { AttemptStore, IPlanner } from '../plan/index.js';
 import { actions } from './actions.js';
 import { retainFacts, retainFact } from './retention.js';
 import { entityChanges } from './changes.js';
-import { BoardCommands, BoardStore, type CommandRecord } from './contract.js';
+import { BoardCommands, BoardStore, type BoardRecord, type CommandRecord } from './contract.js';
 import type { Action, BoardChanges, BoardCommand, BoardDelta, BoardFailure } from './model.js';
 import { includePlan, planDetails } from './plans.js';
 import { project } from './projection.js';
@@ -50,14 +50,8 @@ export function makeBoard(config: {
       );
       initial.snapshot = includePlan(initial.snapshot, detail, input.observations.facts);
     }
-    let current = {
-      ...initial,
-      snapshot: actions(initial.snapshot, input, initial.details, initial.retryTargets),
-    };
-    for (const detail of Object.values(current.details)) {
-      const item = current.snapshot.entities.items[detail.itemId];
-      if (item) current.details[detail.itemId] = { ...detail, itemVersion: item.version };
-    }
+    finalizeProjection(initial, input);
+    let current = initial;
     let history: readonly BoardDelta[] = restored?.history ?? [];
     // Older cached publications lack the private acknowledgement target. Reproject
     // them before exposing actions rather than deriving authority from a wire hash.
@@ -66,22 +60,11 @@ export function makeBoard(config: {
         ? ''
         : restored.inputVersion
       : version({ input: stable(input), plan: config.initialPlan });
-    if (restored)
-      current = {
-        snapshot: restored.snapshot,
-        details: restored.details,
-        planningNoticeTarget: restored.planningNoticeTarget ?? null,
-        retryTargets: restored.retryTargets ?? {},
-      };
+    if (restored) current = storedProjection(restored);
     else if (!(yield* store.save({ ...current, history, inputVersion: identity }, null))) {
       const winner = yield* store.read();
       if (winner) {
-        current = {
-          snapshot: winner.snapshot,
-          details: { ...winner.details },
-          planningNoticeTarget: winner.planningNoticeTarget ?? null,
-          retryTargets: winner.retryTargets ?? {},
-        };
+        current = storedProjection(winner, { ...winner.details });
         history = winner.history;
         identity = winner.inputVersion;
       }
@@ -126,16 +109,8 @@ export function makeBoard(config: {
           next.snapshot = includePlan(next.snapshot, detail, input.observations.facts);
         }
         revision++;
-        next.snapshot = actions(
-          { ...next.snapshot, cursor: cursor() },
-          input,
-          next.details,
-          next.retryTargets
-        );
-        for (const detail of Object.values(next.details)) {
-          const item = next.snapshot.entities.items[detail.itemId];
-          if (item) next.details[detail.itemId] = { ...detail, itemVersion: item.version };
-        }
+        next.snapshot = { ...next.snapshot, cursor: cursor() };
+        finalizeProjection(next, input);
         const delta: BoardDelta = {
           scopeId: config.scopeId,
           fromCursor: before.cursor,
@@ -153,12 +128,7 @@ export function makeBoard(config: {
         ) {
           const winner = yield* store.read();
           if (winner) {
-            current = {
-              snapshot: winner.snapshot,
-              details: { ...winner.details },
-              planningNoticeTarget: winner.planningNoticeTarget ?? null,
-              retryTargets: winner.retryTargets ?? {},
-            };
+            current = storedProjection(winner, { ...winner.details });
             history = winner.history;
             identity = winner.inputVersion;
             for (const listener of listeners) listener();
@@ -447,6 +417,25 @@ export function makeBoard(config: {
   });
 }
 export type Board = Effect.Success<ReturnType<typeof makeBoard>>;
+
+function storedProjection(record: BoardRecord, details = record.details) {
+  return {
+    snapshot: record.snapshot,
+    details,
+    planningNoticeTarget: record.planningNoticeTarget ?? null,
+    retryTargets: record.retryTargets ?? {},
+  };
+}
+
+function finalizeProjection(projection: ReturnType<typeof project>, input: ScheduleSnapshot) {
+  const { snapshot, details, retryTargets } = projection;
+  projection.snapshot = actions(snapshot, input, details, retryTargets);
+  for (const detail of Object.values(details)) {
+    const item = projection.snapshot.entities.items[detail.itemId];
+    if (item) details[detail.itemId] = { ...detail, itemVersion: item.version };
+  }
+}
+
 function replay(request: BoardCommand, prior: CommandRecord) {
   return version(request) === version(prior.request)
     ? {

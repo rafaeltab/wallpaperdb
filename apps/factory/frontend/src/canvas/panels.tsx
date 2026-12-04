@@ -244,6 +244,90 @@ export function Controls({
     </Panel>
   );
 }
+type StartSelection = { issue: Issue; action: Action; revision: string };
+type StartSearchHit = FactoryV2IssueSearch['hits'][number];
+const emptyStartIndex: Pick<Board['entities'], 'issues' | 'actions'> = {
+  issues: {},
+  actions: {},
+};
+
+function refreshSearchSelection(
+  selection: StartSelection,
+  hits: readonly StartSearchHit[],
+  revision: string
+): StartSelection | undefined {
+  const hit = hits.find((candidate) => candidate.issue.id === selection.issue.id);
+  if (
+    !hit ||
+    hit.startAction.id !== selection.action.id ||
+    hit.startAction.version !== selection.action.version
+  )
+    return undefined;
+  return { ...selection, issue: hit.issue, revision };
+}
+
+function StartSearchResults({
+  result,
+  loading,
+  error,
+  page,
+  pickedIssueId,
+  onPick,
+  onPageChange,
+}: {
+  result: FactoryV2IssueSearch | undefined;
+  loading: boolean;
+  error: string;
+  page: string | undefined;
+  pickedIssueId: Issue['id'] | undefined;
+  onPick: (hit: StartSearchHit) => void;
+  onPageChange: (page: string | undefined) => void;
+}) {
+  if (loading) return <p role="status">Searching…</p>;
+  if (error) return <p role="alert">{error}</p>;
+
+  const { coverage, hits = [], nextPageToken } = result ?? {};
+  const coverageState = coverage?.state;
+  return (
+    <>
+      {coverageState !== 'complete' && (
+        <p>
+          Search coverage {coverageState}. {coverage?.reasons.map((r) => r.message).join(' ')}
+        </p>
+      )}
+      <ul className="fc-search">
+        {hits.map((hit) => (
+          <li key={hit.issue.id}>
+            <button
+              type="button"
+              aria-pressed={pickedIssueId === hit.issue.id}
+              onClick={() => onPick(hit)}
+            >
+              #{hit.issue.number} {title(hit.issue)}
+            </button>
+            <p>
+              {hit.startAction.availability.state === 'available'
+                ? 'Available to start'
+                : hit.startAction.availability.reasons.map((r) => r.message).join(' ')}
+            </p>
+          </li>
+        ))}
+      </ul>
+      {!hits.length && <p>No matching issues.</p>}
+      {nextPageToken && (
+        <button type="button" onClick={() => onPageChange(nextPageToken)}>
+          Next results
+        </button>
+      )}
+      {page && (
+        <button type="button" onClick={() => onPageChange(undefined)}>
+          First results
+        </button>
+      )}
+    </>
+  );
+}
+
 export function Start({
   client,
   factory,
@@ -260,22 +344,20 @@ export function Start({
   const [result, setResult] = useState<FactoryV2IssueSearch>(),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(true);
+  const { issues, actions } = factory.board?.entities ?? emptyStartIndex;
   const indexRevision = useMemo(
     () =>
       JSON.stringify([
-        Object.values(factory.board?.entities.issues ?? {}).map(({ id, version }) => [id, version]),
-        Object.values(factory.board?.entities.actions ?? {}).map(({ id, version }) => [
-          id,
-          version,
-        ]),
+        Object.values(issues).map(({ id, version }) => [id, version]),
+        Object.values(actions).map(({ id, version }) => [id, version]),
       ]),
-    [factory.board?.entities.issues, factory.board?.entities.actions]
+    [issues, actions]
   );
   const [resultRevision, setResultRevision] = useState<string>();
-  const [picked, setPicked] = useState<{ issue: Issue; action: Action; revision: string }>(),
+  const [picked, setPicked] = useState<StartSelection>(),
     [context, setContext] = useState('');
-  const currentAction = picked ? factory.board?.entities.actions[picked.action.id] : undefined;
-  const currentIssue = picked ? factory.board?.entities.issues[picked.issue.id] : undefined;
+  const currentAction = picked && actions[picked.action.id];
+  const currentIssue = picked && issues[picked.issue.id];
   useEffect(() => {
     if (!picked || picked.revision === indexRevision || !currentAction) return;
     setPicked((selection) =>
@@ -300,15 +382,11 @@ export function Start({
           if (current) {
             setResult(data);
             setResultRevision(indexRevision);
-            setPicked((selection) => {
-              if (!selection || selection.revision === indexRevision) return selection;
-              const hit = data.hits.find((candidate) => candidate.issue.id === selection.issue.id);
-              return hit &&
-                hit.startAction.id === selection.action.id &&
-                hit.startAction.version === selection.action.version
-                ? { ...selection, issue: hit.issue, revision: indexRevision }
-                : undefined;
-            });
+            setPicked((selection) =>
+              selection && selection.revision !== indexRevision
+                ? refreshSearchSelection(selection, data.hits, indexRevision)
+                : selection
+            );
             setLoading(false);
           }
         })
@@ -338,55 +416,21 @@ export function Start({
           }}
         />
       </label>
-      {loading ? (
-        <p role="status">Searching…</p>
-      ) : error ? (
-        <p role="alert">{error}</p>
-      ) : (
-        <>
-          {result?.coverage.state !== 'complete' && (
-            <p>
-              Search coverage {result?.coverage.state}.{' '}
-              {result?.coverage.reasons.map((r) => r.message).join(' ')}
-            </p>
-          )}
-          <ul className="fc-search">
-            {result?.hits.map((hit) => (
-              <li key={hit.issue.id}>
-                <button
-                  type="button"
-                  aria-pressed={picked?.issue.id === hit.issue.id}
-                  onClick={() =>
-                    setPicked({
-                      issue: hit.issue,
-                      action: hit.startAction,
-                      revision: resultRevision ?? indexRevision,
-                    })
-                  }
-                >
-                  #{hit.issue.number} {title(hit.issue)}
-                </button>
-                <p>
-                  {hit.startAction.availability.state === 'available'
-                    ? 'Available to start'
-                    : hit.startAction.availability.reasons.map((r) => r.message).join(' ')}
-                </p>
-              </li>
-            ))}
-          </ul>
-          {!result?.hits.length && <p>No matching issues.</p>}
-          {result?.nextPageToken && (
-            <button type="button" onClick={() => setPage(result.nextPageToken ?? undefined)}>
-              Next results
-            </button>
-          )}
-          {page && (
-            <button type="button" onClick={() => setPage(undefined)}>
-              First results
-            </button>
-          )}
-        </>
-      )}
+      <StartSearchResults
+        result={result}
+        loading={loading}
+        error={error}
+        page={page}
+        pickedIssueId={picked?.issue.id}
+        onPick={(hit) =>
+          setPicked({
+            issue: hit.issue,
+            action: hit.startAction,
+            revision: resultRevision ?? indexRevision,
+          })
+        }
+        onPageChange={setPage}
+      />
       <label>
         Execution context
         <textarea

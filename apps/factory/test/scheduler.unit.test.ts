@@ -8080,14 +8080,13 @@ it.each(['same', 'distinct', 'excluded', 'retargeted'] as const)(
       f.setIssues([]);
       f.proposeActions([]);
       const state = f.snapshot();
+      const sourceRevision = state.revision + 1;
       expect(
         await f.runtime.runPromise(
           f.store.save({
             ...state,
-            revision: state.revision + 1,
-            actions: [
-              repairSource(head, 'moved', 'old-base', 'new-base', base, state.revision + 1),
-            ],
+            revision: sourceRevision,
+            actions: [repairSource(head, 'moved', 'old-base', 'new-base', base, sourceRevision)],
           })
         )
       ).toBe(true);
@@ -8167,7 +8166,12 @@ it.each(['same', 'distinct', 'excluded', 'retargeted'] as const)(
       const published = f.snapshot().actions;
       expect(published?.at(-1)).toMatchObject({
         state: 'published',
-        result: { head: advanced, rebase: { previousHead: head, classification: 'complex' } },
+        action: { id: `repair:42:${advanced}:${sourceRevision}:2`, dependsOn: ['moved'] },
+        result: {
+          head: advanced,
+          passingChecks,
+          rebase: { previousHead: head, classification: 'complex' },
+        },
       });
       expect(published?.[1]).toMatchObject({ state: 'failed', action: { head } });
       await tick();

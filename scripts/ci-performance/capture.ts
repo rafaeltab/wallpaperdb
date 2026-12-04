@@ -324,16 +324,16 @@ async function finish() {
 	const extra = extraSources();
 	writeFileSync(join(directory, ".stop"), "");
 	const shouldCollectRuntime = env.CAPTURE_DOCKER_RUNTIME === "true";
-	const [runnerStopped, runtimeStopped, job] = await Promise.all([
+	const [runnerStopped, runtimeStopped] = await Promise.all([
 		start ? stopped(directory, "sampler", 3000) : false,
 		shouldCollectRuntime && existsSync(join(directory, ".docker-runtime.log"))
 			? stopped(directory, "docker-runtime", 4000)
 			: false,
-		captureJob(directory),
 	]);
 	if (!start) warn("The runner sampler did not start.");
 	else if (!runnerStopped)
 		warn("The runner sampler did not stop cleanly. Keeping available samples.");
+	const job = await captureJob(directory);
 	const sources: Record<string, SourceStatus> = {
 		[metadataSource]: "available",
 		[samplesSource]: runnerStopped ? "available" : "partial",

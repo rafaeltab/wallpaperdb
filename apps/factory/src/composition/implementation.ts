@@ -92,7 +92,7 @@ import {
   githubPlanning,
   githubObservations,
   githubRequests,
-  scheduleStackRegistration,
+  scheduledStackRegistrations,
   githubPermissionObservations,
   githubRebaseHosting,
   verifyCiRepairComparison,
@@ -236,10 +236,10 @@ export async function startFactory(
       signal: requests.signal,
     });
     startupCleanup.push(() => github.drain());
-    const stackRegistrations = await Effect.runPromise(Scope.make());
-    const registerStack = scheduleStackRegistration(github, stackRegistrations);
+    const stackRegistrationScope = await Effect.runPromise(Scope.make());
+    const stackRegistrations = scheduledStackRegistrations(github, stackRegistrationScope);
     const closeStackRegistrations = () =>
-      Effect.runPromise(Scope.close(stackRegistrations, Exit.void));
+      Effect.runPromise(Scope.close(stackRegistrationScope, Exit.void));
     startupCleanup.push(closeStackRegistrations);
     await command('git', ['cat-file', '-e', `${configuration.FACTORY_BASE}^{commit}`], project);
     const help = await command(
@@ -340,7 +340,7 @@ export async function startFactory(
     ): Parameters<typeof githubIssues>[0] => ({
       project,
       read,
-      registerStack,
+      registerStack: stackRegistrations.schedule,
       ignoredCiChecks,
       ciEvidence,
       ciRevision: scheduleStore.revision,
@@ -955,6 +955,11 @@ export async function startFactory(
               inventory.close(),
               executionObservations.close(),
             ]);
+            // Publishers have stopped submitting attempts. Give those still
+            // running the remainder of the shared shutdown deadline.
+            await Effect.runPromise(stackRegistrations.drain, {
+              signal: requests.signal,
+            }).catch(() => undefined);
           } finally {
             clearTimeout(deadline);
             requests.abort();

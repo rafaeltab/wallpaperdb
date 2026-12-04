@@ -48,6 +48,57 @@ const jsonFields = new Set(
   )
 );
 
+const mutating = (args: readonly string[]) =>
+  args[0] === 'api'
+    ? args.some((a) => ['POST', 'PATCH', 'PUT', 'DELETE'].includes(a))
+    : ['comment', 'edit'].includes(args[1]);
+
+function validateRequestArgs(args: readonly string[], api: boolean) {
+  if (
+    !api &&
+    !(
+      (args[0] === 'issue' && ['view', 'list', 'comment'].includes(args[1])) ||
+      (args[0] === 'pr' && ['view', 'list', 'edit'].includes(args[1]))
+    )
+  )
+    throw new Error('Unsupported budgeted GitHub operation');
+  const fields = args.indexOf('--json');
+  if (fields >= 0 && args[fields + 1].split(',').some((field) => !jsonFields.has(field)))
+    throw new Error('Unaccounted GitHub CLI selection');
+}
+
+function describeRequest(args: readonly string[]) {
+  const api = args[0] === 'api',
+    graphql = api && args[1] === 'graphql';
+  validateRequestArgs(args, api);
+  const mutation = mutating(args);
+  const names = api
+    ? [graphql ? 'graphql' : args[1].startsWith('search/') ? 'search' : 'core']
+    : mutation
+      ? ['graphql', 'core']
+      : ['graphql'];
+  const baseEstimate = graphql ? 10 : api ? 1 : 2;
+  return { graphql, mutation, names, baseEstimate };
+}
+
+function prepareRequest(args: readonly string[], graphql: boolean) {
+  const request = [...args];
+  if (!graphql) return request;
+  const queryIndex = request.findIndex((a) => a.startsWith('query='));
+  if (queryIndex < 0) throw new Error('Explicit GraphQL query required');
+  const query = request[queryIndex].slice('query='.length);
+  const operation = /^\s*query\b(?:\s+\w+)?\s*(?:\([^{}]*\))?\s*\{/.exec(query);
+  if (!operation || query.includes('factoryRateLimit'))
+    throw new Error('Unsupported GraphQL quota selection');
+  const at = operation[0].length;
+  request[queryIndex] =
+    'query=' +
+    query.slice(0, at) +
+    ' factoryRateLimit: rateLimit { cost limit remaining resetAt } ' +
+    query.slice(at);
+  return request;
+}
+
 /** One owner for the factory process's GitHub traffic. Other clients remain outside this budget. */
 export function githubRequests(config: {
   project: string;
@@ -71,107 +122,74 @@ export function githubRequests(config: {
   let backgroundActive = 0;
   let bootstrap: Promise<void> | undefined;
   let mutationActive = false;
-  const mutating = (args: readonly string[]) =>
-    args[0] === 'api'
-      ? args.some((a) => ['POST', 'PATCH', 'PUT', 'DELETE'].includes(a))
-      : ['comment', 'edit'].includes(args[1]);
+  const discoverQuota = async () => {
+    const reservation = budget.reserve([], 0);
+    const result = await requestProcess(config.project, ['api', 'rate_limit'], config.signal);
+    const parsed = z.object({ resources: z.record(quota) }).safeParse(result.value);
+    const responses: RateResponse[] = parsed.success
+      ? Object.entries(parsed.data.resources).map(([resource, value]) => ({
+          status: 200,
+          resource,
+          ...value,
+          reset: value.reset * 1000,
+        }))
+      : [];
+    const costs = new Map(
+      [...responses, ...result.responses]
+        .filter((r) => r.resource)
+        .map((r) => [r.resource ?? 'core', 0])
+    );
+    budget.complete(
+      reservation,
+      [...result.responses, ...responses],
+      costs,
+      result.code === 0 && !result.failure
+    );
+    if (!parsed.success || result.code !== 0 || result.failure) throw failure(result);
+  };
+  const waitForQuotaDiscovery = (signal: AbortSignal) => {
+    // The owner runs discovery, so cancelling a caller only ends its wait.
+    bootstrap ??= discoverQuota().finally(() => {
+      bootstrap = undefined;
+    });
+    const pendingBootstrap = bootstrap;
+    return new Promise<void>((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      pendingBootstrap.then(
+        () => {
+          signal.removeEventListener('abort', abort);
+          resolve();
+        },
+        (error) => {
+          signal.removeEventListener('abort', abort);
+          reject(error);
+        }
+      );
+      if (signal.aborted) abort();
+    });
+  };
+  const quotaAllowsDispatch = (names: readonly string[], mutation: boolean) =>
+    budget.known(names) && budget.dispatchReady(names, mutation);
   const execute = async (entry: Entry): Promise<RequestResult> => {
     const { args, signal } = entry;
-    const api = args[0] === 'api',
-      graphql = api && args[1] === 'graphql';
-    if (
-      !api &&
-      !(
-        (args[0] === 'issue' && ['view', 'list', 'comment'].includes(args[1])) ||
-        (args[0] === 'pr' && ['view', 'list', 'edit'].includes(args[1]))
-      )
-    )
-      throw new Error('Unsupported budgeted GitHub operation');
-    const fields = args.indexOf('--json');
-    if (fields >= 0 && args[fields + 1].split(',').some((field) => !jsonFields.has(field)))
-      throw new Error('Unaccounted GitHub CLI selection');
-    const mutation = mutating(args);
-    const names = api
-      ? [graphql ? 'graphql' : args[1].startsWith('search/') ? 'search' : 'core']
-      : mutation
-        ? ['graphql', 'core']
-        : ['graphql'];
+    const { graphql, mutation, names, baseEstimate } = describeRequest(args);
     await budget.wait(names, signal, mutation);
     if (!budget.known(names)) {
-      bootstrap ??= (async () => {
-        const reservation = budget.reserve([], 0);
-        const result = await requestProcess(config.project, ['api', 'rate_limit'], config.signal);
-        const parsed = z.object({ resources: z.record(quota) }).safeParse(result.value);
-        const responses: RateResponse[] = parsed.success
-          ? Object.entries(parsed.data.resources).map(([resource, value]) => ({
-              status: 200,
-              resource,
-              ...value,
-              reset: value.reset * 1000,
-            }))
-          : [];
-        const costs = new Map(
-          [...responses, ...result.responses]
-            .filter((r) => r.resource)
-            .map((r) => [r.resource ?? 'core', 0])
-        );
-        budget.complete(
-          reservation,
-          [...result.responses, ...responses],
-          costs,
-          result.code === 0 && !result.failure
-        );
-        if (!parsed.success || result.code !== 0 || result.failure) throw failure(result);
-      })().finally(() => {
-        bootstrap = undefined;
-      });
-      const pendingBootstrap = bootstrap;
-      await new Promise<void>((resolve, reject) => {
-        const abort = () => reject(signal.reason);
-        signal.addEventListener('abort', abort, { once: true });
-        pendingBootstrap.then(
-          () => {
-            signal.removeEventListener('abort', abort);
-            resolve();
-          },
-          (error) => {
-            signal.removeEventListener('abort', abort);
-            reject(error);
-          }
-        );
-        if (signal.aborted) abort();
-      });
+      await waitForQuotaDiscovery(signal);
       if (!budget.known(names)) throw new Error('GitHub quota metadata is unavailable');
       await budget.wait(names, signal, mutation);
     }
-    const request = [...args];
-    if (graphql) {
-      const queryIndex = request.findIndex((a) => a.startsWith('query='));
-      if (queryIndex < 0) throw new Error('Explicit GraphQL query required');
-      const query = request[queryIndex].slice('query='.length);
-      const operation = /^\s*query\b(?:\s+\w+)?\s*(?:\([^{}]*\))?\s*\{/.exec(query);
-      if (!operation || query.includes('factoryRateLimit'))
-        throw new Error('Unsupported GraphQL quota selection');
-      const at = operation[0].length;
-      request[queryIndex] =
-        'query=' +
-        query.slice(0, at) +
-        ' factoryRateLimit: rateLimit { cost limit remaining resetAt } ' +
-        query.slice(at);
-    }
+    const request = prepareRequest(args, graphql);
     if (entry.guard) {
       // Check inside the mutation's queue slot, after its pacing wait.
       const observed = await execute({ ...entry, args: entry.guard.read, guard: undefined });
-      if (
-        !entry.guard.accepts(observed.value) ||
-        !budget.known(names) ||
-        !budget.dispatchReady(names, mutation)
-      )
+      if (!entry.guard.accepts(observed.value) || !quotaAllowsDispatch(names, mutation))
         return { value: undefined, skipped: true };
       signal.throwIfAborted();
     }
     // Reserve before dispatch. An interrupted process retains this conservative responsibility.
-    const estimate = args.includes('--paginate') ? 1000 : graphql ? 10 : api ? 1 : 2;
+    const estimate = args.includes('--paginate') ? 1000 : baseEstimate;
     // The bounded startup reads share hard quota and backoff. Their samples
     // update the remaining budget without taking the first scheduler cycle's turn.
     const reservation = entry.probe

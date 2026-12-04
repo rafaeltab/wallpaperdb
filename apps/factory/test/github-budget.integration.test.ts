@@ -394,6 +394,49 @@ it('cancels one caller during shared quota discovery without cancelling another 
 
 it.each([
   {
+    args: ['issue', 'create'],
+    error: 'Unsupported budgeted GitHub operation',
+    calls: [],
+  },
+  {
+    args: ['issue', 'view', '577', '--json', 'unsupported'],
+    error: 'Unaccounted GitHub CLI selection',
+    calls: [],
+  },
+  {
+    args: ['api', 'graphql'],
+    error: 'Explicit GraphQL query required',
+    calls: [['api', 'rate_limit']],
+  },
+  {
+    args: ['api', 'graphql', '-f', 'query=mutation { viewer { login } }'],
+    error: 'Unsupported GraphQL quota selection',
+    calls: [['api', 'rate_limit']],
+  },
+  {
+    args: ['api', 'graphql', '-f', 'query=query { factoryRateLimit: viewer { login } }'],
+    error: 'Unsupported GraphQL quota selection',
+    calls: [['api', 'rate_limit']],
+  },
+])('preserves provider call order when rejecting $args', async ({ args, error, calls }) =>
+  withGithub(async (host, stop) => {
+    await writeFile(`${host.directory}/calls.jsonl`, '');
+    const requests = githubRequests({
+      project: host.repository,
+      directory: `${host.directory}/state`,
+      signal: stop.signal,
+    });
+
+    await expect(requests(args)).rejects.toThrow(error);
+    const providerCalls = (await host.calls())
+      .filter((call) => call.binary === 'gh')
+      .map((call) => call.args.slice(0, 2));
+    expect(providerCalls).toEqual(calls);
+  })
+);
+
+it.each([
+  {
     stderr: '',
     errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }],
     diagnostic: 'rate-limit',

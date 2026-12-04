@@ -16,6 +16,8 @@ Use [shared testing principles](../../../../docs/coding-standards/project-organi
 
 Keep capability decisions in capability tests. Test protocol translation and infrastructure behavior in adapter tests. Add [composition tests](../../../../docs/coding-standards/composition-and-operations.md#testing) when wiring or composition introduces a distinct risk.
 
+Use `make help` to discover commands. To run a focused test, use `make test-focused PACKAGE=<workspace> ARGS='<file or filter>'`; it builds dependencies and runs tests serially. `make coverage-summary` reads existing coverage, so run the relevant coverage-producing tests first.
+
 ## Verify defect fixes
 
 Apply this guidance to implementation defects, review feedback, and automated repairs, including CI fixes.
@@ -28,6 +30,7 @@ Apply this guidance to implementation defects, review feedback, and automated re
 
 ## Container failures
 
+- Integration tests and container E2E suites start their own containers. Docker must be running. Local `make ci` excludes E2E; GitHub Actions enforces complete E2E coverage. Explicit local `make test-e2e` provisions only selected dependencies and owns browser stack startup and cleanup.
 - Check where the caller runs. Host test code needs a published host address and mapped port; a service on the test Docker network needs the network alias and internal port. Use the endpoints supplied by the tester rather than inventing connection strings.
 - Await tester setup before accessing resources. Await cleanup between tests and destroy resources after the suite. When teardown hangs, inspect live clients, consumers, and application lifetimes before increasing timeouts.
 - Keep container tests serial when diagnosing resource exhaustion. Increasing concurrency or retry counts can hide the cause.

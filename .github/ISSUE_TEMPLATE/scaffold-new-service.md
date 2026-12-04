@@ -7,6 +7,8 @@ assignees: ''
 
 ---
 
+Use $create-service to implement the agreed service boundary.
+
 # Purpose
 
 What purpose does this new service serve?

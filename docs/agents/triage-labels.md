@@ -1,6 +1,8 @@
 # Triage Labels
 
-Each triage role maps to the same-named GitHub label.
+The skills use five canonical triage roles. Each role maps to the same-named GitHub label in this repository.
+
+When triaging an issue, use $triage, including its agent-brief guidance.
 
 | Canonical role | GitHub label | Meaning |
 | --- | --- | --- |
@@ -9,6 +11,8 @@ Each triage role maps to the same-named GitHub label.
 | `ready-for-agent` | `ready-for-agent` | Ready for autonomous implementation, including necessary investigation |
 | `ready-for-human` | `ready-for-human` | Needs maintainer attention or a human decision before an agent can proceed |
 | `wontfix` | `wontfix` | Will not be actioned |
+
+When a skill names a role, use the corresponding GitHub label from this table.
 
 Complete triage with exactly one state label. Choose `ready-for-agent` when the evidence, scope, and acceptance criteria let an agent proceed without a human decision. An unknown root cause or implementation detail alone does not require human attention.
 

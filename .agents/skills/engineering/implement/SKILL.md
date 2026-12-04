@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement and validate one issue in the supplied checkout, stopping before independent review and PR publication.
+description: Implement and validate one issue in the supplied checkout, stopping before independent review and PR publication. Use for the implementation stage or from do-work.
 ---
 
 Use the existing checkout and branch. Accept the issue URL, comparison base or predecessor PR, and retained requirements and scope decisions from the caller. Read the issue and comments and any parent spec for context; implement only the selected issue. Follow [task scope](../../../../docs/agents/task-scope.md) throughout, including significant scope changes and new test seams requiring explicit approval.
@@ -12,3 +12,11 @@ Use the existing checkout and branch. Accept the issue URL, comparison base or p
 5. Prepare a concise demonstration appropriate to the change for publication. Use a recording for observable UI behavior or direct output for nonvisual changes. Report any material limits.
 
 After the agreed implementation is committed and required validation passes, return the issue URL, full head SHA and tree, comparison base, requirements/scope record, validation results, demonstration, and any limitations for the next stage. Emit `<TASK>COMPLETE</TASK>` only then. Unresolved required work, validation failures, or pending scope decisions leave the stage incomplete; report the blocker without the marker. This stage stops before independent review and publication.
+
+A factory caller can use a small prompt with its retained context:
+
+```text
+Use $implement for <issue URL> in this bound checkout against <base ref/SHA>.
+Retained scope and decisions: <context or ledger path>.
+Return the implementation handoff; stop after this stage.
+```

@@ -742,17 +742,126 @@ function confirmRecordedFailure(
     : updated;
 }
 
+function applicableCiFailureChecks(
+  plan: readonly ActionRecord[],
+  observation: ObservedCiFailure,
+  ignored: readonly string[]
+) {
+  const { pr, head, observedAtRevision } = observation;
+  const passed = observedAtRevision === undefined ? undefined : passingRevisions(plan);
+  return observation.checks.filter((name) => {
+    const passedAt = passed?.get(checkKey(pr, head, name));
+    return (
+      !ignored.includes(name) &&
+      (passedAt === undefined || observedAtRevision === undefined || passedAt <= observedAtRevision)
+    );
+  });
+}
+
+function sourceForCiFailure(
+  plan: readonly ActionRecord[],
+  selected: RepairSource | undefined,
+  observation: ObservedCiFailure,
+  scope: RepairFailureScope | undefined
+) {
+  const { url, branch, head, target } = observation;
+  const source =
+    scope || (selected?.comparison.head === head && selected.comparison.target === target)
+      ? selected
+      : (knownRepairSource(plan, observation) ?? selected);
+  return source?.comparison.url === url &&
+    source.comparison.branch === branch &&
+    source.comparison.target === target
+    ? source
+    : undefined;
+}
+
+function selectionSupersedesFailure(
+  selected: RepairSource | undefined,
+  source: RepairSource | undefined,
+  readAfter: number | undefined
+) {
+  return (
+    selected &&
+    readAfter !== undefined &&
+    comparisonRevision(selected) > readAfter &&
+    (selected.retired || !sameRepairSource(selected, source))
+  );
+}
+
+function retainUnconfirmedFailure(
+  plan: readonly ActionRecord[],
+  selected: RepairSource,
+  source: RepairSource | undefined,
+  failure: ObservedCiFailure,
+  revision: number
+) {
+  const matchingHead = matchesFailureHead(selected, failure) ? selected : undefined;
+  const known = source?.comparison.head === failure.head ? source : matchingHead;
+  if (!known) return plan;
+  const witness = matchingHead && probeRecord(plan, matchingHead);
+  return retainPublicationFailure(plan, known, failure.checks, revision, witness);
+}
+
+function verifyFailureAtRevision(
+  store: ScheduleStore,
+  revision: number,
+  verifyCurrent: Effect.Effect<boolean, Unavailable>
+) {
+  return Effect.gen(function* () {
+    const confirmed = yield* verifyCurrent.pipe(Effect.catch(() => Effect.succeed(false)));
+    return (yield* store.read()).revision === revision ? confirmed : undefined;
+  });
+}
+
+function withoutRepair(actions: readonly ActionRecord[]) {
+  return { actions, record: undefined, launchChecks: [] };
+}
+
+type RetainCiFailureOptions = {
+  scope?: RepairFailureScope;
+  verifyCurrent?: Effect.Effect<boolean, Unavailable>;
+};
+
+function retainFailureAtRevision(
+  store: ScheduleStore,
+  state: ScheduleState,
+  plan: readonly ActionRecord[],
+  observation: ObservedCiFailure,
+  { scope, verifyCurrent }: RetainCiFailureOptions
+): Effect.Effect<ReturnType<typeof recordCurrentFailure> | undefined, Unavailable> {
+  const ignored = state.ignoredCiChecks ?? [];
+  const checks = applicableCiFailureChecks(plan, observation, ignored);
+  if (!checks.length) return Effect.succeed(withoutRepair(plan));
+
+  const applicable = { ...observation, checks };
+  const revision = state.revision + 1;
+  const selected = repairSources(plan).get(observation.pr);
+  if (scope) {
+    const actions = retainScopedFailure(plan, selected, applicable, revision, scope);
+    if (actions) return Effect.succeed(withoutRepair(actions));
+  }
+
+  return Effect.gen(function* () {
+    const source = sourceForCiFailure(plan, selected, observation, scope);
+    const stale = selectionSupersedesFailure(selected, source, observation.observedAfterRevision);
+    const confirmed =
+      !stale && verifyCurrent && source && !sameRepairSource(selected, source)
+        ? yield* verifyFailureAtRevision(store, state.revision, verifyCurrent)
+        : true;
+    if (confirmed === undefined) return undefined;
+    if ((stale || !confirmed) && selected)
+      return withoutRepair(retainUnconfirmedFailure(plan, selected, source, applicable, revision));
+    if (!source) return withoutRepair(plan);
+    return recordCurrentFailure(plan, selected, source, applicable, revision, ignored);
+  });
+}
+
 /** Record an authoritative failure under the policy of the saved revision. */
 export function retainCiFailure(
   store: ScheduleStore,
   observation: ObservedCiFailure,
-  {
-    scope,
-    verifyCurrent,
-  }: {
-    scope?: RepairFailureScope;
-    verifyCurrent?: Effect.Effect<boolean, Unavailable>;
-  } = {}
+  { scope, verifyCurrent }: RetainCiFailureOptions = {}
 ): Effect.Effect<
   {
     state: ScheduleState;
@@ -764,74 +873,14 @@ export function retainCiFailure(
   return Effect.gen(function* () {
     for (;;) {
       const state = yield* store.read();
-      const ignored = state.ignoredCiChecks ?? [];
       const plan = state.actions ?? [];
-      const readAfter = observation.observedAfterRevision;
-      const selected = repairSources(plan).get(observation.pr);
-      const matchingHead =
-        selected && matchesFailureHead(selected, observation) ? selected : undefined;
-      const newerSelection =
-        selected && readAfter !== undefined && comparisonRevision(selected) > readAfter;
-      const noRepair = { state, record: undefined, launchChecks: [] };
-      const observedAt = observation.observedAtRevision;
-      const passed = observedAt === undefined ? undefined : passingRevisions(plan);
-      const checks = observation.checks.filter((name) => {
-        const passedAt = passed?.get(checkKey(observation.pr, observation.head, name));
-        return (
-          !ignored.includes(name) &&
-          (passedAt === undefined || observedAt === undefined || passedAt <= observedAt)
-        );
+      const retained = yield* retainFailureAtRevision(store, state, plan, observation, {
+        scope,
+        verifyCurrent,
       });
-      if (!checks.length) return noRepair;
-      const applicable = { ...observation, checks };
-      if (scope) {
-        const actions = retainScopedFailure(plan, selected, applicable, state.revision + 1, scope);
-        if (actions) {
-          if (actions === plan) return noRepair;
-          const next = { ...state, revision: state.revision + 1, actions };
-          if (yield* store.save(next)) return { ...noRepair, state: next };
-          continue;
-        }
-      }
-      const source =
-        scope ||
-        (selected?.comparison.head === observation.head &&
-          selected.comparison.target === observation.target)
-          ? selected
-          : (knownRepairSource(plan, observation) ?? selected);
-      const matchesTarget =
-        source &&
-        source.comparison.url === observation.url &&
-        source.comparison.branch === observation.branch &&
-        source.comparison.target === observation.target;
-      const stale =
-        newerSelection &&
-        (selected.retired || !matchesTarget || !sameRepairSource(selected, source));
-      let confirmed = true;
-      if (!stale && verifyCurrent && matchesTarget && !sameRepairSource(selected, source)) {
-        confirmed = yield* verifyCurrent.pipe(Effect.catch(() => Effect.succeed(false)));
-        if ((yield* store.read()).revision !== state.revision) continue;
-      }
-      if ((stale || !confirmed) && selected) {
-        const known =
-          matchesTarget && source.comparison.head === observation.head ? source : matchingHead;
-        if (!known) return noRepair;
-        const witness = matchingHead && probeRecord(plan, matchingHead);
-        const actions = retainPublicationFailure(plan, known, checks, state.revision + 1, witness);
-        if (actions === plan) return noRepair;
-        const next = { ...state, revision: state.revision + 1, actions };
-        if (yield* store.save(next)) return { ...noRepair, state: next };
-        continue;
-      }
-      if (!source || !matchesTarget) return noRepair;
-      const { actions, record, launchChecks } = recordCurrentFailure(
-        plan,
-        selected,
-        source,
-        applicable,
-        state.revision + 1,
-        ignored
-      );
+      if (!retained) continue;
+
+      const { actions, record, launchChecks } = retained;
       if (actions === plan) return { state, record, launchChecks };
       const next = { ...state, revision: state.revision + 1, actions };
       if (yield* store.save(next)) return { state: next, record, launchChecks };

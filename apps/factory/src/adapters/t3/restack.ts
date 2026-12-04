@@ -4,7 +4,7 @@ import {
   retainedExecution,
   executionInstructions,
 } from './execution-settings.js';
-import type { ExecutionSettings } from '../../capabilities/job/index.js';
+import type { AgentResponse, ExecutionSettings } from '../../capabilities/job/index.js';
 import { z } from 'zod';
 import { Effect } from 'effect';
 import type { RecoveryPorts } from '../../capabilities/restack/index.js';
@@ -51,6 +51,7 @@ const detail = z.object({
   messages: z.array(z.object({ role: z.string(), runId: z.string().optional(), text: z.string() })),
 });
 type RecoveryObservation = z.infer<typeof detail> & { run?: ObservedRun };
+type ReceiptPhase = 'resolve' | 'review';
 const cancellationState = z.object({
   thread: detail.shape.thread.pick({ threadId: true, latestRunId: true, status: true }),
 });
@@ -312,22 +313,93 @@ export function t3Restacker(
       signal
     );
   };
+  type PendingReconciliation = Awaited<ReturnType<typeof reconciliation.current>>;
+  const reconciliationAllowsReceipt = (
+    observed: RecoveryObservation,
+    phase: ReceiptPhase,
+    pending: PendingReconciliation
+  ) => {
+    if (!pending) return true;
+    if (pending.threadId !== observed.thread.threadId || pending.kind === 'manual') return false;
+    return pending.phase !== phase || acknowledged(observed, pending);
+  };
+  const isStaleReviewRun = async (run: ObservedRun) => {
+    const resolution = z
+      .object({ ordinal: z.number().int().positive(), runId: z.string().nullish() })
+      .safeParse(await journal.read('resolution.json'));
+    return (
+      resolution.success &&
+      (run.id === resolution.data.runId || run.ordinal <= resolution.data.ordinal)
+    );
+  };
+  const receiptReplies = (
+    { thread, messages }: RecoveryObservation,
+    phase: ReceiptPhase,
+    pending: PendingReconciliation
+  ) => {
+    const instruction = `Factory instruction ${operation.id}:${phase}.`;
+    const marker =
+      pending?.phase === phase ? reconciliationMarker(operation.id, pending.index) : undefined;
+    let boundary = -1;
+    for (const [index, message] of messages.entries()) {
+      if (
+        message.role === 'user' &&
+        message.text.includes(instruction) &&
+        (marker === undefined || message.text.includes(marker))
+      )
+        boundary = index;
+    }
+    if (boundary < 0) return [];
+    return messages
+      .slice(boundary + 1)
+      .filter(
+        (message) =>
+          message.role === 'assistant' && (!managed || message.runId === thread.latestRunId)
+      );
+  };
+  const matchesReceiptState = (
+    state: Extract<AgentResponse, { kind: 'state' }>,
+    phase: ReceiptPhase,
+    commit: string
+  ) =>
+    state.jobId === operation.id &&
+    state.implemented === String(subject) &&
+    state.base === operation.onto &&
+    state.checked === commit &&
+    Object.values(state.checks).every(Boolean) &&
+    ((phase !== 'review' && operation.mode !== 'review') || state.reviewed === commit);
+
+  const interpretReceipt = (
+    replies: RecoveryObservation['messages'],
+    phase: ReceiptPhase,
+    commit: string
+  ) => {
+    const message = latestRecoveryResponse(replies);
+    if (!message) return null;
+    const response = recoveryResponse(message.text);
+    const parsed = receiptSchema.safeParse(responseValue(response.text));
+    if (!parsed.success || parsed.data.kind !== 'state') return null;
+    if (!matchesReceiptState(parsed.data, phase, commit)) return null;
+    const classification = managed
+      ? response.classification
+      : replies
+          .map((reply) => recoveryResponse(reply.text).classification)
+          .filter((value) => value !== undefined)
+          .at(-1);
+    if (phase === 'resolve' && !classification) return null;
+    return { outcome: classification ?? '<RESTACK>COMPLEX</RESTACK>' };
+  };
   const receipt = async (
     observed: RecoveryObservation,
-    phase: 'resolve' | 'review',
+    phase: ReceiptPhase,
     commit: string,
     signal?: AbortSignal
   ) => {
     signal?.throwIfAborted();
-    const { thread, messages, run } = observed;
+    const { thread, run } = observed;
     if (!run) return null;
     const pending = await reconciliation.current();
-    if (
-      (pending && pending.threadId !== thread.threadId) ||
-      pending?.kind === 'manual' ||
-      (pending?.phase === phase && !acknowledged(observed, pending))
-    )
-      return null;
+    if (!reconciliationAllowsReceipt(observed, phase, pending)) return null;
     if (!(await idle(observed, signal))) return null;
     const terminal = z
       .object({
@@ -337,58 +409,11 @@ export function t3Restacker(
       })
       .safeParse(thread);
     if (!terminal.success) return null;
-    if (phase === 'review') {
-      const resolution = z
-        .object({ ordinal: z.number().int().positive(), runId: z.string().nullish() })
-        .safeParse(await journal.read('resolution.json'));
-      if (
-        resolution.success &&
-        (run.id === resolution.data.runId || run.ordinal <= resolution.data.ordinal)
-      )
-        return null;
-    }
-    let boundary = -1;
-    for (let index = 0; index < messages.length; index++) {
-      const message = messages[index];
-      if (
-        message?.role === 'user' &&
-        message.text.includes(`Factory instruction ${operation.id}:${phase}.`) &&
-        (pending?.phase !== phase ||
-          message.text.includes(reconciliationMarker(operation.id, pending.index)))
-      )
-        boundary = index;
-    }
-    if (boundary < 0) return null;
-    const replies = messages
-      .slice(boundary + 1)
-      .filter(
-        (message) =>
-          message.role === 'assistant' && (!managed || message.runId === thread.latestRunId)
-      );
-    const message = latestRecoveryResponse(replies);
-    const parsed = receiptSchema.safeParse(
-      message ? responseValue(recoveryResponse(message.text).text) : null
-    );
-    if (!parsed.success || parsed.data.kind !== 'state') return null;
-    const state = parsed.data;
-    if (
-      state.jobId !== operation.id ||
-      state.implemented !== String(subject) ||
-      state.base !== operation.onto ||
-      state.checked !== commit ||
-      !Object.values(state.checks).every(Boolean) ||
-      ((phase === 'review' || operation.mode === 'review') && state.reviewed !== commit)
-    )
-      return null;
-    const classification = managed
-      ? message && recoveryResponse(message.text).classification
-      : replies
-          .map((reply) => recoveryResponse(reply.text).classification)
-          .filter((value) => value !== undefined)
-          .at(-1);
-    if (phase === 'resolve' && !classification) return null;
+    if (phase === 'review' && (await isStaleReviewRun(run))) return null;
+    const result = interpretReceipt(receiptReplies(observed, phase, pending), phase, commit);
+    if (!result) return null;
     signal?.throwIfAborted();
-    return { outcome: classification ?? '<RESTACK>COMPLEX</RESTACK>' };
+    return result;
   };
   const prompt = (execution?: ExecutionSettings) =>
     managed

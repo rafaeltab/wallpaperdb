@@ -8,4 +8,4 @@ export { githubRequests } from './requests.js';
 export { githubPermissionObservations } from './permissions.js';
 export { gitPermissionObservations } from './git-permissions.js';
 export { githubRebaseHosting, verifyCiRepairComparison } from './managed-rebase.js';
-export { scheduleStackRegistration } from './stack-registration.js';
+export { scheduledStackRegistrations } from './stack-registration.js';

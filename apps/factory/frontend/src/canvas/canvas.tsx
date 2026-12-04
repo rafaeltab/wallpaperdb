@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { Action, WorkItem } from '../../../src/http/index.js';
 import type { Board } from './model.js';
+import type { CanvasMetadata } from './view-model.js';
 import { createProjectCanvasScene } from './project-canvas-scene.js';
 import { createItemDependencyLinkInput, type ItemDependencyLink } from './item-dependency-links.js';
 import { useItemDependencyLinks } from './use-item-dependency-links.js';
@@ -84,6 +85,140 @@ const DependencyLinkPath = memo(function DependencyLinkPath({
   );
 });
 
+interface CanvasProps {
+  board: Board;
+  native: boolean;
+  busy: boolean;
+  titleMode: TitleMode;
+  reach: RelationshipMode;
+  onDetails: (item: WorkItem) => void;
+  onStart: (item: WorkItem) => void;
+  onCommand: (item: WorkItem, action: Action) => void;
+  onSettings: () => void;
+  onPlan: () => void;
+  onStartIssue: () => void;
+  onPause: () => void;
+  canConfigure: boolean;
+  children?: ReactNode;
+  notice?: ReactNode;
+  activityRefresh?: { failures: number; lastSuccess: number | null };
+}
+
+type CanvasRelationshipFilter = {
+  instance: string;
+  direction: Exclude<RelationshipDirection, 'both'>;
+};
+
+function visibleCanvasFocus(
+  locked: CanvasFocus | undefined,
+  hovered: CanvasFocus | undefined,
+  attentionOnly: boolean,
+  metadata: Readonly<Record<number, CanvasMetadata>>
+) {
+  const candidate = locked ?? hovered;
+  return attentionOnly || !candidate || !metadata[candidate.id] ? undefined : candidate;
+}
+
+function focusDirection(
+  filter: CanvasRelationshipFilter | undefined,
+  focus: CanvasFocus | undefined
+): RelationshipDirection {
+  return filter?.instance === focus?.instance ? (filter?.direction ?? 'both') : 'both';
+}
+
+function CanvasToolbar({
+  board,
+  busy,
+  canConfigure,
+  activityRefresh,
+  attentionCount,
+  attentionOnly,
+  onToggleAttention,
+  onPlan,
+  onStartIssue,
+  onPause,
+  onSettings,
+}: Pick<
+  CanvasProps,
+  | 'board'
+  | 'busy'
+  | 'canConfigure'
+  | 'activityRefresh'
+  | 'onPlan'
+  | 'onStartIssue'
+  | 'onPause'
+  | 'onSettings'
+> & {
+  attentionCount: number;
+  attentionOnly: boolean;
+  onToggleAttention: () => void;
+}) {
+  const paused = board.meta.factory.paused;
+  return (
+    <header className="cc-toolbar">
+      <strong>Factory</strong>
+      <FactoryActivity facts={board.meta.activity} paused={paused} refresh={activityRefresh} />
+      <AttentionControl
+        board={board}
+        count={attentionCount}
+        active={attentionOnly}
+        onToggle={onToggleAttention}
+      />
+      {board.meta.dataMode === 'fake' && (
+        <span className="cc-fixture" data-tip="Fake v2 server · commands are simulated">
+          Fake data · commands are simulated
+        </span>
+      )}
+      {Object.values(board.entities.items).some((i) => i.attention.state === 'unknown') && (
+        <span className="cc-muted">Attention partly unknown</span>
+      )}
+      {board.meta.factory.permissions?.automationBlocked && (
+        <span className="cc-muted" role="status">
+          Automation blocked · see Settings
+        </span>
+      )}
+      {board.meta.coverage.reasons.some(
+        (reason) => reason.code === 'pull-requests-unavailable'
+      ) && (
+        <span className="cc-muted" role="status">
+          Pull request data unavailable
+        </span>
+      )}
+      <span className="cc-toolbar-space" />
+      <button
+        type="button"
+        onClick={onPlan}
+        disabled={board.meta.factory.permissions?.automationBlocked}
+      >
+        ◇ Preview plan
+      </button>
+      <button
+        type="button"
+        onClick={onStartIssue}
+        disabled={board.meta.factory.permissions?.automationBlocked}
+      >
+        + Start issue
+      </button>
+      <button
+        type="button"
+        onClick={onPause}
+        disabled={busy || !canConfigure}
+        data-tip="Pause new admissions. Existing jobs continue."
+      >
+        {paused ? '▶ Resume' : 'Ⅱ Pause'}
+      </button>
+      <button
+        type="button"
+        className="cc-settings-button"
+        aria-label="Factory settings"
+        onClick={onSettings}
+      >
+        <Icon kind="gear" size={18} />
+      </button>
+    </header>
+  );
+}
+
 export function Canvas({
   board,
   native,
@@ -101,24 +236,7 @@ export function Canvas({
   children,
   notice,
   activityRefresh,
-}: {
-  board: Board;
-  native: boolean;
-  busy: boolean;
-  titleMode: TitleMode;
-  reach: RelationshipMode;
-  onDetails: (item: WorkItem) => void;
-  onStart: (item: WorkItem) => void;
-  onCommand: (item: WorkItem, action: Action) => void;
-  onSettings: () => void;
-  onPlan: () => void;
-  onStartIssue: () => void;
-  onPause: () => void;
-  canConfigure: boolean;
-  children?: ReactNode;
-  notice?: ReactNode;
-  activityRefresh?: { failures: number; lastSuccess: number | null };
-}) {
+}: CanvasProps) {
   const [scene] = useState(createProjectCanvasScene);
   const motionRoot = useProjectCanvasMotion();
   const tooltip = useRef<ProjectCanvasTooltipHandle>(null);
@@ -130,10 +248,7 @@ export function Canvas({
   const [hovered, setHovered] = useState<CanvasFocus>(),
     [locked, setLocked] = useState<CanvasFocus>();
   const [attentionOnly, setAttentionOnly] = useState(false);
-  const [relationshipFilter, setRelationshipFilter] = useState<{
-    instance: string;
-    direction: Exclude<RelationshipDirection, 'both'>;
-  }>();
+  const [relationshipFilter, setRelationshipFilter] = useState<CanvasRelationshipFilter>();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const targetScene = useMemo(
     () => scene(board, { titleMode, expandedNames, hoverName, collapsed }),
@@ -170,17 +285,9 @@ export function Canvas({
     fixture.parentIds,
   ]);
   const issueMetadata = fixture.metadata;
-  const candidateFocus = locked ?? hovered;
-  const focus =
-      attentionOnly || !candidateFocus || !targetScene.layout.fixture.metadata[candidateFocus.id]
-        ? undefined
-        : candidateFocus,
-    active = focus?.id,
-    direction =
-      relationshipFilter?.instance === focus?.instance
-        ? (relationshipFilter?.direction ?? 'both')
-        : 'both';
-  const paused = board.meta.factory.paused;
+  const focus = visibleCanvasFocus(locked, hovered, attentionOnly, issueMetadata);
+  const active = focus?.id;
+  const direction = focusDirection(relationshipFilter, focus);
   const records = data.fixture.items;
   const attentionItems = records.filter((item) => item.item.attention.state === 'required');
   const attentionIds = new Set(attentionItems.map((item) => item.id));
@@ -427,67 +534,19 @@ export function Canvas({
           suppressCanvasClick.current = false;
         }}
       >
-        <header className="cc-toolbar">
-          <strong>Factory</strong>
-          <FactoryActivity facts={board.meta.activity} paused={paused} refresh={activityRefresh} />
-          <AttentionControl
-            board={board}
-            count={attentionIds.size}
-            active={attentionOnly}
-            onToggle={toggleAttention}
-          />
-          {board.meta.dataMode === 'fake' && (
-            <span className="cc-fixture" data-tip="Fake v2 server · commands are simulated">
-              Fake data · commands are simulated
-            </span>
-          )}
-          {Object.values(board.entities.items).some((i) => i.attention.state === 'unknown') && (
-            <span className="cc-muted">Attention partly unknown</span>
-          )}
-          {board.meta.factory.permissions?.automationBlocked && (
-            <span className="cc-muted" role="status">
-              Automation blocked · see Settings
-            </span>
-          )}
-          {board.meta.coverage.reasons.some(
-            (reason) => reason.code === 'pull-requests-unavailable'
-          ) && (
-            <span className="cc-muted" role="status">
-              Pull request data unavailable
-            </span>
-          )}
-          <span className="cc-toolbar-space" />
-          <button
-            type="button"
-            onClick={onPlan}
-            disabled={board.meta.factory.permissions?.automationBlocked}
-          >
-            ◇ Preview plan
-          </button>
-          <button
-            type="button"
-            onClick={onStartIssue}
-            disabled={board.meta.factory.permissions?.automationBlocked}
-          >
-            + Start issue
-          </button>
-          <button
-            type="button"
-            onClick={onPause}
-            disabled={busy || !canConfigure}
-            data-tip="Pause new admissions. Existing jobs continue."
-          >
-            {paused ? '▶ Resume' : 'Ⅱ Pause'}
-          </button>
-          <button
-            type="button"
-            className="cc-settings-button"
-            aria-label="Factory settings"
-            onClick={onSettings}
-          >
-            <Icon kind="gear" size={18} />
-          </button>
-        </header>
+        <CanvasToolbar
+          board={board}
+          busy={busy}
+          canConfigure={canConfigure}
+          activityRefresh={activityRefresh}
+          attentionCount={attentionIds.size}
+          attentionOnly={attentionOnly}
+          onToggleAttention={toggleAttention}
+          onPlan={onPlan}
+          onStartIssue={onStartIssue}
+          onPause={onPause}
+          onSettings={onSettings}
+        />
         {notice}
         {routing.error && (
           <p role="alert">Item dependency links unavailable: {routing.error.message}</p>

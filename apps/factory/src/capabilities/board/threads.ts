@@ -1,4 +1,6 @@
+import type { ThreadFacts, ThreadMetadata } from '../observe/index.js';
 import { type ProjectionContext, t3 } from './context.js';
+import type { IssueId, PullRequestId, Thread } from './model.js';
 import { entity, known, pullId, threadId, timestamp, unknown } from './values.js';
 export function populateThreads(context: ProjectionContext) {
   const { tables, input, ensureIssue } = context;
@@ -34,27 +36,41 @@ export function populateThreads(context: ProjectionContext) {
             threadAt
           )
         : unknown(t3),
-      association:
-        t.associationState === 'evidenced'
-          ? {
-              state: 'confirmed' as const,
-              issueIds: issues,
-              pullRequestIds: pulls,
-              evidence: (t.associations ?? []).some((a) => a.evidence === 'factory-binding')
-                ? ('factory-binding' as const)
-                : ('closing-reference' as const),
-            }
-          : {
-              state:
-                t.associationState === 'conflicting'
-                  ? ('ambiguous' as const)
-                  : t.associationState === 'absent'
-                    ? ('absent' as const)
-                    : ('unknown' as const),
-              reasons: [],
-            },
+      association: threadAssociation(t, issues, pulls),
     });
   }
+  populateRetainedPlanningThreads(context, threadFacts);
+}
+
+function threadAssociation(
+  thread: ThreadMetadata,
+  issueIds: readonly IssueId[],
+  pullRequestIds: readonly PullRequestId[]
+): Thread['association'] {
+  if (thread.associationState === 'evidenced')
+    return {
+      state: 'confirmed',
+      issueIds,
+      pullRequestIds,
+      evidence: (thread.associations ?? []).some((a) => a.evidence === 'factory-binding')
+        ? 'factory-binding'
+        : 'closing-reference',
+    };
+  return {
+    state:
+      thread.associationState === 'conflicting'
+        ? 'ambiguous'
+        : thread.associationState === 'absent'
+          ? 'absent'
+          : 'unknown',
+    reasons: [],
+  };
+}
+
+function populateRetainedPlanningThreads(
+  { input, tables }: ProjectionContext,
+  threadFacts: ThreadFacts
+) {
   for (const failure of input.planningSafety?.notice?.failures ?? []) {
     if (!failure.threadId) continue;
     const id = threadId(threadFacts.environmentId, failure.threadId);

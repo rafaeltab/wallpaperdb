@@ -1,0 +1,10 @@
+[
+  {
+    "role": "stakeholder",
+    "text": "We run WallpaperDB. People ask for a way to send a set of wallpapers to someone. Help me pin down the first release and leave me a short brief that engineering can use. This is a planning conversation. We have time for four exchanges before the brief. I can answer product questions. There is no existing issue. For this exercise the product already has wallpaper detail pages and stable wallpaper IDs. Treat that as the entire technical fact sheet. Return either questions for me or your final brief."
+  },
+  {
+    "role": "worker",
+    "text": "1. How should people create a set? My starting assumption is that someone can pick wallpapers in WallpaperDB and share the set without signing in.\n2. How should the recipient get it, and what should they be able to do? I\u2019d start with a copyable link that opens a page where anyone with the link can browse the set and open individual wallpaper detail pages.\n3. What should happen after sharing? I\u2019d start with a fixed set that stays accessible. If a wallpaper becomes unavailable, the rest of the set still opens. Do senders need to edit or revoke a link in the first release?"
+  }
+]

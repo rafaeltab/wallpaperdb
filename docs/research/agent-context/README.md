@@ -8,6 +8,10 @@ Three fresh implementations per condition all scored 10/10. The pre-registered t
 | B · Minimal root, glossaries and ADRs | 10, 10, 10 | 10 | 21,928 | 399,993 |
 | C · Minimal root alone | 10, 10, 10 | 10 | 21,931 | 415,862 |
 
+## Task-specific planning evaluations
+
+On a scope-refinement interview, the full grilling skill scored a median 6/10, the concise instruction 5/10 and the empty instruction 4/10. The full skill met the registered two-point margin over empty instructions only. One full-skill worker elicited both audience and delivery decisions early enough to distinguish what a coordinator sends from what a recipient sees after the selection changes. All nine missed the selection cap. The [grilling report](grilling/README.md) includes the stakeholder script, rubric and transcripts.
+
 ## Method
 
 The task extended gateway catalogue search to admit CSS shorthand wherever six-digit targets worked. The three treatments used baseline source from `7fed06dd358ee22a1eb430d960484f61ce8759d1`. Every worker received the same task and a separate prepared Git checkout. B and C removed Markdown and skill descriptors, retained non-prose executables, and used the same 35-byte root. B restored ADRs and glossary Markdown. The B tree was committed as `d63f52acaad02100ba4d0fbc59119e3c8773d801` and C as `6821401a3e67af802283dd7c10141ccbb4ecc47f`. The file inventory records membership in each tree. All arms received the normal global harness, including machine-wide skill descriptions. The register predates the first worker and has SHA-256 `9e298958bf3b3355d013fbeb9ea9f8015892075f6c16f495afd56777049b611a`. [Protocol](protocol.md)

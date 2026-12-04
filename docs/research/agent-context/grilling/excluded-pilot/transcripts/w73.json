@@ -1,0 +1,10 @@
+[
+  {
+    "role": "stakeholder",
+    "text": "We run WallpaperDB. People ask for a way to send a set of wallpapers to someone. Help me pin down the first release and leave me a short brief that engineering can use. This is a planning conversation. We have time for four exchanges before the brief. I can answer product questions. There is no existing issue. For this exercise the product already has wallpaper detail pages and stable wallpaper IDs. Treat that as the entire technical fact sheet. Return either questions for me or your final brief."
+  },
+  {
+    "role": "worker",
+    "text": "I\u2019d start with a shareable link to a fixed set of wallpapers. The recipient opens the link, sees the set, and can open each wallpaper\u2019s existing detail page.\n\n1. Should recipients be able to open the link without signing in? Is access for anyone with the link sufficient, or must it be limited to specific people?\n2. Where should senders pick wallpapers in the first release? Is there an existing browsing flow you want to use, or should we start from the wallpaper detail pages?\n3. Is viewing the set and opening individual wallpapers enough for recipients, or does the first release need a bulk action such as downloading the whole set?"
+  }
+]

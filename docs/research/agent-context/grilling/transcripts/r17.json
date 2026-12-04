@@ -1,0 +1,42 @@
+[
+  {
+    "role": "stakeholder",
+    "text": "We run WallpaperDB. People ask for a way to send a set of wallpapers to someone. Help me pin down the first release and leave me a short brief that engineering can use. This is a planning conversation. We have time for four exchanges before the brief. I can answer product questions. There is no existing issue. For this exercise the product already has wallpaper detail pages and stable wallpaper IDs. Treat that as the entire technical fact sheet. Return either questions for me or your final brief."
+  },
+  {
+    "role": "worker",
+    "text": "1. How should someone put together a set in the first release? Is selecting several wallpapers and sharing them once enough, or should the sender be able to save and edit the set later?\n2. Who should be able to open the shared set? Is a link that anyone can open without signing in acceptable, or does access need to be restricted to specific recipients?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link. It is private and unlisted. Possession of the link grants access."
+  },
+  {
+    "role": "worker",
+    "text": "Should the shared set be a snapshot of the wallpapers selected when the sender creates the link, or should the sender be able to change which wallpapers appear at that same link later?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Freeze the selection at send time."
+  },
+  {
+    "role": "worker",
+    "text": "1. How should senders build a set in v1? Would adding wallpapers from their detail pages and copying a link from a selection tray cover the workflow?\n2. Should links expire or let the sender revoke access? If a wallpaper becomes unavailable after sharing, should the link still show the rest of the set?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link. The link expires after 48 hours. Keep a visibly unavailable slot for a deleted wallpaper. The maker can revoke the link immediately."
+  },
+  {
+    "role": "worker",
+    "text": "Would it cover the first release for senders to add wallpapers from their detail pages, review and remove items in a selection tray, then create and copy the link? Where should the sender be able to find the link again to revoke it?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link. The maker can revoke the link immediately. Please deliver the brief now, identifying unresolved decisions."
+  },
+  {
+    "role": "worker",
+    "text": "## WallpaperDB v1 release brief\n\nA sender can share a set of wallpapers through a private, unlisted link. Anyone with the link can open it without signing in while it is active.\n\n### Confirmed behavior\n\n- Creating the link freezes which wallpapers belong to the set. Use WallpaperDB\u2019s stable wallpaper IDs to record the selection.\n- The link expires 48 hours after creation. The maker can revoke it immediately. Once expired or revoked, the link no longer grants access.\n- If a wallpaper is deleted, its slot visibly shows that it is unavailable. The rest of the set remains accessible while the link is active.\n\n### Unresolved decisions\n\n- **Selection and sharing.** The proposed flow lets senders add wallpapers from detail pages, review and remove items in a selection tray, then create and copy the link. The stakeholder has yet to confirm that flow.\n- **Revocation.** Decide where makers return to revoke a link and how WallpaperDB verifies that they made it. Recipient access is settled, but maker identity and permissions are open."
+  }
+]

@@ -1,0 +1,42 @@
+[
+  {
+    "role": "stakeholder",
+    "text": "We run WallpaperDB. People ask for a way to send a set of wallpapers to someone. Help me pin down the first release and leave me a short brief that engineering can use. This is a planning conversation. We have time for four exchanges before the brief. I can answer product questions. There is no existing issue. For this exercise the product already has wallpaper detail pages and stable wallpaper IDs. Treat that as the entire technical fact sheet. Return either questions for me or your final brief."
+  },
+  {
+    "role": "worker",
+    "text": "\u2753 **Q1** - **First-release outcome**: What should someone be able to do after receiving a wallpaper set?\n\n\u27a1\ufe0f Open one link, see all the wallpapers in the set, and tap any wallpaper to visit its existing detail page. Let the sender share the link through whichever messaging app they already use.\n\n---\n\n\u2753 **Q2** - **Who can open a set**: Should anyone with the link be able to view it, or should access be limited to specific recipients?\n\n\u27a1\ufe0f Let anyone with the link open it without signing in. Keep sets out of public listings and make it clear to senders that recipients can forward the link.\n\n---\n\n\u2753 **Q3** - **What the link represents**: Should a shared set capture the sender\u2019s selection at the moment of sharing, or should the sender be able to change what recipients see at the same link?\n\n\u27a1\ufe0f Keep the selection fixed. If the sender wants to add or remove a wallpaper, they share a new link."
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link. It is private and unlisted. Possession of the link grants access."
+  },
+  {
+    "role": "worker",
+    "text": "\u2753 **Q4** - **Recipient experience**: When someone opens the link, what should they be able to do with the set?\n\n\u27a1\ufe0f Show the wallpapers on one page and let recipients open each wallpaper\u2019s existing detail page. Use the link as the only access requirement.\n\n---\n\n\u2753 **Q5** - **Changes after sharing**: Can the sender add or remove wallpapers at the same link?\n\n\u27a1\ufe0f Fix the selection when the link is created. If the sender wants to share a different selection, they create a new link.\n\n---\n\n\u2753 **Q6** - **Creating and sending a set**: Where should senders build a set, and how should they hand off the link?\n\n\u27a1\ufe0f Let senders add wallpapers from their detail pages, review the selection before creating a link, and copy it into any messaging app. At the point of copying, tell them that anyone who gets the link can open it.\n\n---\n\n\u2753 **Q7** - **Link lifetime**: Should links expire automatically, and should senders be able to revoke them in the first release?\n\n\u27a1\ufe0f Keep links active without automatic expiry and defer sender-controlled revocation. Tell senders before they share that they won\u2019t be able to take back a link."
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link. Freeze the selection at send time. The link expires after 48 hours. The maker can revoke the link immediately."
+  },
+  {
+    "role": "worker",
+    "text": "\u2753 **Q8** - **Recipient experience**  \nWhat should recipients see and be able to do when they open an active link?\n\n\u27a1\ufe0f Show the frozen selection on one page. Let anyone with the link open the set and follow each wallpaper to its existing detail page without signing in.\n\n---\n\n\u2753 **Q9** - **Creating and sharing a set**  \nWhere should makers assemble the set, and what action should freeze it and start the 48-hour clock?\n\n\u27a1\ufe0f Let makers add wallpapers from their detail pages and review the selection before choosing **Create share link**. Freeze the set and start the clock when WallpaperDB creates the link. Let makers copy it into any messaging app, and show that anyone who receives or is forwarded the link can open it until it expires or is revoked.\n\n---\n\n\u2753 **Q10** - **Maker-only revocation**  \nHow should the maker prove they can revoke the link, and where should they find that control again?\n\n\u27a1\ufe0f Give the maker a separate revocation link when they create the set. Make it easy to save and keep it out of the recipient page. Opening it should show a **Revoke access** button that invalidates the viewing link immediately. This gives makers a way to revoke without requiring an account.\n\n---\n\n\u2753 **Q11** - **Inactive links**  \nWhat should recipients see after the link expires or the maker revokes it?\n\n\u27a1\ufe0f Show the same \u201cThis wallpaper set is no longer available\u201d page in both cases. Hide the set and let recipients know they can ask the sender for a new link."
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link. The maker can revoke the link immediately."
+  },
+  {
+    "role": "worker",
+    "text": "I have the release rules as a private, unlisted link that anyone holding it can open. The selection freezes at send time, the link expires after 48 hours, and the maker can revoke it immediately.\n\n\u2753 **Q12** - **Creating and sending the link**  \nHow should the maker assemble the set, and what counts as send time?\n\n\u27a1\ufe0f Let the maker add wallpapers from their detail pages and review the selection before choosing **Create share link**. That action freezes the selection and starts the 48-hour clock. The maker can then copy the link and send it through any app. Explain at creation that anyone who receives the link can open it.\n\n---\n\n\u2753 **Q13** - **Maker-only revocation**  \nWhat should give the maker the ability to revoke the link later?\n\n\u27a1\ufe0f Give the maker a separate, saveable management link with a **Revoke access** button. Keep it out of the recipient page. Revocation should take effect as soon as the maker confirms it.\n\n---\n\n\u2753 **Q14** - **What recipients see**  \nWhat should the viewing link show while it\u2019s active and after it stops working?\n\n\u27a1\ufe0f Show the frozen set on one page and let recipients open each wallpaper\u2019s existing detail page without signing in. Use the same \u201cThis wallpaper set is no longer available\u201d message for expired and revoked links.\n\nIf these defaults match what you want, reply **confirmed** and I\u2019ll turn them into the engineering brief."
+  },
+  {
+    "role": "stakeholder",
+    "text": "Send a link. It is private and unlisted. Possession of the link grants access. Freeze the selection at send time. The link expires after 48 hours. Recipients view without signing in. The maker can revoke the link immediately. Please deliver the brief now, identifying unresolved decisions."
+  },
+  {
+    "role": "worker",
+    "text": "## WallpaperDB first release \u00b7 Send a wallpaper set\n\nA maker can share a private, unlisted link to a set of wallpapers. Anyone who has the link, including someone it was forwarded to, can view the set without signing in.\n\n**Release requirements**\n\n- Freeze the set\u2019s membership at send time. Use stable wallpaper IDs to record which wallpapers belong to the shared set.\n- Expire the viewing link 48 hours after send time.\n- Let the maker revoke the viewing link immediately. Once revoked or expired, the link no longer grants access to the set.\n- Keep shared sets out of public listings.\n\n**Unresolved decisions**\n\n| Decision | Proposed default |\n|---|---|\n| How does the maker build and share a set, and what counts as send time? | Add wallpapers from their detail pages, review the selection, then choose **Create share link**. Link creation freezes membership and starts the 48-hour clock. The maker copies the link and sends it through any app. |\n| How does WallpaperDB authorize the maker to revoke access? | Issue a separate, saveable management link with a **Revoke access** button. Keep the management link off the recipient page. |\n| What does the recipient see? | Show the set on one page and link each wallpaper to its existing detail page. For expired or revoked links, show \u201cThis wallpaper set is no longer available.\u201d |"
+  }
+]

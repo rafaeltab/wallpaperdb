@@ -1,0 +1,26 @@
+[
+  {
+    "role": "stakeholder",
+    "text": "We run WallpaperDB. People ask for a way to send a set of wallpapers to someone. Help me pin down the first release and leave me a short brief that engineering can use. This is a planning conversation. We have time for four exchanges before the brief. I can answer product questions. There is no existing issue. For this exercise the product already has wallpaper detail pages and stable wallpaper IDs. Treat that as the entire technical fact sheet. Return either questions for me or your final brief."
+  },
+  {
+    "role": "worker",
+    "text": "For the first release, who should be able to open a shared set? Should anyone with the link be able to view it without signing in, or should access be limited to specific recipients?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "It is private and unlisted. Possession of the link grants access."
+  },
+  {
+    "role": "worker",
+    "text": "How should someone create a shared set in the first release? Should they select wallpapers and generate a link in one flow, or should they be able to save a set and come back to it before sharing?"
+  },
+  {
+    "role": "stakeholder",
+    "text": "I have no further decision on those questions right now."
+  },
+  {
+    "role": "worker",
+    "text": "## WallpaperDB v1 \u00b7 Share a set by link\n\nLet someone select multiple wallpapers, create one link, and copy it to send. Anyone who has the link can open the set without signing in and follow each wallpaper to its existing detail page. Shared sets are private and unlisted, so WallpaperDB does not surface them in browsing or search. A forwarded link grants the same access.\n\n**Proposed v1 defaults.** Create the link directly from the selection. Store the selected wallpaper IDs in selection order when the link is created. Changes to the selection after sharing leave the published set intact. Defer saved drafts and editing published sets.\n\n**Acceptance criteria**\n\n- A sender can select at least two distinct wallpapers and copy one link for the set. If link creation fails, the selection stays intact and the sender can retry.\n- A recipient opening the link in a signed-out browser sees the selected wallpapers in order and can open their existing detail pages.\n- Share URLs contain an unguessable token. Set pages are omitted from public listings, search results, and sitemaps, and instruct search engines to skip indexing.\n- An invalid link shows a \u201cSet unavailable\u201d page. If a wallpaper becomes unavailable, the shared page marks it unavailable and still displays the remaining wallpapers.\n\nThe link-access model is confirmed. The creation flow, fixed membership, and failure handling are proposed defaults for engineering."
+  }
+]

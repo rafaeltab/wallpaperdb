@@ -1,0 +1,11 @@
+# Reproduce the comparison
+
+Use `make verify` in this directory to check the frozen files and recompute each worker input and the judge packet against their recorded SHA-256 digests. The command prints each arm’s score distribution. Verification works offline. The supported Codex CLI ran the live interviews. The recorded versions are Codex CLI 0.172.0, Python 3.13.17 and Git 2.53.0.
+
+For a new trial, copy this directory to a fresh temporary directory. In that copy clear the contents of audit/ and transcripts/, then run `make run judge verify` with an authenticated Codex CLI. The live runner uses the installation’s auth.json, an ephemeral session, a new configuration directory at every inference and read-only sandboxing. The classifier, workers and judge receive different prompts. The fixture instruction text and common stakeholder transcript are explicitly injected. A run regenerates the outputs in the copy. A fresh stochastic trial can produce different text and scores.
+
+The three bundles in conditions/ retain the original independent root commits. Each has prompt.txt and instructions.md. Use `git bundle list-heads conditions/full.bundle` to see the full fixture commit. fixtures.json records the commits and tree objects for all arms. The parent repository’s baseline provides the full treatment text. All hardware, service and library behavior beyond the recorded settings was uncontrolled.
+
+assignment.json gives block order and condition labels. transcripts/ contains the complete anonymous dialogues used for scoring. scores.json records the judge's item-level decisions and evidence. judge-instructions.txt and the transcripts in sorted filename order reproduce the judge packet. audit/ contains event types, input digests, exit codes, thread IDs and reported transport errors. The model was instructed to avoid tools, with emitted events checked for compliance. Host-level file access was not traced.
+
+excluded-pilot/ preserves the abandoned lexical-router trial. runner.frozen.py preserves the amended preregistered implementation. runner.py corrects the CLI transport-event check. During this trial recover.py reconstructed discarded worker inputs using the already-recorded SHA-256 digests and resumed those conversations. The original audits carry a .discarded.json suffix. Scores use only the completed transcripts.

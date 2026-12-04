@@ -301,8 +301,12 @@ it('requires clean matching Git state and allows fresh review after a publicatio
       accepted: true,
     });
     await writeFile(join(binding.worktree, 'publication.txt'), 'necessary publication correction');
-    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
-      accepted: true,
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
+      accepted: false,
+      runId: 'run-1',
+      commit: host.base,
+      worktreeClean: false,
+      rejection: { kind: 'checkout-dirty' },
     });
     git('add', '.');
     git(
@@ -315,8 +319,12 @@ it('requires clean matching Git state and allows fresh review after a publicatio
       'publication correction'
     );
     const published = git('rev-parse', 'HEAD');
-    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
-      accepted: true,
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
+      accepted: false,
+      runId: 'run-1',
+      commit: published,
+      worktreeClean: true,
+      rejection: { kind: 'head-mismatch' },
     });
     await save(published);
     expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
@@ -380,6 +388,24 @@ it('resolves omitted publication enrichment through the exact owning thread asso
     expect((await host.calls()).filter((c) => ['start', 'send'].includes(c.args[1]))).toHaveLength(
       1
     );
+  }));
+
+it('preserves an explicitly empty publication transcript association', () =>
+  publicationFixture(async ({ host, adapter, intent, request, complete }) => {
+    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/999';
+    await host.save({
+      ...complete,
+      overrides: { status: 'completed', latestRunId: 'run-1', runCount: 1, pullRequests: [] },
+      associationReply: { structuredContent: { pullRequests: [{ url, source: 'agent' }] } },
+    });
+
+    expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toMatchObject({
+      accepted: true,
+      linked: [],
+    });
+    expect(
+      (await host.calls()).filter((call) => call.args[1] === 'list_thread_pull_requests')
+    ).toHaveLength(0);
   }));
 
 it.each([
@@ -908,6 +934,24 @@ it('retries settled publication inspection when provider snapshots disagree', ()
     ).toMatchObject({ accepted: true, runId: current.latestRunId, ordinal: 38 });
   }));
 
+it.each([{ status: 'running' }, { pendingRequestCount: 1 }])(
+  'retries settled publication when the transcript snapshot is unsettled: %j',
+  (historyOverrides) =>
+    publicationFixture(async ({ host, adapter, intent, request, complete }) => {
+      await host.save({ ...complete, historyOverrides });
+
+      expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toBeNull();
+      await expect(
+        Effect.runPromise(adapter.inspectStage(intent, request, 'settled-publication'))
+      ).rejects.toMatchObject({ operation: 'inspect-stage' });
+
+      await host.save(complete);
+      expect(
+        await Effect.runPromise(adapter.inspectStage(intent, request, 'settled-publication'))
+      ).toMatchObject({ accepted: true });
+    })
+);
+
 it('keeps a claimed publication unsettled while only its predecessor is visible', () =>
   stageFixture(async ({ host, adapter, intent, review }) => {
     const publication = { ...review, stage: 'publication' as const, ordinal: 2 };
@@ -1276,5 +1320,53 @@ it.each(['review', 'publication'] as const)(
         expect(message).toContain('against PR target reconstructed-parent,');
         expect(message).toContain(`pinned comparison ${host.base}`);
       }
+    })
+);
+
+it.each([
+  { association: 'previous', dirty: false, sends: true },
+  { association: 'retained', dirty: false, sends: true },
+  { association: 'unbound', dirty: false, sends: false },
+  { association: 'retained', dirty: true, sends: false },
+])(
+  'delivers owned replay CI only from a clean authorized checkout: $association, dirty=$dirty',
+  ({ association, dirty, sends }) =>
+    stageFixture(async ({ host, adapter, intent, review }) => {
+      await host.save({ overrides: { status: 'completed' } });
+      const binding = await Effect.runPromise(adapter.observe(intent));
+      if (binding.kind !== 'found') throw new Error('Missing owner');
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-C', binding.worktree, ...args], { encoding: 'utf8' }).trim();
+      git(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'Previous issue-only head'
+      );
+      const head = git('rev-parse', 'HEAD');
+      if (dirty) await writeFile(join(binding.worktree, 'uncommitted.txt'), 'uncommitted');
+      const delivery = Effect.runPromise(
+        adapter.sendStage(intent, {
+          ...review,
+          stage: 'babysitting',
+          comparison: {
+            base: host.base,
+            prBase: 'main',
+            previousHead: association === 'previous' ? head : host.base,
+            owningHeads: association === 'retained' ? [head] : undefined,
+          },
+        })
+      );
+
+      if (sends) await expect(delivery).resolves.toBeUndefined();
+      else await expect(delivery).rejects.toMatchObject({ operation: 'deliver-stage-uncertain' });
+      const deliveries = (await host.calls()).filter((call) =>
+        ['send', 't3_thread_send'].includes(call.args[1])
+      );
+      expect(deliveries).toHaveLength(sends ? 1 : 0);
     })
 );

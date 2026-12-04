@@ -303,6 +303,9 @@ async function exercise(
     const hostedPath = join(host.directory, 'join-live.json');
     const hosted = JSON.parse(await readFile(hostedPath, 'utf8'));
     expect(hosted.prs['102'].base).toBe(publishedA.branch);
+    expect(hosted.groups).toEqual([
+      { number: 900, pull_requests: [{ number: 101 }, { number: 102 }] },
+    ]);
 
     await vi.waitFor(async () => {
       expect((await final.schedule()).jobs).toEqual(

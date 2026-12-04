@@ -253,6 +253,13 @@ export function actionRunner(
         }
         if (outcome.kind !== 'published') return outcome;
         const { pr, url, head, ...rebase } = outcome.result;
+        if (destination.kind === 'pr' && issues.registerStack)
+          yield* issues
+            .registerStack({
+              parent: { pr: destination.pr, branch: rebase.target },
+              topic: { pr, branch: rebase.branch, head },
+            })
+            .pipe(Effect.ignore);
         return { kind: 'published-pr', pr, url, head, rebase } as const;
       }),
   };

@@ -195,6 +195,47 @@ export const JobLive = Layer.effect(
             )
           );
         };
+        const observeFinalStatus = (
+          activeIntent: Intent,
+          control: Control,
+          stage: StageRequest | null,
+          observation: Observation,
+          observedDelivery: Delivery | undefined
+        ) =>
+          Effect.gen(function* () {
+            const delivery = currentHandbackDelivery(observedDelivery, control);
+            const publicationLanded = delivery?.pr?.kind === 'found' && delivery.pr.landed;
+            const resume = publicationLanded
+              ? undefined
+              : (resumeCommand(control, stage, observation) ??
+                (yield* retryAction(
+                  store,
+                  execution,
+                  issues,
+                  activeIntent,
+                  control,
+                  stage,
+                  observation,
+                  delivery
+                )));
+            const now = yield* time.now();
+            const ciRepair = yield* ciRepairOrigin(store, stage);
+            const retry = publicationLanded
+              ? undefined
+              : yield* restartAction(store, execution, activeIntent, control, stage, observation);
+            return observedJobStatus({
+              intent: { ...intent, branch: activeIntent.branch },
+              control,
+              stage,
+              resume,
+              retry,
+              observation,
+              delivery,
+              ciRepair,
+              now,
+              reconciliationLimit: policy?.limit ?? defaultAgentReconciliationLimit,
+            });
+          });
         return yield* Effect.gen(function* () {
           const before = yield* store.readControl();
           const terminal = yield* retainedTerminalStatus({
@@ -257,7 +298,7 @@ export const JobLive = Layer.effect(
               if (observedOwnership) observedOwnership.prUrl = publication.url;
             }
           }
-          let delivery: Delivery | undefined = yield* reconcileObservedDelivery(
+          const delivery: Delivery | undefined = yield* reconcileObservedDelivery(
             activeIntent,
             before,
             owningStage,
@@ -296,53 +337,13 @@ export const JobLive = Layer.effect(
             if (reporting) yield* reporting.observed(generation, status);
             return status;
           }
-          if (
-            delivery?.activity === 'dependency-handback' &&
-            (control.cancelled ||
-              control.released ||
-              delivery.handbackRevision !== control.revision)
-          ) {
-            delivery = {
-              ...delivery,
-              handbackRevision: undefined,
-              activity: control.cancelled ? 'cancelled' : 'continuation-pending',
-              active: !control.cancelled,
-              progress: control.cancelled
-                ? 'Attempt cancelled.'
-                : 'Handback verification superseded; retaining admission.',
-            };
-          }
-          const publicationLanded = delivery?.pr?.kind === 'found' && delivery.pr.landed;
-          const resume = publicationLanded
-            ? undefined
-            : (resumeCommand(control, stage, observation) ??
-              (yield* retryAction(
-                store,
-                execution,
-                issues,
-                activeIntent,
-                control,
-                stage,
-                observation,
-                delivery
-              )));
-          const now = yield* time.now();
-          const ciRepair = yield* ciRepairOrigin(store, stage);
-          const retry = publicationLanded
-            ? undefined
-            : yield* restartAction(store, execution, activeIntent, control, stage, observation);
-          const status = observedJobStatus({
-            intent: { ...intent, branch: activeIntent.branch },
+          const status = yield* observeFinalStatus(
+            activeIntent,
             control,
             stage,
-            resume,
-            retry,
             observation,
-            delivery,
-            ciRepair,
-            now,
-            reconciliationLimit: policy?.limit ?? defaultAgentReconciliationLimit,
-          });
+            delivery
+          );
           if (
             status.delivery?.landed &&
             status.delivery.active === false &&
@@ -975,6 +976,23 @@ function provisionalExecution(
 }
 
 type ObservedJob = Extract<Status, { kind: 'job' }>;
+
+function currentHandbackDelivery(delivery: Delivery | undefined, control: Control) {
+  if (
+    delivery?.activity !== 'dependency-handback' ||
+    (!control.cancelled && !control.released && delivery.handbackRevision === control.revision)
+  )
+    return delivery;
+  return {
+    ...delivery,
+    handbackRevision: undefined,
+    activity: control.cancelled ? 'cancelled' : 'continuation-pending',
+    active: !control.cancelled,
+    progress: control.cancelled
+      ? 'Attempt cancelled.'
+      : 'Handback verification superseded; retaining admission.',
+  } satisfies Delivery;
+}
 
 function observedJobStatus({
   intent,

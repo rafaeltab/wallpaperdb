@@ -1,5 +1,5 @@
 import { Effect, Layer, Semaphore, Option } from 'effect';
-import { Time, attemptIntent } from '../job/index.js';
+import { Time, attemptIntent, type Control, type ResumeAction, type Status } from '../job/index.js';
 import {
   Reporting,
   Observations,
@@ -30,22 +30,16 @@ export const ObservationsLive = Layer.effect(
           const { state, entries } = yield* local.read();
           const retained = yield* store.read();
           const now = yield* time.now();
-          const jobs = entries.map(({ intent, control }): import('../job/index.js').Status => {
+          const jobs = entries.map(({ intent, control }): Status => {
             if (!intent) return { kind: 'empty' };
             const prior = retained.jobs?.find(
-              (value) => value.kind === 'job' && value.intent.id === intent.id
+              (value): value is Extract<Status, { kind: 'job' }> =>
+                value.kind === 'job' && value.intent.id === intent.id
             );
-            const resume = prior?.kind === 'job' ? prior.resume : undefined;
-            const validResume =
-              resume &&
-              ('revision' in resume
-                ? resume.revision === control.revision
-                : resume.questionId === control.parked?.question.id &&
-                  resume.index === control.parked.index);
+            const { delivery, resume } = prior ?? {};
+            const eligibleResume = projectResume(resume, control);
             return {
-              ...(prior?.kind === 'job'
-                ? prior
-                : { kind: 'job' as const, execution: { kind: 'ambiguous' as const } }),
+              ...(prior ?? { kind: 'job' as const, execution: { kind: 'ambiguous' as const } }),
               intent: {
                 ...intent,
                 branch: attemptIntent(intent, control.restart?.index ?? 0).branch,
@@ -53,12 +47,10 @@ export const ObservationsLive = Layer.effect(
               elapsedMs: Math.max(0, now - intent.createdAt),
               prerequisite: control.cancelled ? undefined : control.prerequisite,
               delivery:
-                prior?.kind === 'job' && prior.delivery && control.cancelled
-                  ? { ...prior.delivery, activity: 'cancelled', active: false, ready: false }
-                  : prior?.kind === 'job'
-                    ? prior.delivery
-                    : undefined,
-              resume: !control.cancelled && validResume ? resume : undefined,
+                delivery && control.cancelled
+                  ? { ...delivery, activity: 'cancelled', active: false, ready: false }
+                  : delivery,
+              resume: eligibleResume,
             };
           });
           return {
@@ -127,6 +119,18 @@ export const ObservationsLive = Layer.effect(
     } satisfies Observations;
   })
 );
+
+function projectResume(
+  resume: ResumeAction | undefined,
+  control: Control
+): ResumeAction | undefined {
+  const valid =
+    resume &&
+    ('revision' in resume
+      ? resume.revision === control.revision
+      : resume.questionId === control.parked?.question.id && resume.index === control.parked.index);
+  return !control.cancelled && valid ? resume : undefined;
+}
 
 function dated(value: import('./contract.js').ObservationState, now: number) {
   const loading =

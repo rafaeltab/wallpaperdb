@@ -69,6 +69,7 @@ import {
   Scheduler,
   SchedulerLive,
   CiRepairChecks,
+  ciRepairChecks,
   CiRepairLive,
   CiRepairWorker,
   ciFailureEvidence,
@@ -94,7 +95,6 @@ import {
   githubPermissionObservations,
   githubRebaseHosting,
   verifyCiRepairComparison,
-  githubCiRepairChecks,
   gitPermissionObservations,
   type VerifiedPrerequisite,
 } from '../adapters/github/index.js';
@@ -509,7 +509,7 @@ export async function startFactory(
             Layer.succeed(RebaseSource, rebaseSource),
             Layer.succeed(
               CiRepairChecks,
-              githubCiRepairChecks(rebaseHosting, rebaseSource, ignoredCiChecks)
+              ciRepairChecks(rebaseHosting, rebaseSource, ignoredCiChecks)
             ),
             Layer.succeed(
               CiRepairWorker,

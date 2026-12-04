@@ -27,6 +27,7 @@ import {
   type Intent,
   type Delivery,
   type Observation,
+  type Retry,
   type RunOrder,
   type StageRequest,
   type Status,
@@ -578,21 +579,43 @@ export const JobLive = Layer.effect(
         if (!existing && !(yield* store.reserve(intent))) return { kind: 'occupied' as const };
         return yield* claimAndLaunchInitialAttempt(intent, prepared);
       });
+    const preflightFreshRetry = (intent: Intent, command: Retry) =>
+      Effect.gen(function* () {
+        const latest = yield* observe(intent);
+        if (!matchesRestart(latest.retry, command)) return undefined;
+        const issue = yield* inspectLaunchBase(intent);
+        if (!eligibleRetryBase(intent, issue)) return undefined;
+        const activeIntent = attemptIntent(intent, command.attempt);
+        if ((yield* issues.pullRequest(activeIntent)).kind !== 'absent') return undefined;
+        return issue;
+      });
+    const claimAndLaunchRetry = (
+      jobId: string,
+      active: Intent,
+      index: number,
+      prepared: ReturnType<Execution['launch']>
+    ) =>
+      Effect.gen(function* () {
+        if (!(yield* store.claimStage(index))) return;
+        const current = yield* store.readControl();
+        if (
+          current.cancelled ||
+          current.released ||
+          current.retirement ||
+          current.dependencyRecovery
+        )
+          return;
+        const launch = yield* launchOwned(active, index, prepared);
+        if (launch.kind === 'submitted' && reporting)
+          yield* reporting.accepted({ ...active, id: jobId }, 'implementation', index);
+      });
     return {
       retry: (command) =>
         Effect.gen(function* () {
           const intent = yield* store.read();
           if (!intent || intent.id !== command.jobId) return { kind: 'rejected' as const };
-          const latest = yield* observe(intent);
-          if (!matchesRestart(latest.retry, command)) return { kind: 'rejected' as const };
-          const canRetry = (issue: LaunchIssue) =>
-            eligibleLaunchBase(intent, issue) &&
-            (!issue.prerequisite || issue.prerequisite.prBase === intent.prBase);
-          const issue = yield* inspectLaunchBase(intent);
-          if (!canRetry(issue)) return { kind: 'rejected' as const };
-          const activeIntent = attemptIntent(intent, command.attempt);
-          if ((yield* issues.pullRequest(activeIntent)).kind !== 'absent')
-            return { kind: 'rejected' as const };
+          const issue = yield* preflightFreshRetry(intent, command);
+          if (!issue) return { kind: 'rejected' as const };
           const current = yield* observe(intent);
           if (!matchesRestart(current.retry, command)) return { kind: 'rejected' as const };
           const control = yield* store.readControl();
@@ -602,7 +625,11 @@ export const JobLive = Layer.effect(
           const index = stage.index + 1;
           const active = attemptIntent(intent, index);
           const prepared = yield* prepareLaunch(active);
-          if (!(yield* recheckLaunchBase(intent, issue, canRetry)))
+          if (
+            !(yield* recheckLaunchBase(intent, issue, (current) =>
+              eligibleRetryBase(intent, current)
+            ))
+          )
             return { kind: 'rejected' as const };
           if (
             !(yield* store.saveControl({
@@ -614,19 +641,7 @@ export const JobLive = Layer.effect(
             }))
           )
             return { kind: 'rejected' as const };
-          if (yield* store.claimStage(index)) {
-            const current = yield* store.readControl();
-            if (
-              !current.cancelled &&
-              !current.released &&
-              !current.retirement &&
-              !current.dependencyRecovery
-            ) {
-              const launch = yield* launchOwned(active, index, prepared);
-              if (launch.kind === 'submitted' && reporting)
-                yield* reporting.accepted({ ...active, id: intent.id }, 'implementation', index);
-            }
-          }
+          yield* claimAndLaunchRetry(intent.id, active, index, prepared);
           return yield* observe(intent);
         }).pipe(Effect.withSpan('factory.job.retry-fresh')),
       status: () =>
@@ -840,6 +855,13 @@ function eligibleLaunchBase(command: Start, issue: LaunchIssue) {
     eligible(issue) &&
     matchesExplicitBase(command, issue.prerequisite) &&
     matchesPrerequisite(command, issue.prerequisite)
+  );
+}
+
+function eligibleRetryBase(intent: Intent, issue: LaunchIssue) {
+  return (
+    eligibleLaunchBase(intent, issue) &&
+    (!issue.prerequisite || issue.prerequisite.prBase === intent.prBase)
   );
 }
 

@@ -150,6 +150,15 @@ export function githubIssues(
   }
   type JoinContext = Awaited<ReturnType<typeof joinContext>>;
   type Readiness = Awaited<ReturnType<typeof prerequisiteReadiness>>;
+  type InspectionReadiness = Pick<
+    Effect.Success<ReturnType<Issues['inspect']>>,
+    | 'blockersReady'
+    | 'prerequisite'
+    | 'joinRequired'
+    | 'recovery'
+    | 'blockedReason'
+    | 'comparisonInvalid'
+  >;
   async function recover(numbers: readonly number[], context: JoinContext, signal: AbortSignal) {
     const { pending, bound } = context;
     if (pending?.operation && bound && !pending.blocked)
@@ -222,6 +231,29 @@ export function githubIssues(
     if (prepare) await prepareFresh(numbers, readiness, pending, bound, signal);
     return publicReadiness(readiness, pending, bound);
   }
+  function omittedPrerequisiteBlock(comparisonInvalid: boolean): InspectionReadiness {
+    return {
+      blockersReady: false,
+      ...(comparisonInvalid ? { comparisonInvalid: true } : {}),
+      blockedReason: 'Mandatory prerequisite omitted from inclusion list',
+    };
+  }
+  function omittedLandingBlock(landing: Readiness): InspectionReadiness | undefined {
+    if (
+      landing.blockersReady &&
+      (!landing.prerequisite || landing.prerequisite.base === config.base)
+    )
+      return undefined;
+    return omittedPrerequisiteBlock(Boolean(landing.comparisonInvalid || landing.joinRequired));
+  }
+  function withSelectedBaseFallback(readiness: InspectionReadiness): InspectionReadiness {
+    if (config.selection && readiness.blockersReady && !readiness.prerequisite)
+      return {
+        ...readiness,
+        prerequisite: { base: config.base, prBase: 'main', evidence: '[]' },
+      };
+    return readiness;
+  }
   async function inspectIssue(
     number: number,
     prepare: boolean,
@@ -249,75 +281,48 @@ export function githubIssues(
       throw new Error('Mismatched issue');
     const native = await readNativeBlockers(gh, number, signal);
     const numbers = blockerNumbers(native, issue.body);
-    let readiness: Pick<
-      Effect.Success<ReturnType<Issues['inspect']>>,
-      | 'blockersReady'
-      | 'prerequisite'
-      | 'joinRequired'
-      | 'recovery'
-      | 'blockedReason'
-      | 'comparisonInvalid'
-    >;
-    const omitted = config.selection
-      ? numbers.filter((blocker) => !config.selection?.included.includes(blocker))
-      : [];
-    // Verify omissions before constructing any base. Open mandatory code must be explicitly named.
-    let omittedReady = true;
-    let comparisonInvalid = false;
-    for (const blocker of omitted) {
-      const observed = z
-        .object({ number: z.number(), state: z.enum(['OPEN', 'CLOSED']) })
-        .parse(
-          await gh(
-            [
-              'issue',
-              'view',
-              String(blocker),
-              '--repo',
-              'rafaeltab/wallpaperdb',
-              '--json',
-              'number,state',
-            ],
-            signal
-          )
-        );
-      if (observed.number !== blocker) throw new Error('Mismatched explicit blocker');
-      if (observed.state === 'OPEN') {
-        omittedReady = false;
-        comparisonInvalid = config.selection?.explicit === true;
-        break;
+    const selection = config.selection;
+    let included: readonly number[] = numbers;
+    let readiness: InspectionReadiness | undefined;
+    if (selection) {
+      included = selection.included;
+      const omitted = numbers.filter((blocker) => !included.includes(blocker));
+      // Verify omissions before constructing any base. Open mandatory code must be explicitly named.
+      for (const blocker of omitted) {
+        const observed = z
+          .object({ number: z.number(), state: z.enum(['OPEN', 'CLOSED']) })
+          .parse(
+            await gh(
+              [
+                'issue',
+                'view',
+                String(blocker),
+                '--repo',
+                'rafaeltab/wallpaperdb',
+                '--json',
+                'number,state',
+              ],
+              signal
+            )
+          );
+        if (observed.number !== blocker) throw new Error('Mismatched explicit blocker');
+        if (observed.state === 'OPEN') {
+          readiness = omittedPrerequisiteBlock(selection.explicit === true);
+          break;
+        }
+      }
+      if (!readiness && omitted.length) {
+        const landing = await prerequisiteReadiness(config, omitted, gh, signal, {
+          base: config.base,
+          prBase: 'main',
+        });
+        readiness = omittedLandingBlock(landing);
       }
     }
-    if (omittedReady && omitted.length) {
-      const landing = await prerequisiteReadiness(config, omitted, gh, signal, {
-        base: config.base,
-        prBase: 'main',
-      });
-      omittedReady =
-        landing.blockersReady &&
-        (!landing.prerequisite || landing.prerequisite.base === config.base);
-      comparisonInvalid =
-        !omittedReady && Boolean(landing.comparisonInvalid || landing.joinRequired);
-    }
-    if (!omittedReady)
-      readiness = {
-        blockersReady: false,
-        ...(comparisonInvalid ? { comparisonInvalid: true } : {}),
-        blockedReason: 'Mandatory prerequisite omitted from inclusion list',
-      };
-    else {
-      readiness = await joinReadiness(
-        config.selection?.included ?? numbers,
-        prepare,
-        signal,
-        candidate
+    if (!readiness)
+      readiness = withSelectedBaseFallback(
+        await joinReadiness(included, prepare, signal, candidate)
       );
-      if (config.selection && readiness.blockersReady && !readiness.prerequisite)
-        readiness = {
-          ...readiness,
-          prerequisite: { base: config.base, prBase: 'main', evidence: '[]' },
-        };
-    }
     return {
       open: issue.state === 'OPEN',
       author: issue.author.login,

@@ -751,6 +751,48 @@ it('invalidates an explicit comparison when an omitted mandatory blocker is open
   }
 });
 
+it.each([
+  {
+    reason: 'its verified landing is outside the pin',
+    verified: true,
+    invalid: { comparisonInvalid: true },
+  },
+  { reason: 'its delivery is unverified', verified: false, invalid: {} },
+])('blocks an omitted closed prerequisite when $reason', async ({ verified, invalid }) => {
+  const f = await fixture();
+  try {
+    if (!verified) await f.host.save({ ...f.observation, landedPrerequisites: {} });
+    const issues = githubIssues({
+      project: f.host.repository,
+      base: f.host.base,
+      prerequisites: [],
+    });
+    const result = await Effect.runPromise(
+      issues.inspect(574, {
+        includeCodeFromIssues: [],
+        explicit: true,
+        selectionBase: f.host.base,
+        base: f.landed,
+        prBase: 'main',
+      })
+    );
+    expect(result).toStrictEqual({
+      open: true,
+      author: 'rafaeltab',
+      labels: ['ready-for-agent'],
+      url: 'https://github.com/rafaeltab/wallpaperdb/issues/574',
+      title: 'Controlled issue',
+      blockers: [573],
+      blockersReady: false,
+      blockedReason: 'Mandatory prerequisite omitted from inclusion list',
+      selectionBase: f.host.base,
+      ...invalid,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 it('keeps a pre-launch reservation without dispatch when its current required code has changed', async () => {
   const f = await fixture();
   const r = await reservedRuntime(f);

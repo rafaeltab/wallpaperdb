@@ -1116,6 +1116,28 @@ it.each([false, true])(
       );
       await prepare(f);
       await expect(prepare(f)).rejects.toMatchObject({ _tag: 'Unavailable' });
+      if (delivered) {
+        const { path, state } = await worker(f);
+        const [instruction, ...replies] = state.messages;
+        // Keep the fresh review receipt and present the prompt as an assistant echo.
+        await writeFile(
+          path,
+          JSON.stringify({
+            ...state,
+            messages: [{ ...instruction, role: 'assistant' }, ...replies],
+          })
+        );
+        await prepare(f);
+        expect(await recoveries(f)).toContainEqual(
+          expect.objectContaining({
+            phase: 'reviewing',
+            classification: 'SIMPLE',
+            progress: 'Recovery review delivery pending reconciliation',
+          })
+        );
+        expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(false);
+        await writeFile(path, JSON.stringify(state));
+      }
       for (let n = 0; n < 3; n++) await prepare(f);
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(delivered);
       expect((await f.host.calls()).filter((c) => c.args[1] === 'send')).toHaveLength(1);

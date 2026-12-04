@@ -2381,6 +2381,54 @@ it('uses verified PR ancestry for linear stacks, stops at forks and retains card
   }
 });
 
+it('retains cyclic verified relationships beside a valid linear stack', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const board = await boardCapability({
+    scopeId: 'mixed-cyclic-stack',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [],
+          pullRequests: [10, 11, 12, 13].map((number) => pullObservation(number)),
+          verifiedPrBases: [
+            { base: 10, tip: 11 },
+            { base: 11, tip: 10 },
+            { base: 12, tip: 13 },
+          ],
+        },
+      },
+    },
+  });
+  const snapshot = board.snapshot();
+
+  expect(Object.keys(snapshot.entities.stacks)).toEqual(['stack:12']);
+  expect(snapshot.entities.stacks['stack:12'].pullRequestIdsBaseToTip).toEqual([
+    'pr:rafaeltab/wallpaperdb/12',
+    'pr:rafaeltab/wallpaperdb/13',
+  ]);
+  expect(Object.keys(snapshot.entities.pullRequests)).toEqual([
+    'pr:rafaeltab/wallpaperdb/10',
+    'pr:rafaeltab/wallpaperdb/11',
+    'pr:rafaeltab/wallpaperdb/12',
+    'pr:rafaeltab/wallpaperdb/13',
+  ]);
+  expect(Object.keys(snapshot.entities.relationships)).toEqual([
+    'relationship:pr-base/10/11',
+    'relationship:pr-base/11/10',
+    'relationship:pr-base/12/13',
+  ]);
+  expect(snapshot.meta.diagnostics).toEqual([
+    {
+      code: 'cyclic-stack',
+      message: 'Cyclic or ambiguous stack evidence is shown as independent PRs.',
+    },
+  ]);
+});
+
 it('retains verified stack evidence until its ancestry is withdrawn', async () => {
   const { pullObservation } = await import('./fixtures/v2.js');
   const facts = {

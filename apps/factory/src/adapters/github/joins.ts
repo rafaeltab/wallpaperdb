@@ -32,6 +32,7 @@ import { landingEvidence } from './landing.js';
 import { refreshBoundary, retainedBoundary } from './maintenance-boundary.js';
 import type { VerifiedPrerequisite } from './prerequisites.js';
 import { landedPrerequisite } from './landed-prerequisite.js';
+import { readStacks, writeStack } from './stacks.js';
 import {
   joinBoundary,
   type JoinBoundary,
@@ -1535,19 +1536,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     );
     return branchComparisonPublished(item, signal);
   };
-  const groupsFor = async (numbers: readonly number[], signal?: AbortSignal) => {
-    const result: z.infer<typeof group>[] = [];
-    for (const number of numbers) {
-      const values = z
-        .array(group)
-        .parse(
-          await gh(['api', `repos/rafaeltab/wallpaperdb/stacks?pull_request=${number}`], signal)
-        );
-      for (const value of values)
-        if (!result.some((known) => known.number === value.number)) result.push(value);
-    }
-    return result;
-  };
+  const groupsFor = (numbers: readonly number[], signal?: AbortSignal) =>
+    readStacks(gh, numbers, signal);
   const dissolve = async (groups: Intent['groups'], operation: Intent, signal?: AbortSignal) => {
     for (const value of groups) {
       const old = operation.groups.find((item) => item.number === value.number);
@@ -1577,16 +1567,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       if (!(await dissolve(groups, operation, signal))) return false;
       if ((await groupsFor(operation.members, signal)).length) return false;
       if (!(await publish(dir, 'group-claim.json', { members: operation.members }))) return false;
-      await gh(
-        [
-          'api',
-          '--method',
-          'POST',
-          'repos/rafaeltab/wallpaperdb/stacks',
-          ...operation.members.flatMap((number) => ['-F', `pull_requests[]=${number}`]),
-        ],
-        signal
-      );
+      await writeStack(gh, operation.members, signal);
       groups = await groupsFor(operation.members, signal);
       if (!groups.some(matches)) return false;
     }

@@ -276,6 +276,12 @@ export type ObservePrerequisites = <A>(
   read: (observeAdmission?: ObserveAdmission) => Effect.Effect<A, Unavailable>
 ) => Effect.Effect<A, Unavailable>;
 export interface Issues {
+  /** Reconcile native stack metadata for a verified publication. The parent precedes the topic.
+   * Registration failure leaves the publication and its eligibility checks independent. */
+  registerStack?(publication: {
+    readonly parent: { readonly pr: number; readonly branch: string };
+    readonly topic: { readonly pr: number; readonly branch: string; readonly head: string };
+  }): Effect.Effect<'registered' | 'standalone' | 'unregistered', Unavailable>;
   /** Authoritative PR identity check. Unavailable observations do not prove a changed base. */
   observeImplementationBase?(
     pr: number

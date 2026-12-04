@@ -1000,6 +1000,26 @@ export async function runProtocol(
       const flag = (name: string) => args[args.indexOf(name) + 1];
       const git = (...values: string[]) =>
         execFileSync('git', ['-C', config.repository, ...values], { encoding: 'utf8' }).trim();
+      const save = () => {
+        const next = `${statePath}.${process.pid}.next`;
+        writeFileSync(next, JSON.stringify(state));
+        renameSync(next, statePath);
+      };
+      const stackAppend = args.find((arg) =>
+        /^repos\/rafaeltab\/wallpaperdb\/stacks\/\d+\/add$/.test(arg)
+      );
+      const stackWrite =
+        args.includes('POST') &&
+        (args.includes('repos/rafaeltab/wallpaperdb/stacks') || stackAppend !== undefined);
+      if (stackWrite && state.stackWriteFailure) {
+        const failure = state.stackWriteFailure;
+        if (failure !== 'always') delete state.stackWriteFailure;
+        if (failure === 'land-parent') state.prs['101'].state = 'MERGED';
+        if (failure === 'land-parent' || failure === 'retarget-topic')
+          state.prs['102'].base = 'main';
+        save();
+        process.exit(1);
+      }
       let result = {};
       if (args[0] === 'issue' && args[1] === 'view')
         result = {
@@ -1145,11 +1165,16 @@ export async function runProtocol(
         state.prs[String(number)].base = args.find((value) => value.startsWith('base='))?.slice(5);
       else if (args[0] === 'pr' && args[1] === 'edit')
         state.prs[String(number)].base = flag('--base');
-      else if (
-        args[0] === 'api' &&
-        args.includes('POST') &&
-        args.includes('repos/rafaeltab/wallpaperdb/stacks')
-      ) {
+      else if (stackWrite && stackAppend) {
+        const number = Number(stackAppend.split('/').at(-2));
+        const existing = state.groups?.find((group: { number: number }) => group.number === number);
+        if (!existing) throw new Error('Missing native stack to extend');
+        existing.pull_requests.push(
+          ...args
+            .filter((value) => value.startsWith('pull_requests[]='))
+            .map((value) => ({ number: Number(value.split('=')[1]) }))
+        );
+      } else if (stackWrite) {
         state.members = state.corruptGrouping
           ? []
           : args
@@ -1194,19 +1219,13 @@ export async function runProtocol(
           group.pull_requests.some((pr: { number: number }) => pr.number === requested)
         );
       }
-      const boundary =
-        args.includes('repos/rafaeltab/wallpaperdb/stacks') && args.includes('POST')
-          ? 'group'
-          : managedEdit || (args[0] === 'pr' && args[1] === 'edit')
-            ? 'base'
-            : args[0] === 'issue' && args[1] === 'comment'
-              ? 'evidence'
-              : null;
-      const save = () => {
-        const next = `${statePath}.${process.pid}.next`;
-        writeFileSync(next, JSON.stringify(state));
-        renameSync(next, statePath);
-      };
+      const boundary = stackWrite
+        ? 'group'
+        : managedEdit || (args[0] === 'pr' && args[1] === 'edit')
+          ? 'base'
+          : args[0] === 'issue' && args[1] === 'comment'
+            ? 'evidence'
+            : null;
       if (state.lose === boundary && boundary) {
         state.lose = null;
         save();

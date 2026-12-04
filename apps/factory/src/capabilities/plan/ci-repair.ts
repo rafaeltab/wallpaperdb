@@ -1113,29 +1113,32 @@ export function reconcileCiRepairs(
           : record
       )
     );
-  const reconcileStoppedRepair = (
+  const runningRepairAttempt = (record: ActionRecord | undefined, actionId: string) =>
+    record?.state === 'running' && record.action.id === actionId ? record : undefined;
+  const publishOrParkStoppedRepair = (
     publication: RepairSource,
     action: CiRepairAction,
-    outcome: Extract<Effect.Success<ReturnType<ActionRunner['runRepair']>>, { kind: 'stopped' }>
+    final: RepairObservation,
+    probe: Effect.Success<ReturnType<typeof beginPassProbe>>
   ) =>
     Effect.gen(function* () {
-      const { id: source, comparison } = publication;
+      const published =
+        final.kind === 'passing' && (yield* acceptPass(publication, final, probe, true));
+      if (published) yield* runner.releaseRepair(action, publication.comparison);
+      else yield* parkRepair(action);
+    });
+  const settleStoppedRepair = (
+    publication: RepairSource,
+    action: CiRepairAction,
+    attemptedChecks: readonly string[],
+    final: RepairObservation,
+    finalProbe: Effect.Success<ReturnType<typeof beginPassProbe>>
+  ) =>
+    Effect.gen(function* () {
+      const { comparison } = publication;
       const { head } = comparison;
-      // A stopped worker may have pushed after the preflight read.
-      const beforeFinal = yield* store.read();
-      const attempt = latestAttempt(repairsFor(beforeFinal.actions ?? [], source), head);
-      if (attempt?.state !== 'running' || attempt.action.id !== action.id) return;
-      const finalProbe = yield* beginPassProbe(publication, attempt);
-      const final = yield* runner.observeRepair(comparison, action).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning('Stopped repair needs another CI observation', {
-            id: action.id,
-            operation: error.operation,
-          }).pipe(Effect.as(undefined))
-        )
-      );
       const finalFailure = observedRepairFailure(final);
-      if (final?.kind === 'superseded') {
+      if (final.kind === 'superseded') {
         if (final.live && finalFailure)
           yield* replace(
             action.id,
@@ -1157,11 +1160,7 @@ export function reconcileCiRepairs(
         if (!checks.length) return records;
         const selected = repairSources(records).get(action.pr);
         const attempt = probeRecord(records, publication);
-        if (
-          !sameRepairSource(selected, publication) ||
-          attempt?.state !== 'running' ||
-          attempt.action.id !== action.id
-        ) {
+        if (!sameRepairSource(selected, publication) || !runningRepairAttempt(attempt, action.id)) {
           if (stop) return records;
           return (
             retainScopedFailure(
@@ -1182,25 +1181,20 @@ export function reconcileCiRepairs(
             ? recordFailure(records, publication, { ...comparison, checks }, revision, ignored).plan
             : recordAdvancedFailure(records, action, failure, revision, workerVerifiedCi(final));
         return stop
-          ? stopRepair(retained, action, outcome.attemptedChecks, failure, revision, ignored)
+          ? stopRepair(retained, action, attemptedChecks, failure, revision, ignored)
           : retained;
       };
-      if (final?.kind === 'failed') {
-        const failed = yield* replace(action.id, (records, revision, controlsRevision, ignored) => {
+      const stopAfterFinalFailure = () =>
+        replace(action.id, (records, revision, controlsRevision, ignored) => {
           const attempt = probeRecord(records, publication);
-          if (
-            finalProbe?.controlsRevision !== controlsRevision ||
-            attempt?.state !== 'running' ||
-            attempt.action.id !== action.id ||
-            attempt.ciPassProbe !== finalProbe.revision
-          )
-            return records;
+          if (finalProbe?.controlsRevision !== controlsRevision) return records;
+          const running = runningRepairAttempt(attempt, action.id);
+          if (!running || running.ciPassProbe !== finalProbe.revision) return records;
           return retainFinal(records, revision, ignored, true);
         });
-        if (failed) {
-          yield* runner.releaseRepair(action, comparison);
-          return;
-        }
+      if (final.kind === 'failed' && (yield* stopAfterFinalFailure())) {
+        yield* runner.releaseRepair(action, comparison);
+        return;
       }
       if (finalFailure)
         yield* replace(
@@ -1208,10 +1202,37 @@ export function reconcileCiRepairs(
           (records, revision, _, ignored) => retainFinal(records, revision, ignored, false),
           true
         );
-      const published =
-        final?.kind === 'passing' && (yield* acceptPass(publication, final, finalProbe, true));
-      if (published) yield* runner.releaseRepair(action, comparison);
-      else yield* parkRepair(action);
+      yield* publishOrParkStoppedRepair(publication, action, final, finalProbe);
+    });
+  const reconcileStoppedRepair = (
+    publication: RepairSource,
+    action: CiRepairAction,
+    outcome: Extract<Effect.Success<ReturnType<ActionRunner['runRepair']>>, { kind: 'stopped' }>
+  ) =>
+    Effect.gen(function* () {
+      const { id: source, comparison } = publication;
+      const { head } = comparison;
+      // A stopped worker may have pushed after the preflight read.
+      const beforeFinal = yield* store.read();
+      const attempt = runningRepairAttempt(
+        latestAttempt(repairsFor(beforeFinal.actions ?? [], source), head),
+        action.id
+      );
+      if (!attempt) return;
+      const finalProbe = yield* beginPassProbe(publication, attempt);
+      const final = yield* runner.observeRepair(comparison, action).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning('Stopped repair needs another CI observation', {
+            id: action.id,
+            operation: error.operation,
+          }).pipe(Effect.as(undefined))
+        )
+      );
+      if (!final) {
+        yield* parkRepair(action);
+        return;
+      }
+      yield* settleStoppedRepair(publication, action, outcome.attemptedChecks, final, finalProbe);
     });
   const reconcileIdleComparison = (
     publication: RepairSource,

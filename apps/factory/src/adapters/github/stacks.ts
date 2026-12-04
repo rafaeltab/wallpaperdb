@@ -25,33 +25,29 @@ const landingStack = journalGroup.extend({
   ),
 });
 
-export async function readStackLanding(
-  gh: Gh,
-  pr: number,
-  head: string,
-  mergedAt: string,
-  signal?: AbortSignal
-) {
-  const matches = z.array(z.unknown()).parse(await stackMembership(gh, pr, signal));
+type StackMerge = {
+  number: number;
+  branch: string;
+  head: string;
+  mergedAt: string;
+};
+
+export async function readStackLanding(gh: Gh, merge: StackMerge, signal?: AbortSignal) {
+  const matches = z.array(z.unknown()).parse(await stackMembership(gh, merge.number, signal));
   if (matches.length !== 1) return false;
   const stack = landingStack.safeParse(matches[0]);
-  return stack.success && mergedPrefix(stack.data, pr, head, mergedAt);
+  return stack.success && mergedPrefix(stack.data, merge);
 }
 
-function mergedPrefix(
-  stack: z.infer<typeof landingStack>,
-  pr: number,
-  head: string,
-  mergedAt: string
-) {
-  const index = stack.pull_requests.findIndex(({ number }) => number === pr);
+function mergedPrefix(stack: z.infer<typeof landingStack>, merge: StackMerge) {
+  const index = stack.pull_requests.findIndex(({ number }) => number === merge.number);
   const member = stack.pull_requests[index];
-  const mergeTime = Date.parse(mergedAt);
+  const mergeTime = Date.parse(merge.mergedAt);
   // GitHub lands a contiguous prefix onto the stack base. Higher PRs can remain open.
   return (
-    stack.base.ref === 'main' &&
-    member?.head.sha === head &&
-    member.merged_at === mergedAt &&
+    stack.base.ref === merge.branch &&
+    member?.head.sha === merge.head &&
+    member.merged_at === merge.mergedAt &&
     stack.pull_requests
       .slice(0, index + 1)
       .every(

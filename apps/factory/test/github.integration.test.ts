@@ -140,7 +140,7 @@ it('selects a verified child base and blocks divergent joins using real Git ance
     await host.cleanup();
   }
 });
-it('continues observing an eligible issue with more than 100 retained ready publications', async () => {
+it('continues observing an eligible issue without scanning unrelated ready publications', async () => {
   const host = await protocol();
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;
@@ -170,7 +170,7 @@ it('continues observing an eligible issue with more than 100 retained ready publ
     });
     expect(
       (await host.calls()).filter((call) => call.args[0] === 'pr' && call.args[1] === 'view')
-    ).toHaveLength(101);
+    ).toHaveLength(0);
   } finally {
     process.env.PATH = previous.path;
     if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;

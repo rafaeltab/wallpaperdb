@@ -7,6 +7,7 @@ import type {
   IssueId,
   Job,
   JobId,
+  Limit,
   PullRequest,
   PullRequestId,
   Relationship,
@@ -226,6 +227,7 @@ export function fakeThread(n: number, at: string): Thread {
 function item(n: number, code: StatusCode, at: string): WorkItem {
   const pr = [1003, 1004, 1006].includes(n);
   const jobs = [1002, 1003, 1005, 1006].includes(n);
+  const workingIssue = [1002, 1005].includes(n);
   return {
     id: `item:${n}`,
     version: '1',
@@ -237,7 +239,7 @@ function item(n: number, code: StatusCode, at: string): WorkItem {
           metadataIssueId: issueId(n),
         }
       : { kind: 'issue', issueId: issueId(n) },
-    section: pr ? 'in-review' : n === 1002 || n === 1005 ? 'working' : 'planned',
+    section: pr ? 'in-review' : workingIssue ? 'working' : 'planned',
     status: {
       code,
       label: code.split('-').join(' '),
@@ -261,26 +263,24 @@ function item(n: number, code: StatusCode, at: string): WorkItem {
     jobIds: jobs ? [jobId(n)] : [],
     maintenanceIds: n === 1006 ? ['maintenance:1006'] : [],
     threadIds: jobs ? [threadId(n)] : [],
-    actionIds:
-      n === 1002 || n === 1005 ? [resumeId(n), cancelId(n)] : n === 1001 ? [startId(n)] : [],
+    actionIds: workingIssue ? [resumeId(n), cancelId(n)] : n === 1001 ? [startId(n)] : [],
   };
 }
 const disabled = {
   state: 'disabled',
   reasons: [{ code: 'demo-ineligible', message: 'Unavailable in this sample state.' }],
 } as const;
+function hasRoom(limit: Limit, used: number): boolean {
+  return limit.kind === 'unlimited' || used < limit.maximum;
+}
 export function fakeActions(
   snapshot: FactoryV2Snapshot,
   version: string
 ): FactoryV2Snapshot['entities']['actions'] {
   const actions: Record<ActionId, Action> = {};
-  const capacity = snapshot.meta.factory.concurrency.limit;
-  const allowance = snapshot.meta.factory.admission.limit;
-  const space =
-    (capacity.kind === 'unlimited' ||
-      snapshot.meta.factory.concurrency.occupied < capacity.maximum) &&
-    (allowance.kind === 'unlimited' ||
-      snapshot.meta.factory.admission.consumed < allowance.maximum);
+  const { concurrency, admission, paused } = snapshot.meta.factory;
+  const hasConcurrencyRoom = hasRoom(concurrency.limit, concurrency.occupied);
+  const hasStartRoom = hasConcurrencyRoom && hasRoom(admission.limit, admission.consumed);
   const availability = (allowed: boolean): Action['availability'] =>
     allowed ? { state: 'available', precondition: `${version}:demo`, validUntil: null } : disabled;
   actions['action:configure'] = {
@@ -306,7 +306,7 @@ export function fakeActions(
       kind: 'start',
       targetId: issue.id,
       availability: availability(
-        issue.eligibility.state === 'allowed' && !admitted && !snapshot.meta.factory.paused && space
+        issue.eligibility.state === 'allowed' && !admitted && !paused && hasStartRoom
       ),
     };
   }
@@ -314,10 +314,7 @@ export function fakeActions(
     const number = snapshot.entities.issues[job.issueId].number;
     const resume = resumeId(number),
       cancel = cancelId(number);
-    const resumeSpace =
-      job.occupiesCapacity ||
-      capacity.kind === 'unlimited' ||
-      snapshot.meta.factory.concurrency.occupied < capacity.maximum;
+    const resumeSpace = job.occupiesCapacity || hasConcurrencyRoom;
     actions[resume] = {
       id: resume,
       version,

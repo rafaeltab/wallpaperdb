@@ -71,6 +71,62 @@ it('serves a stable, explicitly fake board with UI metadata and independent v1 i
     expect((await app.inject('/api/job')).statusCode).toBe(404);
   }));
 
+it('advertises the initial working issue controls in display order', () =>
+  contract(async (app) => {
+    const { items } = (await board(app)).entities;
+    expect(items['item:1002']).toMatchObject({
+      section: 'working',
+      actionIds: ['action:resume-1002', 'action:cancel-1002'],
+    });
+    expect(items['item:1005']).toMatchObject({
+      section: 'working',
+      actionIds: ['action:resume-1005', 'action:cancel-1005'],
+      attention: {
+        state: 'required',
+        reasons: [{ code: 'manual-recovery', actionIds: ['action:resume-1005'] }],
+      },
+    });
+  }));
+
+it.each([
+  {
+    scenario: 'concurrency is full',
+    concurrency: { kind: 'limited', maximum: 2 },
+    admissionAllowance: { kind: 'unlimited' },
+    start: 'disabled',
+    resume: 'disabled',
+  },
+  {
+    scenario: 'the admission allowance is spent',
+    concurrency: { kind: 'unlimited' },
+    admissionAllowance: { kind: 'limited', maximum: 4 },
+    start: 'disabled',
+    resume: 'available',
+  },
+  {
+    scenario: 'both limits are unlimited',
+    concurrency: { kind: 'unlimited' },
+    admissionAllowance: { kind: 'unlimited' },
+    start: 'available',
+    resume: 'available',
+  },
+] as const)(
+  'advertises start and recovery availability when $scenario',
+  ({ concurrency, admissionAllowance, start, resume }) =>
+    contract(async (app) => {
+      const command = configure(await board(app), 1, false);
+      const response = await submit(app, {
+        ...command,
+        payload: { ...command.payload, concurrency, admissionAllowance },
+      });
+      expect(response.statusCode).toBe(202);
+
+      const { actions } = (await board(app)).entities;
+      expect(actions['action:start-1001'].availability.state).toBe(start);
+      expect(actions['action:resume-1005'].availability.state).toBe(resume);
+    })
+);
+
 it('implements conditional snapshots, including weak validators and lists', () =>
   contract(async (app) => {
     const first = await app.inject('/api/v2/board');

@@ -48,126 +48,154 @@ export function FactoryApp({ client: provided }: { client?: FactoryClient }) {
   const configure = board?.meta.factory.actionIds
     .map((id) => board.entities.actions[id])
     .find((a) => a?.kind === 'configure');
+  function renderRefreshBanner() {
+    if (!(factory.error && factory.activityRefresh.failures >= 3)) return null;
+    return (
+      <div className="fc-banner" role="alert">
+        {factory.error}.{' '}
+        {board
+          ? 'Showing last-known board. Commands are disabled.'
+          : 'The factory service may be unavailable.'}{' '}
+        <button type="button" onClick={factory.refresh}>
+          Refresh
+        </button>
+      </div>
+    );
+  }
+
+  function renderSettings() {
+    if (!board || panel !== 'settings') return null;
+    return (
+      <Controls board={board} factory={factory} close={close}>
+        <label>
+          Long names
+          <select
+            aria-label="Long name behavior"
+            value={titleMode}
+            onChange={(e) =>
+              setTitleMode(
+                e.target.value === 'wrap'
+                  ? 'wrap'
+                  : e.target.value === 'expand'
+                    ? 'expand'
+                    : 'ellipsis'
+              )
+            }
+          >
+            <option value="wrap">Wrap</option>
+            <option value="ellipsis">Ellipsis + tooltip</option>
+            <option value="expand">Expand in place</option>
+          </select>
+        </label>
+        <label>
+          Relationships
+          <select
+            aria-label="Relationship depth"
+            value={reach}
+            onChange={(e) =>
+              setReach(
+                e.target.value === 'all'
+                  ? 'all'
+                  : e.target.value === 'transitive'
+                    ? 'transitive'
+                    : 'direct'
+              )
+            }
+          >
+            <option value="direct">Direct only</option>
+            <option value="transitive">Transitive, no parent highlight</option>
+            <option value="all">Transitive + parents</option>
+          </select>
+        </label>
+        <label>
+          T3 links
+          <select
+            aria-label="T3 link destination"
+            value={native ? 'native' : 'web'}
+            onChange={(e) => setNative(e.target.value === 'native')}
+          >
+            <option value="web">Website</option>
+            <option value="native">Native app</option>
+          </select>
+        </label>
+        <SourceCoverage board={board} refresh={factory.refresh} />
+      </Controls>
+    );
+  }
+
+  function renderStart() {
+    if (!board || panel !== 'start') return null;
+    return (
+      <Start
+        key={selected ?? 'search'}
+        initialQuery={item ? String(subject(board, item)?.number ?? '') : ''}
+        client={client}
+        factory={factory}
+        close={close}
+      />
+    );
+  }
+
+  function renderPlan() {
+    if (!board || panel !== 'plan') return null;
+    return (
+      <Plan
+        native={native}
+        key={`${board.meta.currentPlanId}:${board.meta.currentPlanId ? board.entities.plans[board.meta.currentPlanId]?.version : ''}`}
+        board={board}
+        client={client}
+        factory={factory}
+        close={close}
+      />
+    );
+  }
+
+  function renderDetails() {
+    if (!board || panel !== 'details') return null;
+    return item ? (
+      <Details
+        board={board}
+        item={item}
+        client={client}
+        factory={factory}
+        close={close}
+        native={native}
+      />
+    ) : (
+      <Panel name="Work item details" close={close}>
+        <p>This work item is no longer on the board.</p>
+      </Panel>
+    );
+  }
+
+  function renderCancel() {
+    if (!board || panel !== 'cancel' || !item) return null;
+    return (
+      <Panel name="Cancel job" close={close}>
+        <p>Cancel this job? Its admission remains consumed.</p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            if (cancelAction) void factory.submit(cancelAction, { kind: 'cancel', payload: {} });
+            close();
+          }}
+        >
+          Confirm cancellation
+        </button>
+      </Panel>
+    );
+  }
+
   const panels = (
     <>
-      {factory.error && factory.activityRefresh.failures >= 3 && (
-        <div className="fc-banner" role="alert">
-          {factory.error}.{' '}
-          {board
-            ? 'Showing last-known board. Commands are disabled.'
-            : 'The factory service may be unavailable.'}{' '}
-          <button type="button" onClick={factory.refresh}>
-            Refresh
-          </button>
-        </div>
-      )}
+      {renderRefreshBanner()}
       {!panel && <CommandFeedback factory={factory} />}
-      {board && panel === 'settings' && (
-        <Controls board={board} factory={factory} close={close}>
-          <label>
-            Long names
-            <select
-              aria-label="Long name behavior"
-              value={titleMode}
-              onChange={(e) =>
-                setTitleMode(
-                  e.target.value === 'wrap'
-                    ? 'wrap'
-                    : e.target.value === 'expand'
-                      ? 'expand'
-                      : 'ellipsis'
-                )
-              }
-            >
-              <option value="wrap">Wrap</option>
-              <option value="ellipsis">Ellipsis + tooltip</option>
-              <option value="expand">Expand in place</option>
-            </select>
-          </label>
-          <label>
-            Relationships
-            <select
-              aria-label="Relationship depth"
-              value={reach}
-              onChange={(e) =>
-                setReach(
-                  e.target.value === 'all'
-                    ? 'all'
-                    : e.target.value === 'transitive'
-                      ? 'transitive'
-                      : 'direct'
-                )
-              }
-            >
-              <option value="direct">Direct only</option>
-              <option value="transitive">Transitive, no parent highlight</option>
-              <option value="all">Transitive + parents</option>
-            </select>
-          </label>
-          <label>
-            T3 links
-            <select
-              aria-label="T3 link destination"
-              value={native ? 'native' : 'web'}
-              onChange={(e) => setNative(e.target.value === 'native')}
-            >
-              <option value="web">Website</option>
-              <option value="native">Native app</option>
-            </select>
-          </label>
-          <SourceCoverage board={board} refresh={factory.refresh} />
-        </Controls>
-      )}
-      {board && panel === 'start' && (
-        <Start
-          key={selected ?? 'search'}
-          initialQuery={item ? String(subject(board, item)?.number ?? '') : ''}
-          client={client}
-          factory={factory}
-          close={close}
-        />
-      )}
-      {board && panel === 'plan' && (
-        <Plan
-          native={native}
-          key={`${board.meta.currentPlanId}:${board.meta.currentPlanId ? board.entities.plans[board.meta.currentPlanId]?.version : ''}`}
-          board={board}
-          client={client}
-          factory={factory}
-          close={close}
-        />
-      )}
-      {board &&
-        panel === 'details' &&
-        (item ? (
-          <Details
-            board={board}
-            item={item}
-            client={client}
-            factory={factory}
-            close={close}
-            native={native}
-          />
-        ) : (
-          <Panel name="Work item details" close={close}>
-            <p>This work item is no longer on the board.</p>
-          </Panel>
-        ))}
-      {board && panel === 'cancel' && item && (
-        <Panel name="Cancel job" close={close}>
-          <p>Cancel this job? Its admission remains consumed.</p>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              if (cancelAction) void factory.submit(cancelAction, { kind: 'cancel', payload: {} });
-              close();
-            }}
-          >
-            Confirm cancellation
-          </button>
-        </Panel>
-      )}
+      {renderSettings()}
+      {renderStart()}
+      {renderPlan()}
+      {renderDetails()}
+      {renderCancel()}
     </>
   );
   return board ? (

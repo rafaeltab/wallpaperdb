@@ -91,7 +91,8 @@ const associationPull = ref.extend({
   __typename: z.literal('PullRequest'),
   state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
 });
-type AssociatedPull = z.infer<typeof associationPull> & {
+type PullAssociationState = z.infer<typeof associationPull>;
+type AssociatedPull = PullAssociationState & {
   linkedIssues: readonly number[];
   crossReferencedIssues: readonly number[];
 };
@@ -151,6 +152,7 @@ const issueMetadata = schema.shape.data.shape.repository.shape.issue.omit({
 });
 const issuePresentationFields = `author { login } parent { number url } labels(first:100) { nodes { ${labelFields} } pageInfo { hasNextPage } } assignees(first:100) { nodes { ${userFields} } pageInfo { hasNextPage } } comments { totalCount } projectItems(first:100) { nodes { project { id title number owner { ... on User { login } ... on Organization { login } } } priority:fieldValueByName(name:"Priority") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } size:fieldValueByName(name:"Size") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } } pageInfo { hasNextPage } }`;
 const issueFields = `number url title updatedAt body state ${issuePresentationFields}`;
+const issuePullFields = `closedByPullRequestsReferences(first:100,includeClosedPrs:true) { nodes { ${associationFields} } pageInfo { hasNextPage } } timelineItems(first:100,itemTypes:[CROSS_REFERENCED_EVENT]) { nodes { ... on CrossReferencedEvent { source { ... on PullRequest { ${associationFields} } ... on Issue { __typename } } } } pageInfo { hasNextPage } }`;
 type IssueMetadata = z.infer<typeof issueMetadata>;
 
 function projectFacts(
@@ -316,6 +318,60 @@ function associatedPulls(issue: IssueWithAssociations, n: number): AssociatedPul
   }
   return [...linked.values()];
 }
+
+function seedIssueNumbers(
+  indexed: readonly number[],
+  retained: readonly number[],
+  readIssues: boolean
+): number[] {
+  if (indexed.length > 1000) throw new Error('Issue index exceeds supported bound');
+  return readIssues ? [...new Set([...indexed, ...retained])] : [];
+}
+
+function takeIssueBatch(pending: number[], seen: Set<number>): number[] {
+  const batch = [...new Set(pending.splice(0, 20))].filter((n) => !seen.has(n));
+  for (const n of batch) seen.add(n);
+  if (seen.size > 1000) throw new Error('Context exceeds supported bound');
+  return batch;
+}
+
+function knownPullAssociationStates(
+  related: readonly AssociatedPull[],
+  pulls: ReadonlyMap<number, PullObservation>
+): Map<number, PullAssociationState> {
+  const states = new Map<number, PullAssociationState>();
+  for (const pr of related) {
+    const observed = pulls.get(pr.number);
+    if (observed)
+      states.set(pr.number, {
+        __typename: 'PullRequest',
+        number: observed.number,
+        url: observed.url,
+        state: observed.state,
+      });
+  }
+  return states;
+}
+
+function verifyPullAssociationStates(
+  expected: readonly AssociatedPull[],
+  states: Map<number, PullAssociationState>,
+  fresh: ReadonlyMap<number, unknown>
+): void {
+  for (const [n, item] of fresh) {
+    const related = associationPull.parse(item);
+    if (
+      related.number !== n ||
+      related.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${n}`
+    )
+      throw new Error('Invalid related PR identity');
+    states.set(n, related);
+  }
+  for (const pr of expected)
+    if (states.get(pr.number)?.state !== pr.state)
+      throw new Error('Inconsistent related PR observation');
+}
+
 type EvaluateIssue = (
   number: number
 ) => Effect.Effect<
@@ -350,6 +406,7 @@ export function githubObservations(
           : undefined,
   });
   const emptyConnection = { nodes: [], pageInfo: { hasNextPage: false } };
+  const issueFieldsWithContext = `number url ${issuePresentationFields} blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } } ${readPullRequests ? issuePullFields : ''}`;
   return {
     read: (publish) =>
       Effect.gen(function* () {
@@ -459,13 +516,15 @@ export function githubObservations(
             let initialPulls: Promise<void> | undefined;
             try {
               const snapshot = await synchronizationCache.begin(gh, signal);
-              const issuePointers = snapshot.members.filter(
-                (item) => item.__typename === 'Issue' && item.state === 'OPEN'
+              const openProjectNumbers = (kind: 'Issue' | 'PullRequest'): number[] =>
+                snapshot.members
+                  .filter((item) => item.__typename === kind && item.state === 'OPEN')
+                  .map((item) => item.number);
+              const pendingIssues = seedIssueNumbers(
+                openProjectNumbers('Issue'),
+                retained,
+                readIssues
               );
-              if (issuePointers.length > 1000)
-                throw new Error('Issue index exceeds supported bound');
-              const issuePullFields = `closedByPullRequestsReferences(first:100,includeClosedPrs:true) { nodes { ${associationFields} } pageInfo { hasNextPage } } timelineItems(first:100,itemTypes:[CROSS_REFERENCED_EVENT]) { nodes { ... on CrossReferencedEvent { source { ... on PullRequest { ${associationFields} } ... on Issue { __typename } } } } pageInfo { hasNextPage } }`;
-              const issueFieldsWithContext = `number url ${issuePresentationFields} blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } } ${readPullRequests ? issuePullFields : ''}`;
               const rawIssues = new Map<number, unknown>();
               const refreshRelationships = async (numbers: readonly number[]) => {
                 const relations = await snapshot.hydrate(
@@ -499,11 +558,6 @@ export function githubObservations(
                   native.map((b) => ({ number: b.number, html_url: b.url }))
                 );
               };
-              const pendingIssues = [
-                ...(readIssues
-                  ? new Set([...issuePointers.map((i) => i.number), ...retained])
-                  : []),
-              ];
               const seen = new Set<number>();
               const issues: IssueObservation[] = [];
               const pulls = new Map<number, PullObservation>();
@@ -527,6 +581,32 @@ export function githubObservations(
                 };
                 pulls.set(value.number, complete);
                 Queue.offerUnsafe(queue, { kind: 'pull', value: complete });
+              };
+              const publishIssue = ({
+                metadata,
+                pullRequests,
+              }: ReturnType<typeof observedIssue>) => {
+                for (const pr of pullRequests) {
+                  const previous = associations.get(pr.number);
+                  associations.set(pr.number, {
+                    linkedIssues: [
+                      ...new Set([...(previous?.linkedIssues ?? []), ...pr.linkedIssues]),
+                    ],
+                    crossReferencedIssues: [
+                      ...new Set([
+                        ...(previous?.crossReferencedIssues ?? []),
+                        ...pr.crossReferencedIssues,
+                      ]),
+                    ],
+                  });
+                  const complete = pulls.get(pr.number);
+                  if (complete) publishPull(complete);
+                }
+                const existing = issues.findIndex((i) => i.number === metadata.number);
+                if (existing >= 0) issues.splice(existing, 1);
+                issues.push(metadata);
+                Queue.offerUnsafe(queue, { kind: 'issue', value: metadata });
+                pendingIssues.push(...metadata.blockers, ...metadata.parents);
               };
               // Reviews, mergeability, heads and checks are independently mutable. Refresh
               // every relevant PR in bounded batches, regardless of project timestamps.
@@ -595,13 +675,7 @@ export function githubObservations(
                 ]);
               };
               let pullsFinished = false;
-              initialPulls = collectPulls(
-                !readPullRequests
-                  ? []
-                  : snapshot.members
-                      .filter((item) => item.__typename === 'PullRequest' && item.state === 'OPEN')
-                      .map((item) => item.number)
-              )
+              initialPulls = collectPulls(readPullRequests ? openProjectNumbers('PullRequest') : [])
                 .then(() => {
                   for (const pr of pulls.values()) {
                     if (readIssues && pr.state === 'OPEN') pendingIssues.push(...pr.linkedIssues);
@@ -617,9 +691,7 @@ export function githubObservations(
                   await initialPulls;
                   continue;
                 }
-                const batch = [...new Set(pendingIssues.splice(0, 20))].filter((n) => !seen.has(n));
-                for (const n of batch) seen.add(n);
-                if (seen.size > 1000) throw new Error('Context exceeds supported bound');
+                const batch = takeIssueBatch(pendingIssues, seen);
                 const missing = batch.filter((n) => !rawIssues.has(n));
                 try {
                   for (const [n, raw] of await snapshot.hydrate('Issue', missing, issueFields))
@@ -639,17 +711,7 @@ export function githubObservations(
                 });
                 const completeValues: typeof values = [];
                 for (const value of values) {
-                  const states = new Map<number, z.infer<typeof associationPull>>();
-                  for (const pr of value.pullRequests) {
-                    const observed = pulls.get(pr.number);
-                    if (observed)
-                      states.set(pr.number, {
-                        __typename: 'PullRequest',
-                        number: observed.number,
-                        url: observed.url,
-                        state: observed.state,
-                      });
-                  }
+                  const states = knownPullAssociationStates(value.pullRequests, pulls);
                   const missing = value.pullRequests
                     .filter((pr) => !states.has(pr.number))
                     .map((pr) => pr.number);
@@ -660,44 +722,13 @@ export function githubObservations(
                         for (const n of missing) failed(`pull:${n}`, cause);
                         throw cause;
                       });
-                    for (const [n, item] of raw) {
-                      const related = associationPull.parse(item);
-                      if (
-                        related.number !== n ||
-                        related.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${n}`
-                      )
-                        throw new Error('Invalid related PR identity');
-                      states.set(n, related);
-                    }
-                    for (const pr of value.pullRequests)
-                      if (states.get(pr.number)?.state !== pr.state)
-                        throw new Error('Inconsistent related PR observation');
+                    verifyPullAssociationStates(value.pullRequests, states, raw);
                   } catch (cause) {
                     failed(`issue:${value.metadata.number}`, cause);
                     continue;
                   }
                   completeValues.push(value);
-                  for (const pr of value.pullRequests) {
-                    const previous = associations.get(pr.number);
-                    associations.set(pr.number, {
-                      linkedIssues: [
-                        ...new Set([...(previous?.linkedIssues ?? []), ...pr.linkedIssues]),
-                      ],
-                      crossReferencedIssues: [
-                        ...new Set([
-                          ...(previous?.crossReferencedIssues ?? []),
-                          ...pr.crossReferencedIssues,
-                        ]),
-                      ],
-                    });
-                    const complete = pulls.get(pr.number);
-                    if (complete) publishPull(complete);
-                  }
-                  const existing = issues.findIndex((i) => i.number === value.metadata.number);
-                  if (existing >= 0) issues.splice(existing, 1);
-                  issues.push(value.metadata);
-                  Queue.offerUnsafe(queue, { kind: 'issue', value: value.metadata });
-                  pendingIssues.push(...value.metadata.blockers, ...value.metadata.parents);
+                  publishIssue(value);
                 }
                 await collectPulls(
                   [

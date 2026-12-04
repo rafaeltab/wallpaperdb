@@ -66,19 +66,25 @@ const merge = z.object({
 
 export async function landingEvidence(
   gh: Gh,
-  pr: { url: string; baseRefName?: string; headRefOid?: string },
+  pr: { url: string; baseRefName?: string; headRefOid?: string; defaultBranch?: string },
   signal?: AbortSignal
 ) {
   const number = Number(pullUrl.exec(pr.url)?.[1]);
   if (!Number.isSafeInteger(number)) return null;
   const merged = merge.parse(await gh(['api', `repos/${repository}/pulls/${number}`], signal));
   if (!matchesMerge(merged, pr) || !merged.merge_commit_sha) return null;
-  if (merged.base.ref !== 'main') {
+  const branch = pr.defaultBranch ?? (await readDefaultBranch(gh, signal));
+  if (merged.base.ref !== branch) {
     if (!merged.merged_at || !merged.head) return null;
-    if (!(await readStackLanding(gh, number, merged.head.sha, merged.merged_at, signal)))
-      return null;
+    const evidence = { number, branch, head: merged.head.sha, mergedAt: merged.merged_at };
+    if (!(await readStackLanding(gh, evidence, signal))) return null;
   }
-  return { commit: merged.merge_commit_sha, branch: 'main', originalHead: merged.head?.sha };
+  return { commit: merged.merge_commit_sha, branch, originalHead: merged.head?.sha };
+}
+
+async function readDefaultBranch(gh: Gh, signal?: AbortSignal) {
+  const response = await gh(['api', `repos/${repository}`], signal);
+  return z.object({ default_branch: z.string().min(1) }).parse(response).default_branch;
 }
 
 function matchesMerge(

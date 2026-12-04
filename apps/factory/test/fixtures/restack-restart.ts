@@ -1,4 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile, writeFile } from './durable-state.js';
 import { createServer } from 'node:net';
@@ -7,7 +8,6 @@ import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { readRecord, recordNames } from '../../src/platform/index.js';
 import { joinFixture } from './join.js';
-import { factoryClient } from './v2-client.js';
 import { stopOwnedProcesses, stopProcess as stop } from './processes.js';
 
 export function testRestackRestart(boundary: string, edit = '') {
@@ -22,11 +22,33 @@ export function testRestackRestart(boundary: string, edit = '') {
     const initial = JSON.parse(await readFile(host.configFile, 'utf8'));
     const protocol = {
       ...initial,
-      manualIssues: [5],
       hold: boundary,
       reconcileReview: boundary === 'recovery-send',
     };
     await host.save(protocol);
+    const numbers = [3, 4];
+    const key = createHash('sha256').update(JSON.stringify(numbers)).digest('hex');
+    const directory = join(host.directory, 'joins', key);
+    const layers = [
+      { issue: 3, pr: 103, branch: 'D', prBase: 'B', commit: f.d, parent: git('rev-parse', 'B') },
+      { issue: 4, pr: 104, branch: 'C', prBase: 'A', commit: f.c, parent: git('rev-parse', 'A') },
+    ].map((layer) => ({
+      ...layer,
+      url: `https://github.com/rafaeltab/wallpaperdb/pull/${layer.pr}`,
+    }));
+    // Start the service with a join that was accepted before explicit planning.
+    await writeFile(join(directory, 'request.json'), JSON.stringify({ numbers }));
+    await writeFile(join(directory, 'seed.json'), JSON.stringify(layers));
+    await writeFile(
+      join(directory, 'boundary.json'),
+      JSON.stringify({
+        base: host.base,
+        prBase: 'main',
+        pin: host.base,
+        landed: [],
+      })
+    );
+
     const marker = join(host.directory, 'held');
     const release = join(host.directory, 'release');
     const releaseRetarget = join(host.directory, 'release-base');
@@ -113,19 +135,10 @@ exec ${quote(originalGit)} "$@"
     try {
       await ready();
       let heldOperation: string | undefined;
-      const client = factoryClient(origin);
-      const accepted = await client.start(5);
-      const commandStatus = async () => {
-        const receipt = await client.receipt(accepted.commandId).catch(() => undefined);
-        return receipt
-          ? JSON.stringify({ state: receipt.state, reasons: receipt.reasons })
-          : 'unavailable';
-      };
       const held = async () => expect(await readFile(marker, 'utf8')).toBe(boundary);
       const setupWait = { timeout: 20000, interval: 30 };
       if (checkPublicationSetup) {
         const members = [101, 102, 103, 104];
-        // The POST may reply before the scheduler continues its retained request.
         const stopped = () => child.exitCode !== null || child.signalCode !== null;
         let phase = 'retained join request';
         const waitForProgress = async <A>(name: string, check: () => Promise<A>) => {
@@ -179,7 +192,7 @@ exec ${quote(originalGit)} "$@"
               ].join(' ')
             );
           throw new Error(
-            `Waiting for ${phase}. Initial POST: ${await commandStatus()}. Factory exit: ${child.exitCode ?? child.signalCode ?? 'running'}. Recent fixture calls: ${tail.join(', ')}`,
+            `Waiting for ${phase}. Factory exit: ${child.exitCode ?? child.signalCode ?? 'running'}. Recent fixture calls: ${tail.join(', ')}`,
             { cause }
           );
         }
@@ -187,7 +200,7 @@ exec ${quote(originalGit)} "$@"
         try {
           await vi.waitFor(held, setupWait);
         } catch (cause) {
-          throw new Error(`Waiting for ${boundary}. Start command: ${await commandStatus()}`, {
+          throw new Error(`Waiting for retained join at ${boundary}`, {
             cause,
           });
         }

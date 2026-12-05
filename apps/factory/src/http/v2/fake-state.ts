@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type {
+  Action,
   EntityChange,
   FactoryV2Changes,
   FactoryV2Command,
@@ -83,6 +84,72 @@ function entityChanges(before: Tables, after: Tables): EntityChange[] {
     })),
     ...diff(before.plans, after.plans).map((change) => ({ table: 'plans' as const, ...change })),
   ];
+}
+
+function projectJobCommand(
+  { entities, meta }: Pick<FactoryV2Snapshot, 'entities' | 'meta'>,
+  targetId: Action['targetId'],
+  kind: 'resume' | 'cancel',
+  at: string,
+  version: string
+): Pick<FactoryV2Snapshot, 'entities' | 'meta'> & { result: FactoryV2CommandReceipt['result'] } {
+  const job = Object.values(entities.jobs).find((entry) => entry.id === targetId);
+  if (!job) throw new Error('Sample job target missing');
+  const resume = kind === 'resume';
+  const changedJob = {
+    ...job,
+    version,
+    cancelled: !resume,
+    occupiesCapacity: resume,
+    activity: resume ? 'implementing' : 'cancelled',
+    activityStartedAt: at,
+    execution: known(
+      {
+        runId: `demo-${version}`,
+        state: resume ? ('running' as const) : ('interrupted' as const),
+      },
+      at
+    ),
+    progress: 'Simulated command completed. No real thread was contacted.',
+  };
+  const nextEntities = {
+    ...entities,
+    jobs: { ...entities.jobs, [job.id]: changedJob },
+    items: Object.fromEntries(
+      Object.values(entities.items)
+        .filter((entry) => resume || !entry.jobIds.includes(job.id))
+        .map((entry): [string, WorkItem] => [
+          entry.id,
+          entry.jobIds.includes(job.id)
+            ? {
+                ...entry,
+                version,
+                status: {
+                  code: 'implementing',
+                  label: 'Implementing',
+                  active: true,
+                  since: at,
+                },
+                attention: { state: 'none', sourceIds: [factorySource] },
+              }
+            : entry,
+        ])
+    ),
+  };
+  const nextMeta = {
+    ...meta,
+    factory: {
+      ...meta.factory,
+      version,
+      concurrency: {
+        ...meta.factory.concurrency,
+        occupied:
+          meta.factory.concurrency.occupied +
+          (resume ? (job.occupiesCapacity ? 0 : 1) : job.occupiesCapacity ? -1 : 0),
+      },
+    },
+  };
+  return { entities: nextEntities, meta: nextMeta, result: { jobId: job.id } };
 }
 
 /** Process-local sample projection. Never calls a live factory port or provider. */
@@ -194,63 +261,13 @@ export function fakeState(epoch: string, now: () => number, historyLimit: number
       };
       result = { jobId: job.id };
     } else if (command.kind === 'resume' || command.kind === 'cancel') {
-      const job = Object.values(entities.jobs).find((entry) => entry.id === action.targetId);
-      if (!job) throw new Error('Sample job target missing');
-      const resume = command.kind === 'resume';
-      const changedJob = {
-        ...job,
-        version,
-        cancelled: !resume,
-        occupiesCapacity: resume,
-        activity: resume ? 'implementing' : 'cancelled',
-        activityStartedAt: at,
-        execution: known(
-          {
-            runId: `demo-${version}`,
-            state: resume ? ('running' as const) : ('interrupted' as const),
-          },
-          at
-        ),
-        progress: 'Simulated command completed. No real thread was contacted.',
-      };
-      entities = {
-        ...entities,
-        jobs: { ...entities.jobs, [job.id]: changedJob },
-        items: Object.fromEntries(
-          Object.values(entities.items)
-            .filter((entry) => resume || !entry.jobIds.includes(job.id))
-            .map((entry): [string, WorkItem] => [
-              entry.id,
-              entry.jobIds.includes(job.id)
-                ? {
-                    ...entry,
-                    version,
-                    status: {
-                      code: 'implementing',
-                      label: 'Implementing',
-                      active: true,
-                      since: at,
-                    },
-                    attention: { state: 'none', sourceIds: [factorySource] },
-                  }
-                : entry,
-            ])
-        ),
-      };
-      meta = {
-        ...meta,
-        factory: {
-          ...meta.factory,
-          version,
-          concurrency: {
-            ...meta.factory.concurrency,
-            occupied:
-              meta.factory.concurrency.occupied +
-              (resume ? (job.occupiesCapacity ? 0 : 1) : job.occupiesCapacity ? -1 : 0),
-          },
-        },
-      };
-      result = { jobId: job.id };
+      ({ entities, meta, result } = projectJobCommand(
+        snapshot,
+        action.targetId,
+        command.kind,
+        at,
+        version
+      ));
     } else {
       const id: PlanAttempt['id'] = `plan:${command.commandId}`;
       const attempt: PlanAttempt = {

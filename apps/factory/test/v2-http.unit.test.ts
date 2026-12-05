@@ -237,6 +237,33 @@ it('simulates start/resume/cancel without real workers, preserving consumed admi
     expect(Object.values(snapshot.entities.jobs).some((job) => job.cancelled)).toBe(true);
   }));
 
+it('cancels a demo recovery job without releasing capacity it does not occupy', () =>
+  contract(async (app) => {
+    const initial = await board(app);
+    const action = initial.entities.actions['action:cancel-1005'];
+    expect(initial.entities.jobs['job:1005'].occupiesCapacity).toBe(false);
+    expect(initial.entities.items['item:1005']).toBeDefined();
+    if (action.availability.state !== 'available') throw new Error('Missing recovery cancel');
+
+    const accepted = await submit(app, {
+      commandId: commandId(1),
+      actionId: action.id,
+      precondition: action.availability.precondition,
+      kind: 'cancel',
+      payload: {},
+    });
+    expect(accepted.statusCode).toBe(202);
+    const receipt = (
+      await app.inject(`/api/v2/commands/${commandId(1)}`)
+    ).json<FactoryV2CommandReceipt>();
+    expect(receipt).toMatchObject({ state: 'succeeded', result: { jobId: 'job:1005' } });
+
+    const current = await board(app);
+    expect(current.entities.items['item:1005']).toBeUndefined();
+    expect(current.meta.factory.concurrency).toEqual(initial.meta.factory.concurrency);
+    expect(current.meta.factory.admission).toEqual(initial.meta.factory.admission);
+  }));
+
 it('provides fake plan previews and self-contained plan detail without admitting work', () =>
   contract(async (app) => {
     const initial = await board(app);

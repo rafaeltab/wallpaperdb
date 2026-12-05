@@ -876,24 +876,13 @@ function suspension(
     const repaired = yield* adoptManualRepair(store, waiting, observation, control);
     if (repaired) return adoptedDelivery(repaired, observation);
     if (observation.question) {
-      const changed = changedPark(control, waiting, observation.question);
-      const run = retainedRunOrder(observation.run);
-      if (changed || replacesRunOrder(control.parked?.run, run))
-        yield* store.saveControl({
-          ...control,
-          revision: control.revision + 1,
-          parked: {
-            index: waiting.index,
-            run,
-            question: {
-              ...observation.question,
-              startedAt:
-                observation.question.startedAt ??
-                (changed ? undefined : control.parked?.question.startedAt),
-            },
-            closed: changed ? undefined : control.parked?.closed,
-          },
-        });
+      const update = controlForObservedQuestion(
+        control,
+        waiting,
+        observation.question,
+        observation.run
+      );
+      if (update) yield* store.saveControl(update);
       return {
         stage: waiting.stage,
         commit: waiting.commit,
@@ -920,6 +909,32 @@ function suspension(
     return undefined;
   });
 }
+
+function controlForObservedQuestion(
+  control: Control,
+  waiting: StageRequest,
+  question: NonNullable<Extract<Observation, { kind: 'found' }>['question']>,
+  observedRun: ObservedRun | undefined
+): Control | undefined {
+  const changed = changedPark(control, waiting, question);
+  const run = retainedRunOrder(observedRun);
+  if (!changed && !replacesRunOrder(control.parked?.run, run)) return undefined;
+  const previousPark = changed ? undefined : control.parked;
+  return {
+    ...control,
+    revision: control.revision + 1,
+    parked: {
+      index: waiting.index,
+      run,
+      question: {
+        ...question,
+        startedAt: question.startedAt ?? previousPark?.question.startedAt,
+      },
+      closed: previousPark?.closed,
+    },
+  };
+}
+
 function completedEvidence(evidence: StageEvidence | null): evidence is StageEvidence {
   return evidence?.accepted === true;
 }

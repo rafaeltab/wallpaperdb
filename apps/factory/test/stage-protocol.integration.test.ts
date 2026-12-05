@@ -852,7 +852,9 @@ it('observes paginated lineage in discovery order until a busy descendant', () =
       .filter(({ binary, args }) => binary === 't3' && args[0] === 'acp-mcp-call');
     const listCalls = calls.filter(({ args }) => args[1] === 't3_thread_list');
     expect(listCalls.map(({ args }) => JSON.parse(args[2]).cursor)).toEqual([undefined, 17]);
+    const firstList = calls.indexOf(listCalls[0]);
     const lastList = calls.lastIndexOf(listCalls[1]);
+    expect(calls.slice(firstList, lastList + 1)).toEqual(listCalls);
     expect(
       calls
         .slice(lastList + 1)

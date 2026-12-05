@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import type { Unavailable } from '../job/index.js';
 import { comparisonChanged, type PublishedRebase } from '../rebase/index.js';
-import type { ActionRecord, CiRepairAction } from './action-contract.js';
+import type { ActionRecord, CiFailureObservation, CiRepairAction } from './action-contract.js';
 import { failAction, repairComparison } from './action-plan.js';
 import type { ActionRunner } from './action-runner.js';
 import {
@@ -421,6 +421,30 @@ function recordFailure(
   return { plan: reopenRepairSource(updated, source), record: repaired };
 }
 
+function selectedSourceForLiveComparison(
+  selected: RepairSource | undefined,
+  live: NonNullable<SupersededObservation['live']>,
+  url: string
+): RepairSource | undefined {
+  if (
+    selected?.comparison.head === live.head &&
+    selected.comparison.target === live.target &&
+    selected.comparison.branch === live.branch &&
+    selected.comparison.url === url
+  )
+    return selected;
+  return undefined;
+}
+
+function applicableSupersededFailure(
+  { live, rawFailure }: SupersededObservation,
+  ignored: readonly string[]
+) {
+  if (!live || rawFailure?.head !== live.head) return undefined;
+  const checks = rawFailure.checks.filter((name) => !ignored.includes(name));
+  return checks.length ? { live, checks } : undefined;
+}
+
 function retainSupersededFailure(
   plan: readonly ActionRecord[],
   comparison: PublishedRebase,
@@ -428,20 +452,15 @@ function retainSupersededFailure(
   revision: number,
   ignored: readonly string[]
 ) {
-  const { live, rawFailure } = observation;
-  if (!live || rawFailure?.head !== live.head) return plan;
-  const checks = rawFailure.checks.filter((name) => !ignored.includes(name));
-  if (!checks.length) return plan;
+  const failure = applicableSupersededFailure(observation, ignored);
+  if (!failure) return plan;
+  const { live, checks } = failure;
   const { pr, url } = comparison;
   const identity = { pr, url, ...live };
   const selected = repairSources(plan).get(pr);
-  if (
-    selected?.comparison.head === live.head &&
-    selected.comparison.target === live.target &&
-    selected.comparison.branch === live.branch &&
-    selected.comparison.url === url
-  )
-    return recordFailure(plan, selected, { ...identity, checks }, revision, ignored).plan;
+  const matching = selectedSourceForLiveComparison(selected, live, url);
+  if (matching)
+    return recordFailure(plan, matching, { ...identity, checks }, revision, ignored).plan;
 
   const source = knownRepairSource(plan, identity);
   if (!source) return plan;
@@ -449,17 +468,13 @@ function retainSupersededFailure(
   return retainPublicationFailure(plan, source, checks, revision, witness);
 }
 
-function retainPublicationFailure(
+function updatedPublicationFailures(
   plan: readonly ActionRecord[],
-  source: RepairSource,
+  publication: Extract<ActionRecord, { state: 'published' }>,
+  { pr, head }: Pick<PublishedRebase, 'pr' | 'head'>,
   checks: readonly string[],
-  revision: number,
-  witness: ActionRecord | undefined
-) {
-  if (!checks.length && witness?.ciPassProbe === undefined) return plan;
-  const publication = plan.find((record) => record.action.id === source.id);
-  if (publication?.state !== 'published') return plan;
-  const { pr, head } = source.comparison;
+  revision: number
+): readonly CiFailureObservation[] | undefined {
   const history = publication.observedFailures ?? [];
   const previous = history.find((failure) => failure.head === head);
   const priorChecks = previous
@@ -472,20 +487,38 @@ function retainPublicationFailure(
       )
     : [];
   const combined = [...new Set([...priorChecks, ...checks])];
-  const added = combined.length !== priorChecks.length;
-  if (!added && witness?.ciPassProbe === undefined) return plan;
+  if (combined.length === priorChecks.length) return undefined;
+  return [
+    ...history.filter((failure) => failure.head !== head),
+    { head, checks: combined, observedRevision: revision },
+  ];
+}
+
+function retainPublicationFailure(
+  plan: readonly ActionRecord[],
+  source: RepairSource,
+  checks: readonly string[],
+  revision: number,
+  witness: ActionRecord | undefined
+) {
+  const hasWitnessProbe = witness?.ciPassProbe !== undefined;
+  if (!checks.length && !hasWitnessProbe) return plan;
+  const publication = plan.find((record) => record.action.id === source.id);
+  if (publication?.state !== 'published') return plan;
+  const observedFailures = updatedPublicationFailures(
+    plan,
+    publication,
+    source.comparison,
+    checks,
+    revision
+  );
+  if (!observedFailures && !hasWitnessProbe) return plan;
 
   // Preserve the observations even when they cannot redirect the selected comparison.
   return plan.map((record) => {
     const updated = record === witness ? { ...record, ciPassProbe: undefined } : record;
-    return added && updated.state === 'published' && record === publication
-      ? {
-          ...updated,
-          observedFailures: [
-            ...history.filter((failure) => failure.head !== head),
-            { head, checks: combined, observedRevision: revision },
-          ],
-        }
+    return observedFailures && updated.state === 'published' && record === publication
+      ? { ...updated, observedFailures }
       : updated;
   });
 }

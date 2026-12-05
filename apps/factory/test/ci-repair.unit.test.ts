@@ -2,6 +2,7 @@ import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { Unavailable } from '../src/capabilities/job/index.js';
 import {
+  ciFailureEvidence,
   ciRepairChecks,
   type ActionRecord,
   currentCiRepairComparisons,
@@ -319,4 +320,68 @@ it('uses the revision saved during failed verification even when the evidence is
 
   expect(retained).toEqual({ state: updated, record: undefined, launchChecks: [] });
   expect(await Effect.runPromise(store.read())).toEqual(updated);
+});
+
+it('retains fresh failure evidence without reviving checks covered by a later pass', async () => {
+  const store = controlledScheduleStore();
+  const initial = await Effect.runPromise(store.read());
+  const [covered, stillFailing, fresh] = passingChecks;
+  const failure = { ...comparison, checks: [fresh] };
+  const olderRevision = initial.revision + 1;
+  const older = {
+    ...publication('older', olderRevision, failure),
+    observedFailures: [
+      { head: failure.head, checks: [covered, stillFailing], observedRevision: olderRevision },
+      { head: advancedHead, checks: [audit], observedRevision: olderRevision },
+    ],
+  };
+  const retargeted = publication('retargeted', olderRevision + 1, {
+    ...failure,
+    target: 'base-b',
+  });
+  const passingRevision = olderRevision + 2;
+  const passed: ActionRecord = {
+    ...retargeted,
+    action: {
+      kind: 'ci-repair',
+      id: 'passed',
+      pr: failure.pr,
+      head: failure.head,
+      dependsOn: [retargeted.action.id],
+      reason: 'CI passed',
+    },
+    publishedRevision: passingRevision,
+    result: { ...retargeted.result, passingChecks: [covered] },
+  };
+  const savedActions = [older, retargeted, passed];
+  for (const [index, record] of savedActions.entries()) {
+    expect(
+      await Effect.runPromise(
+        store.save({
+          ...initial,
+          revision: record.publishedRevision ?? 0,
+          actions: savedActions.slice(0, index + 1),
+        })
+      )
+    ).toBe(true);
+  }
+
+  const retained = await Effect.runPromise(
+    retainCiFailure(store, failure, { verifyCurrent: Effect.succeed(false) })
+  );
+  const actions = retained.state.actions ?? [];
+  expect(retained.record).toBeUndefined();
+  expect(retained.launchChecks).toEqual([]);
+  expect(currentCiRepairComparisons(actions)).toEqual(currentCiRepairComparisons(savedActions));
+  expect(actions[1]).toBe(retargeted);
+  expect(actions[2]).toEqual(passed);
+  expect(ciFailureEvidence(actions)).toEqual([
+    { pr: failure.pr, head: advancedHead, checks: [audit], recordedRevision: olderRevision },
+    {
+      pr: failure.pr,
+      head: failure.head,
+      checks: [stillFailing, fresh],
+      recordedRevision: passingRevision + 1,
+    },
+  ]);
 });

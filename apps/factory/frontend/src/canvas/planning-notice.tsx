@@ -86,6 +86,7 @@ export function PlanningNotice({
     </>
   );
   const disabled = !unseen || factory.commandsBlocked || action?.availability.state !== 'available';
+  const { heading, pauseGuidance, pendingNotices } = planningNoticeGuidance(state, unseen);
   return (
     <section
       className={`cc-planning-notice ${unseen ? 'cc-planning-unseen' : ''}`}
@@ -99,28 +100,13 @@ export function PlanningNotice({
       >
         <span key={announcement.key}>{announcement.text}</span>
       </div>
-      <h2 id="planning-notice-heading">
-        {unseen ? 'Planning needs attention' : 'Seen planning failures'}
-      </h2>
+      <h2 id="planning-notice-heading">{heading}</h2>
       <p>
         Consecutive automatic model deadline failures: {state.consecutiveModelDeadlineFailures} of{' '}
         {state.maximumAttempts}.
       </p>
-      {state.consecutiveModelDeadlineFailures === state.maximumAttempts && (
-        <p>
-          The factory paused after three automatic model deadline failures.{' '}
-          {state.pendingNoticeCount > 0
-            ? 'Acknowledge the failures, then use Resume separately to begin a fresh cycle.'
-            : 'Failures have been acknowledged. Use Resume separately to begin a fresh cycle.'}{' '}
-          Existing ownership and admission checks still apply.
-        </p>
-      )}
-      {state.pendingNoticeCount > 1 && (
-        <p>
-          {state.pendingNoticeCount} pending planning failure notices. Showing the oldest unseen
-          notice.
-        </p>
-      )}
+      {pauseGuidance}
+      {pendingNotices}
       {unseen ? (
         details
       ) : (
@@ -148,4 +134,25 @@ export function PlanningNotice({
       )}
     </section>
   );
+}
+
+function planningNoticeGuidance(state: Board['meta']['factory']['planning'], unseen: boolean) {
+  return {
+    heading: unseen ? 'Planning needs attention' : 'Seen planning failures',
+    pauseGuidance: state.consecutiveModelDeadlineFailures === state.maximumAttempts && (
+      <p>
+        The factory paused after three automatic model deadline failures.{' '}
+        {state.pendingNoticeCount > 0
+          ? 'Acknowledge the failures, then use Resume separately to begin a fresh cycle.'
+          : 'Failures have been acknowledged. Use Resume separately to begin a fresh cycle.'}{' '}
+        Existing ownership and admission checks still apply.
+      </p>
+    ),
+    pendingNotices: state.pendingNoticeCount > 1 && (
+      <p>
+        {state.pendingNoticeCount} pending planning failure notices. Showing the oldest unseen
+        notice.
+      </p>
+    ),
+  };
 }

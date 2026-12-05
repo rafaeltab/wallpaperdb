@@ -19,6 +19,7 @@ import {
 } from '../../src/http/index.js';
 import { requireFixture } from '../../test/fixtures/required.js';
 import { FactoryApp } from '../src/canvas/app.js';
+import { Icon } from '../src/canvas/canvas-presentation.js';
 import { FactoryClient } from '../src/canvas/client.js';
 import { useFactory } from '../src/canvas/use-factory.js';
 const json = (value: unknown) =>
@@ -1086,6 +1087,21 @@ it.each(['same action', 'different action ID', 'different action version', 'no h
       expect(screen.queryByRole('button', { name: 'Start selected issue' })).toBeNull();
       expect(commands).toEqual([]);
     }
+  }
+);
+
+it.each(['constructor', 'toString', '__proto__'])(
+  'uses the hidden fallback icon for %s',
+  (kind) => {
+    const { container } = render(<Icon kind={kind} />);
+    const icon = container.querySelector('svg[aria-hidden="true"]');
+    expect(icon).not.toBeNull();
+    expect(
+      Array.from(icon?.children ?? [], (child) => [child.localName, child.getAttribute('r')])
+    ).toEqual([
+      ['circle', '9'],
+      ['circle', '2'],
+    ]);
   }
 );
 

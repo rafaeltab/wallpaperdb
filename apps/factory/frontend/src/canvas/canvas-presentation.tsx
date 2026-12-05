@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, type ReactElement, useContext } from 'react';
 import type { CheckGroup, ReviewSummary, User } from '../../../src/http/index.js';
 import type { CanvasData, CanvasItem as Item } from './view-model.js';
 import type { TitleMode } from './geometry-types.js';
@@ -33,6 +33,75 @@ export function statusAppearance(status: string) {
   if (normalized === 'cancelled') return { className: 'cc-muted', color: '#777786' };
   return { className: 'cc-amber', color: '#d4b17d' };
 }
+const outlinedIconBodies: ReadonlyMap<string, ReactElement> = new Map([
+  [
+    'passed',
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m8 12 3 3 5-6" />
+    </>,
+  ],
+  [
+    'failed',
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m9 9 6 6m0-6-6 6" />
+    </>,
+  ],
+  [
+    'running',
+    <>
+      <circle cx="12" cy="12" r="9" strokeDasharray="23 10" />
+      <path d="M12 7v5l3 2" />
+    </>,
+  ],
+  [
+    'gear',
+    <>
+      <path d="m9 3-1 3-3 1-2 3 2 2-1 3 3 2 1 3h4l2-2 3 1 3-3-1-3 2-2-2-3-3-1-1-3Z" />
+      <circle cx="12" cy="12" r="3" />
+    </>,
+  ],
+  [
+    'thread',
+    <>
+      <rect x="3" y="4" width="18" height="13" rx="3" />
+      <path d="m7 17-1 4 6-4M7 9h10m-10 4h6" />
+    </>,
+  ],
+  ['restack', <path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6" />],
+  ['fit', <path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6" />],
+  [
+    'eye',
+    <>
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+      <circle cx="12" cy="12" r="3" />
+    </>,
+  ],
+  [
+    'attention',
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v6m0 4h.01" />
+    </>,
+  ],
+  ['play', <path d="m8 5 11 7-11 7Z" fill="currentColor" stroke="none" />],
+  [
+    'stop',
+    <>
+      <path d="M8 3h8l5 5v8l-5 5H8l-5-5V8Z" />
+      <rect x="8" y="8" width="8" height="8" rx=".5" fill="currentColor" stroke="none" />
+    </>,
+  ],
+  ['collapse', <path d="m6 4 6 6 6-6m-12 16 6-6 6 6" strokeWidth="2.4" />],
+  ['expand', <path d="m6 9 6-6 6 6m-12 6 6 6 6-6" strokeWidth="2.4" />],
+]);
+const fallbackIconBody = (
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="12" cy="12" r="2" />
+  </>
+);
 export function Icon({ kind, size = 14 }: { kind: string; size?: number }) {
   if (kind === 'pr' || kind === 'draft-pr')
     return (
@@ -60,62 +129,7 @@ export function Icon({ kind, size = 14 }: { kind: string; size?: number }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {kind === 'passed' ? (
-        <>
-          <circle cx="12" cy="12" r="9" />
-          <path d="m8 12 3 3 5-6" />
-        </>
-      ) : kind === 'failed' ? (
-        <>
-          <circle cx="12" cy="12" r="9" />
-          <path d="m9 9 6 6m0-6-6 6" />
-        </>
-      ) : kind === 'running' ? (
-        <>
-          <circle cx="12" cy="12" r="9" strokeDasharray="23 10" />
-          <path d="M12 7v5l3 2" />
-        </>
-      ) : kind === 'gear' ? (
-        <>
-          <path d="m9 3-1 3-3 1-2 3 2 2-1 3 3 2 1 3h4l2-2 3 1 3-3-1-3 2-2-2-3-3-1-1-3Z" />
-          <circle cx="12" cy="12" r="3" />
-        </>
-      ) : kind === 'thread' ? (
-        <>
-          <rect x="3" y="4" width="18" height="13" rx="3" />
-          <path d="m7 17-1 4 6-4M7 9h10m-10 4h6" />
-        </>
-      ) : kind === 'restack' ? (
-        <path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6" />
-      ) : kind === 'fit' ? (
-        <path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6" />
-      ) : kind === 'eye' ? (
-        <>
-          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-          <circle cx="12" cy="12" r="3" />
-        </>
-      ) : kind === 'attention' ? (
-        <>
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 7v6m0 4h.01" />
-        </>
-      ) : kind === 'play' ? (
-        <path d="m8 5 11 7-11 7Z" fill="currentColor" stroke="none" />
-      ) : kind === 'stop' ? (
-        <>
-          <path d="M8 3h8l5 5v8l-5 5H8l-5-5V8Z" />
-          <rect x="8" y="8" width="8" height="8" rx=".5" fill="currentColor" stroke="none" />
-        </>
-      ) : kind === 'collapse' ? (
-        <path d="m6 4 6 6 6-6m-12 16 6-6 6 6" strokeWidth="2.4" />
-      ) : kind === 'expand' ? (
-        <path d="m6 9 6-6 6 6m-12 6 6 6 6-6" strokeWidth="2.4" />
-      ) : (
-        <>
-          <circle cx="12" cy="12" r="9" />
-          <circle cx="12" cy="12" r="2" />
-        </>
-      )}
+      {outlinedIconBodies.get(kind) ?? fallbackIconBody}
     </svg>
   );
 }

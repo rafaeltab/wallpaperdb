@@ -673,6 +673,18 @@ function retainChangedHeadFailure(
 
 type RepairFailureScope = { source: RepairSource; verifiedAction?: string };
 
+function matchesScopedFailureComparison(
+  { pr, url, branch, target }: PublishedRebase,
+  failure: ObservedCiFailure
+) {
+  return (
+    pr === failure.pr &&
+    url === failure.url &&
+    branch === failure.branch &&
+    target === failure.target
+  );
+}
+
 function matchesFailureHead(source: RepairSource, failure: ObservedCiFailure) {
   const { pr, url, branch, head } = source.comparison;
   return (
@@ -687,14 +699,8 @@ function retainScopedFailure(
   revision: number,
   { source, verifiedAction }: RepairFailureScope
 ) {
-  const { pr, head, url, branch, target } = source.comparison;
-  if (
-    failure.pr !== pr ||
-    failure.url !== url ||
-    failure.branch !== branch ||
-    failure.target !== target
-  )
-    return plan;
+  if (!matchesScopedFailureComparison(source.comparison, failure)) return plan;
+  const { pr, head } = source.comparison;
   const matchingHead = selected && matchesFailureHead(selected, failure) ? selected : undefined;
   const witness = matchingHead && probeRecord(plan, matchingHead);
   if (verifiedAction && failure.head !== head) {

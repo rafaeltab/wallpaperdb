@@ -3,7 +3,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Checks } from '../src/canvas/presentation.js';
 import { expect, it } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot, type WorkItem } from '../../src/http/index.js';
-import { related } from '../src/canvas/model.js';
 import { createCanvasProjection } from '../src/canvas/view-model.js';
 import { canvasLayout, relationshipHighlights } from '../src/canvas/geometry.js';
 import { scenarioBoard } from './fixtures/canvas/board.js';
@@ -197,8 +196,6 @@ it('places each authoritative work item once and stacks tip above base', async (
     (i) => i.subject.kind === 'issue' && i.subject.issueId === 'issue:1007'
   );
   if (!blocked) throw new Error('Expected blocked candidate');
-  expect([...related(board, blocked, 'prerequisites')]).toEqual(['item:1002']);
-  expect(related(board, blocked, 'prerequisites').has(blocked.id)).toBe(false);
   expect(graph.connections).toContainEqual({
     source: graph.boxes.find((b) => b.item.item.id === 'item:1002')?.id,
     target: graph.boxes.find((b) => b.item.item.id === blocked.id)?.id,
@@ -326,14 +323,24 @@ it('packs sibling issues into two lanes inside their parent namespace', async ()
   expect(Math.abs(left.x - right.x)).toBeGreaterThanOrEqual(left.width);
 });
 it('highlights verified PR-base relationships in the selected direction', async () => {
-  const board = await sample();
-  expect([...related(board, board.entities.items['item:1004'], 'prerequisites')]).toEqual([
-    'item:1003',
-  ]);
-  expect([...related(board, board.entities.items['item:1003'], 'dependants')]).toEqual([
-    'item:1004',
-  ]);
-  expect(related(board, board.entities.items['item:1004'], 'dependants').size).toBe(0);
+  const model = createCanvasProjection()(await sample());
+  const base = model.items.find((item) => item.item.id === 'item:1003');
+  const tip = model.items.find((item) => item.item.id === 'item:1004');
+  if (!base || !tip) throw new Error('Expected both PR cards');
+  const highlights = (active: number, direction: 'prerequisites' | 'dependants') =>
+    relationshipHighlights(
+      active,
+      model.selectionConnections ?? model.connections,
+      model.parentOf,
+      model.parentIds,
+      'direct',
+      direction,
+      model.selectionContextIds
+    );
+
+  expect([...highlights(tip.id, 'prerequisites').prerequisites]).toEqual([base.id]);
+  expect([...highlights(base.id, 'dependants').dependants]).toEqual([tip.id]);
+  expect(highlights(tip.id, 'dependants').dependants.size).toBe(0);
 });
 
 it('keeps opaque work identities stable across snapshots and separate from displayed GitHub numbers', async () => {

@@ -67,36 +67,47 @@ export async function t3Subscription(config: {
           })
         );
     });
+
+    function parseKnownChunk(message: z.infer<typeof frame>) {
+      const value = chunk.parse(message);
+      if (!config.requests.some((request) => request.id === value.requestId))
+        throw new Error('Unknown T3 observation stream');
+      return value;
+    }
+
+    function applyOnceExit(message: z.infer<typeof frame>) {
+      const request = config.requests.find((request) => request.id === message.requestId);
+      const success = z
+        .object({ _tag: z.literal('Success'), value: z.unknown() })
+        .safeParse(message.exit);
+      if (request?.once && success.success) {
+        return config.apply(request.id, [success.data.value]);
+      }
+      throw new Error('T3 observation subscription ended', { cause: message.exit ?? message });
+    }
+
     socket.addEventListener('message', (event) => {
       if (finished) return;
       pending = pending.then(async () => {
         const decoded: unknown = JSON.parse(z.string().parse(event.data));
         for (const raw of Array.isArray(decoded) ? decoded : [decoded]) {
           const message = frame.parse(raw);
-          if (message._tag === 'Ping') {
-            socket.send(JSON.stringify({ _tag: 'Pong' }));
-            continue;
-          }
-          if (message._tag === 'Chunk') {
-            const value = chunk.parse(message);
-            if (!config.requests.some((request) => request.id === value.requestId))
-              throw new Error('Unknown T3 observation stream');
-            await config.apply(value.requestId, value.values);
-            if (!finished && socket.readyState === WebSocket.OPEN)
-              socket.send(JSON.stringify({ _tag: 'Ack', requestId: value.requestId }));
-          } else if (message._tag === 'Exit' || message._tag === 'Defect') {
-            const request = config.requests.find((request) => request.id === message.requestId);
-            const success = z
-              .object({ _tag: z.literal('Success'), value: z.unknown() })
-              .safeParse(message.exit);
-            if (request?.once && success.success) {
-              await config.apply(request.id, [success.data.value]);
-              finish();
-              continue;
+          switch (message._tag) {
+            case 'Ping':
+              socket.send(JSON.stringify({ _tag: 'Pong' }));
+              break;
+            case 'Chunk': {
+              const value = parseKnownChunk(message);
+              await config.apply(value.requestId, value.values);
+              if (!finished && socket.readyState === WebSocket.OPEN)
+                socket.send(JSON.stringify({ _tag: 'Ack', requestId: value.requestId }));
+              break;
             }
-            throw new Error('T3 observation subscription ended', {
-              cause: message.exit ?? message,
-            });
+            case 'Exit':
+            case 'Defect':
+              await applyOnceExit(message);
+              finish();
+              break;
           }
         }
       });

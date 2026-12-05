@@ -338,9 +338,9 @@ it('highlights verified PR-base relationships in the selected direction', async 
       model.selectionContextIds
     );
 
-  expect([...highlights(tip.id, 'prerequisites').prerequisites]).toEqual([base.id]);
-  expect([...highlights(base.id, 'dependants').dependants]).toEqual([tip.id]);
-  expect(highlights(tip.id, 'dependants').dependants.size).toBe(0);
+  expect(highlights(tip.id, 'prerequisites').related).toEqual(new Set([base.id, tip.id]));
+  expect(highlights(base.id, 'dependants').related).toEqual(new Set([base.id, tip.id]));
+  expect(highlights(tip.id, 'dependants').related).toEqual(new Set([tip.id]));
 });
 
 it('keeps opaque work identities stable across snapshots and separate from displayed GitHub numbers', async () => {

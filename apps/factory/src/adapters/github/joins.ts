@@ -56,6 +56,9 @@ const recoveryAnswer = z.object({
   text: z.string(),
   startedAt: z.number().finite().optional(),
 });
+function restackActivityStartedAt(value: unknown) {
+  return z.object({ startedAt: z.number().finite() }).optional().parse(value)?.startedAt;
+}
 type Layer = z.infer<typeof layer>;
 type Intent = z.infer<typeof intent>;
 type RepairAuthority = { request: StageRequest; evidence: StageEvidence };
@@ -408,23 +411,20 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     return stateConnection(dir, (db, namespace) =>
       db.transaction((tx) => {
         const name = `restack-activity-${generation}-${item.issue}.json`;
-        const saved = z
-          .object({ startedAt: z.number().finite() })
-          .optional()
-          .parse(
-            tx
-              .select({ value: records.value })
-              .from(records)
-              .where(and(eq(records.namespace, namespace), eq(records.name, name)))
-              .get()?.value
-          );
+        const startedAt = restackActivityStartedAt(
+          tx
+            .select({ value: records.value })
+            .from(records)
+            .where(and(eq(records.namespace, namespace), eq(records.name, name)))
+            .get()?.value
+        );
         const value = {
           issue: item.issue,
           pr: item.url,
           phase,
           active: phase !== 'waiting-capacity',
           progress: `Restack ${phase}`,
-          startedAt: saved?.startedAt ?? Date.now(),
+          startedAt: startedAt ?? Date.now(),
         };
         tx.insert(records)
           .values({ namespace, name, value })
@@ -2366,15 +2366,12 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const settled = operation && (await read(dir, completionName(operation)));
     return {
       ...progress,
-      startedAt: z
-        .object({ startedAt: z.number().finite() })
-        .optional()
-        .parse(
-          (await read(
-            dir,
-            `restack-activity-${operation?.generation ?? 'initial'}-${item.issue}.json`
-          )) ?? undefined
-        )?.startedAt,
+      startedAt: restackActivityStartedAt(
+        (await read(
+          dir,
+          `restack-activity-${operation?.generation ?? 'initial'}-${item.issue}.json`
+        )) ?? undefined
+      ),
       issue: item.issue,
       pr: item.url,
       phase: verified ? ('complete' as const) : progress.phase,

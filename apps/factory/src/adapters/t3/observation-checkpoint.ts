@@ -20,21 +20,17 @@ export function decodeObservation(checkpoint: ObservationCheckpoint): unknown {
     })
     .safeParse(value);
   if (!header.success) return value;
-  if ((checkpoint.entities?.length ?? 0) !== header.data.count)
-    throw new Error('Incomplete retained T3 entity set');
-  if (header.data.format === 'list-1')
-    return (checkpoint.entities ?? []).map((item) => JSON.parse(item.value));
-  const result: Record<string, unknown> = { thread: header.data.thread };
-  for (const key of collections) result[key] = [];
+  const entities = checkpoint.entities ?? [];
+  if (entities.length !== header.data.count) throw new Error('Incomplete retained T3 entity set');
+  if (header.data.format === 'list-1') return entities.map((item) => JSON.parse(item.value));
   const arrays = new Map<string, unknown[]>(collections.map((key) => [key, []]));
-  for (const item of checkpoint.entities ?? []) {
+  for (const item of entities) {
     const [collection] = z.tuple([z.string(), z.string()]).parse(JSON.parse(item.id));
     const values = arrays.get(collection);
     if (!values) throw new Error('Unknown retained T3 collection');
     values.push(JSON.parse(item.value));
   }
-  for (const [key, values] of arrays) result[key] = values;
-  return result;
+  return { thread: header.data.thread, ...Object.fromEntries(arrays) };
 }
 
 /** Encode opaque entity deltas; unchanged history does not reach SQLite again. */

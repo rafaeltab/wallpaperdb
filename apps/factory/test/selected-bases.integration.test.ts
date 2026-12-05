@@ -286,6 +286,22 @@ it.each(['factory/pr-591', 'release/2.0+hotfix'])(
       });
       passed = false;
 
+      // The issue records only the oldest commit in this two-rebase lineage.
+      const intermediateAssertion = { issue: 573, pr: 591, commit: intervening };
+      const twoRebases = {
+        ...configuration,
+        managedRebases: Effect.succeed([{ ...simple, head: intervening }, replay]),
+        prerequisites: [intermediateAssertion],
+      };
+      expect(await read(twoRebases)).toMatchObject({
+        blockersReady: true,
+        prerequisite: { base: head },
+      });
+      const unrecordedReview = { ...intermediateAssertion, reviewedCommit: head };
+      expect(await read({ ...twoRebases, prerequisites: [unrecordedReview] })).toMatchObject({
+        blockersReady: false,
+      });
+
       failure = true;
       expect(await read()).toMatchObject({ blockersReady: false });
       ignored = ['Advisory check'];

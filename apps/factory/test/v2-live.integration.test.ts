@@ -2251,6 +2251,67 @@ async function liveBoard(config: BoardFixture) {
   };
 }
 
+it('keeps project evidence independent of rich issue metadata', async () => {
+  const { issueObservation } = await import('./fixtures/v2.js');
+  const assignee = {
+    id: 'U1',
+    login: 'contributor',
+    name: null,
+    avatarUrl: null,
+    url: 'https://github.com/contributor',
+  };
+  const board = await boardCapability({
+    scopeId: 'issue-metadata-authority',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [
+            issueObservation(1, {
+              assignees: [assignee.login],
+              assigneeDetails: [assignee],
+            }),
+            issueObservation(2, {
+              candidate: false,
+              assignees: [assignee.login],
+              assigneeDetails: undefined,
+              labels: ['unconfirmed'],
+              labelDetails: [{ id: 'L2', name: 'unconfirmed', color: 'abcdef' }],
+              projectStatus: 'Backlog',
+              projectDetails: {
+                projectId: 'P1',
+                status: { id: 'S2', name: 'Backlog', rank: null },
+                priority: null,
+                size: null,
+              },
+            }),
+          ],
+          pullRequests: [],
+        },
+      },
+    },
+  });
+
+  const { issues, users, labels } = board.snapshot().entities;
+  expect(issues['issue:rafaeltab/wallpaperdb/1'].metadata).toMatchObject({
+    state: 'known',
+    value: { assigneeIds: ['user:U1'], labelIds: ['label:L1'] },
+  });
+  expect(users['user:U1']).toMatchObject({ login: 'contributor' });
+  expect(labels['label:L1']).toMatchObject({ name: 'ready-for-agent' });
+  expect(issues['issue:rafaeltab/wallpaperdb/2']).toMatchObject({
+    metadata: { state: 'unknown', reason: 'Rich GitHub metadata has not been observed.' },
+    project: {
+      state: 'known',
+      value: { projectId: 'P1', status: { id: 'S2', name: 'Backlog', rank: null } },
+    },
+  });
+  expect(labels['label:L2']).toBeUndefined();
+});
+
 it('searches the local issue index with generation-bound pages and publishes advisory plan details', async () => {
   const { issueObservation } = await import('./fixtures/v2.js');
   const input = {

@@ -342,6 +342,44 @@ function destinationPort(target: Rect, right: boolean, incoming: Edge[], edge: E
       };
 }
 
+function indexNodes(nodes: Rect[]): Map<number, Rect> {
+  const nodeById = new Map<number, Rect>();
+  for (const node of nodes) if (!nodeById.has(node.id)) nodeById.set(node.id, node);
+  return nodeById;
+}
+
+function groupEdgesByPosition(
+  edges: Edge[],
+  physicalKeys: ReadonlyMap<number, string>,
+  outgoingByPosition: Map<string, Edge[]>,
+  incomingByPosition: Map<string, Edge[]>
+) {
+  for (const edge of edges) {
+    for (const [id, positions] of [
+      [edge.source, outgoingByPosition],
+      [edge.target, incomingByPosition],
+    ] as const) {
+      const key = physicalKeys.get(id);
+      if (key === undefined) continue;
+      const group = positions.get(key);
+      if (group) group.push(edge);
+      else positions.set(key, [edge]);
+    }
+  }
+}
+
+function reserveTerminals(
+  ports: readonly ({ from: Point; start: Point; end: Point; to: Point } | undefined)[],
+  remember: (a: Point, b: Point) => void
+) {
+  // Reserve every terminal before routing, so later ports cannot land on an earlier run.
+  for (const port of ports)
+    if (port) {
+      remember(port.from, port.start);
+      remember(port.end, port.to);
+    }
+}
+
 /** A session retains only the preceding completed scene's validated search footprints. */
 export function createCanvasRouter() {
   type Cached = { signatures: string[]; link: CanvasRoute };
@@ -352,25 +390,13 @@ export function createCanvasRouter() {
     width: number,
     height: number
   ): Generator<CanvasRoute> {
-    const nodeById = new Map<number, Rect>();
-    for (const node of nodes) if (!nodeById.has(node.id)) nodeById.set(node.id, node);
+    const nodeById = indexNodes(nodes);
     const physicalKeys = new Map(
       [...nodeById].map(([id, node]) => [id, `${node.x}:${node.y}:${node.width}:${node.height}`])
     );
     const outgoingByPosition = new Map<string, Edge[]>(),
       incomingByPosition = new Map<string, Edge[]>();
-    for (const edge of edges) {
-      for (const [id, positions] of [
-        [edge.source, outgoingByPosition],
-        [edge.target, incomingByPosition],
-      ] as const) {
-        const key = physicalKeys.get(id);
-        if (key === undefined) continue;
-        const group = positions.get(key);
-        if (group) group.push(edge);
-        else positions.set(key, [edge]);
-      }
-    }
+    groupEdgesByPosition(edges, physicalKeys, outgoingByPosition, incomingByPosition);
     const occupiedLines = new Map<string, { min: number; max: number }[]>();
     const remember = (a: Point, b: Point) => {
       const h = a.y === b.y,
@@ -399,12 +425,7 @@ export function createCanvasRouter() {
         end = b.header ? { x: to.x + (right ? 20 : -20), y: to.y } : { x: to.x, y: to.y + 20 };
       return { a, b, from, to, start, end };
     });
-    // Reserve every terminal before routing, so later ports cannot land on an earlier run.
-    for (const port of ports)
-      if (port) {
-        remember(port.from, port.start);
-        remember(port.end, port.to);
-      }
+    reserveTerminals(ports, remember);
     const nextCache = new Map<string, Cached>();
     for (const [index, edge] of edges.entries()) {
       const port = ports[index];

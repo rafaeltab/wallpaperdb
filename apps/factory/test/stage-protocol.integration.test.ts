@@ -814,6 +814,54 @@ it('traverses a completed child to reject an active grandchild and rejects missi
     });
     expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toBeNull();
   }));
+it('observes paginated lineage in discovery order until a busy descendant', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const root = request.threadId;
+    await host.save({
+      overrides: { status: 'completed' },
+      messages: [instruction(intent, request), response(intent, host.base)],
+      lineagePages: {
+        first: {
+          threads: [
+            { threadId: root, parentThreadId: null },
+            { threadId: 'early-leaf', parentThreadId: 'parent' },
+          ],
+          nextCursor: 17,
+        },
+        17: {
+          threads: [
+            { threadId: 'parent', parentThreadId: root },
+            { threadId: 'second-leaf', parentThreadId: 'parent' },
+            { threadId: 'sibling', parentThreadId: root },
+            { threadId: 'late-leaf', parentThreadId: 'early-leaf' },
+          ],
+          nextCursor: null,
+        },
+      },
+      descendantSnapshots: {
+        parent: { blockedOnThreadWait: true },
+        'early-leaf': { status: 'running' },
+      },
+    });
+    const start = (await host.calls()).length;
+
+    expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toBeNull();
+
+    const calls = (await host.calls())
+      .slice(start)
+      .filter(({ binary, args }) => binary === 't3' && args[0] === 'acp-mcp-call');
+    const listCalls = calls.filter(({ args }) => args[1] === 't3_thread_list');
+    expect(listCalls.map(({ args }) => JSON.parse(args[2]).cursor)).toEqual([undefined, 17]);
+    const lastList = calls.lastIndexOf(listCalls[1]);
+    expect(
+      calls
+        .slice(lastList + 1)
+        .filter(({ args }) => args[1] === 't3_thread_read')
+        .map(({ args }) => JSON.parse(args[2]))
+        .filter(({ view }) => view === 'activity')
+        .map(({ threadId }) => threadId)
+    ).toEqual([root, 'parent', 'second-leaf', 'sibling', 'early-leaf']);
+  }));
 it.each(['message', 'user_input_request'])(
   'keeps pending %s activity busy even without an active run',
   (type) =>

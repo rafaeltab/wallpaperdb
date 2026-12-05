@@ -376,6 +376,13 @@ export async function runProtocol(
       process.exit(0);
     }
     if (args[0] === 'acp-mcp-call' && args[1] === 't3_thread_list') {
+      if (config.lineagePages) {
+        const { cursor } = JSON.parse(args[2]);
+        const page = config.lineagePages[cursor ?? 'first'];
+        if (!page) throw new Error('Unexpected lineage cursor');
+        console.log(JSON.stringify({ structuredContent: page }));
+        process.exit(0);
+      }
       const resources = readdirSync(config.directory)
         .filter((name) => /^resource(?:-.*)?\.json$/.test(name))
         .map((name) => ({

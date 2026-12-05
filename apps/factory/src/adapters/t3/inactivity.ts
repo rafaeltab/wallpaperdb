@@ -51,13 +51,8 @@ export async function inactiveLineage(
     cursors.add(page.nextCursor);
     cursor = page.nextCursor;
   }
-  if (!threads.some((t) => t.threadId === root)) return 'busy';
-  const owners = new Set([root]);
-  for (let size = -1; size !== owners.size; ) {
-    size = owners.size;
-    for (const child of threads)
-      if (child.parentThreadId && owners.has(child.parentThreadId)) owners.add(child.threadId);
-  }
+  const owners = discoverOwners(threads, root);
+  if (!owners) return 'busy';
   let waiting = false;
   for (const owner of owners) {
     const state = await inactiveThread(
@@ -71,6 +66,18 @@ export async function inactiveLineage(
   }
   return waiting ? 'waiting' : 'idle';
 }
+
+function discoverOwners(threads: readonly z.infer<typeof thread>[], root: string) {
+  if (!threads.some((t) => t.threadId === root)) return undefined;
+  const owners = new Set([root]);
+  for (let size = -1; size !== owners.size; ) {
+    size = owners.size;
+    for (const child of threads)
+      if (child.parentThreadId && owners.has(child.parentThreadId)) owners.add(child.threadId);
+  }
+  return owners;
+}
+
 async function inactiveThread(
   call: (tool: string, args: object, signal?: AbortSignal) => Promise<unknown>,
   owner: string,

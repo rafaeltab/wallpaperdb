@@ -298,17 +298,16 @@ function readiness(
         activity: 'manual-recovery' as const,
         pr,
       };
-    if (!observation?.manual && !matches && publication && evidence?.migrationRequired) {
-      // Older installations already entered CI using legacy publication receipts.
-      // Retain that history and append migration after the current CI record.
-      const migration = yield* requestReconciliation(
-        store,
-        { ...publication, index: accepted.index },
-        evidence,
-        reconciliationLimit
-      );
-      if (migration) return migration;
-    }
+    const migration = yield* requestRetainedPublicationMigration(
+      store,
+      publication,
+      evidence,
+      accepted.index,
+      matches,
+      observation,
+      reconciliationLimit
+    );
+    if (migration) return migration;
     if (pr.kind === 'found' && (yield* repairAllowed(issues, intent, matches, pr))) {
       yield* dispatchRepair(store, execution, intent, accepted, evidence, pr, observation);
       return {
@@ -324,6 +323,26 @@ function readiness(
 }
 
 type ReadinessObservation = Extract<Observation, { kind: 'found' }>;
+
+function* requestRetainedPublicationMigration(
+  store: JobStore,
+  publication: StageRequest | null,
+  evidence: StageEvidence | null,
+  ciIndex: number,
+  matches: boolean,
+  observation: ReadinessObservation | undefined,
+  reconciliationLimit: number
+) {
+  if (observation?.manual || matches || !publication || !evidence?.migrationRequired) return null;
+  // Older installations already entered CI using legacy publication receipts.
+  // Retain that history and append migration after the current CI record.
+  return yield* requestReconciliation(
+    store,
+    { ...publication, index: ciIndex },
+    evidence,
+    reconciliationLimit
+  );
+}
 
 function publicationNeedsManualRecovery(
   pr: PullRequestObservation,

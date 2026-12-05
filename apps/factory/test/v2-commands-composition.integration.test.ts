@@ -816,10 +816,12 @@ it('retains manual repair across restart and rejects incompatible follow-up stat
           },
         ],
       });
+      const pendingObservation = `${resourcePath}.next`;
       await writeFile(
-        resourcePath,
+        pendingObservation,
         JSON.stringify({ ...prior, status, latestRunId: id, runCount: ordinal })
       );
+      await rename(pendingObservation, resourcePath);
     };
     const recovery = (runId: string) =>
       waitForObservation(async () => {

@@ -2698,6 +2698,69 @@ it('projects factory-verified prerequisites as satisfied while retaining parent 
   }
 });
 
+it('projects landed prerequisite evidence only when the first matching pull request has the verified head', async () => {
+  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const head = 'a'.repeat(40);
+  const base = 'c'.repeat(40);
+  const pull = pullObservation(42, { state: 'MERGED', head, base, baseBranch: 'stack-parent' });
+  const observations = {
+    state: 'current' as const,
+    stale: false,
+    observedAt: 3000,
+    facts: {
+      issues: [
+        issueObservation(1, {
+          blockers: [2],
+          nativeBlockers: [2],
+          evaluation: {
+            allowed: true,
+            blockersReady: true,
+            verifiedAt: 2000,
+            prerequisites: [{ issue: 2, pr: 42, commit: head, basis: 'verified-landed' }],
+          },
+        }),
+      ],
+      pullRequests: [pull],
+    },
+  };
+  const board = await boardCapability({
+    scopeId: 'landed-prerequisite',
+    initial: { ...initial, observations },
+  });
+
+  const relationshipId = 'relationship:prerequisite/2/1';
+  expect(board.snapshot().entities.relationships[relationshipId]).toMatchObject({
+    evidence: { state: 'known', value: 'github-native', observedAt: new Date(3000).toISOString() },
+    satisfaction: {
+      state: 'satisfied',
+      basis: 'verified-landed',
+      pullRequestId: 'pr:rafaeltab/wallpaperdb/42',
+      comparison: { headOid: head, baseOid: base, baseRef: 'stack-parent' },
+      verifiedAt: new Date(2000).toISOString(),
+    },
+  });
+
+  await Effect.runPromise(
+    board.publish({
+      ...initial,
+      observations: {
+        ...observations,
+        observedAt: 4000,
+        facts: {
+          ...observations.facts,
+          pullRequests: [{ ...pull, head: 'd'.repeat(40) }, pull],
+        },
+      },
+    })
+  );
+  expect(board.snapshot().entities.relationships[relationshipId]).toHaveProperty('satisfaction', {
+    state: 'unknown',
+    reasons: [
+      { code: 'unverified', message: 'Current-tree prerequisite verification is unavailable.' },
+    ],
+  });
+});
+
 it('counts parked questions and manual recovery once, keeps automatic recovery out of attention and omits private paths', async () => {
   const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
   const intent = {

@@ -1,7 +1,7 @@
 import { eligible, trustedAuthor } from '../job/index.js';
-import type { Facts, IssueObservation } from '../observe/index.js';
+import type { Facts, IssueObservation, PullObservation } from '../observe/index.js';
 import type { ScheduleState } from '../plan/index.js';
-import type { Decision, Relationship } from './model.js';
+import type { Comparison, Decision, Relationship } from './model.js';
 import { known, pullId, unknown } from './values.js';
 export function issueEligibility(issue: IssueObservation, state: ScheduleState): Decision {
   const decision = (status: Decision['state'], message: string): Decision => ({
@@ -50,18 +50,28 @@ export function satisfaction(
   const proof = evaluation.prerequisites.find((p) => p.issue === blocker);
   if (!proof) return unavailable;
   const pr = facts.pullRequests.find((p) => p.number === proof.pr);
-  if (!pr || pr.head !== proof.commit) return unavailable;
-  if (
-    proof.basis === 'verified-unmerged' &&
-    (pr.state !== 'OPEN' || proof.parent !== pr.base || proof.prBase !== pr.baseBranch)
-  )
-    return unavailable;
-  if (proof.basis === 'verified-landed' && pr.state !== 'MERGED') return unavailable;
+  if (!pr) return unavailable;
+  const comparison = verifiedPrerequisiteComparison(proof, pr);
+  if (!comparison) return unavailable;
   return {
     state: 'satisfied',
     basis: proof.basis,
     pullRequestId: pullId(pr.number),
-    comparison: { headOid: pr.head, baseOid: pr.base, baseRef: pr.baseBranch },
+    comparison,
     verifiedAt: new Date(evaluation.verifiedAt).toISOString(),
   };
+}
+
+function verifiedPrerequisiteComparison(
+  proof: NonNullable<IssueObservation['evaluation']>['prerequisites'][number],
+  pr: PullObservation
+): Comparison | undefined {
+  if (pr.head !== proof.commit) return undefined;
+  if (
+    proof.basis === 'verified-unmerged' &&
+    (pr.state !== 'OPEN' || proof.parent !== pr.base || proof.prBase !== pr.baseBranch)
+  )
+    return undefined;
+  if (proof.basis === 'verified-landed' && pr.state !== 'MERGED') return undefined;
+  return { headOid: pr.head, baseOid: pr.base, baseRef: pr.baseBranch };
 }

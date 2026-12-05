@@ -461,3 +461,124 @@ it('invalidates an advanced head pass probe when a superseded repair reports a v
     },
   ]);
 });
+
+it('merges a superseded worker failure into a saved repair without reviving a passed check', async () => {
+  const store = controlledScheduleStore();
+  const initial = await Effect.runPromise(store.read());
+  const [passedCheck, retainedCheck, workerCheck] = passingChecks;
+  const originalRevision = initial.revision + 1;
+  const original = publication('original', originalRevision, { ...comparison, checks: [] });
+  const worker: ActionRecord = {
+    state: 'failed',
+    reason: 'Worker stopped',
+    action: {
+      kind: 'ci-repair',
+      id: `repair:${comparison.pr}:${comparison.head}:${originalRevision}:1`,
+      pr: comparison.pr,
+      head: comparison.head,
+      dependsOn: [original.action.id],
+      reason: 'Repair failed checks',
+    },
+    failedHead: advancedHead,
+    advancedFailures: [
+      { head: advancedHead, checks: [passedCheck, retainedCheck], verified: true },
+    ],
+  };
+  const retargetedRevision = originalRevision + 1;
+  const current = {
+    pr: comparison.pr,
+    url: comparison.url,
+    branch: comparison.branch,
+    head: advancedHead,
+    target: 'base-b',
+  };
+  const retargeted = publication('retargeted', retargetedRevision, { ...current, checks: [] });
+  const selectedRevision = retargetedRevision + 1;
+  const selected: ActionRecord = {
+    ...retargeted,
+    action: {
+      kind: 'ci-repair',
+      id: `repair:${current.pr}:${current.head}:${retargetedRevision}:1`,
+      pr: current.pr,
+      head: current.head,
+      dependsOn: [retargeted.action.id],
+      reason: 'CI passed',
+    },
+    publishedRevision: selectedRevision,
+    result: { ...retargeted.result, passingChecks: [passedCheck] },
+  };
+  const queuedRevision = selectedRevision + 1;
+  const queued: ActionRecord = {
+    state: 'queued',
+    action: {
+      kind: 'ci-repair',
+      id: `repair:${current.pr}:${current.head}:${selectedRevision}:1`,
+      pr: current.pr,
+      head: current.head,
+      dependsOn: [selected.action.id],
+      reason: 'Repair failed checks',
+    },
+  };
+  const savedStates = [
+    { revision: originalRevision, actions: [original, worker] },
+    { revision: retargetedRevision, actions: [original, worker, retargeted] },
+    {
+      revision: selectedRevision,
+      actions: [original, worker, retargeted, selected],
+      ignoredCiChecks: [retainedCheck],
+    },
+    { revision: queuedRevision, actions: [original, worker, retargeted, selected, queued] },
+  ];
+  for (const state of savedStates) {
+    expect(await Effect.runPromise(store.save({ ...initial, ...state }))).toBe(true);
+  }
+
+  const workerReport = await Effect.runPromise(
+    retainCiFailure(
+      store,
+      { ...comparison, head: advancedHead, checks: [workerCheck] },
+      {
+        scope: {
+          source: {
+            id: original.action.id,
+            comparison,
+            publishedHead: comparison.head,
+            revision: originalRevision,
+          },
+          verifiedAction: worker.action.id,
+        },
+      }
+    )
+  );
+
+  expect(workerReport.record).toBeUndefined();
+  expect(workerReport.launchChecks).toEqual([]);
+  const retainedWorker = workerReport.state.actions?.find(
+    ({ action }) => action.id === worker.action.id
+  );
+  expect(retainedWorker?.advancedFailures).toEqual([
+    {
+      head: advancedHead,
+      checks: [retainedCheck, workerCheck],
+      observedRevision: queuedRevision + 1,
+      verified: true,
+    },
+  ]);
+  expect(currentCiRepairComparisons(workerReport.state.actions ?? [])).toEqual([
+    { ...current, revision: selectedRevision },
+  ]);
+
+  const currentReport = await Effect.runPromise(
+    retainCiFailure(store, { ...current, checks: [audit] })
+  );
+
+  expect(currentReport.record).toMatchObject({
+    ...queued,
+    failureObservedRevision: queuedRevision + 2,
+  });
+  expect(currentReport.record?.failingChecks?.slice().sort()).toEqual(
+    [retainedCheck, workerCheck, audit].sort()
+  );
+  expect(currentReport.launchChecks).toEqual([audit]);
+  expect((await Effect.runPromise(store.read())).actions?.at(-1)).toEqual(currentReport.record);
+});

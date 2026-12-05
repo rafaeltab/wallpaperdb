@@ -80,6 +80,7 @@ async function saveLanding(
 async function landedFixture(
   options: Parameters<typeof fixture>[0] & {
     retain?: boolean;
+    legacyBoundaryWarning?: boolean;
     survivors?: readonly number[];
     manualRecovery?: number;
   } = {}
@@ -135,7 +136,15 @@ async function landedFixture(
       branch: joinState.prs[item.pr].branch,
       prBase: joinState.prs[item.pr].base,
       url: `https://github.com/rafaeltab/wallpaperdb/pull/${item.pr}`,
+      ...(options.legacyBoundaryWarning && {
+        liveHead: item.commit,
+        state: item.pr === 101 ? 'MERGED' : 'OPEN',
+        targetChanged: false,
+        parentPinned: true,
+        divergent: false,
+      }),
     }));
+    const seed = layers.filter(({ issue }) => survivors.includes(issue));
     const proof = {
       issue: 1,
       pr: 101,
@@ -145,9 +154,18 @@ async function landedFixture(
       branch: 'main',
       tip: merged,
     };
+    if (options.legacyBoundaryWarning) {
+      // The old writer claimed these branches before checking the boundary.
+      // It could verify the merge while the closed issue still lacked its closing PR reference.
+      await saveLegacyClaims(
+        config.joins.directory,
+        key,
+        seed.map(({ branch }) => branch)
+      );
+      await writeFile(join(directory, 'boundary-problem.json'), JSON.stringify(seed));
+      // On retry the closing reference is available, but the writer stops after saving the seed.
+    }
     for (const [file, value] of Object.entries({
-      'request.json': { numbers },
-      'seed.json': layers.filter(({ issue }) => survivors.includes(issue)),
       'boundary.json': { base: merged, prBase: 'main', pin: host.base, landed: [proof] },
       'landing.json': {
         anchor: layers[0],
@@ -156,6 +174,8 @@ async function landedFixture(
         covered: [a],
         removed: [101],
       },
+      'seed.json': seed,
+      ...(!options.legacyBoundaryWarning && { 'request.json': { numbers } }),
       ...(options.manualRecovery !== undefined && {
         'blocked.json': { kind: 'manual-recovery', issue: options.manualRecovery },
         'recovery-progress.json': {
@@ -435,20 +455,77 @@ it.each(['request only', 'request and ordinary join boundary'] as const)(
   }
 );
 
-it('resumes legacy maintenance interrupted between the seed and request writes', async () => {
-  const f = await landedFixture();
+it('retains the original-head legacy boundary warning until replay verification finishes', async () => {
+  const f = await landedFixture({ legacyBoundaryWarning: true });
   const root = f.config.joins.directory;
   const numbers = [-101, 2, 3, 4];
   const key = createHash('sha256').update(JSON.stringify(numbers)).digest('hex');
+  const warningPath = join(root, key, 'boundary-problem.json');
   try {
-    await saveLegacyClaims(root, key, ['B', 'D', 'C']);
-    await unlink(join(root, key, 'request.json'));
+    const savedWarning = await readFile(warningPath, 'utf8');
     const pending = required(f.issues.retainedPublicationPending);
+    const recoveries = async () => {
+      const rows = await Effect.runPromise(required(f.issues.recoveries)());
+      return [...rows].sort((left, right) => left.issue - right.issue);
+    };
+    const reconcile = () => Effect.runPromise(required(f.issues.reconcile)());
+    const intent = {
+      id: 'C',
+      issue: 4,
+      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/4',
+      branch: 'C',
+      base: f.a,
+      prBase: 'A',
+      context: '',
+      createdAt: 0,
+      expectedStage: 'implementation' as const,
+    };
+    const observe = () => Effect.runPromise(f.issues.pullRequest(intent));
+    const warnings = [2, 3, 4].map((issue) => ({
+      issue,
+      pr: `https://github.com/rafaeltab/wallpaperdb/pull/${100 + issue}`,
+      active: false,
+      phase: 'manual-recovery',
+      progress:
+        'No verified containing boundary retains the operator pin and current landed facts; manual recovery required',
+    }));
     expect(await Effect.runPromise(pending(['B', 'main']))).toBe(true);
+    expect(await recoveries()).toEqual(warnings);
+    expect(await observe()).toMatchObject({
+      kind: 'found',
+      commit: f.c,
+      base: 'A',
+      ready: false,
+      manualRecovery: true,
+      lifecycle: 'Verified containing boundary unavailable',
+    });
 
-    await Effect.runPromise(required(f.issues.reconcile)());
+    await saveLanding(f, { pendingChecks: { 102: 'rewritten' } });
+    await reconcile();
     const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
+    expect(head).not.toBe(f.c);
     expect(f.git('log', '--format=%s', `${f.merged}..${head}`)).toBe('C\nD\nB');
+    expect(await recoveries()).toEqual(warnings);
+    expect(await observe()).toMatchObject({
+      kind: 'found',
+      commit: head,
+      base: 'D',
+      ready: false,
+      maintenancePending: true,
+      manualRecovery: false,
+    });
+
+    await saveLanding(f, { pendingChecks: {} });
+    await reconcile();
+    expect(await recoveries()).toEqual([]);
+    expect(await readFile(warningPath, 'utf8')).toBe(savedWarning);
+    expect(await observe()).toMatchObject({
+      kind: 'found',
+      commit: head,
+      base: 'D',
+      ready: true,
+      reviewedCommit: f.c,
+    });
     expect(await Effect.runPromise(pending(['B', 'C', 'D']))).toBe(false);
   } finally {
     await f.close();

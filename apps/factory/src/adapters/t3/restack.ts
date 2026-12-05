@@ -59,6 +59,18 @@ const workerIdentity = z.object({ threadId: z.string().min(1) });
 export const restackTitle = (id: string) => `Factory restack ${id}`;
 
 /** A unique title reconciles uncertain launch; immutable claims prohibit duplicate delivery. */
+function lastRecoveryInstructionIndex(
+  messages: RecoveryObservation['messages'],
+  instruction: string
+) {
+  let boundary = -1;
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index];
+    if (message?.role === 'user' && message.text.includes(instruction)) boundary = index;
+  }
+  return boundary;
+}
+
 export function t3Restacker(
   config: {
     reconciliationLimit?: number;
@@ -292,13 +304,10 @@ export function t3Restacker(
     signal?: AbortSignal
   ) => {
     const pending = await reconciliation.current();
-    let boundary = -1;
-    for (let index = 0; index < observed.messages.length; index++)
-      if (
-        observed.messages[index]?.role === 'user' &&
-        observed.messages[index]?.text.includes(`Factory instruction ${operation.id}:${phase}.`)
-      )
-        boundary = index;
+    const boundary = lastRecoveryInstructionIndex(
+      observed.messages,
+      `Factory instruction ${operation.id}:${phase}.`
+    );
     const replies = boundary >= 0 ? observed.messages.slice(boundary + 1) : observed.messages;
     const latest = latestRecoveryResponse(replies);
     const value = latest ? responseValue(recoveryResponse(latest.text).text) : undefined;

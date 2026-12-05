@@ -416,6 +416,58 @@ it('keeps the first recorded worker when another worker wins the initial journal
   }
 });
 
+it.each([
+  { reply: 'before', kind: 'state', reason: 'Reconcile the inconsistent current recovery state.' },
+  { reply: 'after', kind: 'migration', reason: 'Migrate once to version 1.' },
+])(
+  'uses only replies after the last exact recovery instruction: $reply',
+  async ({ reply, kind, reason }) => {
+    const f = await persistentFixture({
+      inProcess: true,
+      conflict: true,
+      restack: { outcome: 'SIMPLE' },
+    });
+    try {
+      await configure(f, { recoveryStatus: 'running' });
+      const { journal, open } = journaledRestack(f);
+      await Effect.runPromise(open().resolve());
+      const { path, state } = await worker(f);
+      const instruction = { role: 'user', text: 'Factory instruction ace104:resolve.' };
+      const legacy = {
+        role: 'assistant',
+        runId: 'resolve-run',
+        text: JSON.stringify({ operation: 'ace104', commit: state.head, outcome: 'incomplete' }),
+      };
+      state.messages = [
+        instruction,
+        ...(reply === 'before' ? [legacy] : []),
+        instruction,
+        ...(reply === 'after' ? [legacy] : []),
+        { ...instruction, role: 'assistant', runId: 'resolve-run' },
+        { role: 'user', text: 'Factory instruction ace104:resolve' },
+        { role: 'user', text: 'Factory instruction ace104:review.' },
+      ];
+      state.thread.status = 'completed';
+      await writeFile(`${path}.next`, JSON.stringify(state));
+      await rename(`${path}.next`, path);
+      await configure(f, { recoveryStatus: 'completed' });
+
+      await Effect.runPromise(open().resolve());
+      expect(await journal.read('reconciliation-1.json')).toMatchObject({
+        phase: 'resolve',
+        kind,
+        threadId: 'restacker',
+        runId: 'resolve-run',
+      });
+      const sends = (await f.host.calls()).filter((call) => call.args[1] === 'send');
+      expect(sends.map((call) => call.args[2])).toEqual(['restacker']);
+      expect(sends[0]?.args[3]).toContain(reason);
+    } finally {
+      await f.close();
+    }
+  }
+);
+
 it('delivers the persisted reconciliation intention after losing a competing reservation', async () => {
   const f = await persistentFixture({
     conflict: true,

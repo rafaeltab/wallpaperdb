@@ -7,7 +7,7 @@ import { Deferred, Effect } from 'effect';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { fileStore, sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
-import { t3Observations } from '../src/adapters/t3/index.js';
+import { ObservationUnknown, t3Observations } from '../src/adapters/t3/index.js';
 import { Unavailable } from '../src/capabilities/job/index.js';
 import { initializeState } from '../src/platform/index.js';
 import { websocketProtocol } from './fixtures/websocket.js';
@@ -422,6 +422,170 @@ it.each(['invalid bytes', 'missing entities'])(
     } finally {
       await first.close();
       await second?.close();
+      await host.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);
+
+it.each(['legacy inline', 'unknown collection'] as const)(
+  'restores managed thread observations from a %s checkpoint',
+  async (format) => {
+    const directory = await mkdtemp(join(tmpdir(), 'factory-thread-checkpoint-'));
+    initializeState(directory);
+    const legacy = format === 'legacy inline';
+    const row = {
+      id: 'owner',
+      projectId: 'project',
+      title: 'Owner',
+      lineage: { parentThreadId: null },
+      status: 'completed',
+      latestRunId: legacy ? 'old-run' : 'new-run',
+      activeRunId: null,
+      blockedOnThreadWait: false,
+      pendingBackgroundTasks: [],
+      pullRequests: [],
+    };
+    const thread = {
+      ...row,
+      branch: null,
+      worktreePath: null,
+      modelSelection: { instanceId: 'codex', model: 'gpt-6.1-sol' },
+    };
+    const oldRun = { id: 'old-run', ordinal: 1, status: 'completed' };
+    const oldItem = {
+      id: 'saved-item',
+      threadId: 'owner',
+      runId: 'old-run',
+      type: 'command_execution',
+      ordinal: 0,
+      status: 'completed',
+      text: 'Retained command',
+    };
+    const newItem = {
+      ...oldItem,
+      id: 'fresh-item',
+      runId: row.latestRunId,
+      ordinal: 1,
+      text: 'New command',
+    };
+    const emptyProjection = {
+      thread,
+      attempts: [],
+      runtimeRequests: [],
+      providerThreads: [],
+      messages: [],
+    };
+    const positions: (number | undefined)[] = [];
+    let sendThread: ((values: unknown[]) => void) | undefined;
+    const host = await websocketProtocol((raw, send) => {
+      const request = z
+        .object({
+          _tag: z.string(),
+          id: z.string().optional(),
+          tag: z.string().optional(),
+          payload: z.object({ afterSequence: z.number().optional() }).optional(),
+        })
+        .parse(raw);
+      if (request._tag !== 'Request') return;
+      const reply = (values: unknown[]) => send({ _tag: 'Chunk', requestId: request.id, values });
+      if (request.tag === 'orchestration.getArchivedShellSnapshot') {
+        send({
+          _tag: 'Exit',
+          requestId: request.id,
+          exit: { _tag: 'Success', value: { snapshotSequence: 11, threads: [] } },
+        });
+      } else if (request.tag === 'orchestration.subscribeShell') {
+        reply([
+          {
+            kind: 'snapshot',
+            snapshot: { snapshotSequence: 11, threads: [row], archivedThreads: [], projects: [] },
+          },
+          { kind: 'synchronized' },
+        ]);
+      } else if (request.tag === 'orchestration.subscribeThread') {
+        positions.push(request.payload?.afterSequence);
+        sendThread = reply;
+      } else throw new Error('Unexpected observation request');
+    });
+    const store = sqliteObservationCheckpoints(directory);
+    const key = `t3:${host.origin}:thread:owner`;
+    let observer: Awaited<ReturnType<typeof t3Observations>> | undefined;
+    try {
+      const checkpoint = legacy
+        ? { value: JSON.stringify({ ...emptyProjection, runs: [oldRun], turnItems: [oldItem] }) }
+        : {
+            value: JSON.stringify({ format: 'projection-1', thread, count: 2 }),
+            entities: [
+              { id: '["runs","old-run"]', value: JSON.stringify(oldRun) },
+              { id: '["unknownCollection","extra"]', value: '{"id":"extra"}' },
+            ],
+          };
+      expect(await Effect.runPromise(store.publish(key, 0, { sequence: 10, ...checkpoint }))).toBe(
+        true
+      );
+      const current = await t3Observations({
+        origin: host.origin,
+        checkpoints: store,
+        credential: async () => ({
+          token: 'controlled-observer',
+          expiresAt: Date.now() + 86400000,
+        }),
+        report: () => undefined,
+      });
+      observer = current;
+      current.retain('owner');
+      await vi.waitFor(() => expect(sendThread).toBeTypeOf('function'));
+      expect(positions).toEqual([legacy ? 10 : undefined]);
+      if (legacy) {
+        expect(current.activity('owner').items).toMatchObject([
+          { itemId: 'saved-item', text: 'Retained command' },
+        ]);
+        sendThread?.([
+          {
+            kind: 'event',
+            sequence: 11,
+            event: { type: 'turn-item.updated', threadId: 'owner', payload: newItem },
+          },
+          { kind: 'synchronized' },
+        ]);
+        await vi.waitFor(() =>
+          expect(current.activity('owner').items).toMatchObject([
+            { itemId: 'saved-item', text: 'Retained command' },
+            { itemId: 'fresh-item', text: 'New command' },
+          ])
+        );
+      } else {
+        expect(() => current.activity('owner')).toThrow(ObservationUnknown);
+        expect(current.inactive('owner', 'new-run')).toBe('busy');
+        sendThread?.([
+          {
+            kind: 'snapshot',
+            snapshotSequence: 11,
+            projection: {
+              ...emptyProjection,
+              runs: [{ id: 'new-run', ordinal: 2, status: 'completed' }],
+              turnItems: [newItem],
+            },
+          },
+          { kind: 'synchronized' },
+        ]);
+        await vi.waitFor(() =>
+          expect(current.activity('owner')).toMatchObject({
+            recentRuns: [{ runId: 'new-run' }],
+            items: [{ itemId: 'fresh-item', text: 'New command' }],
+          })
+        );
+      }
+      const stored = await Effect.runPromise(store.read(key));
+      expect(stored).toMatchObject({ revision: 2, sequence: 11 });
+      if (!legacy)
+        expect(stored?.entities?.map(({ id }) => id)).toEqual([
+          '["runs","new-run"]',
+          '["turnItems","fresh-item"]',
+        ]);
+    } finally {
+      await observer?.close();
       await host.close();
       await rm(directory, { recursive: true, force: true });
     }

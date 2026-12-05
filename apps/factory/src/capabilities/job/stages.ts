@@ -329,11 +329,12 @@ function* requestRetainedPublicationMigration(
   publication: StageRequest | null,
   evidence: StageEvidence | null,
   ciIndex: number,
-  matches: boolean,
+  matchesPublication: boolean,
   observation: ReadinessObservation | undefined,
   reconciliationLimit: number
 ) {
-  if (observation?.manual || matches || !publication || !evidence?.migrationRequired) return null;
+  if (observation?.manual || matchesPublication || !publication || !evidence?.migrationRequired)
+    return null;
   // Older installations already entered CI using legacy publication receipts.
   // Retain that history and append migration after the current CI record.
   return yield* requestReconciliation(

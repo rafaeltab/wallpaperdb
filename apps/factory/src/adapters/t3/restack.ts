@@ -58,7 +58,6 @@ const cancellationState = z.object({
 const workerIdentity = z.object({ threadId: z.string().min(1) });
 export const restackTitle = (id: string) => `Factory restack ${id}`;
 
-/** A unique title reconciles uncertain launch; immutable claims prohibit duplicate delivery. */
 function lastRecoveryInstructionIndex(
   messages: RecoveryObservation['messages'],
   instruction: string
@@ -71,6 +70,7 @@ function lastRecoveryInstructionIndex(
   return boundary;
 }
 
+/** A unique title reconciles uncertain launch; immutable claims prohibit duplicate delivery. */
 export function t3Restacker(
   config: {
     reconciliationLimit?: number;

@@ -447,6 +447,9 @@ it('retains cycle recovery across restart until explicit reset revalidates the c
     expect(handback).toMatchObject({
       delivery: { activity: 'dependency-handback', active: false },
     });
+    expect(
+      (await Effect.runPromise(f.store.readControl())).reconciliation?.pending
+    ).toBeUndefined();
     const { intent, releaseRevision } = await commitHandbackRelease(directory, handback);
     expect(await f.status()).toMatchObject({
       kind: 'job',

@@ -97,7 +97,12 @@ export function actionScheduler({
     id: string,
     result:
       | Extract<ActionRecord, { state: 'published' }>['result']
-      | { reason: string; release?: boolean; abandonedJobId?: string }
+      | {
+          reason: string;
+          release?: boolean;
+          abandonedJobId?: string;
+          abandonedJob?: { admission: Start; jobId: string };
+        }
   ) =>
     Effect.gen(function* () {
       for (;;) {
@@ -136,9 +141,10 @@ export function actionScheduler({
         }
         const admission = state.admissions.find((candidate) => candidate.actionId === id);
         const abandoned =
-          'abandonedJobId' in result && result.abandonedJobId && admission
+          ('abandonedJob' in result ? result.abandonedJob : undefined) ??
+          ('abandonedJobId' in result && result.abandonedJobId && admission
             ? { admission, jobId: result.abandonedJobId }
-            : undefined;
+            : undefined);
         if (
           yield* store.save({
             ...state,
@@ -149,6 +155,35 @@ export function actionScheduler({
               'release' in result && result.release
                 ? state.admissions.filter((admission) => admission.actionId !== id)
                 : state.admissions,
+          })
+        )
+          return;
+      }
+    });
+  const deferAdmission = (admission: Start) =>
+    Effect.gen(function* () {
+      for (;;) {
+        const state = yield* store.read();
+        const reserved = state.admissions.find(
+          (entry) =>
+            entry.actionId === admission.actionId &&
+            entry.issue === admission.issue &&
+            entry.generation === admission.generation &&
+            entry.base === admission.base &&
+            entry.basePullRequest === admission.basePullRequest &&
+            entry.prBase === admission.prBase &&
+            entry.selectionBase === admission.selectionBase
+        );
+        const record = state.actions?.find(({ action }) => action.id === admission.actionId);
+        if (!reserved || record?.state !== 'running') return;
+        if (
+          yield* store.save({
+            ...state,
+            revision: state.revision + 1,
+            actions: state.actions?.map((entry) =>
+              entry === record ? { ...entry, state: 'queued' as const } : entry
+            ),
+            admissions: state.admissions.filter((entry) => entry !== reserved),
           })
         )
           return;
@@ -272,7 +307,9 @@ export function actionScheduler({
               }).pipe(Effect.as({ kind: 'pending' as const }))
             )
           );
-          if (result.kind !== 'pending') {
+          if (result.kind === 'admission-deferred') {
+            yield* deferAdmission(admission);
+          } else if (result.kind !== 'pending') {
             yield* updateAction(action.id, result);
             if (result.kind === 'published-pr') observedPublications.add(action.id);
           }
@@ -452,7 +489,22 @@ export function actionScheduler({
               }).pipe(Effect.as({ kind: 'blocked' as const }))
             )
           );
-          if (resolved.kind === 'failed') yield* updateAction(action.id, resolved);
+          if (resolved.kind === 'failed') {
+            yield* Effect.gen(function* () {
+              const abandonedJob =
+                action.base.kind !== 'main'
+                  ? yield* runner.rejectUnclaimedLaunch(action)
+                  : undefined;
+              yield* updateAction(action.id, { ...resolved, abandonedJob });
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning('Unclaimed implementation retirement remains unavailable', {
+                  id: action.id,
+                  operation: error.operation,
+                })
+              )
+            );
+          }
           if (resolved.kind !== 'resolved') return undefined;
           return yield* reservations.withPermits(1)(
             Effect.gen(function* () {

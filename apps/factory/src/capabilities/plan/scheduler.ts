@@ -1,3 +1,5 @@
+import { CiRepair } from './contract.js';
+import { reconcileCiRepairs } from './ci-repair.js';
 import { actionRunner } from './action-runner.js';
 import {
   filterRebasedCiWait,
@@ -48,16 +50,32 @@ export function holdsSlot(job: Status, resuming: boolean): boolean {
   if (finished(job)) return false;
   return job.delivery?.active !== false || resuming;
 }
-const slots = (state: ScheduleState, jobs: readonly Status[]) =>
-  jobs.filter((job, index) =>
-    holdsSlot(
-      job,
-      (state.resuming ?? []).some((claim) => claim.issue === state.admissions[index]?.issue)
+const slots = (state: ScheduleState, jobs: readonly Status[]) => {
+  const repairing = new Set(
+    (state.actions ?? []).flatMap(({ action, state }) =>
+      action.kind === 'ci-repair' && (state === 'queued' || state === 'running')
+        ? [`${action.pr}:${action.head}`]
+        : []
     )
-  ).length;
+  );
+  return jobs.filter((job, index) => {
+    const resuming = (state.resuming ?? []).some(
+      (claim) => claim.issue === state.admissions[index]?.issue
+    );
+    if (job.kind === 'job' && job.delivery?.activity === 'waiting-for-ci' && !resuming) {
+      const current = job.delivery.pr;
+      if (current?.kind === 'found' && repairing.has(`${current.number}:${current.commit}`))
+        return false;
+    }
+    return holdsSlot(job, resuming);
+  }).length;
+};
 const recoverySlots = (snapshot: ScheduleStatus) =>
-  (snapshot.state.actions?.filter((entry) => entry.state === 'running' && entry.conflictSlot)
-    .length ?? 0) +
+  (snapshot.state.actions?.filter(
+    (entry) =>
+      entry.repairSlot ||
+      (entry.state === 'running' && (entry.conflictSlot || entry.action.kind === 'ci-repair'))
+  ).length ?? 0) +
   new Set([
     ...(snapshot.recoveries ?? [])
       .filter((item) => item.active !== false)
@@ -87,7 +105,8 @@ export const SchedulerLive = Layer.effect(
     const planner = Option.getOrUndefined(yield* Effect.serviceOption(IPlanner));
     const issues = yield* Issues;
     const managedRebase = Option.getOrUndefined(yield* Effect.serviceOption(ManagedRebase));
-    const runner = actionRunner(issues, pool, managedRebase);
+    const repair = Option.getOrUndefined(yield* Effect.serviceOption(CiRepair));
+    const runner = actionRunner(issues, pool, managedRebase, repair);
     const source = yield* PlanningSource;
     const discovery = Option.getOrUndefined(yield* Effect.serviceOption(PlanningDiscovery));
     const time = yield* Time;
@@ -761,6 +780,14 @@ export const SchedulerLive = Layer.effect(
             { kind: 'refresh', readRecoveries: issues.recoveries?.() }
           );
         }
+        if (runner.repairEnabled)
+          yield* reconcileCiRepairs(
+            store,
+            runner,
+            status,
+            (snapshot) => continuationCapacity(snapshot, batchSlots(snapshot.state)),
+            yield* time.now()
+          );
         // Retained branch writers finish before the next receipt-driven pass.
         yield* reconcile();
         const next = yield* withReceiptDispatch(planCycle);

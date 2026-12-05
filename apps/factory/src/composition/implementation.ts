@@ -61,12 +61,20 @@ import {
   AttemptStore,
   PlanLive,
   Plan,
+  type ScheduleState,
   PlanningDiscovery,
   PlanningDiscoveryLive,
   PlanningSource,
   IPlanner,
   Scheduler,
   SchedulerLive,
+  CiRepairChecks,
+  ciRepairChecks,
+  CiRepairLive,
+  CiRepairWorker,
+  ciFailureEvidence,
+  currentCiRepairComparisons,
+  retainCiFailure,
   capacityOccupied,
   publishedRebases,
   reservedRebaseBranches,
@@ -86,6 +94,7 @@ import {
   githubRequests,
   githubPermissionObservations,
   githubRebaseHosting,
+  verifyCiRepairComparison,
   gitPermissionObservations,
   type VerifiedPrerequisite,
 } from '../adapters/github/index.js';
@@ -98,6 +107,7 @@ import {
   t3Observations,
   t3ObserverCredential,
   t3RebaseResolver,
+  t3CiRepair,
 } from '../adapters/t3/index.js';
 import { ReconciliationReset, ReconciliationResetLive } from '../capabilities/board/index.js';
 import { factoryServer } from '../http/index.js';
@@ -311,6 +321,13 @@ export async function startFactory(
     const ignoredCiChecks = scheduleStore
       .read()
       .pipe(Effect.map((state) => state.ignoredCiChecks ?? []));
+    const ciSnapshot = (state: ScheduleState) => ({
+      ignored: state.ignoredCiChecks ?? [],
+      failures: ciFailureEvidence(state.actions ?? []),
+      managedRebases: publishedRebases(state.actions ?? []),
+      repairComparisons: currentCiRepairComparisons(state.actions ?? []),
+    });
+    const ciEvidence = scheduleStore.read().pipe(Effect.map(ciSnapshot));
     const githubConfig = (
       read: Parameters<typeof githubIssues>[0]['read'] = github,
       prerequisites = readyPrerequisites
@@ -318,6 +335,15 @@ export async function startFactory(
       project,
       read,
       ignoredCiChecks,
+      ciEvidence,
+      ciRevision: scheduleStore.revision,
+      recordCiFailure: (failure) =>
+        Effect.map(
+          retainCiFailure(scheduleStore, failure, {
+            verifyCurrent: verifyCiRepairComparison(read, failure),
+          }),
+          ({ state }) => ciSnapshot(state)
+        ),
       prBase: configuration.FACTORY_PR_BASE,
       base: configuration.FACTORY_BASE,
       prerequisites: configuration.FACTORY_PREREQUISITES,
@@ -410,16 +436,19 @@ export async function startFactory(
       }
     let rootIssue = legacy?.issue;
     const pool: JobPool = {
-      job: (issue) =>
+      job: (issue, plannedAction) =>
         Effect.tryPromise({
           try: async () => {
-            const admission = (await Effect.runPromise(scheduleStore.read())).admissions.find(
-              (item) => item.issue === issue
-            );
-            const generation = admission?.generation ?? 0;
+            const state = await Effect.runPromise(scheduleStore.read());
+            const admission = state.admissions.find((item) => item.issue === issue);
+            const generation =
+              admission?.generation ??
+              (plannedAction
+                ? (state.released ?? []).filter((item) => item.admission.issue === issue).length
+                : 0);
             // An explicit admission only uses the legacy root if a durable intent already
             // owns it. A process-local allocation cannot identify its journal after restart.
-            const explicit = admission?.actionId !== undefined;
+            const explicit = plannedAction || admission?.actionId !== undefined;
             if (!explicit) rootIssue ??= issue;
             const root = explicit ? legacy?.issue : rootIssue;
             const journalDirectory = jobStateDirectory(
@@ -471,12 +500,42 @@ export async function startFactory(
         })
       )
     );
+    const rebaseHosting = githubRebaseHosting(github);
+    const rebaseSource = gitRebaseSource(project);
     const schedulerDeps = Layer.mergeAll(
+      CiRepairLive.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(RebaseSource, rebaseSource),
+            Layer.succeed(
+              CiRepairChecks,
+              ciRepairChecks(rebaseHosting, rebaseSource, ignoredCiChecks)
+            ),
+            Layer.succeed(
+              CiRepairWorker,
+              t3CiRepair({
+                project,
+                directory: resolve(configuration.FACTORY_STATE, 'managed-ci-repairs'),
+                trustedBase: configuration.FACTORY_BASE,
+                binary: configuration.FACTORY_T3_BINARY,
+                projectId: configuration.FACTORY_T3_PROJECT_ID,
+                mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
+                mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+                observations: executionObservations,
+                readExecution: async () =>
+                  (await Effect.runPromise(scheduleStore.read())).execution,
+                ignoredChecks: ignoredCiChecks,
+                policyUrl: () => ciPolicyUrl,
+              })
+            )
+          )
+        )
+      ),
       ManagedRebaseLive.pipe(
         Layer.provide(
           Layer.mergeAll(
-            Layer.succeed(RebaseSource, gitRebaseSource(project)),
-            Layer.succeed(RebaseHosting, githubRebaseHosting(github)),
+            Layer.succeed(RebaseSource, rebaseSource),
+            Layer.succeed(RebaseHosting, rebaseHosting),
             Layer.succeed(
               RebaseResolver,
               t3RebaseResolver({

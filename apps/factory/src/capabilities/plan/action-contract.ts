@@ -54,7 +54,16 @@ export interface ConflictResolutionAction {
   readonly rebase: string;
 }
 
-export type PlanAction = ProposedAction | ConflictResolutionAction;
+export interface CiRepairAction {
+  readonly id: string;
+  readonly kind: 'ci-repair';
+  readonly reason: string;
+  readonly dependsOn: readonly [string];
+  readonly pr: number;
+  readonly head: string;
+}
+
+export type PlanAction = ProposedAction | ConflictResolutionAction | CiRepairAction;
 
 export interface PublishedActionResult {
   readonly kind: 'published-pr';
@@ -62,9 +71,33 @@ export interface PublishedActionResult {
   readonly url: string;
   readonly head: string;
   readonly rebase?: Omit<PublishedRebase, 'pr' | 'url' | 'head'>;
+  /** Applicable check names in the passing observation that completed a repair. */
+  readonly passingChecks?: readonly string[];
 }
 
-export type ActionRecord = { readonly action: PlanAction } & (
+export interface CiFailureObservation {
+  readonly head: string;
+  readonly checks: readonly string[];
+  readonly observedRevision?: number;
+}
+
+export interface AdvancedCiFailure extends CiFailureObservation {
+  /** The managed worker owns this head. Only verified heads can supply lineage. */
+  readonly verified: boolean;
+}
+
+export type ActionRecord = {
+  readonly action: PlanAction;
+  /** Failed check names retained on the CI repair's pinned head while checks rerun. */
+  readonly failingChecks?: readonly string[];
+  readonly failureObservedRevision?: number;
+  /** Schedule revision at the start of a CI observation that could publish a passing result. */
+  readonly ciPassProbe?: number;
+  /** Applicable failures observed on heads other than the repair's original head. */
+  readonly advancedFailures?: readonly AdvancedCiFailure[];
+  /** A terminal CI repair may still have an active worker to reconcile. */
+  readonly repairSlot?: true;
+} & (
   | { readonly state: 'queued' }
   | {
       readonly state: 'running';
@@ -76,6 +109,23 @@ export type ActionRecord = { readonly action: PlanAction } & (
       readonly state: 'published';
       readonly result: PublishedActionResult;
       readonly publishedRevision?: number;
+      /** Latest authoritative observation restoring this previously managed comparison. */
+      readonly repairObservedRevision?: number;
+      readonly repairObservedHead?: string;
+      /** Latest authoritative observation of the comparison's open or closed state. */
+      readonly repairConfirmedRevision?: number;
+      /** Failures on known comparisons observed without selecting them for repair. */
+      readonly observedFailures?: readonly CiFailureObservation[];
+      /** The PR closed. Check for reopening separately from active repairs. */
+      readonly repairRetired?: true;
+      readonly repairRecheckAt?: number;
     }
-  | { readonly state: 'failed'; readonly reason: string }
+  | {
+      readonly state: 'failed';
+      readonly reason: string;
+      /** Check names assigned to a repair worker before its attempt stopped. */
+      readonly attemptedChecks?: readonly string[];
+      /** Verified advanced head on which the worker's attempt ended. */
+      readonly failedHead?: string;
+    }
 );

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
@@ -9,7 +9,12 @@ import type { ImplementationAction, ProposedAction } from '../src/capabilities/p
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from './fixtures/setup.js';
 
-async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclassified') {
+async function exercise(
+  classification: 'clean' | 'simple' | 'complex' | 'unclassified' | 'ci-repair' | 'ci-foreign'
+) {
+  const foreign = classification === 'ci-foreign';
+  const repairing = classification === 'ci-repair' || foreign;
+  const clean = classification === 'clean' || repairing;
   const host = await protocol();
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;
@@ -64,7 +69,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
     if (!intent) throw new Error('Missing owning journal');
     const worktree = join(host.directory, `worker-${intent.branch.replaceAll('/', '-')}`);
     await writeFile(join(worktree, `${name}.txt`), name);
-    if (classification !== 'clean') await writeFile(join(worktree, 'shared.txt'), name);
+    if (!clean) await writeFile(join(worktree, 'shared.txt'), name);
     git(worktree, 'add', '.');
     git(
       worktree,
@@ -144,7 +149,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
       await Effect.runPromise(
         schedule.save({
           revision: 0,
-          concurrency: classification === 'clean' ? 2 : 3,
+          concurrency: clean ? 2 : 3,
           allowance: 3,
           paused: false,
           admissions: [],
@@ -185,7 +190,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
     const originalHeads = { 101: publishedA.commit, 102: publishedB.commit };
     const provider = {
       ...settings,
-      ...(classification === 'clean'
+      ...(clean
         ? {}
         : {
             restack: {
@@ -229,7 +234,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
 
     await publishedB.recordReceipt();
     running = await startFactory(configuration);
-    const final = running;
+    let final = running;
     if (classification === 'unclassified') {
       await vi.waitFor(async () => {
         expect(await action('stack')).toMatchObject({
@@ -261,7 +266,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
       rebase: {
         target: publishedA.branch,
         onto: publishedA.commit,
-        ...(classification === 'clean' ? {} : { classification }),
+        ...(clean ? {} : { classification }),
       },
     });
     expect(rewritten.head).not.toBe(publishedB.commit);
@@ -269,9 +274,9 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
       rewritten.head
     );
     expect(git(host.repository, 'diff', '--name-only', host.base, rewritten.head)).toBe(
-      classification === 'clean' ? 'A.txt\nB.txt' : 'A.txt\nB.txt\nshared.txt'
+      clean ? 'A.txt\nB.txt' : 'A.txt\nB.txt\nshared.txt'
     );
-    if (classification !== 'clean') {
+    if (!clean) {
       expect(await action('conflict:stack')).toMatchObject({
         action: { kind: 'conflict-resolution' },
         state: 'published',
@@ -294,7 +299,8 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
       );
       expect(blob).toBe(name);
     }
-    const hosted = JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8'));
+    const hostedPath = join(host.directory, 'join-live.json');
+    const hosted = JSON.parse(await readFile(hostedPath, 'utf8'));
     expect(hosted.prs['102'].base).toBe(publishedA.branch);
 
     await vi.waitFor(async () => {
@@ -311,6 +317,185 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
         ])
       );
     }, postRestartOptions);
+    let downstreamHead = rewritten.head;
+    if (repairing) {
+      const configure = async (
+        ignoredCiChecks: string[],
+        allowance: number,
+        concurrency = 2,
+        paused = false
+      ) => {
+        const current = await readState();
+        expect(
+          await final.configure({
+            revision: current.controlsRevision ?? current.revision,
+            concurrency,
+            allowance,
+            paused,
+            ignoredCiChecks,
+          })
+        ).toBe('saved');
+      };
+      const setChecks = async (result: 'SUCCESS' | 'FAILURE' | 'PENDING') => {
+        const next = join(host.directory, 'join-checks.json');
+        await writeFile(
+          next,
+          JSON.stringify({
+            ...hosted,
+            newCI: result === 'PENDING' ? 'FAILURE' : result,
+            failingCheck: 'E2E Tests',
+          })
+        );
+        await rename(next, hostedPath);
+        await host.save({
+          ...provider,
+          overrides: undefined,
+          pendingChecks: {
+            101: 'always',
+            ...(result === 'PENDING' && { 102: 'rewritten' }),
+          },
+        });
+      };
+      const activeRepair = async () =>
+        (await readState()).actions?.find(({ action }) => action.kind === 'ci-repair');
+      const repairStarts = async () =>
+        (await host.calls()).filter(
+          (call) =>
+            call.binary === 't3' &&
+            call.args[1] === 'start' &&
+            call.args[3]?.includes('Repair applicable hosted CI')
+        );
+      // Keep the published owners complete while the new repair worker remains active.
+      for (const { branch } of [publishedA, publishedB]) {
+        const path = join(host.directory, `resource-${branch.replaceAll('/', '-')}.json`);
+        const resource = JSON.parse(await readFile(path, 'utf8'));
+        const replacement = `${path}.tmp`;
+        await writeFile(replacement, JSON.stringify({ ...resource, status: 'completed' }));
+        await rename(replacement, path);
+      }
+      await configure(['E2E Tests'], 2);
+      await setChecks('FAILURE');
+      await vi.waitFor(async () => {
+        expect((await final.schedule()).jobs).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              intent: expect.objectContaining({ issue: b }),
+              delivery: expect.objectContaining({
+                commit: rewritten.head,
+                ready: true,
+                pr: expect.objectContaining({ ci: expect.objectContaining({ failed: false }) }),
+              }),
+            }),
+          ])
+        );
+      }, options);
+      expect(await activeRepair()).toBeUndefined();
+      expect(await repairStarts()).toEqual([]);
+
+      const waitForUnreadyCi = (failed: boolean) =>
+        vi.waitFor(async () => {
+          expect((await final.schedule()).jobs).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                intent: expect.objectContaining({ issue: b }),
+                delivery: expect.objectContaining({
+                  commit: rewritten.head,
+                  ready: false,
+                  pr: expect.objectContaining({ ci: expect.objectContaining({ failed }) }),
+                }),
+              }),
+            ])
+          );
+        }, options);
+      if (!foreign) {
+        await configure([], 3, 4, true);
+        await vi.waitFor(async () => {
+          expect(await activeRepair()).toMatchObject({
+            state: 'queued',
+            failingChecks: ['E2E Tests'],
+          });
+        }, options);
+        expect(await repairStarts()).toEqual([]);
+        await waitForUnreadyCi(true);
+        await setChecks('PENDING');
+        await configure([], 3, 4);
+        await waitForUnreadyCi(false);
+        expect(await activeRepair()).toMatchObject({ state: 'queued' });
+        expect(await action('consumer')).toMatchObject({ state: 'queued' });
+        expect(await repairStarts()).toEqual([]);
+        await setChecks('FAILURE');
+      }
+      await configure([], 3, foreign ? 1 : 2);
+      await vi.waitFor(async () => {
+        expect(await activeRepair()).toMatchObject({
+          action: { pr: 102, head: rewritten.head, dependsOn: ['stack'] },
+          state: foreign ? 'queued' : 'running',
+        });
+        expect(await repairStarts()).toHaveLength(foreign ? 0 : 1);
+      }, options);
+      expect(await action('consumer')).toMatchObject({ state: 'queued' });
+      if (foreign) {
+        const writer = join(host.directory, 'foreign-writer');
+        git(host.repository, 'worktree', 'add', '--detach', writer, rewritten.head);
+        await writeFile(join(writer, 'outside.txt'), 'Foreign code');
+        git(writer, 'add', 'outside.txt');
+        git(writer, 'commit', '-m', 'Append outside Factory repair');
+        const advanced = git(writer, 'rev-parse', 'HEAD');
+        git(writer, 'push', 'origin', `HEAD:refs/heads/${publishedB.branch}`);
+        await setChecks('SUCCESS');
+        await vi.waitFor(async () => {
+          expect(await activeRepair()).toMatchObject({ state: 'failed' });
+        }, options);
+        expect(await repairStarts()).toHaveLength(0);
+        expect((await readState()).admissions.map(({ issue }) => issue).sort()).toEqual([a, b]);
+        expect(git(host.repository, 'ls-remote', 'origin', publishedB.branch)).toContain(advanced);
+        return;
+      }
+
+      await waitForUnreadyCi(true);
+      await configure([], 3, 4);
+      await setChecks('PENDING');
+      await final.close();
+      running = undefined;
+      running = await startFactory(configuration);
+      final = running;
+      await waitForUnreadyCi(false);
+      expect(await repairStarts()).toHaveLength(1);
+      expect(await activeRepair()).toMatchObject({
+        state: 'running',
+        failingChecks: ['E2E Tests'],
+      });
+      expect(await action('consumer')).toMatchObject({ state: 'queued' });
+      await setChecks('FAILURE');
+
+      const launch = (await repairStarts()).at(0);
+      if (!launch) throw new Error('Missing repair worker');
+      const workerBranch = launch.args[launch.args.indexOf('--branch') + 1];
+      const worker = join(host.directory, `worker-${workerBranch.replaceAll('/', '-')}`);
+      await writeFile(join(worker, 'repair.txt'), 'CI fix');
+      git(worker, 'add', 'repair.txt');
+      git(worker, 'commit', '-m', 'Repair CI');
+      downstreamHead = git(worker, 'rev-parse', 'HEAD');
+      git(worker, 'push', 'origin', `HEAD:refs/heads/${publishedB.branch}`);
+      await vi.waitFor(async () => {
+        const observed = (await final.schedule()).jobs.find(
+          (job) => job.kind === 'job' && job.intent.issue === b
+        );
+        expect(observed).toMatchObject({
+          delivery: { pr: { commit: downstreamHead, ci: { failed: true } } },
+        });
+      }, options);
+      expect(await activeRepair()).toMatchObject({ state: 'running' });
+      expect(await action('consumer')).toMatchObject({ state: 'queued' });
+      await setChecks('SUCCESS');
+      await vi.waitFor(async () => {
+        expect(await activeRepair()).toMatchObject({
+          state: 'published',
+          result: { pr: 102, head: downstreamHead },
+        });
+      }, options);
+      expect(await repairStarts()).toHaveLength(1);
+    }
     if (classification === 'clean') {
       // Prior eligible CI can be reused once an execution slot is available.
       expect(await action('consumer')).toMatchObject({ state: 'queued' });
@@ -335,7 +520,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
           expect.objectContaining({
             intent: expect.objectContaining({
               issue: consumer,
-              base: rewritten.head,
+              base: downstreamHead,
               basePullRequest: 102,
               prBase: publishedB.branch,
             }),
@@ -356,7 +541,7 @@ async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclas
     );
     expect(reviewSends).toHaveLength(classification === 'complex' ? 1 : 0);
     process.stdout.write(
-      `Factory handoff (${classification}): B published ${rewritten.head} onto A after restart. Downstream started ${classification === 'complex' ? 'after fresh passing CI' : 'with current CI pending'}.\n`
+      `Factory handoff (${classification}): B published ${rewritten.head} onto A after restart. Downstream started ${classification === 'ci-repair' ? `on repaired head ${downstreamHead} after fresh passing CI` : classification === 'complex' ? 'after fresh passing CI' : 'with current CI pending'}.\n`
     );
   } finally {
     await running?.close();
@@ -383,4 +568,16 @@ it(
   'fails a conflict when the latest receipt omits classification after reconciliation',
   () => exercise('unclassified'),
   60000
+);
+
+it(
+  'ignores a configured failure, then repairs it when applicable and starts downstream on the passing head',
+  () => exercise('ci-repair'),
+  90000
+);
+
+it(
+  'preserves a passing external append and rejects it as the result of an unstarted repair',
+  () => exercise('ci-foreign'),
+  90000
 );

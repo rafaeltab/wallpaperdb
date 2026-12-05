@@ -22,6 +22,7 @@ import {
   Issues,
   Job,
   JobStore,
+  type Control,
   type Start,
   type Intent,
   type Delivery,
@@ -62,6 +63,42 @@ export const JobLive = Layer.effect(
         Effect.mapError(
           (cause) => new Unavailable({ operation: 'prepare-launch', cause, launchNotSent: true })
         )
+      );
+    const inspectLaunchBase = (command: Start) =>
+      issues.inspect(command.issue, {
+        ...(command.actionId ? { explicit: true } : {}),
+        base: command.base,
+        includeCodeFromIssues: command.includeCodeFromIssues,
+        selectionBase: command.selectionBase,
+        prBase: command.prBase,
+      });
+    const recheckLaunchBase = (
+      command: Start,
+      initial: LaunchIssue,
+      valid: (issue: LaunchIssue) => boolean
+    ) =>
+      initial.prerequisite?.pullRequest === undefined
+        ? Effect.succeed(true)
+        : inspectLaunchBase(command).pipe(
+            Effect.map(valid),
+            Effect.mapError(
+              ({ operation, cause }) => new Unavailable({ operation, cause, launchNotSent: true })
+            )
+          );
+    const rejectUnclaimedLaunch = (actionId: string) =>
+      Effect.gen(function* () {
+        const intent = yield* store.read();
+        if (intent?.actionId !== actionId || !resumableUnclaimedLaunch(yield* store.readControl()))
+          return undefined;
+        const claim = yield* store.launchClaim();
+        if (claim === 'claimed') return undefined;
+        if (claim === 'rejected' || (yield* store.claimLaunch('rejected'))) return intent;
+        return undefined;
+      }).pipe(
+        Effect.tap((intent) =>
+          Effect.annotateCurrentSpan('outcome', intent ? 'retired' : 'declined')
+        ),
+        Effect.withSpan('factory.job.reject-unclaimed-launch')
       );
     const launchOwned = (intent: Intent, index: number, launch: ReturnType<Execution['launch']>) =>
       Effect.gen(function* () {
@@ -501,21 +538,11 @@ export const JobLive = Layer.effect(
           if (!intent || intent.id !== command.jobId) return { kind: 'rejected' as const };
           const latest = yield* observe(intent);
           if (!matchesRestart(latest.retry, command)) return { kind: 'rejected' as const };
-          const issue = yield* issues.inspect(intent.issue, {
-            ...(intent.actionId ? { explicit: true } : {}),
-            base: intent.base,
-            includeCodeFromIssues: intent.includeCodeFromIssues,
-            selectionBase: intent.selectionBase,
-            prBase: intent.prBase,
-          });
-          if (
-            !eligible(issue) ||
-            !matchesExplicitBase(intent, issue.prerequisite) ||
-            (issue.prerequisite &&
-              (issue.prerequisite.base !== intent.base ||
-                issue.prerequisite.prBase !== intent.prBase))
-          )
-            return { kind: 'rejected' as const };
+          const canRetry = (issue: LaunchIssue) =>
+            eligibleLaunchBase(intent, issue) &&
+            (!issue.prerequisite || issue.prerequisite.prBase === intent.prBase);
+          const issue = yield* inspectLaunchBase(intent);
+          if (!canRetry(issue)) return { kind: 'rejected' as const };
           const activeIntent = attemptIntent(intent, command.attempt);
           if ((yield* issues.pullRequest(activeIntent)).kind !== 'absent')
             return { kind: 'rejected' as const };
@@ -528,6 +555,8 @@ export const JobLive = Layer.effect(
           const index = stage.index + 1;
           const active = attemptIntent(intent, index);
           const prepared = yield* prepareLaunch(active);
+          if (!(yield* recheckLaunchBase(intent, issue, canRetry)))
+            return { kind: 'rejected' as const };
           if (
             !(yield* store.saveControl({
               ...control,
@@ -565,6 +594,7 @@ export const JobLive = Layer.effect(
             ? (yield* store.readControl()).publication
             : undefined;
         }),
+      rejectUnclaimedLaunch,
       resume: (command) =>
         Effect.gen(function* () {
           const intent = yield* store.read();
@@ -631,32 +661,30 @@ export const JobLive = Layer.effect(
             const claim = yield* store.launchClaim();
             if (claim === 'rejected') return yield* observe(existing);
             if (claim === 'claimed') return { kind: 'occupied' as const };
-            const control = yield* store.readControl();
-            if (
-              control.cancelled ||
-              control.released ||
-              control.retirement ||
-              control.restart ||
-              control.ownership
-            )
+            if (!resumableUnclaimedLaunch(yield* store.readControl()))
               return { kind: 'occupied' as const };
           }
           // Revalidate the durable comparison, even if a repeated caller supplied different inputs.
           const command = existing ?? requested;
           const rejected = existing ? { kind: 'occupied' as const } : { kind: 'rejected' as const };
           if (!validCommand(command)) return rejected;
-          const issue = yield* issues.inspect(command.issue, {
-            ...(command.actionId ? { explicit: true } : {}),
-            base: command.base,
-            includeCodeFromIssues: command.includeCodeFromIssues,
-            selectionBase: command.selectionBase,
-            prBase: command.prBase,
-          });
-          if (
-            !eligible(issue) ||
-            !matchesExplicitBase(command, issue.prerequisite) ||
-            !matchesPrerequisite(command, issue.prerequisite)
-          ) {
+          const hold = () =>
+            Effect.gen(function* () {
+              const occupied = { kind: 'occupied' as const };
+              if (command.basePullRequest === undefined) return occupied;
+              const reservation = yield* store.read();
+              if (
+                reservation &&
+                (reservation.id !== existing?.id ||
+                  !resumableUnclaimedLaunch(yield* store.readControl()) ||
+                  (yield* store.launchClaim()) !== 'unclaimed')
+              )
+                return occupied;
+              return { ...occupied, launchDeferred: true as const };
+            });
+          const canLaunch = (issue: LaunchIssue) => eligibleLaunchBase(command, issue);
+          const issue = yield* inspectLaunchBase(command);
+          if (!canLaunch(issue)) {
             if (!command.actionId) return rejected;
             const terminal =
               !eligible({ ...issue, blockersReady: true }) ||
@@ -669,8 +697,9 @@ export const JobLive = Layer.effect(
                 command.base,
                 command.prBase
               ));
-            if (!terminal) return { kind: 'occupied' as const };
-            if (existing && (yield* store.claimLaunch('rejected'))) return yield* observe(existing);
+            if (!terminal) return yield* hold();
+            if (existing && (yield* rejectUnclaimedLaunch(command.actionId)))
+              return yield* observe(existing);
             return rejected;
           }
           let intent = existing;
@@ -690,6 +719,9 @@ export const JobLive = Layer.effect(
             };
           }
           const prepared = yield* prepareLaunch(intent);
+          // Provider preparation can outlive a passing CI observation on the PR base.
+          if (!(yield* recheckLaunchBase(command, issue, canLaunch)))
+            return command.actionId ? yield* hold() : rejected;
           if (!existing && !(yield* store.reserve(intent))) return { kind: 'occupied' as const };
           if (yield* store.claimLaunch()) {
             const control = yield* store.readControl();
@@ -805,6 +837,26 @@ function resumeEvidence(
       ? evidence
       : null;
   });
+}
+
+type LaunchIssue = Effect.Success<ReturnType<Issues['inspect']>>;
+
+function resumableUnclaimedLaunch(control: Control) {
+  return !(
+    control.cancelled ||
+    control.released ||
+    control.retirement ||
+    control.restart ||
+    control.ownership
+  );
+}
+
+function eligibleLaunchBase(command: Start, issue: LaunchIssue) {
+  return (
+    eligible(issue) &&
+    matchesExplicitBase(command, issue.prerequisite) &&
+    matchesPrerequisite(command, issue.prerequisite)
+  );
 }
 
 function matchesExplicitBase(

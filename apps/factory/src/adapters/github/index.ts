@@ -7,4 +7,4 @@ export { githubObservations } from './observations.js';
 export { githubRequests } from './requests.js';
 export { githubPermissionObservations } from './permissions.js';
 export { gitPermissionObservations } from './git-permissions.js';
-export { githubRebaseHosting } from './managed-rebase.js';
+export { githubRebaseHosting, verifyCiRepairComparison } from './managed-rebase.js';

@@ -47,3 +47,13 @@ export type {
 } from './action-contract.js';
 export { dependenciesPublished, matchesImplementationBase } from './action-plan.js';
 export { publishedRebases, reservedRebaseBranches } from './action-plan.js';
+
+export { CiRepair, CiRepairChecks, CiRepairWorker } from './contract.js';
+export { ciRepairChecks } from './ci-repair-checks.js';
+export { CiRepairLive } from './ci-repair-runner.js';
+export { ciFailureEvidence, currentCiRepairComparisons, retainCiFailure } from './ci-repair.js';
+export type {
+  CiFailureEvidence,
+  CiRepairComparisonEvidence,
+  ObservedCiFailure,
+} from './contract.js';

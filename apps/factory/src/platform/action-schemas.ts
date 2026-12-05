@@ -5,7 +5,8 @@ const head = z.string().regex(/^[a-f0-9]{40}$/);
 const number = z.number().int().positive().safe();
 export const actionId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 const conflictId = z.string().regex(/^conflict:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
-const referenceId = z.union([actionId, conflictId]);
+const repairId = z.string().regex(/^repair:[1-9][0-9]*:[a-f0-9]{40}:[0-9]+(?::[1-9][0-9]*)?$/);
+const referenceId = z.union([actionId, conflictId, repairId]);
 const includedCode = {
   issue: number,
   includes: z.array(number).max(99).optional(),
@@ -68,6 +69,16 @@ const planActionSchema = z.discriminatedUnion('kind', [
       rebase: actionId,
     })
     .strict(),
+  z
+    .object({
+      id: repairId,
+      kind: z.literal('ci-repair'),
+      reason: z.string().min(1).max(16000),
+      dependsOn: z.tuple([referenceId]),
+      pr: number,
+      head,
+    })
+    .strict(),
 ]);
 
 const checks = z.array(
@@ -116,11 +127,27 @@ const publishedRebase = z
   })
   .strict();
 
+const ciFailure = z
+  .object({
+    head,
+    checks: z.array(z.string()),
+    observedRevision: z.number().int().nonnegative().safe().optional(),
+  })
+  .strict();
+const advancedCiFailure = ciFailure.extend({ verified: z.boolean() });
+const actionFields = {
+  action: planActionSchema,
+  failingChecks: z.array(z.string()).optional(),
+  failureObservedRevision: z.number().int().nonnegative().safe().optional(),
+  ciPassProbe: z.number().int().nonnegative().safe().optional(),
+  advancedFailures: z.array(advancedCiFailure).optional(),
+  repairSlot: z.literal(true).optional(),
+};
 export const actionRecordSchema = z.discriminatedUnion('state', [
-  z.object({ action: planActionSchema, state: z.literal('queued') }).strict(),
+  z.object({ ...actionFields, state: z.literal('queued') }).strict(),
   z
     .object({
-      action: planActionSchema,
+      ...actionFields,
       state: z.literal('running'),
       progress: progress.optional(),
       conflictSlot: z.literal(true).optional(),
@@ -128,9 +155,15 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
     .strict(),
   z
     .object({
-      action: planActionSchema,
+      ...actionFields,
       state: z.literal('published'),
       publishedRevision: z.number().int().nonnegative().safe().optional(),
+      repairObservedRevision: z.number().int().nonnegative().safe().optional(),
+      repairObservedHead: head.optional(),
+      repairConfirmedRevision: z.number().int().nonnegative().safe().optional(),
+      observedFailures: z.array(ciFailure).optional(),
+      repairRetired: z.literal(true).optional(),
+      repairRecheckAt: z.number().int().nonnegative().safe().optional(),
       result: z
         .object({
           kind: z.literal('published-pr'),
@@ -138,15 +171,18 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
           url: z.string().url(),
           head,
           rebase: publishedRebase.optional(),
+          passingChecks: z.array(z.string()).optional(),
         })
         .strict(),
     })
     .strict(),
   z
     .object({
-      action: planActionSchema,
+      ...actionFields,
       state: z.literal('failed'),
       reason: z.string(),
+      attemptedChecks: z.array(z.string()).optional(),
+      failedHead: head.optional(),
     })
     .strict(),
 ]);

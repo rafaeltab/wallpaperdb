@@ -1,5 +1,6 @@
 import type {
   ActionRecord,
+  CiRepairAction,
   PlanAction,
   ImplementationAction,
   ConcreteImplementationBase,
@@ -100,9 +101,10 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
       const { id, issue } = action.base;
       const producer = owningRebase(graph, id);
       if (!action.dependsOn.includes(id) || !producer)
-        return 'An implementation action base must reference a rebase or conflict resolution dependency';
+        return 'An implementation action base must reference a rebase, conflict resolution or CI repair dependency';
       const result = published.get(id);
-      if (result && !changedRebase(result)) return unchangedRebaseBaseReason;
+      if (result && !changedRebase(result) && graph.get(id)?.kind !== 'ci-repair')
+        return unchangedRebaseBaseReason;
       const topic = originalTopic(producer.topic, graph);
       if (topic.kind === 'action') {
         const owner = graph.get(topic.id);
@@ -145,7 +147,8 @@ export function conflictActionId(rebase: string) {
 }
 
 function owningRebase(graph: ReadonlyMap<string, PlanAction>, id: string) {
-  const producer = graph.get(id);
+  let producer = graph.get(id);
+  while (producer?.kind === 'ci-repair') producer = graph.get(producer.dependsOn[0]);
   const owner = producer?.kind === 'conflict-resolution' ? graph.get(producer.rebase) : producer;
   return owner?.kind === 'rebase' ? owner : undefined;
 }
@@ -267,6 +270,12 @@ export function failAction(
     record.state !== 'published' && record.state !== 'failed' && failed.has(record.action.id)
       ? {
           action: record.action,
+          ...(record.failingChecks && {
+            failingChecks: record.failingChecks,
+            failureObservedRevision: record.failureObservedRevision,
+          }),
+          ...(record.advancedFailures && { advancedFailures: record.advancedFailures }),
+          ...(record.action.kind === 'ci-repair' && { repairSlot: true }),
           state: 'failed',
           reason: record.action.id === id ? reason : `Dependency ${id} failed`,
         }
@@ -292,7 +301,11 @@ export function matchesImplementationBase(
 export function publishedRebases(plan: readonly ActionRecord[]) {
   return plan
     .flatMap((record) => {
-      if (record.state !== 'published' || record.action.kind !== 'rebase') return [];
+      if (
+        record.state !== 'published' ||
+        (record.action.kind !== 'rebase' && record.action.kind !== 'ci-repair')
+      )
+        return [];
       const result = changedRebase(record.result);
       return result ? [{ revision: record.publishedRevision ?? -1, result }] : [];
     })
@@ -304,6 +317,26 @@ export function changedRebase({ pr, url, head, rebase }: PublishedActionResult) 
   if (!rebase) return undefined;
   const comparison = { pr, url, head, ...rebase };
   return comparisonChanged(comparison) ? comparison : undefined;
+}
+
+export function repairComparison(plan: readonly ActionRecord[], action: CiRepairAction) {
+  const [id] = action.dependsOn;
+  const source = plan.find((entry) => entry.action.id === id);
+  if (source?.state !== 'published' || !source.result.rebase || source.result.pr !== action.pr)
+    return undefined;
+  const { rebase, url, pr, head } = source.result;
+  if (
+    head !== action.head &&
+    !plan.some(
+      (record) =>
+        (record.state === 'failed' || record.state === 'published') &&
+        record.action.kind === 'ci-repair' &&
+        record.action.dependsOn[0] === id &&
+        record.advancedFailures?.some(({ head, verified }) => head === action.head && verified)
+    )
+  )
+    return undefined;
+  return { pr, url, head: action.head, ...rebase };
 }
 
 export function reservedRebaseBranches(plan: readonly ActionRecord[]): ReadonlySet<string> {

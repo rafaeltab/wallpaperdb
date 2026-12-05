@@ -25,7 +25,8 @@ import {
   initializeNamespace,
 } from '../../platform/index.js';
 import { t3Restacker } from '../t3/index.js';
-import { eligibleChecks, normalizeChecks, passingChecks } from './checks.js';
+import { passingChecks } from '../../capabilities/rebase/index.js';
+import { eligibleChecks, normalizeChecks } from './checks.js';
 import { runInContext, admitRecovery } from './context.js';
 import { landingEvidence } from './landing.js';
 import { refreshBoundary, retainedBoundary } from './maintenance-boundary.js';

@@ -30,6 +30,9 @@ export function githubIssues(
     read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
     base: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
+    ciEvidence?: Parameters<typeof prerequisiteReadiness>[0]['ciEvidence'];
+    ciRevision?: Effect.Effect<number, Unavailable>;
+    recordCiFailure?: Parameters<typeof prerequisiteReadiness>[0]['recordCiFailure'];
     selection?: { readonly included: readonly number[]; readonly explicit?: boolean };
     joins?: JoinConfiguration;
     prBase?: string;
@@ -458,14 +461,17 @@ export function githubIssues(
           replay?.comparison ?? targetBase(intent.prBase, config.prBase),
           replay ?? undefined,
           config.ignoredCiChecks,
-          rebases
+          rebases,
+          { read: config.ciEvidence, record: config.recordCiFailure, revision: config.ciRevision }
         )(intent, purpose, owningUrl);
-        if (
-          purpose ||
-          (observed.kind === 'found' &&
-            rebases.some((rebase) => matchesRebasedPull(rebase, intent.branch, observed)))
-        )
-          return observed;
+        if (purpose) return observed;
+        if (observed.kind === 'found') {
+          if (
+            observed.managedRebase ||
+            rebases.some((rebase) => matchesRebasedPull(rebase, intent.branch, observed))
+          )
+            return observed;
+        }
         const blocked = yield* contextualPromise({
           try: (signal) =>
             observed.kind === 'found'

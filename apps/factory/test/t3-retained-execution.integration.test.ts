@@ -1,11 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Effect, Layer } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { t3Execution, t3Observations, t3Restacker } from '../src/adapters/t3/index.js';
+import { t3CiRepair, t3Execution, t3Observations, t3Restacker } from '../src/adapters/t3/index.js';
 import { fileStore, sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
 import { Execution, Issues, Job, JobLive, JobStore, Time } from '../src/capabilities/job/index.js';
 import { initializeState } from '../src/platform/index.js';
@@ -312,3 +312,166 @@ it.each([1, 38])('reuses an unsent recovery attempt at provider ordinal %i', asy
     await host.cleanup();
   }
 });
+
+it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
+  'reconciles an exact CI repair launch after restarting the T3 observer (%s)',
+  async (kind) => {
+    const host = await protocol();
+    const previous = process.env.FACTORY_FIXTURE;
+    process.env.FACTORY_FIXTURE = host.configFile;
+    const directory = join(host.directory, 'state');
+    initializeState(directory);
+    const binary = kind === 'unconfirmed' ? host.binary : join(host.directory, 'nonrunning-cli');
+    const audit = 'Optional audit';
+    let applyExclusionDuringPreparation = kind === 'unconfirmed';
+    let ignored: string[] = [];
+    let observation: Awaited<ReturnType<typeof t3Observations>> | undefined;
+    const open = async () => {
+      const current = await t3Observations({
+        origin: host.mcpEnvironment.FACTORY_T3_OBSERVER_ORIGIN,
+        checkpoints: sqliteObservationCheckpoints(directory),
+        credential: async () => ({
+          token: 'controlled-observer',
+          expiresAt: Date.now() + 86400000,
+        }),
+        report: () => undefined,
+      });
+      observation = current;
+      await vi.waitFor(() => expect(current.inventoryReady()).toBe(true), { timeout: 5000 });
+      return t3CiRepair({
+        binary,
+        project: host.repository,
+        projectId: 'project-id',
+        directory: join(directory, 'repair'),
+        trustedBase: host.base,
+        observations: current,
+        readExecution: async () => {
+          if (applyExclusionDuringPreparation) {
+            ignored = [audit];
+            applyExclusionDuringPreparation = false;
+          }
+          return undefined;
+        },
+        ignoredChecks: Effect.sync(() => ignored),
+        policyUrl: () => undefined,
+      });
+    };
+    const checks = ['E2E Tests'];
+    const action = {
+      id: 'repair',
+      kind: 'ci-repair',
+      reason: 'Failed CI',
+      dependsOn: ['rebase'],
+      pr: 42,
+      head: host.base,
+    } as const;
+    const comparison = {
+      pr: 42,
+      url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+      branch: 'topic',
+      head: host.base,
+      target: 'new-base',
+      previousTarget: 'old-base',
+      previousHead: host.base,
+      onto: host.base,
+      previousChecks: [],
+    };
+    const run = (worker: ReturnType<typeof t3CiRepair>) =>
+      worker.run(action, comparison, {
+        allowLaunch: true,
+        trustedHead: true,
+        failingChecks: kind === 'unconfirmed' ? [...checks, audit] : checks,
+        authorizeLaunch: () => Effect.succeed(true),
+      });
+    try {
+      if (kind === 'unexecutable') await writeFile(binary, '#!/bin/sh\nexit 0\n', { mode: 0o600 });
+      await host.save({ lost: true, parallel: true, overrides: { status: 'running' } });
+      const first = await open();
+      if (kind === 'unconfirmed') {
+        expect(await Effect.runPromise(run(first))).toBe('parked');
+        expect(await Effect.runPromise(Effect.flip(run(first)))).toMatchObject({
+          operation: 'launch-ci-repair-worker',
+        });
+        await vi.waitFor(async () => expect(await Effect.runPromise(run(first))).toBe('pending'), {
+          timeout: 5000,
+        });
+        // The launched worktree exists despite the lost CLI response.
+        const starts = (await host.calls()).filter(
+          (call) => call.binary === 't3' && call.args[1] === 'start'
+        );
+        expect(starts).toHaveLength(1);
+        expect(starts[0]?.args[3]).toContain(
+          `Assigned check names for this attempt: ${JSON.stringify(checks)}`
+        );
+        const git = (...args: string[]) =>
+          execFileSync('git', ['-C', host.repository, ...args], { encoding: 'utf8' }).trim();
+        const rewritten = git(
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.invalid',
+          'commit-tree',
+          git('rev-parse', `${host.base}^{tree}`),
+          '-p',
+          host.base,
+          '-m',
+          'repair'
+        );
+        const branch = git('for-each-ref', '--format=%(refname)', 'refs/heads/factory-ci-repair/');
+        expect(branch).toMatch(/^refs\/heads\/factory-ci-repair\//);
+        await vi.waitFor(async () =>
+          expect(await Effect.runPromise(first.ownsHead(action, comparison, host.base))).toBe(
+            'verified'
+          )
+        );
+        expect(await Effect.runPromise(first.ownsHead(action, comparison, rewritten))).toBe(
+          'pending'
+        );
+        git('update-ref', branch, rewritten, host.base);
+        await vi.waitFor(async () =>
+          expect(await Effect.runPromise(first.ownsHead(action, comparison, rewritten))).toBe(
+            'verified'
+          )
+        );
+        await host.save({ lost: true, parallel: true, overrides: { status: 'completed' } });
+      } else {
+        expect(await Effect.runPromise(run(first))).toEqual({
+          kind: 'stopped',
+          attemptedChecks: checks,
+        });
+      }
+
+      await observation?.close();
+      const reopened = await open();
+      await vi.waitFor(
+        async () =>
+          expect(await Effect.runPromise(run(reopened))).toEqual({
+            kind: 'stopped',
+            attemptedChecks: checks,
+          }),
+        { timeout: 5000 }
+      );
+      const withoutCi = await Effect.runPromise(
+        reopened.run(action, comparison, {
+          allowLaunch: false,
+          trustedHead: false,
+          failingChecks: [],
+          authorizeLaunch: () => Effect.succeed(false),
+        })
+      );
+      expect(withoutCi).toEqual(
+        kind === 'unconfirmed' ? { kind: 'stopped', attemptedChecks: checks } : 'parked'
+      );
+      if (kind === 'unconfirmed') {
+        expect(
+          (await host.calls()).filter((call) => call.binary === 't3' && call.args[1] === 'start')
+        ).toHaveLength(1);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+      else process.env.FACTORY_FIXTURE = previous;
+      await observation?.close();
+      await host.cleanup();
+    }
+  }
+);

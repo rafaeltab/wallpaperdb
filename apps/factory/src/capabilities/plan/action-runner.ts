@@ -20,10 +20,11 @@ import {
   changedRebase,
   includedIssues,
   matchesImplementationBase,
+  repairComparison,
   unchangedRebaseBaseReason,
 } from './action-plan.js';
 import type { ManagedRebase, RebaseProgress } from '../rebase/index.js';
-import type { JobPool } from './contract.js';
+import type { CiRepair, JobPool } from './contract.js';
 
 type Resolution =
   | { readonly kind: 'resolved'; readonly command: Start }
@@ -39,8 +40,18 @@ type ActionOutcome =
       readonly release?: boolean;
       readonly abandonedJobId?: string;
     };
+type ImplementationOutcome = ActionOutcome | { readonly kind: 'admission-deferred' };
 
 export interface ActionRunner {
+  readonly repairEnabled: boolean;
+  observeRepair: CiRepair['observe'];
+  runRepair(
+    repair: Parameters<CiRepair['run']>[0],
+    plan: readonly ActionRecord[],
+    options: Parameters<CiRepair['run']>[2]
+  ): ReturnType<CiRepair['run']>;
+  finishedRepairChecks: NonNullable<CiRepair['finishedWorkerChecks']>;
+  releaseRepair: NonNullable<CiRepair['release']>;
   rebase(
     action: RebaseAction,
     plan: readonly ActionRecord[],
@@ -53,21 +64,61 @@ export interface ActionRunner {
   readPublication(
     action: ImplementationAction
   ): Effect.Effect<PublishedActionResult | undefined, Unavailable>;
+  rejectUnclaimedLaunch(
+    action: ImplementationAction
+  ): Effect.Effect<{ admission: Start; jobId: string } | undefined, Unavailable>;
   /** A reservation is durable before execution. An existing job is observed, never relaunched. */
   run(
     action: ImplementationAction,
     admission: Start,
     allowStart: boolean,
     observedJob?: Status
-  ): Effect.Effect<ActionOutcome, Unavailable>;
+  ): Effect.Effect<ImplementationOutcome, Unavailable>;
 }
 
 export function actionRunner(
   issues: Issues,
   jobs: JobPool,
-  managedRebase?: ManagedRebase
+  managedRebase?: ManagedRebase,
+  ciRepair?: CiRepair
 ): ActionRunner {
   const implementation = {
+    rejectUnclaimedLaunch: (action: ImplementationAction) =>
+      Effect.gen(function* () {
+        const job = yield* jobs.job(action.issue, true);
+        const intent = yield* job.rejectUnclaimedLaunch?.(action.id) ?? Effect.succeed(undefined);
+        if (!intent) return undefined;
+        const {
+          id,
+          issue,
+          actionId,
+          generation,
+          base,
+          prBase,
+          basePullRequest,
+          context,
+          prerequisiteEvidence,
+          includeCodeFromIssues,
+          selectionBase,
+          execution,
+        } = intent;
+        return {
+          jobId: id,
+          admission: {
+            issue,
+            actionId,
+            generation,
+            base,
+            prBase,
+            basePullRequest,
+            context,
+            prerequisiteEvidence,
+            includeCodeFromIssues,
+            selectionBase,
+            execution,
+          },
+        };
+      }),
     readPublication: (action: ImplementationAction) =>
       Effect.gen(function* () {
         const job = yield* jobs.job(action.issue);
@@ -81,13 +132,18 @@ export function actionRunner(
         if (reference.kind !== 'action') {
           expected = reference;
         } else {
-          const result = publicationFor(reference.id, plan);
+          const source = plan.find(({ action }) => action.id === reference.id);
+          const result = implementationPublication(reference.id, plan);
           if (!result)
             return {
               kind: 'failed',
               reason: 'Published implementation base is unavailable',
             } as const;
-          if (!changedRebase(result))
+          if (
+            source?.state === 'published' &&
+            !changedRebase(source.result) &&
+            source.action.kind !== 'ci-repair'
+          )
             return { kind: 'failed', reason: unchangedRebaseBaseReason } as const;
           const { pr, head } = result;
           expected = { kind: 'pr', pr, head, issue: reference.issue, includes: reference.includes };
@@ -110,6 +166,7 @@ export function actionRunner(
         if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase) {
           if (
             expected.kind === 'pr' &&
+            !repairPending(expected.pr, plan) &&
             (yield* implementationBaseSuperseded(issues, expected.pr, expected.head))
           )
             return { kind: 'failed', reason: 'Proposed PR base was superseded' } as const;
@@ -153,13 +210,27 @@ export function actionRunner(
             reason: 'Job rejected the reserved comparison',
             release: true,
           } as const;
-        return started.kind === 'occupied'
-          ? ({ kind: 'pending' } as const)
-          : implementationOutcome(action, started);
+        if (started.kind === 'occupied')
+          return started.launchDeferred
+            ? ({ kind: 'admission-deferred' } as const)
+            : ({ kind: 'pending' } as const);
+        return implementationOutcome(action, started);
       }),
-  } satisfies Omit<ActionRunner, 'rebase'>;
+  } satisfies Pick<ActionRunner, 'readPublication' | 'rejectUnclaimedLaunch' | 'resolve' | 'run'>;
   return {
     ...implementation,
+    repairEnabled: ciRepair !== undefined,
+    observeRepair: (comparison, repair, verifyKnownHeadPass) =>
+      ciRepair?.observe(comparison, repair, verifyKnownHeadPass) ??
+      Effect.succeed({ kind: 'pending' }),
+    runRepair: (repair, plan, options) => {
+      const comparison = repairComparison(plan, repair);
+      if (!comparison) return Effect.succeed({ kind: 'stopped', attemptedChecks: [] });
+      return ciRepair?.run(repair, comparison, options) ?? Effect.succeed('pending');
+    },
+    finishedRepairChecks: (repair, comparison) =>
+      ciRepair?.finishedWorkerChecks?.(repair, comparison) ?? Effect.succeed([]),
+    releaseRepair: (repair, comparison) => ciRepair?.release?.(repair, comparison) ?? Effect.void,
     rebase: (action, plan, progress) =>
       Effect.gen(function* () {
         if (!managedRebase)
@@ -191,6 +262,41 @@ function pullResult(reference: PullInput, plan: readonly ActionRecord[]) {
   if (reference.kind === 'pr') return reference;
   const result = publicationFor(reference.id, plan);
   return result && { kind: 'pr' as const, pr: result.pr, head: result.head };
+}
+
+function repairPending(pr: number, plan: readonly ActionRecord[]) {
+  return plan.some(
+    ({ action, state }) =>
+      action.kind === 'ci-repair' && action.pr === pr && (state === 'queued' || state === 'running')
+  );
+}
+
+function implementationPublication(id: string, plan: readonly ActionRecord[]) {
+  const producer = plan.find(({ action }) => action.id === id);
+  if (producer?.state !== 'published') return undefined;
+  const origin = producer.action.kind === 'conflict-resolution' ? producer.action.rebase : id;
+  const reachable = new Set([origin]);
+  const owning = origin === id ? producer : plan.find(({ action }) => action.id === origin);
+  let latest =
+    owning?.state === 'published'
+      ? (owning.repairObservedRevision ?? owning.publishedRevision ?? 0)
+      : (producer.publishedRevision ?? 0);
+  let result = producer.result;
+  for (const record of plan) {
+    if (
+      record.state === 'published' &&
+      record.action.kind === 'ci-repair' &&
+      reachable.has(record.action.dependsOn[0])
+    ) {
+      reachable.add(record.action.id);
+      const revision = record.repairObservedRevision ?? record.publishedRevision ?? 0;
+      if (revision >= latest) {
+        result = record.result;
+        latest = revision;
+      }
+    }
+  }
+  return result;
 }
 
 function publicationFor(id: string, plan: readonly ActionRecord[]) {

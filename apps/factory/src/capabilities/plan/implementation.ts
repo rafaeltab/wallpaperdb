@@ -452,7 +452,30 @@ export function comparable(input: PlanningInput) {
     job.kind === 'job' ? { ...job, elapsedMs: 0 } : job;
   return {
     ...input,
-    actionPlan: input.actionPlan?.length ? input.actionPlan : undefined,
+    actionPlan: input.actionPlan?.length
+      ? input.actionPlan.map(
+          ({
+            ciPassProbe: _probe,
+            failureObservedRevision: _failure,
+            advancedFailures,
+            ...record
+          }) => ({
+            ...record,
+            advancedFailures: advancedFailures
+              ?.map(({ head, checks, verified }) => ({ head, checks, verified }))
+              .sort((left, right) => left.head.localeCompare(right.head)),
+            ...(record.state === 'published' && {
+              repairObservedRevision: undefined,
+              repairObservedHead: undefined,
+              repairConfirmedRevision: undefined,
+              repairRecheckAt: undefined,
+              observedFailures: record.observedFailures
+                ?.map(({ head, checks }) => ({ head, checks }))
+                .sort((left, right) => left.head.localeCompare(right.head)),
+            }),
+          })
+        )
+      : undefined,
     job: normalize(input.job),
     jobs: input.jobs?.map(normalize),
   };

@@ -1,12 +1,23 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
+import type { ObservedCiFailure } from '../../capabilities/plan/index.js';
 import type { Unavailable } from '../../capabilities/job/index.js';
-import { runInContext } from './context.js';
+import { runInContext, runSyncInContext } from './context.js';
 import { command } from '../../platform/index.js';
-import { checkRollup, rebaseChecks, usableChecks } from './checks.js';
+import {
+  checkRollup,
+  ciFailed,
+  hasNewerApplicableFailure,
+  rebaseChecks,
+  retainedApplicableChecks,
+  retainedChecksPassed,
+  supersededCiComparison,
+  type CiEvidence,
+} from './checks.js';
 import {
   rebaseLineage,
   reusableChecks,
+  usableChecks,
   validBranchName,
   type PublishedRebase,
 } from '../../capabilities/rebase/index.js';
@@ -24,6 +35,10 @@ export interface VerifiedPrerequisite {
   readonly context?: string;
   readonly owningThreadId?: string;
 }
+/** Return the policy and retained failures from the revision used to record the raw observation. */
+export type RecordCiFailure = (
+  observation: ObservedCiFailure
+) => Effect.Effect<CiEvidence, Unavailable>;
 const issue = z.object({
   number: z.number(),
   state: z.enum(['OPEN', 'CLOSED']),
@@ -58,6 +73,13 @@ interface Readiness {
     prBase?: string;
   })[];
 }
+interface OpenPrerequisiteObservation {
+  readonly assertion: VerifiedPrerequisite;
+  readonly current: z.infer<typeof pr>;
+  readonly evidence: string;
+  readonly startedAt: number | undefined;
+}
+
 export async function prerequisiteReadiness(
   config: {
     project: string;
@@ -65,6 +87,9 @@ export async function prerequisiteReadiness(
     base: string;
     prBase?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
+    ciEvidence?: Effect.Effect<CiEvidence, Unavailable>;
+    ciRevision?: Effect.Effect<number, Unavailable>;
+    recordCiFailure?: RecordCiFailure;
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
   },
@@ -74,7 +99,7 @@ export async function prerequisiteReadiness(
   candidate?: { readonly base: string; readonly prBase?: string }
 ): Promise<Readiness> {
   if (numbers.length > 100) return { blockersReady: false };
-  const verified = [];
+  const observations = [];
   const rebases = await runInContext(config.managedRebases ?? Effect.succeed([]), signal);
   const landed: LandedPrerequisite[] = [];
   for (const number of numbers) {
@@ -108,16 +133,34 @@ export async function prerequisiteReadiness(
       signal
     );
     if (!accepted) return { blockersReady: false };
-    verified.push(accepted);
+    observations.push(accepted);
   }
+  const verified = observations.map(({ prerequisite }) => prerequisite);
   const readiness = await selectBase(config, verified, landed, signal);
-  return candidateReadiness(config, readiness, [...verified, ...landed], candidate, signal);
+  const selected = await candidateReadiness(
+    config,
+    readiness,
+    [...verified, ...landed],
+    candidate,
+    signal
+  );
+  if (config.ciEvidence && observations.length) {
+    const ci = await runInContext(config.ciEvidence, signal);
+    for (const { observation, prerequisite } of observations) {
+      const current = verifyOpenPrerequisite(observation, ci, rebases);
+      if (!current || current.parent !== prerequisite.parent) return { blockersReady: false };
+    }
+  }
+  return selected;
 }
 async function openPrerequisite(
   config: {
     project: string;
     fetchIncludedCode?: boolean;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
+    ciEvidence?: Effect.Effect<CiEvidence, Unavailable>;
+    ciRevision?: Effect.Effect<number, Unavailable>;
+    recordCiFailure?: RecordCiFailure;
     prerequisites: readonly VerifiedPrerequisite[];
   },
   number: number,
@@ -130,32 +173,55 @@ async function openPrerequisite(
   if (new Set(assertions.map((item) => item.pr)).size !== 1) return null;
   const assertion = assertions[0];
   if (!assertion) return null;
-  const current = pr.parse(
-    await gh(
-      [
-        'pr',
-        'view',
-        String(assertion.pr),
-        '--repo',
-        'rafaeltab/wallpaperdb',
-        '--json',
-        'url,headRefOid,headRefName,baseRefName,baseRefOid,state,mergeable,statusCheckRollup',
-      ],
-      signal
-    )
+  const observedAfterRevision = config.ciRevision ? runSyncInContext(config.ciRevision) : undefined;
+  const response = await gh(
+    [
+      'pr',
+      'view',
+      String(assertion.pr),
+      '--repo',
+      'rafaeltab/wallpaperdb',
+      '--json',
+      'url,headRefOid,headRefName,baseRefName,baseRefOid,state,mergeable,statusCheckRollup',
+    ],
+    signal
   );
-  let ignored: readonly string[] = [];
-  if (config.ignoredCiChecks) ignored = await runInContext(config.ignoredCiChecks, signal);
-  const lineage =
-    current.baseRefName && current.state === 'OPEN'
-      ? rebaseLineage(rebases, {
+  const observedAtRevision = config.ciRevision ? runSyncInContext(config.ciRevision) : undefined;
+  const current = pr.parse(response);
+  const readCi =
+    config.ciEvidence ??
+    Effect.map(config.ignoredCiChecks ?? Effect.succeed([]), (ignored) => ({
+      ignored,
+      failures: [],
+    }));
+  let ci: CiEvidence | undefined;
+  if (
+    config.recordCiFailure &&
+    current.state === 'OPEN' &&
+    current.baseRefName &&
+    current.url === `https://github.com/rafaeltab/wallpaperdb/pull/${assertion.pr}`
+  ) {
+    const failed = current.statusCheckRollup.filter(ciFailed);
+    if (failed.length) {
+      ci = await runInContext(
+        config.recordCiFailure({
           pr: assertion.pr,
-          branch: current.headRefName,
+          url: current.url,
           head: current.headRefOid,
+          branch: current.headRefName,
           target: current.baseRefName,
-        })
-      : [];
-  if (!valid(assertion, current, evidence, ignored, lineage)) return null;
+          checks: failed.map((check) => ('name' in check ? check.name : check.context)),
+          ...(observedAfterRevision !== undefined && { observedAfterRevision }),
+          ...(observedAtRevision !== undefined && { observedAtRevision }),
+        }),
+        signal
+      );
+    }
+  }
+  ci ??= await runInContext(readCi, signal);
+  const observation = { assertion, current, evidence, startedAt: observedAfterRevision };
+  const prerequisite = verifyOpenPrerequisite(observation, ci, rebases);
+  if (!prerequisite) return null;
   if (config.fetchIncludedCode)
     await command(
       'git',
@@ -163,6 +229,30 @@ async function openPrerequisite(
       config.project,
       signal
     );
+  return { observation, prerequisite };
+}
+
+function verifyOpenPrerequisite(
+  { assertion, current, evidence, startedAt }: OpenPrerequisiteObservation,
+  ci: CiEvidence,
+  rebases: readonly PublishedRebase[]
+) {
+  if (
+    supersededCiComparison(ci, assertion.pr, current, startedAt) ||
+    hasNewerApplicableFailure(ci, assertion.pr, current.headRefOid, startedAt)
+  )
+    return null;
+  const lineage =
+    current.baseRefName && current.state === 'OPEN'
+      ? rebaseLineage(ci.managedRebases ?? rebases, {
+          pr: assertion.pr,
+          branch: current.headRefName,
+          head: current.headRefOid,
+          target: current.baseRefName,
+        })
+      : [];
+  const knownFailures = retainedApplicableChecks(ci, assertion.pr, current.headRefOid);
+  if (!valid(assertion, current, evidence, ci.ignored, lineage, knownFailures)) return null;
   return {
     ...assertion,
     commit: current.headRefOid,
@@ -267,7 +357,8 @@ function valid(
   current: z.infer<typeof pr>,
   body: string,
   ignored: readonly string[],
-  lineage: readonly PublishedRebase[]
+  lineage: readonly PublishedRebase[],
+  knownFailures: readonly string[]
 ) {
   const original = lineage.at(-1)?.previousHead;
   const reviewed = lineage.length
@@ -276,6 +367,7 @@ function valid(
   const accepted =
     current.headRefOid === assertion.commit ||
     lineage.some(({ previousHead }) => previousHead === assertion.commit);
+  const checks = rebaseChecks(current.statusCheckRollup);
 
   return (
     /^[a-f0-9]{40}$/.test(assertion.commit) &&
@@ -288,7 +380,8 @@ function valid(
       : /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName)) &&
     (recordedEvidence(body, current.url, assertion.commit) ||
       (lineage.length > 0 && recordedEvidence(body, current.url, reviewed))) &&
-    usableChecks(rebaseChecks(current.statusCheckRollup), reusableChecks(lineage), ignored)
+    retainedChecksPassed(checks, knownFailures) &&
+    usableChecks(checks, knownFailures.length ? [] : reusableChecks(lineage), ignored)
   );
 }
 function recordedEvidence(body: string, url: string, commit: string) {

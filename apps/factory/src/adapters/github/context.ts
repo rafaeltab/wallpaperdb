@@ -38,6 +38,10 @@ export function runInContext<A, E>(effect: Effect.Effect<A, E>, signal?: AbortSi
   return Effect.runPromiseWith(execution.getStore() ?? Context.empty())(effect, { signal });
 }
 
+export function runSyncInContext<A, E>(effect: Effect.Effect<A, E>): A {
+  return Effect.runSyncWith(execution.getStore() ?? Context.empty())(effect);
+}
+
 export function admitRecovery(issue: number, signal?: AbortSignal) {
   return runInContext(admission.getStore()?.(issue) ?? Effect.succeed(true), signal);
 }

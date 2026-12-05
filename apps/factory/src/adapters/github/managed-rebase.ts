@@ -3,11 +3,12 @@ import { z } from 'zod';
 import { Unavailable } from '../../capabilities/job/index.js';
 import {
   validBranchName,
+  type PublishedRebase,
   type RebaseHosting,
   type TargetHistory,
 } from '../../capabilities/rebase/index.js';
 import { contextualPromise } from './context.js';
-import { rebaseChecks, checkRollup } from './checks.js';
+import { ciFailed, rebaseChecks, checkRollup } from './checks.js';
 import type { githubRequests } from './requests.js';
 
 const branch = z.string().refine(validBranchName);
@@ -22,8 +23,14 @@ const comparison = z.object({
   baseRefName: branch,
   baseRefOid: head,
   statusCheckRollup: checkRollup,
+  author: z.object({ login: z.string() }).nullable().optional(),
 });
-const writeTopic = comparison.omit({ url: true, baseRefOid: true, statusCheckRollup: true });
+const writeTopic = comparison.omit({
+  url: true,
+  baseRefOid: true,
+  statusCheckRollup: true,
+  author: true,
+});
 const writeComparison = z.object({
   data: z.object({
     repository: z.object({
@@ -129,44 +136,69 @@ function observedComparison(value: unknown, pr: number, target: string, destinat
   };
 }
 
+function observeRebasePull(
+  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
+  pr: number
+): ReturnType<RebaseHosting['observe']> {
+  return contextualPromise({
+    try: async (signal) => {
+      const pull = comparison.parse(
+        await gh(
+          [
+            'pr',
+            'view',
+            String(pr),
+            '--repo',
+            'rafaeltab/wallpaperdb',
+            '--json',
+            Object.keys(comparison.shape).join(','),
+          ],
+          signal
+        )
+      );
+      if (pull.number !== pr || pull.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
+        throw new Error('Mismatched managed rebase PR');
+      return {
+        pr,
+        url: pull.url,
+        open: pull.state === 'OPEN',
+        sameRepository: !pull.isCrossRepository,
+        branch: pull.headRefName,
+        head: pull.headRefOid,
+        target: pull.baseRefName,
+        targetHead: pull.baseRefOid,
+        checks: rebaseChecks(pull.statusCheckRollup),
+        author: pull.author?.login,
+        failingNames: pull.statusCheckRollup
+          .filter(ciFailed)
+          .map((check) => ('name' in check ? check.name : check.context)),
+      };
+    },
+    catch: (cause) => new Unavailable({ operation: 'observe-rebase-pull', cause }),
+  }).pipe(Effect.withSpan('factory.github.observe-rebase-pull'));
+}
+
+export function verifyCiRepairComparison(
+  gh: Parameters<typeof observeRebasePull>[0],
+  expected: Pick<PublishedRebase, 'pr' | 'url' | 'branch' | 'head' | 'target'>
+) {
+  return observeRebasePull(gh, expected.pr).pipe(
+    Effect.map(
+      (current) =>
+        current.open &&
+        current.sameRepository &&
+        current.pr === expected.pr &&
+        current.url === expected.url &&
+        current.branch === expected.branch &&
+        current.head === expected.head &&
+        current.target === expected.target
+    )
+  );
+}
+
 export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): RebaseHosting {
   return {
-    observe: (pr) =>
-      contextualPromise({
-        try: async (signal) => {
-          const pull = comparison.parse(
-            await gh(
-              [
-                'pr',
-                'view',
-                String(pr),
-                '--repo',
-                'rafaeltab/wallpaperdb',
-                '--json',
-                Object.keys(comparison.shape).join(','),
-              ],
-              signal
-            )
-          );
-          if (
-            pull.number !== pr ||
-            pull.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`
-          )
-            throw new Error('Mismatched managed rebase PR');
-          return {
-            pr,
-            url: pull.url,
-            open: pull.state === 'OPEN',
-            sameRepository: !pull.isCrossRepository,
-            branch: pull.headRefName,
-            head: pull.headRefOid,
-            target: pull.baseRefName,
-            targetHead: pull.baseRefOid,
-            checks: rebaseChecks(pull.statusCheckRollup),
-          };
-        },
-        catch: (cause) => new Unavailable({ operation: 'observe-rebase-pull', cause }),
-      }).pipe(Effect.withSpan('factory.github.observe-rebase-pull')),
+    observe: (pr) => observeRebasePull(gh, pr),
     observeComparison: (pr, target, destinationPr) =>
       contextualPromise({
         try: async (signal) =>

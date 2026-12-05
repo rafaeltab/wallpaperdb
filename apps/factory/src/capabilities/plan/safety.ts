@@ -73,16 +73,12 @@ export const PlanningSafetyLive = Layer.effect(
         Effect.gen(function* () {
           const snapshot = yield* store.read();
           if (snapshot.schedule.revision !== command.revision) return 'conflict' as const;
-          if (
-            !command.paused &&
-            snapshot.state.consecutiveModelDeadlineFailures === 3 &&
-            (snapshot.currentNotice?.acknowledgedAt ?? null) === null
-          )
-            return 'acknowledgement-required' as const;
-          const resumed =
-            snapshot.schedule.paused &&
-            !command.paused &&
-            snapshot.state.consecutiveModelDeadlineFailures === 3;
+          let resumed = false;
+          if (!command.paused && snapshot.state.consecutiveModelDeadlineFailures === 3) {
+            if ((snapshot.currentNotice?.acknowledgedAt ?? null) === null)
+              return 'acknowledgement-required' as const;
+            resumed = snapshot.schedule.paused;
+          }
           const result = yield* store.commit({
             expectedVersion: snapshot.state.version,
             expectedScheduleRevision: snapshot.schedule.revision,

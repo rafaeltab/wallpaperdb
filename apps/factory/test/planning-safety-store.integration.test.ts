@@ -1,11 +1,15 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
+import { Time } from '../src/capabilities/job/index.js';
 import { sqlitePlanningSafety } from '../src/adapters/store/index.js';
 import {
   initialScheduleState,
+  PlanningSafety,
+  PlanningSafetyLive,
+  PlanningSafetyStore,
   type AutomaticDeadlineFailure,
 } from '../src/capabilities/plan/index.js';
 
@@ -135,6 +139,84 @@ it.each([
       displayedNotice: notice,
       pendingNoticeCount: 1,
     });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('keeps a competing schedule write when an acknowledged resume loses its revision', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-planning-resume-race-'));
+  try {
+    const store = sqlitePlanningSafety(directory);
+    let resumeWrites = 0;
+    const competingStore: PlanningSafetyStore = {
+      ...store,
+      commit: (change) =>
+        Effect.gen(function* () {
+          if (change.schedule?.paused !== false) return yield* store.commit(change);
+          resumeWrites += 1;
+          if (resumeWrites === 1) {
+            const before = yield* store.read();
+            const revision = before.schedule.revision + 1;
+            expect(
+              yield* store.commit({
+                expectedVersion: before.state.version,
+                expectedScheduleRevision: before.schedule.revision,
+                state: { ...before.state, version: before.state.version + 1 },
+                schedule: {
+                  ...before.schedule,
+                  revision,
+                  controlsRevision: revision,
+                  allowance: 9,
+                },
+              })
+            ).toBe('saved');
+          }
+          return yield* store.commit(change);
+        }),
+    };
+    const live = PlanningSafetyLive.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(PlanningSafetyStore, competingStore),
+          Layer.succeed(Time, { now: () => Effect.succeed(100) })
+        )
+      )
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const safety = yield* PlanningSafety;
+        for (const attemptId of ['first', 'second', 'third']) {
+          yield* safety.failed({ ...failure, attemptId });
+        }
+        const exhausted = yield* store.read();
+        const notice = exhausted.currentNotice;
+        if (!notice) throw new Error('Missing notice after three deadlines');
+        expect(exhausted.state.consecutiveModelDeadlineFailures).toBe(3);
+        expect(exhausted.schedule.paused).toBe(true);
+        expect(yield* safety.acknowledge({ id: notice.id, version: notice.version })).toBe('saved');
+
+        const before = yield* store.read();
+        expect(
+          yield* safety.configure({
+            revision: before.schedule.revision,
+            concurrency: 2,
+            allowance: 4,
+            paused: false,
+          })
+        ).toBe('conflict');
+        expect(resumeWrites).toBe(1);
+        const retained = yield* store.read();
+        expect(retained.schedule).toEqual({
+          ...before.schedule,
+          revision: before.schedule.revision + 1,
+          controlsRevision: before.schedule.revision + 1,
+          allowance: 9,
+        });
+        expect(retained.state).toEqual({ ...before.state, version: before.state.version + 1 });
+        expect(retained.currentNotice).toEqual(before.currentNotice);
+      }).pipe(Effect.provide(live))
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

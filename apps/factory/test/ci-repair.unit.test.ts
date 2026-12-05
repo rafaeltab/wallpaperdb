@@ -385,3 +385,79 @@ it('retains fresh failure evidence without reviving checks covered by a later pa
     },
   ]);
 });
+
+it('invalidates an advanced head pass probe when a superseded repair reports a verified failure', async () => {
+  const store = controlledScheduleStore();
+  const initial = await Effect.runPromise(store.read());
+  const checks = [audit];
+  const failure = { ...comparison, head: advancedHead, checks };
+  const originalRevision = initial.revision + 1;
+  const original = publication('original', originalRevision, { ...comparison, checks });
+  const repair: ActionRecord = {
+    state: 'failed',
+    reason: 'Worker stopped',
+    action: {
+      kind: 'ci-repair',
+      id: 'old-repair',
+      pr: comparison.pr,
+      head: comparison.head,
+      dependsOn: [original.action.id],
+      reason: 'Repair failed checks',
+    },
+  };
+  const selectedRevision = originalRevision + 1;
+  const selected = {
+    ...publication('retargeted', selectedRevision, { ...failure, target: 'base-b' }),
+    observedFailures: [{ head: advancedHead, checks, observedRevision: selectedRevision }],
+    ciPassProbe: selectedRevision,
+  };
+  expect(
+    await Effect.runPromise(
+      store.save({ ...initial, revision: originalRevision, actions: [original, repair] })
+    )
+  ).toBe(true);
+  expect(
+    await Effect.runPromise(
+      store.save({ ...initial, revision: selectedRevision, actions: [original, repair, selected] })
+    )
+  ).toBe(true);
+
+  const retained = await Effect.runPromise(
+    retainCiFailure(store, failure, {
+      scope: {
+        source: {
+          id: original.action.id,
+          comparison,
+          publishedHead: comparison.head,
+          revision: originalRevision,
+        },
+        verifiedAction: repair.action.id,
+      },
+    })
+  );
+
+  const revision = selectedRevision + 1;
+  expect(retained.record).toBeUndefined();
+  expect(retained.launchChecks).toEqual([]);
+  expect(retained.state.revision).toBe(revision);
+  expect(retained.state.actions).toEqual([
+    original,
+    {
+      ...repair,
+      advancedFailures: [
+        { head: advancedHead, checks, observedRevision: revision, verified: true },
+      ],
+    },
+    { ...selected, ciPassProbe: undefined },
+  ]);
+  expect(currentCiRepairComparisons(retained.state.actions ?? [])).toEqual([
+    {
+      pr: comparison.pr,
+      url: comparison.url,
+      branch: comparison.branch,
+      head: advancedHead,
+      target: 'base-b',
+      revision: selectedRevision,
+    },
+  ]);
+});

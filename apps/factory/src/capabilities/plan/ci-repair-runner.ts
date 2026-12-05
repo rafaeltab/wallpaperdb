@@ -1,7 +1,30 @@
 import { Effect, Layer } from 'effect';
 import { trustedAuthor } from '../job/index.js';
-import { RebaseSource } from '../rebase/index.js';
-import { CiRepair, CiRepairChecks, CiRepairWorker, observedRepairFailure } from './contract.js';
+import { RebaseSource, type PublishedRebase } from '../rebase/index.js';
+import {
+  CiRepair,
+  CiRepairChecks,
+  CiRepairWorker,
+  observedRepairFailure,
+  type RepairObservation,
+} from './contract.js';
+
+function changedRepairHead(observed: RepairObservation, comparison: PublishedRebase) {
+  const failure = observedRepairFailure(observed);
+  const head =
+    observed.kind === 'passing' || observed.kind === 'failed' ? observed.head : failure?.head;
+  if (!head || head === comparison.head) return undefined;
+  return { head, failure };
+}
+
+function repairMayRequestLaunch(
+  allowLaunch: boolean,
+  failed: Extract<RepairObservation, { kind: 'failed' }> | undefined,
+  comparison: PublishedRebase,
+  retained: readonly string[]
+) {
+  return allowLaunch && failed?.head === comparison.head && retained.length > 0;
+}
 
 export const CiRepairLive = Layer.effect(
   CiRepair,
@@ -16,10 +39,9 @@ export const CiRepairLive = Layer.effect(
           repair !== undefined || verifyKnownHeadPass === true
         );
         if (observed.kind === 'closed' || observed.kind === 'superseded') return observed;
-        const failure = observedRepairFailure(observed);
-        const head =
-          observed.kind === 'passing' || observed.kind === 'failed' ? observed.head : failure?.head;
-        if (!head || head === comparison.head) return observed;
+        const advanced = changedRepairHead(observed, comparison);
+        if (!advanced) return observed;
+        const { head, failure } = advanced;
         if (repair) {
           const ownership = yield* worker.ownsHead(repair, comparison, head);
           if (ownership === 'verified') return { ...observed, workerVerified: true } as const;
@@ -39,9 +61,7 @@ export const CiRepairLive = Layer.effect(
             const failed = current.kind === 'failed' ? current : undefined;
             const retained = observedRepairFailure(current) ? yield* retainFailures(current) : [];
             const authorized =
-              allowLaunch &&
-              failed?.head === comparison.head &&
-              retained.length > 0 &&
+              repairMayRequestLaunch(allowLaunch, failed, comparison, retained) &&
               (yield* authorizeLaunch(retained));
             return {
               allowLaunch: authorized,

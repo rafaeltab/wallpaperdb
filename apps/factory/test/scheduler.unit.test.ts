@@ -6584,6 +6584,7 @@ it.each(['unavailable', 'paused', 'allowed'] as const)(
   async (scenario) => {
     const head = 'c'.repeat(40);
     const checks = ['E2E Tests'];
+    const stopped = { kind: 'stopped' as const, attemptedChecks: ['Earlier audit'] };
     let paused = false;
     const dispatches: boolean[] = [];
     const layer = CiRepairLive.pipe(
@@ -6611,6 +6612,7 @@ it.each(['unavailable', 'paused', 'allowed'] as const)(
             run: (_, __, { allowLaunch }) =>
               Effect.sync(() => {
                 dispatches.push(allowLaunch);
+                if (scenario === 'unavailable') return stopped;
                 return allowLaunch ? 'pending' : 'parked';
               }),
             ownsHead: () => Effect.die('Unexpected worker provenance read'),
@@ -6652,8 +6654,78 @@ it.each(['unavailable', 'paused', 'allowed'] as const)(
         );
       }).pipe(Effect.provide(layer))
     );
-    expect(result).toBe(expected ? 'pending' : 'parked');
+    expect(result).toEqual(scenario === 'unavailable' ? stopped : expected ? 'pending' : 'parked');
     expect(dispatches).toEqual([expected]);
+  }
+);
+
+it.each(['pending', 'foreign'] as const)(
+  'retains raw CI failures for an advanced head with %s worker ownership',
+  async (ownership) => {
+    const head = 'c'.repeat(40);
+    const advanced = 'd'.repeat(40);
+    const repair = {
+      id: 'repair',
+      kind: 'ci-repair' as const,
+      reason: 'Failed CI',
+      dependsOn: ['rebase'] as const,
+      pr: 42,
+      head,
+    };
+    const comparison = {
+      pr: 42,
+      url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+      branch: 'topic',
+      head,
+      target: 'new-base',
+      previousTarget: 'old-base',
+      previousHead: base,
+      onto: base,
+      previousChecks: [],
+    };
+    const rawFailure = { head: advanced, checks: ['E2E Tests', 'Optional audit'] };
+    const layer = CiRepairLive.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RebaseSource, {
+            boundary: () => Effect.die('Unexpected boundary preparation'),
+            remoteHead: () => Effect.die('Unexpected remote head read'),
+            replay: () => Effect.die('Unexpected replay'),
+            retainResolution: () => Effect.die('Unexpected resolution'),
+            publish: () => Effect.die('Unexpected publication'),
+          }),
+          Layer.succeed(CiRepairChecks, {
+            observe: () =>
+              Effect.succeed({ kind: 'failed', head: advanced, checks: ['E2E Tests'], rawFailure }),
+          }),
+          Layer.succeed(CiRepairWorker, {
+            run: () => Effect.die('Unexpected worker launch'),
+            ownsHead: (action, currentComparison, liveHead) =>
+              Effect.sync(() => {
+                expect(action).toEqual(repair);
+                expect(currentComparison).toEqual(comparison);
+                expect(liveHead).toBe(advanced);
+                return ownership;
+              }),
+            release: () => Effect.die('Unexpected release'),
+          })
+        )
+      )
+    );
+    const observation = await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* CiRepair).observe(comparison, repair);
+      }).pipe(Effect.provide(layer))
+    );
+    expect(observation).toEqual(
+      ownership === 'pending'
+        ? { kind: 'pending', rawFailure }
+        : {
+            kind: 'superseded',
+            live: { branch: 'topic', target: 'new-base', head: advanced },
+            rawFailure,
+          }
+    );
   }
 );
 

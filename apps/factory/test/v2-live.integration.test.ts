@@ -2354,6 +2354,89 @@ it('keeps coverage partial until issue data is observed again', async () => {
   });
 });
 
+it('binds issue search continuations to the normalized query and current index', async () => {
+  const { issueObservation } = await import('./fixtures/v2.js');
+  const input = {
+    ...initial,
+    observations: {
+      state: 'current' as const,
+      stale: false,
+      observedAt: 2000,
+      facts: { issues: [issueObservation(2), issueObservation(1)], pullRequests: [] },
+    },
+  };
+  const board = await boardCapability({ scopeId: 'issue-search-continuation', initial: input });
+  const first = board.search(' #ISSUE ', 1);
+  expect(first).toMatchObject({ hits: [{ issue: { number: 1 } }] });
+  if ('_tag' in first) throw new Error('Expected the first search page');
+  const token = requireFixture(first.nextPageToken, 'issue search continuation');
+
+  expect(board.search('issue', 1, token)).toMatchObject({
+    query: 'issue',
+    nextPageToken: null,
+    hits: [{ issue: { number: 2 } }],
+  });
+  expect(board.search('different', 1, token)).toMatchObject({ reason: 'invalid-input' });
+
+  await Effect.runPromise(
+    board.publish({
+      ...input,
+      observations: {
+        ...input.observations,
+        observedAt: 3000,
+        facts: { issues: [issueObservation(1)], pullRequests: [] },
+      },
+    })
+  );
+  expect(board.search('different', 1, token)).toMatchObject({ reason: 'search-expired' });
+});
+
+it('expires the oldest issue search continuation when a new one exceeds capacity', async () => {
+  const { issueObservation } = await import('./fixtures/v2.js');
+  const title = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const board = await boardCapability({
+    scopeId: 'issue-search-capacity',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [issueObservation(1, { title }), issueObservation(2, { title })],
+          pullRequests: [],
+        },
+      },
+    },
+  });
+  const continuation = (query: string) => {
+    const page = board.search(query, 1);
+    if ('_tag' in page) throw new Error(`Expected a search page for ${query}`);
+    return requireFixture(page.nextPageToken, `continuation for ${query}`);
+  };
+
+  // Distinct substrings fill the cache without growing the issue index.
+  const queries: string[] = [];
+  for (let start = 0; start < title.length; start++) {
+    for (let end = start + 2; end <= title.length; end++) queries.push(title.slice(start, end));
+  }
+  const [oldestQuery, newerQuery] = queries;
+  const oldest = continuation(oldestQuery);
+  const newer = continuation(newerQuery);
+  for (const query of queries.slice(2, 512)) continuation(query);
+  expect(board.search(oldestQuery, 1, oldest)).toMatchObject({
+    hits: [{ issue: { number: 2 } }],
+    nextPageToken: null,
+  });
+
+  continuation(queries[512]);
+  expect(board.search(oldestQuery, 1, oldest)).toMatchObject({ reason: 'search-expired' });
+  expect(board.search(newerQuery, 1, newer)).toMatchObject({
+    hits: [{ issue: { number: 2 } }],
+    nextPageToken: null,
+  });
+});
+
 it('searches the local issue index with generation-bound pages and publishes advisory plan details', async () => {
   const { issueObservation } = await import('./fixtures/v2.js');
   const input = {

@@ -146,10 +146,11 @@ export async function prerequisiteReadiness(
   );
   if (config.ciEvidence && observations.length) {
     const ci = await runInContext(config.ciEvidence, signal);
-    for (const { observation, prerequisite } of observations) {
+    const stillVerified = observations.every(({ observation, prerequisite }) => {
       const current = verifyOpenPrerequisite(observation, ci, rebases);
-      if (!current || current.parent !== prerequisite.parent) return { blockersReady: false };
-    }
+      return current !== null && current.parent === prerequisite.parent;
+    });
+    if (!stillVerified) return { blockersReady: false };
   }
   return selected;
 }

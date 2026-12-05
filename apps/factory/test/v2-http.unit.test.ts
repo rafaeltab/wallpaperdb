@@ -184,13 +184,41 @@ it('observes command receipts and deduplicates retries before checking stale pre
     expect(replay.statusCode).toBe(200);
     expect(replay.json()).toEqual(receipt);
     expect((await board(app)).cursor).toBe(cursor);
-    expect(
-      (await submit(app, { ...command, payload: { ...command.payload, paused: false } })).statusCode
-    ).toBe(409);
+    const collision = await submit(app, {
+      ...command,
+      payload: { ...command.payload, paused: false },
+    });
+    expect(collision.statusCode).toBe(409);
+    expect(collision.json()).toMatchObject({ code: 'id-reused' });
     expect((await submit(app, { ...command, commandId: commandId(2) })).json()).toMatchObject({
       code: 'stale-action',
       retry: 'refresh',
     });
+  }));
+
+it('rejects a stale start token for an action disabled by pause before creating a receipt', () =>
+  contract(async (app) => {
+    const initial = await board(app);
+    const start = available(initial, 'start');
+    expect((await submit(app, configure(initial, 1))).statusCode).toBe(202);
+    const paused = await board(app);
+    expect(paused.meta.factory.paused).toBe(true);
+
+    const command = commandId(2);
+    const rejected = await submit(app, {
+      ...start,
+      commandId: command,
+      kind: 'start',
+      payload: { context: '' },
+    });
+    expect(rejected.statusCode).toBe(422);
+    expect(rejected.json()).toMatchObject({ code: 'command-rejected' });
+    expect((await app.inject(`/api/v2/commands/${command}`)).statusCode).toBe(404);
+
+    const current = await board(app);
+    expect(current.cursor).toBe(paused.cursor);
+    expect(current.meta.factory.admission).toEqual(paused.meta.factory.admission);
+    expect(current.entities.jobs).toEqual(paused.entities.jobs);
   }));
 
 it('simulates start/resume/cancel without real workers, preserving consumed admissions and emitting removals', () =>

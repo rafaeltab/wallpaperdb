@@ -6,8 +6,9 @@ import { command } from '../../platform/index.js';
 import { checkRollup, rebaseChecks, usableChecks } from './checks.js';
 import {
   rebaseLineage,
+  reusableChecks,
   validBranchName,
-  type CleanRebase,
+  type PublishedRebase,
 } from '../../capabilities/rebase/index.js';
 import { ancestor } from './ancestry.js';
 import { containsRequired, type JoinBoundary } from './join-boundary.js';
@@ -65,7 +66,7 @@ export async function prerequisiteReadiness(
     prBase?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
-    managedRebases?: Effect.Effect<readonly CleanRebase[], Unavailable>;
+    managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
   },
   numbers: readonly number[],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
@@ -121,7 +122,7 @@ async function openPrerequisite(
   },
   number: number,
   evidence: string,
-  rebases: readonly CleanRebase[],
+  rebases: readonly PublishedRebase[],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   signal?: AbortSignal
 ) {
@@ -266,7 +267,7 @@ function valid(
   current: z.infer<typeof pr>,
   body: string,
   ignored: readonly string[],
-  lineage: readonly CleanRebase[]
+  lineage: readonly PublishedRebase[]
 ) {
   const original = lineage.at(-1)?.previousHead;
   const reviewed = lineage.length
@@ -287,11 +288,7 @@ function valid(
       : /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName)) &&
     (recordedEvidence(body, current.url, assertion.commit) ||
       (lineage.length > 0 && recordedEvidence(body, current.url, reviewed))) &&
-    usableChecks(
-      rebaseChecks(current.statusCheckRollup),
-      lineage.map((rebase) => rebase.previousChecks),
-      ignored
-    )
+    usableChecks(rebaseChecks(current.statusCheckRollup), reusableChecks(lineage), ignored)
   );
 }
 function recordedEvidence(body: string, url: string, commit: string) {

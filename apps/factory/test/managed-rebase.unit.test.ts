@@ -1,4 +1,8 @@
-import { rebaseHostingContract, rebaseSourceContract } from './fixtures/rebase-contract.js';
+import {
+  assertResolvedComparison,
+  rebaseHostingContract,
+  rebaseSourceContract,
+} from './fixtures/rebase-contract.js';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import type {
@@ -64,6 +68,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
   let historyIncomplete = false;
   let previousTargetHeads: string[] = [];
   let pushes = 0;
+  let publishedClassification: Parameters<RebaseSource['publish']>[3];
   let edits = 0;
   let destinationOpen = true;
   const destination = () => ({
@@ -138,6 +143,18 @@ function fixture(replayHead = replayed, sameTarget = false) {
       }),
   };
   const source: RebaseSource = {
+    retainResolution: ({ expectedHead, onto, boundary }, head) =>
+      Effect.sync(() => {
+        const candidateHistory = ancestors(head);
+        const destinationHistory = new Set(ancestors(onto));
+        return (
+          head !== expectedHead &&
+          candidateHistory.includes(onto) &&
+          ancestors(boundary).every(
+            (commit) => !candidateHistory.includes(commit) || destinationHistory.has(commit)
+          )
+        );
+      }),
     remoteHead: (branch) =>
       Effect.sync(() => {
         if (branch === 'main' && onDestinationRead) {
@@ -168,9 +185,10 @@ function fixture(replayHead = replayed, sameTarget = false) {
         expect(onto).toBe(base);
         return { kind: 'replayed', head: replayHead };
       }),
-    publish: (branch, expected, next) =>
+    publish: (branch, expected, next, classification) =>
       Effect.gen(function* () {
         pushes++;
+        publishedClassification = classification;
         if (externalHead) {
           remote.set(branch, externalHead);
           topic = { ...topic, head: externalHead };
@@ -188,6 +206,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
   return {
     host,
     source,
+    setParent: (head: string, parent: string) => parents.set(head, parent),
     service: () => managedRebase(host, source),
     updateTopic: (head: string) => {
       remote.set(topic.branch, head);
@@ -238,7 +257,7 @@ function fixture(replayHead = replayed, sameTarget = false) {
     duringTopicRefRead: (change: () => void) => {
       onTopicRefRead = change;
     },
-    get: () => ({ topic, pushes, edits }),
+    get: () => ({ topic, pushes, edits, publishedClassification }),
   };
 }
 async function prepare(service: ReturnType<typeof managedRebase>, input: RebaseRequest = request) {
@@ -260,6 +279,105 @@ it('recovers publication after losing the retarget response and returns the obse
     result: { pr: 42, url, head: replayed, previousHead: old, onto: base, target: 'main' },
   });
   expect(f.get()).toMatchObject({ pushes: 1, edits: 1 });
+});
+
+it('retains a verified resolution in the controlled rebase source', () => {
+  const f = fixture();
+  const olderTarget = commit('4');
+  const droppedHistory = commit('5');
+  const resolved = commit('8');
+  f.setParent(olderTarget, root);
+  f.setParent(oldBase, olderTarget);
+  f.setParent(droppedHistory, olderTarget);
+  f.setParent(resolved, root);
+  return assertResolvedComparison({
+    source: f.source,
+    comparison: { expectedHead: old, onto: root, boundary: oldBase },
+    droppedHistory,
+    otherHistory: commit('e'),
+    resolved,
+  });
+});
+
+it.each(['simple', 'complex'] as const)(
+  'reconciles an uncertain %s resolution and publishes the pinned comparison',
+  async (classification) => {
+    const f = fixture();
+    f.moveDestination(conflictBase);
+    const resolvedHead = commit('8');
+    f.setParent(resolvedHead, conflictBase);
+    let accepted = false;
+    let reviewed = false;
+    const ids = new Set<string>();
+    const service = () =>
+      managedRebase(f.host, f.source, {
+        resolve: ({ id, pr, comparison }) =>
+          Effect.gen(function* () {
+            ids.add(id);
+            expect(pr).toBe(42);
+            expect(comparison).toMatchObject({
+              expectedHead: old,
+              onto: conflictBase,
+              boundary: oldBase,
+            });
+            if (!accepted) {
+              accepted = true;
+              return yield* new Unavailable({ operation: 'lost-agent-response', cause: null });
+            }
+            return { kind: 'resolved', head: resolvedHead, classification } as const;
+          }),
+        review: ({ id }, head) =>
+          Effect.sync(() => {
+            ids.add(id);
+            expect(classification).toBe('complex');
+            expect(head).toBe(resolvedHead);
+            if (!reviewed) {
+              reviewed = true;
+              return { kind: 'pending' } as const;
+            }
+            return { kind: 'reviewed', head } as const;
+          }),
+      });
+    const conflicted = await prepare(service());
+    expect(conflicted).toMatchObject({ phase: 'conflicted' });
+    expect(f.get().pushes).toBe(0);
+    await expect(Effect.runPromise(service().advance(request, conflicted))).rejects.toThrow();
+    let resolved = await Effect.runPromise(service().advance(request, conflicted));
+    if (classification === 'complex') {
+      if (resolved.kind !== 'checkpoint') throw new Error('Missing review checkpoint');
+      expect(await Effect.runPromise(service().advance(request, resolved.progress))).toEqual({
+        kind: 'pending',
+      });
+      expect(f.get().pushes).toBe(0);
+      resolved = await Effect.runPromise(service().advance(request, resolved.progress));
+    }
+    if (resolved.kind !== 'checkpoint') throw new Error('Missing resolved head');
+    f.loseRetargetResponse();
+    await expect(
+      Effect.runPromise(service().advance(request, resolved.progress))
+    ).rejects.toThrow();
+    expect(await Effect.runPromise(service().advance(request, resolved.progress))).toMatchObject({
+      kind: 'published',
+      result: { pr: 42, head: resolvedHead, target: 'main', classification },
+    });
+    expect(f.get()).toMatchObject({ pushes: 1, edits: 1, publishedClassification: classification });
+    expect(ids.size).toBe(1);
+  }
+);
+
+it('does not publish an aborted replay reported as resolved by the agent', async () => {
+  const f = fixture();
+  f.moveDestination(conflictBase);
+  const service = managedRebase(f.host, f.source, {
+    resolve: () => Effect.succeed({ kind: 'resolved', head: old, classification: 'simple' }),
+    review: () => Effect.die('Simple resolution should skip focused review'),
+  });
+  const conflicted = await prepare(service);
+  expect(await Effect.runPromise(service.advance(request, conflicted))).toEqual({
+    kind: 'failed',
+    reason: 'Resolved head does not match the pinned replay boundary',
+  });
+  expect(f.get()).toMatchObject({ topic: { head: old, target: 'old-base' }, pushes: 0, edits: 0 });
 });
 
 it('re-observes a rejected lease and preserves the other writer’s head and target', async () => {

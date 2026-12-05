@@ -9,7 +9,7 @@ import type { ImplementationAction, ProposedAction } from '../src/capabilities/p
 import { startFactory } from '../src/composition/index.js';
 import { protocol } from './fixtures/setup.js';
 
-it('restores a sibling stack plan and starts downstream work on the published rebase', async () => {
+async function exercise(classification: 'clean' | 'simple' | 'complex' | 'unclassified') {
   const host = await protocol();
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
   process.env.PATH = `${host.directory}:${previous.path}`;
@@ -24,6 +24,7 @@ it('restores a sibling stack plan and starts downstream work on the published re
     FACTORY_T3_BINARY: host.binary,
     FACTORY_STATE: state,
     FACTORY_PORT: '0',
+    ...(classification === 'unclassified' && { FACTORY_AGENT_RECONCILIATION_LIMIT: '1' }),
   };
   const git = (directory: string, ...args: string[]) =>
     execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' }).trim();
@@ -63,6 +64,7 @@ it('restores a sibling stack plan and starts downstream work on the published re
     if (!intent) throw new Error('Missing owning journal');
     const worktree = join(host.directory, `worker-${intent.branch.replaceAll('/', '-')}`);
     await writeFile(join(worktree, `${name}.txt`), name);
+    if (classification !== 'clean') await writeFile(join(worktree, 'shared.txt'), name);
     git(worktree, 'add', '.');
     git(
       worktree,
@@ -142,7 +144,7 @@ it('restores a sibling stack plan and starts downstream work on the published re
       await Effect.runPromise(
         schedule.save({
           revision: 0,
-          concurrency: 2,
+          concurrency: classification === 'clean' ? 2 : 3,
           allowance: 3,
           paused: false,
           admissions: [],
@@ -181,10 +183,22 @@ it('restores a sibling stack plan and starts downstream work on the published re
     const publishedA = await publish(owner(a), 101, 'A');
     const publishedB = await publish(owner(b), 102, 'B');
     const originalHeads = { 101: publishedA.commit, 102: publishedB.commit };
-    await host.save({
+    const provider = {
       ...settings,
+      ...(classification === 'clean'
+        ? {}
+        : {
+            restack: {
+              outcome: classification === 'complex' ? 'COMPLEX' : 'SIMPLE',
+              review: true,
+              loseLaunch: true,
+              repair: classification === 'complex',
+            },
+            loseInitialReviewSend: true,
+            omitRecoveryClassification: classification === 'unclassified',
+          }),
       overrides: { status: 'completed' },
-      pendingChecks: { 101: 'always', 102: 'rewritten' },
+      pendingChecks: { 101: 'always' as const, 102: 'rewritten' as const },
       join: {
         blockers: [],
         evidence: `${publishedB.url} ${publishedB.commit}`,
@@ -196,7 +210,8 @@ it('restores a sibling stack plan and starts downstream work on the published re
           102: { branch: publishedB.branch, base: 'main' },
         },
       },
-    });
+    };
+    await host.save(provider);
     await publishedA.recordReceipt();
     running = await startFactory(configuration);
     await vi.waitFor(async () => {
@@ -215,22 +230,60 @@ it('restores a sibling stack plan and starts downstream work on the published re
     await publishedB.recordReceipt();
     running = await startFactory(configuration);
     const final = running;
+    if (classification === 'unclassified') {
+      await vi.waitFor(async () => {
+        expect(await action('stack')).toMatchObject({
+          state: 'failed',
+          reason: expect.stringContaining('Recovery reconciliation attempt limit reached'),
+        });
+        expect(await action('conflict:stack')).toMatchObject({ state: 'failed' });
+        expect(await action('consumer')).toMatchObject({ state: 'failed' });
+      }, options);
+      expect(git(host.repository, 'ls-remote', 'origin', publishedB.branch)).toContain(
+        publishedB.commit
+      );
+      const starts = (await host.calls()).filter(
+        (call) =>
+          call.binary === 't3' && call.args[1] === 'start' && call.args.includes('--worktree')
+      );
+      expect(starts).toHaveLength(3);
+      return;
+    }
+    const postRestartOptions =
+      classification === 'complex' ? { ...options, timeout: 50000 } : options;
     const rewritten = await vi.waitFor(async () => {
       const record = await action('stack');
       if (record?.state !== 'published') throw new Error(JSON.stringify(record));
       return record.result;
-    }, options);
+    }, postRestartOptions);
     expect(rewritten).toMatchObject({
       pr: 102,
-      rebase: { target: publishedA.branch, onto: publishedA.commit },
+      rebase: {
+        target: publishedA.branch,
+        onto: publishedA.commit,
+        ...(classification === 'clean' ? {} : { classification }),
+      },
     });
     expect(rewritten.head).not.toBe(publishedB.commit);
     expect(git(host.repository, 'ls-remote', 'origin', publishedB.branch)).toContain(
       rewritten.head
     );
     expect(git(host.repository, 'diff', '--name-only', host.base, rewritten.head)).toBe(
-      'A.txt\nB.txt'
+      classification === 'clean' ? 'A.txt\nB.txt' : 'A.txt\nB.txt\nshared.txt'
     );
+    if (classification !== 'clean') {
+      expect(await action('conflict:stack')).toMatchObject({
+        action: { kind: 'conflict-resolution' },
+        state: 'published',
+        result: { pr: 102, head: rewritten.head },
+      });
+      const resolution = git(host.repository, 'show', `${rewritten.head}:shared.txt`);
+      expect(resolution).toBe(
+        classification === 'simple'
+          ? 'resolved D and C behavior'
+          : 'resolved D and C after independent review'
+      );
+    }
     for (const name of ['A', 'B']) {
       const blob = execFileSync(
         'git',
@@ -257,18 +310,25 @@ it('restores a sibling stack plan and starts downstream work on the published re
           }),
         ])
       );
-    }, options);
-    // Prior eligible CI can be reused, but the consumer still needs an execution slot.
-    expect(await action('consumer')).toMatchObject({ state: 'queued' });
-    const current = await readState();
-    expect(
-      await final.configure({
-        revision: current.controlsRevision ?? current.revision,
-        concurrency: 3,
-        allowance: 3,
-        paused: false,
-      })
-    ).toBe('saved');
+    }, postRestartOptions);
+    if (classification === 'clean') {
+      // Prior eligible CI can be reused once an execution slot is available.
+      expect(await action('consumer')).toMatchObject({ state: 'queued' });
+      const current = await readState();
+      expect(
+        await final.configure({
+          revision: current.controlsRevision ?? current.revision,
+          concurrency: 3,
+          allowance: 3,
+          paused: false,
+        })
+      ).toBe('saved');
+    }
+    if (classification === 'complex') {
+      // The exact published result still has pending checks despite B's earlier pass.
+      expect(await action('consumer')).toMatchObject({ state: 'queued' });
+      await host.save({ ...provider, pendingChecks: { 101: 'always' } });
+    }
     await vi.waitFor(async () => {
       expect((await final.schedule()).jobs).toEqual(
         expect.arrayContaining([
@@ -283,13 +343,20 @@ it('restores a sibling stack plan and starts downstream work on the published re
           }),
         ])
       );
-    }, options);
+    }, postRestartOptions);
     const starts = (await host.calls()).filter(
       (call) => call.binary === 't3' && call.args[1] === 'start' && call.args.includes('--worktree')
     );
-    expect(starts).toHaveLength(3);
+    expect(starts).toHaveLength(classification === 'clean' ? 3 : 4);
+    const reviewSends = (await host.calls()).filter(
+      (call) =>
+        call.binary === 't3' &&
+        call.args[1] === 'send' &&
+        call.args[3]?.includes('Run focused independent')
+    );
+    expect(reviewSends).toHaveLength(classification === 'complex' ? 1 : 0);
     process.stdout.write(
-      `Factory handoff: A and B started on main; B published ${rewritten.head} onto A after restart; downstream started on that head while B's current CI was pending.\n`
+      `Factory handoff (${classification}): B published ${rewritten.head} onto A after restart. Downstream started ${classification === 'complex' ? 'after fresh passing CI' : 'with current CI pending'}.\n`
     );
   } finally {
     await running?.close();
@@ -298,4 +365,22 @@ it('restores a sibling stack plan and starts downstream work on the published re
     else process.env.FACTORY_FIXTURE = previous.fixture;
     await host.cleanup();
   }
-}, 60000);
+}
+
+it.each(['clean', 'simple'] as const)(
+  'restores a sibling stack plan and starts downstream work after a %s rebase',
+  exercise,
+  60000
+);
+
+it(
+  'restores a sibling stack plan and starts downstream work after a complex rebase',
+  () => exercise('complex'),
+  120000
+);
+
+it(
+  'fails a conflict when the latest receipt omits classification after reconciliation',
+  () => exercise('unclassified'),
+  60000
+);

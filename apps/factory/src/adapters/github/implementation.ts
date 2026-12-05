@@ -3,7 +3,7 @@ import { z } from 'zod';
 import {
   comparisonChanged,
   matchesRebasedPull,
-  type CleanRebase,
+  type PublishedRebase,
 } from '../../capabilities/rebase/index.js';
 import { type Issues, type ObserveAdmission, Unavailable } from '../../capabilities/job/index.js';
 import { contextualPromise as githubPromise, runInContext } from './context.js';
@@ -34,7 +34,7 @@ export function githubIssues(
     joins?: JoinConfiguration;
     prBase?: string;
     prerequisites: readonly VerifiedPrerequisite[];
-    managedRebases?: Effect.Effect<readonly CleanRebase[], Unavailable>;
+    managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
     readyPrerequisites?: (
       issues?: readonly number[],
       observeAdmission?: ObserveAdmission
@@ -540,7 +540,7 @@ function replayAssertions(
 
 /** The retained maintenance path sees the already published comparison,
  * so it does not mistake a managed rebase for an untracked target change. */
-function projectedAssertion(assertion: VerifiedPrerequisite, rebases: readonly CleanRebase[]) {
+function projectedAssertion(assertion: VerifiedPrerequisite, rebases: readonly PublishedRebase[]) {
   let current = assertion;
   for (const rebase of rebases) {
     if (

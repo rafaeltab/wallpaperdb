@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { type Issues, Unavailable } from '../../capabilities/job/index.js';
-import { rebaseLineage, type CleanRebase } from '../../capabilities/rebase/index.js';
+import { rebaseLineage, type PublishedRebase } from '../../capabilities/rebase/index.js';
 import { observeLanding } from './landing.js';
 import { contextualPromise, runInContext } from './context.js';
 import { checkMustPass, eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
@@ -47,7 +47,7 @@ export function publication(
   base: string,
   known?: KnownPublication,
   ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([]),
-  rebases: readonly CleanRebase[] = []
+  rebases: readonly PublishedRebase[] = []
 ): Issues['pullRequest'] {
   return (intent, purpose, owningUrl) =>
     contextualPromise({

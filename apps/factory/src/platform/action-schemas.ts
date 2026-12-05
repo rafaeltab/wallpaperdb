@@ -4,6 +4,8 @@ import { validBranchName } from '../capabilities/rebase/index.js';
 const head = z.string().regex(/^[a-f0-9]{40}$/);
 const number = z.number().int().positive().safe();
 export const actionId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
+const conflictId = z.string().regex(/^conflict:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
+const referenceId = z.union([actionId, conflictId]);
 const includedCode = {
   issue: number,
   includes: z.array(number).max(99).optional(),
@@ -15,7 +17,7 @@ const implementationActionSchema = z
     kind: z.literal('implement'),
     issue: number,
     reason: z.string().min(1).max(16000),
-    dependsOn: z.array(actionId).max(1000),
+    dependsOn: z.array(referenceId).max(1000),
     base: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('main') }).strict(),
       z
@@ -26,20 +28,20 @@ const implementationActionSchema = z
           head,
         })
         .strict(),
-      z.object({ kind: z.literal('action'), id: actionId, ...includedCode }).strict(),
+      z.object({ kind: z.literal('action'), id: referenceId, ...includedCode }).strict(),
     ]),
   })
   .strict();
 
 const branch = z.string().refine(validBranchName);
 const pull = z.object({ kind: z.literal('pr'), pr: number, head }).strict();
-const actionResult = z.object({ kind: z.literal('action'), id: actionId }).strict();
+const actionResult = z.object({ kind: z.literal('action'), id: referenceId }).strict();
 const rebaseActionSchema = z
   .object({
     id: actionId,
     kind: z.literal('rebase'),
     reason: z.string().min(1).max(16000),
-    dependsOn: z.array(actionId).max(1000),
+    dependsOn: z.array(referenceId).max(1000),
     topic: z.discriminatedUnion('kind', [pull, actionResult]),
     destination: z.discriminatedUnion('kind', [
       pull,
@@ -52,6 +54,20 @@ const rebaseActionSchema = z
 export const proposedActionSchema = z.discriminatedUnion('kind', [
   implementationActionSchema,
   rebaseActionSchema,
+]);
+
+const planActionSchema = z.discriminatedUnion('kind', [
+  implementationActionSchema,
+  rebaseActionSchema,
+  z
+    .object({
+      id: conflictId,
+      kind: z.literal('conflict-resolution'),
+      reason: z.string().min(1).max(16000),
+      dependsOn: z.tuple([]),
+      rebase: actionId,
+    })
+    .strict(),
 ]);
 
 const checks = z.array(
@@ -73,11 +89,22 @@ const comparison = z
     checks,
   })
   .strict();
+const classification = z.enum(['simple', 'complex']);
+const resolutionId = z.string().min(1);
 const progress = z.discriminatedUnion('phase', [
   z.object({ phase: z.literal('pinned'), comparison }).strict(),
-  z.object({ phase: z.literal('replayed'), comparison, head }).strict(),
+  z.object({ phase: z.literal('conflicted'), comparison, id: resolutionId }).strict(),
+  z.object({ phase: z.literal('reviewing'), comparison, id: resolutionId, head }).strict(),
+  z
+    .object({
+      phase: z.literal('replayed'),
+      comparison,
+      head,
+      classification: classification.optional(),
+    })
+    .strict(),
 ]);
-const cleanRebase = z
+const publishedRebase = z
   .object({
     branch,
     previousTarget: branch,
@@ -85,21 +112,23 @@ const cleanRebase = z
     previousHead: head,
     onto: head,
     previousChecks: checks,
+    classification: classification.optional(),
   })
   .strict();
 
 export const actionRecordSchema = z.discriminatedUnion('state', [
-  z.object({ action: proposedActionSchema, state: z.literal('queued') }).strict(),
+  z.object({ action: planActionSchema, state: z.literal('queued') }).strict(),
   z
     .object({
-      action: proposedActionSchema,
+      action: planActionSchema,
       state: z.literal('running'),
       progress: progress.optional(),
+      conflictSlot: z.literal(true).optional(),
     })
     .strict(),
   z
     .object({
-      action: proposedActionSchema,
+      action: planActionSchema,
       state: z.literal('published'),
       publishedRevision: z.number().int().nonnegative().safe().optional(),
       result: z
@@ -108,14 +137,14 @@ export const actionRecordSchema = z.discriminatedUnion('state', [
           pr: number,
           url: z.string().url(),
           head,
-          rebase: cleanRebase.optional(),
+          rebase: publishedRebase.optional(),
         })
         .strict(),
     })
     .strict(),
   z
     .object({
-      action: proposedActionSchema,
+      action: planActionSchema,
       state: z.literal('failed'),
       reason: z.string(),
     })

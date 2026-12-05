@@ -33,8 +33,10 @@ export function gitRebaseSource(project: string): RebaseSource {
     }).pipe(Effect.withSpan(`factory.git.${name}`));
   const git = (args: string[], signal?: AbortSignal, cwd = project) =>
     command('git', args, cwd, signal, { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
-  const retain = (head: string, signal: AbortSignal) =>
-    git(['update-ref', `refs/factory/managed-rebases/${head}`, head], signal);
+  const retain = (head: string, signal: AbortSignal) => {
+    if (!sha.test(head)) throw new Error('Invalid retained SHA');
+    return git(['update-ref', `refs/factory/managed-rebases/${head}`, head], signal);
+  };
   const fetch = async (head: string, signal: AbortSignal) => {
     if (!sha.test(head)) throw new Error('Invalid commit identity');
     try {
@@ -68,12 +70,7 @@ export function gitRebaseSource(project: string): RebaseSource {
         const candidates = new Set<string>();
         for (const head of new Set(oldBaseHeads)) {
           await fetch(head, signal);
-          try {
-            const output = await git(['merge-base', '--all', topic, head], signal);
-            for (const boundary of output.trim().split('\n')) candidates.add(boundary);
-          } catch (cause) {
-            if (!status(cause, 1)) throw cause;
-          }
+          for (const boundary of await mergeBases(topic, head, signal)) candidates.add(boundary);
         }
         let best: string | undefined;
         for (const candidate of candidates) {
@@ -124,6 +121,8 @@ export function gitRebaseSource(project: string): RebaseSource {
             if (signal.aborted || !(await git(['ls-files', '-u'], signal, worktree)).trim())
               throw cause;
             await git(['rebase', '--abort'], signal, worktree);
+            await retain(expectedHead, signal);
+            await retain(onto, signal);
             return { kind: 'conflict' };
           }
           const head = (await git(['rev-parse', 'HEAD'], signal, worktree)).trim();
@@ -135,7 +134,19 @@ export function gitRebaseSource(project: string): RebaseSource {
           await removeWorktree(directory, worktree);
         }
       }),
-    publish: (branch, expected, head) =>
+    retainResolution: ({ expectedHead, boundary, onto }, head) =>
+      operation('retain-resolved-rebase', async (signal) => {
+        if (![head, boundary, onto, expectedHead].every((value) => sha.test(value)))
+          throw new Error('Invalid resolution comparison SHA');
+        if (head === expectedHead || !(await isAncestor(onto, head, signal))) return false;
+        if (!(await isAncestor(boundary, onto, signal))) {
+          for (const shared of await mergeBases(head, boundary, signal))
+            if (!(await isAncestor(shared, onto, signal))) return false;
+        }
+        await retain(head, signal);
+        return true;
+      }).pipe(Effect.tapError((error) => Effect.logError(error))),
+    publish: (branch, expected, head, classification) =>
       operation('publish-rebase-head', async (signal) => {
         if (!sha.test(expected) || !sha.test(head)) throw new Error('Invalid publication SHA');
         const name = branchRef(branch);
@@ -146,7 +157,7 @@ export function gitRebaseSource(project: string): RebaseSource {
               '--porcelain',
               '--no-follow-tags',
               '--no-recurse-submodules',
-              '--no-verify',
+              ...(classification ? [] : ['--no-verify']),
               `--force-with-lease=${name}:${expected}`,
               'origin',
               `${head}:${name}`,
@@ -166,7 +177,7 @@ export function gitRebaseSource(project: string): RebaseSource {
             return 'lease-rejected';
           throw cause;
         }
-      }),
+      }).pipe(Effect.tapError((error) => Effect.logError(error))),
   };
   async function removeWorktree(directory: string, worktree: string) {
     try {
@@ -177,6 +188,14 @@ export function gitRebaseSource(project: string): RebaseSource {
       if (registered.split('\n').includes(`worktree ${worktree}`)) throw cause;
     }
     await rm(directory, { recursive: true, force: true });
+  }
+  async function mergeBases(first: string, second: string, signal: AbortSignal) {
+    try {
+      return (await git(['merge-base', '--all', first, second], signal)).trim().split('\n');
+    } catch (cause) {
+      if (status(cause, 1)) return [];
+      throw cause;
+    }
   }
   async function isAncestor(parent: string, child: string, signal: AbortSignal) {
     if (parent === child) return true;

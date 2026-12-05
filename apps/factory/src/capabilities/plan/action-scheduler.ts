@@ -1,9 +1,10 @@
 import { Deferred, Effect, Fiber, Queue, Schedule, Semaphore } from 'effect';
 import type { ObserveAdmission, Start, Status, Unavailable } from '../job/index.js';
-import type { CleanRebase } from '../rebase/index.js';
+import type { PublishedRebase } from '../rebase/index.js';
 import type { ActionRecord, ImplementationAction, RebaseAction } from './action-contract.js';
 import {
   changedRebase,
+  conflictActionId,
   dependenciesPublished,
   failAction,
   filterRebasedCiWait,
@@ -44,8 +45,19 @@ type InFlight =
       readonly action: ImplementationAction;
       readonly fiber: Fiber.Fiber<ImplementationPreparation, Unavailable>;
     }
-  | { readonly kind: 'rebasing'; readonly fiber: Fiber.Fiber<CleanRebase | undefined, Unavailable> }
+  | {
+      readonly kind: 'rebasing';
+      readonly fiber: Fiber.Fiber<PublishedRebase | undefined, Unavailable>;
+    }
   | { readonly kind: 'launching' | 'observing'; readonly fiber: Fiber.Fiber<void, Unavailable> };
+
+function needsConflictSlot(record: PendingRebase) {
+  return (
+    record.state === 'running' &&
+    !record.conflictSlot &&
+    (record.progress?.phase === 'conflicted' || record.progress?.phase === 'reviewing')
+  );
+}
 
 function rebaseOverlaps(
   plan: readonly ActionRecord[],
@@ -70,6 +82,7 @@ export function actionScheduler({
   observeJob,
   reserve,
   hasCapacity,
+  hasRecoveryCapacity,
   readActiveRecoveries,
 }: {
   store: ScheduleStore;
@@ -77,6 +90,7 @@ export function actionScheduler({
   observeJob: (admission: Start) => Effect.Effect<Status, Unavailable>;
   reserve: (command: Start, snapshot: ScheduleStatus) => Effect.Effect<boolean, Unavailable>;
   hasCapacity: (snapshot: ScheduleStatus) => boolean;
+  hasRecoveryCapacity: (snapshot: ScheduleStatus) => boolean;
   readActiveRecoveries: () => RecoveryObservation;
 }) {
   const updateAction = (
@@ -91,11 +105,15 @@ export function actionScheduler({
         const action = state.actions?.find((record) => record.action.id === id);
         if (!action || action.state === 'failed' || action.state === 'published') return;
         const actions = state.actions ?? [];
+        const conflictId = conflictActionId(id);
         let next =
           'reason' in result
             ? failAction(actions, id, result.reason)
             : actions.map((record) =>
-                record.action.id === id
+                record.action.id === id ||
+                (record.state === 'running' &&
+                  record.action.kind === 'conflict-resolution' &&
+                  record.action.rebase === id)
                   ? {
                       action: record.action,
                       state: 'published' as const,
@@ -111,7 +129,7 @@ export function actionScheduler({
             if (
               isImplementation(consumer) &&
               consumer.base.kind === 'action' &&
-              consumer.base.id === id
+              (consumer.base.id === id || consumer.base.id === conflictId)
             )
               next = failAction(next, consumer.id, unchangedRebaseBaseReason);
           }
@@ -219,6 +237,14 @@ export function actionScheduler({
           }
           return result;
         });
+      const refreshActiveRecoveries = () =>
+        observeRecoveries(readActiveRecoveries()).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning('Recovery capacity remains unavailable', {
+              operation: error.operation,
+            }).pipe(Effect.as(undefined))
+          )
+        );
       const observeRecoveryCapacity = readRecoveries
         ? observeRecoveries(readRecoveries).pipe(
             Effect.asVoid,
@@ -372,7 +398,7 @@ export function actionScheduler({
         (id) => updateAction(id, { reason: 'Implementation admission was released' }),
         { discard: true }
       );
-      const refreshRebasedOwners = (rebase: CleanRebase) =>
+      const refreshRebasedOwners = (rebase: PublishedRebase) =>
         Effect.gen(function* () {
           const current = yield* snapshot();
           const plan = current.state.actions ?? [];
@@ -438,13 +464,7 @@ export function actionScheduler({
                 )
                   return 'waiting-for-admission' as const;
                 // A live recovery can replace its durable claim between dispatch and admission.
-                const activeRecoveries = yield* observeRecoveries(readActiveRecoveries()).pipe(
-                  Effect.catch((error) =>
-                    Effect.logWarning('Recovery capacity remains unavailable', {
-                      operation: error.operation,
-                    }).pipe(Effect.as(undefined))
-                  )
-                );
+                const activeRecoveries = yield* refreshActiveRecoveries();
                 if (!activeRecoveries) return undefined;
                 const latest = yield* snapshot();
                 if (latest.state.revision !== current.state.revision) {
@@ -492,9 +512,45 @@ export function actionScheduler({
           const active = new Map<string, InFlight>();
           let observing = true;
 
+          const canReserveConflict = (current: ScheduleStatus) =>
+            !current.state.paused &&
+            current.recoveries !== undefined &&
+            hasRecoveryCapacity(current);
+          const reserveConflict = (id: string) =>
+            Effect.gen(function* () {
+              for (;;) {
+                const current = yield* snapshot();
+                const actions = current.state.actions ?? [];
+                const record = actions.find(({ action }) => action.id === id);
+                if (record?.state !== 'running' || current.state.paused) return false;
+                if (record.conflictSlot) return true;
+                if (!canReserveConflict(current)) return false;
+                // Status can replace a durable legacy claim with a live worker.
+                // Observe both capacity representations against the same revision.
+                if (!(yield* refreshActiveRecoveries())) {
+                  deferred.add(id);
+                  return false;
+                }
+                const latest = yield* snapshot();
+                if (latest.state.revision !== current.state.revision) continue;
+                if (!canReserveConflict(latest)) return false;
+                if (
+                  yield* store.save({
+                    ...current.state,
+                    revision: current.state.revision + 1,
+                    actions: actions.map((entry) =>
+                      entry === record ? { ...record, conflictSlot: true } : entry
+                    ),
+                  })
+                )
+                  return true;
+              }
+            });
+
           const advance = (candidate: PendingRebase, plan: readonly ActionRecord[]) =>
             Effect.gen(function* () {
               const { action } = candidate;
+              if (needsConflictSlot(candidate) && !(yield* reserveConflict(action.id))) return;
               const outcome = yield* runner
                 .rebase(
                   action,
@@ -517,6 +573,7 @@ export function actionScheduler({
                 yield* updateAction(action.id, outcome);
                 if (outcome.kind !== 'published-pr') return;
                 observedPublications.add(action.id);
+                observedPublications.add(conflictActionId(action.id));
                 return changedRebase(outcome);
               }
               const progress = outcome.progress;
@@ -538,15 +595,37 @@ export function actionScheduler({
                   blocked.set(action.id, progress.comparison);
                   return;
                 }
+                const next: ActionRecord[] = actions.map((record) =>
+                  record.action.id === action.id
+                    ? {
+                        action,
+                        state: 'running',
+                        progress,
+                        ...(record.state === 'running' &&
+                          record.conflictSlot &&
+                          progress.phase !== 'replayed' && { conflictSlot: true }),
+                      }
+                    : record
+                );
+                if (
+                  progress.phase === 'conflicted' &&
+                  !actions.some(({ action: entry }) => entry.id === conflictActionId(action.id))
+                )
+                  next.push({
+                    state: 'running',
+                    action: {
+                      id: conflictActionId(action.id),
+                      kind: 'conflict-resolution',
+                      reason: 'Git reported a conflict replaying the pinned topic',
+                      dependsOn: [],
+                      rebase: action.id,
+                    },
+                  });
                 if (
                   yield* store.save({
                     ...current,
                     revision: current.revision + 1,
-                    actions: actions.map((record) =>
-                      record.action.id === action.id
-                        ? { action, state: 'running' as const, progress }
-                        : record
-                    ),
+                    actions: next,
                   })
                 )
                   return;
@@ -582,14 +661,17 @@ export function actionScheduler({
                   if (rebasing >= 4 || deferred.has(action.id)) continue;
                   const comparison = blocked.get(action.id);
                   if (comparison && rebaseOverlaps(plan, action.id, comparison)) continue;
+                  const candidate = { ...record, action };
+                  if (needsConflictSlot(candidate) && !canReserveConflict(current)) continue;
                   blocked.delete(action.id);
-                  const fiber = yield* advance({ ...record, action }, plan).pipe(
+                  const fiber = yield* advance(candidate, plan).pipe(
                     Effect.ensuring(finished(action.id)),
                     Effect.forkScoped
                   );
                   active.set(action.id, { kind: 'rebasing', fiber });
                   rebasing++;
                 } else if (
+                  action.kind === 'implement' &&
                   state === 'queued' &&
                   capacity &&
                   preparing < 4 &&

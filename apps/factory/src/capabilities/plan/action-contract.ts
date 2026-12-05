@@ -1,4 +1,4 @@
-import type { CleanRebase, PublishedPull, RebaseProgress } from '../rebase/index.js';
+import type { PublishedRebase, PublishedPull, RebaseProgress } from '../rebase/index.js';
 
 /** A concrete base is verified against the live comparison before admission. */
 export type ConcreteImplementationBase =
@@ -45,17 +45,33 @@ export interface RebaseAction {
 
 export type ProposedAction = ImplementationAction | RebaseAction;
 
+export interface ConflictResolutionAction {
+  readonly id: string;
+  readonly kind: 'conflict-resolution';
+  readonly reason: string;
+  readonly dependsOn: readonly [];
+  /** Managed rebase that owns this resolution and publishes its result. */
+  readonly rebase: string;
+}
+
+export type PlanAction = ProposedAction | ConflictResolutionAction;
+
 export interface PublishedActionResult {
   readonly kind: 'published-pr';
   readonly pr: number;
   readonly url: string;
   readonly head: string;
-  readonly rebase?: Omit<CleanRebase, 'pr' | 'url' | 'head'>;
+  readonly rebase?: Omit<PublishedRebase, 'pr' | 'url' | 'head'>;
 }
 
-export type ActionRecord = { readonly action: ProposedAction } & (
+export type ActionRecord = { readonly action: PlanAction } & (
   | { readonly state: 'queued' }
-  | { readonly state: 'running'; readonly progress?: RebaseProgress }
+  | {
+      readonly state: 'running';
+      readonly progress?: RebaseProgress;
+      /** Reserves active capacity while the resolver or review outcome is unresolved. */
+      readonly conflictSlot?: true;
+    }
   | {
       readonly state: 'published';
       readonly result: PublishedActionResult;

@@ -27,7 +27,14 @@ export const reconciliationMarker = (id: string, index: number) =>
  * at-most-once delivery claim. Unknown sends wait for their actual instruction. */
 export function recoveryReconciliation(
   journal: RecoveryJournal,
-  operation: { id: string; issue: number; onto: string; context: string; mode?: 'review' },
+  operation: {
+    id: string;
+    subject: number;
+    scope: string;
+    onto: string;
+    context: string;
+    mode?: 'review' | 'managed-conflict';
+  },
   limit: number,
   canSend: (threadId: string, runId: string | null, ordinal: number) => Promise<boolean>,
   send: (threadId: string, prompt: string, signal?: AbortSignal) => Promise<unknown>
@@ -67,7 +74,7 @@ export function recoveryReconciliation(
     if (await cancelled(signal)) return;
     await send(
       value.threadId,
-      `Factory instruction ${operation.id}:${value.phase}. ${reconciliationMarker(operation.id, value.index)} ${value.kind === 'migration' ? 'Your response format is obsolete or unsupported. Migrate once to version 1.' : 'Reconcile the inconsistent current recovery state.'} Continue only this operation in this owning thread and worktree. Do not rebase again, publish, choose another base or stack, implement another issue, expand scope or add test seams. Do not clean Git or discard unrelated work. Reconcile actual external outcomes before effects; preserve retained decisions, worktrees and publication ownership. Only https://github.com/rafaeltab/wallpaperdb/issues/${operation.issue} is authorized. Verify the exact intended comparison ${operation.onto}, clean current HEAD and applicable local checks. ${value.phase === 'review' || operation.mode === 'review' ? 'Complete fresh independent Standards, Spec and Defects review; reviewed must match checked.' : 'Preserve the required resolution classification and include fresh reviewed evidence whenever this operation requires review.'} ${value.phase === 'resolve' ? 'Report a separate <RESTACK>SIMPLE</RESTACK> or <RESTACK>COMPLEX</RESTACK> classification before the JSON; classification never waives review.' : ''} Return the latest coherent shared state only after its requirements pass; never invent successful checks or accept missing review evidence. Otherwise leave incomplete. Shared TypeScript response contract:\n\`\`\`typescript\n${responseShape}\n\`\`\`\nUse jobId=${JSON.stringify(operation.id)}, implemented=${JSON.stringify(String(operation.issue))}, base=${JSON.stringify(operation.onto)}. Context: ${operation.context}`,
+      `Factory instruction ${operation.id}:${value.phase}. ${reconciliationMarker(operation.id, value.index)} ${value.kind === 'migration' ? 'Your response format is obsolete or unsupported. Migrate once to version 1.' : 'Reconcile the inconsistent current recovery state.'} Continue only this operation in this owning thread and worktree. Do not rebase again, publish, choose another base or stack, implement another issue, expand scope or add test seams. Do not clean Git or discard unrelated work. Reconcile actual external outcomes before effects; preserve retained decisions, worktrees and publication ownership. Only ${operation.scope} is authorized. Verify the exact intended comparison ${operation.onto}, clean current HEAD and applicable local checks. ${value.phase === 'review' || operation.mode === 'review' ? 'Complete fresh independent Standards, Spec and Defects review; reviewed must match checked.' : 'Preserve the required resolution classification and include fresh reviewed evidence whenever this operation requires review.'} ${value.phase === 'resolve' ? (operation.mode === 'managed-conflict' ? 'Put <RESTACK>SIMPLE</RESTACK> or <RESTACK>COMPLEX</RESTACK> on the first line of the same final response as the JSON receipt. Factory determines the applicable review from that classification.' : 'Report a separate <RESTACK>SIMPLE</RESTACK> or <RESTACK>COMPLEX</RESTACK> classification before the JSON; classification never waives review.') : ''} Return the latest coherent shared state only after its requirements pass; never invent successful checks or accept missing review evidence. Otherwise leave incomplete. Shared TypeScript response contract:\n\`\`\`typescript\n${responseShape}\n\`\`\`\nUse jobId=${JSON.stringify(operation.id)}, implemented=${JSON.stringify(String(operation.subject))}, base=${JSON.stringify(operation.onto)}. Context: ${operation.context}`,
       signal
     );
   };

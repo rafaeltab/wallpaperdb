@@ -2,8 +2,10 @@ import { Effect, Layer } from 'effect';
 import {
   ManagedRebase,
   RebaseHosting,
+  RebaseResolver,
   RebaseSource,
   type PullComparison,
+  type ConflictRequest,
   type RebaseProgress,
   type RebaseRequest,
 } from './contract.js';
@@ -11,7 +13,7 @@ import {
 export const ManagedRebaseLive = Layer.effect(
   ManagedRebase,
   Effect.gen(function* () {
-    return managedRebase(yield* RebaseHosting, yield* RebaseSource);
+    return managedRebase(yield* RebaseHosting, yield* RebaseSource, yield* RebaseResolver);
   })
 );
 
@@ -19,7 +21,11 @@ const pending = { kind: 'pending' } as const;
 const failed = (reason: string) => ({ kind: 'failed' as const, reason });
 const checkpoint = (progress: RebaseProgress) => ({ kind: 'checkpoint' as const, progress });
 
-export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRebase {
+export function managedRebase(
+  host: RebaseHosting,
+  git: RebaseSource,
+  resolver?: RebaseResolver
+): ManagedRebase {
   const pin = (request: RebaseRequest) =>
     Effect.gen(function* () {
       const topic = yield* host.observe(request.topic.pr);
@@ -103,7 +109,7 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
 
   const publish = (
     request: RebaseRequest,
-    { comparison, head }: Extract<RebaseProgress, { phase: 'replayed' }>
+    { comparison, head, classification }: Extract<RebaseProgress, { phase: 'replayed' }>
   ) =>
     Effect.gen(function* () {
       const { branch, expectedHead, previousTarget, target, onto } = comparison;
@@ -131,7 +137,8 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
         if (source.head !== expectedHead) return pending;
         if (observed.destinationHead !== onto)
           return failed('Pinned destination comparison changed before publication');
-        if ((yield* git.publish(branch, expectedHead, head)) === 'lease-rejected') return pending;
+        if ((yield* git.publish(branch, expectedHead, head, classification)) === 'lease-rejected')
+          return pending;
       }
 
       const readPublishedTopic = () =>
@@ -226,16 +233,57 @@ export function managedRebase(host: RebaseHosting, git: RebaseSource): ManagedRe
           target,
           onto,
           previousChecks: comparison.checks,
+          ...(classification && { classification }),
         },
       } as const;
     });
   const advance: ManagedRebase['advance'] = (request, progress) => {
     if (!progress) return pin(request);
     if (progress.phase === 'replayed') return publish(request, progress);
-    return Effect.map(git.replay(progress.comparison), (replay) => {
+    const comparison = progress.comparison;
+    if (progress.phase === 'conflicted' || progress.phase === 'reviewing') {
+      if (!resolver) return Effect.succeed(failed('Conflict resolver is unavailable'));
+      const conflict: ConflictRequest = { pr: request.topic.pr, comparison, id: progress.id };
+      const invalidResolution = failed('Resolved head does not match the pinned replay boundary');
+      return Effect.gen(function* () {
+        if (progress.phase === 'reviewing') {
+          const review = yield* resolver.review(conflict, progress.head);
+          if (review.kind !== 'reviewed') return review;
+          if (
+            review.head !== progress.head &&
+            !(yield* git.retainResolution(comparison, review.head))
+          )
+            return invalidResolution;
+          return checkpoint({
+            phase: 'replayed',
+            comparison,
+            head: review.head,
+            classification: 'complex',
+          });
+        }
+        const resolution = yield* resolver.resolve(conflict);
+        if (resolution.kind !== 'resolved') return resolution;
+        if (!(yield* git.retainResolution(comparison, resolution.head))) return invalidResolution;
+        if (resolution.classification === 'complex')
+          return checkpoint({ ...progress, phase: 'reviewing', head: resolution.head });
+        return checkpoint({
+          phase: 'replayed',
+          comparison,
+          head: resolution.head,
+          classification: 'simple',
+        });
+      });
+    }
+    return Effect.map(git.replay(comparison), (replay) => {
       switch (replay.kind) {
         case 'conflict':
-          return failed('Git could not replay the topic cleanly');
+          return checkpoint({
+            phase: 'conflicted',
+            comparison,
+            id:
+              request.actionId ??
+              `${request.topic.pr}:${comparison.expectedHead}:${comparison.onto}:${comparison.target}`,
+          });
         case 'unsupported-history':
           return failed('Topic contains merge commits and needs reconciliation');
         case 'replayed':

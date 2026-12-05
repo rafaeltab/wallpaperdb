@@ -1,6 +1,6 @@
 import type {
   ActionRecord,
-  ProposedAction,
+  PlanAction,
   ImplementationAction,
   ConcreteImplementationBase,
   PublishedActionResult,
@@ -98,9 +98,9 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
       return 'Direct implementation dependencies are forbidden';
     if (action.kind === 'implement' && action.base.kind === 'action') {
       const { id, issue } = action.base;
-      const producer = graph.get(id);
-      if (!action.dependsOn.includes(id) || producer?.kind !== 'rebase')
-        return 'An implementation action base must reference a rebase dependency';
+      const producer = owningRebase(graph, id);
+      if (!action.dependsOn.includes(id) || !producer)
+        return 'An implementation action base must reference a rebase or conflict resolution dependency';
       const result = published.get(id);
       if (result && !changedRebase(result)) return unchangedRebaseBaseReason;
       const topic = originalTopic(producer.topic, graph);
@@ -133,26 +133,33 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
   return undefined;
 }
 
-export const isImplementation = (action: ProposedAction): action is ImplementationAction =>
+export const isImplementation = (action: PlanAction): action is ImplementationAction =>
   action.kind === 'implement';
 
-export function dependenciesPublished(action: ProposedAction, published: ReadonlySet<string>) {
+export function dependenciesPublished(action: PlanAction, published: ReadonlySet<string>) {
   return action.dependsOn.every((id) => published.has(id));
 }
 
-function originalTopic(topic: PullInput, graph: ReadonlyMap<string, ProposedAction>): PullInput {
+export function conflictActionId(rebase: string) {
+  return `conflict:${rebase}`;
+}
+
+function owningRebase(graph: ReadonlyMap<string, PlanAction>, id: string) {
+  const producer = graph.get(id);
+  const owner = producer?.kind === 'conflict-resolution' ? graph.get(producer.rebase) : producer;
+  return owner?.kind === 'rebase' ? owner : undefined;
+}
+
+function originalTopic(topic: PullInput, graph: ReadonlyMap<string, PlanAction>): PullInput {
   while (topic.kind === 'action') {
-    const owner = graph.get(topic.id);
-    if (owner?.kind !== 'rebase') break;
+    const owner = owningRebase(graph, topic.id);
+    if (!owner) break;
     topic = owner.topic;
   }
   return topic;
 }
 
-function supplyingImplementations(
-  producer: RebaseAction,
-  graph: ReadonlyMap<string, ProposedAction>
-) {
+function supplyingImplementations(producer: RebaseAction, graph: ReadonlyMap<string, PlanAction>) {
   const suppliers = new Set<string>();
   let rebase = producer;
   for (;;) {
@@ -161,17 +168,18 @@ function supplyingImplementations(
     const topic = originalTopic(rebase.topic, graph);
     if (topic.kind === 'action') suppliers.add(topic.id);
     if (rebase.destination.kind !== 'action') return suppliers;
-    const destination = graph.get(rebase.destination.id);
-    if (destination?.kind === 'rebase') {
-      rebase = destination;
+    const destinationRebase = owningRebase(graph, rebase.destination.id);
+    if (destinationRebase) {
+      rebase = destinationRebase;
       continue;
     }
+    const destination = graph.get(rebase.destination.id);
     if (destination?.kind !== 'implement') return suppliers;
     suppliers.add(destination.id);
     // The destination keeps the history the implementation was based on.
     if (destination.base.kind !== 'action') return suppliers;
-    const base = graph.get(destination.base.id);
-    if (base?.kind !== 'rebase') return suppliers;
+    const base = owningRebase(graph, destination.base.id);
+    if (!base) return suppliers;
     rebase = base;
   }
 }
@@ -221,7 +229,7 @@ function validBase(action: ImplementationAction, input: PlanningInput) {
   );
 }
 
-function cyclic(graph: ReadonlyMap<string, ProposedAction>) {
+function cyclic(graph: ReadonlyMap<string, PlanAction>) {
   const visited = new Set<string>();
   const visiting = new Set<string>();
   const visit = (id: string): boolean => {
@@ -244,7 +252,9 @@ export function failAction(
   const failed = new Set([id]);
   const dependents = new Map<string, string[]>();
   for (const { action } of plan) {
-    for (const dependency of action.dependsOn) {
+    // A resolution is owned by the rebase even while the rebase is running.
+    const sources = action.kind === 'conflict-resolution' ? [action.rebase] : action.dependsOn;
+    for (const dependency of sources) {
       const current = dependents.get(dependency) ?? [];
       current.push(action.id);
       dependents.set(dependency, current);

@@ -1,4 +1,4 @@
-import type { CleanRebase } from '../src/capabilities/rebase/index.js';
+import type { PublishedRebase } from '../src/capabilities/rebase/index.js';
 import { readdir as physicalDirectory } from 'node:fs/promises';
 import { readFile, writeFile, readdir, rename, unlink } from './fixtures/durable-state.js';
 import { join } from 'node:path';
@@ -1696,7 +1696,7 @@ it('rejects a locally advertised main base absent from authenticated repository 
 it.each(['changes the comparison', 'keeps the comparison'] as const)(
   'retains the original legacy review association when a managed rebase %s',
   async (change) => {
-    let managed: readonly CleanRebase[] = [];
+    let managed: readonly PublishedRebase[] = [];
     const f = await fixture({ managedRebases: Effect.sync(() => managed) });
     const intent = {
       id: 'C-job',

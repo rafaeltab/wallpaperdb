@@ -116,6 +116,7 @@ function fixture(
   const preparations: number[] = [];
   let recoveries: NonNullable<ScheduleStatus['recoveries']> = [];
   let recoveryGate: Effect.Effect<void> = Effect.void;
+  let readRecoveries = () => recoveryGate.pipe(Effect.andThen(Effect.sync(() => recoveries)));
   let retainedBranches: readonly string[] = [];
   let prepared = false;
   let reconciliation: () => void = () => {};
@@ -265,7 +266,7 @@ function fixture(
             }),
     }),
     Layer.succeed(Issues, {
-      recoveries: () => recoveryGate.pipe(Effect.andThen(Effect.sync(() => recoveries))),
+      recoveries: () => readRecoveries(),
       retainedPublicationPending: (branches) =>
         Effect.sync(() => branches.some((branch) => retainedBranches.includes(branch))),
       reconcile: (_, observe) =>
@@ -385,6 +386,9 @@ function fixture(
     },
     setRecoveries: (values: NonNullable<ScheduleStatus['recoveries']>) => {
       recoveries = values;
+    },
+    readRecoveries: (read: typeof readRecoveries) => {
+      readRecoveries = read;
     },
     gateRecoveries: (gate: Effect.Effect<void>) => {
       recoveryGate = gate;
@@ -2369,7 +2373,8 @@ it.each(['branch', 'pr'] as const)(
                 kind: 'checkpoint',
                 progress: { ...progress, phase: 'replayed', head: rewrittenBase },
               };
-            if (topic.pr === 42 && !recover) return { kind: 'pending' };
+            if (progress.phase !== 'replayed' || (topic.pr === 42 && !recover))
+              return { kind: 'pending' };
             return {
               kind: 'published',
               result: {
@@ -3289,6 +3294,348 @@ it.each([true, false])(
     }
   }
 );
+
+it('lets a later plan consume the stable conflict action only after publication', async () => {
+  const head = 'c'.repeat(40);
+  const rewritten = 'd'.repeat(40);
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+  const comparison = {
+    branch: 'topic',
+    previousTarget: 'old-base',
+    target: 'main',
+    expectedHead: head,
+    boundary: base,
+    onto: base,
+    checks: [],
+  };
+  let publish = false;
+  const submittedHeads: string[] = [];
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, actionId }, progress) => {
+        if (topic.head === rewritten)
+          return Effect.sync(() => {
+            submittedHeads.push(topic.head);
+            return { kind: 'pending' } as const;
+          });
+        if (!progress)
+          return Effect.succeed({ kind: 'checkpoint', progress: { phase: 'pinned', comparison } });
+        if (progress.phase === 'pinned' && actionId)
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: { phase: 'conflicted', id: actionId, comparison },
+          });
+        return Effect.succeed(
+          publish
+            ? {
+                kind: 'published',
+                result: {
+                  pr: 42,
+                  url,
+                  head: rewritten,
+                  branch: 'topic',
+                  previousHead: head,
+                  previousTarget: 'old-base',
+                  target: 'main',
+                  onto: base,
+                  previousChecks: [],
+                  classification: 'complex',
+                },
+              }
+            : { kind: 'pending' }
+        );
+      },
+    }
+  );
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 2, allowance: 2, paused: false })
+    );
+    factory.setIssues([issue(1)]);
+    factory.proposeActions([
+      implementationAction('topic', 1),
+      {
+        id: 'move',
+        kind: 'rebase',
+        reason: 'Move the topic',
+        dependsOn: ['topic'],
+        topic: { kind: 'action', id: 'topic' },
+        destination: { kind: 'branch', branch: 'main' },
+      },
+    ]);
+    await tick();
+    const owner = factory.statuses.get(1);
+    if (owner?.kind !== 'job') throw new Error('Missing owning job');
+    factory.statuses.set(1, { ...owner, publication: { pr: 42, url, commit: head } });
+    factory.proposeActions([]);
+    await tick();
+    const resolution = () =>
+      factory.snapshot().actions?.find(({ action }) => action.kind === 'conflict-resolution');
+    const id = resolution()?.action.id;
+    if (!id) throw new Error('Missing Factory conflict action');
+    expect(resolution()).toMatchObject({
+      action: { rebase: 'move', dependsOn: [] },
+      state: 'running',
+    });
+    const consumer = { ...issue(3), blockers: [1], blockersReady: false };
+    factory.setIssues([issue(1), consumer]);
+    factory.proposeActions([
+      {
+        ...implementationAction('consumer', 3, [id]),
+        base: { kind: 'action', id, issue: 1 },
+      },
+      {
+        id: 'restack',
+        kind: 'rebase',
+        reason: 'Move the resolved topic again',
+        dependsOn: [id],
+        topic: { kind: 'action', id },
+        destination: { kind: 'branch', branch: 'main' },
+      },
+    ]);
+    const preview = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
+    expect(preview.additions?.map(({ id }) => id)).toEqual(['consumer', 'restack']);
+    await tick();
+    expect(resolution()).toMatchObject({ action: { id }, state: 'running' });
+    expect(submittedHeads).toEqual([]);
+    expect(factory.snapshot().actions?.find(({ action }) => action.id === 'restack')?.state).toBe(
+      'queued'
+    );
+
+    publish = true;
+    factory.proposeActions([]);
+    factory.setObservedBase({ open: true, head: rewritten });
+    await tick();
+    expect(resolution()).toMatchObject({
+      action: { id },
+      state: 'published',
+      result: { pr: 42, head: rewritten },
+    });
+    expect(submittedHeads).toContain(rewritten);
+    expect(factory.snapshot().actions?.find(({ action }) => action.id === 'move')).toMatchObject({
+      state: 'published',
+      result: { head: rewritten, rebase: { classification: 'complex' } },
+    });
+    expect(factory.launches).toEqual([1]);
+
+    const currentOwner = factory.statuses.get(1);
+    if (currentOwner?.kind !== 'job') throw new Error('Missing published job');
+    factory.statuses.set(1, {
+      ...currentOwner,
+      delivery: { stage: 'ci', commit: rewritten, ready: true, landed: false },
+    });
+    factory.setAvailableCode([{ issue: 1, pr: 42, commit: rewritten }], 42);
+    factory.setIssues([
+      issue(1),
+      {
+        ...consumer,
+        blockersReady: true,
+        prerequisite: { base: rewritten, prBase: 'topic', evidence: 'Fresh passing CI' },
+      },
+    ]);
+    await tick();
+    expect(factory.statuses.get(3)).toMatchObject({
+      intent: { base: rewritten, prBase: 'topic', basePullRequest: 42 },
+    });
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('reserves one durable concurrency slot for an unresolved conflict', async () => {
+  const runningAgents = new Set<number>();
+  let completedPr: number | undefined;
+  const scheduler = () =>
+    fixture(
+      undefined,
+      {},
+      {
+        advance: ({ topic, actionId, destination }, progress) => {
+          if (!actionId || destination.kind !== 'branch')
+            return Effect.die('Expected an explicit branch rebase');
+          if (!progress)
+            return Effect.succeed({
+              kind: 'checkpoint',
+              progress: {
+                phase: 'pinned',
+                comparison: {
+                  branch: `topic-${topic.pr}`,
+                  previousTarget: 'old-base',
+                  target: destination.branch,
+                  expectedHead: topic.head,
+                  boundary: base,
+                  onto: base,
+                  checks: [],
+                },
+              },
+            });
+          if (progress.phase === 'pinned')
+            return Effect.succeed({
+              kind: 'checkpoint',
+              progress: { ...progress, phase: 'conflicted', id: actionId },
+            });
+          return Effect.sync(() => {
+            if (topic.pr === completedPr) {
+              runningAgents.delete(topic.pr);
+              return { kind: 'failed', reason: 'Resolution cancelled' } as const;
+            }
+            runningAgents.add(topic.pr);
+            return { kind: 'pending' } as const;
+          });
+        },
+      }
+    );
+  let factory = scheduler();
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          paused: false,
+          concurrency: 1,
+          allowance: 1,
+          actions: [42, 43].map((pr) => ({
+            state: 'queued',
+            action: {
+              kind: 'rebase',
+              id: `move-${pr}`,
+              reason: 'Move a published PR',
+              dependsOn: [],
+              topic: { kind: 'pr', pr, head: base },
+              destination: { kind: 'branch', branch: `base-${pr}` },
+            },
+          })),
+        })
+      )
+    ).toBe(true);
+    factory.setIssues([issue(1)]);
+    factory.proposeActions([implementationAction('implementation', 1)]);
+    await tick();
+    await tick();
+    expect(runningAgents.size).toBe(1);
+    expect(factory.launches).toEqual([]);
+
+    const [active] = runningAgents;
+    const retained = factory.snapshot();
+    const activeId = `move-${active}`;
+    const retainedActions = retained.actions ?? [];
+    // Put the competing rebase first. It could take the only slot after
+    // restart if the committed reservation were only held in memory.
+    const actions = [
+      ...retainedActions.filter(({ action }) => action.id !== activeId),
+      ...retainedActions.filter(({ action }) => action.id === activeId),
+    ];
+    await factory.runtime.dispose();
+    factory = scheduler();
+    expect(await Effect.runPromise(factory.store.save({ ...retained, actions, revision: 0 }))).toBe(
+      true
+    );
+    await tick();
+    expect(runningAgents.size).toBe(1);
+
+    [completedPr] = runningAgents;
+    await tick();
+    expect(runningAgents.size).toBe(1);
+    expect(runningAgents.has(completedPr ?? 0)).toBe(false);
+    expect(factory.launches).toEqual([]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('rechecks live recovery capacity when a legacy recovery replaces its durable claim', async () => {
+  const reading = Effect.runSync(Deferred.make<void>());
+  const releaseStale = Effect.runSync(Deferred.make<void>());
+  const recovery = {
+    issue: 7,
+    active: true,
+    pr: 'https://github.com/rafaeltab/wallpaperdb/pull/70',
+    progress: 'Reviewing a retained recovery',
+  };
+  let launches = 0;
+  let reads = 0;
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: () =>
+        Effect.sync(() => {
+          launches++;
+          return { kind: 'pending' } as const;
+        }),
+    }
+  );
+  factory.readRecoveries(() =>
+    Effect.suspend(() =>
+      ++reads === 1
+        ? Deferred.succeed(reading, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseStale)),
+            Effect.as([])
+          )
+        : Effect.succeed([recovery])
+    )
+  );
+  try {
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          concurrency: 1,
+          recovering: [recovery.issue],
+          actions: [
+            {
+              state: 'running',
+              action: {
+                kind: 'rebase',
+                id: 'move',
+                reason: 'Connect the stack',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+              progress: {
+                phase: 'conflicted',
+                id: 'move',
+                comparison: {
+                  branch: 'topic',
+                  target: 'main',
+                  previousTarget: 'old-base',
+                  expectedHead: base,
+                  boundary: base,
+                  onto: base,
+                  checks: [],
+                },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await Effect.runPromise(Deferred.await(reading).pipe(Effect.timeout('2 seconds')));
+      const observed = await factory.run((scheduler) => scheduler.status());
+      expect(observed.recoveries).toEqual([recovery]);
+      expect(observed.state.recovering).toEqual([]);
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseStale, undefined));
+      await ticking;
+    }
+    expect(launches).toBe(0);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
 
 it('keeps an uncertain rebase active and replans after a permanent failure', async () => {
   let failed = false;

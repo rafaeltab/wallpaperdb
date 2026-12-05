@@ -1,8 +1,21 @@
 import type { IssueSearch, BoardFailure, BoardSnapshot } from './model.js';
 import { failure, version } from './values.js';
+
+type SearchPage = { generation: string; query: string; offset: number };
+
+function cacheSearchPage(pages: Map<string, SearchPage>, page: SearchPage): string {
+  const token = version(page);
+  pages.set(token, page);
+  if (pages.size > 512) {
+    const oldest = pages.keys().next().value;
+    if (oldest) pages.delete(oldest);
+  }
+  return token;
+}
+
 /** Search is entirely local. Tokens expire when indexed issues/actions change. */
 export function issueSearch(read: () => BoardSnapshot) {
-  const pages = new Map<string, { generation: string; query: string; offset: number }>();
+  const pages = new Map<string, SearchPage>();
   return (query: string, limit: number, token?: string): IssueSearch | BoardFailure => {
     const snapshot = read(),
       normalized = query.trim().replace(/^#/, '').toLowerCase();
@@ -26,16 +39,12 @@ export function issueSearch(read: () => BoardSnapshot) {
       )
       .sort((a, b) => a.number - b.number);
     const offset = page?.offset ?? 0;
-    const selected = matches.slice(offset, offset + limit);
-    let nextPageToken: string | null = null;
-    if (offset + limit < matches.length) {
-      nextPageToken = version({ generation, query: normalized, offset: offset + limit });
-      pages.set(nextPageToken, { generation, query: normalized, offset: offset + limit });
-      if (pages.size > 512) {
-        const oldest = pages.keys().next().value;
-        if (oldest) pages.delete(oldest);
-      }
-    }
+    const nextOffset = offset + limit;
+    const selected = matches.slice(offset, nextOffset);
+    const nextPageToken =
+      nextOffset < matches.length
+        ? cacheSearchPage(pages, { generation, query: normalized, offset: nextOffset })
+        : null;
     return {
       query,
       nextPageToken,

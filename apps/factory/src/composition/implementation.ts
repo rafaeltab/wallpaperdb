@@ -251,10 +251,7 @@ export async function startFactory(
     );
     if (!help.includes('--worktree') || !help.includes('--model'))
       throw new Error('T3 installation lacks required headless thread interface');
-    const observerEndpoint =
-      configuration.FACTORY_T3_OBSERVER_ORIGIN ?? configuration.FACTORY_T3_MCP_ENDPOINT;
-    if (!observerEndpoint)
-      throw new Error('Configure FACTORY_T3_OBSERVER_ORIGIN or FACTORY_T3_MCP_ENDPOINT');
+    const observerEndpoint = requireObserverEndpoint(configuration);
     const { hosting, sourceControl, orchestration } = await observerRuntime.runPromise(
       Effect.all(
         {
@@ -995,6 +992,16 @@ export async function startFactory(
       throw new AggregateError([cause, ...failures], 'Factory startup and resource cleanup failed');
     throw cause;
   }
+}
+
+function requireObserverEndpoint(configuration: {
+  FACTORY_T3_OBSERVER_ORIGIN?: string;
+  FACTORY_T3_MCP_ENDPOINT?: string;
+}) {
+  const endpoint =
+    configuration.FACTORY_T3_OBSERVER_ORIGIN ?? configuration.FACTORY_T3_MCP_ENDPOINT;
+  if (!endpoint) throw new Error('Configure FACTORY_T3_OBSERVER_ORIGIN or FACTORY_T3_MCP_ENDPOINT');
+  return endpoint;
 }
 
 function restoreRetainedExecutionObservations(

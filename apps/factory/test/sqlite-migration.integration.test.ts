@@ -125,6 +125,24 @@ it('imports complete execution and publication journals without changing identit
   }
 });
 
+it('requires a contiguous legacy writer history in each namespace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-migration-'));
+  const first = `joins/writers/${'a'.repeat(64)}`;
+  const second = `joins/writers/${'b'.repeat(64)}`;
+  try {
+    await legacyRecord(root, `${first}/writer-0.json`, { key: 'first-owner' });
+    await legacyRecord(root, `${second}/writer-1.json`, { key: 'successor' });
+
+    expect(() => initializeState(root)).toThrow('Incomplete legacy revision history');
+
+    await legacyRecord(root, `${second}/writer-0.json`, { key: 'previous-owner' });
+    expect(initializeState(root)).toEqual({ format: 2, records: 3 });
+    expect(await readRecord(join(root, second), 'writer-1.json')).toEqual({ key: 'successor' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it.each([
   { name: 'stage-0.json', valid: stage, invalid: { ...stage, index: 1 } },
   { name: 'stage-0.json', valid: stage, invalid: { ...stage, commit: 'invalid' } },

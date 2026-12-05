@@ -104,11 +104,20 @@ function rejectNestedDatabases(root: string, namespace = ''): void {
       rejectNestedDatabases(root, join(namespace, entry.name));
   }
 }
-function legacy(
-  root: string,
-  namespace = ''
-): { namespace: string; name: string; value: unknown }[] {
-  const result: { namespace: string; name: string; value: unknown }[] = [];
+type LegacyRecord = { namespace: string; name: string; value: unknown };
+
+function isLegacyRecordName(namespace: string, name: string) {
+  if (!name.endsWith('.json') || name === 'format.json') return false;
+  return (
+    namespace !== '' ||
+    /^(?:intent|launch-claimed|stage-\d+(?:-claimed|-run(?:-[a-f0-9]+)?)?|(?:control|wait|schedule|planner)-\d+)\.json$/.test(
+      name
+    )
+  );
+}
+
+function legacy(root: string, namespace = ''): LegacyRecord[] {
+  const result: LegacyRecord[] = [];
   const directory = join(root, namespace);
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) continue; // Unpublished crash debris has no authority.
@@ -122,19 +131,17 @@ function legacy(
       // Git replay worktrees are scratch space, not journal namespaces.
       if (!stateNamespace(namespace, entry.name)) continue;
       result.push(...legacy(root, join(namespace, entry.name)));
-    } else if (entry.name.endsWith('.json') && entry.name !== 'format.json') {
-      if (
-        !namespace &&
-        !/^(?:intent|launch-claimed|stage-\d+(?:-claimed|-run(?:-[a-f0-9]+)?)?|(?:control|wait|schedule|planner)-\d+)\.json$/.test(
-          entry.name
-        )
-      )
-        continue;
+    } else if (isLegacyRecordName(namespace, entry.name)) {
       const value: unknown = JSON.parse(readFileSync(join(directory, entry.name), 'utf8'));
       validate(namespace, entry.name, value);
       result.push({ namespace, name: entry.name, value });
     }
   }
+  validateLegacyRevisionHistory(namespace, result);
+  return result;
+}
+
+function validateLegacyRevisionHistory(namespace: string, records: readonly LegacyRecord[]) {
   for (const kind of [
     'control',
     'wait',
@@ -142,14 +149,16 @@ function legacy(
     'planner',
     ...(namespace.split('/').includes('writers') ? ['writer'] : []),
   ]) {
-    const revisions = result
-      .filter((r) => r.namespace === namespace && new RegExp(`^${kind}-\\d+\\.json$`).test(r.name))
-      .map((r) => Number(r.name.slice(kind.length + 1, -5)))
+    const revisions = records
+      .filter(
+        (record) =>
+          record.namespace === namespace && new RegExp(`^${kind}-\\d+\\.json$`).test(record.name)
+      )
+      .map((record) => Number(record.name.slice(kind.length + 1, -5)))
       .sort((a, b) => a - b);
     if (revisions.some((revision, index) => revision !== index))
       throw new Error('Incomplete legacy revision history');
   }
-  return result;
 }
 function syncStateDirectoryAndAncestors(root: string) {
   for (let current = root; ; current = dirname(current)) {

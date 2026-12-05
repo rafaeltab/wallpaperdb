@@ -609,6 +609,15 @@ export function t3Restacker(
       };
     }
   };
+  const hasReceiptAtHead = async (
+    observed: RecoveryObservation | null,
+    phase: ReceiptPhase,
+    commit: string,
+    signal?: AbortSignal
+  ) =>
+    !!observed &&
+    (await currentHead(observed, signal)) === commit &&
+    !!(await receipt(observed, phase, commit, signal));
   const execution = {
     resolve: async (signal?: AbortSignal) => {
       const changedOwner = async () => {
@@ -664,12 +673,7 @@ export function t3Restacker(
     review: async (commit: string, signal?: AbortSignal) => {
       const observed = await observe(signal);
       if (!observed || (await cancelled(observed, signal))) return false;
-      if (operation.mode === 'review')
-        return (
-          !!observed &&
-          (await currentHead(observed, signal)) === commit &&
-          !!(await receipt(observed, 'resolve', commit, signal))
-        );
+      if (operation.mode === 'review') return hasReceiptAtHead(observed, 'resolve', commit, signal);
       if (
         !observed.run ||
         !(await idle(observed, signal)) ||
@@ -699,11 +703,7 @@ export function t3Restacker(
         );
       }
       const current = await observe(signal);
-      return (
-        !!current &&
-        (await currentHead(current, signal)) === commit &&
-        !!(await receipt(current, 'review', commit, signal))
-      );
+      return hasReceiptAtHead(current, 'review', commit, signal);
     },
   };
   const effect = <T>(operationName: string, run: (signal: AbortSignal) => Promise<T>) =>

@@ -1,35 +1,44 @@
+import type { IssueObservation } from '../observe/index.js';
 import { type ProjectionContext, gh, repositoryId } from './context.js';
 import { issueEligibility, relationshipEvidence, satisfaction } from './eligibility.js';
+import type { Issue } from './model.js';
 import { entity, unknown } from './values.js';
+
+function projectIssue(context: ProjectionContext, issue: IssueObservation, id: Issue['id']): Issue {
+  const { input, addUser, addLabel } = context;
+  const fact = context.itemFact(`issue:${issue.number}`);
+  const { updatedAt, labelDetails, assigneeDetails } = issue;
+  return entity({
+    id,
+    repositoryId,
+    number: issue.number,
+    observation: input.observations.items?.[`issue:${issue.number}`],
+    metadata:
+      updatedAt && labelDetails && assigneeDetails
+        ? fact({
+            title: issue.title,
+            url: issue.url,
+            state: issue.open ? ('open' as const) : ('closed' as const),
+            updatedAt,
+            labelIds: labelDetails.map(addLabel),
+            assigneeIds: assigneeDetails.map(addUser),
+            commentCount: issue.commentCount,
+          })
+        : unknown(gh, 'Rich GitHub metadata has not been observed.'),
+    project: issue.projectDetails
+      ? fact(issue.projectDetails)
+      : unknown(gh, 'Project field evidence unavailable.'),
+    eligibility: issueEligibility(issue, input.state),
+  });
+}
+
 export function populateIssues(context: ProjectionContext) {
-  const { tables, input, addUser, addLabel, ensureIssue, facts } = context;
-  for (const i of facts?.issues ?? []) {
+  const { tables, ensureIssue, facts } = context;
+  if (!facts) return;
+  for (const i of facts.issues ?? []) {
     const id = ensureIssue(i.number);
     const observed = context.itemObservedAt(`issue:${i.number}`);
-    const fact = context.itemFact(`issue:${i.number}`);
-    const { updatedAt, labelDetails, assigneeDetails } = i;
-    tables.issues[id] = entity({
-      id,
-      repositoryId,
-      number: i.number,
-      observation: input.observations.items?.[`issue:${i.number}`],
-      metadata:
-        updatedAt && labelDetails && assigneeDetails
-          ? fact({
-              title: i.title,
-              url: i.url,
-              state: i.open ? ('open' as const) : ('closed' as const),
-              updatedAt,
-              labelIds: labelDetails.map(addLabel),
-              assigneeIds: assigneeDetails.map(addUser),
-              commentCount: i.commentCount,
-            })
-          : unknown(gh, 'Rich GitHub metadata has not been observed.'),
-      project: i.projectDetails
-        ? fact(i.projectDetails)
-        : unknown(gh, 'Project field evidence unavailable.'),
-      eligibility: issueEligibility(i, input.state),
-    });
+    tables.issues[id] = projectIssue(context, i, id);
     for (const parent of i.parents) {
       const parentId = ensureIssue(parent);
       const rid = `relationship:parent/${parent}/${i.number}` as const;
@@ -50,7 +59,7 @@ export function populateIssues(context: ProjectionContext) {
         prerequisiteIssueId: blockerId,
         dependantIssueId: id,
         evidence: relationshipEvidence(i.nativeBlockers?.includes(blocker) ?? false, i, observed),
-        satisfaction: facts ? satisfaction(i, blocker, facts) : { state: 'unknown', reasons: [] },
+        satisfaction: satisfaction(i, blocker, facts),
       });
     }
   }

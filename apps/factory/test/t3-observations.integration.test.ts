@@ -474,6 +474,92 @@ it('observes only managed lineage, replaces historical activity by identity and 
   }
 });
 
+it('subscribes to all descendants of a retained root absent from inventory', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-t3-retained-lineage-'));
+  initializeState(directory);
+  const row = (id: string, parentThreadId: string) => ({
+    id,
+    title: id,
+    projectId: 'project',
+    lineage: { parentThreadId },
+    status: 'idle',
+    latestRunId: null,
+    activeRunId: null,
+    blockedOnThreadWait: false,
+    pendingBackgroundTasks: [],
+    pullRequests: [],
+  });
+  const requested = new Set<string>();
+  const host = await websocketProtocol((raw, send) => {
+    const request = z
+      .object({
+        _tag: z.string(),
+        id: z.string().optional(),
+        tag: z.string().optional(),
+        payload: z.object({ threadId: z.string().optional() }).optional(),
+      })
+      .parse(raw);
+    if (request._tag !== 'Request') return;
+    if (request.tag === 'orchestration.subscribeShell') {
+      send({
+        _tag: 'Chunk',
+        requestId: request.id,
+        values: [
+          {
+            kind: 'snapshot',
+            snapshot: {
+              snapshotSequence: 10,
+              projects: [],
+              threads: [
+                row('early-grandchild', 'child'),
+                row('child', 'root'),
+                row('late-grandchild', 'child'),
+                row('sibling', 'root'),
+              ],
+              archivedThreads: [],
+            },
+          },
+          { kind: 'synchronized' },
+        ],
+      });
+    } else if (request.tag === 'orchestration.getArchivedShellSnapshot') {
+      send({
+        _tag: 'Exit',
+        requestId: request.id,
+        exit: { _tag: 'Success', value: { snapshotSequence: 10, threads: [] } },
+      });
+    } else if (request.tag === 'orchestration.subscribeThread') {
+      const id = request.payload?.threadId;
+      if (!id) throw new Error('Missing retained lineage subscription');
+      requested.add(id);
+    }
+  });
+  const observer = await t3Observations({
+    origin: host.origin,
+    checkpoints: sqliteObservationCheckpoints(directory),
+    credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
+    report: () => undefined,
+  });
+  try {
+    observer.retain('root');
+    await vi.waitFor(
+      () =>
+        expect([...requested].sort()).toEqual([
+          'child',
+          'early-grandchild',
+          'late-grandchild',
+          'root',
+          'sibling',
+        ]),
+      { timeout: 3500 }
+    );
+  } finally {
+    await observer.close();
+    await host.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 it('bootstraps archived descendants and discovers descendants created below a finished parent', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'factory-t3-archive-'));
   initializeState(directory);

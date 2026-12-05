@@ -401,6 +401,17 @@ export async function t3Observations(config: {
     }
     return roots;
   };
+  const lineageFor = (root: string) => {
+    const owners = new Set([root]);
+    let size: number;
+    do {
+      size = owners.size;
+      for (const item of metadata.values())
+        if (item.lineage.parentThreadId && owners.has(item.lineage.parentThreadId))
+          owners.add(item.id);
+    } while (size !== owners.size);
+    return owners;
+  };
   const select = () => {
     const roots = new Set(retained);
     for (const group of managed.values()) for (const id of issueRoots(group)) roots.add(id);
@@ -414,13 +425,7 @@ export async function t3Observations(config: {
     const next = new Map<string, Set<string>>();
     const all = new Set<string>();
     for (const root of roots) {
-      const owners = new Set([root]);
-      for (let size = -1; size !== owners.size; ) {
-        size = owners.size;
-        for (const item of metadata.values())
-          if (item.lineage.parentThreadId && owners.has(item.lineage.parentThreadId))
-            owners.add(item.id);
-      }
+      const owners = lineageFor(root);
       next.set(root, owners);
       for (const id of owners) {
         all.add(id);

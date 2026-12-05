@@ -193,25 +193,34 @@ function advance(
     };
     yield* store.saveStage(proposed);
     const next = yield* store.readStage(proposed.index);
-    if (!next)
-      return yield* Effect.fail(
-        new Unavailable({ operation: 'stage-record-missing', cause: null })
-      );
-    if (next.stage === 'ci') {
-      if (intent.actionId && !next.ciRepair)
-        return {
-          stage: 'ci' as const,
-          commit: next.commit,
-          ready: false,
-          landed: false,
-          activity: 'waiting-for-github' as const,
-        };
-      return yield* readiness(store, execution, issues, intent, next);
-    }
-    yield* deliver(store, execution, intent, next);
-    return { stage: next.stage, commit: next.commit, ready: false, landed: false };
+    return yield* advanceRetainedStage(store, execution, issues, intent, next);
   });
 }
+
+function* advanceRetainedStage(
+  store: JobStore,
+  execution: Execution,
+  issues: Issues,
+  intent: Intent,
+  next: StageRequest | null
+) {
+  if (!next)
+    return yield* Effect.fail(new Unavailable({ operation: 'stage-record-missing', cause: null }));
+  if (next.stage === 'ci') {
+    if (intent.actionId && !next.ciRepair)
+      return {
+        stage: 'ci' as const,
+        commit: next.commit,
+        ready: false,
+        landed: false,
+        activity: 'waiting-for-github' as const,
+      };
+    return yield* readiness(store, execution, issues, intent, next);
+  }
+  yield* deliver(store, execution, intent, next);
+  return { stage: next.stage, commit: next.commit, ready: false, landed: false };
+}
+
 export function currentStage(store: JobStore) {
   return Effect.gen(function* () {
     let latest: StageRequest | null = null;

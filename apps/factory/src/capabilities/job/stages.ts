@@ -333,7 +333,7 @@ function retainPublication(
 ) {
   return Effect.gen(function* () {
     const number = pr.number;
-    if (!number) return;
+    if (!number) return false;
     for (;;) {
       const state = yield* store.readControl();
       if (
@@ -342,7 +342,7 @@ function retainPublication(
         state.cancelled ||
         (expectedClaimCount !== undefined && state.claimed.length !== expectedClaimCount)
       )
-        return;
+        return false;
       if (
         yield* store.saveControl({
           ...state,
@@ -350,7 +350,7 @@ function retainPublication(
           publication: { pr: number, url: pr.url, commit: pr.commit },
         })
       )
-        return;
+        return true;
     }
   });
 }
@@ -575,8 +575,18 @@ function reconcileStage(
       return { ...delivery, active: false };
     if (!(yield* continuationAllowed(intent, waiting, verified, continuation)))
       return { ...delivery, active: false };
-    if (intent.actionId && waiting.stage === 'publication' && publication?.kind === 'found')
-      yield* retainPublication(store, publication);
+    if (explicitPublication && publication?.kind === 'found') {
+      const { basePullRequest, prBase, branch } = intent;
+      const { number, commit } = publication;
+      const retained = yield* retainPublication(store, publication);
+      if (retained && basePullRequest && prBase && number && issues.registerStack)
+        yield* issues
+          .registerStack({
+            parent: { pr: basePullRequest, branch: prBase },
+            topic: { pr: number, branch, head: commit },
+          })
+          .pipe(Effect.ignore);
+    }
     return yield* advance(store, execution, issues, intent, waiting, verified, time);
   });
 }

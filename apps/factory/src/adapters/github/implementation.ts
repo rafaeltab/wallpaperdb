@@ -12,6 +12,7 @@ import { type JoinConfiguration, prerequisiteJoin } from './joins.js';
 import { prerequisiteReadiness, type VerifiedPrerequisite } from './prerequisites.js';
 import { dependencyHandback, readNativeBlockers } from './handback.js';
 import { publication } from './publication.js';
+import { stackRegistration } from './stack-registration.js';
 
 const issueSchema = z.object({
   number: z.number().int(),
@@ -28,6 +29,7 @@ export function githubIssues(
   config: {
     project: string;
     read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
+    registerStack?: Issues['registerStack'];
     base: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     ciEvidence?: Parameters<typeof prerequisiteReadiness>[0]['ciEvidence'];
@@ -446,6 +448,7 @@ export function githubIssues(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.github.replay-repair')
       ),
+    registerStack: config.registerStack ?? stackRegistration(gh),
     pullRequest: (intent, purpose, owningUrl) =>
       Effect.gen(function* () {
         const replay = yield* Effect.tryPromise({

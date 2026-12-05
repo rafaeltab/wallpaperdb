@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Effect } from 'effect';
+import { Effect, Option } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { fileScheduleStore, fileStore, jobStateDirectory } from '../src/adapters/store/index.js';
 import type { Start } from '../src/capabilities/job/index.js';
@@ -187,6 +188,39 @@ async function exercise(
     };
     const publishedA = await publish(owner(a), 101, 'A');
     const publishedB = await publish(owner(b), 102, 'B');
+    let thirdHead: string | undefined;
+    if (classification === 'clean') {
+      git(host.repository, 'switch', '-c', 'third', host.base);
+      await writeFile(join(host.repository, 'C.txt'), 'C');
+      git(host.repository, 'add', 'C.txt');
+      git(host.repository, 'commit', '-m', 'C');
+      thirdHead = git(host.repository, 'rev-parse', 'HEAD');
+      git(host.repository, 'push', 'origin', 'third');
+      git(host.repository, 'switch', 'main');
+      const current = await readState();
+      expect(
+        await Effect.runPromise(
+          schedule.save({
+            ...current,
+            revision: current.revision + 1,
+            actions: [
+              ...(current.actions ?? []),
+              {
+                state: 'queued',
+                action: {
+                  id: 'extend-stack',
+                  kind: 'rebase',
+                  reason: 'Put C on the published rebase of B',
+                  dependsOn: ['stack'],
+                  topic: { kind: 'pr', pr: 103, head: thirdHead },
+                  destination: { kind: 'action', id: 'stack' },
+                },
+              },
+            ],
+          })
+        )
+      ).toBe(true);
+    }
     const originalHeads = { 101: publishedA.commit, 102: publishedB.commit };
     const provider = {
       ...settings,
@@ -203,6 +237,7 @@ async function exercise(
             omitRecoveryClassification: classification === 'unclassified',
           }),
       overrides: { status: 'completed' },
+      ...(classification === 'clean' && { holds: ['group', 'confirm-group'] }),
       pendingChecks: { 101: 'always' as const, 102: 'rewritten' as const },
       join: {
         blockers: [],
@@ -213,6 +248,7 @@ async function exercise(
         prs: {
           101: { branch: publishedA.branch, base: 'main' },
           102: { branch: publishedB.branch, base: 'main' },
+          ...(thirdHead && { 103: { branch: 'third', base: 'main', observeRemoteBase: true } }),
         },
       },
     };
@@ -256,6 +292,62 @@ async function exercise(
     }
     const postRestartOptions =
       classification === 'complex' ? { ...options, timeout: 50000 } : options;
+    if (classification === 'clean') {
+      try {
+        await vi.waitFor(async () => {
+          expect(await readFile(join(host.directory, 'held-group'), 'utf8')).toBe('group');
+        }, options);
+        expect(await action('stack')).toMatchObject({ state: 'published', result: { pr: 102 } });
+        await vi.waitFor(
+          async () => {
+            expect(await action('extend-stack')).toMatchObject({
+              state: 'running',
+              progress: { phase: 'replayed' },
+            });
+          },
+          { ...options, timeout: 8000 }
+        );
+        await writeFile(join(host.directory, 'release-group'), '');
+        await vi.waitFor(async () => {
+          expect(await readFile(join(host.directory, 'held-confirm-group'), 'utf8')).toBe(
+            'confirm-group'
+          );
+          expect(await action('extend-stack')).toMatchObject({
+            state: 'published',
+            result: { pr: 103 },
+          });
+        }, options);
+        expect(
+          (await host.calls()).some(({ args }) =>
+            args.includes('repos/rafaeltab/wallpaperdb/stacks?pull_request=103')
+          )
+        ).toBe(false);
+        await vi.waitFor(async () => {
+          const stopped = await Effect.runPromise(
+            // Let the active scheduling cycle finish before testing shutdown.
+            schedule.withCycle(
+              Effect.promise(async () => {
+                const serverClosed = once(final.app.server, 'close');
+                const closing = final.close();
+                await serverClosed;
+                await writeFile(join(host.directory, 'release-confirm-group'), '');
+                await closing;
+              })
+            )
+          );
+          expect(Option.isSome(stopped)).toBe(true);
+        }, options);
+        const closed = JSON.parse(await readFile(join(host.directory, 'join-live.json'), 'utf8'));
+        expect(closed.groups).toEqual([
+          { number: 900, pull_requests: [{ number: 101 }, { number: 102 }, { number: 103 }] },
+        ]);
+        running = await startFactory(configuration);
+        final = running;
+      } finally {
+        await writeFile(join(host.directory, 'release-group'), '');
+        await writeFile(join(host.directory, 'release-confirm-group'), '');
+      }
+    }
     const rewritten = await vi.waitFor(async () => {
       const record = await action('stack');
       if (record?.state !== 'published') throw new Error(JSON.stringify(record));
@@ -300,8 +392,21 @@ async function exercise(
       expect(blob).toBe(name);
     }
     const hostedPath = join(host.directory, 'join-live.json');
-    const hosted = JSON.parse(await readFile(hostedPath, 'utf8'));
-    expect(hosted.prs['102'].base).toBe(publishedA.branch);
+    const hosted = await vi.waitFor(async () => {
+      const observed = JSON.parse(await readFile(hostedPath, 'utf8'));
+      expect(observed.prs['102'].base).toBe(publishedA.branch);
+      expect(observed.groups).toEqual([
+        {
+          number: 900,
+          pull_requests: [
+            { number: 101 },
+            { number: 102 },
+            ...(thirdHead ? [{ number: 103 }] : []),
+          ],
+        },
+      ]);
+      return observed;
+    }, postRestartOptions);
 
     await vi.waitFor(async () => {
       expect((await final.schedule()).jobs).toEqual(

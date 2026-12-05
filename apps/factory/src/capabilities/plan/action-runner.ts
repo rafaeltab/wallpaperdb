@@ -57,6 +57,11 @@ export interface ActionRunner {
     plan: readonly ActionRecord[],
     progress?: RebaseProgress
   ): Effect.Effect<ActionOutcome | { kind: 'checkpoint'; progress: RebaseProgress }, Unavailable>;
+  registerRebaseStack(
+    action: RebaseAction,
+    plan: readonly ActionRecord[],
+    result: PublishedActionResult
+  ): Effect.Effect<void>;
   resolve(
     action: ImplementationAction,
     plan: readonly ActionRecord[]
@@ -255,6 +260,18 @@ export function actionRunner(
         const { pr, url, head, ...rebase } = outcome.result;
         return { kind: 'published-pr', pr, url, head, rebase } as const;
       }),
+    registerRebaseStack: (action, plan, { pr, head, rebase }) => {
+      if (!rebase || action.destination.kind === 'branch' || !issues.registerStack)
+        return Effect.void;
+      const destination = pullResult(action.destination, plan);
+      if (!destination) return Effect.void;
+      return issues
+        .registerStack({
+          parent: { pr: destination.pr, branch: rebase.target },
+          topic: { pr, branch: rebase.branch, head },
+        })
+        .pipe(Effect.ignore);
+    },
   };
 }
 

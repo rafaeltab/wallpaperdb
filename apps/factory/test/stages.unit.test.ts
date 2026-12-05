@@ -42,12 +42,24 @@ async function verifyPublicationLifecycle(actionId?: string) {
   let releasedOwner = false;
   let publishedCommit = 'b'.repeat(40);
   const owningUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/999';
+  const baseBranch = actionId ? 'parent' : 'main';
+  const basePullRequest = actionId ? 998 : undefined;
+  const registrations: unknown[] = [];
   const sent: number[] = [];
   const released: number[] = [];
   const deps = Layer.mergeAll(
     Layer.succeed(JobStore, store),
     Layer.succeed(Time, { now: () => Effect.succeed(now) }),
     Layer.succeed(Issues, {
+      registerStack: (publication) =>
+        Effect.gen(function* () {
+          expect((yield* store.readControl()).publication).toMatchObject({
+            pr: publication.topic.pr,
+            commit: publication.topic.head,
+          });
+          registrations.push(publication);
+          return yield* new Unavailable({ operation: 'register-native-stack', cause: null });
+        }),
       pullRequest: (_intent, purpose, url) => {
         if (ciPending && purpose === undefined) return Effect.never;
         if (ciUnavailable && purpose === undefined)
@@ -61,6 +73,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
           number,
           url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
           commit: publishedCommit,
+          base: baseBranch,
           ready: ci,
           landed,
         });
@@ -73,7 +86,12 @@ async function verifyPublicationLifecycle(actionId?: string) {
           blockers: [],
           blockersReady: true,
           url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
-          prerequisite: { base: 'a'.repeat(40), prBase: 'main', evidence: '[]' },
+          prerequisite: {
+            base: 'a'.repeat(40),
+            prBase: baseBranch,
+            pullRequest: basePullRequest,
+            evidence: '[]',
+          },
         }),
     }),
     Layer.succeed(Execution, {
@@ -116,7 +134,14 @@ async function verifyPublicationLifecycle(actionId?: string) {
   ) => Effect.runPromise(effect.pipe(Effect.provide(JobLive.pipe(Layer.provide(deps)))));
   await run(
     Effect.flatMap(Job, (job) =>
-      job.start({ actionId, issue: 577, base: 'a'.repeat(40), prBase: 'main', context: '' })
+      job.start({
+        actionId,
+        issue: 577,
+        base: 'a'.repeat(40),
+        prBase: baseBranch,
+        basePullRequest,
+        context: '',
+      })
     )
   );
   await run(Effect.flatMap(Job, (job) => job.status()));
@@ -142,6 +167,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
     publicationStartedAt: 300,
     delivery: { stage: 'publication' },
   });
+  expect(registrations).toEqual([]);
   accepted = true;
   ciPending = actionId !== undefined;
   const published = await run(
@@ -149,6 +175,16 @@ async function verifyPublicationLifecycle(actionId?: string) {
   );
   expect(published).toMatchObject({ delivery: { stage: 'ci', ready: false, landed: false } });
   if (published.kind !== 'job') throw new Error('Expected owning job');
+  expect(registrations).toEqual(
+    actionId
+      ? [
+          {
+            parent: { pr: basePullRequest, branch: baseBranch },
+            topic: { pr: 999, branch: published.intent.branch, head: publishedCommit },
+          },
+        ]
+      : []
+  );
   expect(published.publication).toEqual(
     actionId
       ? {

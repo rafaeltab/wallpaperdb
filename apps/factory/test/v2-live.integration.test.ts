@@ -2312,6 +2312,48 @@ it('keeps project evidence independent of rich issue metadata', async () => {
   expect(labels['label:L2']).toBeUndefined();
 });
 
+it('keeps coverage partial until issue data is observed again', async () => {
+  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const facts = {
+    issues: [issueObservation(1)],
+    pullRequests: [pullObservation(2, { linkedIssues: [1] })],
+  };
+  const input: ScheduleSnapshot = {
+    ...initial,
+    permissions: {
+      automationBlocked: false,
+      checks: [
+        { permission: 'project-read', state: 'granted' },
+        { permission: 'issues-read', state: 'granted' },
+        { permission: 'pull-requests-read', state: 'granted' },
+      ],
+    },
+    observations: { state: 'current', stale: false, observedAt: 2000, facts },
+  };
+  const board = await boardCapability({
+    scopeId: 'retained-issue-coverage',
+    initial: {
+      ...input,
+      observations: { ...input.observations, facts: { ...facts, unobserved: 'issues' } },
+    },
+  });
+
+  expect(board.snapshot().meta.coverage).toEqual({
+    state: 'partial',
+    reasons: [{ code: 'issues-unavailable', message: 'Issue data is unavailable.' }],
+    unresolvedIssueIds: [],
+  });
+
+  await Effect.runPromise(
+    board.publish({ ...input, observations: { ...input.observations, observedAt: 3000 } })
+  );
+  expect(board.snapshot().meta.coverage).toEqual({
+    state: 'complete',
+    reasons: [],
+    unresolvedIssueIds: [],
+  });
+});
+
 it('searches the local issue index with generation-bound pages and publishes advisory plan details', async () => {
   const { issueObservation } = await import('./fixtures/v2.js');
   const input = {

@@ -215,6 +215,36 @@ it('retains external dependency anchors when parent groups collapse', async () =
   expect(graph.routingConnections.length).toBeGreaterThan(0);
   expect(graph.aggregateNodes.length).toBeGreaterThan(0);
 });
+it('routes a dependency from a hidden nested parent through collapsed group headings', async () => {
+  const board = scenarioBoard(await sample(), {
+    items: [
+      { id: 30, parent: 20, stage: 'planned', status: 'Planned', deps: [] },
+      { id: 40, stage: 'planned', status: 'Planned', deps: [20] },
+    ],
+    metadata: Object.fromEntries(
+      [10, 20, 30, 40].map((number) => [
+        number,
+        {
+          number,
+          title: `Issue ${number}`,
+          url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
+          labels: [],
+          priority: null,
+          size: null,
+        },
+      ])
+    ),
+    parentIds: [10, 20],
+    parentOf: { 20: 10, 30: 20 },
+    stackSpecs: [],
+    synthetic: true,
+  });
+
+  const graph = layout(board, new Set(['planned-1', 'planned-none']));
+
+  expect(graph.routingConnections).toEqual([{ source: -1_000_000, target: -1_000_001 }]);
+  expect(graph.routeRelationships.get('-1000000--1000001')).toEqual([{ source: 2, target: 5 }]);
+});
 it('routes around an intervening card and ends its arrow on the prerequisite', () => {
   const graph = routeCanvas(
     [

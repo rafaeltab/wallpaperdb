@@ -2,8 +2,54 @@ import { Deferred, Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { completionFixture as fixture } from './fixtures/completion.js';
 import { controlledStore } from './fixtures/store.js';
-import { type JobStore, Unavailable } from '../src/capabilities/job/index.js';
+import { type JobStore, type StageRequest, Unavailable } from '../src/capabilities/job/index.js';
 import { requireFixture } from './fixtures/required.js';
+
+it('claims and sends the retained winner after competing publication stage saves', async () => {
+  const store = controlledStore();
+  const winner: StageRequest = {
+    stage: 'publication',
+    index: 2,
+    threadId: 'owner',
+    receiptProtocol: 'delivery-v1',
+    commit: 'b'.repeat(40),
+    previousRunId: 'run-2',
+    ordinal: 3,
+    publicationStartedAt: 90,
+  };
+  const sentBeforeClaim: number[] = [];
+  const competingStore: JobStore = {
+    ...store,
+    saveStage: (request) =>
+      request.stage === 'publication'
+        ? store.saveStage(winner).pipe(Effect.andThen(() => store.saveStage(request)))
+        : store.saveStage(request),
+    claimStage: (index) =>
+      Effect.gen(function* () {
+        if (index === winner.index) sentBeforeClaim.push(f.sends.length);
+        return yield* store.claimStage(index);
+      }),
+  };
+  const f = await fixture(3, competingStore);
+  try {
+    f.state({ accepted: true, idle: true });
+    await f.status();
+    expect(f.sends).toMatchObject([{ stage: 'review' }]);
+
+    f.state({ accepted: true, idle: true });
+    expect(await f.status()).toMatchObject({
+      publicationStartedAt: 90,
+      delivery: { stage: 'publication', commit: 'b'.repeat(40), ready: false },
+    });
+    expect(await Effect.runPromise(store.readStage(2))).toEqual(winner);
+    expect(sentBeforeClaim).toEqual([1]);
+    expect((await Effect.runPromise(store.readControl())).claimed).toEqual([1, 2]);
+    expect(f.sends).toHaveLength(2);
+    expect(f.sends[1]).toEqual(winner);
+  } finally {
+    await f.close();
+  }
+});
 
 it.each([false, true])(
   'interrupts cancelled work when provisional reporting fails %s',

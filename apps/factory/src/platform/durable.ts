@@ -49,6 +49,9 @@ function rootFor(directory: string) {
     current = parent;
   }
 }
+function assertFilenameNumber(actual: number, expected: number, message: string): void {
+  if (actual !== expected) throw new Error(message);
+}
 function validate(namespace: string, name: string, value: unknown) {
   const revision = /^(control|wait|schedule|planner)-(\d+)\.json$/.exec(name);
   if (revision) {
@@ -60,7 +63,7 @@ function validate(namespace: string, name: string, value: unknown) {
     };
     const schema = schemas[revision[1] as keyof typeof schemas];
     const parsed = schema.parse(value);
-    if (parsed.revision !== Number(revision[2])) throw new Error('Invalid record revision');
+    assertFilenameNumber(parsed.revision, Number(revision[2]), 'Invalid record revision');
   } else if (name === 'intent.json') {
     if (
       namespace
@@ -75,8 +78,11 @@ function validate(namespace: string, name: string, value: unknown) {
   else if (name === 'landing.json') journalLanding.parse(value);
   else if (/^stage-\d+\.json$/.test(name)) {
     const parsed = stageSchema.parse(value);
-    if (parsed.index !== Number(name.split('-')[1].slice(0, -5)))
-      throw new Error('Invalid stage index');
+    assertFilenameNumber(
+      parsed.index,
+      Number(name.split('-')[1].slice(0, -5)),
+      'Invalid stage index'
+    );
   } else if (/^stage-\d+-run(?:-[a-f0-9]+)?\.json$/.test(name))
     stageSchema.extend({ runId: z.string().min(1) }).parse(value);
   else if (/^writer-\d+\.json$/.test(name)) z.object({ key: z.string().min(1) }).parse(value);

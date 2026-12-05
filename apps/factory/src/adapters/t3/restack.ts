@@ -149,13 +149,19 @@ export function t3Restacker(
       })
       .safeParse(observed.thread);
     if (!binding.success) return null;
-    const thread = binding.data;
+    return await observeWorkerInWorktree(observed, binding.data.worktreePath, signal);
+  };
+  const observeWorkerInWorktree = async (
+    observed: z.infer<typeof detail>,
+    worktreePath: string,
+    signal?: AbortSignal
+  ) => {
     const actualBranch = (
-      await command('git', ['branch', '--show-current'], thread.worktreePath, signal)
+      await command('git', ['branch', '--show-current'], worktreePath, signal)
     ).trim();
     if (
       actualBranch !== branch &&
-      !(managed && actualBranch === '' && (await hasManagedReplay(thread.worktreePath, signal)))
+      !(managed && actualBranch === '' && (await hasManagedReplay(worktreePath, signal)))
     )
       return null;
     if (!(await journal.read('worker.json'))) {

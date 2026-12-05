@@ -388,6 +388,34 @@ function journaledRestack(f: Awaited<ReturnType<typeof persistentFixture>>) {
   return { journal, open };
 }
 
+it('keeps the first recorded worker when another worker wins the initial journal write', async () => {
+  const f = await persistentFixture({ conflict: true, restack: { outcome: 'SIMPLE' } });
+  try {
+    const { journal, open } = journaledRestack(f);
+    const winner = { threadId: 'earlier-worker' };
+    const losingRestack = open({
+      ...journal,
+      write: async (name, value) => {
+        if (name === 'worker.json') expect(await journal.write(name, winner)).toBe(true);
+        return journal.write(name, value);
+      },
+    });
+
+    expect(await Effect.runPromise(losingRestack.resolve())).toMatchObject({
+      phase: 'manual-recovery',
+      threadId: winner.threadId,
+      bindingAvailable: false,
+      progress: expect.stringContaining('owning worker changed'),
+    });
+    expect(await journal.read('worker.json')).toEqual(winner);
+    const calls = await f.host.calls();
+    expect(calls.filter((call) => call.args[1] === 'start')).toHaveLength(1);
+    expect(calls.filter((call) => call.args[1] === 'send')).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
 it('delivers the persisted reconciliation intention after losing a competing reservation', async () => {
   const f = await persistentFixture({
     conflict: true,

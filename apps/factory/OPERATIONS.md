@@ -30,6 +30,10 @@ Settings reports what Factory could verify with its configured GitHub CLI creden
 
 A confirmed denial blocks automatic work, including advancement of retained work. Readable board data and local Settings remain available. When Factory cannot read PRs, the board reports unavailable coverage. Correct the credential or repository access and restart Factory to check again.
 
+### Action plans
+
+During the action-plan rollout, the planner can propose explicit implementation actions on `main` or an existing eligible PR head. Preview is advisory. The [scheduler](src/capabilities/plan/scheduler.ts) persists accepted actions and the corresponding job reservations. Publication records the reviewed PR head for the action. The existing job continues to track hosted CI and determine whether that head can be used as a base. Legacy selections still handle join preparation during the rollout.
+
 ## Upgrade and recovery
 
 Stop all writers and back up the entire state directory, including database journals, before migration or restoration. Retain the previous release, unit and private configuration. Verify copied production state through the [migration-only entry point](src/main.ts). Starting a full factory against that copy can contact retained external workers even while admissions are paused. Development and demonstrations need isolated state and controlled external endpoints.

@@ -2,7 +2,7 @@ import { Deferred, Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { completionFixture as fixture } from './fixtures/completion.js';
 import { controlledStore } from './fixtures/store.js';
-import { Unavailable } from '../src/capabilities/job/index.js';
+import { type JobStore, Unavailable } from '../src/capabilities/job/index.js';
 import { requireFixture } from './fixtures/required.js';
 
 it.each([false, true])(
@@ -703,6 +703,187 @@ it.each(['unverified', 'manual-recovery', 'manual-continuation'] as const)(
       });
       expect(f.sends).toEqual([]);
       expect(f.releases).toEqual([757]);
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it('releases an explicit job with verified landing and no accepted publication receipt', async () => {
+  const store = controlledStore();
+  await Effect.runPromise(
+    store.reserve({
+      id: 'externally-landed',
+      actionId: 'original-implementation',
+      issue: 757,
+      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/757',
+      branch: 'factory/externally-landed',
+      base: 'a'.repeat(40),
+      context: 'issue only',
+      createdAt: 0,
+      expectedStage: 'implementation',
+    })
+  );
+  const f = await fixture(3, store);
+  try {
+    f.state({
+      observationStatus: 'completed',
+      landed: true,
+      inspectFailed: true,
+      publicationUnavailable: true,
+    });
+    const status = await f.status();
+    expect(status).toMatchObject({ delivery: { landed: true, active: false } });
+    if (status.kind !== 'job') throw new Error('Expected the owning job');
+    expect(status.publication).toBeUndefined();
+    expect(f.releases).toEqual([757]);
+    expect(f.sends).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it.each([
+  'matching',
+  'adopted-answer',
+  'adopted-during-inspection',
+  'unsent-reconciliation',
+  'successor-claimed-during-inspection',
+  'comparison-absent-after-landing',
+  'different-target',
+  'different-head',
+  'missing',
+  'unclaimed',
+  'inspect-stage',
+  'save-control',
+  'unverified-checkout',
+  'run-changed',
+] as const)(
+  'reconciles an explicit job that lands before its receipt is observed, %s',
+  async (receipt) => {
+    const persisted = controlledStore();
+    let receiptWriteUnavailable = receipt === 'save-control';
+    const store: JobStore = {
+      ...persisted,
+      claimStage: (index) =>
+        receipt === 'unclaimed' && index === 2
+          ? Effect.succeed(false)
+          : persisted.claimStage(index),
+      saveControl: (control, stage) => {
+        if (receiptWriteUnavailable && control.publication) {
+          receiptWriteUnavailable = false;
+          return Effect.fail(
+            new Unavailable({ operation: 'save-control', cause: 'controlled outage' })
+          );
+        }
+        return persisted.saveControl(control, stage);
+      },
+    };
+    const actionId = 'published-implementation';
+    await Effect.runPromise(
+      store.reserve({
+        id: 'merged-publication',
+        actionId,
+        issue: 757,
+        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/757',
+        branch: 'factory/merged-publication',
+        base: 'a'.repeat(40),
+        context: 'issue only',
+        createdAt: 0,
+        expectedStage: 'implementation',
+      })
+    );
+    const f = await fixture(3, store);
+    try {
+      for (let stage = 0; stage < 2; stage++) {
+        f.state({ accepted: true, idle: true });
+        await f.status();
+      }
+      if (receipt === 'adopted-answer' || receipt === 'adopted-during-inspection') {
+        const publication = f.sends.find(({ stage }) => stage === 'publication');
+        if (!publication) throw new Error('Expected the original publication delivery');
+        const adoption = store.saveStage({
+          ...publication,
+          index: publication.index + 1,
+          previousRunId: 'run-3',
+          ordinal: 4,
+          observedRunId: 'run-4',
+          deliveryIndex: publication.index,
+          resume: false,
+        });
+        if (receipt === 'adopted-answer') await Effect.runPromise(adoption);
+        else f.state({ afterInspection: adoption });
+        f.state({ run: 4 });
+      }
+      if (
+        receipt === 'unsent-reconciliation' ||
+        receipt === 'successor-claimed-during-inspection'
+      ) {
+        f.state({ accepted: true, idle: true, publicationAbsent: true });
+        expect(await f.status()).toMatchObject({
+          delivery: { activity: 'continuation-pending' },
+        });
+        const successor = await Effect.runPromise(store.readStage(3));
+        if (!successor) throw new Error('Expected the reserved reconciliation');
+        expect(successor).toMatchObject({ stage: 'publication', reconciliation: 'state' });
+        f.state({ publicationAbsent: false });
+        if (receipt === 'successor-claimed-during-inspection')
+          f.state({ afterInspection: store.claimStage(successor.index) });
+      }
+      const commit = 'b'.repeat(40);
+      f.state({
+        accepted: receipt !== 'missing' && receipt !== 'run-changed',
+        idle: true,
+        landed: true,
+        inspectFailed:
+          receipt === 'inspect-stage' ||
+          receipt === 'unverified-checkout' ||
+          receipt === 'unclaimed',
+        checkoutUnverified: receipt === 'unverified-checkout',
+        comparisonAbsent:
+          receipt === 'comparison-absent-after-landing' || receipt === 'different-target',
+        comparisonTargetMatched: receipt !== 'different-target',
+        runAfterInspection: receipt === 'run-changed' ? 4 : undefined,
+        prCommit: receipt === 'different-head' ? 'c'.repeat(40) : commit,
+      });
+      if (
+        receipt === 'inspect-stage' ||
+        receipt === 'save-control' ||
+        receipt === 'unverified-checkout'
+      ) {
+        await expect(f.status()).rejects.toMatchObject({
+          operation: receipt === 'save-control' ? 'save-control' : 'inspect-stage',
+        });
+        expect(f.releases).toEqual([]);
+        expect((await Effect.runPromise(store.readControl())).retirement).toBeUndefined();
+        f.state({ inspectFailed: false, checkoutUnverified: false });
+      }
+      if (receipt === 'run-changed' || receipt === 'adopted-during-inspection') {
+        expect(await f.status()).toMatchObject({ delivery: { landed: false } });
+        expect(f.releases).toEqual([]);
+        expect((await Effect.runPromise(store.readControl())).retirement).toBeUndefined();
+        f.state({ accepted: true });
+      }
+      if (receipt === 'successor-claimed-during-inspection') {
+        expect(await f.status()).toMatchObject({ delivery: { landed: false, active: true } });
+        expect(f.releases).toEqual([]);
+        expect((await Effect.runPromise(store.readControl())).publication).toBeUndefined();
+        f.state({ run: 4 });
+      }
+      const retired = await f.status();
+      expect(retired).toMatchObject({ delivery: { landed: true, active: false } });
+      expect(f.releases).toEqual([757]);
+      expect(f.sends.map(({ stage }) => stage)).toEqual(
+        receipt === 'unclaimed' ? ['review'] : ['review', 'publication']
+      );
+      expect((await Effect.runPromise(store.readControl())).publication).toEqual(
+        receipt !== 'different-head' &&
+          receipt !== 'different-target' &&
+          receipt !== 'missing' &&
+          receipt !== 'unclaimed'
+          ? { pr: 999, url: 'https://github.com/rafaeltab/wallpaperdb/pull/999', commit }
+          : undefined
+      );
     } finally {
       await f.close();
     }

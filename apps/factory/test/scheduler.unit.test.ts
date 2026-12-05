@@ -18,6 +18,7 @@ import {
   ScheduleObservations,
   JobPool,
   type PlanningIssue,
+  type ProposedAction,
   type ScheduleStatus,
 } from '../src/capabilities/plan/index.js';
 import { Unavailable, Issues, type Job, type Status } from '../src/capabilities/job/index.js';
@@ -55,9 +56,14 @@ function fixture(
       : undefined;
   });
   let failSelection = false;
+  let scheduleReads = 0;
   let beforeRelease: (() => Effect.Effect<void>) | undefined;
   const store = {
     ...persisted,
+    read: () =>
+      Effect.sync(() => {
+        scheduleReads += 1;
+      }).pipe(Effect.andThen(persisted.read())),
     save: (
       next: import('../src/capabilities/plan/index.js').ScheduleState,
       guards?: Parameters<import('../src/capabilities/plan/index.js').ScheduleStore['save']>[1]
@@ -71,6 +77,16 @@ function fixture(
             return yield* persisted.save(next, guards);
           }),
   };
+  let explicit: readonly ProposedAction[] | undefined;
+  let availableCode: import('../src/capabilities/plan/index.js').PlanningInput['availableCode'];
+  let basePullRequest: number | undefined;
+  let observedBase: { open: boolean; head: string } | undefined;
+  let inspectGate: (issue: number) => Effect.Effect<void> = () => Effect.void;
+  let statusGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
+  let launchGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
+  let observePlan:
+    | ((input: import('../src/capabilities/plan/index.js').PlanningInput) => void)
+    | undefined;
   let planGate: Effect.Effect<void> = Effect.void;
   const proposals = new Map<string, import('../src/capabilities/plan/index.js').Proposal>();
   const preparationDecisions: boolean[] = [];
@@ -91,7 +107,17 @@ function fixture(
         if (!job) {
           job = {
             retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-            status: () => Effect.sync(() => statuses.get(number) ?? { kind: 'empty' }),
+            readPublication: (actionId) =>
+              Effect.sync(() => {
+                const status = statuses.get(number);
+                return status?.kind === 'job' && status.intent.actionId === actionId
+                  ? status.publication
+                  : undefined;
+              }),
+            status: () =>
+              statusGate(number).pipe(
+                Effect.andThen(Effect.sync<Status>(() => statuses.get(number) ?? { kind: 'empty' }))
+              ),
             start: (command) =>
               Effect.sync(() => {
                 const prior = statuses.get(number);
@@ -117,7 +143,7 @@ function fixture(
                 };
                 statuses.set(number, status);
                 return status;
-              }),
+              }).pipe(Effect.tap(() => launchGate(number))),
             resume: () =>
               Effect.sync(() => {
                 resumed.push(number);
@@ -173,6 +199,7 @@ function fixture(
             hooks?.read();
             return {
               issues,
+              availableCode,
               job: { kind: 'empty' as const },
               jobs: [...statuses.values()],
               scheduleRevision: snapshot().revision,
@@ -228,23 +255,34 @@ function fixture(
                 : i
             );
         }),
+      observeImplementationBase: () =>
+        Effect.sync(() => ({
+          branch: 'factory/issue-4',
+          ...(observedBase ?? { open: true, head: base }),
+        })),
       inspect: (number) =>
-        Effect.sync(() => {
-          const candidate = issues.find((i) => i.number === number);
-          return {
-            selectionBase: base,
-            open: candidate?.open ?? false,
-            author: candidate?.author ?? '',
-            labels: candidate?.labels ?? [],
-            blockers: candidate?.blockers ?? [],
-            blockersReady: candidate?.blockersReady ?? false,
-            joinRequired: candidate?.joinRequired,
-            url: issue(number).url,
-            prerequisite:
-              candidate?.prerequisite ??
-              (candidate?.blockersReady ? { base, prBase: 'main', evidence: '[]' } : undefined),
-          };
-        }),
+        inspectGate(number).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              const candidate = issues.find((i) => i.number === number);
+              return {
+                selectionBase: base,
+                open: candidate?.open ?? false,
+                author: candidate?.author ?? '',
+                labels: candidate?.labels ?? [],
+                blockers: candidate?.blockers ?? [],
+                blockersReady: candidate?.blockersReady ?? false,
+                joinRequired: candidate?.joinRequired,
+                url: issue(number).url,
+                prerequisite:
+                  (candidate?.prerequisite
+                    ? { ...candidate.prerequisite, pullRequest: basePullRequest }
+                    : undefined) ??
+                  (candidate?.blockersReady ? { base, prBase: 'main', evidence: '[]' } : undefined),
+              };
+            })
+          )
+        ),
       pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
     }),
     Layer.succeed(ScheduleStore, store),
@@ -260,6 +298,8 @@ function fixture(
           hooks?.propose(attempt?.deadline);
           duringPlan?.();
           yield* planGate;
+          observePlan?.(_input);
+          if (explicit) return { selected: [], deferred: [], additions: explicit };
           const proposal = {
             selected: issues
               .filter(
@@ -311,6 +351,28 @@ function fixture(
     beforeRelease: (work: () => Effect.Effect<void>) => {
       beforeRelease = work;
     },
+    proposeActions: (value: readonly ProposedAction[]) => {
+      explicit = value;
+    },
+    setAvailableCode: (code: typeof availableCode, selectedPr: number) => {
+      availableCode = code;
+      basePullRequest = selectedPr;
+    },
+    setObservedBase: (value: typeof observedBase) => {
+      observedBase = value;
+    },
+    gateStatus: (gate: typeof statusGate) => {
+      statusGate = gate;
+    },
+    gateInspection: (gate: typeof inspectGate) => {
+      inspectGate = gate;
+    },
+    gateLaunch: (gate: typeof launchGate) => {
+      launchGate = gate;
+    },
+    observePlan: (observe: typeof observePlan) => {
+      observePlan = observe;
+    },
     statuses,
     published,
     preparationDecisions,
@@ -342,6 +404,7 @@ function fixture(
       f: (s: Scheduler) => Effect.Effect<A, import('../src/capabilities/job/index.js').Unavailable>
     ) => runtime.runPromise(Effect.flatMap(Scheduler, f)),
     snapshot,
+    scheduleReads: () => scheduleReads,
     store,
     duringPlan: (callback: () => void) => {
       duringPlan = callback;
@@ -1092,6 +1155,7 @@ it.each([-1, 1, 2])(
     const decisions: boolean[] = [];
     const job: Job = {
       retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+      readPublication: () => Effect.succeed(undefined),
       status: () =>
         Effect.gen(function* () {
           depth++;
@@ -1672,3 +1736,462 @@ it('exposes automatic gathering during acquisition and ends it at model handoff'
     await f.runtime.dispose();
   }
 });
+
+const implementationAction = (
+  id: string,
+  issue: number,
+  dependsOn: readonly string[] = []
+): ProposedAction => ({
+  id,
+  issue,
+  kind: 'implement',
+  reason: 'Independent implementation',
+  base: { kind: 'main' },
+  dependsOn,
+});
+
+it.each([
+  {
+    name: 'unknown reference',
+    additions: [implementationAction('a', 1, ['missing'])],
+    reason: 'Unknown action dependency',
+  },
+  {
+    name: 'cycle',
+    additions: [implementationAction('a', 1, ['b']), implementationAction('b', 2, ['a'])],
+    reason: 'Cyclic action dependencies',
+  },
+  {
+    name: 'direct dependency',
+    additions: [implementationAction('a', 1), implementationAction('b', 2, ['a'])],
+    reason: 'Direct implementation dependencies are forbidden',
+  },
+])('rejects explicit proposals with $name without dispatch', async ({ additions, reason }) => {
+  const factory = fixture();
+  factory.proposeActions(additions);
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 2,
+        allowance: 3,
+        paused: false,
+      })
+    );
+    const preview = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
+    expect(preview.rejected).toContainEqual({ issue: 0, reason });
+    expect(factory.snapshot().actions).toBeUndefined();
+    await factory.run((scheduler) => scheduler.tick(base));
+    expect(factory.launches).toEqual([]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('recovers parallel explicit implementations and retains publication before CI passes', async () => {
+  const factory = fixture();
+  const secondStarted = Effect.runSync(Deferred.make<void>());
+  factory.gateLaunch((issue) =>
+    issue === 1
+      ? Deferred.await(secondStarted).pipe(
+          Effect.andThen(
+            Effect.fail(new Unavailable({ operation: 'uncertain-launch', cause: null }))
+          )
+        )
+      : Deferred.succeed(secondStarted, undefined).pipe(Effect.asVoid)
+  );
+  factory.proposeActions([implementationAction('first', 1), implementationAction('second', 2)]);
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 3,
+        allowance: 3,
+        paused: false,
+      })
+    );
+    const preview = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
+    expect(preview.additions?.map(({ id }) => id)).toEqual(['first', 'second']);
+    expect(factory.launches).toEqual([]);
+    await factory.run((scheduler) => scheduler.tick(base));
+    expect([...factory.launches].sort((a, b) => a - b)).toEqual([1, 2]);
+    const first = factory.statuses.get(1);
+    if (first?.kind !== 'job') throw new Error('Missing owning job');
+    factory.statuses.set(1, {
+      ...first,
+      publication: {
+        pr: 42,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+        commit: base,
+      },
+    });
+    let seen: readonly string[] | undefined;
+    factory.observePlan((input) => {
+      seen = input.actionPlan?.map(({ action }) => action.id);
+    });
+    factory.proposeActions([implementationAction('third', 3, ['first'])]);
+    await factory.reopen();
+    factory.gateStatus((issue) =>
+      Effect.sync(() => {
+        if (issue === 1)
+          expect(factory.snapshot().actions?.[0]).toMatchObject({
+            state: 'published',
+            result: { pr: 42, head: base },
+          });
+      })
+    );
+    const snapshot = await factory.run((scheduler) => scheduler.tick(base));
+    expect(seen).toEqual(['first', 'second']);
+    expect([...factory.launches].sort((a, b) => a - b)).toEqual([1, 2]);
+    expect(snapshot.state).toMatchObject({
+      actions: [
+        { action: { id: 'first' }, state: 'published', result: { pr: 42, head: base } },
+        { action: { id: 'second' }, state: 'running' },
+      ],
+    });
+    const second = factory.statuses.get(2);
+    if (second?.kind !== 'job') throw new Error('Missing owning job');
+    await factory.run((scheduler) => scheduler.cancel(second.intent.id));
+    const failed = await factory.run((scheduler) => scheduler.tick(base));
+    expect(failed.state.actions).toMatchObject([
+      { action: { id: 'first' }, state: 'published', result: { pr: 42, head: base } },
+      { action: { id: 'second' }, state: 'failed' },
+    ]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each([42, 43])(
+  'starts on the exact eligible PR, observed pull request %s',
+  async (observedPr) => {
+    const factory = fixture();
+    const head = 'c'.repeat(40);
+    factory.setIssues([
+      {
+        ...issue(1),
+        blockers: [3, 4],
+        prerequisite: { base: head, prBase: 'factory/issue-4', evidence: 'Verified CI' },
+      },
+      issue(3),
+      issue(4),
+    ]);
+    factory.setAvailableCode(
+      [
+        { issue: 4, pr: 42, commit: head },
+        { issue: 3, pr: 41, commit: base },
+      ],
+      observedPr
+    );
+    factory.proposeActions([
+      {
+        ...implementationAction('first', 1),
+        base: { kind: 'pr', issue: 4, pr: 42, head, includes: [3] },
+      },
+    ]);
+    try {
+      const snapshot = await factory.run((scheduler) => scheduler.tick(base));
+      if (observedPr === 42) {
+        expect(snapshot.jobs).toMatchObject([
+          {
+            intent: {
+              base: head,
+              prBase: 'factory/issue-4',
+              basePullRequest: 42,
+              includeCodeFromIssues: [4, 3],
+            },
+          },
+        ]);
+        expect(factory.launches).toEqual([1]);
+      } else {
+        expect(snapshot.state.actions).toMatchObject([
+          { action: { id: 'first' }, state: 'failed' },
+        ]);
+        expect(factory.launches).toEqual([]);
+      }
+      expect(factory.preparations).toEqual([]);
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it('dispatches an independent action while another action is still resolving its base', async () => {
+  const factory = fixture();
+  const secondStarted = Effect.runSync(Deferred.make<void>());
+  factory.gateInspection((issue) => (issue === 1 ? Deferred.await(secondStarted) : Effect.void));
+  factory.gateLaunch((issue) =>
+    issue === 2 ? Deferred.succeed(secondStarted, undefined).pipe(Effect.asVoid) : Effect.void
+  );
+  factory.proposeActions([implementationAction('first', 1), implementationAction('second', 2)]);
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 2,
+        allowance: 2,
+        paused: false,
+      })
+    );
+    await factory.run((scheduler) =>
+      scheduler.tick(base).pipe(Effect.timeout('2 seconds'), Effect.orDie)
+    );
+    expect(factory.launches).toEqual([2, 1]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each([
+  { name: 'CI pending', head: 'c'.repeat(40), state: 'queued' },
+  { name: 'head superseded', head: 'd'.repeat(40), state: 'failed' },
+])(
+  'distinguishes a temporarily blocked PR base from a superseded one, $name',
+  async ({ head, state }) => {
+    const factory = fixture();
+    const pinned = 'c'.repeat(40);
+    factory.setIssues([issue(1), issue(4)]);
+    factory.setAvailableCode([{ issue: 4, pr: 42, commit: pinned }], 42);
+    factory.setObservedBase({ open: true, head });
+    factory.proposeActions([
+      { ...implementationAction('first', 1), base: { kind: 'pr', issue: 4, pr: 42, head: pinned } },
+    ]);
+    // The base was available to the planner. Simulate losing verified readiness before dispatch.
+    factory.duringPlan(() => factory.setIssues([{ ...issue(1), blockersReady: false }, issue(4)]));
+    try {
+      const snapshot = await factory.run((scheduler) => scheduler.tick(base));
+      expect(snapshot.state.actions).toMatchObject([{ action: { id: 'first' }, state }]);
+      expect(factory.launches).toEqual([]);
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it('advances accepted independent work while another admitted job observation is stalled', async () => {
+  const factory = fixture();
+  factory.proposeActions([implementationAction('first', 1), implementationAction('second', 2)]);
+  factory.duringPlan(() => factory.setIssues([issue(1), { ...issue(2), blockersReady: false }]));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: 2,
+        allowance: 2,
+        paused: false,
+      })
+    );
+    const first = await factory.run((scheduler) => scheduler.tick(base));
+    expect(first.state.actions).toMatchObject([
+      { action: { id: 'first' }, state: 'running' },
+      { action: { id: 'second' }, state: 'queued' },
+    ]);
+    const secondStarted = Effect.runSync(Deferred.make<void>());
+    factory.setIssues([issue(1), issue(2)]);
+    factory.gateStatus((issue) => (issue === 1 ? Deferred.await(secondStarted) : Effect.void));
+    factory.gateLaunch((issue) =>
+      issue === 2 ? Deferred.succeed(secondStarted, undefined).pipe(Effect.asVoid) : Effect.void
+    );
+    await factory.run((scheduler) =>
+      scheduler.tick(base).pipe(Effect.timeout('2 seconds'), Effect.orDie)
+    );
+    expect(factory.launches).toEqual([1, 2]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('rejects action ownership fields on manual starts', async () => {
+  const factory = fixture();
+  try {
+    expect(
+      await factory.run((scheduler) =>
+        scheduler.start({ actionId: 'unaccepted', issue: 1, base, context: '' })
+      )
+    ).toEqual({ kind: 'rejected' });
+    expect(factory.snapshot().admissions).toEqual([]);
+    expect(factory.launches).toEqual([]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each(['retired slot', 'eligible managed PR'] as const)(
+  'uses responsive admission facts despite an unrelated stalled observation, %s',
+  async (kind) => {
+    const factory = fixture();
+    const onPr = kind === 'eligible managed PR';
+    const head = 'c'.repeat(40);
+    factory.proposeActions([
+      implementationAction('stalled', 1),
+      implementationAction('responsive', 3),
+    ]);
+    try {
+      await factory.run((scheduler) =>
+        scheduler.configure({
+          revision: -1,
+          concurrency: 3,
+          allowance: 3,
+          paused: false,
+        })
+      );
+      await factory.run((scheduler) => scheduler.tick(base));
+      const responsive = factory.statuses.get(3);
+      if (responsive?.kind !== 'job') throw new Error('Missing responsive job');
+      factory.statuses.set(3, {
+        ...responsive,
+        publication: {
+          pr: 42,
+          url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+          commit: head,
+        },
+        delivery: { stage: 'ci', commit: head, active: false, ready: onPr, landed: !onPr },
+      });
+      const candidate = onPr
+        ? {
+            ...issue(2),
+            blockers: [3],
+            prerequisite: {
+              base: head,
+              prBase: 'factory/issue-3',
+              evidence: 'Verified passing checks',
+            },
+          }
+        : issue(2);
+      factory.setIssues([issue(1), candidate, issue(3)]);
+      if (onPr) {
+        factory.setAvailableCode([{ issue: 3, pr: 42, commit: head }], 42);
+        factory.setObservedBase({ open: true, head });
+      }
+      const next = implementationAction('next', 2);
+      factory.proposeActions([
+        onPr ? { ...next, base: { kind: 'pr', issue: 3, pr: 42, head } } : next,
+      ]);
+      factory.duringPlan(() =>
+        factory.setIssues([issue(1), { ...candidate, blockersReady: false }, issue(3)])
+      );
+      const accepted = await factory.run((scheduler) => scheduler.tick(base));
+      expect(accepted.state.actions).toContainEqual({
+        action: expect.objectContaining({ id: 'next' }),
+        state: 'queued',
+      });
+      await factory.run((scheduler) =>
+        scheduler.configure({
+          revision: factory.snapshot().revision,
+          concurrency: 2,
+          allowance: 3,
+          paused: false,
+        })
+      );
+      const started = Effect.runSync(Deferred.make<void>());
+      factory.setIssues([issue(1), candidate, issue(3)]);
+      factory.gateStatus((issue) => (issue === 1 ? Deferred.await(started) : Effect.void));
+      factory.gateLaunch((issue) =>
+        issue === 2 ? Deferred.succeed(started, undefined).pipe(Effect.asVoid) : Effect.void
+      );
+      await factory.run((scheduler) =>
+        scheduler.tick(base).pipe(Effect.timeout('2 seconds'), Effect.orDie)
+      );
+      expect([...factory.launches].sort((a, b) => a - b)).toEqual([1, 2, 3]);
+      expect(factory.statuses.get(2)).toMatchObject({ intent: { base: onPr ? head : base } });
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it('bounds base preflight and journal reads when a retained queue competes for one slot', async () => {
+  const factory = fixture();
+  const candidates = Array.from({ length: 48 }, (_, index) => issue(index + 1));
+  factory.setIssues(candidates);
+  factory.proposeActions(
+    candidates.map(({ number }) => implementationAction(`work-${number}`, number))
+  );
+  factory.duringPlan(() =>
+    factory.setIssues(candidates.map((candidate) => ({ ...candidate, blockersReady: false })))
+  );
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: -1,
+        concurrency: candidates.length,
+        allowance: candidates.length,
+        paused: false,
+      })
+    );
+    const queued = await factory.run((scheduler) => scheduler.tick(base));
+    expect(queued.state.actions?.filter(({ state }) => state === 'queued')).toHaveLength(
+      candidates.length
+    );
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: factory.snapshot().revision,
+        concurrency: 1,
+        allowance: candidates.length,
+        paused: false,
+      })
+    );
+    let inspected = 0;
+    factory.setIssues(candidates);
+    factory.gateInspection(() =>
+      Effect.sync(() => {
+        inspected += 1;
+      })
+    );
+    const readsBeforeTick = factory.scheduleReads();
+    await factory.run((scheduler) => scheduler.tick(base));
+    expect(factory.launches).toHaveLength(1);
+    expect(inspected).toBeLessThanOrEqual(4);
+    expect(factory.scheduleReads() - readsBeforeTick).toBeLessThan(32);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each([
+  { concurrency: 2, allowance: 2, duringJoin: [2] },
+  { concurrency: 1, allowance: 2, duringJoin: [] },
+  { concurrency: 2, allowance: 1, duringJoin: [] },
+])(
+  'honors retained join reservations with concurrency $concurrency and allowance $allowance',
+  async ({ concurrency, allowance, duringJoin }) => {
+    const factory = fixture();
+    factory.setIssues([
+      issue(2),
+      { ...issue(5), blockers: [3, 4], blockersReady: false, joinRequired: true },
+    ]);
+    try {
+      await Effect.runPromise(
+        factory.store.save({
+          ...factory.snapshot(),
+          revision: 0,
+          concurrency,
+          allowance,
+          cycle: {
+            requestId: 'retained-join',
+            startedAt: 1,
+            concurrency,
+            allowance,
+            selected: [{ issue: 5, reason: 'Existing selection', includeCodeFromIssues: [3, 4] }],
+          },
+          actions: [{ action: implementationAction('independent', 2), state: 'queued' }],
+        })
+      );
+      await factory.run((scheduler) => scheduler.tick(base));
+      expect(factory.preparations).toEqual([5]);
+      expect(factory.launches).toEqual(duringJoin);
+      expect(factory.snapshot().cycle?.requestId).toBe('retained-join');
+
+      factory.prepareSucceeds();
+      await factory.run((scheduler) => scheduler.tick(base));
+      expect(factory.launches).toEqual([...duringJoin, 5]);
+      expect(factory.snapshot().cycle).toBeUndefined();
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);

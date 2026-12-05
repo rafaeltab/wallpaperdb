@@ -32,6 +32,8 @@ export async function completionFixture(
   let dependencies: readonly string[] | undefined;
   let clean = true;
   let run = 1;
+  let runAfterInspection: number | undefined;
+  let afterInspection: Effect.Effect<unknown, Unavailable> | undefined;
   let runStartedAt: number | undefined;
   let commit = 'b'.repeat(40);
   let prCommit = commit;
@@ -45,8 +47,11 @@ export async function completionFixture(
   let handbackVerified = false;
   let lost = false;
   let inspectFailed = false;
+  let checkoutUnverified = false;
   let publicationUnavailable = false;
   let publicationAbsent = false;
+  let comparisonAbsent = false;
+  let comparisonTargetMatched = true;
   const sends: StageRequest[] = [];
   const interrupts: string[] = [];
   const releases: number[] = [];
@@ -75,15 +80,17 @@ export async function completionFixture(
                 blockersReady: true,
                 url: 'https://github.com/rafaeltab/wallpaperdb/issues/757',
               }),
-            pullRequest: () =>
-              publicationAbsent
+            pullRequest: (_intent, purpose) =>
+              publicationAbsent || (purpose === 'comparison' && comparisonAbsent)
                 ? Effect.succeed({ kind: 'absent' as const })
-                : publicationUnavailable
+                : publicationUnavailable && purpose === undefined
                   ? Effect.fail(
                       new Unavailable({ operation: 'observe-publication', cause: 'outage' })
                     )
                   : Effect.succeed({
                       kind: 'found' as const,
+                      ...(purpose ? { number: 999 } : {}),
+                      ...(purpose === 'landing' ? { comparisonTargetMatched } : {}),
                       url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
                       commit: prCommit,
                       ready,
@@ -104,8 +111,15 @@ export async function completionFixture(
               Effect.sync(() => {
                 interrupts.push(threadId);
               }),
-            observe: (intent, stage) =>
-              launch && !launch.discoveryAvailable && !stage
+            observe: (intent, stage) => {
+              if (checkoutUnverified)
+                return Effect.succeed({
+                  kind: 'unverified' as const,
+                  threadId: 'owner',
+                  status: observationStatus ?? (idle ? 'completed' : 'running'),
+                  run: { id: `run-${run}`, ordinal: run },
+                });
+              return launch && !launch.discoveryAvailable && !stage
                 ? Effect.succeed({ kind: 'ambiguous' as const })
                 : Effect.succeed({
                     kind: 'found' as const,
@@ -120,19 +134,25 @@ export async function completionFixture(
                     worktree: '/owner',
                     branch: intent.branch,
                     model: 'gpt-6.1-sol',
-                  }),
+                  });
+            },
             inspectStage: (_intent, stage) =>
               Effect.suspend(() => {
                 observationStatus = observationAfterInspection ?? observationStatus;
-                return inspectFailed
+                const inspectedRun = run;
+                run = runAfterInspection ?? run;
+                runAfterInspection = undefined;
+                const update = afterInspection;
+                afterInspection = undefined;
+                const evidence: Effect.Effect<StageEvidence, Unavailable> = inspectFailed
                   ? Effect.fail(
                       new Unavailable({ operation: 'inspect-stage', cause: 'controlled outage' })
                     )
                   : Effect.succeed({
                       base,
                       unexpectedBase,
-                      runId: `run-${run}`,
-                      ordinal: run,
+                      runId: `run-${inspectedRun}`,
+                      ordinal: inspectedRun,
                       stageIndex: stage.index,
                       commit,
                       accepted,
@@ -143,6 +163,7 @@ export async function completionFixture(
                       worktreeClean: clean,
                       linked: ['https://github.com/rafaeltab/wallpaperdb/pull/999'],
                     } satisfies StageEvidence);
+                return update ? evidence.pipe(Effect.tap(() => update)) : evidence;
               }),
             sendStage: (_intent, stage) =>
               Effect.sync(() => {
@@ -202,9 +223,14 @@ export async function completionFixture(
       rejection?: StageEvidence['rejection'];
       lost?: boolean;
       inspectFailed?: boolean;
+      checkoutUnverified?: boolean;
       publicationUnavailable?: boolean;
       publicationAbsent?: boolean;
+      comparisonAbsent?: boolean;
+      comparisonTargetMatched?: boolean;
       run?: number;
+      runAfterInspection?: number;
+      afterInspection?: Effect.Effect<unknown, Unavailable>;
       runStartedAt?: number;
       observationStatus?: string;
       observationAfterInspection?: string;
@@ -232,9 +258,14 @@ export async function completionFixture(
       clean = change.clean ?? clean;
       lost = change.lost ?? lost;
       inspectFailed = change.inspectFailed ?? inspectFailed;
+      checkoutUnverified = change.checkoutUnverified ?? checkoutUnverified;
       publicationUnavailable = change.publicationUnavailable ?? publicationUnavailable;
       publicationAbsent = change.publicationAbsent ?? publicationAbsent;
+      comparisonAbsent = change.comparisonAbsent ?? comparisonAbsent;
+      comparisonTargetMatched = change.comparisonTargetMatched ?? comparisonTargetMatched;
       run = change.run ?? run;
+      runAfterInspection = change.runAfterInspection ?? runAfterInspection;
+      afterInspection = change.afterInspection ?? afterInspection;
       observationStatus = change.observationStatus ?? observationStatus;
       observationAfterInspection = change.observationAfterInspection ?? observationAfterInspection;
     },

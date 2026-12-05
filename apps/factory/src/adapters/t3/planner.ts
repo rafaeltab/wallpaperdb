@@ -2,7 +2,7 @@ import { prepareExecution, observeExecutionSettings } from './execution-settings
 import type { ExecutionSettings } from '../../capabilities/job/index.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { plannerMessage } from './planner-message.js';
+import { maximumPlannerPromptChars, plannerMessage } from './planner-message.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { Effect } from 'effect';
@@ -14,7 +14,7 @@ import {
 } from '../../capabilities/plan/index.js';
 import { Unavailable } from '../../capabilities/job/index.js';
 import { plannerState } from './planner-state.js';
-import { command } from '../../platform/index.js';
+import { command, implementationActionSchema } from '../../platform/index.js';
 import { mcpCall } from './questions.js';
 class ModelDeadline extends Error {}
 const numbers = z.array(z.number().int().positive().safe()).max(1000);
@@ -22,6 +22,7 @@ const reason = z.string().min(1).max(16000);
 const proposalSchema = z
   .object({
     requestId: z.string(),
+    additions: z.array(implementationActionSchema).max(1000).optional(),
     selected: z
       .array(
         z
@@ -451,7 +452,7 @@ export function t3Planner(config: {
               prompt,
               { mode: 0o600 }
             );
-            if (prompt.length > 120000) {
+            if (prompt.length > maximumPlannerPromptChars) {
               await journal.save({
                 revision: (current?.revision ?? -1) + 1,
                 requestId,
@@ -459,9 +460,11 @@ export function t3Planner(config: {
                 inputIdentity: planningInputIdentity(input),
                 retired: true,
                 phase: 'failed',
-                detail: `Planner message has ${prompt.length} characters; T3 maximum is 120000. No launch claimed.`,
+                detail: `Planner message has ${prompt.length} characters; T3 maximum is ${maximumPlannerPromptChars}. No launch claimed.`,
               });
-              throw new Error('Planner message exceeds T3 maximum 120000 characters');
+              throw new Error(
+                `Planner message exceeds T3 maximum ${maximumPlannerPromptChars} characters`
+              );
             }
             const execution = await config.readExecution?.();
             const launch = await prepareExecution(
@@ -542,7 +545,11 @@ function translateProposal(
   if (final?.role !== 'assistant') throw new Error('Missing planner response');
   const proposal = proposalSchema.parse(JSON.parse(final?.text ?? 'null'));
   if (proposal.requestId !== requestId) throw new Error('Planner request mismatch');
-  return { selected: proposal.selected, deferred: proposal.deferred };
+  return {
+    selected: proposal.selected,
+    deferred: proposal.deferred,
+    additions: proposal.additions,
+  };
 }
 
 function confirmedRejection(cause: unknown): boolean {

@@ -187,6 +187,74 @@ it('translates a bound assistant proposal and rejects malformed or user messages
     ).not.toContain('Preview only; preserve this scope');
     const sent = JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8')).prompt;
     expect(sent).toContain('# Running issues\n\n- #579: parked');
+    const explicit = {
+      selected: [],
+      deferred: [],
+      additions: [
+        {
+          id: 'implementation-580',
+          kind: 'implement',
+          issue: 580,
+          reason: 'Independent implementation',
+          dependsOn: [],
+          base: { kind: 'pr', issue: 577, pr: 700, head: 'b'.repeat(40), includes: [578] },
+        },
+      ],
+    };
+    const active = {
+      action: {
+        id: 'published-implementation',
+        kind: 'implement',
+        issue: 577,
+        reason: 'Retained work',
+        base: { kind: 'main' },
+        dependsOn: [],
+      },
+      state: 'published',
+      result: {
+        kind: 'published-pr',
+        pr: 700,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/700',
+        head: 'b'.repeat(40),
+      },
+    } satisfies NonNullable<PlanningInput['actionPlan']>[number];
+    const failed = {
+      action: { ...active.action, id: 'failed-implementation', issue: 575 },
+      state: 'failed',
+      reason: 'Superseded comparison',
+    } satisfies NonNullable<PlanningInput['actionPlan']>[number];
+    const history = Array.from({ length: 550 }, (_, index) => ({
+      ...active,
+      action: {
+        ...active.action,
+        id: `older-action-${index}`,
+        issue: index + 1000,
+        reason: index < 8 ? 'unneeded rationale '.repeat(800) : 'Previous work',
+      },
+    }));
+    const queued = {
+      action: { ...active.action, id: 'queued-action', issue: 580 },
+      state: 'queued',
+    } satisfies NonNullable<PlanningInput['actionPlan']>[number];
+    await host.save({ planner: { proposal: explicit } });
+    expect(
+      await Effect.runPromise(
+        adapter.propose({
+          ...input,
+          actionPlan: [...history, active, failed, queued],
+        })
+      )
+    ).toEqual(explicit);
+    const explicitPrompt = JSON.parse(
+      await readFile(`${host.directory}/planner.json`, 'utf8')
+    ).prompt;
+    expect(explicitPrompt).toContain('published-implementation');
+    expect(explicitPrompt).toContain(JSON.stringify(active.result));
+    expect(explicitPrompt).toContain('queued-action');
+    expect(explicitPrompt).toContain('Some action records were omitted');
+    expect(explicitPrompt).not.toContain('unneeded rationale');
+    expect(explicitPrompt).not.toContain('failed-implementation');
+    expect(explicitPrompt.length).toBeLessThanOrEqual(120000);
     for (const patch of [
       { role: 'user' },
       { malformed: true },

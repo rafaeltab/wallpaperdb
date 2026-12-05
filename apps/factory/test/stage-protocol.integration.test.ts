@@ -857,6 +857,126 @@ it('leaves a running-to-idle snapshot transition unverified until its completed 
       accepted: true,
     });
   }));
+
+it('reports unavailable first publication bindings separately from missing receipts', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const publication = { ...request, stage: 'publication' as const };
+    const explicit = { ...intent, actionId: 'explicit-action' };
+    const messages = [instruction(explicit, publication), response(explicit, host.base)];
+    await host.save({
+      overrides: { status: 'completed', worktreePath: join(host.directory, 'unavailable') },
+      messages,
+    });
+    expect(await Effect.runPromise(adapter.observe(explicit, publication))).toMatchObject({
+      kind: 'unverified',
+      status: 'completed',
+    });
+    expect(await Effect.runPromise(adapter.inspectStage(intent, publication))).toBeNull();
+    await expect(
+      Effect.runPromise(adapter.inspectStage(explicit, publication))
+    ).rejects.toMatchObject({
+      operation: 'inspect-stage-binding',
+    });
+    await host.save({ overrides: { status: 'completed' }, messages });
+    expect(await Effect.runPromise(adapter.inspectStage(explicit, publication))).toMatchObject({
+      accepted: true,
+    });
+  }));
+
+it('retries settled publication inspection when provider snapshots disagree', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const publication = { ...request, stage: 'publication' as const };
+    const explicit = { ...intent, actionId: 'explicit-action' };
+    const old = { status: 'completed', latestRunId: 'run-1', runCount: 1 };
+    const current = { ...old, latestRunId: 'run-2', runCount: 2 };
+    const messages = [
+      instruction(explicit, publication),
+      { ...response(explicit, host.base), runId: current.latestRunId },
+    ];
+    await host.save({ overrides: old, historyOverrides: current, messages });
+    expect(await Effect.runPromise(adapter.inspectStage(explicit, publication))).toBeNull();
+    await expect(
+      Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
+    ).rejects.toMatchObject({ operation: 'inspect-stage' });
+    await host.save({
+      overrides: current,
+      recentRuns: [{ runId: current.latestRunId, ordinal: 38, startedAt: null }],
+      messages,
+    });
+    expect(
+      await Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
+    ).toMatchObject({ accepted: true, runId: current.latestRunId, ordinal: 38 });
+  }));
+
+it('keeps a claimed publication unsettled while only its predecessor is visible', () =>
+  stageFixture(async ({ host, adapter, intent, review }) => {
+    const publication = { ...review, stage: 'publication' as const, ordinal: 2 };
+    const explicit = { ...intent, actionId: 'explicit-action' };
+    await host.save({
+      overrides: { status: 'completed', latestRunId: 'run-1', runCount: 1 },
+      omitInstructionHistory: true,
+      messages: [response(explicit, host.base)],
+    });
+    await expect(
+      Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
+    ).rejects.toMatchObject({ operation: 'inspect-stage' });
+  }));
+
+it('distinguishes an unavailable publication instruction from a missing receipt', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const publication = { ...request, stage: 'publication' as const };
+    const explicit = { ...intent, actionId: 'explicit-action' };
+    const overrides = { status: 'completed' };
+    const inspect = () =>
+      Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'));
+    await host.save({
+      overrides,
+      omitInstructionHistory: true,
+      messages: [response(explicit, host.base)],
+    });
+    await expect(inspect()).rejects.toMatchObject({ operation: 'inspect-stage' });
+    await host.save({ overrides, messages: [instruction(explicit, publication)] });
+    expect(await inspect()).toMatchObject({
+      accepted: false,
+      rejection: { kind: 'response-missing' },
+    });
+    await host.save({
+      overrides,
+      messages: [instruction(explicit, publication), response(explicit, host.base)],
+    });
+    expect(await inspect()).toMatchObject({ accepted: true });
+  }));
+
+it('keeps publication evidence unsettled when T3 omits its manual continuation', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const publication = { ...request, stage: 'publication' as const };
+    const explicit = { ...intent, actionId: 'explicit-action' };
+    const manual = {
+      itemId: 'manual-message',
+      position: 10,
+      createdBy: 'user',
+      creationSource: 'web',
+      runId: 'manual-run',
+      sourceThreadId: 'thread-live',
+      visibility: 'local',
+      type: 'user_message',
+      status: 'completed',
+      text: 'Verify the existing publication',
+    };
+    const overrides = { status: 'completed', latestRunId: manual.runId, runCount: 2 };
+    const receipt = { ...response(explicit, host.base), runId: manual.runId };
+    const delivery = instruction(explicit, publication);
+    const inspect = () =>
+      Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'));
+    await host.save({ overrides, activity: [manual], messages: [delivery, receipt] });
+    await expect(inspect()).rejects.toMatchObject({ operation: 'inspect-stage' });
+    await host.save({
+      overrides,
+      activity: [manual],
+      messages: [delivery, { role: 'user', runId: manual.runId, text: manual.text }, receipt],
+    });
+    expect(await inspect()).toMatchObject({ accepted: true, runId: manual.runId });
+  }));
 it.each([
   { stage: 'implementation' as const, skill: '$implement' },
   { stage: 'review' as const, skill: '$review-loop' },

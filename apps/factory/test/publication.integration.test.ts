@@ -9,6 +9,7 @@ it('requires a unique matching PR and mandatory current checks while applying ex
   process.env.PATH = `${host.directory}:${previous.path}`;
   process.env.FACTORY_FIXTURE = host.configFile;
   const intent: Intent = {
+    actionId: 'published-implementation',
     id: '1',
     issue: 577,
     issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
@@ -46,9 +47,14 @@ it('requires a unique matching PR and mandatory current checks while applying ex
     await host.save({ prs: [pr] });
     expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
       kind: 'found',
+      number: 999,
       ready: true,
       landed: false,
       mergeability: 'clean',
+    });
+    await host.save({ prs: [{ ...pr, state: 'CLOSED' }] });
+    expect(await Effect.runPromise(adapter.pullRequest(intent, 'comparison'))).toEqual({
+      kind: 'ambiguous',
     });
     await host.save({
       prs: [
@@ -531,12 +537,53 @@ it('verifies a newly applicable required run on the next observation', async () 
         })),
       },
     });
+    const comparison = await Effect.runPromise(
+      adapter.pullRequest({ ...intent, actionId: 'published-action' }, 'comparison')
+    );
+    expect(comparison).toMatchObject({
+      kind: 'found',
+      number: 999,
+      commit: host.base,
+      ready: false,
+      landed: false,
+    });
     await expect(Effect.runPromise(adapter.pullRequest(intent))).rejects.toMatchObject({
       _tag: 'Unavailable',
     });
     expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
       ready: true,
       ci: { failed: false, progress: expect.stringContaining('\\"id\\":456') },
+    });
+  } finally {
+    await close();
+  }
+});
+
+it('observes the exact PR identity and branch for a pinned implementation base', async () => {
+  const { host, read, pr, close } = await publicationScenario();
+  let current = pr;
+  const adapter = githubIssues({
+    project: host.repository,
+    base: host.base,
+    prerequisites: [],
+    read: (args, signal) =>
+      args[0] === 'pr' && args[1] === 'view' && args[2] === '999'
+        ? Promise.resolve(current)
+        : read(args, signal),
+  });
+  const observe = adapter.observeImplementationBase;
+  if (!observe) throw new Error('GitHub adapter must observe implementation base identity');
+  try {
+    expect(await Effect.runPromise(observe(999))).toEqual({
+      open: true,
+      head: host.base,
+      branch: pr.headRefName,
+    });
+    current = { ...pr, state: 'CLOSED' };
+    expect(await Effect.runPromise(observe(999))).toMatchObject({ open: false, head: host.base });
+    current = { ...pr, url: 'https://github.com/rafaeltab/wallpaperdb/pull/998' };
+    await expect(Effect.runPromise(observe(999))).rejects.toMatchObject({
+      operation: 'observe-implementation-base',
     });
   } finally {
     await close();
@@ -612,6 +659,13 @@ it('verifies authenticated default landing and exposes missing lifecycle automat
       landed: true,
       lifecycle: 'Linked issue closed; project Done',
     });
+    expect(await Effect.runPromise(f.adapter.pullRequest(f.intent, 'landing'))).toMatchObject({
+      landed: true,
+      ready: false,
+      number: 999,
+      commit: f.pr.headRefOid,
+      comparisonTargetMatched: true,
+    });
     await f.host.save({ prs: [merged], landing: { ...landing, status: 'Released' } });
     expect(await Effect.runPromise(f.adapter.pullRequest(f.intent))).toMatchObject({
       landed: true,
@@ -655,6 +709,10 @@ it('observes actual default landing after external retarget while keeping featur
     expect(await Effect.runPromise(f.adapter.pullRequest(intent))).toMatchObject({
       ready: false,
       landed: true,
+    });
+    expect(await Effect.runPromise(f.adapter.pullRequest(intent, 'landing'))).toMatchObject({
+      landed: true,
+      comparisonTargetMatched: false,
     });
     await f.host.save({
       respectPRFilters: true,

@@ -110,30 +110,50 @@ export function stageExecution(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.t3.send-stage')
       ),
-    inspectStage: (original, request) =>
+    inspectStage: (original, request, purpose) =>
       Effect.gen(function* () {
         const intent = comparisonIntent(original, request);
         const binding = yield* observe(intent, request);
-        if (binding.kind !== 'found' || binding.threadId !== request.threadId) return null;
-        const boundRun = binding.run;
-        if (!boundRun) return null;
+        if (binding.kind !== 'found' || binding.threadId !== request.threadId) {
+          if (purpose || (intent.actionId && request.stage === 'publication' && !request.ciRepair))
+            return yield* Effect.fail(
+              new Unavailable({ operation: 'inspect-stage-binding', cause: binding.kind })
+            );
+          return null;
+        }
         return yield* Effect.tryPromise({
           try: async (signal) => {
+            const unsettled = (reason: string) => {
+              if (purpose) throw new Error(reason);
+              return null;
+            };
+            const boundRun = binding.run;
+            if (!boundRun) return unsettled('The owning T3 run is unavailable');
             const raw = await call(
               ['show', request.threadId, '--messages', String(historyWindow)],
               signal
             );
             const detail = stageDetail.parse(raw);
-            if (detail.thread.threadId !== request.threadId) return null;
-            if (boundRun.id !== detail.thread.latestRunId) return null;
+            if (
+              detail.thread.threadId !== request.threadId ||
+              boundRun.id !== detail.thread.latestRunId
+            )
+              return unsettled('T3 publication history changed before receipt verification');
+            const instruction =
+              purpose || binding.manual
+                ? instructionBoundary(detail.messages, intent, request)
+                : -1;
+            if (purpose && instruction < 0)
+              return unsettled('The publication instruction is unavailable in T3 history');
             // A manual instruction starts new work, not a new factory stage.
             // Keep the factory boundary while excluding receipts from before that work.
             if (binding.manual) {
-              const instruction = instructionBoundary(detail.messages, intent, request);
               const message = [...detail.messages]
                 .reverse()
                 .find((m) => m.role === 'user' && m.runId === binding.manual?.runId);
               const manual = message ? detail.messages.indexOf(message) : -1;
+              if (purpose && manual <= instruction)
+                return unsettled('The manual publication instruction is unavailable in T3 history');
               detail.messages = [
                 ...detail.messages.slice(0, instruction + 1),
                 ...(manual > instruction ? detail.messages.slice(manual) : []),
@@ -145,11 +165,13 @@ export function stageExecution(
               ) ||
               detail.thread.pendingRequestCount !== 0
             )
-              return null;
+              return unsettled('Owning thread changed before receipt verification');
             const run = await latestRun(detail.thread, signal);
-            if (!run || run.ordinal !== boundRun.ordinal) return null;
+            if (!run || run.ordinal !== boundRun.ordinal)
+              return unsettled('T3 publication history changed before receipt verification');
             const activity = await inactive(request.threadId, run.id, signal);
             if (activity !== 'idle') {
+              if (purpose) return unsettled('Owning thread or descendant is no longer idle');
               if (activity !== 'waiting') return null;
               const pending = pendingRun(detail, request, intent, run);
               return pendingWorktree(

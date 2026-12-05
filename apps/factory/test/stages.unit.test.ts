@@ -23,12 +23,19 @@ import {
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
 import { controlledStore } from './fixtures/store.js';
 
-it('requires fresh accepted stages and matching current CI before reporting readiness', async () => {
+it.each([undefined, 'first'])(
+  'requires fresh accepted stages and matching current CI before reporting readiness (action %s)',
+  verifyPublicationLifecycle
+);
+
+async function verifyPublicationLifecycle(actionId?: string) {
   const store = controlledStore();
   let stage = 0;
   let now = 100;
   let accepted = false;
   let ci = false;
+  let ciPending = false;
+  let ciUnavailable = false;
   let landed = false;
   let publicationAvailable = true;
   let releasedOwner = false;
@@ -39,16 +46,21 @@ it('requires fresh accepted stages and matching current CI before reporting read
     Layer.succeed(JobStore, store),
     Layer.succeed(Time, { now: () => Effect.succeed(now) }),
     Layer.succeed(Issues, {
-      pullRequest: () =>
-        !publicationAvailable
-          ? Effect.succeed({ kind: 'ambiguous' as const })
-          : Effect.succeed({
-              kind: 'found' as const,
-              url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-              commit: publishedCommit,
-              ready: ci,
-              landed,
-            }),
+      pullRequest: (_intent, purpose) =>
+        ciPending && purpose === undefined
+          ? Effect.never
+          : ciUnavailable && purpose === undefined
+            ? Effect.fail(new Unavailable({ operation: 'controlled-ci-unavailable', cause: null }))
+            : !publicationAvailable
+              ? Effect.succeed({ kind: 'ambiguous' as const })
+              : Effect.succeed({
+                  kind: 'found' as const,
+                  number: 999,
+                  url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+                  commit: publishedCommit,
+                  ready: ci,
+                  landed,
+                }),
       inspect: () =>
         Effect.succeed({
           open: true,
@@ -57,6 +69,7 @@ it('requires fresh accepted stages and matching current CI before reporting read
           blockers: [],
           blockersReady: true,
           url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+          prerequisite: { base: 'a'.repeat(40), prBase: 'main', evidence: '[]' },
         }),
     }),
     Layer.succeed(Execution, {
@@ -98,7 +111,9 @@ it('requires fresh accepted stages and matching current CI before reporting read
     effect: Effect.Effect<A, import('../src/capabilities/job/index.js').Unavailable, Job>
   ) => Effect.runPromise(effect.pipe(Effect.provide(JobLive.pipe(Layer.provide(deps)))));
   await run(
-    Effect.flatMap(Job, (job) => job.start({ issue: 577, base: 'a'.repeat(40), context: '' }))
+    Effect.flatMap(Job, (job) =>
+      job.start({ actionId, issue: 577, base: 'a'.repeat(40), prBase: 'main', context: '' })
+    )
   );
   await run(Effect.flatMap(Job, (job) => job.status()));
   expect(sent).toEqual([]);
@@ -115,16 +130,43 @@ it('requires fresh accepted stages and matching current CI before reporting read
     delivery: { stage: 'publication' },
   });
   expect(sent).toEqual([1, 2]);
-  expect(await Effect.runPromise(store.readStage(2))).toMatchObject({ publicationStartedAt: 300 });
+  expect(await Effect.runPromise(store.readStage(2))).toMatchObject({
+    publicationStartedAt: 300,
+  });
   now = 400;
   expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
     publicationStartedAt: 300,
     delivery: { stage: 'publication' },
   });
   accepted = true;
-  expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    delivery: { stage: 'ci', ready: false, landed: false },
-  });
+  ciPending = actionId !== undefined;
+  const published = await run(
+    Effect.flatMap(Job, (job) => job.status()).pipe(Effect.timeout('2 seconds'), Effect.orDie)
+  );
+  expect(published).toMatchObject({ delivery: { stage: 'ci', ready: false, landed: false } });
+  if (published.kind !== 'job') throw new Error('Expected owning job');
+  expect(published.publication).toEqual(
+    actionId
+      ? {
+          pr: 999,
+          url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+          commit: 'b'.repeat(40),
+        }
+      : undefined
+  );
+  if (actionId) {
+    expect(await run(Effect.flatMap(Job, (job) => job.readPublication(actionId)))).toEqual(
+      published.publication
+    );
+    expect(await run(Effect.flatMap(Job, (job) => job.readPublication('another')))).toBeUndefined();
+    ciPending = false;
+    ciUnavailable = true;
+    expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
+      publication: published.publication,
+      delivery: { ready: false, activity: 'waiting-for-github' },
+    });
+    ciUnavailable = false;
+  }
   ci = true;
   expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
     delivery: { stage: 'ci', ready: true, landed: false, active: false },
@@ -157,7 +199,7 @@ it('requires fresh accepted stages and matching current CI before reporting read
   expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
     delivery: { ready: false, landed: true, active: false, commit: 'b'.repeat(40) },
   });
-});
+}
 
 async function stagesFixture(admission?: ContinuationAdmission) {
   const store = controlledStore();
@@ -1512,6 +1554,7 @@ it.each(['status', 'tick'] as const)(
                   issue === 577
                     ? {
                         retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+                        readPublication: () => Effect.succeed(undefined),
                         status: () =>
                           Effect.promise(async () => {
                             const value = await job.status();
@@ -1525,6 +1568,7 @@ it.each(['status', 'tick'] as const)(
                       }
                     : {
                         retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+                        readPublication: () => Effect.succeed(undefined),
                         status: () =>
                           Effect.succeed({
                             ...own,

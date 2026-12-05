@@ -12,6 +12,7 @@ import {
   replacesRunOrder,
   retainedRunOrder,
   retainInitialStage,
+  claimedPublicationStage,
 } from './stages.js';
 import {
   AgentReconciliationPolicy,
@@ -106,6 +107,21 @@ export const JobLive = Layer.effect(
             if (reporting) yield* reporting.observed(generation, status);
             return status;
           }
+          if (
+            intent.actionId &&
+            !before.ownership &&
+            (yield* store.launchClaim?.() ?? Effect.succeed('unclaimed')) === 'rejected'
+          ) {
+            const status = {
+              kind: 'job' as const,
+              intent,
+              execution: { kind: 'absent' as const },
+              elapsedMs: Math.max(0, (yield* time.now()) - intent.createdAt),
+              launchRejected: true,
+            };
+            if (reporting) yield* reporting.observed(generation, status);
+            return status;
+          }
           const activeIntent = attemptIntent(intent, before.restart?.index ?? 0);
           if (before.retirement) {
             const status = retiredStatus(
@@ -173,14 +189,18 @@ export const JobLive = Layer.effect(
             yield* execution.interrupt(activeIntent, observation.threadId);
           // Backfill existing publications from the issue adapter, including failed CI.
           // This association is ownership evidence and does not assert readiness.
-          let observedPublication: string | undefined;
+          let observedPublication = before.publication?.url;
           if (
             !cancelled &&
+            !observedPublication &&
             owningStage &&
             ['publication', 'babysitting', 'ci'].includes(owningStage.stage) &&
             !(yield* store.readControl()).ownership?.prUrl
           ) {
-            const publication = yield* issues.pullRequest(activeIntent);
+            const publication = yield* issues.pullRequest(
+              activeIntent,
+              activeIntent.actionId ? 'comparison' : undefined
+            );
             if (publication.kind === 'found') {
               observedPublication = publication.url;
               if (observedOwnership) observedOwnership.prUrl = publication.url;
@@ -196,10 +216,35 @@ export const JobLive = Layer.effect(
             continuation,
             before,
             policy?.limit ?? defaultAgentReconciliationLimit
-          ).pipe((work) =>
-            !investigationOwned && owningStage?.previousRunId && !owningStage.observedRunId
-              ? investigate(intent, work, owningStage.stage)
-              : work
+          ).pipe(
+            (work) =>
+              !investigationOwned && owningStage?.previousRunId && !owningStage.observedRunId
+                ? investigate(intent, work, owningStage.stage)
+                : work,
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                if (!intent.actionId) return yield* Effect.fail(error);
+                const publication = (yield* store.readControl()).publication;
+                if (!publication) return yield* Effect.fail(error);
+                const stage = yield* currentStage(store);
+                yield* Effect.logWarning(
+                  'Verified implementation publication retained during observation failure',
+                  {
+                    issue: intent.issue,
+                    operation: error.operation,
+                  }
+                );
+                return {
+                  stage: stage?.stage ?? 'publication',
+                  commit: stage?.commit ?? publication.commit,
+                  ready: false,
+                  landed: false,
+                  active: true,
+                  activity: 'waiting-for-github' as const,
+                  progress: 'Publication verified. Delivery observation unavailable.',
+                } satisfies Delivery;
+              })
+            )
           );
           // Publish adopted-stage question retention even before another found observation.
           const reportedStage = yield* currentStage(store);
@@ -281,6 +326,8 @@ export const JobLive = Layer.effect(
                 }
               : undefined,
             intent: { ...intent, branch: activeIntent.branch },
+            publication: control.publication,
+            cancelled: intent.actionId && control.cancelled ? true : undefined,
             prerequisite: control.cancelled ? undefined : control.prerequisite,
             resume,
             retry: publicationLanded
@@ -317,7 +364,20 @@ export const JobLive = Layer.effect(
                     .isIdle(latestExecution.threadId, latestExecution.run?.id ?? null)
                     .pipe(Effect.catch(() => Effect.succeed(false)))
                 : true);
-            if (!stopped || !idle) {
+            // A new stage, delivery claim or owning run can invalidate the receipt inspection.
+            const publicationEvidenceUnsettled =
+              stopped &&
+              intent.actionId &&
+              !control.publication &&
+              stage?.stage === 'publication' &&
+              !stage.ciRepair &&
+              (owningStage?.index !== stage.index ||
+                control.claimed.length !== before.claimed.length ||
+                ((!observation.run ||
+                  observation.run.id !== latestExecution.run?.id ||
+                  observation.run.ordinal !== latestExecution.run?.ordinal) &&
+                  (yield* claimedPublicationStage(store, stage, before)) !== null));
+            if (!stopped || !idle || publicationEvidenceUnsettled) {
               status.delivery = { ...status.delivery, landed: false, active: true };
               if (reporting) yield* reporting.observed(generation, status);
               return status;
@@ -433,6 +493,7 @@ export const JobLive = Layer.effect(
           const latest = yield* observe(intent);
           if (!matchesRestart(latest.retry, command)) return { kind: 'rejected' as const };
           const issue = yield* issues.inspect(intent.issue, {
+            ...(intent.actionId ? { explicit: true } : {}),
             base: intent.base,
             includeCodeFromIssues: intent.includeCodeFromIssues,
             selectionBase: intent.selectionBase,
@@ -440,6 +501,7 @@ export const JobLive = Layer.effect(
           });
           if (
             !eligible(issue) ||
+            !matchesExplicitBase(intent, issue.prerequisite) ||
             (issue.prerequisite &&
               (issue.prerequisite.base !== intent.base ||
                 issue.prerequisite.prBase !== intent.prBase))
@@ -486,6 +548,13 @@ export const JobLive = Layer.effect(
         Effect.gen(function* () {
           const intent = yield* store.read();
           return intent ? yield* observe(intent) : { kind: 'empty' as const };
+        }),
+      readPublication: (actionId) =>
+        Effect.gen(function* () {
+          const intent = yield* store.read();
+          return intent?.actionId === actionId
+            ? (yield* store.readControl()).publication
+            : undefined;
         }),
       resume: (command) =>
         Effect.gen(function* () {
@@ -544,35 +613,79 @@ export const JobLive = Layer.effect(
           }
           return yield* observe(intent);
         }).pipe(Effect.withSpan('factory.job.cancel')),
-      start: (command: Start) =>
+      start: (requested: Start) =>
         Effect.gen(function* () {
-          if (yield* store.read()) return { kind: 'occupied' as const };
-          if (!validCommand(command)) return { kind: 'rejected' as const };
+          const existing = yield* store.read();
+          if (existing) {
+            if (!requested.actionId || existing.actionId !== requested.actionId)
+              return { kind: 'occupied' as const };
+            const claim = yield* store.launchClaim();
+            if (claim === 'rejected') return yield* observe(existing);
+            if (claim === 'claimed') return { kind: 'occupied' as const };
+            const control = yield* store.readControl();
+            if (
+              control.cancelled ||
+              control.released ||
+              control.retirement ||
+              control.restart ||
+              control.ownership
+            )
+              return { kind: 'occupied' as const };
+          }
+          // Revalidate the durable comparison, even if a repeated caller supplied different inputs.
+          const command = existing ?? requested;
+          const rejected = existing ? { kind: 'occupied' as const } : { kind: 'rejected' as const };
+          if (!validCommand(command)) return rejected;
           const issue = yield* issues.inspect(command.issue, {
+            ...(command.actionId ? { explicit: true } : {}),
             base: command.base,
             includeCodeFromIssues: command.includeCodeFromIssues,
             selectionBase: command.selectionBase,
             prBase: command.prBase,
           });
-          if (!eligible(issue)) return { kind: 'rejected' as const };
-          if (!matchesPrerequisite(command, issue.prerequisite))
-            return { kind: 'rejected' as const };
-          const createdAt = yield* time.now();
-          const id = `${createdAt}-${yield* Random.nextInt}-${yield* Random.nextInt}`;
-          const intent: Intent = {
-            ...command,
-            ...prerequisiteBinding(command, issue.prerequisite),
-            id,
-            createdAt,
-            issueUrl: issue.url,
-            issueTitle: issue.title,
-            branch: `factory/job-${id}`,
-            expectedStage: 'implementation',
-            receiptProtocol: 'delivery-v1',
-          };
+          if (
+            !eligible(issue) ||
+            !matchesExplicitBase(command, issue.prerequisite) ||
+            !matchesPrerequisite(command, issue.prerequisite)
+          ) {
+            if (!command.actionId) return rejected;
+            const terminal =
+              !eligible({ ...issue, blockersReady: true }) ||
+              issue.comparisonInvalid ||
+              issue.joinRequired ||
+              (issue.blockersReady && issue.prerequisite !== undefined) ||
+              (yield* implementationBaseSuperseded(
+                issues,
+                command.basePullRequest,
+                command.base,
+                command.prBase
+              ));
+            if (!terminal) return { kind: 'occupied' as const };
+            if (existing && (yield* store.claimLaunch('rejected'))) return yield* observe(existing);
+            return rejected;
+          }
+          let intent = existing;
+          if (!intent) {
+            const createdAt = yield* time.now();
+            const id = `${createdAt}-${yield* Random.nextInt}-${yield* Random.nextInt}`;
+            intent = {
+              ...command,
+              ...prerequisiteBinding(command, issue.prerequisite),
+              id,
+              createdAt,
+              issueUrl: issue.url,
+              issueTitle: issue.title,
+              branch: `factory/job-${id}`,
+              expectedStage: 'implementation',
+              receiptProtocol: 'delivery-v1',
+            };
+          }
           const prepared = yield* prepareLaunch(intent);
-          if (!(yield* store.reserve(intent))) return { kind: 'occupied' as const };
+          if (!existing && !(yield* store.reserve(intent))) return { kind: 'occupied' as const };
           if (yield* store.claimLaunch()) {
+            const control = yield* store.readControl();
+            if (control.cancelled || control.released || control.retirement || control.ownership)
+              return yield* observe(intent);
             const launch = yield* launchOwned(intent, 0, prepared);
             if (launch.kind === 'submitted' && reporting)
               yield* reporting.accepted(intent, 'implementation', 0);
@@ -685,6 +798,31 @@ function resumeEvidence(
   });
 }
 
+function matchesExplicitBase(
+  command: Start,
+  prerequisite?: { prBase: string; pullRequest?: number }
+) {
+  return (
+    !command.actionId ||
+    (prerequisite !== undefined &&
+      prerequisite.prBase === command.prBase &&
+      prerequisite.pullRequest === command.basePullRequest)
+  );
+}
+
+export function implementationBaseSuperseded(
+  issues: Issues,
+  pr: number | undefined,
+  head: string,
+  branch?: string
+) {
+  if (pr === undefined || !issues.observeImplementationBase) return Effect.succeed(false);
+  return Effect.map(
+    issues.observeImplementationBase(pr),
+    (base) => !base.open || base.head !== head || (branch !== undefined && base.branch !== branch)
+  );
+}
+
 function matchesPrerequisite(command: Start, prerequisite?: { base: string }) {
   return !prerequisite || command.base === prerequisite.base;
 }
@@ -760,6 +898,7 @@ function retiredStatus(
     controlRevision: control.revision,
     stageIndex: retirement.stageIndex,
     prerequisite: control.prerequisite,
+    publication: control.publication,
     execution: { kind: 'unverified', ...retirement.execution },
     elapsedMs: Math.max(0, now - intent.createdAt),
     delivery: {

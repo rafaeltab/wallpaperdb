@@ -4,46 +4,81 @@ import { type Issues, Unavailable } from '../../capabilities/job/index.js';
 import { observeLanding } from './landing.js';
 import { contextualPromise, runInContext } from './context.js';
 import { checkMustPass, eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
-const schema = z.array(
-  z.object({
-    url: z.string().url(),
-    headRefName: z.string(),
-    baseRefName: z.string(),
-    headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
-    baseRefOid: z.string(),
-    state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-    mergeable: z.string(),
-    isDraft: z.boolean(),
-    statusCheckRollup: z.array(
-      z.union([
-        z.object({
-          name: z.string(),
-          status: z.string(),
-          conclusion: z.string().nullable(),
-          detailsUrl: z.string().optional(),
-          startedAt: z.string().optional(),
-          completedAt: z.string().optional(),
-        }),
-        z.object({ context: z.string(), state: z.string() }),
-      ])
-    ),
-  })
-);
+const comparisonSchema = z.object({
+  url: z.string().url(),
+  headRefName: z.string(),
+  baseRefName: z.string(),
+  headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
+  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+});
+const schema = comparisonSchema.extend({
+  baseRefOid: z.string(),
+  mergeable: z.string(),
+  isDraft: z.boolean(),
+  statusCheckRollup: z.array(
+    z.union([
+      z.object({
+        name: z.string(),
+        status: z.string(),
+        conclusion: z.string().nullable(),
+        detailsUrl: z.string().optional(),
+        startedAt: z.string().optional(),
+        completedAt: z.string().optional(),
+      }),
+      z.object({ context: z.string(), state: z.string() }),
+    ])
+  ),
+});
+
+const comparisonFields = 'url,headRefName,baseRefName,headRefOid,state';
+const publicationFields =
+  'url,headRefName,baseRefName,headRefOid,baseRefOid,state,mergeable,isDraft,statusCheckRollup';
 export function publication(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   base: string,
   known?: { readonly url: string },
   ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([])
 ): Issues['pullRequest'] {
-  return (intent) =>
+  return (intent, purpose) =>
     contextualPromise({
       try: async (signal) => {
-        const prs = await findPublications(gh, intent.branch, base, known, signal);
+        const fields = purpose ? comparisonFields : publicationFields;
+        const prs = await findPublications(gh, intent.branch, base, known, fields, signal);
         if (prs.length === 0) return { kind: 'absent' as const };
-        const pr = prs[0];
-        if (prs.length !== 1 || !pr || !matches(pr, intent.branch))
+        if (prs.length !== 1) return { kind: 'ambiguous' as const };
+        const target = comparisonSchema.parse(prs[0]);
+        if (!matches(target, intent.branch) || unexpectedTarget(target, base, known))
           return { kind: 'ambiguous' as const };
-        if (unexpectedTarget(pr, base, known)) return { kind: 'ambiguous' as const };
+        const identity = {
+          kind: 'found' as const,
+          ...(intent.actionId || purpose
+            ? {
+                number: z
+                  .number()
+                  .int()
+                  .positive()
+                  .safe()
+                  .parse(Number(target.url.split('/').at(-1))),
+              }
+            : {}),
+          url: target.url,
+          commit: target.headRefOid,
+          base: target.baseRefName,
+        };
+        if (purpose === 'comparison')
+          return target.state !== 'CLOSED' && target.baseRefName === base
+            ? { ...identity, ready: false, landed: false }
+            : { kind: 'ambiguous' as const };
+        if (purpose === 'landing') {
+          const landing = await observeLanding(gh, target, intent.issue, signal);
+          return {
+            ...identity,
+            ready: false,
+            ...landing,
+            comparisonTargetMatched: landing.landed && target.baseRefName === base,
+          };
+        }
+        const pr = schema.parse(prs[0]);
         const ignoredAtStart = await runInContext(ignoredCiChecks, signal);
         const workflow = await observeWorkflowJobs(
           pr.headRefOid,
@@ -62,10 +97,7 @@ export function publication(
             : [];
         const manual = publicationManual(pr, base, landing.landed);
         return {
-          kind: 'found' as const,
-          url: pr.url,
-          commit: pr.headRefOid,
-          base: pr.baseRefName,
+          ...identity,
           mergeability:
             pr.mergeable === 'MERGEABLE'
               ? ('clean' as const)
@@ -93,13 +125,13 @@ export function publication(
 
 // The pinned stage comparison stays in the intent; an independent target-head
 // advance preserves validation when head/target and conflict freedom still match.
-function matches(pr: z.infer<typeof schema>[number], branch: string) {
+function matches(pr: z.infer<typeof comparisonSchema>, branch: string) {
   return (
     pr.headRefName === branch &&
     /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/pull\/\d+$/.test(pr.url)
   );
 }
-function ready(pr: z.infer<typeof schema>[number], passed: boolean) {
+function ready(pr: z.infer<typeof schema>, passed: boolean) {
   return pr.state === 'OPEN' && !pr.isDraft && pr.mergeable === 'MERGEABLE' && passed;
 }
 
@@ -129,7 +161,7 @@ type WorkflowJobs = z.infer<typeof jobsSchema>['jobs'];
 
 async function observeWorkflowJobs(
   head: string,
-  checks: z.infer<typeof schema>[number]['statusCheckRollup'],
+  checks: z.infer<typeof schema>['statusCheckRollup'],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   signal: AbortSignal
 ) {
@@ -162,7 +194,7 @@ async function observeWorkflowJobs(
 }
 
 async function checkProgress(
-  checks: z.infer<typeof schema>[number]['statusCheckRollup'],
+  checks: z.infer<typeof schema>['statusCheckRollup'],
   jobs: Awaited<ReturnType<typeof observeWorkflowJobs>>,
   signal: AbortSignal
 ) {
@@ -193,7 +225,7 @@ async function checkProgress(
   return JSON.stringify(progress.sort());
 }
 
-function workflowJobs(checks: z.infer<typeof schema>[number]['statusCheckRollup']) {
+function workflowJobs(checks: z.infer<typeof schema>['statusCheckRollup']) {
   const runs = new Map<string, { ids: Set<string>; requiresProgress: boolean }>();
   for (const check of checks) {
     if (!('name' in check)) continue;
@@ -224,36 +256,47 @@ async function findPublications(
   branch: string,
   base: string,
   known: { readonly url: string } | undefined,
+  fields: string,
   signal: AbortSignal
 ) {
-  const matching = await publicationCandidates(gh, branch, known ? undefined : base, signal);
-  if (!known && matching.length === 0) return publicationCandidates(gh, branch, undefined, signal);
+  const matching = await publicationCandidates(
+    gh,
+    branch,
+    known ? undefined : base,
+    fields,
+    signal
+  );
+  if (!known && matching.length === 0)
+    return publicationCandidates(gh, branch, undefined, fields, signal);
   return matching;
 }
 async function publicationCandidates(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   branch: string,
   base: string | undefined,
+  fields: string,
   signal: AbortSignal
 ) {
-  return schema.parse(
-    await gh(
-      [
-        'pr',
-        'list',
-        '--repo',
-        'rafaeltab/wallpaperdb',
-        '--state',
-        'all',
-        '--head',
-        branch,
-        ...(base ? ['--base', base] : []),
-        '--json',
-        'url,headRefName,baseRefName,headRefOid,baseRefOid,state,mergeable,isDraft,statusCheckRollup',
-      ],
-      signal
-    )
-  );
+  return z
+    .array(z.unknown())
+    .parse(
+      await gh(
+        [
+          'pr',
+          'list',
+          '--repo',
+          'rafaeltab/wallpaperdb',
+          '--state',
+          'all',
+          '--head',
+          branch,
+          ...(base ? ['--base', base] : []),
+          '--json',
+          fields,
+        ],
+        signal
+      )
+    );
 }
 function unexpectedTarget(
   pr: { state: string; baseRefName: string; url: string },
@@ -263,7 +306,7 @@ function unexpectedTarget(
   return pr.state === 'OPEN' && pr.baseRefName !== base && known?.url !== pr.url;
 }
 
-function ciFailed(check: z.infer<typeof schema>[number]['statusCheckRollup'][number]) {
+function ciFailed(check: z.infer<typeof schema>['statusCheckRollup'][number]) {
   return 'name' in check
     ? check.status === 'COMPLETED' &&
         ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(

@@ -675,9 +675,13 @@ it.each([false, true])(
   }
 );
 
-it.each([false, true])(
-  'keeps uncertain fresh retries separate from the abandoned attempt, first observation=%s',
-  async (firstObservation) => {
+it.each([
+  { firstObservation: false, explicit: false },
+  { firstObservation: true, explicit: false },
+  { firstObservation: false, explicit: true },
+])(
+  'keeps a fresh retry bound to its retained comparison, first observation=$firstObservation explicit=$explicit',
+  async ({ firstObservation, explicit }) => {
     const { Deferred, ManagedRuntime } = await import('effect');
     const { AgentReconciliationPolicy } = await import('../src/capabilities/job/index.js');
     const store = controlledStore();
@@ -690,6 +694,9 @@ it.each([false, true])(
       context: '',
       createdAt: 0,
       expectedStage: 'implementation' as const,
+      ...(explicit
+        ? { actionId: 'original-implementation', basePullRequest: 42, prBase: 'factory/parent' }
+        : {}),
     };
     await Effect.runPromise(store.reserve(intent));
     await Effect.runPromise(
@@ -721,6 +728,7 @@ it.each([false, true])(
     >();
     let sequence = 0;
     let launches = 0;
+    let observedPr = 43;
     let hold = false;
     const runtime = ManagedRuntime.make(
       JobLive.pipe(
@@ -755,6 +763,14 @@ it.each([false, true])(
                   blockers: [],
                   blockersReady: true,
                   url: intent.issueUrl,
+                  prerequisite: explicit
+                    ? {
+                        base: intent.base,
+                        prBase: 'factory/parent',
+                        evidence: 'Verified passing checks',
+                        pullRequest: observedPr,
+                      }
+                    : undefined,
                 }),
             }),
             Layer.succeed(Execution, {
@@ -803,7 +819,13 @@ it.each([false, true])(
       const stopped = await runtime.runPromise(job.status());
       if (stopped.kind !== 'job' || !stopped.retry)
         throw new Error('Missing supported fresh retry');
-      const retry = runtime.runPromise(job.retry({ ...stopped.retry, jobId: intent.id }));
+      const command = { ...stopped.retry, jobId: intent.id };
+      if (explicit) {
+        expect(await runtime.runPromise(job.retry(command))).toEqual({ kind: 'rejected' });
+        expect(launches).toBe(0);
+        observedPr = 42;
+      }
+      const retry = runtime.runPromise(job.retry(command));
       if (!firstObservation) {
         expect(await retry).toMatchObject({ kind: 'job', execution: { kind: 'absent' } });
         hold = true;
@@ -824,5 +846,100 @@ it.each([false, true])(
       await Effect.runPromise(Deferred.succeed(release, undefined));
       await runtime.dispose();
     }
+  }
+);
+
+it.each(['eligible', 'unauthorized', 'join-required'] as const)(
+  'reconciles an unclaimed launch after restart, state=%s',
+  async (state) => {
+    const store = controlledStore();
+    const base = 'a'.repeat(40);
+    const prBase = 'factory/published';
+    const command = {
+      actionId: 'first',
+      issue: 577,
+      base,
+      prBase,
+      basePullRequest: 42,
+      context: '',
+    };
+    let loseClaim = true;
+    let eligibility: typeof state | 'ci-pending' = 'eligible';
+    let launches = 0;
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
+      Layer.succeed(JobStore, {
+        ...store,
+        claimLaunch: (disposition) =>
+          loseClaim
+            ? Effect.fail(new Unavailable({ operation: 'injected-claim-failure', cause: null }))
+            : store.claimLaunch(disposition),
+      }),
+      Layer.succeed(Issues, {
+        pullRequest: () => Effect.succeed({ kind: 'absent' }),
+        observeImplementationBase: () => Effect.succeed({ open: true, head: base, branch: prBase }),
+        inspect: () =>
+          Effect.succeed({
+            open: eligibility !== 'unauthorized',
+            author: 'rafaeltab',
+            labels: ['ready-for-agent'],
+            blockers: [],
+            blockersReady: eligibility === 'eligible',
+            joinRequired: eligibility === 'join-required',
+            url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+            prerequisite:
+              eligibility === 'eligible'
+                ? { base, prBase, pullRequest: 42, evidence: '[]' }
+                : undefined,
+          }),
+      }),
+      Layer.succeed(Execution, {
+        interrupt: () => Effect.void,
+        inspectStage: () => Effect.succeed(null),
+        sendStage: () => Effect.void,
+        observe: () => Effect.succeed({ kind: 'absent' }),
+        launch: () =>
+          Effect.sync(() => {
+            launches++;
+            return { kind: 'uncertain' as const };
+          }),
+      })
+    );
+    const start = () =>
+      Effect.runPromise(
+        Effect.flatMap(Job, (job) => job.start(command)).pipe(
+          Effect.provide(JobLive.pipe(Layer.provide(dependencies)))
+        )
+      );
+    if (state === 'eligible') {
+      eligibility = 'ci-pending';
+      await expect(start()).resolves.toEqual({ kind: 'occupied' });
+      expect(await Effect.runPromise(store.read())).toBeNull();
+      expect(launches).toBe(0);
+      eligibility = 'eligible';
+    }
+    await expect(start()).rejects.toMatchObject({ operation: 'injected-claim-failure' });
+    expect(launches).toBe(0);
+    await expect(Effect.runPromise(store.read())).resolves.toMatchObject({ actionId: 'first' });
+    loseClaim = false;
+    eligibility = state;
+    if (state !== 'eligible') {
+      const rejected = await start();
+      expect(rejected).toMatchObject({
+        kind: 'job',
+        launchRejected: true,
+        intent: { actionId: 'first' },
+      });
+      eligibility = 'eligible';
+      expect(await start()).toEqual(rejected);
+      expect(launches).toBe(0);
+      return;
+    }
+    await expect(start()).resolves.toMatchObject({
+      kind: 'job',
+      intent: { actionId: 'first', base },
+    });
+    await expect(start()).resolves.toEqual({ kind: 'occupied' });
+    expect(launches).toBe(1);
   }
 );

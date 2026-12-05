@@ -2,7 +2,11 @@ import { nativeDependencyPages } from './handback.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { Unavailable, type Job } from '../../capabilities/job/index.js';
-import type { PlanningSource, PlanningIssue } from '../../capabilities/plan/index.js';
+import {
+  matchesImplementationBase,
+  type PlanningSource,
+  type PlanningIssue,
+} from '../../capabilities/plan/index.js';
 import { contextualPromise, runInContext } from './context.js';
 import { observeIssue } from './observations.js';
 import { command } from '../../platform/index.js';
@@ -30,16 +34,30 @@ export function githubPlanning(
     (async (args: string[], signal?: AbortSignal) =>
       JSON.parse(await command('gh', args, config.project, signal)));
   return {
-    verify: (selection) =>
+    verify: (selection, action) =>
       Effect.map(
         githubIssues(config).inspect(selection.issue, {
           includeCodeFromIssues: selection.includeCodeFromIssues,
+          ...(action ? { explicit: true } : {}),
         }),
-        (issue) =>
-          (issue.blockersReady || issue.joinRequired) && !issue.recovery?.question
+        (issue) => {
+          if (action) {
+            if (
+              issue.blockersReady &&
+              !issue.joinRequired &&
+              !issue.recovery?.question &&
+              issue.selectionBase &&
+              issue.prerequisite &&
+              matchesImplementationBase(action.base, issue.prerequisite, issue.selectionBase)
+            )
+              return undefined;
+            return issue.blockedReason ?? 'The proposed base is not currently eligible';
+          }
+          return (issue.blockersReady || issue.joinRequired) && !issue.recovery?.question
             ? undefined
             : (issue.blockedReason ??
-              'Included code or explicit prerequisites are not verified and executable')
+                'Included code or explicit prerequisites are not verified and executable');
+        }
       ),
     read: () =>
       Effect.gen(function* () {

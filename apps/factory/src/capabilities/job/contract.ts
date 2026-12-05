@@ -70,6 +70,8 @@ export const legacyExecutionSettings: ExecutionSettings = {
   permissionLevel: null,
 };
 export interface Intent {
+  readonly actionId?: string;
+  readonly basePullRequest?: number;
   readonly execution?: ExecutionSettings;
   readonly generation?: number;
   readonly receiptProtocol?: 'delivery-v1';
@@ -151,7 +153,10 @@ export interface JobStore {
   readStage(index: number): Effect.Effect<StageRequest | null, Unavailable>;
   saveStage(request: StageRequest): Effect.Effect<boolean, Unavailable>;
   claimStage(index: number): Effect.Effect<boolean, Unavailable>;
-  claimLaunch(): Effect.Effect<boolean, Unavailable>;
+  /** The exclusive initial launch disposition. A missing claim proves no send. */
+  launchClaim(): Effect.Effect<'claimed' | 'rejected' | 'unclaimed', Unavailable>;
+  /** A rejection claims the same immutable record as a send and forbids that send. */
+  claimLaunch(disposition?: 'rejected'): Effect.Effect<boolean, Unavailable>;
 }
 export interface AcceptedPublication {
   readonly url: string;
@@ -160,7 +165,14 @@ export interface AcceptedPublication {
   readonly parent?: string;
   readonly base?: string;
 }
+export interface ImplementationPublication {
+  readonly pr: number;
+  readonly url: string;
+  readonly commit: string;
+}
 export interface Control {
+  /** First verified publication of an explicit implementation, independent of CI. */
+  readonly publication?: ImplementationPublication;
   /** Retained answer observation and run-order boundary for reporting only; never continuation authority. */
   readonly answerWait?: {
     readonly index: number;
@@ -255,6 +267,10 @@ export type RecoveryAdmission = (
   continuation?: ContinuationReceipt
 ) => Effect.Effect<boolean, Unavailable>;
 export interface Issues {
+  /** Authoritative PR identity check. Unavailable observations do not prove a changed base. */
+  observeImplementationBase?(
+    pr: number
+  ): Effect.Effect<{ head: string; branch: string; open: boolean }, Unavailable>;
   /** Check observed failures against the saved CI policy before authorizing repair. */
   ciRepairApplicable?(failingNames: readonly string[]): Effect.Effect<boolean, Unavailable>;
   /** Read-only existence, repository, self-reference and graph validation. */
@@ -309,7 +325,11 @@ export interface Issues {
   ): Effect.Effect<void, Unavailable>;
   /** Observe the bound publication and retain known adverse observations locally.
    * External refs and PR metadata are read-only at this boundary. */
-  pullRequest(intent: Intent): Effect.Effect<PullRequestObservation, Unavailable>;
+  pullRequest(
+    intent: Intent,
+    /** Comparison and landing reads verify their own milestone without observing CI or granting readiness. */
+    purpose?: 'comparison' | 'landing'
+  ): Effect.Effect<PullRequestObservation, Unavailable>;
   /** Read-only verification. An explicit inclusion list is authoritative for new work:
    * anchor it at the retained selectionBase or freshly fetched origin/main and return
    * that root for durable preparation. A supplied final base must pass current proof
@@ -317,6 +337,7 @@ export interface Issues {
   inspect(
     issue: number,
     candidate?: {
+      readonly explicit?: boolean;
       readonly base?: string;
       readonly prBase?: string;
       readonly includeCodeFromIssues?: readonly number[];
@@ -329,8 +350,15 @@ export interface Issues {
       labels: readonly string[];
       /** Complete explicit blocking issue identities, including native and fallback edges. */
       blockers: readonly number[];
-      prerequisite?: { readonly base: string; readonly prBase: string; readonly evidence: string };
+      prerequisite?: {
+        readonly base: string;
+        readonly prBase: string;
+        readonly evidence: string;
+        readonly pullRequest?: number;
+      };
       blockersReady: boolean;
+      /** Verified that the requested comparison no longer satisfies required code or target. */
+      comparisonInvalid?: true;
       selectionBase?: string;
       joinRequired?: boolean;
       recovery?: {
@@ -365,7 +393,9 @@ export interface Execution {
   interrupt(intent: Intent, threadId: string): Effect.Effect<void, Unavailable>;
   inspectStage(
     intent: Intent,
-    request: StageRequest
+    request: StageRequest,
+    /** A terminal publication decision requires verified absence or a settled receipt. */
+    purpose?: 'settled-publication'
   ): Effect.Effect<StageEvidence | null, Unavailable>;
   sendStage(intent: Intent, request: StageRequest): Effect.Effect<void, Unavailable>;
   /** Retain a confirmed owning thread when the provider returns it. */
@@ -377,6 +407,8 @@ export interface Execution {
 }
 export const Execution = Context.Service<Execution>('wallpaperdb.factory.Execution');
 export interface Start {
+  readonly actionId?: string;
+  readonly basePullRequest?: number;
   readonly execution?: ExecutionSettings;
   readonly generation?: number;
   readonly includeCodeFromIssues?: readonly number[];
@@ -417,6 +449,9 @@ export type Status =
       /** Admission identity and original base remain stable; branch describes the current attempt. */
       intent: Intent;
       prerequisite?: AcceptedPublication;
+      publication?: ImplementationPublication;
+      cancelled?: boolean;
+      launchRejected?: boolean;
       execution: Observation;
       elapsedMs: number;
       resume?: ResumeAction;
@@ -428,6 +463,10 @@ export interface Job {
   retry(command: Retry): Effect.Effect<StartResult, Unavailable>;
   start(command: Start): Effect.Effect<StartResult, Unavailable>;
   status(): Effect.Effect<Status, Unavailable>;
+  /** Read an accepted publication from the owning journal without reconciling CI. */
+  readPublication(
+    actionId: string
+  ): Effect.Effect<ImplementationPublication | undefined, Unavailable>;
   resume(command: Resume): Effect.Effect<StartResult, Unavailable>;
   cancel(jobId: string): Effect.Effect<StartResult, Unavailable>;
 }
@@ -517,6 +556,7 @@ export type PullRequestObservation =
   | { readonly kind: 'absent' | 'ambiguous' }
   | {
       readonly kind: 'found';
+      readonly number?: number;
       readonly url: string;
       readonly commit: string;
       /** Original accepted/reviewed commit of a durable issue-only replay. Current CI and maintenance still gate readiness. */
@@ -535,6 +575,8 @@ export type PullRequestObservation =
       };
       readonly ready: boolean;
       readonly landed: boolean;
+      /** A landing read also verified the target expected for this job's comparison. */
+      readonly comparisonTargetMatched?: boolean;
       readonly lifecycle?: string;
       /** Explicit closure or external divergence. Never grants readiness. */
       readonly manualRecovery?: boolean;

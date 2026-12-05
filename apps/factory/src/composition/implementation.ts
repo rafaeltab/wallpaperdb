@@ -271,10 +271,11 @@ export async function startFactory(
       report: observerReport,
     });
     startupCleanup.push(() => executionObservations.close());
-    const readyPrerequisites = () =>
+    const readyPrerequisites = (numbers?: readonly number[]) =>
       Effect.gen(function* () {
         const result: VerifiedPrerequisite[] = [];
         for (const admission of (yield* scheduleStore.read()).admissions) {
+          if (numbers && !numbers.includes(admission.issue)) continue;
           const assertion = readyAssertion(yield* (yield* pool.job(admission.issue)).status());
           if (assertion) result.push(assertion);
         }
@@ -392,10 +393,19 @@ export async function startFactory(
               (item) => item.issue === issue
             );
             const generation = admission?.generation ?? 0;
-            const key = `${issue}:${generation}`;
-            let worker = workers.get(key);
+            // An explicit admission only uses the legacy root if a durable intent already
+            // owns it. A process-local allocation cannot identify its journal after restart.
+            const explicit = admission?.actionId !== undefined;
+            if (!explicit) rootIssue ??= issue;
+            const root = explicit ? legacy?.issue : rootIssue;
+            const journalDirectory = jobStateDirectory(
+              configuration.FACTORY_STATE,
+              issue,
+              generation,
+              root
+            );
+            let worker = workers.get(journalDirectory);
             if (!worker) {
-              rootIssue ??= issue;
               worker = ManagedRuntime.make(
                 JobLive.pipe(
                   Layer.provide(
@@ -403,14 +413,10 @@ export async function startFactory(
                       limit: configuration.FACTORY_AGENT_RECONCILIATION_LIMIT,
                     })
                   ),
-                  Layer.provide(
-                    jobDeps(
-                      jobStateDirectory(configuration.FACTORY_STATE, issue, generation, rootIssue)
-                    )
-                  )
+                  Layer.provide(jobDeps(journalDirectory))
                 )
               );
-              workers.set(key, worker);
+              workers.set(journalDirectory, worker);
             }
             return worker.runPromise(Job);
           },
@@ -519,6 +525,7 @@ export async function startFactory(
                           })
                   )
                 ),
+                actionPlan: state.actions,
                 scheduleRevision: state.revision,
                 admissions: state.admissions.map((a) => a.issue),
                 paused: state.paused,

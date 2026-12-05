@@ -270,6 +270,7 @@ it('reserves the released recovery slot before a COMPLEX review send alongside u
     job: () =>
       Effect.succeed({
         retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+        readPublication: () => Effect.succeed(undefined),
         status: () => Effect.succeed(unrelated),
         start: (command) =>
           Effect.sync(() => {
@@ -2715,6 +2716,7 @@ exec ${quote(f.host.binary)} "$@"
     };
     const unrelatedJob: import('../src/capabilities/job/index.js').Job = {
       retry: () => Effect.die('Unexpected fresh retry in this fixture'),
+      readPublication: () => Effect.succeed(undefined),
       status: () => Effect.succeed(unrelated),
       start: () => Effect.die('Retained unrelated work must not launch again'),
       resume: () => Effect.succeed({ kind: 'rejected' as const }),

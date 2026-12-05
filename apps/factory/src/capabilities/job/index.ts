@@ -34,10 +34,16 @@ export type {
   ReconciliationReason,
   RequiredCheck,
   PullRequestObservation,
+  ImplementationPublication,
   Delivery,
 } from './contract.js';
 
-export { eligible, eligibleToPrepare, trustedAuthor } from './implementation.js';
+export {
+  eligible,
+  eligibleToPrepare,
+  trustedAuthor,
+  implementationBaseSuperseded,
+} from './implementation.js';
 export { JobReporting } from './contract.js';
 
 export type { AgentResponse } from './contract.js';

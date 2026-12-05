@@ -1,7 +1,10 @@
+import { actionId, actionRecordSchema } from './action-schemas.js';
 import { z } from 'zod';
 import { executionSettingsSchema, observedExecutionSchema } from './execution-schema.js';
 export const intentSchema = z
   .object({
+    actionId: actionId.optional(),
+    basePullRequest: z.number().int().positive().safe().optional(),
     execution: executionSettingsSchema.optional(),
     receiptProtocol: z.literal('delivery-v1').optional(),
     generation: z.number().int().nonnegative().optional(),
@@ -170,6 +173,14 @@ const controlSchema = z
     revision: z.number().int().nonnegative(),
     cancelled: z.boolean(),
     claimed: z.array(z.number().int().nonnegative()),
+    publication: z
+      .object({
+        pr: z.number().int().positive().safe(),
+        url: z.string().url(),
+        commit: z.string().regex(/^[a-f0-9]{40}$/),
+      })
+      .strict()
+      .optional(),
     prerequisite: z
       .object({
         url: z.string().url(),
@@ -215,6 +226,7 @@ const controlSchema = z
   .strict();
 const scheduleSchema = z
   .object({
+    actions: z.array(actionRecordSchema).optional(),
     ignoredCiChecks: z.array(z.string().min(1)).optional(),
     execution: executionSettingsSchema.optional(),
     revision: z.number().int().nonnegative(),
@@ -285,6 +297,8 @@ const scheduleSchema = z
             jobId: z.string().min(1),
             admission: z
               .object({
+                actionId: actionId.optional(),
+                basePullRequest: z.number().int().positive().safe().optional(),
                 execution: executionSettingsSchema.optional(),
                 issue: z.number().int().positive(),
                 generation: z.number().int().nonnegative().optional(),
@@ -303,6 +317,8 @@ const scheduleSchema = z
     admissions: z.array(
       z
         .object({
+          actionId: actionId.optional(),
+          basePullRequest: z.number().int().positive().safe().optional(),
           execution: executionSettingsSchema.optional(),
           issue: z.number().int().positive(),
           includeCodeFromIssues: z.array(z.number().int().positive()).optional(),

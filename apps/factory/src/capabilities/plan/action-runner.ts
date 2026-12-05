@@ -1,0 +1,146 @@
+import { Effect } from 'effect';
+import {
+  eligible,
+  implementationBaseSuperseded,
+  type ImplementationPublication,
+  type Issues,
+  type Start,
+  type Status,
+  type Unavailable,
+} from '../job/index.js';
+import type { ProposedAction, PublishedActionResult } from './action-contract.js';
+import { includedIssues, matchesImplementationBase } from './action-plan.js';
+import type { JobPool } from './contract.js';
+
+type Resolution =
+  | { readonly kind: 'resolved'; readonly command: Start }
+  | { readonly kind: 'blocked' }
+  | { readonly kind: 'failed'; readonly reason: string };
+
+type ActionOutcome =
+  | PublishedActionResult
+  | { readonly kind: 'pending' }
+  | {
+      readonly kind: 'failed';
+      readonly reason: string;
+      readonly release?: boolean;
+      readonly abandonedJobId?: string;
+    };
+
+export interface ActionRunner {
+  resolve(action: ProposedAction): Effect.Effect<Resolution, Unavailable>;
+  readPublication(
+    action: ProposedAction
+  ): Effect.Effect<PublishedActionResult | undefined, Unavailable>;
+  /** A reservation is durable before execution. An existing job is observed, never relaunched. */
+  run(
+    action: ProposedAction,
+    admission: Start,
+    allowStart: boolean,
+    observedJob?: Status
+  ): Effect.Effect<ActionOutcome, Unavailable>;
+}
+
+export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
+  const implementation = {
+    readPublication: (action: ProposedAction) =>
+      Effect.gen(function* () {
+        const job = yield* jobs.job(action.issue);
+        const receipt = yield* job.readPublication(action.id);
+        return receipt && publishedResult(receipt);
+      }),
+    resolve: (action: ProposedAction) =>
+      Effect.gen(function* () {
+        const includeCodeFromIssues = includedIssues(action);
+        const facts = yield* issues.inspect(action.issue, {
+          includeCodeFromIssues,
+          explicit: true,
+        });
+        if (!eligible({ ...facts, blockersReady: true }))
+          return { kind: 'failed', reason: 'Issue is no longer authorized' } as const;
+        const { prerequisite, selectionBase } = facts;
+        if (facts.joinRequired)
+          return { kind: 'failed', reason: 'Proposed base requires a legacy join' } as const;
+        if (facts.comparisonInvalid)
+          return {
+            kind: 'failed',
+            reason: facts.blockedReason ?? 'Proposed base lacks verified required code',
+          } as const;
+        if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase) {
+          if (
+            action.base.kind === 'pr' &&
+            (yield* implementationBaseSuperseded(issues, action.base.pr, action.base.head))
+          )
+            return { kind: 'failed', reason: 'Proposed PR base was superseded' } as const;
+          return { kind: 'blocked' } as const;
+        }
+        const { base, prBase, evidence, pullRequest } = prerequisite;
+        if (!matchesImplementationBase(action.base, prerequisite, selectionBase))
+          return { kind: 'failed', reason: 'Resolved base differs from proposed base' } as const;
+        return {
+          kind: 'resolved',
+          command: {
+            actionId: action.id,
+            issue: action.issue,
+            base,
+            basePullRequest: pullRequest,
+            prBase,
+            prerequisiteEvidence: evidence,
+            includeCodeFromIssues,
+            selectionBase,
+            context: '',
+          },
+        } as const;
+      }),
+    run: (action: ProposedAction, admission: Start, allowStart: boolean, observedJob?: Status) =>
+      Effect.gen(function* () {
+        const job = yield* jobs.job(action.issue);
+        const observed = observedJob ?? (yield* job.status());
+        const outcome = implementationOutcome(action, observed);
+        if (outcome.kind !== 'pending' || !allowStart) return outcome;
+        if (observed.kind === 'job' && observed.execution.kind !== 'absent') return outcome;
+        // Only the owning job can resume an unclaimed intent or reconcile a claimed launch.
+        const started = yield* job.start(admission);
+        if (started.kind === 'rejected')
+          return {
+            kind: 'failed',
+            reason: 'Job rejected the reserved comparison',
+            release: true,
+          } as const;
+        return started.kind === 'occupied'
+          ? ({ kind: 'pending' } as const)
+          : implementationOutcome(action, started);
+      }),
+  } satisfies ActionRunner;
+  const strategies = { implement: implementation };
+  return {
+    resolve: (action) => strategies[action.kind].resolve(action),
+    readPublication: (action) => strategies[action.kind].readPublication(action),
+    run: (action, admission, allowStart, observedJob) =>
+      strategies[action.kind].run(action, admission, allowStart, observedJob),
+  };
+}
+
+function implementationOutcome(action: ProposedAction, status: Status): ActionOutcome {
+  if (status.kind !== 'job' || status.intent.actionId !== action.id) return { kind: 'pending' };
+  if (status.publication) return publishedResult(status.publication);
+  if (status.launchRejected)
+    return {
+      kind: 'failed',
+      reason: 'Unclaimed implementation lost authorization',
+      release: true,
+      abandonedJobId: status.intent.id,
+    };
+  if (status.cancelled || status.delivery?.activity === 'cancelled')
+    return { kind: 'failed', reason: 'Implementation cancelled' };
+  if (status.delivery?.landed)
+    return {
+      kind: 'failed',
+      reason: 'Issue landed before implementation publication was verified',
+    };
+  return { kind: 'pending' };
+}
+
+function publishedResult({ pr, url, commit }: ImplementationPublication): PublishedActionResult {
+  return { kind: 'published-pr', pr, url, head: commit };
+}

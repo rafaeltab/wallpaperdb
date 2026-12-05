@@ -25,11 +25,13 @@ export function githubIssues(
     read?: (args: string[], signal?: AbortSignal) => Promise<unknown>;
     base: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
-    selection?: { readonly included: readonly number[] };
+    selection?: { readonly included: readonly number[]; readonly explicit?: boolean };
     joins?: JoinConfiguration;
     prBase?: string;
     prerequisites: readonly VerifiedPrerequisite[];
-    readyPrerequisites?: () => Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
+    readyPrerequisites?: (
+      issues?: readonly number[]
+    ) => Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
     admitRecovery?: import('../../capabilities/job/index.js').RecoveryAdmission;
   },
   read?: (args: string[], signal?: AbortSignal) => Promise<unknown>
@@ -91,7 +93,12 @@ export function githubIssues(
           );
         }
         const selected = githubIssues(
-          { ...config, base, prBase: 'main', selection: { included } },
+          {
+            ...config,
+            base,
+            prBase: 'main',
+            selection: { included, explicit: candidate.explicit },
+          },
           gh
         );
         const comparison = candidate.base
@@ -111,7 +118,10 @@ export function githubIssues(
     );
   async function joinContext(numbers: readonly number[], signal: AbortSignal) {
     const dynamic = config.readyPrerequisites
-      ? await runInContext(config.readyPrerequisites(), signal)
+      ? await runInContext(
+          config.readyPrerequisites(config.selection?.explicit ? numbers : undefined),
+          signal
+        )
       : [];
     const pending = await joins?.state(numbers);
     const currentAssertions = [...dynamic, ...config.prerequisites];
@@ -226,13 +236,19 @@ export function githubIssues(
     const numbers = blockerNumbers(native, issue.body);
     let readiness: Pick<
       Effect.Success<ReturnType<Issues['inspect']>>,
-      'blockersReady' | 'prerequisite' | 'joinRequired' | 'recovery' | 'blockedReason'
+      | 'blockersReady'
+      | 'prerequisite'
+      | 'joinRequired'
+      | 'recovery'
+      | 'blockedReason'
+      | 'comparisonInvalid'
     >;
     const omitted = config.selection
       ? numbers.filter((blocker) => !config.selection?.included.includes(blocker))
       : [];
     // Verify omissions before constructing any base. Open mandatory code must be explicitly named.
     let omittedReady = true;
+    let comparisonInvalid = false;
     for (const blocker of omitted) {
       const observed = z
         .object({ number: z.number(), state: z.enum(['OPEN', 'CLOSED']) })
@@ -264,10 +280,13 @@ export function githubIssues(
       omittedReady =
         landing.blockersReady &&
         (!landing.prerequisite || landing.prerequisite.base === config.base);
+      comparisonInvalid =
+        !omittedReady && Boolean(landing.comparisonInvalid || landing.joinRequired);
     }
     if (!omittedReady)
       readiness = {
         blockersReady: false,
+        ...(comparisonInvalid ? { comparisonInvalid: true } : {}),
         blockedReason: 'Mandatory prerequisite omitted from inclusion list',
       };
     else {
@@ -298,6 +317,43 @@ export function githubIssues(
       failingNames.some((name) => !ignored.includes(name))
     );
   return {
+    observeImplementationBase: (pr) =>
+      contextualPromise({
+        try: async (signal) => {
+          const observed = z
+            .object({
+              url: z.string().url(),
+              headRefName: z.string().min(1),
+              state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+              headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
+            })
+            .parse(
+              await gh(
+                [
+                  'pr',
+                  'view',
+                  String(pr),
+                  '--repo',
+                  'rafaeltab/wallpaperdb',
+                  '--json',
+                  'url,state,headRefOid,headRefName',
+                ],
+                signal
+              )
+            );
+          if (observed.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
+            throw new Error('Mismatched implementation base PR');
+          return {
+            head: observed.headRefOid,
+            branch: observed.headRefName,
+            open: observed.state === 'OPEN',
+          };
+        },
+        catch: (cause) => new Unavailable({ operation: 'observe-implementation-base', cause }),
+      }).pipe(
+        Effect.tapError((error) => Effect.logError(error)),
+        Effect.withSpan('factory.github.implementation-base')
+      ),
     ciRepairApplicable,
     ...dependencyHandback(gh, blockerNumbers),
     claimPublicationRetry: (intent, request, evidence) =>
@@ -367,7 +423,7 @@ export function githubIssues(
         Effect.tapError((error) => Effect.logError(error)),
         Effect.withSpan('factory.github.replay-repair')
       ),
-    pullRequest: (intent) =>
+    pullRequest: (intent, purpose) =>
       Effect.gen(function* () {
         const replay = yield* Effect.tryPromise({
           try: (signal) => joins?.replayFor(intent.issue, signal) ?? Promise.resolve(null),
@@ -381,7 +437,8 @@ export function githubIssues(
           replay?.comparison ?? targetBase(intent.prBase, config.prBase),
           replay ?? undefined,
           config.ignoredCiChecks
-        )(intent);
+        )(intent, purpose);
+        if (purpose) return observed;
         const blocked = yield* contextualPromise({
           try: (signal) =>
             observed.kind === 'found'

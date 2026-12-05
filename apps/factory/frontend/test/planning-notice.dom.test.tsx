@@ -249,7 +249,7 @@ it('requires an explicit seen acknowledgement for the displayed failures and kee
   expect(resume.disabled).toBe(true);
   const acknowledge = screen.getByRole('button', { name: 'Acknowledge seen' });
   await user.click(acknowledge);
-  await waitFor(() => expect(screen.queryByText(/2 pending planning failure notices/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/pending planning failure notices/)).toBeNull());
   expect(posted[0]).toMatchObject({
     kind: 'acknowledge-planning-failures',
     precondition: 'exact-first-rows-v2',

@@ -1,7 +1,25 @@
 import { Effect, Layer } from 'effect';
 import { Unavailable } from '../job/index.js';
 import { Time } from '../job/index.js';
-import { PlanningSafety, PlanningSafetyStore } from './safety-contract.js';
+import {
+  type AutomaticDeadlineFailure,
+  type PlanningNotice,
+  PlanningSafety,
+  PlanningSafetyStore,
+} from './safety-contract.js';
+
+function appendDeadlineFailure(
+  previous: PlanningNotice | null,
+  failure: AutomaticDeadlineFailure
+): PlanningNotice {
+  return {
+    id: previous?.id ?? failure.attemptId,
+    version: (previous?.version ?? 0) + 1,
+    createdAt: previous?.createdAt ?? failure.failedAt,
+    acknowledgedAt: null,
+    failures: [...(previous?.failures ?? []), failure],
+  };
+}
 
 export const PlanningSafetyLive = Layer.effect(
   PlanningSafety,
@@ -112,13 +130,7 @@ export const PlanningSafetyLive = Layer.effect(
                 new Unavailable({ operation: 'planning-attempt-limit', cause: null })
               );
             const previous = snapshot.currentNotice;
-            const notice = {
-              id: previous?.id ?? failure.attemptId,
-              version: (previous?.version ?? 0) + 1,
-              createdAt: previous?.createdAt ?? failure.failedAt,
-              acknowledgedAt: null,
-              failures: [...(previous?.failures ?? []), failure],
-            };
+            const notice = appendDeadlineFailure(previous, failure);
             const result = yield* store.commit({
               expectedVersion: snapshot.state.version,
               expectedScheduleRevision: snapshot.schedule.revision,

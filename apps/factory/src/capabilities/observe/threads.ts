@@ -7,7 +7,10 @@ import {
   LocalSnapshot,
   ObservationStore,
   observationStaleAfterMs,
+  type LocalWork,
+  type ObservationState,
   type ThreadFacts,
+  type ThreadMetadata,
 } from './contract.js';
 export const ThreadsLive = Layer.effect(
   Threads,
@@ -84,10 +87,12 @@ export const ThreadsLive = Layer.effect(
   })
 );
 
+type ThreadAssociation = NonNullable<ThreadMetadata['associations']>[number];
+
 function associate(
   facts: ThreadFacts,
-  entries: readonly import('./contract.js').LocalWork[],
-  retained: import('./contract.js').ObservationState
+  entries: readonly LocalWork[],
+  retained: ObservationState
 ): ThreadFacts {
   return {
     ...facts,
@@ -101,45 +106,67 @@ function associate(
           ? [{ intent, execution: job.execution }]
           : [];
       });
-      const associations: {
-        issue: number;
-        evidence: 'factory-binding' | 'github-closing-reference';
-        observedAt: number | null;
-      }[] = bindings.map((binding) => ({
+      const associations: ThreadAssociation[] = bindings.map((binding) => ({
         issue: binding.intent.issue,
         evidence: 'factory-binding' as const,
         observedAt: retained.jobsObservedAt ?? null,
       }));
-      let missingPullRequest = false;
-      for (const pr of thread.pullRequests) {
-        const observed = retained.facts?.pullRequests.find(
-          (value) => value.number === pr.number && value.url === pr.url
-        );
-        if (!observed) missingPullRequest = true;
-        for (const issue of observed?.linkedIssues ?? [])
-          associations.push({
-            issue,
-            evidence: 'github-closing-reference',
-            observedAt: retained.observedAt ?? null,
-          });
-      }
-      const conflicting =
-        bindings.length > 1 ||
-        (new Set(associations.map((value) => value.issue)).size > 1 && bindings.length > 0);
-      const binding = !conflicting ? bindings[0] : undefined;
+      const missingPullRequest = appendClosingReferences(
+        associations,
+        thread.pullRequests,
+        retained
+      );
+      const associationState = classifyAssociation(
+        bindings.length,
+        associations,
+        missingPullRequest
+      );
+      const binding = associationState === 'conflicting' ? undefined : bindings[0];
       return {
         ...thread,
         branch: binding?.execution.branch ?? null,
         worktree: binding?.execution.worktree ?? null,
         associations,
-        associationState: conflicting
-          ? ('conflicting' as const)
-          : associations.length
-            ? ('evidenced' as const)
-            : missingPullRequest
-              ? ('unavailable' as const)
-              : ('absent' as const),
+        associationState,
       };
     }),
   };
+}
+
+function appendClosingReferences(
+  associations: ThreadAssociation[],
+  pullRequests: ThreadMetadata['pullRequests'],
+  retained: ObservationState
+): boolean {
+  let missingPullRequest = false;
+  for (const pr of pullRequests) {
+    const observed = retained.facts?.pullRequests.find(
+      (value) => value.number === pr.number && value.url === pr.url
+    );
+    if (!observed) {
+      missingPullRequest = true;
+      continue;
+    }
+    for (const issue of observed.linkedIssues ?? [])
+      associations.push({
+        issue,
+        evidence: 'github-closing-reference',
+        observedAt: retained.observedAt ?? null,
+      });
+  }
+  return missingPullRequest;
+}
+
+function classifyAssociation(
+  bindingCount: number,
+  associations: readonly ThreadAssociation[],
+  missingPullRequest: boolean
+) {
+  if (
+    bindingCount > 1 ||
+    (bindingCount === 1 && new Set(associations.map((value) => value.issue)).size > 1)
+  )
+    return 'conflicting';
+  if (associations.length) return 'evidenced';
+  return missingPullRequest ? 'unavailable' : 'absent';
 }

@@ -498,6 +498,7 @@ it('retains multiple closed native members in ancestry order when the pin alread
 
 it.each([
   'valid',
+  'retargeted-repair',
   'missing-proof',
   'wrong-head-proof',
   'closed-unmerged',
@@ -508,6 +509,7 @@ it.each([
   'unchanged-target-unproved',
 ] as const)('validates a landed earlier member of a completed mixed replay: %s', async (kind) => {
   const f = await fixture();
+  const repairing = kind === 'retargeted-repair';
   try {
     const initial = f.issues();
     if (!initial.prepare) throw new Error('Missing prepare');
@@ -524,6 +526,8 @@ it.each([
       await f.commit('different-result');
       merged = f.git('rev-parse', 'HEAD');
     }
+    if (repairing) await f.commit('after-B-landed');
+    const defaultTip = f.git('rev-parse', 'HEAD');
     f.git('push', 'origin', 'primary');
     f.git('switch', '--detach', f.host.base);
     f.git('push', 'origin', '--delete', 'B');
@@ -536,14 +540,14 @@ it.each([
       base: 'primary',
     };
     state.prs['103'].base = kind === 'unchanged-target-unproved' ? 'B' : 'primary';
-    if (kind === 'failed-ci') state.newCI = 'FAILURE';
+    if (kind === 'failed-ci' || repairing) state.newCI = 'FAILURE';
     if (kind === 'corrupt-group') state.groups = [];
     await writeFile(path, JSON.stringify(state));
     const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
     await f.host.save({
       ...config,
       issueStates: { ...config.issueStates, 2: 'CLOSED' },
-      defaultBranch: { name: 'primary', tip: merged },
+      defaultBranch: { name: 'primary', tip: defaultTip },
       landing: { pr: 102, merge: merged, head: b, base: 'primary' },
       landedPrerequisites: {
         ...config.landedPrerequisites,
@@ -561,19 +565,18 @@ it.each([
       },
     });
     const issues = kind === 'changed-pin' ? f.issues(f.landed) : f.issues();
-    const observed = await Effect.runPromise(
-      issues.pullRequest({
-        id: 'C',
-        issue: 3,
-        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/3',
-        base: f.host.base,
-        prBase: 'A',
-        branch: 'C',
-        context: '',
-        createdAt: 0,
-        expectedStage: 'implementation',
-      })
-    );
+    const intent = {
+      id: 'C',
+      issue: 3,
+      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/3',
+      base: f.host.base,
+      prBase: 'A',
+      branch: 'C',
+      context: '',
+      createdAt: 0,
+      expectedStage: 'implementation' as const,
+    };
+    const observed = await Effect.runPromise(issues.pullRequest(intent));
     expect(observed).toMatchObject({
       kind: 'found',
       commit: joined,
@@ -583,6 +586,42 @@ it.each([
     expect((await Effect.runPromise(issues.inspect(4))).blockersReady).toBe(kind === 'valid');
     expect(f.git('rev-parse', `${joined}^{tree}`)).toBe(tree);
     expect(f.git('ls-remote', '--heads', 'origin', 'refs/heads/B')).toBe('');
+    if (repairing) {
+      if (!issues.repairReplay) throw new Error('Missing repair port');
+      expect(observed).toMatchObject({ ci: { failed: true } });
+      expect(await Effect.runPromise(issues.repairReplay(intent, joined))).toBe(true);
+      expect(await Effect.runPromise(f.issues().pullRequest(intent))).toMatchObject({
+        kind: 'found',
+        commit: joined,
+        reviewedCommit: f.c,
+        ready: false,
+      });
+      const directory = join(f.host.directory, 'joins');
+      const operation = (await readdir(directory)).find((name) => /^[a-f0-9]{64}$/.test(name));
+      if (!operation) throw new Error('Missing persisted replay comparison');
+      const compared = JSON.parse(
+        await readFile(join(directory, operation, 'comparison-initial.json'), 'utf8')
+      );
+      expect(compared.current.boundary.landed).toHaveLength(2);
+      expect(compared.current.boundary.landed).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            issue: 1,
+            pr: 101,
+            commit: f.landed,
+            originalHead: f.original,
+            tip: defaultTip,
+          }),
+          expect.objectContaining({
+            issue: 2,
+            pr: 102,
+            commit: b,
+            originalHead: b,
+            tip: defaultTip,
+          }),
+        ])
+      );
+    }
     if (kind === 'valid') {
       expect(f.git('show', `${joined}:A.txt`)).toBe('A');
       expect(f.git('show', `${joined}:B.txt`)).toBe('B');

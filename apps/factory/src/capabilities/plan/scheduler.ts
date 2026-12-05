@@ -19,6 +19,7 @@ import {
   supportsExecutionSettings,
   eligible,
   type Start,
+  type Retry,
   type Job,
   type Status,
   type ObserveAdmission,
@@ -926,18 +927,8 @@ export const SchedulerLive = Layer.effect(
         Effect.gen(function* () {
           if (permissions?.automationBlocked) return { kind: 'rejected' as const };
           const snapshot = yield* status();
-          const target = snapshot.jobs.find(
-            (job) => job.kind === 'job' && job.intent.id === command.jobId
-          );
-          if (
-            snapshot.state.revision !== revision ||
-            snapshot.state.paused ||
-            target?.kind !== 'job' ||
-            !target.retry ||
-            target.retry.runId !== command.runId ||
-            target.retry.threadId !== command.threadId
-          )
-            return { kind: 'rejected' as const };
+          const target = retryTarget(snapshot, command, revision);
+          if (target === undefined) return { kind: 'rejected' as const };
           const claim = {
             issue: target.intent.issue,
             index: command.index,
@@ -1132,6 +1123,19 @@ function finished(job: Extract<Status, { kind: 'job' }>) {
     job.delivery?.landed ||
     job.delivery?.activity === 'cancelled'
   );
+}
+function retryTarget(snapshot: ScheduleStatus, command: Retry, revision: number) {
+  const target = snapshot.jobs.find((job) => job.kind === 'job' && job.intent.id === command.jobId);
+  if (
+    snapshot.state.revision !== revision ||
+    snapshot.state.paused ||
+    target?.kind !== 'job' ||
+    !target.retry ||
+    target.retry.runId !== command.runId ||
+    target.retry.threadId !== command.threadId
+  )
+    return undefined;
+  return target;
 }
 function resumeCapacity(target: Status, snapshot: ScheduleStatus) {
   return (

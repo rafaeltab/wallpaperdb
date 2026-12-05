@@ -5113,12 +5113,14 @@ const rewrittenBase = 'c'.repeat(40);
 const managedBranch = 'factory/previous-pr';
 
 it.each([
-  { head: base, branch: managedBranch, release: true },
-  { head: rewrittenBase, branch: managedBranch, release: true },
-  { head: base, branch: 'different-branch', release: false },
-  { head: rewrittenBase, branch: 'different-branch', release: false },
-  { head: 'd'.repeat(40), branch: managedBranch, release: false },
-])('reconciles an unused reservation for $branch at $head', async ({ head, branch, release }) => {
+  { head: base, branch: managedBranch, release: true, concurrentPause: false },
+  { head: rewrittenBase, branch: managedBranch, release: true, concurrentPause: false },
+  { head: rewrittenBase, branch: managedBranch, release: true, concurrentPause: true },
+  { head: base, branch: 'different-branch', release: false, concurrentPause: false },
+  { head: rewrittenBase, branch: 'different-branch', release: false, concurrentPause: false },
+  { head: 'd'.repeat(40), branch: managedBranch, release: false, concurrentPause: false },
+])('reconciles $branch at $head (competing pause: $concurrentPause)', async (scenario) => {
+  const { head, branch, release, concurrentPause } = scenario;
   const factory = fixture();
   try {
     factory.setIssues([]);
@@ -5164,8 +5166,27 @@ it.each([
         })
       )
     ).toBe(true);
+    const publication = factory.snapshot().actions?.[0];
+    let paused = false;
+    if (concurrentPause) {
+      factory.beforeSave((next) =>
+        Effect.gen(function* () {
+          if (paused || next.admissions.some(({ issue }) => issue === 1)) return;
+          paused = true;
+          const current = factory.snapshot();
+          expect(
+            yield* factory.store
+              .save({ ...current, revision: current.revision + 1, paused: true })
+              .pipe(Effect.orDie)
+          ).toBe(true);
+        })
+      );
+    }
     const result = await factory.run((scheduler) => scheduler.tick(base));
     expect(result.state.admissions).toEqual(release ? [] : [admission]);
+    expect(result.state.paused).toBe(concurrentPause);
+    expect(result.state.actions?.[0]).toEqual(publication);
+    expect(factory.launches).toEqual([]);
   } finally {
     await factory.runtime.dispose();
   }
@@ -7478,6 +7499,85 @@ it.each(['current', 'retargeted with current attempt', 'retargeted with earlier 
     }
   }
 );
+
+it('retains the selected comparison and failure when CI cannot verify repository identity', async () => {
+  const head = 'c'.repeat(40);
+  const audit = 'Optional audit';
+  const passing = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests', audit];
+  const comparison = {
+    pr: 42,
+    url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+    branch: 'topic',
+    target: 'new-base',
+    head,
+  };
+  let sameRepository = false;
+  const checks = ciRepairChecks(
+    {
+      observe: () =>
+        Effect.sync(() => ({
+          ...comparison,
+          sameRepository,
+          open: true,
+          targetHead: base,
+          checks: passing.map((name) => ({ name, state: 'passed' as const })),
+        })),
+    },
+    {
+      remoteHead: () => Effect.succeed(head),
+      boundary: () => Effect.die('The head has not advanced'),
+    },
+    Effect.succeed([])
+  );
+  const f = fixture(undefined, {}, undefined, {
+    observe: (publication, _, verify) => checks.observe(publication, verify ?? false),
+    run: () => Effect.die('Unexpected repair launch'),
+  });
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    const revision = state.revision + 1;
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision,
+          actions: [
+            {
+              ...repairSource(head, 'moved', 'main', comparison.target, base, revision),
+              observedFailures: [{ head, checks: [audit], observedRevision: revision }],
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    await f.run((scheduler) => scheduler.tick(base));
+    const retained = f.snapshot().actions ?? [];
+    expect(retained).toHaveLength(1);
+    expect(retained[0]).not.toHaveProperty('repairRetired');
+    expect(currentCiRepairComparisons(retained)).toMatchObject([comparison]);
+    expect(ciFailureEvidence(retained)).toEqual([
+      { pr: 42, head, checks: [audit], recordedRevision: revision },
+    ]);
+
+    sameRepository = true;
+    await f.run((scheduler) => scheduler.tick(base));
+    const verified = f.snapshot().actions ?? [];
+    expect(verified).toHaveLength(2);
+    expect(verified[1]).toMatchObject({
+      state: 'published',
+      action: { kind: 'ci-repair', pr: 42, head, dependsOn: ['moved'] },
+      result: { pr: 42, url: comparison.url, head, passingChecks: passing },
+    });
+    expect(ciFailureEvidence(verified)).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
 
 it.each([false, true])(
   'preserves a reopened failure recorded during a closed read (already queued: %s)',

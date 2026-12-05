@@ -151,6 +151,39 @@ function legacy(
   }
   return result;
 }
+function syncStateDirectoryAndAncestors(root: string) {
+  for (let current = root; ; current = dirname(current)) {
+    const descriptor = openSync(current, 'r');
+    try {
+      fsyncSync(descriptor);
+    } finally {
+      closeSync(descriptor);
+    }
+    if (dirname(current) === current) break;
+  }
+}
+function prepareStateSchema(client: Database.Database, root: string, migrateSchema: boolean) {
+  const db = drizzle(client);
+  const hasMetadata = client
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'metadata'")
+    .get();
+  const format = hasMetadata
+    ? db.select().from(metadata).where(eq(metadata.key, 'format')).get()?.value
+    : undefined;
+  if (format !== undefined && format !== '2') throw new Error('Unsupported SQLite state format');
+  if (format === undefined || migrateSchema) {
+    // Persist the database name and any newly created state-directory ancestors.
+    syncStateDirectoryAndAncestors(root);
+  }
+  if (!hasMetadata || migrateSchema)
+    migrate(db, {
+      migrationsFolder:
+        ['../../drizzle', '../drizzle', './drizzle']
+          .map((path) => fileURLToPath(new URL(path, import.meta.url)))
+          .find((path) => existsSync(join(path, 'meta/_journal.json'))) ?? '',
+    });
+  return { db, needsLegacyImport: format === undefined };
+}
 export function stateConnection<A>(
   directory: string,
   work: (db: ReturnType<typeof drizzle>, namespace: string, client: Database.Database) => A,
@@ -167,34 +200,8 @@ export function stateConnection<A>(
     client.pragma('synchronous = EXTRA');
     if (client.pragma('journal_mode', { simple: true }) !== 'delete')
       throw new Error('Factory requires SQLite DELETE journal mode');
-    const db = drizzle(client);
-    const hasMetadata = client
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'metadata'")
-      .get();
-    const format = hasMetadata
-      ? db.select().from(metadata).where(eq(metadata.key, 'format')).get()?.value
-      : undefined;
-    if (format !== undefined && format !== '2') throw new Error('Unsupported SQLite state format');
-    if (format === undefined || migrateSchema) {
-      // Persist the database name and any newly created state-directory ancestors.
-      for (let current = root; ; current = dirname(current)) {
-        const descriptor = openSync(current, 'r');
-        try {
-          fsyncSync(descriptor);
-        } finally {
-          closeSync(descriptor);
-        }
-        if (dirname(current) === current) break;
-      }
-    }
-    if (!hasMetadata || migrateSchema)
-      migrate(db, {
-        migrationsFolder:
-          ['../../drizzle', '../drizzle', './drizzle']
-            .map((path) => fileURLToPath(new URL(path, import.meta.url)))
-            .find((path) => existsSync(join(path, 'meta/_journal.json'))) ?? '',
-      });
-    if (format === undefined)
+    const { db, needsLegacyImport } = prepareStateSchema(client, root, migrateSchema);
+    if (needsLegacyImport)
       db.transaction(
         (tx) => {
           if (tx.select().from(metadata).where(eq(metadata.key, 'format')).get()?.value === '2')

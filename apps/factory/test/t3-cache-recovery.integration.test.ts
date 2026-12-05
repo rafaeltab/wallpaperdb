@@ -3,14 +3,126 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import promiseTimers from 'node:timers/promises';
-import { Effect } from 'effect';
-import { expect, it, vi } from 'vitest';
+import { Deferred, Effect } from 'effect';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { fileStore, sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
 import { t3Observations } from '../src/adapters/t3/index.js';
 import { Unavailable } from '../src/capabilities/job/index.js';
 import { initializeState } from '../src/platform/index.js';
 import { websocketProtocol } from './fixtures/websocket.js';
+
+it('replays a rejected shell checkpoint from the committed cursor before restoring readiness', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-shell-checkpoint-retry-'));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  initializeState(directory);
+  const owner = {
+    id: 'owner',
+    projectId: 'project',
+    title: 'Original owner',
+    lineage: { parentThreadId: null },
+    status: 'completed',
+    latestRunId: 'run',
+    activeRunId: null,
+  };
+  const cursors: (number | undefined)[] = [];
+  let sendShell: ((values: unknown[]) => void) | undefined;
+  const host = await websocketProtocol((raw, send) => {
+    const request = z
+      .object({
+        _tag: z.string(),
+        id: z.string().optional(),
+        tag: z.string().optional(),
+        payload: z.object({ afterSequence: z.number().optional() }).optional(),
+      })
+      .parse(raw);
+    if (request._tag !== 'Request') return;
+    if (request.tag === 'orchestration.subscribeShell') {
+      cursors.push(request.payload?.afterSequence);
+      const reply = (values: unknown[]) => send({ _tag: 'Chunk', requestId: request.id, values });
+      sendShell = reply;
+      if (cursors.length === 1)
+        reply([
+          {
+            kind: 'snapshot',
+            snapshot: { snapshotSequence: 10, threads: [owner], archivedThreads: [] },
+          },
+          { kind: 'synchronized' },
+        ]);
+    } else if (request.tag === 'orchestration.getArchivedShellSnapshot') {
+      send({
+        _tag: 'Exit',
+        requestId: request.id,
+        exit: { _tag: 'Success', value: { snapshotSequence: 10, threads: [] } },
+      });
+    }
+  });
+  onTestFinished(host.close);
+  const store = sqliteObservationCheckpoints(directory);
+  const inventory = `t3:${host.origin}:inventory`;
+  const firstUpdatePublication = Effect.runSync(Deferred.make<boolean>());
+  let publicationStarted = false;
+  const config = {
+    origin: host.origin,
+    credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
+    report: () => undefined,
+  };
+  const observer = await t3Observations({
+    ...config,
+    checkpoints: {
+      ...store,
+      publish: (key, revision, update) => {
+        if (key === inventory && update.sequence === 20 && !publicationStarted) {
+          publicationStarted = true;
+          return Deferred.await(firstUpdatePublication);
+        }
+        return store.publish(key, revision, update);
+      },
+    },
+  });
+  onTestFinished(async () => {
+    Effect.runSync(Deferred.succeed(firstUpdatePublication, false));
+    await observer.close();
+  });
+  const readInventory = () => Effect.runPromise(store.read(inventory));
+  const update = {
+    kind: 'thread.updated',
+    sequence: 20,
+    thread: { ...owner, title: 'Replayed owner' },
+  };
+  await vi.waitFor(() => expect(observer.inventoryReady()).toBe(true));
+  const committed = await readInventory();
+  expect(committed).toMatchObject({ sequence: 10, revision: 1 });
+  expect(observer.list('project')).toEqual([{ threadId: 'owner', title: 'Original owner' }]);
+
+  sendShell?.([update]);
+  await vi.waitFor(() => expect(publicationStarted).toBe(true));
+  expect(observer.inventoryReady()).toBe(true);
+  expect(observer.list('project')).toEqual([{ threadId: 'owner', title: 'Original owner' }]);
+  Effect.runSync(Deferred.succeed(firstUpdatePublication, false));
+
+  await vi.waitFor(() => expect(cursors).toEqual([undefined, 10]), { timeout: 5000 });
+  expect(observer.inventoryReady()).toBe(false);
+  expect(observer.list('project')).toEqual([{ threadId: 'owner', title: 'Original owner' }]);
+  expect(await readInventory()).toEqual(committed);
+
+  sendShell?.([update]);
+  await vi.waitFor(() =>
+    expect(observer.list('project')).toEqual([{ threadId: 'owner', title: 'Replayed owner' }])
+  );
+  expect(observer.inventoryReady()).toBe(false);
+  const replayed = await readInventory();
+  expect(replayed).toMatchObject({ sequence: 20, revision: 2 });
+
+  sendShell?.([{ kind: 'synchronized' }]);
+  await vi.waitFor(() => expect(observer.inventoryReady()).toBe(true));
+  expect(await readInventory()).toEqual(replayed);
+
+  await observer.close();
+  const reopened = await t3Observations({ ...config, checkpoints: store });
+  onTestFinished(reopened.close);
+  expect(reopened.list('project')).toEqual([{ threadId: 'owner', title: 'Replayed owner' }]);
+});
 
 it.each(['thread:owner', 'archive'])(
   'retries failed %s checkpoint initialization without restarting the observer',

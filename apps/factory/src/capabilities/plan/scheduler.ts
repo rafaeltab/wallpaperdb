@@ -38,6 +38,7 @@ import {
   type ScheduleStatus,
   type PlanningInput,
   type PlanningIssue,
+  type HandbackGuard,
   type ResumeClaim,
   type ExecutionCycle,
 } from './contract.js';
@@ -132,38 +133,10 @@ export const SchedulerLive = Layer.effect(
           const current = yield* observeAdmission?.(admission, read) ?? read;
           jobs.push(current);
         }
-        const abandoned = jobs.flatMap((job, index) =>
-          job.kind === 'job' &&
-          job.delivery?.handbackRevision !== undefined &&
-          job.delivery?.activity === 'dependency-handback'
-            ? [{ jobId: job.intent.id, admission: state.admissions[index] ?? job.intent }]
-            : []
-        );
-        if (abandoned.length) {
-          const removed = new Set(abandoned.map((item) => item.admission.issue));
-          const next = {
-            ...state,
-            revision: state.revision + 1,
-            admissions: state.admissions.filter((item) => !removed.has(item.issue)),
-            released: [...(state.released ?? []), ...abandoned],
-            resuming: state.resuming?.filter((item) => !removed.has(item.issue)),
-            cycle: undefined,
-          };
-          const guards = jobs.flatMap((job) =>
-            job.kind === 'job' &&
-            job.delivery?.activity === 'dependency-handback' &&
-            job.delivery?.handbackRevision !== undefined
-              ? [
-                  {
-                    issue: job.intent.issue,
-                    generation: job.intent.generation,
-                    jobId: job.intent.id,
-                    controlRevision: job.delivery.handbackRevision,
-                  },
-                ]
-              : []
-          );
-          if (yield* store.save(next, guards)) return yield* observe(next, observeAdmission);
+        const release = prepareHandbackRelease(state, jobs);
+        if (release) {
+          if (yield* store.save(release.state, release.guards))
+            return yield* observe(release.state, observeAdmission);
           return yield* observe(yield* store.read(), observeAdmission);
         }
         const remaining = (state.resuming ?? []).filter((claim) => !recoveredResume(claim, jobs));
@@ -1062,6 +1035,32 @@ export const SchedulerLive = Layer.effect(
     } satisfies Scheduler;
   })
 );
+
+function prepareHandbackRelease(state: ScheduleState, jobs: readonly Status[]) {
+  const released: NonNullable<ScheduleState['released']>[number][] = [];
+  const guards: HandbackGuard[] = [];
+  for (const [index, job] of jobs.entries()) {
+    if (job.kind !== 'job' || job.delivery?.activity !== 'dependency-handback') continue;
+    const controlRevision = job.delivery.handbackRevision;
+    if (controlRevision === undefined) continue;
+
+    const { id: jobId, issue, generation } = job.intent;
+    released.push({ jobId, admission: state.admissions[index] ?? job.intent });
+    guards.push({ issue, generation, jobId, controlRevision });
+  }
+  if (!released.length) return undefined;
+
+  const removed = new Set(released.map((item) => item.admission.issue));
+  const next: ScheduleState = {
+    ...state,
+    revision: state.revision + 1,
+    admissions: state.admissions.filter((item) => !removed.has(item.issue)),
+    released: [...(state.released ?? []), ...released],
+    resuming: state.resuming?.filter((item) => !removed.has(item.issue)),
+    cycle: undefined,
+  };
+  return { state: next, guards };
+}
 
 function withAdmission(
   state: ScheduleState,

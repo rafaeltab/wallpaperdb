@@ -195,28 +195,12 @@ async function openPrerequisite(
       failures: [],
     }));
   let ci: CiEvidence | undefined;
-  if (
-    config.recordCiFailure &&
-    current.state === 'OPEN' &&
-    current.baseRefName &&
-    current.url === `https://github.com/rafaeltab/wallpaperdb/pull/${assertion.pr}`
-  ) {
-    const failed = current.statusCheckRollup.filter(ciFailed);
-    if (failed.length) {
-      ci = await runInContext(
-        config.recordCiFailure({
-          pr: assertion.pr,
-          url: current.url,
-          head: current.headRefOid,
-          branch: current.headRefName,
-          target: current.baseRefName,
-          checks: failed.map((check) => ('name' in check ? check.name : check.context)),
-          ...(observedAfterRevision !== undefined && { observedAfterRevision }),
-          ...(observedAtRevision !== undefined && { observedAtRevision }),
-        }),
-        signal
-      );
-    }
+  if (config.recordCiFailure) {
+    const failure = prerequisiteCiFailure(assertion.pr, current, {
+      observedAfterRevision,
+      observedAtRevision,
+    });
+    if (failure) ci = await runInContext(config.recordCiFailure(failure), signal);
   }
   ci ??= await runInContext(readCi, signal);
   const observation = { assertion, current, evidence, startedAt: observedAfterRevision };
@@ -230,6 +214,34 @@ async function openPrerequisite(
       signal
     );
   return { observation, prerequisite };
+}
+
+function prerequisiteCiFailure(
+  prNumber: number,
+  current: z.infer<typeof pr>,
+  {
+    observedAfterRevision,
+    observedAtRevision,
+  }: { observedAfterRevision: number | undefined; observedAtRevision: number | undefined }
+): ObservedCiFailure | undefined {
+  if (
+    current.state !== 'OPEN' ||
+    !current.baseRefName ||
+    current.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${prNumber}`
+  )
+    return undefined;
+  const failed = current.statusCheckRollup.filter(ciFailed);
+  if (!failed.length) return undefined;
+  return {
+    pr: prNumber,
+    url: current.url,
+    head: current.headRefOid,
+    branch: current.headRefName,
+    target: current.baseRefName,
+    checks: failed.map((check) => ('name' in check ? check.name : check.context)),
+    ...(observedAfterRevision !== undefined && { observedAfterRevision }),
+    ...(observedAtRevision !== undefined && { observedAtRevision }),
+  };
 }
 
 function verifyOpenPrerequisite(

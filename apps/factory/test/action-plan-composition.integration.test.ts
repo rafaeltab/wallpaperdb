@@ -600,6 +600,12 @@ async function exercise(
         });
       }, options);
       expect(await repairStarts()).toHaveLength(1);
+      // The scheduler reserves the consumer before launching and observing its worker.
+      await vi.waitFor(async () => {
+        expect(
+          (await readState()).admissions.find(({ issue }) => issue === consumer)
+        ).toMatchObject({ actionId: 'consumer', base: downstreamHead });
+      }, options);
     }
     if (classification === 'clean') {
       // Prior eligible CI can be reused once an execution slot is available.

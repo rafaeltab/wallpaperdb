@@ -21,6 +21,7 @@ import {
   ObservationCheckpoints,
   ObservationSource,
   LocalSnapshot,
+  type LocalWork,
 } from '../capabilities/observe/index.js';
 import { resolve } from 'node:path';
 import { Effect, Exit, Layer, ManagedRuntime, Scope } from 'effect';
@@ -109,6 +110,7 @@ import {
   t3ObserverCredential,
   t3RebaseResolver,
   t3CiRepair,
+  type T3Observations,
 } from '../adapters/t3/index.js';
 import { ReconciliationReset, ReconciliationResetLive } from '../capabilities/board/index.js';
 import { factoryServer } from '../http/index.js';
@@ -428,19 +430,7 @@ export async function startFactory(
     const retained = await Effect.runPromise(
       sqliteLocalSnapshot(configuration.FACTORY_STATE).read()
     );
-    for (const entry of retained.entries)
-      if (entry.intent) {
-        executionObservations.retainJob(
-          entry.intent.issue,
-          entry.intent.id,
-          entry.control.ownership?.threadId
-        );
-        if (entry.control.manualRepair?.threadId)
-          executionObservations.retainForIssue(
-            entry.intent.issue,
-            entry.control.manualRepair.threadId
-          );
-      }
+    restoreRetainedExecutionObservations(executionObservations, retained.entries);
     let rootIssue = legacy?.issue;
     const pool: JobPool = {
       job: (issue, plannedAction) =>
@@ -1004,6 +994,18 @@ export async function startFactory(
     if (failures.length)
       throw new AggregateError([cause, ...failures], 'Factory startup and resource cleanup failed');
     throw cause;
+  }
+}
+
+function restoreRetainedExecutionObservations(
+  observations: Pick<T3Observations, 'retainJob' | 'retainForIssue'>,
+  entries: readonly LocalWork[]
+) {
+  for (const { intent, control } of entries) {
+    if (!intent) continue;
+    observations.retainJob(intent.issue, intent.id, control.ownership?.threadId);
+    if (control.manualRepair?.threadId)
+      observations.retainForIssue(intent.issue, control.manualRepair.threadId);
   }
 }
 

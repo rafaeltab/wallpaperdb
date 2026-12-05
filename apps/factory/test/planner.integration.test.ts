@@ -113,6 +113,48 @@ it('captures planner execution settings and reconciles them after the factory co
     await host.cleanup();
   }
 });
+it('preserves included issues in concrete PR bases from the planner', async () => {
+  const host = await protocol();
+  const previous = process.env.FACTORY_FIXTURE;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  const proposal = {
+    selected: [],
+    deferred: [],
+    additions: [
+      {
+        id: 'implementation-580',
+        kind: 'implement',
+        issue: 580,
+        reason: 'Implement on an eligible comparison',
+        dependsOn: [],
+        base: { kind: 'pr', issue: 577, pr: 700, head: 'b'.repeat(40), includes: [578] },
+      },
+    ],
+  };
+  try {
+    const adapter = t3Planner({
+      binary: host.binary,
+      project: host.repository,
+      projectId: 'project-id',
+      ...host.mcp,
+      stateDirectory: `${host.directory}/planner-state`,
+    });
+    await host.save({ planner: { proposal } });
+    const result = await Effect.runPromise(
+      adapter.propose({
+        issues: [],
+        job: { kind: 'empty' },
+        capacity: { concurrency: 1, admission: 1 },
+        maximumSelections: 1,
+      })
+    );
+    expect(result).toEqual(proposal);
+  } finally {
+    if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous;
+    await host.cleanup();
+  }
+});
 it('translates a bound assistant proposal and rejects malformed or user messages', async () => {
   const host = await protocol();
   const previous = process.env.FACTORY_FIXTURE;
@@ -212,9 +254,9 @@ it('translates a bound assistant proposal and rejects malformed or user messages
           id: 'implementation-580',
           kind: 'implement',
           issue: 580,
-          reason: 'Independent implementation',
-          dependsOn: [],
-          base: { kind: 'pr', issue: 577, pr: 700, head: 'b'.repeat(40), includes: [578] },
+          reason: 'Use the rewritten PR',
+          dependsOn: [retainedRebase.id],
+          base: { kind: 'action', id: retainedRebase.id, issue: 577, includes: [578] },
         },
       ],
     };
@@ -250,7 +292,12 @@ it('translates a bound assistant proposal and rejects malformed or user messages
       },
     }));
     const queued = {
-      action: { ...active.action, id: 'queued-action', issue: 580 },
+      action: {
+        ...active.action,
+        id: 'queued-action',
+        issue: 580,
+        dependsOn: ['existing-rebase'],
+      },
       state: 'queued',
     } satisfies NonNullable<PlanningInput['actionPlan']>[number];
     await host.save({ planner: { proposal: explicit } });
@@ -258,11 +305,22 @@ it('translates a bound assistant proposal and rejects malformed or user messages
       await Effect.runPromise(
         adapter.propose({
           ...input,
+          maximumSelections: 0,
+          publicationSources: [{ issue: 578, pr: 702 }],
           actionPlan: [
             ...history,
             active,
             failed,
             queued,
+            {
+              ...queued,
+              action: {
+                ...queued.action,
+                id: 'ready-queued',
+                issue: 581,
+                dependsOn: ['published-implementation'],
+              },
+            },
             { action: retainedRebase, state: 'running' },
           ],
         })
@@ -271,9 +329,37 @@ it('translates a bound assistant proposal and rejects malformed or user messages
     const explicitPrompt = JSON.parse(
       await readFile(`${host.directory}/planner.json`, 'utf8')
     ).prompt;
+    const request = explicitPrompt.match(/^Request: (.+)$/m)?.[1];
+    expect(JSON.parse(request ?? '{}')).toMatchObject({
+      maximumSelections: 0,
+      publicationSources: [{ issue: 578, pr: 702 }],
+      availableCode: [],
+    });
+    expect(explicitPrompt).toContain(
+      'Count retained selections and explicit implementations with a concrete main or PR base toward maximumSelections.'
+    );
+    expect(explicitPrompt).toContain(
+      'An implementation with a rebase result as its base does not count toward that limit.'
+    );
+    expect(explicitPrompt).not.toContain(
+      'Select at most maximumSelections distinct authorized Candidate issues'
+    );
     expect(explicitPrompt).toContain('published-implementation');
     expect(explicitPrompt).toContain(JSON.stringify(active.result));
     expect(explicitPrompt).toContain('queued-action');
+    const [records] = explicitPrompt.split('# Action plan\n\n')[1].split('\n');
+    expect(JSON.parse(records)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: expect.objectContaining({ id: 'queued-action' }),
+          state: 'waiting',
+        }),
+        expect.objectContaining({
+          action: expect.objectContaining({ id: 'ready-queued' }),
+          state: 'queued',
+        }),
+      ])
+    );
     expect(explicitPrompt).toContain('"id":"existing-rebase","kind":"rebase"');
     expect(explicitPrompt).toContain('"topic":{"kind":"action","id":"published-implementation"}');
     expect(explicitPrompt).toContain('"destination":{"kind":"branch","branch":"main"}');

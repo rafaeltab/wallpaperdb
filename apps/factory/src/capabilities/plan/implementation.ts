@@ -20,14 +20,14 @@ import {
   type PlanningActivity,
 } from './contract.js';
 const trusted = (author: string) => author === 'rafaeltab' || author === 'zero-two-rafaeltab';
-function exclusion(issue: PlanningIssue): string | undefined {
+function exclusion(issue: PlanningIssue, actionBackedBase = false): string | undefined {
   if (issue.metadata?.candidate === false) return 'Context-only issue';
   if (!issue.open) return 'Closed issue';
   if (!trusted(issue.author)) return 'Untrusted author';
   if (!issue.labels.includes('ready-for-agent')) return 'Not ready for agent';
   if (issue.labels.includes('future-work')) return 'Postponed future work';
   if (issue.labels.includes('spec')) return 'Spec requires implementation tickets';
-  return dependencyExclusion(issue);
+  return actionBackedBase ? undefined : dependencyExclusion(issue);
 }
 function dependencyExclusion(issue: PlanningIssue) {
   if (!issue.blockersReady && !issue.joinRequired)
@@ -59,16 +59,28 @@ function selectionReason(
 ) {
   const issue = input.issues.find((i) => i.number === item.issue);
   if (!issue) return 'Unknown issue in proposal';
-  const excluded = exclusion(issue);
+  const actionBackedBase = action?.base.kind === 'action';
+  const excluded = exclusion(issue, actionBackedBase);
   if (excluded) return excluded;
   if (cyclic(item.issue)) return 'Cyclic explicit dependencies';
   if (duplicates) return 'Duplicate issue in proposal';
-  const jobs = action
-    ? filterRebasedCiWait(knownJobs(input), includedIssues(action), input.actionPlan ?? [])
-    : undefined;
-  if (locallyBlocked(issue.blockers, jobs ?? input.jobs ?? []))
+  const known = knownJobs(input);
+  const plan = input.actionPlan ?? [];
+  const jobs =
+    action?.base.kind === 'action'
+      ? known.filter(
+          (job) =>
+            job.kind === 'job' &&
+            !plan.some(
+              (record) => record.state !== 'failed' && record.action.id === job.intent.actionId
+            )
+        )
+      : action
+        ? filterRebasedCiWait(known, includedIssues(action), plan)
+        : known;
+  if (!actionBackedBase && locallyBlocked(issue.blockers, action ? jobs : (input.jobs ?? [])))
     return 'Prerequisite job is active or parked';
-  return semanticReason(item, input, jobs ?? knownJobs(input));
+  return semanticReason(item, input, jobs);
 }
 function semanticReason(
   item: Proposal['selected'][number],
@@ -124,8 +136,13 @@ export function validate(
 ) {
   const cyclic = cycleCheck(input.issues);
   const selectedIssues = new Set(proposal.selected.map((item) => item.issue));
-  const invalidBatch = proposal.selected.some((item) =>
-    item.includeCodeFromIssues?.some((number) => selectedIssues.has(number))
+  const actionBackedBases = new Set(
+    implementations.filter((action) => action.base.kind === 'action').map(({ issue }) => issue)
+  );
+  const invalidBatch = proposal.selected.some(
+    (item) =>
+      !actionBackedBases.has(item.issue) &&
+      item.includeCodeFromIssues?.some((number) => selectedIssues.has(number))
   );
   const omittedMandatory = proposal.selected.some((item) =>
     input.issues
@@ -137,10 +154,13 @@ export function validate(
       )
   );
   const overCapacity =
-    input.maximumSelections !== undefined && proposal.selected.length > input.maximumSelections;
+    input.maximumSelections !== undefined &&
+    proposal.selected.length - actionBackedBases.size > input.maximumSelections;
   const selected: Proposal['selected'][number][] = [];
   const rejected = input.issues.flatMap((i) => {
-    const reason = exclusion(i) ?? (cyclic(i.number) ? 'Cyclic explicit dependencies' : undefined);
+    const reason =
+      exclusion(i, actionBackedBases.has(i.number)) ??
+      (cyclic(i.number) ? 'Cyclic explicit dependencies' : undefined);
     return reason ? [{ issue: i.number, reason }] : [];
   });
   for (const item of proposal.selected) {
@@ -305,19 +325,27 @@ export const PlanLive = Layer.effect(
             const validated = proposal.additions
               ? validateActionProposal(proposal, input)
               : validate(proposal, input);
-            const verify = source.verify;
             if (validated.selected.length) {
               verification = { startedAt: yield* Clock.currentTimeMillis };
               if (attempt) yield* attempt.progress('freshness');
             }
-            const unavailable = validated.selected.length
-              ? yield* Effect.forEach(validated.selected, (selection, index) =>
-                  Effect.map(
-                    verify(selection, proposal.additions?.filter(isImplementation)[index]),
-                    (reason) => (reason ? { issue: selection.issue, reason } : undefined)
-                  )
-                )
-              : [];
+            const implementations = new Map(
+              proposal.additions
+                ?.filter(isImplementation)
+                .map((action) => [action.issue, action] as const)
+            );
+            const actionBacked = validated.selected.filter(
+              (selection) => implementations.get(selection.issue)?.base.kind === 'action'
+            );
+            const unavailable = yield* Effect.forEach(validated.selected, (selection) => {
+              const action = implementations.get(selection.issue);
+              const base = action?.base;
+              if (base?.kind === 'action') return Effect.succeed(undefined);
+              return Effect.map(
+                source.verify(selection, action && base ? { ...action, base } : undefined),
+                (reason) => (reason ? { issue: selection.issue, reason } : undefined)
+              );
+            });
             if (unavailable.some(Boolean))
               return {
                 kind: 'preview' as const,
@@ -329,6 +357,33 @@ export const PlanLive = Layer.effect(
                 input,
                 modelAttemptId,
               };
+            if (actionBacked.length) {
+              const fresh = yield* source.read();
+              if (
+                requirementsIdentity(input, actionBacked) !==
+                requirementsIdentity(fresh, actionBacked)
+              )
+                return {
+                  kind: 'preview' as const,
+                  selected: [],
+                  rejected: [
+                    ...validated.rejected,
+                    ...actionBacked.map(({ issue }) => ({
+                      issue,
+                      reason: 'Issue requirements changed during planning',
+                    })),
+                  ],
+                  input,
+                  modelAttemptId,
+                };
+              const checked = validateActionProposal(proposal, {
+                ...fresh,
+                actionPlan: fresh.actionPlan ?? input.actionPlan,
+                maximumSelections: input.maximumSelections,
+              });
+              if (!checked.additions.length)
+                return { kind: 'preview' as const, ...checked, input, modelAttemptId };
+            }
             // An empty validated selection is not evidence of an empty proposal.
             // Invalid or unverifiable selected work must remain unknown.
             const proposedCount = proposal.selected.length + (proposal.additions?.length ?? 0);

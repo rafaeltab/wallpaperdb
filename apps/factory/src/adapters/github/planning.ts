@@ -254,6 +254,7 @@ export function githubPlanning(
         );
         return {
           issues: enriched,
+          publicationSources: currentCode.map(({ issue, pr }) => ({ issue, pr })),
           availableCode: availableCode.flatMap((code) =>
             code ? [{ issue: code.issue, pr: code.pr, commit: code.commit }] : []
           ),

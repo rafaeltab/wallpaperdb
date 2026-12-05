@@ -95,10 +95,13 @@ function fixture(
           }),
   };
   let explicit: readonly ProposedAction[] | undefined;
+  let onVerify = () => {};
   let availableCode: import('../src/capabilities/plan/index.js').PlanningInput['availableCode'];
+  let publicationSources: import('../src/capabilities/plan/index.js').PlanningInput['publicationSources'];
   let basePullRequest: number | undefined;
   let observedBase: { open: boolean; head: string } | undefined;
-  let inspectGate: (issue: number) => Effect.Effect<void> = () => Effect.void;
+  let inspectGate: (...args: Parameters<Issues['inspect']>) => Effect.Effect<void> = () =>
+    Effect.void;
   let statusGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
   let captureBeforeStatusGate: (issue: number) => boolean = () => false;
   let launchGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
@@ -219,7 +222,7 @@ function fixture(
   let publicationFailed = false;
   let issues = [1, 2, 3, 4].map(issue);
   const source = {
-    verify: () => Effect.succeed(undefined),
+    verify: () => Effect.sync(onVerify).pipe(Effect.as(undefined)),
     read: () =>
       discoveryFailed
         ? Effect.fail(new Unavailable({ operation: 'controlled-discovery', cause: 'offline' }))
@@ -228,6 +231,7 @@ function fixture(
             return {
               issues,
               availableCode,
+              publicationSources,
               job: { kind: 'empty' as const },
               jobs: [...statuses.values()],
               scheduleRevision: snapshot().revision,
@@ -293,8 +297,8 @@ function fixture(
           branch: 'factory/issue-4',
           ...(observedBase ?? { open: true, head: base }),
         })),
-      inspect: (number) =>
-        inspectGate(number).pipe(
+      inspect: (number, candidate) =>
+        inspectGate(number, candidate).pipe(
           Effect.andThen(
             Effect.sync(() => {
               const candidate = issues.find((i) => i.number === number);
@@ -412,6 +416,12 @@ function fixture(
     setAvailableCode: (code: typeof availableCode, selectedPr: number) => {
       availableCode = code;
       basePullRequest = selectedPr;
+    },
+    duringVerification: (callback: () => void) => {
+      onVerify = callback;
+    },
+    setPublicationSources: (value: typeof publicationSources) => {
+      publicationSources = value;
     },
     setObservedBase: (value: typeof observedBase) => {
       observedBase = value;
@@ -2662,6 +2672,728 @@ it('retries a rebase when its branch reservation clears during the same pass', a
       await Effect.runPromise(Deferred.succeed(releaseOthers, undefined));
       await ticking;
     }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each([
+  {
+    name: 'direct implementation dependency',
+    reason: 'Direct implementation dependencies are forbidden',
+  },
+  {
+    name: 'untracked included code',
+    reason: 'Unfinished included implementation is missing from rebase dependencies',
+  },
+  {
+    name: 'required code linked only through a separate rebase',
+    reason: 'Unfinished included implementation is missing from rebase dependencies',
+  },
+  {
+    name: 'required code linked only by rebase ordering',
+    reason: 'Unfinished included implementation is missing from rebase dependencies',
+  },
+  {
+    name: 'required code in the replayed topic’s previous destination',
+    reason: 'Unfinished included implementation is missing from rebase dependencies',
+  },
+  {
+    name: 'unpublished included code outside the plan',
+    reason: 'Included issue lacks a publication or action predecessor',
+  },
+  {
+    name: 'closed included issue without a publication',
+    reason: 'Included issue lacks a publication or action predecessor',
+  },
+  {
+    name: 'included issue with ambiguous publications',
+    reason: 'Included issue lacks a publication or action predecessor',
+  },
+  { name: 'unrelated direct PR', reason: 'Implementation base names the wrong topic issue' },
+  { name: 'new mandatory blocker', reason: 'Issue requirements changed during planning' },
+] as const)('rejects a later proposal with $name', async ({ name, reason }) => {
+  const factory = fixture();
+  const issues = [issue(1), issue(2), issue(3), issue(4)];
+  factory.setIssues(issues);
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false })
+    );
+    factory.proposeActions([implementationAction('work-a', 1), implementationAction('work-b', 2)]);
+    await factory.run((scheduler) => scheduler.tick(base));
+
+    if (name === 'direct implementation dependency') {
+      factory.proposeActions([implementationAction('invalid', 3, ['work-a'])]);
+    } else {
+      if (name === 'unrelated direct PR') {
+        factory.setAvailableCode([{ issue: 4, pr: 44, commit: base }], 44);
+        const topicMention = {
+          ...issue(1),
+          metadata: {
+            number: 1,
+            url: issue(1).url,
+            title: issue(1).title,
+            open: true,
+            candidate: true,
+            labels: issue(1).labels,
+            assignees: [],
+            projectStatus: null,
+            projectPriority: null,
+            projectSize: null,
+            commentCount: 0,
+            blockers: [],
+            parents: [],
+            pullRequests: [
+              {
+                number: 44,
+                url: 'https://github.com/rafaeltab/wallpaperdb/pull/44',
+                state: 'OPEN' as const,
+              },
+            ],
+          },
+        };
+        factory.setIssues([topicMention, issue(2), issue(3), issue(4)]);
+      }
+      if (name === 'closed included issue without a publication')
+        factory.setIssues([issue(1), issue(2), issue(3), { ...issue(4), open: false }]);
+      if (name === 'included issue with ambiguous publications')
+        factory.setAvailableCode(
+          [
+            { issue: 4, pr: 44, commit: base },
+            { issue: 4, pr: 45, commit: base },
+          ],
+          44
+        );
+      const direct = name === 'unrelated direct PR';
+      const separate = name === 'required code linked only through a separate rebase';
+      const ordering = name === 'required code linked only by rebase ordering';
+      const replay = name === 'required code in the replayed topic’s previous destination';
+      const moveB: ProposedAction = {
+        id: 'move-b',
+        kind: 'rebase',
+        reason: 'Rebase B separately',
+        dependsOn: ['work-b'],
+        topic: { kind: 'action', id: 'work-b' },
+        destination: { kind: 'branch', branch: 'other-release' },
+      };
+      const previousStack: ProposedAction = {
+        id: 'previous-stack',
+        kind: 'rebase',
+        reason: 'Stack A onto B before moving it elsewhere',
+        dependsOn: ['work-a', 'work-b'],
+        topic: { kind: 'action', id: 'work-a' },
+        destination: { kind: 'action', id: 'work-b' },
+      };
+      const topic = direct
+        ? { kind: 'pr' as const, pr: 44, head: base }
+        : { kind: 'action' as const, id: replay ? previousStack.id : 'work-a' };
+      factory.proposeActions([
+        ...(separate || ordering ? [moveB] : []),
+        ...(replay ? [previousStack] : []),
+        {
+          id: 'move-a',
+          kind: 'rebase',
+          reason: 'Move the topic to the release branch',
+          dependsOn: [
+            ...(topic.kind === 'action' ? [topic.id] : []),
+            ...(ordering ? [moveB.id] : []),
+          ],
+          topic,
+          destination: { kind: 'branch', branch: 'release' },
+        },
+        {
+          ...implementationAction('consumer', 3, separate ? ['move-a', 'move-b'] : ['move-a']),
+          base: {
+            kind: 'action',
+            id: 'move-a',
+            issue: 1,
+            ...(name === 'untracked included code' || separate || ordering || replay
+              ? { includes: [2] }
+              : {}),
+            ...(name === 'unpublished included code outside the plan' ||
+            name === 'closed included issue without a publication' ||
+            name === 'included issue with ambiguous publications'
+              ? { includes: [4] }
+              : {}),
+          },
+        },
+      ]);
+      if (name === 'new mandatory blocker')
+        factory.duringPlan(() =>
+          factory.setIssues([issue(1), issue(2), { ...issue(3), blockers: [4] }, issue(4)])
+        );
+    }
+
+    const preview = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
+    expect(preview.rejected).toContainEqual({
+      issue: name === 'new mandatory blocker' ? 3 : 0,
+      reason,
+    });
+    expect(preview.additions ?? []).toEqual([]);
+    if (name === 'included issue with ambiguous publications') {
+      factory.setAvailableCode([{ issue: 4, pr: 44, commit: base }], 44);
+      const unambiguous = await factory.runtime.runPromise(
+        Effect.flatMap(Plan, (plan) => plan.preview())
+      );
+      expect(unambiguous.rejected).toEqual([]);
+      expect(unambiguous.additions?.map(({ id }) => id)).toEqual(['move-a', 'consumer']);
+    }
+    expect([...factory.launches].sort()).toEqual([1, 2]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('accepts unfinished code supplied through a rebase destination chain', async () => {
+  const factory = fixture();
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false })
+    );
+    factory.proposeActions([implementationAction('work-a', 1), implementationAction('work-b', 2)]);
+    await factory.run((scheduler) => scheduler.tick(base));
+    factory.proposeActions([
+      {
+        id: 'move-b',
+        kind: 'rebase',
+        reason: 'Prepare B before moving A onto it',
+        dependsOn: ['work-b'],
+        topic: { kind: 'action', id: 'work-b' },
+        destination: { kind: 'branch', branch: 'release' },
+      },
+      {
+        id: 'move-a',
+        kind: 'rebase',
+        reason: 'Stack A onto the resulting B',
+        dependsOn: ['work-a', 'move-b'],
+        topic: { kind: 'action', id: 'work-a' },
+        destination: { kind: 'action', id: 'move-b' },
+      },
+      {
+        ...implementationAction('consumer', 3, ['move-a']),
+        base: { kind: 'action', id: 'move-a', issue: 1, includes: [2] },
+      },
+    ]);
+    const transitive = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
+    expect(transitive.rejected).toEqual([]);
+    expect(transitive.additions?.map(({ id }) => id)).toEqual(['move-b', 'move-a', 'consumer']);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each(['destination', 'topic'] as const)(
+  'checks inherited code when C is the rebase %s',
+  async (role) => {
+    const factory = fixture();
+    const cIsDestination = role === 'destination';
+    try {
+      await factory.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 2, allowance: 4, paused: false })
+      );
+      factory.proposeActions([
+        implementationAction('work-a', 1),
+        implementationAction('work-b', 2),
+      ]);
+      await factory.run((scheduler) => scheduler.tick(base));
+      factory.proposeActions([
+        {
+          id: 'move-b',
+          kind: 'rebase',
+          reason: 'Prepare B as the base for C',
+          dependsOn: ['work-b'],
+          topic: { kind: 'action', id: 'work-b' },
+          destination: { kind: 'branch', branch: 'release' },
+        },
+        {
+          ...implementationAction('work-c', 3, ['move-b']),
+          base: { kind: 'action', id: 'move-b', issue: 2 },
+        },
+        {
+          id: 'stack',
+          kind: 'rebase',
+          reason: 'Stack the two published PRs',
+          dependsOn: ['work-a', 'work-c'],
+          topic: { kind: 'action', id: cIsDestination ? 'work-a' : 'work-c' },
+          destination: { kind: 'action', id: cIsDestination ? 'work-c' : 'work-a' },
+        },
+        {
+          ...implementationAction('consumer', 4, ['stack']),
+          base: {
+            kind: 'action',
+            id: 'stack',
+            issue: cIsDestination ? 1 : 3,
+            includes: cIsDestination ? [2, 3] : [1, 2],
+          },
+        },
+      ]);
+      const preview = await factory.runtime.runPromise(
+        Effect.flatMap(Plan, (plan) => plan.preview())
+      );
+      if (cIsDestination) {
+        expect(preview.rejected).toEqual([]);
+        expect(preview.additions?.map(({ id }) => id)).toEqual([
+          'move-b',
+          'work-c',
+          'stack',
+          'consumer',
+        ]);
+      } else {
+        expect(preview.rejected).toEqual([
+          {
+            issue: 0,
+            reason: 'Unfinished included implementation is missing from rebase dependencies',
+          },
+        ]);
+        expect(preview.additions).toEqual([]);
+      }
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it.each([
+  { condition: 'verified', observed: [{ issue: 1, pr: 42 }], rejected: false },
+  { condition: 'unknown', observed: [], rejected: true },
+  { condition: 'lost during planning', observed: [{ issue: 1, pr: 42 }], rejected: true },
+  { condition: 'lost during verification', observed: [{ issue: 1, pr: 42 }], rejected: true },
+] as const)(
+  'checks retained PR ownership while CI is pending ($condition)',
+  async ({ condition, observed, rejected }) => {
+    const factory = fixture();
+    const head = 'b'.repeat(40);
+    try {
+      expect(
+        await Effect.runPromise(
+          factory.store.save({
+            ...factory.snapshot(),
+            revision: 0,
+            actions: [
+              {
+                state: 'published',
+                action: {
+                  id: 'move',
+                  kind: 'rebase',
+                  reason: 'Move a published direct PR',
+                  dependsOn: [],
+                  topic: { kind: 'pr', pr: 42, head: base },
+                  destination: { kind: 'branch', branch: 'release' },
+                },
+                result: {
+                  kind: 'published-pr',
+                  pr: 42,
+                  url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+                  head,
+                  rebase: {
+                    branch: 'topic',
+                    previousTarget: 'main',
+                    target: 'release',
+                    previousHead: base,
+                    onto: base,
+                    previousChecks: [],
+                  },
+                },
+              },
+            ],
+          })
+        )
+      ).toBe(true);
+      factory.setPublicationSources(observed);
+      if (condition === 'lost during planning')
+        factory.duringPlan(() => factory.setPublicationSources([]));
+      const actions: ProposedAction[] = [
+        {
+          ...implementationAction('consumer', 2, ['move']),
+          base: { kind: 'action', id: 'move', issue: 1 },
+        },
+      ];
+      if (condition === 'lost during verification') {
+        actions.push(implementationAction('concrete', 3));
+        factory.duringVerification(() => factory.setPublicationSources([]));
+      }
+      factory.proposeActions(actions);
+      const preview = await factory.runtime.runPromise(
+        Effect.flatMap(Plan, (plan) => plan.preview())
+      );
+      expect(preview.input.publicationSources).toEqual(observed);
+      expect(preview.input.availableCode ?? []).toEqual([]);
+      expect(preview.rejected).toEqual(
+        rejected
+          ? [
+              {
+                issue: 0,
+                reason: 'Implementation base names the wrong topic issue',
+              },
+            ]
+          : []
+      );
+      expect(preview.additions?.map(({ id }) => id)).toEqual(rejected ? [] : ['consumer']);
+      expect(factory.launches).toEqual([]);
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it('extends running siblings with a rebase and starts its consumer only on eligible rewritten code', async () => {
+  const headA = 'b'.repeat(40);
+  const headB = 'c'.repeat(40);
+  const rewritten = 'd'.repeat(40);
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, destination }) =>
+        Effect.sync(() => {
+          expect(topic).toEqual({ kind: 'pr', pr: 42, head: headB });
+          expect(destination).toEqual({ kind: 'pr', pr: 41, head: headA });
+          return {
+            kind: 'published',
+            result: {
+              pr: 42,
+              url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+              branch: 'B',
+              head: rewritten,
+              previousHead: headB,
+              previousTarget: 'main',
+              target: 'A',
+              onto: headA,
+              previousChecks: [],
+            },
+          } as const;
+        }),
+    }
+  );
+  const blockedConsumer = { ...issue(3), blockers: [1, 2], blockersReady: false };
+  const inspectedPrerequisites: (readonly number[])[] = [];
+  factory.gateInspection((number, candidate) =>
+    Effect.sync(() => {
+      if (number === 3 && candidate?.explicit)
+        inspectedPrerequisites.push(candidate.includeCodeFromIssues ?? []);
+    })
+  );
+  const publish = (number: number, pr: number, commit: string) => {
+    const job = factory.statuses.get(number);
+    if (job?.kind !== 'job') throw new Error('Missing owning job');
+    factory.statuses.set(number, {
+      ...job,
+      publication: { pr, url: `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`, commit },
+    });
+  };
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false })
+    );
+    factory.setIssues([issue(1), issue(2), blockedConsumer]);
+    factory.proposeActions([implementationAction('work-a', 1), implementationAction('work-b', 2)]);
+    await tick();
+    expect([...factory.launches].sort()).toEqual([1, 2]);
+
+    factory.proposeActions([
+      {
+        id: 'stack',
+        kind: 'rebase',
+        reason: 'Stack B on A',
+        dependsOn: ['work-a', 'work-b'],
+        topic: { kind: 'action', id: 'work-b' },
+        destination: { kind: 'action', id: 'work-a' },
+      },
+      {
+        ...implementationAction('consumer', 3, ['stack']),
+        base: { kind: 'action', id: 'stack', issue: 2, includes: [1] },
+      },
+    ]);
+    const extension = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
+    expect(extension.rejected).toEqual([]);
+    expect(extension.additions?.map(({ id }) => id)).toEqual(['stack', 'consumer']);
+    await tick();
+    const actions = () => factory.snapshot().actions;
+    expect(actions()).toMatchObject([
+      { state: 'running' },
+      { state: 'running' },
+      { action: { id: 'stack' }, state: 'queued' },
+      { action: { id: 'consumer' }, state: 'queued' },
+    ]);
+
+    // Subsequent planner cycles have no additions.
+    factory.proposeActions([]);
+    publish(1, 41, headA);
+    await tick();
+    expect(actions()?.find(({ action }) => action.id === 'stack')?.state).toBe('queued');
+
+    publish(2, 42, headB);
+    factory.setObservedBase({ open: true, head: rewritten });
+    await tick();
+    expect(actions()?.find(({ action }) => action.id === 'stack')).toMatchObject({
+      state: 'published',
+      result: { pr: 42, head: rewritten, rebase: { target: 'A', onto: headA } },
+    });
+    expect(factory.launches).toHaveLength(2);
+
+    const job = factory.statuses.get(2);
+    if (job?.kind !== 'job') throw new Error('Missing published job');
+    factory.statuses.set(2, {
+      ...job,
+      intent: { ...job.intent, branch: 'B' },
+      delivery: {
+        stage: 'ci',
+        activity: 'waiting-for-ci',
+        commit: rewritten,
+        ready: false,
+        landed: false,
+        pr: {
+          kind: 'found',
+          url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+          commit: rewritten,
+          ready: false,
+          landed: false,
+          base: 'A',
+        },
+      },
+    });
+    await factory.run((scheduler) =>
+      scheduler.configure({
+        revision: factory.snapshot().controlsRevision ?? factory.snapshot().revision,
+        concurrency: 3,
+        allowance: 3,
+        paused: false,
+      })
+    );
+    await tick();
+    expect(factory.launches).toHaveLength(2);
+
+    const destinationJob = factory.statuses.get(1);
+    if (destinationJob?.kind !== 'job') throw new Error('Missing destination job');
+    factory.statuses.set(1, {
+      ...destinationJob,
+      delivery: { stage: 'ci', commit: headA, ready: true, landed: false },
+    });
+    factory.setAvailableCode(
+      [
+        { issue: 1, pr: 41, commit: headA },
+        { issue: 2, pr: 42, commit: rewritten },
+      ],
+      42
+    );
+    factory.setIssues([
+      issue(1),
+      issue(2),
+      {
+        ...blockedConsumer,
+        blockersReady: true,
+        prerequisite: { base: rewritten, prBase: 'B', evidence: 'Eligible rewritten code' },
+      },
+    ]);
+    await tick();
+    expect(factory.statuses.get(3)).toMatchObject({
+      intent: { base: rewritten, prBase: 'B', basePullRequest: 42 },
+    });
+    expect(factory.snapshot().admissions.find(({ issue }) => issue === 3)).toMatchObject({
+      includeCodeFromIssues: [2, 1],
+    });
+    expect(inspectedPrerequisites).toContainEqual([2, 1]);
+    expect(factory.launches.filter((number) => number === 3)).toHaveLength(1);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each([true, false])(
+  'keeps a no-op rebase publication but rejects it as a new implementation base (CI eligible: %s)',
+  async (ready) => {
+    const head = 'b'.repeat(40);
+    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+    const factory = fixture(
+      undefined,
+      {},
+      {
+        advance: () =>
+          Effect.succeed({
+            kind: 'published',
+            result: {
+              pr: 42,
+              url,
+              branch: 'A',
+              head,
+              previousHead: head,
+              previousTarget: 'main',
+              target: 'main',
+              onto: base,
+              previousChecks: [],
+            },
+          }),
+      }
+    );
+    const consume = (id: string): ImplementationAction => ({
+      ...implementationAction(id, 2, ['unchanged']),
+      base: { kind: 'action', id: 'unchanged', issue: 1 },
+    });
+    const tick = () => factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await factory.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 2, allowance: 2, paused: false })
+      );
+      factory.proposeActions([
+        implementationAction('a', 1),
+        {
+          id: 'unchanged',
+          kind: 'rebase',
+          reason: 'Ensure A targets main',
+          dependsOn: ['a'],
+          topic: { kind: 'action', id: 'a' },
+          destination: { kind: 'branch', branch: 'main' },
+        },
+        consume('consumer'),
+      ]);
+      await tick();
+      const owner = factory.statuses.get(1);
+      if (owner?.kind !== 'job') throw new Error('Missing owning job');
+      factory.statuses.set(1, {
+        ...owner,
+        publication: { pr: 42, url, commit: head },
+        delivery: { stage: 'ci', commit: head, ready, landed: false },
+      });
+      factory.setAvailableCode([{ issue: 1, pr: 42, commit: head }], 42);
+      factory.setIssues([
+        issue(1),
+        { ...issue(2), prerequisite: { base: head, prBase: 'A', evidence: 'Eligible checks' } },
+      ]);
+      factory.proposeActions([]);
+      await tick();
+      expect(factory.snapshot().actions).toMatchObject([
+        { state: 'published', result: { pr: 42, head } },
+        { state: 'published', result: { pr: 42, head } },
+        { state: 'failed', reason: 'Implementation base requires a changed rebase comparison' },
+      ]);
+      expect(factory.launches).toEqual([1]);
+
+      factory.proposeActions([consume('later-consumer')]);
+      const preview = await factory.runtime.runPromise(
+        Effect.flatMap(Plan, (plan) => plan.preview())
+      );
+      expect(preview.rejected).toContainEqual({
+        issue: 0,
+        reason: 'Implementation base requires a changed rebase comparison',
+      });
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it('keeps an uncertain rebase active and replans after a permanent failure', async () => {
+  let failed = false;
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ destination }) => {
+        if (destination.kind === 'branch' && destination.branch === 'unavailable-base') {
+          return failed
+            ? Effect.succeed({ kind: 'failed', reason: 'Destination no longer exists' })
+            : Effect.fail(new Unavailable({ operation: 'observe-rebase', cause: 'offline' }));
+        }
+        return Effect.succeed({ kind: 'pending' });
+      },
+    }
+  );
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 3, allowance: 4, paused: false })
+    );
+    factory.proposeActions([
+      implementationAction('a', 1),
+      implementationAction('b', 2),
+      implementationAction('independent', 4),
+      {
+        id: 'move',
+        kind: 'rebase',
+        reason: 'Move B to the requested base',
+        dependsOn: ['b'],
+        topic: { kind: 'action', id: 'b' },
+        destination: { kind: 'branch', branch: 'unavailable-base' },
+      },
+      {
+        ...implementationAction('consumer', 3, ['move']),
+        base: { kind: 'action', id: 'move', issue: 2 },
+      },
+      {
+        id: 'later-move',
+        kind: 'rebase',
+        reason: 'Move the downstream PR',
+        dependsOn: ['consumer'],
+        topic: { kind: 'action', id: 'consumer' },
+        destination: { kind: 'branch', branch: 'main' },
+      },
+    ]);
+    await tick();
+    for (const [issue, pr] of [
+      [1, 41],
+      [2, 42],
+    ] as const) {
+      const job = factory.statuses.get(issue);
+      if (job?.kind !== 'job') throw new Error('Missing owning job');
+      factory.statuses.set(issue, {
+        ...job,
+        publication: {
+          pr,
+          url: `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`,
+          commit: base,
+        },
+      });
+    }
+    factory.proposeActions([]);
+    await tick();
+    const actions = () => factory.snapshot().actions;
+    expect(actions()).toMatchObject([
+      { state: 'published', result: { pr: 41, head: base } },
+      { state: 'published', result: { pr: 42, head: base } },
+      { action: { id: 'independent' }, state: 'running' },
+      { state: 'queued' },
+      { state: 'queued' },
+      { state: 'queued' },
+    ]);
+
+    failed = true;
+    await tick();
+    expect(actions()).toMatchObject([
+      { state: 'published', result: { pr: 41, head: base } },
+      { state: 'published', result: { pr: 42, head: base } },
+      { action: { id: 'independent' }, state: 'running' },
+      { state: 'failed', reason: 'Destination no longer exists' },
+      { state: 'failed', reason: 'Dependency move failed' },
+      { state: 'failed', reason: 'Dependency move failed' },
+    ]);
+
+    factory.proposeActions([
+      {
+        id: 'replacement',
+        kind: 'rebase',
+        reason: 'Use the two retained publications',
+        dependsOn: ['a', 'b'],
+        topic: { kind: 'action', id: 'b' },
+        destination: { kind: 'action', id: 'a' },
+      },
+      {
+        ...implementationAction('replacement-consumer', 3, ['replacement']),
+        base: { kind: 'action', id: 'replacement', issue: 2 },
+      },
+    ]);
+    const preview = await factory.runtime.runPromise(
+      Effect.flatMap(Plan, (plan) => plan.preview())
+    );
+    expect(preview.additions?.map(({ id }) => id)).toEqual(['replacement', 'replacement-consumer']);
+    expect([...factory.launches].sort()).toEqual([1, 2, 4]);
   } finally {
     await factory.runtime.dispose();
   }

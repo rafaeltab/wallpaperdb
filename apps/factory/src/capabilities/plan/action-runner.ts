@@ -10,12 +10,18 @@ import {
 } from '../job/index.js';
 import type {
   ActionRecord,
+  ConcreteImplementationBase,
   ImplementationAction,
   PublishedActionResult,
   PullInput,
   RebaseAction,
 } from './action-contract.js';
-import { includedIssues, matchesImplementationBase } from './action-plan.js';
+import {
+  changedRebase,
+  includedIssues,
+  matchesImplementationBase,
+  unchangedRebaseBaseReason,
+} from './action-plan.js';
 import type { ManagedRebase, RebaseProgress } from '../rebase/index.js';
 import type { JobPool } from './contract.js';
 
@@ -40,7 +46,10 @@ export interface ActionRunner {
     plan: readonly ActionRecord[],
     progress?: RebaseProgress
   ): Effect.Effect<ActionOutcome | { kind: 'checkpoint'; progress: RebaseProgress }, Unavailable>;
-  resolve(action: ImplementationAction): Effect.Effect<Resolution, Unavailable>;
+  resolve(
+    action: ImplementationAction,
+    plan: readonly ActionRecord[]
+  ): Effect.Effect<Resolution, Unavailable>;
   readPublication(
     action: ImplementationAction
   ): Effect.Effect<PublishedActionResult | undefined, Unavailable>;
@@ -65,8 +74,24 @@ export function actionRunner(
         const receipt = yield* job.readPublication(action.id);
         return receipt && publishedResult(receipt);
       }),
-    resolve: (action: ImplementationAction) =>
+    resolve: (action: ImplementationAction, plan: readonly ActionRecord[]) =>
       Effect.gen(function* () {
+        const reference = action.base;
+        let expected: ConcreteImplementationBase;
+        if (reference.kind !== 'action') {
+          expected = reference;
+        } else {
+          const result = publicationFor(reference.id, plan);
+          if (!result)
+            return {
+              kind: 'failed',
+              reason: 'Published implementation base is unavailable',
+            } as const;
+          if (!changedRebase(result))
+            return { kind: 'failed', reason: unchangedRebaseBaseReason } as const;
+          const { pr, head } = result;
+          expected = { kind: 'pr', pr, head, issue: reference.issue, includes: reference.includes };
+        }
         const includeCodeFromIssues = includedIssues(action);
         const facts = yield* issues.inspect(action.issue, {
           includeCodeFromIssues,
@@ -84,14 +109,14 @@ export function actionRunner(
           } as const;
         if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase) {
           if (
-            action.base.kind === 'pr' &&
-            (yield* implementationBaseSuperseded(issues, action.base.pr, action.base.head))
+            expected.kind === 'pr' &&
+            (yield* implementationBaseSuperseded(issues, expected.pr, expected.head))
           )
             return { kind: 'failed', reason: 'Proposed PR base was superseded' } as const;
           return { kind: 'blocked' } as const;
         }
         const { base, prBase, evidence, pullRequest } = prerequisite;
-        if (!matchesImplementationBase(action.base, prerequisite, selectionBase))
+        if (!matchesImplementationBase(expected, prerequisite, selectionBase))
           return { kind: 'failed', reason: 'Resolved base differs from proposed base' } as const;
         return {
           kind: 'resolved',
@@ -161,9 +186,13 @@ export function actionRunner(
 
 function pullResult(reference: PullInput, plan: readonly ActionRecord[]) {
   if (reference.kind === 'pr') return reference;
-  const found = plan.find((record) => record.action.id === reference.id);
-  if (found?.state !== 'published') return undefined;
-  return { kind: 'pr' as const, pr: found.result.pr, head: found.result.head };
+  const result = publicationFor(reference.id, plan);
+  return result && { kind: 'pr' as const, pr: result.pr, head: result.head };
+}
+
+function publicationFor(id: string, plan: readonly ActionRecord[]) {
+  const record = plan.find(({ action }) => action.id === id);
+  return record?.state === 'published' ? record.result : undefined;
 }
 
 function implementationOutcome(action: ImplementationAction, status: Status): ActionOutcome {

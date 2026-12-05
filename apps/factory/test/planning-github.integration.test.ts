@@ -119,9 +119,11 @@ async function observePrerequisite({
   conclusion,
   ignored = [],
   scenario = 'baseline',
+  returnedPr = 591,
 }: {
   conclusion?: 'SKIPPED' | 'SUCCESS' | 'FAILURE';
   ignored?: readonly string[];
+  returnedPr?: number;
   scenario?:
     | 'baseline'
     | 'repair head'
@@ -224,7 +226,7 @@ async function observePrerequisite({
           };
         revision += 1;
         return {
-          url,
+          url: `https://github.com/rafaeltab/wallpaperdb/pull/${returnedPr}`,
           headRefOid: head,
           headRefName: 'topic',
           baseRefName: 'main',
@@ -293,6 +295,15 @@ it('records raw prerequisite failure names with the start and receipt revisions'
       observedAtRevision: 2,
     },
   ]);
+});
+
+it('blocks a prerequisite without recording CI failures for a mismatched PR URL', async () => {
+  const { readiness, recorded } = await observePrerequisite({
+    conclusion: 'FAILURE',
+    returnedPr: 592,
+  });
+  expect(readiness.blockersReady).toBe(false);
+  expect(recorded).toEqual([]);
 });
 
 it.each(['unchanged', 'later prerequisite', 'ancestry', 'changed parent'] as const)(

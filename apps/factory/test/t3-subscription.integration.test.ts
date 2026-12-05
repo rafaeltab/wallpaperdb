@@ -3,9 +3,10 @@ import { z } from 'zod';
 import { t3Subscription, t3ReadRpc } from '../src/adapters/t3/index.js';
 import { websocketProtocol } from './fixtures/websocket.js';
 
-it('authenticates with a separate bearer credential, applies a chunk before acknowledging it and resumes by cursor', async () => {
+it('resumes by cursor and handles a batch in order, acknowledging each chunk after application', async () => {
   const requests: unknown[] = [];
-  let applied = false;
+  const applied: unknown[] = [];
+  const appliedAtAcknowledgement: number[] = [];
   let applying!: () => void;
   const entered = new Promise<void>((resolve) => {
     applying = resolve;
@@ -13,6 +14,10 @@ it('authenticates with a separate bearer credential, applies a chunk before ackn
   let release!: () => void;
   const publication = new Promise<void>((resolve) => {
     release = resolve;
+  });
+  let firstAcknowledged!: () => void;
+  const firstAcknowledgement = new Promise<void>((resolve) => {
+    firstAcknowledged = resolve;
   });
   let acknowledged!: () => void;
   const completed = new Promise<void>((resolve) => {
@@ -29,11 +34,16 @@ it('authenticates with a separate bearer credential, applies a chunk before ackn
       })
       .parse(raw);
     if (request._tag === 'Ack') {
-      expect(applied).toBe(true);
-      acknowledged();
+      appliedAtAcknowledgement.push(applied.length);
+      if (appliedAtAcknowledgement.length === 1) firstAcknowledged();
+      if (appliedAtAcknowledgement.length === 2) acknowledged();
     }
     if (request._tag === 'Request')
-      send({ _tag: 'Chunk', requestId: request.id, values: [{ kind: 'synchronized' }] });
+      send([
+        { _tag: 'Chunk', requestId: request.id, values: [{ kind: 'synchronized' }] },
+        { _tag: 'Ping' },
+        { _tag: 'Chunk', requestId: request.id, values: [{ kind: 'updated' }] },
+      ]);
   });
   const abort = new AbortController();
   try {
@@ -49,10 +59,13 @@ it('authenticates with a separate bearer credential, applies a chunk before ackn
         },
       ],
       apply: async (_id, values) => {
-        expect(values).toEqual([{ kind: 'synchronized' }]);
-        applying();
-        await publication;
-        applied = true;
+        if (applied.length === 0) {
+          applying();
+          await publication;
+        } else {
+          await firstAcknowledgement;
+        }
+        applied.push(...values);
       },
     });
     await entered;
@@ -65,9 +78,18 @@ it('authenticates with a separate bearer credential, applies a chunk before ackn
       tag: 'orchestration.subscribeThread',
       payload: { threadId: 'managed', afterSequence: 15, requestCompletionMarker: true },
     });
+    expect(applied).toEqual([{ kind: 'synchronized' }, { kind: 'updated' }]);
+    expect(appliedAtAcknowledgement).toEqual([1, 2]);
+    expect(requests.slice(1)).toEqual([
+      { _tag: 'Ack', requestId: 'owner' },
+      { _tag: 'Pong' },
+      { _tag: 'Ack', requestId: 'owner' },
+    ]);
     abort.abort();
     await running;
   } finally {
+    release();
+    firstAcknowledged();
     abort.abort();
     await host.close();
   }
@@ -130,6 +152,60 @@ it('does not acknowledge observations that failed durable application', async ()
       })
     ).rejects.toThrow('could not apply subscription update');
     expect(requests).toHaveLength(1);
+  } finally {
+    abort.abort();
+    await host.close();
+  }
+});
+
+it.each([
+  {
+    name: 'a chunk for an unknown stream',
+    response: { _tag: 'Chunk', requestId: 'other', values: ['unexpected'] },
+    cause: { message: 'Unknown T3 observation stream' },
+  },
+  {
+    name: 'a successful exit for a live subscription',
+    response: {
+      _tag: 'Exit',
+      requestId: 'inventory',
+      exit: { _tag: 'Success', value: 'unexpected' },
+    },
+    cause: {
+      message: 'T3 observation subscription ended',
+      cause: { _tag: 'Success', value: 'unexpected' },
+    },
+  },
+  {
+    name: 'a defect without an exit payload',
+    response: { _tag: 'Defect', requestId: 'inventory', defect: 'controlled failure' },
+    cause: {
+      message: 'T3 observation subscription ended',
+      cause: { _tag: 'Defect', requestId: 'inventory', defect: 'controlled failure' },
+    },
+  },
+])('rejects $name without applying or acknowledging it', async ({ response, cause }) => {
+  const requests: unknown[] = [];
+  let applyCalls = 0;
+  const host = await websocketProtocol((raw, send) => {
+    requests.push(raw);
+    if (z.object({ _tag: z.string() }).parse(raw)._tag === 'Request') send(response);
+  });
+  const abort = new AbortController();
+  try {
+    await expect(
+      t3Subscription({
+        origin: host.origin,
+        token: 'controlled-observer',
+        signal: abort.signal,
+        requests: [{ id: 'inventory', method: 'orchestration.subscribeShell', payload: {} }],
+        apply: async () => {
+          applyCalls += 1;
+        },
+      })
+    ).rejects.toMatchObject({ message: 'T3 observer could not apply subscription update', cause });
+    expect(applyCalls).toBe(0);
+    expect(requests).toEqual([expect.objectContaining({ _tag: 'Request', id: 'inventory' })]);
   } finally {
     abort.abort();
     await host.close();

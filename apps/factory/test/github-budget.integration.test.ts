@@ -531,6 +531,59 @@ it.each([
   })
 );
 
+it('retains only valid rate headers from each response in GitHub failure evidence', async () =>
+  withGithub(async (host, stop) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const reset = 2_000_000_000;
+    const retryAfter = 'x'.repeat(128);
+    const stderr = [
+      '< HTTP/2.0 200',
+      '< x-RateLimit-Resource: graphql  ',
+      '< X-Ratelimit-Remaining: 4900',
+      `< X-Ratelimit-Reset: ${reset}`,
+      '< X-Ratelimit-Remaining: 1e4',
+      '< X-Ratelimit-Reset: 9007199254740992',
+      '',
+      '< X-Ratelimit-Remaining: 0',
+      '< HTTP/2.0 429',
+      `< Retry-After:  ${retryAfter}y  `,
+    ].join('\n');
+    await host.nodeCommand(
+      'gh',
+      `
+      if (process.argv[3] === 'rate_limit') {
+        console.log(JSON.stringify({ resources: { graphql: { limit: 5000, remaining: 5000, reset: ${reset} } } }));
+      } else {
+        process.stderr.write(${JSON.stringify(stderr)});
+        process.exitCode = 1;
+      }
+    `
+    );
+    const requests = githubRequests({
+      project: host.repository,
+      directory: `${host.directory}/state`,
+      signal: stop.signal,
+    });
+    await expect(
+      requests(['api', 'graphql', '-f', 'query=query { viewer { login } }'])
+    ).rejects.toMatchObject({
+      message: 'GitHub request failed',
+      cause: {
+        responses: [
+          {
+            status: 200,
+            resource: 'graphql',
+            remaining: 4900,
+            reset: 2_000_000_000_000,
+            retryAfter: undefined,
+          },
+          { status: 429, resource: undefined, remaining: undefined, reset: undefined, retryAfter },
+        ],
+      },
+    });
+  }));
+
 it('retains successful GitHub output when stderr contains diagnostic-looking text', async () =>
   withGithub(async (host, stop) => {
     await host.nodeCommand(

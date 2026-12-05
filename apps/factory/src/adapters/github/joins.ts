@@ -1506,6 +1506,27 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       !names.includes('landing.json') || landing.safeParse(await read(dir, 'landing.json')).success
     );
   };
+  const confirmBranchPublication = async (operation: Intent, dir: string, signal?: AbortSignal) => {
+    const marker = publishedBranchesName(operation);
+    if (await read(dir, marker)) return true;
+    if (!(await branchComparisonsPublished(operation, signal, true))) return false;
+    // New work may change these refs before the retained CI/registration stage.
+    // Keep the observed publication so later pins do not revive the old writer.
+    await publish(dir, marker, { published: true });
+    return true;
+  };
+  const unreleasedOwnerPublicationPending = async (key: string, signal?: AbortSignal) => {
+    const ownerDir = join(config.directory, key);
+    const repair = writerOwnerRecord.nullable().parse(await read(ownerDir, 'owner.json'));
+    const dir = repair ? join(config.directory, repair.parent) : ownerDir;
+    if (repair && !(await read(dir, `repair-${repair.generation}.json`))) return true;
+    const operation = await effective(dir);
+    if (!operation) {
+      if (!repair && (await unpreparedMaintenanceClaim(key, dir))) return false;
+      return true;
+    }
+    return !(await confirmBranchPublication(operation, dir, signal));
+  };
   const publicationPending = async (branches: readonly string[], signal?: AbortSignal) => {
     const owners = new Set<string>();
     for (const branch of branches) {
@@ -1514,21 +1535,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     }
     for (const key of owners) {
       if (await released(key)) continue;
-      const ownerDir = join(config.directory, key);
-      const repair = writerOwnerRecord.nullable().parse(await read(ownerDir, 'owner.json'));
-      const dir = repair ? join(config.directory, repair.parent) : ownerDir;
-      if (repair && !(await read(dir, `repair-${repair.generation}.json`))) return true;
-      const operation = await effective(dir);
-      if (!operation) {
-        if (!repair && (await unpreparedMaintenanceClaim(key, dir))) continue;
-        return true;
-      }
-      const marker = publishedBranchesName(operation);
-      if (await read(dir, marker)) continue;
-      if (!(await branchComparisonsPublished(operation, signal, true))) return true;
-      // New work may change these refs before the retained CI/registration stage.
-      // Keep the observed publication so later pins do not revive the old writer.
-      await publish(dir, marker, { published: true });
+      if (await unreleasedOwnerPublicationPending(key, signal)) return true;
     }
     return false;
   };

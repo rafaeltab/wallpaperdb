@@ -8214,6 +8214,116 @@ it.each(['same', 'distinct', 'excluded', 'retargeted'] as const)(
   }
 );
 
+it.each([true, false])(
+  'restores an intermediate head from a stopped repair only with verified history (verified: %s)',
+  async (verified) => {
+    const head = 'c'.repeat(40);
+    const intermediate = 'd'.repeat(40);
+    const terminal = 'e'.repeat(40);
+    const attempted = 'E2E Tests';
+    const audit = 'Optional audit';
+    const live = { branch: 'topic', target: 'new-base', head: intermediate };
+    let observation: Effect.Success<ReturnType<CiRepair['observe']>> = {
+      kind: 'failed',
+      head,
+      checks: [attempted],
+    };
+    const run = vi.fn<CiRepair['run']>(() => Effect.succeed('pending'));
+    const f = fixture(undefined, {}, undefined, {
+      observe: () => Effect.sync(() => observation),
+      run,
+    });
+    const tick = () => f.run((scheduler) => scheduler.tick(base));
+    try {
+      await f.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+      );
+      f.setIssues([]);
+      f.proposeActions([]);
+      const state = f.snapshot();
+      const publishedRevision = state.revision + 1;
+      const source = repairSource(head, 'moved', 'main', live.target, base, publishedRevision);
+      const restoredComparison = { pr: 42, url: source.result.url, ...live };
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({ ...state, revision: publishedRevision, actions: [source] })
+        )
+      ).toBe(true);
+      await tick();
+      observation = verified
+        ? { kind: 'failed', head: intermediate, checks: [audit], workerVerified: true }
+        : { kind: 'pending', rawFailure: { head: intermediate, checks: [audit] } };
+      await tick();
+      observation = { kind: 'failed', head: terminal, checks: [attempted], workerVerified: true };
+      run.mockImplementationOnce(() =>
+        Effect.succeed({ kind: 'stopped', attemptedChecks: [attempted] })
+      );
+      await tick();
+      const settled = f.snapshot().actions ?? [];
+      expect(settled.slice(1)).toMatchObject([
+        {
+          state: 'failed',
+          action: { head, dependsOn: ['moved'] },
+          attemptedChecks: [attempted],
+          failedHead: terminal,
+          advancedFailures: [
+            { head: intermediate, checks: [audit], verified },
+            { head: terminal, checks: [attempted], verified: true },
+          ],
+        },
+      ]);
+      const auditEvidence = ciFailureEvidence(settled).find(({ head }) => head === intermediate);
+      expect(auditEvidence).toMatchObject({ pr: 42, head: intermediate, checks: [audit] });
+
+      await f.reopen();
+      run.mockClear();
+      expect(currentCiRepairComparisons(f.snapshot().actions ?? [])).toMatchObject([
+        { ...restoredComparison, head: terminal },
+      ]);
+      observation = { kind: 'superseded', live };
+      await tick();
+
+      const plan = f.snapshot().actions ?? [];
+      expect(currentCiRepairComparisons(plan)).toMatchObject([
+        { ...restoredComparison, head: verified ? intermediate : terminal },
+      ]);
+      expect(ciFailureEvidence(plan)).toContainEqual(auditEvidence);
+      expect(run).not.toHaveBeenCalled();
+      const repair = {
+        id: `repair:42:${intermediate}:${publishedRevision}:2`,
+        kind: 'ci-repair',
+        dependsOn: ['moved'],
+        reason: 'Applicable CI failed after a managed rebase',
+        pr: 42,
+        head: intermediate,
+      };
+      const queued = { state: 'queued', action: repair, failingChecks: [audit] };
+      expect(plan).toMatchObject([
+        { state: 'published', action: { id: 'moved' } },
+        { state: 'failed', action: { head, dependsOn: ['moved'] } },
+        ...(verified ? [queued] : []),
+      ]);
+      if (!verified) return;
+
+      observation = { kind: 'pending', comparisonOpen: true };
+      await tick();
+      expect(f.snapshot().actions?.slice(2)).toMatchObject([queued]);
+      expect(run).not.toHaveBeenCalled();
+
+      observation = { kind: 'failed', head: intermediate, checks: [audit] };
+      await tick();
+      expect(f.snapshot().actions?.slice(2)).toMatchObject([{ ...queued, state: 'running' }]);
+      expect(run).toHaveBeenCalledExactlyOnceWith(
+        repair,
+        expect.objectContaining(restoredComparison),
+        expect.objectContaining({ allowLaunch: true })
+      );
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+
 it('recognizes each verified repair head after restart when the PR returns to an earlier head', async () => {
   const head = 'c'.repeat(40);
   const earlier = 'd'.repeat(40);

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { fileStore, fileScheduleStore } from '../src/adapters/store/index.js';
+import type { StartResult } from '../src/capabilities/job/index.js';
 import { completionFixture } from './fixtures/completion.js';
 
 it.each([undefined, 1000])(
@@ -287,60 +288,79 @@ it.each(['valid', 'cycle', 'invalid'] as const)(
   }
 );
 
-it('retires the old Job with its refund so later observations cannot deliver another handback', async () => {
+async function commitHandbackRelease(directory: string, completed: StartResult) {
+  if (completed.kind !== 'job' || completed.delivery?.handbackRevision === undefined)
+    throw new Error('Missing verified handback authority');
+  const schedule = fileScheduleStore(directory);
+  const admission = {
+    issue: completed.intent.issue,
+    base: completed.intent.base,
+    context: completed.intent.context,
+  };
+  const initial = {
+    revision: 0,
+    concurrency: 1,
+    allowance: 1,
+    paused: false,
+    admissions: [admission],
+  };
+  expect(await Effect.runPromise(schedule.save(initial))).toBe(true);
+  expect(
+    await Effect.runPromise(
+      schedule.save(
+        {
+          ...initial,
+          revision: 1,
+          admissions: [],
+          released: [{ admission, jobId: completed.intent.id }],
+        },
+        [
+          {
+            issue: completed.intent.issue,
+            jobId: completed.intent.id,
+            controlRevision: completed.delivery.handbackRevision,
+          },
+        ]
+      )
+    )
+  ).toBe(true);
+  return { intent: completed.intent, releaseRevision: completed.delivery.handbackRevision + 1 };
+}
+
+it.each([
+  { stage: 'implementation', commit: 'a'.repeat(40) },
+  { stage: 'review', commit: 'b'.repeat(40) },
+])('retires the old Job with its refund during $stage', async ({ stage, commit }) => {
   const directory = await mkdtemp(join(tmpdir(), 'factory-handback-retired-'));
-  const f = await completionFixture(3, fileStore(directory));
+  let f = await completionFixture(3, fileStore(directory));
   try {
+    if (stage === 'review') {
+      f.state({ idle: true, accepted: true });
+      expect(await f.status()).toMatchObject({ delivery: { stage: 'review', commit } });
+    }
     f.state({ idle: true, dependencies: ['758'] });
     await f.status();
     await f.status();
     f.state({ idle: true, handbackVerified: true });
-    const completed = await f.status();
-    if (completed.kind !== 'job' || completed.delivery?.handbackRevision === undefined)
-      throw new Error('Missing verified handback authority');
-    const schedule = fileScheduleStore(directory);
-    const admission = {
-      issue: completed.intent.issue,
-      base: completed.intent.base,
-      context: completed.intent.context,
+    const { intent, releaseRevision } = await commitHandbackRelease(directory, await f.status());
+    const history = {
+      kind: 'job',
+      intent,
+      controlRevision: releaseRevision,
+      execution: { kind: 'absent' },
+      delivery: { stage, commit, activity: 'dependency-handback', active: false, ready: false },
     };
-    const initial = {
-      revision: 0,
-      concurrency: 1,
-      allowance: 1,
-      paused: false,
-      admissions: [admission],
-    };
-    expect(await Effect.runPromise(schedule.save(initial))).toBe(true);
-    expect(
-      await Effect.runPromise(
-        schedule.save(
-          {
-            ...initial,
-            revision: 1,
-            admissions: [],
-            released: [{ admission, jobId: completed.intent.id }],
-          },
-          [
-            {
-              issue: completed.intent.issue,
-              jobId: completed.intent.id,
-              controlRevision: completed.delivery.handbackRevision,
-            },
-          ]
-        )
-      )
-    ).toBe(true);
     f.state({ idle: true, dependencies: ['759'] });
-    expect(await f.status()).toMatchObject({
-      delivery: { activity: 'dependency-handback', active: false },
-    });
-    expect(f.sends.map((request) => request.handback)).toEqual([['758']]);
-    expect(await f.cancel(completed.intent.id)).toEqual({ kind: 'rejected' });
-    expect(await Effect.runPromise(f.store.read())).toMatchObject({
-      id: completed.intent.id,
-      context: admission.context,
-    });
+    expect(await f.status()).toMatchObject(history);
+    expect(f.sends.map((request) => request.handback)).toEqual(
+      stage === 'review' ? [undefined, ['758']] : [['758']]
+    );
+    await f.close();
+    f = await completionFixture(3, fileStore(directory));
+    expect(await f.status()).toMatchObject(history);
+    expect(f.sends).toEqual([]);
+    expect(await f.cancel(intent.id)).toEqual({ kind: 'rejected' });
+    expect(await Effect.runPromise(f.store.read())).toEqual(intent);
   } finally {
     await f.close();
     await rm(directory, { recursive: true, force: true });
@@ -417,15 +437,33 @@ it('retains cycle recovery across restart until explicit reset revalidates the c
     if (blocked.kind !== 'job' || blocked.stageIndex === undefined)
       throw new Error('Missing recovery association');
     const control = await Effect.runPromise(f.store.readControl());
+    const handback = await f.resume({
+      jobId: blocked.intent.id,
+      index: blocked.stageIndex,
+      runId: 'run-2',
+      revision: control.revision,
+      resetReconciliation: true,
+    });
+    expect(handback).toMatchObject({
+      delivery: { activity: 'dependency-handback', active: false },
+    });
     expect(
-      await f.resume({
-        jobId: blocked.intent.id,
-        index: blocked.stageIndex,
-        runId: 'run-2',
-        revision: control.revision,
-        resetReconciliation: true,
-      })
-    ).toMatchObject({ delivery: { activity: 'dependency-handback', active: false } });
+      (await Effect.runPromise(f.store.readControl())).reconciliation?.pending
+    ).toBeUndefined();
+    const { intent, releaseRevision } = await commitHandbackRelease(directory, handback);
+    expect(await f.status()).toMatchObject({
+      kind: 'job',
+      intent,
+      controlRevision: releaseRevision,
+      execution: { kind: 'absent' },
+      delivery: {
+        stage: 'implementation',
+        commit: 'a'.repeat(40),
+        activity: 'dependency-handback',
+        active: false,
+        ready: false,
+      },
+    });
     expect(f.sends).toEqual([]);
   } finally {
     await f.close();

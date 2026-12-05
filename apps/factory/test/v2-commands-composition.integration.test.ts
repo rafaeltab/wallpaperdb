@@ -116,7 +116,11 @@ async function action(running: Running, kind: FactoryV2Command['kind'], target?:
     { timeout: 10000, interval: 40 }
   );
 }
-async function receipt(running: Running, id: string) {
+async function receipt(
+  running: Running,
+  id: string,
+  expected: 'succeeded' | 'rejected' = 'succeeded'
+) {
   const terminal = await vi.waitFor(
     async () => {
       const value = (
@@ -131,7 +135,7 @@ async function receipt(running: Running, id: string) {
   );
   const codes = terminal.reasons.map((reason) => reason.code).join(', ');
   expect(terminal.state, `Command ${id} ended with reason codes: ${codes || 'none'}`).toBe(
-    'succeeded'
+    expected
   );
   return terminal;
 }
@@ -396,6 +400,38 @@ it('reads saved ignored CI checks immediately and after a Factory restart', () =
       expect(
         (await restarted.app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.factory
       ).toMatchObject({ ignoredCiChecks: ['Report diagnostics'] });
+    },
+    {},
+    { paused: true }
+  ));
+
+it('reports oversized ignored CI policy in the rejected command receipt', () =>
+  composed(
+    async ({ running }) => {
+      const configure = {
+        ...(await action(running, 'configure')),
+        commandId: '00000000-0000-4000-8000-000000000093',
+        kind: 'configure',
+        payload: {
+          paused: true,
+          concurrency: { kind: 'unlimited' },
+          admissionAllowance: { kind: 'unlimited' },
+          // Larger than the scheduler's policy budget, within the HTTP request limit.
+          ignoredCiChecks: ['A'.repeat(17000)],
+        },
+      };
+      const response = await running.app.inject({
+        method: 'POST',
+        url: '/api/v2/commands',
+        payload: configure,
+      });
+      expect(response.statusCode, response.body).toBe(202);
+      expect(await receipt(running, configure.commandId, 'rejected')).toMatchObject({
+        result: null,
+        reasons: [
+          { code: 'invalid-ci-rules', message: 'The list of ignored CI check names is too large.' },
+        ],
+      });
     },
     {},
     { paused: true }
@@ -780,10 +816,12 @@ it('retains manual repair across restart and rejects incompatible follow-up stat
           },
         ],
       });
+      const pendingObservation = `${resourcePath}.next`;
       await writeFile(
-        resourcePath,
+        pendingObservation,
         JSON.stringify({ ...prior, status, latestRunId: id, runCount: ordinal })
       );
+      await rename(pendingObservation, resourcePath);
     };
     const recovery = (runId: string) =>
       waitForObservation(async () => {

@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { joinFixture } from './fixtures/join.js';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
@@ -99,7 +100,11 @@ it('validates host configuration before serving and composes the real driving an
           });
         }
       }
-      const running = await startFactory({ ...configuration, FACTORY_HOST: '127.0.0.1' });
+      const running = await startFactory({
+        ...configuration,
+        FACTORY_HOST: '127.0.0.1',
+        FACTORY_T3_CONNECT_ORIGIN: 'https://t3.example.invalid',
+      });
       try {
         const second = await startFactory({ ...configuration, FACTORY_HOST: '127.0.0.1' });
         try {
@@ -120,6 +125,36 @@ it('validates host configuration before serving and composes the real driving an
     await host.cleanup();
   }
 });
+
+it.each([
+  'http://t3.example.invalid',
+  'https://user@t3.example.invalid',
+  'https://:pass@t3.example.invalid',
+  'https://t3.example.invalid/session',
+  'https://t3.example.invalid/?session=some-value',
+  'https://t3.example.invalid/#session',
+])('rejects a T3 browser connection URL that is not a bare HTTPS origin (%s)', async (origin) => {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-connect-origin-'));
+  try {
+    const startup = startFactory({
+      FACTORY_PROJECT: directory,
+      FACTORY_T3_PROJECT_ID: 'project-id',
+      FACTORY_BASE: 'a'.repeat(40),
+      FACTORY_T3_BINARY: join(directory, 'missing-t3'),
+      FACTORY_STATE: join(directory, 'state'),
+      FACTORY_PORT: '0',
+      FACTORY_T3_CONNECT_ORIGIN: origin,
+    }).then((running) => running.close());
+    await expect(startup).rejects.toMatchObject({
+      issues: expect.arrayContaining([
+        expect.objectContaining({ path: ['FACTORY_T3_CONNECT_ORIGIN'] }),
+      ]),
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 it('recovers incomplete implementation checks and then follows implement, review-loop and publish exactly once', async () => {
   const host = await protocol({ origin: true });
   const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };

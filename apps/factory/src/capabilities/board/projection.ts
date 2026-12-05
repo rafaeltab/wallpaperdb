@@ -8,7 +8,7 @@ import { coverageFor } from './coverage.js';
 import { populateIssues } from './issues.js';
 import { populateJobs } from './jobs.js';
 import { populateMaintenance } from './maintenance.js';
-import type { BoardSnapshot, FactoryPlanningState } from './model.js';
+import type { BoardSnapshot, FactoryControl, FactoryPlanningState } from './model.js';
 import { populatePulls } from './pulls.js';
 import { stacks } from './stacks.js';
 import { populateThreads } from './threads.js';
@@ -24,21 +24,7 @@ export function project(input: ScheduleSnapshot, at: string, scopeId: string, cu
   populateCards(context);
   const { tables, details, observed, facts } = context;
   const coverage = coverageFor(tables.issues, facts, input.permissions);
-  const factory = entity({
-    id: 'factory:local' as const,
-    execution: input.state.execution ?? legacyExecutionSettings,
-    ignoredCiChecks: input.state.ignoredCiChecks ?? [],
-    executionCatalog: input.executionCatalog,
-    permissions: input.permissions,
-    paused: input.state.paused,
-    planning: planning(
-      input.planningSafety ?? emptyPlanningSafety,
-      input.threads?.facts?.environmentId
-    ),
-    concurrency: { limit: limit(input.state.concurrency), occupied: capacityOccupied(input) },
-    admission: { limit: limit(input.state.allowance), consumed: input.state.admissions.length },
-    actionIds: [],
-  });
+  const factory = projectFactoryControl(input);
   const topology = stacks(tables, facts?.verifiedPrBases ?? [], observed);
   tables.relationships = topology.relationships;
   tables.stacks = topology.stacks;
@@ -69,6 +55,24 @@ export function project(input: ScheduleSnapshot, at: string, scopeId: string, cu
     planningNoticeTarget: notice ? { id: notice.id, version: notice.version } : null,
     retryTargets,
   };
+}
+
+function projectFactoryControl(input: ScheduleSnapshot): FactoryControl {
+  return entity({
+    id: 'factory:local' as const,
+    execution: input.state.execution ?? legacyExecutionSettings,
+    ignoredCiChecks: input.state.ignoredCiChecks ?? [],
+    executionCatalog: input.executionCatalog,
+    permissions: input.permissions,
+    paused: input.state.paused,
+    planning: planning(
+      input.planningSafety ?? emptyPlanningSafety,
+      input.threads?.facts?.environmentId
+    ),
+    concurrency: { limit: limit(input.state.concurrency), occupied: capacityOccupied(input) },
+    admission: { limit: limit(input.state.allowance), consumed: input.state.admissions.length },
+    actionIds: [],
+  });
 }
 
 function planning(

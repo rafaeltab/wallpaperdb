@@ -2,13 +2,15 @@ import { Effect, Layer, Semaphore } from 'effect';
 import { Reporting, ReportingStore, type ItemObservation } from './contract.js';
 import { jobObservationIsOlder, retainedWaitDelivery } from './ordering.js';
 
+type PendingObservation = { generation: number; item: ItemObservation };
+
 /** Fixed one-second cadence, bounded to 100 distinct pending items. */
 export const ReportingLive = Layer.effect(
   Reporting,
   Effect.gen(function* () {
     const store = yield* ReportingStore;
     const lock = yield* Semaphore.make(1);
-    const pending = new Map<string, { generation: number; item: ItemObservation }>();
+    const pending = new Map<string, PendingObservation>();
     const flush = () =>
       Effect.gen(function* () {
         const batch = [...pending.values()];
@@ -44,29 +46,36 @@ export const ReportingLive = Layer.effect(
               jobObservationIsOlder(previous.item.value, item.value)
             )
               continue;
-            if (
-              !previous ||
-              previous.generation < generation ||
-              (previous.generation === generation && previous.item.sequence < item.sequence)
-            ) {
-              const value =
-                previous?.item.kind === 'job' && item.kind === 'job'
-                  ? {
-                      ...item,
-                      value: {
-                        ...item.value,
-                        delivery: retainedWaitDelivery(previous.item.value, item.value),
-                      },
-                    }
-                  : item;
-              pending.set(id, { generation, item: value });
-            }
+            const replacement = replacementForPending(previous, generation, item);
+            if (replacement !== undefined) pending.set(id, { generation, item: replacement });
             if (pending.size >= 100) yield* flush();
           }
         }).pipe(lock.withPermits(1)),
     } satisfies Reporting;
   })
 );
+
+function replacementForPending(
+  previous: PendingObservation | undefined,
+  generation: number,
+  item: ItemObservation
+): ItemObservation | undefined {
+  const hasAuthority =
+    !previous ||
+    previous.generation < generation ||
+    (previous.generation === generation && previous.item.sequence < item.sequence);
+  if (!hasAuthority) return undefined;
+  return previous?.item.kind === 'job' && item.kind === 'job'
+    ? {
+        ...item,
+        value: {
+          ...item.value,
+          delivery: retainedWaitDelivery(previous.item.value, item.value),
+        },
+      }
+    : item;
+}
+
 function key(item: ItemObservation) {
   return item.kind === 'failure'
     ? `failure:${item.key}`

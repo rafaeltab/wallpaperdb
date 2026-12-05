@@ -36,6 +36,52 @@ interface ManagedIssue {
 }
 export type T3Observations = Awaited<ReturnType<typeof t3Observations>>;
 
+const threadObservationItem = z.object({ kind: z.string() }).passthrough();
+type ThreadObservationItem = z.infer<typeof threadObservationItem>;
+const threadSequence = z.number().int().nonnegative();
+
+function requiresCompleteThreadSnapshot(item: ThreadObservationItem) {
+  return (
+    item.kind === 'snapshot' &&
+    (item.hasMoreHistory === true ||
+      item.turnItemsOmitLocalVisible === true ||
+      item.payloadBudgetExceeded === true)
+  );
+}
+
+type InactivityMetadata = Shell &
+  Required<Pick<Shell, 'blockedOnThreadWait' | 'pendingBackgroundTasks' | 'pullRequests'>>;
+
+function hasInactivityMetadata(meta: Shell | undefined): meta is InactivityMetadata {
+  return (
+    meta !== undefined &&
+    meta.observationMissing !== true &&
+    meta.blockedOnThreadWait !== undefined &&
+    meta.pendingBackgroundTasks !== undefined &&
+    meta.pullRequests !== undefined
+  );
+}
+
+function hasSettledWork(
+  snapshot: ReturnType<typeof observedActivity>,
+  meta: InactivityMetadata,
+  isRoot: boolean,
+  run: string | null
+) {
+  return (
+    meta.latestRunId === snapshot.thread.latestRunId &&
+    meta.activeRunId === null &&
+    (!isRoot || snapshot.thread.latestRunId === run) &&
+    !snapshot.thread.activeRunId &&
+    ['idle', 'completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
+      snapshot.thread.status
+    ) &&
+    !snapshot.thread.pendingRequestCount &&
+    !meta.pendingBackgroundTasks.length &&
+    !snapshot.items.some((item) => ['pending', 'running', 'waiting'].includes(item.status))
+  );
+}
+
 /** Shared local observations. Neither reads nor ownership registration performs external I/O. */
 export async function t3Observations(config: {
   origin: string;
@@ -221,6 +267,31 @@ export async function t3Observations(config: {
             new ObservationUnknown('Unusable managed T3 checkpoint; requesting a snapshot')
           );
         }
+      const prepareThreadUpdate = (
+        item: ThreadObservationItem,
+        current: ThreadState | undefined
+      ) => {
+        if (item.kind === 'snapshot') {
+          const value = projection.parse(item.projection);
+          if (value.thread.id !== id) throw new ObservationUnknown('Mismatched T3 thread snapshot');
+          const sequence = threadSequence.parse(item.snapshotSequence);
+          if (current && sequence < current.sequence)
+            throw new ObservationUnknown('Obsolete T3 snapshot');
+          return { sequence, value };
+        }
+        if (item.kind !== 'event' || !current) {
+          forceSnapshot = true;
+          throw new ObservationUnknown('Unsupported T3 observation');
+        }
+        const sequence = threadSequence.parse(item.sequence);
+        if (sequence <= current.sequence) return undefined;
+        try {
+          return { sequence, value: applyObservedEvent(current.value, item.event) };
+        } catch (error) {
+          forceSnapshot = true;
+          throw error;
+        }
+      };
       await loop(signal, async (credential) => {
         const initial = details.get(id);
         if (initial) initial.ready = false;
@@ -245,7 +316,7 @@ export async function t3Observations(config: {
             ],
             apply: async (_stream, values) => {
               for (const raw of values) {
-                const item = z.object({ kind: z.string() }).passthrough().parse(raw);
+                const item = threadObservationItem.parse(raw);
                 const current = details.get(id);
                 if (item.kind === 'synchronized') {
                   if (!current) throw new ObservationUnknown('No complete T3 thread snapshot');
@@ -253,80 +324,51 @@ export async function t3Observations(config: {
                   forceSnapshot = false;
                   continue;
                 }
-                let next: Projection;
-                let sequence: number;
-                if (item.kind === 'snapshot') {
+                if (requiresCompleteThreadSnapshot(item)) {
+                  const recovered = await run(
+                    Effect.tryPromise({
+                      try: () =>
+                        t3CompleteSnapshot({
+                          origin: config.origin,
+                          token: credential.token,
+                          signal: lifetime(credential, streamSignal),
+                          threadId: id,
+                        }),
+                      catch: (cause) => cause,
+                    }).pipe(Effect.withSpan('factory.t3.observation.history'))
+                  );
+                  const boundedSequence = threadSequence.parse(item.snapshotSequence);
                   if (
-                    item.hasMoreHistory === true ||
-                    item.turnItemsOmitLocalVisible === true ||
-                    item.payloadBudgetExceeded === true
-                  ) {
-                    const recovered = await run(
-                      Effect.tryPromise({
-                        try: () =>
-                          t3CompleteSnapshot({
-                            origin: config.origin,
-                            token: credential.token,
-                            signal: lifetime(credential, streamSignal),
-                            threadId: id,
-                          }),
-                        catch: (cause) => cause,
-                      }).pipe(Effect.withSpan('factory.t3.observation.history'))
-                    );
-                    const boundedSequence = z
-                      .number()
-                      .int()
-                      .nonnegative()
-                      .parse(item.snapshotSequence);
-                    if (
-                      recovered.snapshotSequence < Math.max(boundedSequence, current?.sequence ?? 0)
-                    )
-                      throw new ObservationUnknown('Obsolete complete T3 thread snapshot');
-                    signal.throwIfAborted();
-                    await checkpoint(
-                      `thread:${id}`,
-                      revision,
-                      recovered.snapshotSequence,
-                      recovered.projection
-                    );
-                    revision++;
-                    details.set(id, {
-                      revision,
-                      sequence: recovered.snapshotSequence,
-                      value: recovered.projection,
-                      ready: false,
-                    });
-                    forceSnapshot = false;
-                    // Reconnect at the recovered cursor. The bounded stream's marker
-                    // cannot prove that the replacement snapshot has synchronized.
-                    streamStop.abort();
-                    return;
-                  }
-                  next = projection.parse(item.projection);
-                  if (next.thread.id !== id)
-                    throw new ObservationUnknown('Mismatched T3 thread snapshot');
-                  sequence = z.number().int().nonnegative().parse(item.snapshotSequence);
-                  if (current && sequence < current.sequence)
-                    throw new ObservationUnknown('Obsolete T3 snapshot');
-                } else if (item.kind === 'event' && current) {
-                  sequence = z.number().int().nonnegative().parse(item.sequence);
-                  if (sequence <= current.sequence) continue;
-                  try {
-                    next = applyObservedEvent(current.value, item.event);
-                  } catch (error) {
-                    forceSnapshot = true;
-                    throw error;
-                  }
-                } else {
-                  forceSnapshot = true;
-                  throw new ObservationUnknown('Unsupported T3 observation');
+                    recovered.snapshotSequence < Math.max(boundedSequence, current?.sequence ?? 0)
+                  )
+                    throw new ObservationUnknown('Obsolete complete T3 thread snapshot');
+                  signal.throwIfAborted();
+                  await checkpoint(
+                    `thread:${id}`,
+                    revision,
+                    recovered.snapshotSequence,
+                    recovered.projection
+                  );
+                  revision++;
+                  details.set(id, {
+                    revision,
+                    sequence: recovered.snapshotSequence,
+                    value: recovered.projection,
+                    ready: false,
+                  });
+                  forceSnapshot = false;
+                  // Reconnect at the recovered cursor. The bounded stream's marker
+                  // cannot prove that the replacement snapshot has synchronized.
+                  streamStop.abort();
+                  return;
                 }
-                await checkpoint(`thread:${id}`, revision, sequence, next);
+                const update = prepareThreadUpdate(item, current);
+                if (!update) continue;
+                await checkpoint(`thread:${id}`, revision, update.sequence, update.value);
                 revision++;
                 details.set(id, {
                   revision,
-                  sequence,
-                  value: next,
+                  ...update,
                   ready: current?.ready ?? false,
                 });
               }
@@ -359,6 +401,17 @@ export async function t3Observations(config: {
     }
     return roots;
   };
+  const lineageFor = (root: string) => {
+    const owners = new Set([root]);
+    let size: number;
+    do {
+      size = owners.size;
+      for (const item of metadata.values())
+        if (item.lineage.parentThreadId && owners.has(item.lineage.parentThreadId))
+          owners.add(item.id);
+    } while (size !== owners.size);
+    return owners;
+  };
   const select = () => {
     const roots = new Set(retained);
     for (const group of managed.values()) for (const id of issueRoots(group)) roots.add(id);
@@ -372,13 +425,7 @@ export async function t3Observations(config: {
     const next = new Map<string, Set<string>>();
     const all = new Set<string>();
     for (const root of roots) {
-      const owners = new Set([root]);
-      for (let size = -1; size !== owners.size; ) {
-        size = owners.size;
-        for (const item of metadata.values())
-          if (item.lineage.parentThreadId && owners.has(item.lineage.parentThreadId))
-            owners.add(item.id);
-      }
+      const owners = lineageFor(root);
       next.set(root, owners);
       for (const id of owners) {
         all.add(id);
@@ -396,6 +443,87 @@ export async function t3Observations(config: {
     metadataReady = false;
     let staged: Map<string, Shell> | undefined;
     let sequence = metadataSequence;
+    const updateSequence = z.number().int().nonnegative();
+    const inventoryItem = z.object({ kind: z.string() }).passthrough();
+
+    const stageRow = (rows: Map<string, Shell>, row: Shell, incoming: number) => {
+      if (incoming < (metadataVersions.get(row.id) ?? -1)) return;
+      rows.set(row.id, row);
+      metadataVersions.set(row.id, incoming);
+    };
+    const stageSnapshot = (item: z.infer<typeof inventoryItem>) => {
+      if (item.resolvedRepositoryIdentityRoots !== undefined) return false;
+      const snapshot = z
+        .object({
+          snapshotSequence: updateSequence,
+          threads: z.array(shell),
+          archivedThreads: z.array(shell),
+        })
+        .parse(item.snapshot);
+      if (snapshot.snapshotSequence < metadataSequence)
+        throw new ObservationUnknown('Obsolete T3 inventory');
+      staged = new Map(metadata);
+      const rows = [...snapshot.threads, ...snapshot.archivedThreads];
+      const present = new Set(rows.map((row) => row.id));
+      for (const row of metadata.values()) {
+        if (!present.has(row.id) && row.archivedAt == null)
+          stageRow(staged, { ...row, observationMissing: true }, snapshot.snapshotSequence);
+      }
+      for (const row of rows) stageRow(staged, row, snapshot.snapshotSequence);
+      sequence = snapshot.snapshotSequence;
+      return true;
+    };
+    const stageUpdate = (item: z.infer<typeof inventoryItem>) => {
+      const update = shell.parse(item.thread);
+      const incoming = updateSequence.parse(item.sequence);
+      if (incoming <= sequence) return false;
+      staged ??= new Map(metadata);
+      stageRow(staged, update, incoming);
+      sequence = incoming;
+      return true;
+    };
+    const stageRemoval = async (item: z.infer<typeof inventoryItem>) => {
+      const incoming = updateSequence.parse(item.sequence);
+      if (incoming <= sequence) return false;
+      // The installed shell reports archived changes as active removals.
+      // Refine that identity through metadata, never an unrelated transcript.
+      const id = z.string().parse(item.threadId);
+      const family = z.object({ snapshotSequence: updateSequence, threads: z.array(shell) }).parse(
+        await t3ReadRpc({
+          origin: config.origin,
+          token: credential.token,
+          signal: lifetime(credential, stop.signal),
+          method: 'orchestration.getThreadFamily',
+          payload: { threadId: id },
+        })
+      );
+      staged ??= new Map(metadata);
+      const removed = metadata.get(id);
+      if (removed && !family.threads.some((row) => row.id === id))
+        stageRow(staged, { ...removed, observationMissing: true }, incoming);
+      for (const row of family.threads) stageRow(staged, row, family.snapshotSequence);
+      sequence = incoming;
+      return true;
+    };
+    const advanceProject = (item: z.infer<typeof inventoryItem>) => {
+      const incoming = updateSequence.parse(item.sequence);
+      if (incoming <= sequence) return false;
+      sequence = incoming;
+      return true;
+    };
+    const stageItem = (item: z.infer<typeof inventoryItem>) => {
+      switch (item.kind) {
+        case 'snapshot':
+          return stageSnapshot(item);
+        case 'thread.updated':
+          return stageUpdate(item);
+        case 'project.updated':
+        case 'project.removed':
+          return advanceProject(item);
+        default:
+          throw new ObservationUnknown('Unsupported T3 inventory update');
+      }
+    };
     try {
       await t3Subscription({
         origin: config.origin,
@@ -416,96 +544,14 @@ export async function t3Observations(config: {
             let changed = false;
             let synchronized = metadataReady;
             for (const raw of values) {
-              const item = z.object({ kind: z.string() }).passthrough().parse(raw);
-              if (item.kind === 'snapshot') {
-                if (item.resolvedRepositoryIdentityRoots !== undefined) continue;
-                const snapshot = z
-                  .object({
-                    snapshotSequence: z.number().int().nonnegative(),
-                    threads: z.array(shell),
-                    archivedThreads: z.array(shell),
-                  })
-                  .parse(item.snapshot);
-                if (snapshot.snapshotSequence < metadataSequence)
-                  throw new ObservationUnknown('Obsolete T3 inventory');
-                staged = new Map(metadata);
-                const present = new Set(
-                  [...snapshot.threads, ...snapshot.archivedThreads].map((row) => row.id)
-                );
-                for (const row of metadata.values())
-                  if (
-                    !present.has(row.id) &&
-                    row.archivedAt == null &&
-                    snapshot.snapshotSequence >= (metadataVersions.get(row.id) ?? -1)
-                  ) {
-                    staged.set(row.id, { ...row, observationMissing: true });
-                    metadataVersions.set(row.id, snapshot.snapshotSequence);
-                  }
-                for (const row of [...snapshot.threads, ...snapshot.archivedThreads]) {
-                  if (snapshot.snapshotSequence >= (metadataVersions.get(row.id) ?? -1)) {
-                    staged.set(row.id, row);
-                    metadataVersions.set(row.id, snapshot.snapshotSequence);
-                  }
-                }
-                sequence = snapshot.snapshotSequence;
-                changed = true;
-              } else if (item.kind === 'synchronized') {
+              const item = inventoryItem.parse(raw);
+              if (item.kind === 'synchronized') {
                 synchronized = true;
-              } else if (item.kind === 'thread.updated') {
-                const update = shell.parse(item.thread);
-                const incoming = z.number().int().nonnegative().parse(item.sequence);
-                if (incoming <= sequence) continue;
-                staged ??= new Map(metadata);
-                if (incoming >= (metadataVersions.get(update.id) ?? -1)) {
-                  staged.set(update.id, update);
-                  metadataVersions.set(update.id, incoming);
-                }
-                sequence = incoming;
-                changed = true;
               } else if (item.kind === 'thread.removed') {
-                // The installed shell reports archived changes as active removals.
-                // Refine that identity through metadata, never an unrelated transcript.
-                const incoming = z.number().int().nonnegative().parse(item.sequence);
-                if (incoming > sequence) {
-                  const family = z
-                    .object({
-                      snapshotSequence: z.number().int().nonnegative(),
-                      threads: z.array(shell),
-                    })
-                    .parse(
-                      await t3ReadRpc({
-                        origin: config.origin,
-                        token: credential.token,
-                        signal: lifetime(credential, stop.signal),
-                        method: 'orchestration.getThreadFamily',
-                        payload: { threadId: z.string().parse(item.threadId) },
-                      })
-                    );
-                  staged ??= new Map(metadata);
-                  const removed = metadata.get(z.string().parse(item.threadId));
-                  if (
-                    removed &&
-                    !family.threads.some((row) => row.id === removed.id) &&
-                    incoming >= (metadataVersions.get(removed.id) ?? -1)
-                  ) {
-                    staged.set(removed.id, { ...removed, observationMissing: true });
-                    metadataVersions.set(removed.id, incoming);
-                  }
-                  for (const row of family.threads)
-                    if (family.snapshotSequence >= (metadataVersions.get(row.id) ?? -1)) {
-                      staged.set(row.id, row);
-                      metadataVersions.set(row.id, family.snapshotSequence);
-                    }
-                  sequence = incoming;
-                  changed = true;
-                }
-              } else if (item.kind === 'project.updated' || item.kind === 'project.removed') {
-                const incoming = z.number().int().nonnegative().parse(item.sequence);
-                if (incoming > sequence) {
-                  sequence = incoming;
-                  changed = true;
-                }
-              } else throw new ObservationUnknown('Unsupported T3 inventory update');
+                changed = (await stageRemoval(item)) || changed;
+              } else {
+                changed = stageItem(item) || changed;
+              }
             }
             if (changed || staged) {
               const next = staged ?? new Map(metadata);
@@ -590,23 +636,7 @@ export async function t3Observations(config: {
       if (!value?.ready) return undefined;
       const snapshot = activity(owner);
       const meta = metadata.get(owner);
-      if (
-        !meta ||
-        meta.observationMissing === true ||
-        meta.blockedOnThreadWait === undefined ||
-        meta.pendingBackgroundTasks === undefined ||
-        meta.pullRequests === undefined ||
-        meta.latestRunId !== snapshot.thread.latestRunId ||
-        meta.activeRunId !== null ||
-        (owner === id && snapshot.thread.latestRunId !== run) ||
-        snapshot.thread.activeRunId ||
-        !['idle', 'completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-          snapshot.thread.status
-        ) ||
-        snapshot.thread.pendingRequestCount ||
-        meta.pendingBackgroundTasks.length ||
-        snapshot.items.some((item) => ['pending', 'running', 'waiting'].includes(item.status))
-      )
+      if (!hasInactivityMetadata(meta) || !hasSettledWork(snapshot, meta, owner === id, run))
         return undefined;
       sequence = Math.max(sequence, value.sequence);
       rows.push(meta);

@@ -190,6 +190,7 @@ it('pauses after three distinct automatic model deadlines and retains their dura
     });
     const notice = board.meta.factory.planning.notice;
     expect(notice.failures).toHaveLength(3);
+    expect(notice.createdAt).toBe(notice.failures[0].failedAt);
     expect(
       new Set(notice.failures.map((failure: { attemptId: string }) => failure.attemptId)).size
     ).toBe(3);

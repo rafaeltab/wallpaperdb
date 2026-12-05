@@ -11,6 +11,25 @@ export interface RateResponse {
   oauthScopes?: { repo: boolean; publicRepo: boolean; project: boolean };
 }
 
+function applyRateHeader(response: RateResponse, name: string, text: string): void {
+  if (name === 'x-ratelimit-resource') response.resource = text;
+  else if (name === 'retry-after') response.retryAfter = text.slice(0, 128);
+  else if (name === 'x-oauth-scopes' && text) {
+    const scopes = text.split(',').map((scope) => scope.trim());
+    response.oauthScopes = {
+      repo: scopes.includes('repo'),
+      publicRepo: scopes.includes('public_repo'),
+      project: scopes.includes('project'),
+    };
+  } else if (/^\d+$/.test(text)) {
+    const number = Number(text);
+    if (!Number.isSafeInteger(number)) return;
+    if (name === 'x-ratelimit-limit') response.limit = number;
+    else if (name === 'x-ratelimit-remaining') response.remaining = number;
+    else if (name === 'x-ratelimit-reset') response.reset = number * 1000;
+  }
+}
+
 /** Debug traffic is streamed through a bounded header allowlist. Bodies and credentials are discarded. */
 export function requestProcess(project: string, args: readonly string[], signal: AbortSignal) {
   return new Promise<{
@@ -70,24 +89,7 @@ export function requestProcess(project: string, args: readonly string[], signal:
         headers = undefined;
         return;
       }
-      const name = header[1].toLowerCase(),
-        text = header[2].trim();
-      if (name === 'x-ratelimit-resource') headers.resource = text;
-      else if (name === 'retry-after') headers.retryAfter = text.slice(0, 128);
-      else if (name === 'x-oauth-scopes' && text) {
-        const scopes = text.split(',').map((scope) => scope.trim());
-        headers.oauthScopes = {
-          repo: scopes.includes('repo'),
-          publicRepo: scopes.includes('public_repo'),
-          project: scopes.includes('project'),
-        };
-      } else if (/^\d+$/.test(text)) {
-        const number = Number(text);
-        if (!Number.isSafeInteger(number)) return;
-        if (name === 'x-ratelimit-limit') headers.limit = number;
-        else if (name === 'x-ratelimit-remaining') headers.remaining = number;
-        else if (name === 'x-ratelimit-reset') headers.reset = number * 1000;
-      }
+      applyRateHeader(headers, header[1].toLowerCase(), header[2].trim());
     };
     child.stderr.on('data', (chunk: Buffer) => {
       for (const character of chunk.toString('utf8')) {

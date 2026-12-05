@@ -5,8 +5,9 @@ import { expect, it } from 'vitest';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 import { gitRebaseSource } from '../src/adapters/git/index.js';
-import { t3RebaseResolver } from '../src/adapters/t3/index.js';
+import { t3RebaseResolver, t3Restacker } from '../src/adapters/t3/index.js';
 import { managedRebase, type RebaseProgress } from '../src/capabilities/rebase/index.js';
+import { publisher, readRecord } from '../src/platform/index.js';
 
 const fixture = async (options: Parameters<typeof joinFixture>[0] = {}) => {
   const f = await joinFixture({
@@ -159,24 +160,66 @@ it.each([
   }
 );
 
-it('settles a cancelled managed worker while Git is stopped at a conflict', async () => {
+it.each(['merge', 'apply'])(
+  'settles a cancelled managed worker during a %s rebase',
+  async (backend) => {
+    const f = await persistentFixture({ conflict: true, restack: { outcome: 'COMPLEX' } });
+    try {
+      f.git('config', 'rebase.backend', backend);
+      await configure(f, {
+        stopManagedRebaseAtConflict: true,
+        recoveryStatus: 'cancelled',
+      });
+      const { source, rebase, request, checkpoint } = managedConflictOperation(f);
+      const conflict = await checkpoint(await checkpoint());
+      expect(await Effect.runPromise(rebase.advance(request, conflict))).toMatchObject({
+        kind: 'failed',
+        reason: expect.stringContaining('Recovery cancelled'),
+      });
+      const {
+        state: { thread },
+      } = await worker(f);
+      expect(f.git('-C', thread.worktreePath, 'branch', '--show-current')).toBe('');
+      const headName = f.git(
+        '-C',
+        thread.worktreePath,
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-path',
+        `rebase-${backend}/head-name`
+      );
+      expect((await readFile(headName, 'utf8')).trim()).toBe(`refs/heads/${thread.branch}`);
+      expect(f.git('-C', thread.worktreePath, 'ls-files', '-u')).toContain('shared.txt');
+      expect(await Effect.runPromise(source.remoteHead('C'))).toBe(f.c);
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it('keeps cancellation pending while the worktree is detached outside a rebase', async () => {
   const f = await persistentFixture({ conflict: true, restack: { outcome: 'COMPLEX' } });
   try {
-    const settings = JSON.parse(await readFile(f.host.configFile, 'utf8'));
-    await f.host.save({
-      ...settings,
-      stopManagedRebaseAtConflict: true,
-      recoveryStatus: 'cancelled',
-    });
+    await configure(f, { stopManagedRebaseAtConflict: true, recoveryStatus: 'running' });
     const { source, rebase, request, checkpoint } = managedConflictOperation(f);
     const conflict = await checkpoint(await checkpoint());
-    expect(await Effect.runPromise(rebase.advance(request, conflict))).toMatchObject({
+    expect(await Effect.runPromise(rebase.advance(request, conflict))).toEqual({ kind: 'pending' });
+    const { path, state } = await worker(f);
+    const { branch, worktreePath } = state.thread;
+    f.git('-C', worktreePath, 'rebase', '--abort');
+    f.git('-C', worktreePath, 'switch', '--detach', branch);
+    state.thread.status = 'cancelled';
+    await writeFile(path, JSON.stringify(state));
+
+    expect(await Effect.runPromise(rebase.advance(request, conflict))).toEqual({ kind: 'pending' });
+    f.git('-C', worktreePath, 'switch', branch);
+    expect(await Effect.runPromise(rebase.advance(request, conflict))).toEqual({
       kind: 'failed',
       reason: expect.stringContaining('Recovery cancelled'),
     });
-    const { thread } = JSON.parse(await readFile(join(f.host.directory, 'restacker.json'), 'utf8'));
-    expect(f.git('-C', thread.worktreePath, 'branch', '--show-current')).toBe('');
-    expect(f.git('-C', thread.worktreePath, 'ls-files', '-u')).toContain('shared.txt');
+    const calls = await f.host.calls();
+    expect(calls.filter((call) => call.args[1] === 'start')).toHaveLength(1);
+    expect(calls.filter((call) => call.args[1] === 'send')).toHaveLength(0);
     expect(await Effect.runPromise(source.remoteHead('C'))).toBe(f.c);
   } finally {
     await f.close();
@@ -316,6 +359,232 @@ const prepare = (f: Awaited<ReturnType<typeof joinFixture>>) =>
   Effect.runPromise(f.reopen().prepare?.(5) ?? Effect.void);
 const recoveries = (f: Awaited<ReturnType<typeof joinFixture>>) =>
   Effect.runPromise(f.reopen().recoveries?.() ?? Effect.succeed([]));
+
+function journaledRestack(f: Awaited<ReturnType<typeof persistentFixture>>) {
+  const directory = join(f.host.directory, 'recovery-journal');
+  const journal = {
+    read: (name: string) => readRecord(directory, name),
+    write: publisher(directory),
+  };
+  const open = (storage = journal) =>
+    t3Restacker(
+      {
+        ...f.host.mcp,
+        binary: f.host.binary,
+        project: f.host.repository,
+        projectId: 'project-id',
+      },
+      {
+        id: 'ace104',
+        issue: 4,
+        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
+        oldHead: f.c,
+        parent: f.git('rev-parse', 'A'),
+        onto: f.d,
+        context: '',
+      },
+      storage
+    );
+  return { journal, open };
+}
+
+it('binds the winning worker without launching when a competing caller claims the restack', async () => {
+  const f = await persistentFixture({
+    inProcess: true,
+    conflict: true,
+    restack: { outcome: 'SIMPLE' },
+  });
+  try {
+    const { journal, open } = journaledRestack(f);
+    const competing = open();
+    const losing = open({
+      ...journal,
+      write: async (name, value) => {
+        if (name === 'launch.json') {
+          expect(await Effect.runPromise(competing.resolve())).toMatchObject({
+            threadId: 'restacker',
+            bindingAvailable: true,
+          });
+          expect(await journal.write(name, value)).toBe(false);
+          return false;
+        }
+        return journal.write(name, value);
+      },
+    });
+    expect(await Effect.runPromise(losing.resolve())).toMatchObject({
+      threadId: 'restacker',
+      bindingAvailable: true,
+    });
+    expect(await journal.read('worker.json')).toMatchObject({ threadId: 'restacker' });
+    const starts = (await f.host.calls()).filter(
+      (call) => call.binary === 't3' && call.args[1] === 'start'
+    );
+    expect(starts).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('keeps the first recorded worker when another worker wins the initial journal write', async () => {
+  const f = await persistentFixture({ conflict: true, restack: { outcome: 'SIMPLE' } });
+  try {
+    const { journal, open } = journaledRestack(f);
+    const winner = { threadId: 'earlier-worker' };
+    const losingRestack = open({
+      ...journal,
+      write: async (name, value) => {
+        if (name === 'worker.json') expect(await journal.write(name, winner)).toBe(true);
+        return journal.write(name, value);
+      },
+    });
+
+    expect(await Effect.runPromise(losingRestack.resolve())).toMatchObject({
+      phase: 'manual-recovery',
+      threadId: winner.threadId,
+      bindingAvailable: false,
+      progress: expect.stringContaining('owning worker changed'),
+    });
+    expect(await journal.read('worker.json')).toEqual(winner);
+    const calls = await f.host.calls();
+    expect(calls.filter((call) => call.args[1] === 'start')).toHaveLength(1);
+    expect(calls.filter((call) => call.args[1] === 'send')).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it.each([
+  { reply: 'before', kind: 'state', reason: 'Reconcile the inconsistent current recovery state.' },
+  { reply: 'after', kind: 'migration', reason: 'Migrate once to version 1.' },
+])(
+  'uses only replies after the last exact recovery instruction: $reply',
+  async ({ reply, kind, reason }) => {
+    const f = await persistentFixture({
+      inProcess: true,
+      conflict: true,
+      restack: { outcome: 'SIMPLE' },
+    });
+    try {
+      await configure(f, { recoveryStatus: 'running' });
+      const { journal, open } = journaledRestack(f);
+      await Effect.runPromise(open().resolve());
+      const { path, state } = await worker(f);
+      const instruction = { role: 'user', text: 'Factory instruction ace104:resolve.' };
+      const legacy = {
+        role: 'assistant',
+        runId: 'resolve-run',
+        text: JSON.stringify({ operation: 'ace104', commit: state.head, outcome: 'incomplete' }),
+      };
+      state.messages = [
+        instruction,
+        ...(reply === 'before' ? [legacy] : []),
+        instruction,
+        ...(reply === 'after' ? [legacy] : []),
+        { ...instruction, role: 'assistant', runId: 'resolve-run' },
+        { role: 'user', text: 'Factory instruction ace104:resolve' },
+        { role: 'user', text: 'Factory instruction ace104:review.' },
+      ];
+      state.thread.status = 'completed';
+      await writeFile(`${path}.next`, JSON.stringify(state));
+      await rename(`${path}.next`, path);
+      await configure(f, { recoveryStatus: 'completed' });
+
+      await Effect.runPromise(open().resolve());
+      expect(await journal.read('reconciliation-1.json')).toMatchObject({
+        phase: 'resolve',
+        kind,
+        threadId: 'restacker',
+        runId: 'resolve-run',
+      });
+      const sends = (await f.host.calls()).filter((call) => call.args[1] === 'send');
+      expect(sends.map((call) => call.args[2])).toEqual(['restacker']);
+      expect(sends[0]?.args[3]).toContain(reason);
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it('delivers the persisted reconciliation intention after losing a competing reservation', async () => {
+  const f = await persistentFixture({
+    conflict: true,
+    restack: { outcome: 'SIMPLE', stale: true, resolveRunCount: 22, resolveOrdinal: 7 },
+  });
+  try {
+    const { journal, open } = journaledRestack(f);
+    const intention = 'reconciliation-1.json';
+    const winner = {
+      index: 1,
+      phase: 'resolve',
+      kind: 'migration',
+      attempts: 0,
+      migrated: true,
+      threadId: 'restacker',
+      runId: 'resolve-run',
+      ordinal: 7,
+      progress: 'Migrating recovery response to version 1',
+    };
+    const losingRestack = open({
+      ...journal,
+      write: async (name, value) => {
+        if (name === intention) expect(await journal.write(name, winner)).toBe(true);
+        return journal.write(name, value);
+      },
+    });
+
+    expect(await Effect.runPromise(losingRestack.resolve())).toMatchObject({
+      phase: 'resolving',
+      progress: winner.progress,
+    });
+    expect(await journal.read(intention)).toEqual(winner);
+    expect(await journal.read('reconciliation-send-1.json')).toEqual(winner);
+    const sends = (await f.host.calls()).filter((call) => call.args[1] === 'send');
+    expect(sends.map((call) => call.args[2])).toEqual(['restacker']);
+    expect(sends[0]?.args[3]).toContain(
+      'Restack reconciliation ace104:1. Your response format is obsolete or unsupported.'
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('keeps the send claim without delivering after cancellation and reopen', async () => {
+  const f = await persistentFixture({
+    conflict: true,
+    restack: { outcome: 'SIMPLE', stale: true },
+  });
+  try {
+    const { journal, open } = journaledRestack(f);
+    const claim = 'reconciliation-send-1.json';
+    const interrupted = open({
+      ...journal,
+      write: async (name, value) => {
+        const written = await journal.write(name, value);
+        if (written && name === claim) {
+          const { state } = await worker(f);
+          await journal.write('cancelled.json', {
+            threadId: state.thread.threadId,
+            runId: state.thread.latestRunId,
+          });
+        }
+        return written;
+      },
+    });
+    await Effect.runPromise(interrupted.resolve());
+    const retained = await journal.read(claim);
+    expect(retained).toEqual(await journal.read('reconciliation-1.json'));
+    expect(retained).toMatchObject({ index: 1, kind: 'state', runId: 'resolve-run' });
+    expect(await Effect.runPromise(open().resolve())).toMatchObject({
+      phase: 'manual-recovery',
+      active: false,
+    });
+    expect(await journal.read(claim)).toEqual(retained);
+    expect(await journal.read('reconciliation-2.json')).toBeNull();
+    expect((await f.host.calls()).filter((call) => call.args[1] === 'send')).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
 
 it.each([true, false])(
   'validates a combined recovery classification and receipt without accepting incomplete checks: %s',
@@ -964,6 +1233,28 @@ it.each([false, true])(
       );
       await prepare(f);
       await expect(prepare(f)).rejects.toMatchObject({ _tag: 'Unavailable' });
+      if (delivered) {
+        const { path, state } = await worker(f);
+        const [instruction, ...replies] = state.messages;
+        // Keep the fresh review receipt and present the prompt as an assistant echo.
+        await writeFile(
+          path,
+          JSON.stringify({
+            ...state,
+            messages: [{ ...instruction, role: 'assistant' }, ...replies],
+          })
+        );
+        await prepare(f);
+        expect(await recoveries(f)).toContainEqual(
+          expect.objectContaining({
+            phase: 'reviewing',
+            classification: 'SIMPLE',
+            progress: 'Recovery review delivery pending reconciliation',
+          })
+        );
+        expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(false);
+        await writeFile(path, JSON.stringify(state));
+      }
       for (let n = 0; n < 3; n++) await prepare(f);
       expect((await Effect.runPromise(f.reopen().inspect(5))).blockersReady).toBe(delivered);
       expect((await f.host.calls()).filter((c) => c.args[1] === 'send')).toHaveLength(1);

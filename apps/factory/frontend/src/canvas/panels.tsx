@@ -12,7 +12,15 @@ import type { Factory } from './use-factory.js';
 import { CommandFeedback } from './feedback.js';
 import { planningResumeBlocked } from './planning-notice.js';
 import { ExecutionControls, ExecutionSummary, inheritedExecution } from './execution-controls.js';
-import { type Board, type Issue, subject, title, metadataIssue, issueIds } from './model.js';
+import {
+  type Board,
+  type Issue,
+  type PullRequest,
+  subject,
+  title,
+  metadataIssue,
+  issueIds,
+} from './model.js';
 import { IgnoredCiChecks } from './ignored-ci-checks.js';
 import {
   Checks,
@@ -97,6 +105,33 @@ export function ActionButton({
     </button>
   );
 }
+function controlsSubmission({
+  board,
+  base,
+  baseScope,
+  paused,
+  commandsBlocked,
+}: {
+  board: Board;
+  base: Board['meta']['factory'];
+  baseScope: Board['scopeId'];
+  paused: boolean;
+  commandsBlocked: boolean;
+}) {
+  const stale = baseScope !== board.scopeId || base.version !== board.meta.factory.version;
+  const planningBlocked = planningResumeBlocked(board);
+  const resumeBlocked = planningBlocked && !paused;
+  const action = base.actionIds
+    .map((id) => board.entities.actions[id])
+    .find((a) => a?.kind === 'configure');
+  const submitAction = stale || resumeBlocked ? undefined : action;
+  return {
+    stale,
+    planningBlocked,
+    submitAction,
+    applyDisabled: submitAction?.availability.state !== 'available' || commandsBlocked,
+  };
+}
 export function Controls({
   board,
   factory,
@@ -131,11 +166,13 @@ export function Controls({
     base.admission.limit.kind === 'limited' ? String(base.admission.limit.maximum) : ''
   );
   const [error, setError] = useState('');
-  const stale = baseScope !== board.scopeId || base.version !== board.meta.factory.version;
-  const resumeBlocked = planningResumeBlocked(board) && !paused;
-  const action = base.actionIds
-    .map((id) => board.entities.actions[id])
-    .find((a) => a?.kind === 'configure');
+  const { stale, planningBlocked, submitAction, applyDisabled } = controlsSubmission({
+    board,
+    base,
+    baseScope,
+    paused,
+    commandsBlocked: factory.commandsBlocked,
+  });
   return (
     <Panel name="Factory controls" close={close} feedback={<CommandFeedback factory={factory} />}>
       {board.meta.factory.permissions && (
@@ -154,8 +191,8 @@ export function Controls({
             return { kind: 'limited', maximum } as const;
           };
           try {
-            if (action && !stale && !resumeBlocked)
-              void factory.submit(action, {
+            if (submitAction)
+              void factory.submit(submitAction, {
                 kind: 'configure',
                 payload: {
                   paused,
@@ -178,7 +215,7 @@ export function Controls({
           Pause new admissions
         </label>
         <p>Existing jobs continue when admissions are paused.</p>
-        {planningResumeBlocked(board) && (
+        {planningBlocked && (
           <p>
             Acknowledge the planning failures before resuming. You can still edit limits while
             paused.
@@ -221,21 +258,97 @@ export function Controls({
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        <button
-          type="submit"
-          disabled={
-            action?.availability.state !== 'available' ||
-            stale ||
-            factory.commandsBlocked ||
-            resumeBlocked
-          }
-        >
+        <button type="submit" disabled={applyDisabled}>
           Apply controls
         </button>
       </form>
     </Panel>
   );
 }
+type StartSelection = { issue: Issue; action: Action; revision: string };
+type StartSearchHit = FactoryV2IssueSearch['hits'][number];
+const emptyStartIndex: Pick<Board['entities'], 'issues' | 'actions'> = {
+  issues: {},
+  actions: {},
+};
+
+function refreshSearchSelection(
+  selection: StartSelection,
+  hits: readonly StartSearchHit[],
+  revision: string
+): StartSelection | undefined {
+  const hit = hits.find((candidate) => candidate.issue.id === selection.issue.id);
+  if (
+    !hit ||
+    hit.startAction.id !== selection.action.id ||
+    hit.startAction.version !== selection.action.version
+  )
+    return undefined;
+  return { ...selection, issue: hit.issue, revision };
+}
+
+function StartSearchResults({
+  result,
+  loading,
+  error,
+  page,
+  pickedIssueId,
+  onPick,
+  onPageChange,
+}: {
+  result: FactoryV2IssueSearch | undefined;
+  loading: boolean;
+  error: string;
+  page: string | undefined;
+  pickedIssueId: Issue['id'] | undefined;
+  onPick: (hit: StartSearchHit) => void;
+  onPageChange: (page: string | undefined) => void;
+}) {
+  if (loading) return <p role="status">Searching…</p>;
+  if (error) return <p role="alert">{error}</p>;
+
+  const { coverage, hits = [], nextPageToken } = result ?? {};
+  const coverageState = coverage?.state;
+  return (
+    <>
+      {coverageState !== 'complete' && (
+        <p>
+          Search coverage {coverageState}. {coverage?.reasons.map((r) => r.message).join(' ')}
+        </p>
+      )}
+      <ul className="fc-search">
+        {hits.map((hit) => (
+          <li key={hit.issue.id}>
+            <button
+              type="button"
+              aria-pressed={pickedIssueId === hit.issue.id}
+              onClick={() => onPick(hit)}
+            >
+              #{hit.issue.number} {title(hit.issue)}
+            </button>
+            <p>
+              {hit.startAction.availability.state === 'available'
+                ? 'Available to start'
+                : hit.startAction.availability.reasons.map((r) => r.message).join(' ')}
+            </p>
+          </li>
+        ))}
+      </ul>
+      {!hits.length && <p>No matching issues.</p>}
+      {nextPageToken && (
+        <button type="button" onClick={() => onPageChange(nextPageToken)}>
+          Next results
+        </button>
+      )}
+      {page && (
+        <button type="button" onClick={() => onPageChange(undefined)}>
+          First results
+        </button>
+      )}
+    </>
+  );
+}
+
 export function Start({
   client,
   factory,
@@ -252,22 +365,20 @@ export function Start({
   const [result, setResult] = useState<FactoryV2IssueSearch>(),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(true);
+  const { issues, actions } = factory.board?.entities ?? emptyStartIndex;
   const indexRevision = useMemo(
     () =>
       JSON.stringify([
-        Object.values(factory.board?.entities.issues ?? {}).map(({ id, version }) => [id, version]),
-        Object.values(factory.board?.entities.actions ?? {}).map(({ id, version }) => [
-          id,
-          version,
-        ]),
+        Object.values(issues).map(({ id, version }) => [id, version]),
+        Object.values(actions).map(({ id, version }) => [id, version]),
       ]),
-    [factory.board?.entities.issues, factory.board?.entities.actions]
+    [issues, actions]
   );
   const [resultRevision, setResultRevision] = useState<string>();
-  const [picked, setPicked] = useState<{ issue: Issue; action: Action; revision: string }>(),
+  const [picked, setPicked] = useState<StartSelection>(),
     [context, setContext] = useState('');
-  const currentAction = picked ? factory.board?.entities.actions[picked.action.id] : undefined;
-  const currentIssue = picked ? factory.board?.entities.issues[picked.issue.id] : undefined;
+  const currentAction = picked && actions[picked.action.id];
+  const currentIssue = picked && issues[picked.issue.id];
   useEffect(() => {
     if (!picked || picked.revision === indexRevision || !currentAction) return;
     setPicked((selection) =>
@@ -292,15 +403,11 @@ export function Start({
           if (current) {
             setResult(data);
             setResultRevision(indexRevision);
-            setPicked((selection) => {
-              if (!selection || selection.revision === indexRevision) return selection;
-              const hit = data.hits.find((candidate) => candidate.issue.id === selection.issue.id);
-              return hit &&
-                hit.startAction.id === selection.action.id &&
-                hit.startAction.version === selection.action.version
-                ? { ...selection, issue: hit.issue, revision: indexRevision }
-                : undefined;
-            });
+            setPicked((selection) =>
+              selection && selection.revision !== indexRevision
+                ? refreshSearchSelection(selection, data.hits, indexRevision)
+                : selection
+            );
             setLoading(false);
           }
         })
@@ -330,55 +437,21 @@ export function Start({
           }}
         />
       </label>
-      {loading ? (
-        <p role="status">Searching…</p>
-      ) : error ? (
-        <p role="alert">{error}</p>
-      ) : (
-        <>
-          {result?.coverage.state !== 'complete' && (
-            <p>
-              Search coverage {result?.coverage.state}.{' '}
-              {result?.coverage.reasons.map((r) => r.message).join(' ')}
-            </p>
-          )}
-          <ul className="fc-search">
-            {result?.hits.map((hit) => (
-              <li key={hit.issue.id}>
-                <button
-                  type="button"
-                  aria-pressed={picked?.issue.id === hit.issue.id}
-                  onClick={() =>
-                    setPicked({
-                      issue: hit.issue,
-                      action: hit.startAction,
-                      revision: resultRevision ?? indexRevision,
-                    })
-                  }
-                >
-                  #{hit.issue.number} {title(hit.issue)}
-                </button>
-                <p>
-                  {hit.startAction.availability.state === 'available'
-                    ? 'Available to start'
-                    : hit.startAction.availability.reasons.map((r) => r.message).join(' ')}
-                </p>
-              </li>
-            ))}
-          </ul>
-          {!result?.hits.length && <p>No matching issues.</p>}
-          {result?.nextPageToken && (
-            <button type="button" onClick={() => setPage(result.nextPageToken ?? undefined)}>
-              Next results
-            </button>
-          )}
-          {page && (
-            <button type="button" onClick={() => setPage(undefined)}>
-              First results
-            </button>
-          )}
-        </>
-      )}
+      <StartSearchResults
+        result={result}
+        loading={loading}
+        error={error}
+        page={page}
+        pickedIssueId={picked?.issue.id}
+        onPick={(hit) =>
+          setPicked({
+            issue: hit.issue,
+            action: hit.startAction,
+            revision: resultRevision ?? indexRevision,
+          })
+        }
+        onPageChange={setPage}
+      />
       <label>
         Execution context
         <textarea
@@ -447,17 +520,12 @@ export function Details({
         ? board.entities.pullRequests[item.subject.pullRequestId]
         : undefined;
   const issue = metadataIssue(board, item);
-  const prerequisites = Object.values(board.entities.relationships).filter(
-    (r) => r.kind === 'prerequisite' && issueIds(item).includes(r.dependantIssueId)
-  );
   return (
     <Panel name="Work item details" close={close} feedback={<CommandFeedback factory={factory} />}>
       <h3>{title(entity)}</h3>
       <p>
-        <External href={entity?.metadata.state === 'known' ? entity.metadata.value.url : null}>
-          #{entity?.number}
-        </External>{' '}
-        · {item.status.label}
+        <External href={entityMetadataHref(entity)}>#{entity?.number}</External> ·{' '}
+        {item.status.label}
       </p>
       {issue && (
         <section>
@@ -467,33 +535,7 @@ export function Details({
           ))}
         </section>
       )}
-      {prerequisites.length > 0 && (
-        <section>
-          <h3>Prerequisites</h3>
-          <ul>
-            {prerequisites.map((edge) => {
-              if (edge.kind !== 'prerequisite') return null;
-              const prerequisite = board.entities.issues[edge.prerequisiteIssueId];
-              return (
-                <li key={edge.id}>
-                  <External
-                    href={
-                      prerequisite?.metadata.state === 'known'
-                        ? prerequisite.metadata.value.url
-                        : null
-                    }
-                  >
-                    #{prerequisite?.number} {title(prerequisite)}
-                  </External>{' '}
-                  · {edge.satisfaction.state}
-                  {'reasons' in edge.satisfaction &&
-                    edge.satisfaction.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+      <DetailPrerequisites board={board} item={item} />
       <p>Human attention: {item.attention.state}</p>
       {item.attention.state !== 'none' && (
         <ul>
@@ -548,61 +590,178 @@ export function Details({
             pr.readiness.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
         </>
       )}
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : !details ? (
-        <p role="status">Loading versioned details…</p>
-      ) : (
-        <>
-          {details.questions.map((q) => (
-            <p key={`${q.jobId}:${q.id}`}>{q.text}</p>
-          ))}
-          {details.checkRuns.state === 'known' ? (
-            <ul>
-              {details.checkRuns.value.map((run) => (
-                <li key={run.id}>
-                  <External href={run.url}>{run.name}</External> · {run.state} ·{' '}
-                  {board.meta.factory.ignoredCiChecks?.includes(run.name) && 'Ignored for CI · '}
-                  {pr
-                    ? checkHeadLabel(pr, run.comparison)
-                    : `Head ${run.comparison.headOid.slice(0, 7)} · base ${run.comparison.baseOid?.slice(0, 7) ?? 'unknown'}`}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>Check runs unavailable: {details.checkRuns.reason}</p>
-          )}
-        </>
-      )}
+      <VersionedDetailEvidence
+        error={error}
+        details={details}
+        pr={pr}
+        ignored={board.meta.factory.ignoredCiChecks}
+      />
+      <DetailActions board={board} item={item} factory={factory} native={native} />
+    </Panel>
+  );
+}
+type Relationship = Board['entities']['relationships'][keyof Board['entities']['relationships']];
+type PrerequisiteRelationship = Extract<Relationship, { kind: 'prerequisite' }>;
+
+function entityMetadataHref(entity: ReturnType<typeof subject> | undefined) {
+  return entity?.metadata.state === 'known' ? entity.metadata.value.url : null;
+}
+
+function DetailPrerequisites({ board, item }: { board: Board; item: WorkItem }) {
+  const issues = issueIds(item);
+  const prerequisites = Object.values(board.entities.relationships).filter(
+    (edge): edge is PrerequisiteRelationship =>
+      edge.kind === 'prerequisite' && issues.includes(edge.dependantIssueId)
+  );
+  if (!prerequisites.length) return null;
+  return (
+    <section>
+      <h3>Prerequisites</h3>
+      <ul>
+        {prerequisites.map((edge) => (
+          <PrerequisiteRow
+            key={edge.id}
+            edge={edge}
+            issue={board.entities.issues[edge.prerequisiteIssueId]}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function PrerequisiteRow({
+  edge,
+  issue,
+}: {
+  edge: PrerequisiteRelationship;
+  issue: Issue | undefined;
+}) {
+  return (
+    <li>
+      <External href={entityMetadataHref(issue)}>
+        #{issue?.number} {title(issue)}
+      </External>{' '}
+      · {edge.satisfaction.state}
+      {'reasons' in edge.satisfaction &&
+        edge.satisfaction.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
+    </li>
+  );
+}
+
+function VersionedDetailEvidence({
+  error,
+  details,
+  pr,
+  ignored,
+}: {
+  error: string;
+  details: FactoryV2ItemDetails | undefined;
+  pr: PullRequest | undefined;
+  ignored: readonly string[] | undefined;
+}) {
+  if (error) return <p role="alert">{error}</p>;
+  if (!details) return <p role="status">Loading versioned details…</p>;
+  return (
+    <>
+      {details.questions.map((q) => (
+        <p key={`${q.jobId}:${q.id}`}>{q.text}</p>
+      ))}
+      <VersionedCheckRuns checks={details.checkRuns} pr={pr} ignored={ignored} />
+    </>
+  );
+}
+
+type VersionedChecks = FactoryV2ItemDetails['checkRuns'];
+type VersionedCheck = Extract<VersionedChecks, { state: 'known' }>['value'][number];
+
+function VersionedCheckRuns({
+  checks,
+  pr,
+  ignored,
+}: {
+  checks: VersionedChecks;
+  pr: PullRequest | undefined;
+  ignored: readonly string[] | undefined;
+}) {
+  if (checks.state !== 'known') return <p>Check runs unavailable: {checks.reason}</p>;
+  return (
+    <ul>
+      {checks.value.map((run) => (
+        <VersionedCheckRow key={run.id} run={run} pr={pr} ignored={ignored} />
+      ))}
+    </ul>
+  );
+}
+
+function VersionedCheckRow({
+  run,
+  pr,
+  ignored,
+}: {
+  run: VersionedCheck;
+  pr: PullRequest | undefined;
+  ignored: readonly string[] | undefined;
+}) {
+  return (
+    <li>
+      <External href={run.url}>{run.name}</External> · {run.state} ·{' '}
+      {ignored?.includes(run.name) && 'Ignored for CI · '}
+      {versionedComparisonLabel(pr, run.comparison)}
+    </li>
+  );
+}
+
+function versionedComparisonLabel(
+  pr: PullRequest | undefined,
+  comparison: VersionedCheck['comparison']
+) {
+  if (pr) return checkHeadLabel(pr, comparison);
+  const base = comparison.baseOid?.slice(0, 7) ?? 'unknown';
+  return `Head ${comparison.headOid.slice(0, 7)} · base ${base}`;
+}
+
+function detailCommand(kind: Action['kind']): kind is 'resume' | 'retry' | 'cancel' {
+  return kind === 'resume' || kind === 'retry' || kind === 'cancel';
+}
+
+function DetailActions({
+  board,
+  item,
+  factory,
+  native,
+}: {
+  board: Board;
+  item: WorkItem;
+  factory: Factory;
+  native: boolean;
+}) {
+  return (
+    <>
       {item.actionIds.some((id) => board.entities.actions[id]?.kind === 'retry') && (
         <p>{retryExplanation}</p>
       )}
       <div className="fc-panel-actions">
         <Threads board={board} item={item} native={native} />
         {item.actionIds.map((id) => {
-          const a = board.entities.actions[id];
+          const action = board.entities.actions[id];
+          if (!action || !detailCommand(action.kind)) return null;
+          const kind = action.kind;
           return (
-            a &&
-            (a.kind === 'resume' || a.kind === 'retry' || a.kind === 'cancel') && (
-              <ActionButton
-                key={id}
-                action={a}
-                busy={factory.commandsBlocked}
-                label={actionLabel(board, item, a)}
-                onClick={() =>
-                  void factory.submit(a, {
-                    kind: a.kind === 'resume' ? 'resume' : a.kind === 'retry' ? 'retry' : 'cancel',
-                    payload: {},
-                  })
-                }
-              />
-            )
+            <ActionButton
+              key={id}
+              action={action}
+              busy={factory.commandsBlocked}
+              label={actionLabel(board, item, action)}
+              onClick={() => void factory.submit(action, { kind, payload: {} })}
+            />
           );
         })}
       </div>
-    </Panel>
+    </>
   );
 }
+
 export function Plan({
   board,
   client,
@@ -641,14 +800,6 @@ export function Plan({
   const action = board.meta.factory.actionIds
     .map((a) => board.entities.actions[a])
     .find((a) => a?.kind === 'preview-plan');
-  const attempt = data?.attempt,
-    result = attempt?.result;
-  const issueName = (issueId: string) => {
-    const issue = data?.entities.issues[issueId as keyof typeof board.entities.issues];
-    return issue ? `#${issue.number} ${title(issue)}` : 'Issue unavailable';
-  };
-  const selected = result?.selected ?? [];
-  const plannerThread = attempt?.threadId ? data?.entities.threads[attempt.threadId] : undefined;
   return (
     <Panel name="Plan preview" close={close} feedback={<CommandFeedback factory={factory} />}>
       <p>This proposal is advisory. Generating it does not start work.</p>
@@ -663,99 +814,113 @@ export function Plan({
       {error && <p role="alert">{error}</p>}
       {!id && <p>No plan preview yet.</p>}
       {id && !data && !error && <p role="status">Loading plan…</p>}
-      {attempt && (
-        <>
-          <h3>{attempt.phase}</h3>
-          <p>{attempt.progress}</p>
-          <ExecutionSummary
-            settings={attempt.executionSettings}
-            observed={attempt.observedExecution}
-          />
-          <p>Applicability: {attempt.applicability}</p>
-          <p>
-            Started {attempt.startedAt}
-            {attempt.deadline !== null && <> · Model deadline {attempt.deadline}</>}
-          </p>
-          {plannerThread && (
-            <ThreadLink thread={plannerThread} native={native} label="Planner in T3" />
-          )}
-          {result && (
-            <>
-              <h3>Proposed work</h3>
-              <div className="fc-plan-graph">
-                <svg aria-hidden="true" width="560" height={Math.max(60, selected.length * 100)}>
-                  <defs>
-                    <marker
-                      id="plan-arrow"
-                      markerWidth="7"
-                      markerHeight="7"
-                      refX="6"
-                      refY="3"
-                      orient="auto"
-                    >
-                      <path d="M0 0L6 3L0 6" fill="none" stroke="currentColor" />
-                    </marker>
-                  </defs>
-                  {selected.flatMap((s, i) =>
-                    s.includeCodeFromIssues.map((dep) => {
-                      const target = selected.findIndex((s) => s.issueId === dep);
-                      if (target < 0) return null;
-                      return (
-                        <path
-                          key={`${s.issueId}:${dep}`}
-                          d={`M480 ${i * 100 + 30}H${510 + i * 8}V${target * 100 + 30}H480`}
-                          fill="none"
-                          stroke="#8ebca9"
-                          markerEnd="url(#plan-arrow)"
-                        />
-                      );
-                    })
-                  )}
-                </svg>
-                <ol>
-                  {selected.map((s) => (
-                    <li key={s.issueId}>
-                      <strong>{issueName(s.issueId)}</strong>
-                      <p>{s.reason}</p>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-              {selected.map((s) => (
-                <section key={s.issueId}>
-                  <h4>{issueName(s.issueId)}</h4>
-                  <p>
-                    Include code from:{' '}
-                    {s.includeCodeFromIssues.length
-                      ? s.includeCodeFromIssues.map(issueName).join(', ')
-                      : 'None'}
-                  </p>
-                </section>
-              ))}
-              <h3>Deferred</h3>
-              {result.deferred.length ? (
-                result.deferred.map((s) => (
-                  <p key={s.issueId}>
-                    {issueName(s.issueId)} · {s.reason}
-                  </p>
-                ))
-              ) : (
-                <p>None</p>
-              )}
-              <h3>Rejected</h3>
-              {result.rejected.length ? (
-                result.rejected.map((s) => (
-                  <p key={s.issueId}>
-                    {issueName(s.issueId)} · {s.reason}
-                  </p>
-                ))
-              ) : (
-                <p>None</p>
-              )}
-            </>
-          )}
-        </>
-      )}
+      {renderPlanAttempt(data, native)}
     </Panel>
+  );
+}
+
+function renderPlanAttempt(data: FactoryV2PlanDetails | undefined, native: boolean) {
+  if (!data?.attempt) return null;
+  const { attempt, entities } = data;
+  const plannerThread = attempt.threadId ? entities.threads[attempt.threadId] : undefined;
+  return (
+    <>
+      <h3>{attempt.phase}</h3>
+      <p>{attempt.progress}</p>
+      <ExecutionSummary settings={attempt.executionSettings} observed={attempt.observedExecution} />
+      <p>Applicability: {attempt.applicability}</p>
+      <p>
+        Started {attempt.startedAt}
+        {attempt.deadline !== null && <> · Model deadline {attempt.deadline}</>}
+      </p>
+      {plannerThread && <ThreadLink thread={plannerThread} native={native} label="Planner in T3" />}
+      {attempt.result && renderPlanResult(attempt.result, entities.issues)}
+    </>
+  );
+}
+
+function renderPlanResult(
+  result: NonNullable<FactoryV2PlanDetails['attempt']['result']>,
+  issues: FactoryV2PlanDetails['entities']['issues']
+) {
+  const issueName = (id: Issue['id']) => {
+    const issue = issues[id];
+    return issue ? `#${issue.number} ${title(issue)}` : 'Issue unavailable';
+  };
+  const selected = result.selected ?? [];
+  return (
+    <>
+      <h3>Proposed work</h3>
+      <div className="fc-plan-graph">
+        <svg aria-hidden="true" width="560" height={Math.max(60, selected.length * 100)}>
+          <defs>
+            <marker
+              id="plan-arrow"
+              markerWidth="7"
+              markerHeight="7"
+              refX="6"
+              refY="3"
+              orient="auto"
+            >
+              <path d="M0 0L6 3L0 6" fill="none" stroke="currentColor" />
+            </marker>
+          </defs>
+          {selected.flatMap((s, i) =>
+            s.includeCodeFromIssues.map((dep) => {
+              const target = selected.findIndex((s) => s.issueId === dep);
+              if (target < 0) return null;
+              return (
+                <path
+                  key={`${s.issueId}:${dep}`}
+                  d={`M480 ${i * 100 + 30}H${510 + i * 8}V${target * 100 + 30}H480`}
+                  fill="none"
+                  stroke="#8ebca9"
+                  markerEnd="url(#plan-arrow)"
+                />
+              );
+            })
+          )}
+        </svg>
+        <ol>
+          {selected.map((s) => (
+            <li key={s.issueId}>
+              <strong>{issueName(s.issueId)}</strong>
+              <p>{s.reason}</p>
+            </li>
+          ))}
+        </ol>
+      </div>
+      {selected.map((s) => (
+        <section key={s.issueId}>
+          <h4>{issueName(s.issueId)}</h4>
+          <p>
+            Include code from:{' '}
+            {s.includeCodeFromIssues.length
+              ? s.includeCodeFromIssues.map(issueName).join(', ')
+              : 'None'}
+          </p>
+        </section>
+      ))}
+      <h3>Deferred</h3>
+      {result.deferred.length ? (
+        result.deferred.map((s) => (
+          <p key={s.issueId}>
+            {issueName(s.issueId)} · {s.reason}
+          </p>
+        ))
+      ) : (
+        <p>None</p>
+      )}
+      <h3>Rejected</h3>
+      {result.rejected.length ? (
+        result.rejected.map((s) => (
+          <p key={s.issueId}>
+            {issueName(s.issueId)} · {s.reason}
+          </p>
+        ))
+      ) : (
+        <p>None</p>
+      )}
+    </>
   );
 }

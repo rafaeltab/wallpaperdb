@@ -5,6 +5,9 @@ import {
   activityAge,
   type ActivityFacts,
 } from './activity-model.js';
+
+type ActivityView = ReturnType<typeof activityView>;
+
 export function FactoryActivity({
   facts,
   paused,
@@ -86,93 +89,158 @@ export function FactoryActivity({
           setDismissed(false);
         }}
       >
-        <i
-          className={`fa-dot ${view.selected && !disconnected ? 'active' : ''} ${view.summary === 'Idle' ? 'idle' : ''}`}
-          role="img"
-          aria-label={
-            paused ? 'Admissions paused' : view.selected && !disconnected ? 'Active' : view.summary
-          }
-        />
-        <span>
-          <b>{view.summary}</b>
-        </span>
-        {view.selected && !disconnected && (
-          <time>{activityDuration(view.selected.startedAt, now)}</time>
-        )}
+        <ActivitySummaryContent view={view} paused={paused} disconnected={disconnected} now={now} />
       </button>
       {open && (
-        <section id={id} className="fa-details" aria-label="Factory activity details">
-          {view.unknown && (
-            <p className="fa-warning">
-              {view.coverageIncomplete && 'Activity coverage incomplete. '}
-              {facts?.uncertainty.join(' ')}
-            </p>
-          )}
-          <div className="fa-rows">
-            {view.groups.map((group) => (
-              <div
-                key={group.category}
-                className={`fa-row ${group.count ? 'is-active' : ''}`}
-                title={
-                  group.count
-                    ? group.items.map((item) => item.reason).join('. ')
-                    : group.unknown
-                      ? 'Activity unknown'
-                      : 'Inactive'
-                }
-              >
-                <i
-                  className={`fa-dot ${group.count ? 'active' : ''}`}
-                  role="img"
-                  aria-label={
-                    group.count ? 'Active' : group.unknown ? 'Activity unknown' : 'Inactive'
-                  }
-                />
-                <b>{group.name}</b>
-                {group.count > 0 && (
-                  <div className="fa-metric">
-                    <span>{group.metric}</span>
-                    <time>{activityDuration(group.startedAt, now)}</time>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-          {!!facts?.admissionReasons.length && (
-            <div className="fa-restrictions">
-              <small>New work</small>
-              <ul>
-                {facts.admissionReasons.map((reason) => (
-                  <li key={reason.code}>{reason.message}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <footer className="fa-updated">
-            {failures > 0 && (
-              <span className="fa-warning">
-                {disconnected ? 'Disconnected · last known data' : `Refresh failed ${failures}/3`}
-              </span>
-            )}
-            {lastSuccess != null ? (
-              <>
-                <time dateTime={new Date(lastSuccess).toISOString()}>
-                  Updated{' '}
-                  {new Date(lastSuccess)
-                    .toISOString()
-                    .replace('T', ' ')
-                    .replace(/\.\d+Z$/, ' UTC')}
-                </time>
-                <span title={activityAge(lastSuccess, now)}>
-                  {activityDuration(new Date(lastSuccess).toISOString(), now)} ago
-                </span>
-              </>
-            ) : (
-              <span>No successful refresh</span>
-            )}
-          </footer>
-        </section>
+        <ActivityDetails
+          id={id}
+          view={view}
+          facts={facts}
+          failures={failures}
+          disconnected={disconnected}
+          lastSuccess={lastSuccess}
+          now={now}
+        />
       )}
     </fieldset>
+  );
+}
+
+function ActivitySummaryContent({
+  view,
+  paused,
+  disconnected,
+  now,
+}: {
+  view: ActivityView;
+  paused: boolean;
+  disconnected: boolean;
+  now: number;
+}) {
+  const selected = disconnected ? undefined : view.selected;
+  return (
+    <>
+      <i
+        className={`fa-dot ${selected ? 'active' : ''} ${view.summary === 'Idle' ? 'idle' : ''}`}
+        role="img"
+        aria-label={paused ? 'Admissions paused' : selected ? 'Active' : view.summary}
+      />
+      <span>
+        <b>{view.summary}</b>
+      </span>
+      {selected && <time>{activityDuration(selected.startedAt, now)}</time>}
+    </>
+  );
+}
+
+function ActivityDetails({
+  id,
+  view,
+  facts,
+  failures,
+  disconnected,
+  lastSuccess,
+  now,
+}: {
+  id: string;
+  view: ActivityView;
+  facts?: ActivityFacts;
+  failures: number;
+  disconnected: boolean;
+  lastSuccess?: number | null;
+  now: number;
+}) {
+  return (
+    <section id={id} className="fa-details" aria-label="Factory activity details">
+      {view.unknown && (
+        <p className="fa-warning">
+          {view.coverageIncomplete && 'Activity coverage incomplete. '}
+          {facts?.uncertainty.join(' ')}
+        </p>
+      )}
+      <div className="fa-rows">
+        {view.groups.map((group) => (
+          <div
+            key={group.category}
+            className={`fa-row ${group.count ? 'is-active' : ''}`}
+            title={
+              group.count
+                ? group.items.map((item) => item.reason).join('. ')
+                : group.unknown
+                  ? 'Activity unknown'
+                  : 'Inactive'
+            }
+          >
+            <i
+              className={`fa-dot ${group.count ? 'active' : ''}`}
+              role="img"
+              aria-label={group.count ? 'Active' : group.unknown ? 'Activity unknown' : 'Inactive'}
+            />
+            <b>{group.name}</b>
+            {group.count > 0 && (
+              <div className="fa-metric">
+                <span>{group.metric}</span>
+                <time>{activityDuration(group.startedAt, now)}</time>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {!!facts?.admissionReasons.length && (
+        <div className="fa-restrictions">
+          <small>New work</small>
+          <ul>
+            {facts.admissionReasons.map((reason) => (
+              <li key={reason.code}>{reason.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <ActivityRefreshStatus
+        failures={failures}
+        disconnected={disconnected}
+        lastSuccess={lastSuccess}
+        now={now}
+      />
+    </section>
+  );
+}
+
+function ActivityRefreshStatus({
+  failures,
+  disconnected,
+  lastSuccess,
+  now,
+}: {
+  failures: number;
+  disconnected: boolean;
+  lastSuccess?: number | null;
+  now: number;
+}) {
+  const lastSuccessfulRefresh =
+    lastSuccess == null
+      ? undefined
+      : { timestamp: new Date(lastSuccess).toISOString(), age: activityAge(lastSuccess, now) };
+  return (
+    <footer className="fa-updated">
+      {failures > 0 && (
+        <span className="fa-warning">
+          {disconnected ? 'Disconnected · last known data' : `Refresh failed ${failures}/3`}
+        </span>
+      )}
+      {lastSuccessfulRefresh ? (
+        <>
+          <time dateTime={lastSuccessfulRefresh.timestamp}>
+            {'Updated'}{' '}
+            {lastSuccessfulRefresh.timestamp.replace('T', ' ').replace(/\.\d+Z$/, ' UTC')}
+          </time>
+          <span title={lastSuccessfulRefresh.age}>
+            {activityDuration(lastSuccessfulRefresh.timestamp, now)} ago
+          </span>
+        </>
+      ) : (
+        <span>No successful refresh</span>
+      )}
+    </footer>
   );
 }

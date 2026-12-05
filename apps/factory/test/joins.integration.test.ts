@@ -3,7 +3,7 @@ import { readdir as physicalDirectory } from 'node:fs/promises';
 import { readFile, writeFile, readdir, rename, unlink } from './fixtures/durable-state.js';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { publisher } from '../src/platform/index.js';
+import { journalIntent, publisher } from '../src/platform/index.js';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { Job, JobLive, JobStore, Issues, Execution, Time } from '../src/capabilities/job/index.js';
 import { controlledStore } from './fixtures/store.js';
@@ -612,6 +612,7 @@ it.each([false, true])(
 it.each([
   'valid',
   'valid-after-maintenance',
+  'overlapping-certificates',
   'arbitrary-target',
   'head-drift',
   'closed-unmerged',
@@ -723,19 +724,67 @@ it.each([
         expect(f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0]).toBe(joined);
         return;
       }
-      const observed = await Effect.runPromise(
-        issues.pullRequest({
-          id: 'C-job',
-          issue: 4,
-          issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/4',
-          base: f.host.base,
-          prBase: 'A',
-          branch: 'C',
-          context: '',
-          createdAt: 0,
-          expectedStage: 'implementation',
-        })
-      );
+      const observe = () =>
+        Effect.runPromise(
+          issues.pullRequest({
+            id: 'C-job',
+            issue: 4,
+            issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/4',
+            base: f.host.base,
+            prBase: 'A',
+            branch: 'C',
+            context: '',
+            createdAt: 0,
+            expectedStage: 'implementation',
+          })
+        );
+      if (kind === 'overlapping-certificates') {
+        const root = join(f.host.directory, 'joins');
+        const original = (await readdir(root)).find((key) => /^[a-f0-9]{64}$/.test(key));
+        if (!original) throw new Error('Missing completed journal');
+        const source = join(root, original);
+        const saved = journalIntent.parse(
+          JSON.parse(await readFile(join(source, 'intent.json'), 'utf8'))
+        );
+        const numbers = [-103, 4];
+        const key = createHash('sha256').update(JSON.stringify(numbers)).digest('hex');
+        const duplicate = join(root, key);
+        await writeFile(join(duplicate, 'request.json'), JSON.stringify({ numbers }));
+        for (const item of saved.replay) {
+          const certificate = `ci-${item.next}.json`;
+          await writeFile(join(duplicate, certificate), await readFile(join(source, certificate)));
+        }
+        await writeFile(
+          join(duplicate, 'complete.json'),
+          await readFile(join(source, 'complete.json'))
+        );
+        const saveComparison = (target: string) =>
+          writeFile(
+            join(duplicate, 'intent.json'),
+            JSON.stringify({
+              ...saved,
+              numbers,
+              replay: saved.replay.map((item) => (item.issue === 4 ? { ...item, target } : item)),
+            })
+          );
+        await saveComparison('main');
+        await expect(observe()).resolves.toMatchObject({
+          kind: 'found',
+          ready: true,
+          commit: joined,
+          reviewedCommit: f.c,
+        });
+        await saveComparison('unverified-target');
+        await expect(observe()).resolves.toMatchObject({
+          kind: 'found',
+          ready: false,
+          manualRecovery: true,
+          commit: joined,
+          reviewedCommit: f.c,
+        });
+        return;
+      }
+      const observed = await observe();
       expect(observed).toMatchObject({ kind: 'found', ready: valid });
       if (kind !== 'head-drift')
         expect(observed).toMatchObject({ commit: joined, reviewedCommit: f.c });

@@ -10,6 +10,319 @@ import { sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
 import { initializeState } from '../src/platform/index.js';
 import { websocketProtocol } from './fixtures/websocket.js';
 
+type ReplaySeed = {
+  readonly runs: readonly object[];
+  readonly latestRunId?: string | null;
+  readonly attempts?: readonly object[];
+  readonly turnItems?: readonly object[];
+  readonly pullRequests?: readonly { url: string; watching: boolean }[];
+};
+
+async function withObservedReplay(
+  seed: ReplaySeed,
+  verify: (
+    observer: Awaited<ReturnType<typeof t3Observations>>,
+    push: (values: unknown[]) => void,
+    pushShell: (sequence: number, title?: string) => void
+  ) => Promise<void>
+) {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-replay-observation-'));
+  initializeState(directory);
+  const thread = {
+    id: 'owner',
+    title: 'Owner',
+    projectId: 'project',
+    lineage: { parentThreadId: null },
+    status: 'completed',
+    latestRunId: seed.latestRunId === undefined ? 'stable' : seed.latestRunId,
+    activeRunId: null,
+    blockedOnThreadWait: false,
+    pendingBackgroundTasks: [],
+    pullRequests: seed.pullRequests ?? [],
+  };
+  let push!: (values: unknown[]) => void;
+  let pushShell!: (values: unknown[]) => void;
+  const host = await websocketProtocol((raw, send) => {
+    const request = z
+      .object({ _tag: z.string(), id: z.string().optional(), tag: z.string().optional() })
+      .parse(raw);
+    if (request._tag !== 'Request') return;
+    const reply = (values: unknown[]) => send({ _tag: 'Chunk', requestId: request.id, values });
+    if (request.tag === 'orchestration.getArchivedShellSnapshot') {
+      send({
+        _tag: 'Exit',
+        requestId: request.id,
+        exit: { _tag: 'Success', value: { snapshotSequence: 10, threads: [], projects: [] } },
+      });
+    } else if (request.tag === 'orchestration.subscribeShell') {
+      pushShell = reply;
+      reply([
+        {
+          kind: 'snapshot',
+          snapshot: { snapshotSequence: 10, threads: [thread], archivedThreads: [], projects: [] },
+        },
+        { kind: 'synchronized' },
+      ]);
+    } else if (request.tag === 'orchestration.subscribeThread') {
+      push = reply;
+      reply([
+        {
+          kind: 'snapshot',
+          snapshotSequence: 10,
+          projection: {
+            thread: {
+              ...thread,
+              branch: null,
+              worktreePath: null,
+              modelSelection: { instanceId: 'codex', model: 'gpt-6.1-sol' },
+            },
+            runs: seed.runs,
+            attempts: seed.attempts ?? [],
+            runtimeRequests: [],
+            providerThreads: [],
+            messages: [],
+            turnItems: seed.turnItems ?? [],
+          },
+        },
+        { kind: 'synchronized' },
+      ]);
+    } else throw new Error('Unexpected protocol request');
+  });
+  const observer = await t3Observations({
+    origin: host.origin,
+    checkpoints: sqliteObservationCheckpoints(directory),
+    credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
+    report: () => undefined,
+  });
+  try {
+    observer.retain('owner');
+    await verify(
+      observer,
+      (values) => push(values),
+      (sequence, title = thread.title) =>
+        pushShell([{ kind: 'thread.updated', sequence, thread: { ...thread, title } }])
+    );
+  } finally {
+    await observer.close();
+    await host.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+const replayEvent = (sequence: number, type: string, payload: unknown) => ({
+  kind: 'event',
+  sequence,
+  event: { threadId: 'owner', type, payload },
+});
+
+it('uses the highest-ordinal active run for status while retaining the latest run identity', async () => {
+  await withObservedReplay(
+    {
+      runs: [
+        { id: 'older-active', ordinal: 1, status: 'running' },
+        { id: 'stable', ordinal: 4, status: 'completed' },
+        { id: 'newer-active', ordinal: 3, status: 'waiting' },
+        { id: 'older-finished', ordinal: 2, status: 'failed' },
+      ],
+    },
+    async (observer) => {
+      await vi.waitFor(() =>
+        expect(observer.activity('owner').thread).toMatchObject({
+          latestRunId: 'stable',
+          latestRunOrdinal: 4,
+          activeRunId: 'newer-active',
+          status: 'waiting',
+        })
+      );
+    }
+  );
+});
+
+it('reports idle status and no run identity for a thread with no runs', async () => {
+  await withObservedReplay({ runs: [], latestRunId: null }, async (observer) => {
+    await vi.waitFor(() =>
+      expect(observer.activity('owner').thread).toMatchObject({
+        latestRunId: null,
+        latestRunOrdinal: null,
+        activeRunId: null,
+        status: 'idle',
+      })
+    );
+  });
+});
+
+it('uses the replacement thread details and retains shell authority on metadata updates', async () => {
+  const linked = { url: 'https://github.com/rafaeltab/wallpaperdb/pull/42', watching: false };
+  await withObservedReplay(
+    { runs: [{ id: 'stable', ordinal: 1, status: 'completed' }], pullRequests: [linked] },
+    async (observer, push) => {
+      await vi.waitFor(() =>
+        expect(observer.activity('owner').thread.pullRequests).toEqual([linked])
+      );
+      push([
+        replayEvent(11, 'thread.metadata-updated', {
+          id: 'owner',
+          title: 'Renamed owner',
+          projectId: 'project',
+          lineage: { parentThreadId: null },
+          branch: null,
+          worktreePath: null,
+          modelSelection: { instanceId: 'codex', model: 'gpt-6.1-sol' },
+          blockedOnThreadWait: true,
+        }),
+      ]);
+      await vi.waitFor(() =>
+        expect(observer.activity('owner').thread).toMatchObject({
+          title: 'Renamed owner',
+          blockedOnThreadWait: false,
+          pullRequests: undefined,
+        })
+      );
+    }
+  );
+});
+
+it('does not hide timeline items until a run is rolled back', async () => {
+  await withObservedReplay(
+    {
+      runs: [{ id: 'stable', ordinal: 1, status: 'completed' }],
+      turnItems: [
+        {
+          id: 'output',
+          threadId: 'owner',
+          runId: 'stable',
+          ordinal: 1,
+          type: 'assistant_message',
+          status: 'completed',
+        },
+      ],
+    },
+    async (observer, push, pushShell) => {
+      const observation = () => observer.inactive('owner', 'stable');
+      const timeline = () => observer.activity('owner').items.map(({ itemId }) => itemId);
+      await vi.waitFor(() => expect(observation()).toBe('idle'));
+      expect(timeline()).toEqual(['output']);
+
+      push([replayEvent(11, 'checkpoint.rollback-requested', { checkpointId: 'checkpoint' })]);
+      await vi.waitFor(() => expect(observation()).toBe('busy'));
+      pushShell(11);
+      await vi.waitFor(() => expect(observation()).toBe('idle'));
+      expect(timeline()).toEqual(['output']);
+
+      push([replayEvent(12, 'run.updated', { id: 'stable', ordinal: 1, status: 'rolled_back' })]);
+      await vi.waitFor(() => expect(timeline()).toEqual([]));
+    }
+  );
+});
+
+it('keeps a completed thread busy until its streamed runtime request resolves', async () => {
+  await withObservedReplay(
+    { runs: [{ id: 'stable', ordinal: 1, status: 'completed' }] },
+    async (observer, push, pushShell) => {
+      await vi.waitFor(() => expect(observer.inactive('owner', 'stable')).toBe('idle'));
+      expect(observer.activity('owner').thread.pendingRequestCount).toBe(0);
+
+      const request = { id: 'request-1', status: 'pending' };
+      const currentTitle = 'Owner with fresh shell metadata';
+      pushShell(11, currentTitle);
+      await vi.waitFor(() =>
+        expect(observer.list('project')).toEqual([{ threadId: 'owner', title: currentTitle }])
+      );
+      push([replayEvent(11, 'runtime-request.updated', request)]);
+      await vi.waitFor(() => {
+        expect(observer.activity('owner').thread.pendingRequestCount).toBe(1);
+        expect(observer.inactive('owner', 'stable')).toBe('busy');
+      });
+
+      push([replayEvent(12, 'runtime-request.updated', { ...request, status: 'resolved' })]);
+      pushShell(12);
+      await vi.waitFor(() => {
+        expect(observer.activity('owner').thread.pendingRequestCount).toBe(0);
+        expect(observer.inactive('owner', 'stable')).toBe('idle');
+      });
+    }
+  );
+});
+
+it('filters rolled back, cancelled and superseded timeline items through streamed observations', async () => {
+  const run = (id: string, ordinal: number) => ({ id, ordinal, status: 'completed' });
+  const item = (id: string, runId: string, ordinal: number, type: string) => ({
+    id,
+    threadId: 'owner',
+    runId,
+    ordinal,
+    type,
+    status: 'completed',
+  });
+  await withObservedReplay(
+    {
+      runs: [
+        run('rollback', 1),
+        { ...run('queued', 2), status: 'queued' },
+        run('hidden', 3),
+        run('explicit', 4),
+        run('stable', 5),
+      ],
+      attempts: ['hidden', 'explicit'].map((runId) => ({
+        id: `${runId}-attempt`,
+        runId,
+        rootNodeId: `${runId}-node`,
+        status: 'superseded',
+      })),
+      turnItems: [
+        item('survives', 'stable', 5, 'assistant_message'),
+        { ...item('superseded', 'hidden', 2, 'run_interrupt_result'), nodeId: 'hidden-node' },
+        {
+          ...item('explicit-result', 'explicit', 4, 'run_interrupt_result'),
+          nodeId: 'explicit-node',
+        },
+        item('request', 'explicit', 3, 'run_interrupt_request'),
+        { ...item('queued-user', 'queued', 1, 'user_message'), inputIntent: 'queued_turn' },
+        item('rolled-back-output', 'rollback', 0, 'assistant_message'),
+      ],
+    },
+    async (observer, push) => {
+      const ids = () => observer.activity('owner').items.map(({ itemId }) => itemId);
+      await vi.waitFor(() =>
+        expect(ids()).toEqual([
+          'rolled-back-output',
+          'queued-user',
+          'request',
+          'explicit-result',
+          'survives',
+        ])
+      );
+      push([
+        replayEvent(11, 'run.updated', { ...run('rollback', 1), status: 'rolled_back' }),
+        replayEvent(12, 'run.updated', { ...run('queued', 2), status: 'cancelled' }),
+      ]);
+      await vi.waitFor(() => expect(ids()).toEqual(['request', 'explicit-result', 'survives']));
+    }
+  );
+});
+
+it('updates a streamed PR link by URL without replacing the other link', async () => {
+  const linked = { url: 'https://github.com/rafaeltab/wallpaperdb/pull/42', watching: true };
+  const retained = { url: 'https://github.com/rafaeltab/wallpaperdb/pull/43', watching: true };
+  await withObservedReplay(
+    {
+      runs: [{ id: 'stable', ordinal: 1, status: 'completed' }],
+      pullRequests: [linked, retained],
+    },
+    async (observer, push) => {
+      const links = () => observer.activity('owner').thread.pullRequests;
+      await vi.waitFor(() => expect(links()).toEqual([linked, retained]));
+      const updated = { ...linked, watching: false };
+      push([replayEvent(11, 'thread.pull-request-link-updated', updated)]);
+      await vi.waitFor(() => {
+        const current = links();
+        expect(current).toHaveLength(2);
+        expect(current).toEqual(expect.arrayContaining([retained, updated]));
+      });
+    }
+  );
+});
+
 it.each([
   'complete',
   'stale recovery',

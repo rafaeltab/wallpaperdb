@@ -20,6 +20,54 @@ const entry = z
   })
   .strict();
 type Entry = z.infer<typeof entry>;
+type Worker = { threadId: string; runId: string | null; ordinal: number; acknowledged: boolean };
+type BudgetDecision = Pick<Entry, 'kind' | 'attempts' | 'migrated' | 'progress'>;
+
+function nextBudget(
+  previous: Entry | null,
+  phase: Entry['phase'],
+  acknowledged: boolean,
+  migration: boolean | undefined,
+  limit: number
+): BudgetDecision {
+  const { attempts, migrated } = previous ?? { attempts: 0, migrated: false };
+  const failedMigration =
+    previous?.kind === 'migration' &&
+    previous.phase === phase &&
+    acknowledged &&
+    migration !== false;
+  if (failedMigration || (migration && migrated)) {
+    return {
+      kind: 'manual',
+      attempts,
+      migrated,
+      progress: 'Recovery response migration failed; manual intervention required',
+    };
+  }
+  if (migration) {
+    return {
+      kind: 'migration',
+      attempts,
+      migrated: true,
+      progress: 'Migrating recovery response to version 1',
+    };
+  }
+  if (attempts >= limit) {
+    return {
+      kind: 'manual',
+      attempts,
+      migrated,
+      progress: 'Recovery reconciliation attempt limit reached; manual intervention required',
+    };
+  }
+  return {
+    kind: 'state',
+    attempts: attempts + 1,
+    migrated,
+    progress: `Recovery reconciliation attempt ${attempts + 1} of ${limit}`,
+  };
+}
+
 export const reconciliationMarker = (id: string, index: number) =>
   `Restack reconciliation ${id}:${index}.`;
 
@@ -52,18 +100,42 @@ export function recoveryReconciliation(
     signal?.throwIfAborted();
     return !!(await journal.read('cancelled.json'));
   };
+  const reserve = async (proposal: Entry) => {
+    const name = `reconciliation-${proposal.index}.json`;
+    await journal.write(name, proposal);
+    // A competing reservation may own this index.
+    return entry.parse(await journal.read(name));
+  };
+  const requiresReview = (phase: Entry['phase']) =>
+    phase === 'review' || operation.mode === 'review';
   const display = (value: Entry): Resolution => ({
     threadId: value.threadId,
     bindingAvailable: true,
     phase:
       value.kind === 'manual'
         ? 'manual-recovery'
-        : value.phase === 'review' || operation.mode === 'review'
+        : requiresReview(value.phase)
           ? 'reviewing'
           : 'resolving',
     active: value.kind !== 'manual',
     progress: value.progress,
   });
+  const prompt = (value: Entry) => {
+    const reason =
+      value.kind === 'migration'
+        ? 'Your response format is obsolete or unsupported. Migrate once to version 1.'
+        : 'Reconcile the inconsistent current recovery state.';
+    const review = requiresReview(value.phase)
+      ? 'Complete fresh independent Standards, Spec and Defects review; reviewed must match checked.'
+      : 'Preserve the required resolution classification and include fresh reviewed evidence whenever this operation requires review.';
+    const classification =
+      value.phase === 'resolve'
+        ? operation.mode === 'managed-conflict'
+          ? 'Put <RESTACK>SIMPLE</RESTACK> or <RESTACK>COMPLEX</RESTACK> on the first line of the same final response as the JSON receipt. Factory determines the applicable review from that classification.'
+          : 'Report a separate <RESTACK>SIMPLE</RESTACK> or <RESTACK>COMPLEX</RESTACK> classification before the JSON; classification never waives review.'
+        : '';
+    return `Factory instruction ${operation.id}:${value.phase}. ${reconciliationMarker(operation.id, value.index)} ${reason} Continue only this operation in this owning thread and worktree. Do not rebase again, publish, choose another base or stack, implement another issue, expand scope or add test seams. Do not clean Git or discard unrelated work. Reconcile actual external outcomes before effects; preserve retained decisions, worktrees and publication ownership. Only ${operation.scope} is authorized. Verify the exact intended comparison ${operation.onto}, clean current HEAD and applicable local checks. ${review} ${classification} Return the latest coherent shared state only after its requirements pass; never invent successful checks or accept missing review evidence. Otherwise leave incomplete. Shared TypeScript response contract:\n\`\`\`typescript\n${responseShape}\n\`\`\`\nUse jobId=${JSON.stringify(operation.id)}, implemented=${JSON.stringify(String(operation.subject))}, base=${JSON.stringify(operation.onto)}. Context: ${operation.context}`;
+  };
   const deliver = async (value: Entry, ordinal: number, signal?: AbortSignal) => {
     if (value.kind === 'manual' || (await cancelled(signal))) return;
     if (!(await canSend(value.threadId, value.runId, ordinal))) return;
@@ -72,17 +144,21 @@ export function recoveryReconciliation(
       return;
     // Cancellation after the claim cannot authorize a repeat delivery on restart.
     if (await cancelled(signal)) return;
-    await send(
-      value.threadId,
-      `Factory instruction ${operation.id}:${value.phase}. ${reconciliationMarker(operation.id, value.index)} ${value.kind === 'migration' ? 'Your response format is obsolete or unsupported. Migrate once to version 1.' : 'Reconcile the inconsistent current recovery state.'} Continue only this operation in this owning thread and worktree. Do not rebase again, publish, choose another base or stack, implement another issue, expand scope or add test seams. Do not clean Git or discard unrelated work. Reconcile actual external outcomes before effects; preserve retained decisions, worktrees and publication ownership. Only ${operation.scope} is authorized. Verify the exact intended comparison ${operation.onto}, clean current HEAD and applicable local checks. ${value.phase === 'review' || operation.mode === 'review' ? 'Complete fresh independent Standards, Spec and Defects review; reviewed must match checked.' : 'Preserve the required resolution classification and include fresh reviewed evidence whenever this operation requires review.'} ${value.phase === 'resolve' ? (operation.mode === 'managed-conflict' ? 'Put <RESTACK>SIMPLE</RESTACK> or <RESTACK>COMPLEX</RESTACK> on the first line of the same final response as the JSON receipt. Factory determines the applicable review from that classification.' : 'Report a separate <RESTACK>SIMPLE</RESTACK> or <RESTACK>COMPLEX</RESTACK> classification before the JSON; classification never waives review.') : ''} Return the latest coherent shared state only after its requirements pass; never invent successful checks or accept missing review evidence. Otherwise leave incomplete. Shared TypeScript response contract:\n\`\`\`typescript\n${responseShape}\n\`\`\`\nUse jobId=${JSON.stringify(operation.id)}, implemented=${JSON.stringify(String(operation.subject))}, base=${JSON.stringify(operation.onto)}. Context: ${operation.context}`,
-      signal
-    );
+    await send(value.threadId, prompt(value), signal);
+  };
+  const reconcilePending = async (previous: Entry, worker: Worker, signal?: AbortSignal) => {
+    if (await journal.read(`reconciliation-send-${previous.index}.json`)) return true;
+    // A newer run may overtake an unsent intention without recovering its spent attempt.
+    if (previous.runId !== worker.runId) return false;
+    // The fresh provider ordinal may differ from a legacy count for the same run.
+    await deliver(previous, worker.ordinal, signal);
+    return true;
   };
   return {
     current,
     advance: async (
       phase: Entry['phase'],
-      worker: { threadId: string; runId: string | null; ordinal: number; acknowledged: boolean },
+      worker: Worker,
       migration: boolean | undefined,
       signal?: AbortSignal
     ): Promise<Resolution> => {
@@ -93,55 +169,33 @@ export function recoveryReconciliation(
           progress: 'Recovery cancelled; retained for manual recovery',
         };
       const previous = await current();
-      if (previous?.kind === 'manual') return display(previous);
-      if (previous && previous.threadId !== worker.threadId) {
-        const stopped: Entry = {
-          ...previous,
-          index: previous.index + 1,
-          kind: 'manual',
-          progress: 'Recovery owning worker changed; manual recovery required',
-        };
-        await journal.write(`reconciliation-${stopped.index}.json`, stopped);
-        return display(entry.parse(await journal.read(`reconciliation-${stopped.index}.json`)));
-      }
-      if (previous?.phase === phase && !worker.acknowledged) {
-        const claimed = await journal.read(`reconciliation-send-${previous.index}.json`);
-        if (claimed) return display(previous);
-        // The fresh provider ordinal may differ from a legacy count for the same run.
-        if (previous.runId === worker.runId) {
-          await deliver(previous, worker.ordinal, signal);
-          return display(previous);
+      if (previous) {
+        if (previous.kind === 'manual') return display(previous);
+        if (previous.threadId !== worker.threadId) {
+          const stopped = await reserve({
+            ...previous,
+            index: previous.index + 1,
+            kind: 'manual',
+            progress: 'Recovery owning worker changed; manual recovery required',
+          });
+          return display(stopped);
         }
-        // A newer run overtook an unsent intention. Its reserved attempt remains
-        // spent, but only an actual send claim can require uncertain-delivery waiting.
+        if (
+          previous.phase === phase &&
+          !worker.acknowledged &&
+          (await reconcilePending(previous, worker, signal))
+        )
+          return display(previous);
       }
-      const attempts = previous?.attempts ?? 0;
-      const migrated = previous?.migrated ?? false;
-      const failedMigration =
-        previous?.kind === 'migration' &&
-        previous.phase === phase &&
-        worker.acknowledged &&
-        migration !== false;
-      const exhausted = failedMigration || (migration ? migrated : attempts >= limit);
-      const value: Entry = {
-        index: (previous?.index ?? 0) + 1,
+
+      const saved = await reserve({
+        ...nextBudget(previous, phase, worker.acknowledged, migration, limit),
+        index: previous ? previous.index + 1 : 1,
         phase,
-        kind: exhausted ? 'manual' : migration ? 'migration' : 'state',
-        attempts: attempts + (!exhausted && !migration ? 1 : 0),
-        migrated: migrated || (!exhausted && migration === true),
         threadId: worker.threadId,
         runId: worker.runId,
         ordinal: worker.ordinal,
-        progress: exhausted
-          ? migration || failedMigration
-            ? 'Recovery response migration failed; manual intervention required'
-            : 'Recovery reconciliation attempt limit reached; manual intervention required'
-          : migration
-            ? 'Migrating recovery response to version 1'
-            : `Recovery reconciliation attempt ${attempts + 1} of ${limit}`,
-      };
-      await journal.write(`reconciliation-${value.index}.json`, value);
-      const saved = entry.parse(await journal.read(`reconciliation-${value.index}.json`));
+      });
       await deliver(saved, saved.ordinal, signal);
       return display(saved);
     },

@@ -1,10 +1,11 @@
 import { Effect } from 'effect';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { factoryServer, type FactoryV2Snapshot } from '../src/http/index.js';
 import {
   makeBoard,
   BoardStore,
   BoardCommands,
+  type Board,
   type BoardRecord,
   type CommandRecord,
 } from '../src/capabilities/board/index.js';
@@ -684,6 +685,68 @@ it('shows accepted ready CI without requiring historical parent metadata', async
   expect(board.snapshot().entities.items['item:pr:rafaeltab/wallpaperdb/2'].status.code).toBe(
     'ready'
   );
+});
+
+it('retains the readiness verification time until the PR comparison changes', async () => {
+  const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+  function readySnapshot(head: string, jobsObservedAt: number): ScheduleSnapshot {
+    const pull = pullObservation(2, { head, evidenceHead: head, ci: 'SUCCESS' });
+    const input = parkedSnapshot(pull, true);
+    const source = input.jobs[0];
+    if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
+    return {
+      ...input,
+      localWork: [],
+      observations: { ...input.observations, jobsObservedAt },
+      jobs: [
+        {
+          ...source,
+          resume: undefined,
+          execution: { ...source.execution, status: 'completed' },
+          delivery: {
+            stage: 'ci',
+            commit: head,
+            ready: true,
+            landed: false,
+            active: false,
+            pr: { kind: 'found', url: pull.url, commit: head, ready: true, landed: false },
+          },
+        },
+      ],
+    };
+  }
+  const firstHead = 'a'.repeat(40);
+  const board = await boardCapability({
+    scopeId: 'readiness-reconfirmation',
+    initial: readySnapshot(firstHead, 2000),
+  });
+  const id = 'pr:rafaeltab/wallpaperdb/2';
+  const before = board.snapshot();
+  expect(before.entities.pullRequests[id].readiness).toMatchObject({
+    state: 'ready',
+    verifiedAt: new Date(2000).toISOString(),
+    comparison: { headOid: firstHead, baseRef: 'main' },
+  });
+
+  await Effect.runPromise(board.publish(readySnapshot(firstHead, 3000)));
+  const reconfirmed = board.snapshot();
+  expect(reconfirmed.entities.sources['source:factory'].observedAt).toBe(
+    new Date(3000).toISOString()
+  );
+  expect(reconfirmed.entities.pullRequests[id]).toEqual(before.entities.pullRequests[id]);
+  const changes = board.changes(before.cursor);
+  if (!('kind' in changes) || changes.kind !== 'changes') throw new Error('Missing changes');
+  expect(changes.batches.flatMap((batch) => batch.changes)).not.toContainEqual(
+    expect.objectContaining({ table: 'pullRequests' })
+  );
+
+  const nextHead = 'c'.repeat(40);
+  await Effect.runPromise(board.publish(readySnapshot(nextHead, 4000)));
+  expect(board.snapshot().entities.pullRequests[id].readiness).toMatchObject({
+    state: 'ready',
+    verifiedAt: new Date(4000).toISOString(),
+    comparison: { headOid: nextHead, baseRef: 'main' },
+  });
 });
 
 it('keeps a repair on its durably owned PR when provider associations are unavailable', async () => {
@@ -1797,7 +1860,18 @@ it('serves a stable live board with explicit unavailable provider evidence witho
     expect(snapshot.meta).toMatchObject({
       dataMode: 'live',
       coverage: { state: 'unavailable' },
-      factory: { paused: true, admission: { consumed: 0 } },
+      factory: {
+        paused: true,
+        admission: { consumed: 0 },
+        execution: { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: null },
+        ignoredCiChecks: [],
+        planning: {
+          maximumAttempts: 3,
+          consecutiveModelDeadlineFailures: 0,
+          pendingNoticeCount: 0,
+          notice: null,
+        },
+      },
     });
     expect(snapshot.entities.sources['source:github']).toMatchObject({
       observedAt: null,
@@ -2133,7 +2207,7 @@ function controlledBoardStore(): BoardStore {
   };
 }
 
-async function liveBoard(config: {
+type BoardFixture = {
   scopeId: string;
   initial: ScheduleSnapshot;
   now?: () => number;
@@ -2144,7 +2218,9 @@ async function liveBoard(config: {
   attempts?: AttemptStore;
   planner?: IPlanner;
   initialPlan?: import('../src/capabilities/board/index.js').BoardPlan;
-}) {
+};
+
+async function boardCapability(config: BoardFixture) {
   const store = config.store ?? controlledBoardStore();
   const build = makeBoard({ ...config, epoch: 'test' }).pipe(
     Effect.provideService(BoardStore, store),
@@ -2159,11 +2235,15 @@ async function liveBoard(config: {
   const withAttempts = config.attempts
     ? build.pipe(Effect.provideService(AttemptStore, config.attempts))
     : build;
-  const board = await Effect.runPromise(
+  return Effect.runPromise(
     config.planner
       ? withAttempts.pipe(Effect.provideService(IPlanner, config.planner))
       : withAttempts
   );
+}
+
+async function liveBoard(config: BoardFixture) {
+  const board = await boardCapability(config);
   let pending: Promise<void> | undefined;
   const data = liveV2Data(board, Effect.runPromise, () => {
     if (config.autoExecute === false) return;
@@ -2181,6 +2261,192 @@ async function liveBoard(config: {
     execute: () => Effect.runPromise(board.processPending()),
   };
 }
+
+it('keeps project evidence independent of rich issue metadata', async () => {
+  const { issueObservation } = await import('./fixtures/v2.js');
+  const assignee = {
+    id: 'U1',
+    login: 'contributor',
+    name: null,
+    avatarUrl: null,
+    url: 'https://github.com/contributor',
+  };
+  const board = await boardCapability({
+    scopeId: 'issue-metadata-authority',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [
+            issueObservation(1, {
+              assignees: [assignee.login],
+              assigneeDetails: [assignee],
+            }),
+            issueObservation(2, {
+              candidate: false,
+              assignees: [assignee.login],
+              assigneeDetails: undefined,
+              labels: ['unconfirmed'],
+              labelDetails: [{ id: 'L2', name: 'unconfirmed', color: 'abcdef' }],
+              projectStatus: 'Backlog',
+              projectDetails: {
+                projectId: 'P1',
+                status: { id: 'S2', name: 'Backlog', rank: null },
+                priority: null,
+                size: null,
+              },
+            }),
+          ],
+          pullRequests: [],
+        },
+      },
+    },
+  });
+
+  const { issues, users, labels } = board.snapshot().entities;
+  expect(issues['issue:rafaeltab/wallpaperdb/1'].metadata).toMatchObject({
+    state: 'known',
+    value: { assigneeIds: ['user:U1'], labelIds: ['label:L1'] },
+  });
+  expect(users['user:U1']).toMatchObject({ login: 'contributor' });
+  expect(labels['label:L1']).toMatchObject({ name: 'ready-for-agent' });
+  expect(issues['issue:rafaeltab/wallpaperdb/2']).toMatchObject({
+    metadata: { state: 'unknown', reason: 'Rich GitHub metadata has not been observed.' },
+    project: {
+      state: 'known',
+      value: { projectId: 'P1', status: { id: 'S2', name: 'Backlog', rank: null } },
+    },
+  });
+  expect(labels['label:L2']).toBeUndefined();
+});
+
+it('keeps coverage partial until issue data is observed again', async () => {
+  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const facts = {
+    issues: [issueObservation(1)],
+    pullRequests: [pullObservation(2, { linkedIssues: [1] })],
+  };
+  const input: ScheduleSnapshot = {
+    ...initial,
+    permissions: {
+      automationBlocked: false,
+      checks: [
+        { permission: 'project-read', state: 'granted' },
+        { permission: 'issues-read', state: 'granted' },
+        { permission: 'pull-requests-read', state: 'granted' },
+      ],
+    },
+    observations: { state: 'current', stale: false, observedAt: 2000, facts },
+  };
+  const board = await boardCapability({
+    scopeId: 'retained-issue-coverage',
+    initial: {
+      ...input,
+      observations: { ...input.observations, facts: { ...facts, unobserved: 'issues' } },
+    },
+  });
+
+  expect(board.snapshot().meta.coverage).toEqual({
+    state: 'partial',
+    reasons: [{ code: 'issues-unavailable', message: 'Issue data is unavailable.' }],
+    unresolvedIssueIds: [],
+  });
+
+  await Effect.runPromise(
+    board.publish({ ...input, observations: { ...input.observations, observedAt: 3000 } })
+  );
+  expect(board.snapshot().meta.coverage).toEqual({
+    state: 'complete',
+    reasons: [],
+    unresolvedIssueIds: [],
+  });
+});
+
+it('binds issue search continuations to the normalized query and current index', async () => {
+  const { issueObservation } = await import('./fixtures/v2.js');
+  const input = {
+    ...initial,
+    observations: {
+      state: 'current' as const,
+      stale: false,
+      observedAt: 2000,
+      facts: { issues: [issueObservation(2), issueObservation(1)], pullRequests: [] },
+    },
+  };
+  const board = await boardCapability({ scopeId: 'issue-search-continuation', initial: input });
+  const first = board.search(' #ISSUE ', 1);
+  expect(first).toMatchObject({ hits: [{ issue: { number: 1 } }] });
+  if ('_tag' in first) throw new Error('Expected the first search page');
+  const token = requireFixture(first.nextPageToken, 'issue search continuation');
+
+  expect(board.search('issue', 1, token)).toMatchObject({
+    query: 'issue',
+    nextPageToken: null,
+    hits: [{ issue: { number: 2 } }],
+  });
+  expect(board.search('different', 1, token)).toMatchObject({ reason: 'invalid-input' });
+
+  await Effect.runPromise(
+    board.publish({
+      ...input,
+      observations: {
+        ...input.observations,
+        observedAt: 3000,
+        facts: { issues: [issueObservation(1)], pullRequests: [] },
+      },
+    })
+  );
+  expect(board.search('different', 1, token)).toMatchObject({ reason: 'search-expired' });
+});
+
+it('expires the oldest issue search continuation when a new one exceeds capacity', async () => {
+  const { issueObservation } = await import('./fixtures/v2.js');
+  const title = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const board = await boardCapability({
+    scopeId: 'issue-search-capacity',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [issueObservation(1, { title }), issueObservation(2, { title })],
+          pullRequests: [],
+        },
+      },
+    },
+  });
+  const continuation = (query: string) => {
+    const page = board.search(query, 1);
+    if ('_tag' in page) throw new Error(`Expected a search page for ${query}`);
+    return requireFixture(page.nextPageToken, `continuation for ${query}`);
+  };
+
+  // Distinct substrings fill the cache without growing the issue index.
+  const queries: string[] = [];
+  for (let start = 0; start < title.length; start++) {
+    for (let end = start + 2; end <= title.length; end++) queries.push(title.slice(start, end));
+  }
+  const [oldestQuery, newerQuery] = queries;
+  const oldest = continuation(oldestQuery);
+  const newer = continuation(newerQuery);
+  for (const query of queries.slice(2, 512)) continuation(query);
+  expect(board.search(oldestQuery, 1, oldest)).toMatchObject({
+    hits: [{ issue: { number: 2 } }],
+    nextPageToken: null,
+  });
+
+  continuation(queries[512]);
+  expect(board.search(oldestQuery, 1, oldest)).toMatchObject({ reason: 'search-expired' });
+  expect(board.search(newerQuery, 1, newer)).toMatchObject({
+    hits: [{ issue: { number: 2 } }],
+    nextPageToken: null,
+  });
+});
 
 it('searches the local issue index with generation-bound pages and publishes advisory plan details', async () => {
   const { issueObservation } = await import('./fixtures/v2.js');
@@ -2313,6 +2579,151 @@ it('uses verified PR ancestry for linear stacks, stops at forks and retains card
   }
 });
 
+it('retains cyclic verified relationships beside a valid linear stack', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const board = await boardCapability({
+    scopeId: 'mixed-cyclic-stack',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [],
+          pullRequests: [10, 11, 12, 13].map((number) => pullObservation(number)),
+          verifiedPrBases: [
+            { base: 10, tip: 11 },
+            { base: 11, tip: 10 },
+            { base: 12, tip: 13 },
+          ],
+        },
+      },
+    },
+  });
+  const snapshot = board.snapshot();
+
+  expect(Object.keys(snapshot.entities.stacks)).toEqual(['stack:12']);
+  expect(snapshot.entities.stacks['stack:12'].pullRequestIdsBaseToTip).toEqual([
+    'pr:rafaeltab/wallpaperdb/12',
+    'pr:rafaeltab/wallpaperdb/13',
+  ]);
+  expect(Object.keys(snapshot.entities.pullRequests)).toEqual([
+    'pr:rafaeltab/wallpaperdb/10',
+    'pr:rafaeltab/wallpaperdb/11',
+    'pr:rafaeltab/wallpaperdb/12',
+    'pr:rafaeltab/wallpaperdb/13',
+  ]);
+  expect(Object.keys(snapshot.entities.relationships)).toEqual([
+    'relationship:pr-base/10/11',
+    'relationship:pr-base/11/10',
+    'relationship:pr-base/12/13',
+  ]);
+  expect(snapshot.meta.diagnostics).toEqual([
+    {
+      code: 'cyclic-stack',
+      message: 'Cyclic or ambiguous stack evidence is shown as independent PRs.',
+    },
+  ]);
+});
+
+it('retains verified stack evidence until its ancestry is withdrawn', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const facts = {
+    issues: [],
+    pullRequests: [pullObservation(10), pullObservation(11)],
+    verifiedPrBases: [{ base: 10, tip: 11 }],
+  };
+  const input = {
+    ...initial,
+    observations: { state: 'current' as const, stale: false, observedAt: 2000, facts },
+  };
+  const board = await boardCapability({ scopeId: 'stack-reconfirmation', initial: input });
+  const relationship = 'relationship:pr-base/10/11';
+  const stack = 'stack:10';
+  const before = board.snapshot();
+  const evidence = { state: 'known', observedAt: new Date(2000).toISOString() };
+  expect(before.entities.relationships[relationship]).toMatchObject({ evidence });
+  expect(before.entities.stacks[stack]).toMatchObject({ evidence });
+
+  await Effect.runPromise(
+    board.publish({ ...input, observations: { ...input.observations, observedAt: 3000 } })
+  );
+  const reconfirmed = board.snapshot();
+  expect(reconfirmed.entities.sources['source:github'].observedAt).toBe(
+    new Date(3000).toISOString()
+  );
+  expect(reconfirmed.entities.relationships[relationship]).toEqual(
+    before.entities.relationships[relationship]
+  );
+  expect(reconfirmed.entities.stacks[stack]).toEqual(before.entities.stacks[stack]);
+
+  await Effect.runPromise(
+    board.publish({
+      ...input,
+      observations: {
+        ...input.observations,
+        observedAt: 4000,
+        facts: { ...facts, verifiedPrBases: [] },
+      },
+    })
+  );
+  expect(board.snapshot().entities.relationships[relationship]).toBeUndefined();
+  expect(board.snapshot().entities.stacks[stack]).toBeUndefined();
+  const changes = board.changes(reconfirmed.cursor);
+  if (!('kind' in changes) || changes.kind !== 'changes') throw new Error('Missing changes');
+  expect(changes.batches.flatMap((batch) => batch.changes)).toEqual(
+    expect.arrayContaining([
+      { table: 'relationships', operation: 'remove', id: relationship },
+      { table: 'stacks', operation: 'remove', id: stack },
+    ])
+  );
+});
+
+it.each(['relationship:parent/2/1', 'relationship:prerequisite/3/1'] as const)(
+  'retains reconfirmed evidence for %s',
+  async (id) => {
+    const { issueObservation } = await import('./fixtures/v2.js');
+    const input = {
+      ...initial,
+      observations: {
+        state: 'current' as const,
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [
+            issueObservation(1, {
+              parents: [2],
+              nativeParent: 2,
+              blockers: [3],
+              nativeBlockers: [3],
+            }),
+          ],
+          pullRequests: [],
+        },
+      },
+    };
+    const board = await boardCapability({
+      scopeId: 'issue-relationship-reconfirmation',
+      initial: input,
+    });
+    const before = board.snapshot().entities.relationships[id];
+    expect(before).toMatchObject({
+      evidence: {
+        state: 'known',
+        value: 'github-native',
+        observedAt: new Date(2000).toISOString(),
+      },
+    });
+    await Effect.runPromise(
+      board.publish({ ...input, observations: { ...input.observations, observedAt: 3000 } })
+    );
+    const after = board.snapshot();
+    expect(after.entities.sources['source:github'].observedAt).toBe(new Date(3000).toISOString());
+    expect(after.entities.relationships[id]).toEqual(before);
+  }
+);
+
 it('projects factory-verified prerequisites as satisfied while retaining parent grouping and policy-blocked starts', async () => {
   const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
   const input = {
@@ -2379,6 +2790,69 @@ it('projects factory-verified prerequisites as satisfied while retaining parent 
   } finally {
     await app.close();
   }
+});
+
+it('projects landed prerequisite evidence only when the first matching pull request has the verified head', async () => {
+  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const head = 'a'.repeat(40);
+  const base = 'c'.repeat(40);
+  const pull = pullObservation(42, { state: 'MERGED', head, base, baseBranch: 'stack-parent' });
+  const observations = {
+    state: 'current' as const,
+    stale: false,
+    observedAt: 3000,
+    facts: {
+      issues: [
+        issueObservation(1, {
+          blockers: [2],
+          nativeBlockers: [2],
+          evaluation: {
+            allowed: true,
+            blockersReady: true,
+            verifiedAt: 2000,
+            prerequisites: [{ issue: 2, pr: 42, commit: head, basis: 'verified-landed' }],
+          },
+        }),
+      ],
+      pullRequests: [pull],
+    },
+  };
+  const board = await boardCapability({
+    scopeId: 'landed-prerequisite',
+    initial: { ...initial, observations },
+  });
+
+  const relationshipId = 'relationship:prerequisite/2/1';
+  expect(board.snapshot().entities.relationships[relationshipId]).toMatchObject({
+    evidence: { state: 'known', value: 'github-native', observedAt: new Date(3000).toISOString() },
+    satisfaction: {
+      state: 'satisfied',
+      basis: 'verified-landed',
+      pullRequestId: 'pr:rafaeltab/wallpaperdb/42',
+      comparison: { headOid: head, baseOid: base, baseRef: 'stack-parent' },
+      verifiedAt: new Date(2000).toISOString(),
+    },
+  });
+
+  await Effect.runPromise(
+    board.publish({
+      ...initial,
+      observations: {
+        ...observations,
+        observedAt: 4000,
+        facts: {
+          ...observations.facts,
+          pullRequests: [{ ...pull, head: 'd'.repeat(40) }, pull],
+        },
+      },
+    })
+  );
+  expect(board.snapshot().entities.relationships[relationshipId]).toHaveProperty('satisfaction', {
+    state: 'unknown',
+    reasons: [
+      { code: 'unverified', message: 'Current-tree prerequisite verification is unavailable.' },
+    ],
+  });
 });
 
 it('counts parked questions and manual recovery once, keeps automatic recovery out of attention and omits private paths', async () => {
@@ -2488,6 +2962,104 @@ it('counts parked questions and manual recovery once, keeps automatic recovery o
   } finally {
     await app.close();
   }
+});
+
+function configureCommand(board: Board) {
+  const action = Object.values(board.snapshot().entities.actions).find(
+    (action) => action.kind === 'configure'
+  );
+  if (action?.availability.state !== 'available') throw new Error('Configure unavailable');
+  return {
+    commandId: '00000000-0000-4000-8000-000000000009',
+    actionId: action.id,
+    precondition: action.availability.precondition,
+    kind: 'configure',
+    payload: {
+      paused: false,
+      concurrency: { kind: 'limited', maximum: 1 },
+      admissionAllowance: { kind: 'limited', maximum: 3 },
+    },
+  } as const;
+}
+
+it('discards an ambiguously accepted request when a different payload owns its command ID', async () => {
+  const durable = controlledBoardStore();
+  const winner = await boardCapability({ scopeId: 'command-authority', initial, store: durable });
+  const request = configureCommand(winner);
+  const winningRequest = { ...request, payload: { ...request.payload, paused: true } };
+  const claim = vi.fn(durable.claim);
+  const execute = vi.fn<BoardCommands['execute']>(() =>
+    Effect.succeed({ state: 'succeeded', result: null, reasons: [] })
+  );
+  const failure = new Unavailable({ operation: 'accept', cause: null });
+  const board = await boardCapability({
+    scopeId: 'command-authority',
+    initial,
+    store: {
+      ...durable,
+      claim,
+      accept: () => winner.submit(winningRequest).pipe(Effect.andThen(Effect.fail(failure))),
+    },
+    commands: { execute },
+  });
+
+  await expect(Effect.runPromise(board.submit(request))).rejects.toMatchObject({
+    _tag: 'Unavailable',
+    operation: 'accept',
+  });
+  await Effect.runPromise(board.processPending());
+
+  expect(claim).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+  expect(board.hasPending()).toBe(false);
+  expect(await Effect.runPromise(board.receipt(request.commandId))).toMatchObject({
+    state: 'accepted',
+    version: '1',
+  });
+  expect(await Effect.runPromise(board.submit(request))).toMatchObject({
+    reason: 'command-id-reused',
+  });
+});
+
+it('persists an uncertain execution outcome after a failed receipt write without executing again', async () => {
+  const durable = controlledBoardStore();
+  const execute = vi.fn<BoardCommands['execute']>(() =>
+    Effect.fail(new Unavailable({ operation: 'execute', cause: null }))
+  );
+  const finish = vi
+    .fn(durable.finish)
+    .mockImplementationOnce(() =>
+      Effect.fail(new Unavailable({ operation: 'finish', cause: null }))
+    );
+  const board = await boardCapability({
+    scopeId: 'uncertain-execution',
+    initial,
+    store: { ...durable, finish },
+    commands: { execute },
+  });
+  const request = configureCommand(board);
+  expect(await Effect.runPromise(board.submit(request))).toMatchObject({ kind: 'accepted' });
+
+  await expect(Effect.runPromise(board.processPending())).rejects.toMatchObject({
+    _tag: 'Unavailable',
+    operation: 'finish',
+  });
+  expect(await Effect.runPromise(board.receipt(request.commandId))).toMatchObject({
+    state: 'running',
+    version: '2',
+  });
+  expect(board.hasPending()).toBe(true);
+
+  await Effect.runPromise(board.processPending());
+
+  expect(await Effect.runPromise(board.receipt(request.commandId))).toMatchObject({
+    state: 'uncertain',
+    version: '3',
+    completedAt: null,
+    reasons: [{ code: 'execution-unavailable' }],
+  });
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(board.hasPending()).toBe(false);
 });
 
 it('keeps an interrupted accepted command uncertain and prevents its old worker from executing it', async () => {
@@ -2761,6 +3333,78 @@ it('keeps a parked owning job visible when its bound PR is closed', async () => 
   } finally {
     await app.close();
   }
+});
+
+it('suppresses an issue card only while its confirmed PR card is visible', async () => {
+  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const hidden = pullObservation(41, { state: 'CLOSED', linkedIssues: [1] });
+  const other = pullObservation(42);
+  const facts = {
+    issues: [issueObservation(1), issueObservation(2)],
+    pullRequests: [hidden, other],
+  };
+  const input = {
+    ...initial,
+    observations: { state: 'current' as const, stale: false, observedAt: 2000, facts },
+  };
+  const board = await boardCapability({ scopeId: 'visible-pr-association', initial: input });
+  expect(Object.keys(board.snapshot().entities.items)).toEqual([
+    'item:pr:rafaeltab/wallpaperdb/42',
+    'item:issue:rafaeltab/wallpaperdb/1',
+    'item:issue:rafaeltab/wallpaperdb/2',
+  ]);
+  expect(board.snapshot().entities.items['item:issue:rafaeltab/wallpaperdb/1'].section).toBe(
+    'planned'
+  );
+  await Effect.runPromise(
+    board.publish({
+      ...input,
+      observations: {
+        ...input.observations,
+        observedAt: 3000,
+        facts: { ...facts, pullRequests: [{ ...hidden, state: 'OPEN' }, other] },
+      },
+    })
+  );
+  expect(Object.keys(board.snapshot().entities.items)).toEqual([
+    'item:pr:rafaeltab/wallpaperdb/41',
+    'item:pr:rafaeltab/wallpaperdb/42',
+    'item:issue:rafaeltab/wallpaperdb/2',
+  ]);
+});
+
+it('keeps a closed PR visible until its owning job no longer needs manual recovery', async () => {
+  const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+  const input = parkedSnapshot(pullObservation(42, { state: 'CLOSED', linkedIssues: [1] }), true);
+  const source = input.jobs[0];
+  if (source.kind !== 'job' || source.execution.kind !== 'found' || !source.delivery)
+    throw new Error('Missing job');
+  const job = {
+    ...source,
+    resume: undefined,
+    execution: { ...source.execution, status: 'completed' as const },
+    delivery: { ...source.delivery, question: undefined },
+  };
+  const board = await boardCapability({
+    scopeId: 'closed-pr-recovery',
+    initial: {
+      ...input,
+      localWork: [],
+      jobs: [{ ...job, delivery: { ...job.delivery, activity: 'manual-recovery' } }],
+    },
+  });
+  const id = 'item:pr:rafaeltab/wallpaperdb/42';
+  expect(board.snapshot().entities.items[id]).toMatchObject({
+    status: { code: 'manual-recovery', active: false },
+    attention: { state: 'required' },
+  });
+  expect(board.snapshot().entities.jobs['job:rafaeltab/wallpaperdb/1'].question).toBeNull();
+
+  await Effect.runPromise(board.publish({ ...input, localWork: [], jobs: [job] }));
+  const resolved = board.snapshot();
+  expect(resolved.entities.items[id]).toBeUndefined();
+  expect(resolved.entities.pullRequests['pr:rafaeltab/wallpaperdb/42']).toBeDefined();
+  expect(resolved.entities.jobs['job:rafaeltab/wallpaperdb/1']).toBeDefined();
 });
 
 it('clears a cancelled job question from attention while retaining independent recovery obligations', async () => {
@@ -3577,6 +4221,29 @@ it('distinguishes malformed, different-scope and expired live change cursors', a
   }
 });
 
+it.each([
+  {
+    description: 'the exact payload',
+    payload: { scope: 'other', epoch: 'fixture', revision: 0 },
+    result: { kind: 'resync-required', reason: 'different-scope' },
+  },
+  {
+    description: 'an unknown payload field',
+    payload: { scope: 'other', epoch: 'fixture', revision: 0, extra: true },
+    result: {
+      _tag: 'BoardFailure',
+      reason: 'invalid-input',
+      message: 'Invalid change cursor.',
+      commandId: null,
+    },
+  },
+])('classifies a canonical cursor with $description', async ({ payload, result }) => {
+  const board = await boardCapability({ scopeId: 'test', initial });
+  const cursor = Buffer.from(JSON.stringify(payload)).toString('base64url');
+
+  expect(board.changes(cursor)).toEqual(result);
+});
+
 it('does not date older rich metadata with a later legacy-only observation after rollback', async () => {
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
@@ -3737,6 +4404,72 @@ it('exposes T3 metadata with evidenced issue associations without turning indepe
   }
 });
 
+it('retains existing same-repository pulls in the order reported by a closing-reference thread', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const pullLinks = [
+    ['rafaeltab/wallpaperdb', 19],
+    ['another-owner/another-repo', 20],
+    ['rafaeltab/wallpaperdb', 21],
+    ['rafaeltab/wallpaperdb', 18],
+  ] as const;
+  const association = {
+    issue: 461,
+    evidence: 'github-closing-reference',
+    observedAt: 1000,
+  } as const;
+  const board = await boardCapability({
+    scopeId: 'thread-pull-associations',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 1000,
+        facts: {
+          issues: [],
+          pullRequests: [pullObservation(18), pullObservation(19), pullObservation(20)],
+        },
+      },
+      threads: {
+        state: 'current',
+        stale: false,
+        observedAt: 1000,
+        facts: {
+          environmentId: 'environment-one',
+          projectId: 'project-one',
+          threads: [
+            {
+              threadId: 'closing-thread',
+              title: 'Reviewed issue 461',
+              createdAt: null,
+              updatedAt: null,
+              status: 'completed',
+              branch: null,
+              worktree: null,
+              associationState: 'evidenced',
+              associations: [association, association],
+              pullRequests: pullLinks.map(([repository, number]) => ({
+                repository,
+                number,
+                url: `https://github.com/${repository}/pull/${number}`,
+              })),
+            },
+          ],
+        },
+      },
+    },
+  });
+
+  expect(
+    board.snapshot().entities.threads['thread:environment-one/closing-thread'].association
+  ).toEqual({
+    state: 'confirmed',
+    issueIds: ['issue:rafaeltab/wallpaperdb/461'],
+    pullRequestIds: ['pr:rafaeltab/wallpaperdb/19', 'pr:rafaeltab/wallpaperdb/18'],
+    evidence: 'closing-reference',
+  });
+});
+
 it('dates incremental issue facts independently and exposes retained item failures without declaring the collection fresh', async () => {
   const { issueObservation } = await import('./fixtures/v2.js');
   const input: ScheduleSnapshot = {
@@ -3854,6 +4587,115 @@ it.each([
     }
   }
 );
+
+it.each([
+  { runs: ['passed', 'unknown'], state: 'unknown' },
+  { runs: ['passed', 'running', 'failed'], state: 'failed' },
+] as const)('reports $state for mixed current-head checks $runs', async ({ runs, state }) => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const head = 'a'.repeat(40);
+  const pull = pullObservation(42, {
+    head,
+    evidenceHead: head,
+    checkRuns: runs.map((result) => ({
+      id: result,
+      name: result,
+      state: result,
+      head,
+      url: null,
+      startedAt: null,
+      completedAt: null,
+    })),
+  });
+  const board = await liveBoard({
+    scopeId: 'mixed-check-results',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: { issues: [], pullRequests: [pull] },
+      },
+    },
+  });
+  try {
+    expect(
+      board.snapshot().entities.pullRequests['pr:rafaeltab/wallpaperdb/42'].checks
+    ).toMatchObject({ state: 'known', value: { state } });
+  } finally {
+    board.close();
+  }
+});
+
+it('projects dated PR review evidence even when metadata and check runs are missing', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const reviewedHead = 'c'.repeat(40);
+  const submittedAt = '2026-11-06T11:00:00Z';
+  const pull = pullObservation(42, {
+    title: undefined,
+    checkRuns: undefined,
+    review: 'APPROVED',
+    reviewersComplete: true,
+    reviewers: [
+      {
+        user: {
+          id: 'U1',
+          login: 'reviewer',
+          name: null,
+          avatarUrl: null,
+          url: 'https://github.com/reviewer',
+        },
+        state: 'approved',
+        submittedAt,
+        head: reviewedHead,
+      },
+    ],
+  });
+  const board = await liveBoard({
+    scopeId: 'partial-pull-observation',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: { issues: [], pullRequests: [pull] },
+      },
+    },
+  });
+  try {
+    const { pullRequests, users } = board.snapshot().entities;
+    expect(pullRequests['pr:rafaeltab/wallpaperdb/42']).toMatchObject({
+      metadata: {
+        state: 'unknown',
+        sourceId: 'source:github',
+        reason: 'Refresh rich PR metadata.',
+      },
+      checks: {
+        state: 'unknown',
+        sourceId: 'source:github',
+        reason: 'Individual checks not observed.',
+      },
+      reviews: {
+        state: 'known',
+        sourceId: 'source:github',
+        observedAt: '1970-01-01T00:00:02.000Z',
+        value: {
+          comparison: { headOid: pull.evidenceHead, baseOid: null, baseRef: null },
+          state: 'approved',
+          complete: true,
+          reviewers: [
+            { userId: 'user:U1', state: 'approved', submittedAt, reviewedHeadOid: reviewedHead },
+          ],
+        },
+      },
+    });
+    expect(users['user:U1']).toMatchObject({ login: 'reviewer' });
+  } finally {
+    board.close();
+  }
+});
 
 it.each([
   { itemAt: 2000, collectionAt: undefined },
@@ -4809,7 +5651,14 @@ it('reports only current admitted publication, preserving its start and simultan
     expect(
       board.snapshot().meta.activity?.items.find((i) => i.category === 'publishing')?.startedAt
     ).toBe('1970-01-01T00:00:02.000Z');
+    const acceptedPublication = { ...publishing, execution: { kind: 'ambiguous' as const } };
+    await board.publish({ ...current, jobs: [acceptedPublication] });
+    expect(board.snapshot().meta.activity?.items).toContainEqual(
+      expect.objectContaining({ category: 'publishing', startedAt: '1970-01-01T00:00:02.000Z' })
+    );
     for (const changed of [
+      { ...acceptedPublication, stageIndex: 3 },
+      { ...acceptedPublication, acknowledgement: undefined },
       { ...publishing, execution: { ...publishing.execution, status: 'completed' } },
       { ...publishing, delivery: { ...publishing.delivery, active: false } },
       { ...publishing, delivery: { ...publishing.delivery, ready: true } },
@@ -5121,6 +5970,11 @@ it('reports only current retained managed CI waits through the detailed endpoint
     expect(board.snapshot().meta.activity?.items).toEqual([]);
     await board.publish({
       ...snapshot,
+      jobs: [{ ...current, delivery: { ...delivery, waitCommit: 'validated-head' } }],
+    });
+    expect(board.snapshot().meta.activity?.items).toEqual([]);
+    await board.publish({
+      ...snapshot,
       jobs: [
         {
           ...current,
@@ -5132,7 +5986,30 @@ it('reports only current retained managed CI waits through the detailed endpoint
         },
       ],
     });
-    expect(board.snapshot().meta.activity?.items).toHaveLength(1);
+    expect(board.snapshot().meta.activity?.items).toMatchObject([
+      { id: 'ci-wait:parked-owner:unknown:validated-head' },
+    ]);
+    await board.publish({
+      ...snapshot,
+      jobs: [
+        {
+          ...current,
+          delivery: {
+            ...delivery,
+            activity: 'continuation-pending',
+            stage: 'babysitting',
+            waitStartedAt: undefined,
+          },
+        },
+      ],
+    });
+    expect(board.snapshot().meta.activity?.items).toMatchObject([
+      {
+        category: 'waiting-for-ci',
+        startedAt: null,
+        reason: 'Managed GitHub wait and continuation watchdog',
+      },
+    ]);
     await board.publish({ ...snapshot, state: { ...snapshot.state, admissions: [] } });
     expect(board.snapshot().meta.activity?.items).toEqual([]);
   } finally {
@@ -5237,6 +6114,44 @@ it('reports retained managed answer waits independently of capacity and removes 
   });
   expect(board.snapshot().meta.activity?.items).toEqual([]);
   board.close();
+});
+
+it('projects an inactive manual recovery question until the recovery completes', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const recovery = {
+    issue: 1,
+    pr: 'https://github.com/rafaeltab/wallpaperdb/pull/2',
+    phase: 'manual-recovery',
+    classification: 'COMPLEX',
+    active: false,
+    question: 'Approve recovery?',
+    questionId: 'recovery-question',
+    progress: 'Operator response needed',
+  } as const;
+  const input: ScheduleSnapshot = {
+    ...initial,
+    observations: {
+      state: 'current',
+      stale: false,
+      observedAt: 1000,
+      facts: { issues: [], pullRequests: [pullObservation(2)] },
+    },
+    recoveries: [recovery],
+  };
+  const board = await boardCapability({ scopeId: 'inactive-recovery-question', initial: input });
+  const id = 'maintenance:1/2';
+
+  expect(board.snapshot().entities.maintenance[id]).toMatchObject({
+    pullRequestId: 'pr:rafaeltab/wallpaperdb/2',
+    phase: 'manual-recovery',
+    resolution: 'complex',
+    progress: 'Awaiting an answer in the recovery thread.',
+    occupiesCapacity: false,
+  });
+  await Effect.runPromise(
+    board.publish({ ...input, recoveries: [{ ...recovery, phase: 'complete' }] })
+  );
+  expect(board.snapshot().entities.maintenance[id]).toBeUndefined();
 });
 
 it('exposes simultaneous job and recovery answer waits with their own timestamps through HTTP', async () => {
@@ -5666,33 +6581,63 @@ it('retains provisional CI repair activity before delivery reconciliation', asyn
   const owner = input.jobs[0];
   if (owner.kind !== 'job' || owner.execution.kind !== 'found' || !owner.delivery)
     throw new Error('Expected managed owner');
-  const board = await liveBoard({
-    scopeId: 'provisional-repair-activity',
-    initial: {
-      ...input,
-      localWork: input.localWork.map((work) => ({
+  const snapshot: ScheduleSnapshot = {
+    ...input,
+    localWork: input.localWork.map((work) => ({
+      ...work,
+      control: { ...work.control, parked: undefined },
+    })),
+    jobs: [
+      {
+        ...owner,
+        execution: {
+          ...owner.execution,
+          status: 'running',
+          run: { id: 'repair', ordinal: 1, startedAt: 1500 },
+          question: undefined,
+        },
+        delivery: {
+          stage: 'babysitting',
+          ciRepair: true,
+          commit: owner.delivery.commit,
+          ready: false,
+          landed: false,
+        },
+      },
+    ],
+  };
+  const board = await liveBoard({ scopeId: 'provisional-repair-activity', initial: snapshot });
+  try {
+    expect(board.snapshot().meta.activity?.items).toEqual([
+      {
+        id: 'ci-repair:parked-owner:unknown:babysitting',
+        category: 'implementing',
+        lifecycle: 'current',
+        issue: 1,
+        pullRequest: null,
+        startedAt: null,
+        reason: 'Repairing managed CI failures',
+      },
+    ]);
+    await board.publish({ ...snapshot, state: { ...snapshot.state, admissions: [] } });
+    expect(board.snapshot().meta.activity?.items).toEqual([]);
+    await board.publish({
+      ...snapshot,
+      localWork: snapshot.localWork.map((work) => ({
         ...work,
-        control: { ...work.control, parked: undefined },
-      })),
-      jobs: [
-        {
-          ...owner,
-          execution: { ...owner.execution, status: 'running', question: undefined },
-          delivery: {
-            stage: 'babysitting',
-            ciRepair: true,
-            commit: owner.delivery.commit,
-            ready: false,
-            landed: false,
+        control: {
+          ...work.control,
+          retirement: {
+            publication: {
+              url: 'https://github.com/rafaeltab/wallpaperdb/pull/2',
+              commit: owner.intent.base,
+            },
+            execution: { threadId: 't1', status: 'completed' },
           },
         },
-      ],
-    },
-  });
-  try {
-    expect(board.snapshot().meta.activity?.items).toMatchObject([
-      { category: 'implementing', issue: 1 },
-    ]);
+      })),
+    });
+    expect(board.snapshot().meta.activity?.items).toEqual([]);
   } finally {
     board.close();
   }
@@ -6422,7 +7367,7 @@ it('keeps live restack retirement authoritative while launch reconciliation is a
   }
 });
 
-it('shows current CI running after a clean rebase with retained review evidence', async () => {
+it('distinguishes empty current checks from old-head runs after a clean rebase', async () => {
   const { pullObservation } = await import('./fixtures/v2.js');
   const pr = pullObservation(42, {
     ci: 'PENDING',
@@ -6430,48 +7375,46 @@ it('shows current CI running after a clean rebase with retained review evidence'
     checkRuns: [],
   });
   const old = 'c'.repeat(40);
-  const board = await liveBoard({
-    scopeId: 'published-rebase-current-ci',
-    initial: {
-      ...initial,
-      state: {
-        ...initial.state,
-        actions: [
-          {
-            state: 'published',
-            action: {
-              id: 'rebase-42',
-              kind: 'rebase',
-              reason: 'Move to main',
-              dependsOn: [],
-              topic: { kind: 'pr', pr: 42, head: old },
-              destination: { kind: 'branch', branch: pr.baseBranch },
-            },
-            result: {
-              kind: 'published-pr',
-              pr: 42,
-              url: pr.url,
-              head: pr.head,
-              rebase: {
-                branch: pr.headBranch,
-                previousHead: old,
-                previousTarget: 'old-base',
-                target: pr.baseBranch,
-                onto: pr.base,
-                previousChecks: [],
-              },
+  const input: ScheduleSnapshot = {
+    ...initial,
+    state: {
+      ...initial.state,
+      actions: [
+        {
+          state: 'published',
+          action: {
+            id: 'rebase-42',
+            kind: 'rebase',
+            reason: 'Move to main',
+            dependsOn: [],
+            topic: { kind: 'pr', pr: 42, head: old },
+            destination: { kind: 'branch', branch: pr.baseBranch },
+          },
+          result: {
+            kind: 'published-pr',
+            pr: 42,
+            url: pr.url,
+            head: pr.head,
+            rebase: {
+              branch: pr.headBranch,
+              previousHead: old,
+              previousTarget: 'old-base',
+              target: pr.baseBranch,
+              onto: pr.base,
+              previousChecks: [],
             },
           },
-        ],
-      },
-      observations: {
-        state: 'current',
-        stale: false,
-        observedAt: 2000,
-        facts: { issues: [], pullRequests: [pr] },
-      },
+        },
+      ],
     },
-  });
+    observations: {
+      state: 'current',
+      stale: false,
+      observedAt: 2000,
+      facts: { issues: [], pullRequests: [pr] },
+    },
+  };
+  const board = await liveBoard({ scopeId: 'published-rebase-current-ci', initial: input });
   const app = factoryServer(board);
   try {
     const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
@@ -6481,6 +7424,38 @@ it('shows current CI running after a clean rebase with retained review evidence'
     expect(snapshot.entities.pullRequests['pr:rafaeltab/wallpaperdb/42'].checks).toMatchObject({
       state: 'known',
       value: { state: 'pending', groups: [] },
+    });
+    await board.publish({
+      ...input,
+      observations: {
+        ...input.observations,
+        observedAt: 3000,
+        facts: {
+          issues: [],
+          pullRequests: [
+            {
+              ...pr,
+              checkRuns: [
+                {
+                  id: 'old-build',
+                  name: 'Build',
+                  state: 'passed',
+                  head: old,
+                  url: null,
+                  startedAt: null,
+                  completedAt: null,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    expect(
+      board.snapshot().entities.pullRequests['pr:rafaeltab/wallpaperdb/42'].checks
+    ).toMatchObject({
+      state: 'known',
+      value: { state: 'unknown', groups: [{ id: 'old-build', state: 'passed' }] },
     });
   } finally {
     await app.close();

@@ -12,17 +12,21 @@ export function cursorPayload(value: string) {
       !('revision' in parsed)
     )
       return undefined;
-    if (
-      typeof parsed.scope !== 'string' ||
-      typeof parsed.epoch !== 'string' ||
-      typeof parsed.revision !== 'number' ||
-      !Number.isSafeInteger(parsed.revision) ||
-      parsed.revision < 0
-    )
-      return undefined;
-    if (Object.keys(parsed).length !== 3) return undefined;
-    return { scope: parsed.scope, epoch: parsed.epoch, revision: parsed.revision };
+    return readCursorFields(parsed);
   } catch {
     return undefined;
   }
+}
+
+function readCursorFields(parsed: { scope: unknown; epoch: unknown; revision: unknown }) {
+  if (
+    typeof parsed.scope !== 'string' ||
+    typeof parsed.epoch !== 'string' ||
+    typeof parsed.revision !== 'number' ||
+    !Number.isSafeInteger(parsed.revision) ||
+    parsed.revision < 0
+  )
+    return undefined;
+  if (Object.keys(parsed).length !== 3) return undefined;
+  return { scope: parsed.scope, epoch: parsed.epoch, revision: parsed.revision };
 }

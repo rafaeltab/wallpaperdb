@@ -53,7 +53,7 @@ function compareRank(
     Number(leftKnown) - Number(rightKnown) || (a[rank] ?? Infinity) - (b[rank] ?? Infinity) || 0
   );
 }
-function arrangeIssues(
+function buildIssueUnits(
   members: Item[],
   connections: Edge[],
   heightOf: (item: Item) => number,
@@ -88,7 +88,7 @@ function arrangeIssues(
     }
     components.push(members.filter((i) => ids.has(i.id)));
   }
-  const units = components
+  return components
     .map((items) => {
       const ranks = new Map<number, number>();
       const rank = (item: Item): number => {
@@ -141,6 +141,15 @@ function arrangeIssues(
       };
     })
     .sort((a, b) => Number(b.connected) - Number(a.connected) || compare(a.first, b.first));
+}
+
+function arrangeIssues(
+  members: Item[],
+  connections: Edge[],
+  heightOf: (item: Item) => number,
+  issueMetadata: CanvasData['metadata']
+) {
+  const units = buildIssueUnits(members, connections, heightOf, issueMetadata);
   const placements: { item: Item; x: number; y: number; width: number; height: number }[] = [];
   const columnHeights = [0, 0],
     occupied = [false, false];
@@ -176,89 +185,21 @@ function arrangeIssues(
     width: usedColumns ? usedColumns * CARD_W + (usedColumns - 1) * 40 : 0,
   };
 }
-export function canvasLayout(fixture: CanvasData, options: LayoutOptions) {
-  const records = fixture.items,
-    parents = fixture.parentIds,
-    issueMetadata = fixture.metadata;
-  const connections = fixture.connections;
-  const boxes: Box[] = [],
-    groups: Group[] = [],
-    areas: { id: Stage; name: string; y: number; height: number; width: number }[] = [];
-  const isExpanded = (key: string) =>
-    options.titleMode === 'expand' && (options.expandedNames.has(key) || options.hoverName === key);
-  const titleLines = (id: number, width: number, size: number, key: string) =>
-    isExpanded(key)
-      ? linesFor(issueMetadata[id].title, width, size)
-      : options.titleMode === 'wrap'
-        ? Math.min(2, linesFor(issueMetadata[id].title, width, size))
-        : 1;
+
+type Area = { id: Stage; name: string; y: number; height: number; width: number };
+
+function placeIssueStages(
+  fixture: CanvasData,
+  options: LayoutOptions,
+  titleLines: (id: number, width: number, size: number, key: string) => number,
+  boxes: Box[],
+  groups: Group[],
+  areas: Area[]
+) {
+  const { items: records, parentIds: parents, metadata: issueMetadata, connections } = fixture;
   const issueHeight = (item: Item) =>
     (issueMetadata[item.id].labels.length || !issueMetadata[item.id].labelsKnown ? 64 : 40) +
     18 * titleLines(item.id, CARD_W - 24, 13, `issue:${item.id}`);
-  const labelColumn =
-    Math.ceil(
-      Math.max(
-        0,
-        ...records
-          .filter((i) => i.pr)
-          .map((i) => {
-            if (!issueMetadata[i.id].labelsKnown) return textWidth('Labels unavailable', 9);
-            const ls = issueMetadata[i.id].labels,
-              shown = ls.slice(0, 2);
-            return (
-              shown.reduce((w, l) => w + Math.min(155, textWidth(l.name, 9) + 12), 0) +
-              Math.max(0, shown.length - 1) * 4 +
-              (ls.length > 2 ? textWidth(`+${ls.length - 2}`, 9) + 4 : 0)
-            );
-          })
-      ) / 4
-    ) * 4;
-  const badgeWidth = Math.max(120, PR_W - 16 - 20 - labelColumn - 24 - 98);
-  const prHeight = (item: Item) =>
-    PR_H +
-    Math.max(
-      0,
-      18 *
-        titleLines(
-          item.id,
-          PR_W -
-            16 -
-            20 -
-            (textWidth(`#${item.pr}`, 11) +
-              item.issueNumbers.reduce((sum, issue) => sum + textWidth(`#${issue.number}`, 10), 0) +
-              14 +
-              item.issueNumbers.length * 20 +
-              8) -
-            84 -
-            47 -
-            24 -
-            (item.thread ? 31 : 0),
-          12,
-          `issue:${item.id}`
-        ) -
-        19
-    ) +
-    (item.parent && (options.titleMode === 'wrap' || isExpanded(`badge:${item.id}`))
-      ? Math.max(
-          0,
-          15 *
-            (options.titleMode === 'wrap'
-              ? Math.min(
-                  2,
-                  linesFor(
-                    `#${issueMetadata[item.parent].number} ${issueMetadata[item.parent].title}`,
-                    badgeWidth,
-                    9
-                  )
-                )
-              : linesFor(
-                  `#${issueMetadata[item.parent].number} ${issueMetadata[item.parent].title}`,
-                  badgeWidth,
-                  9
-                )) -
-            19
-        )
-      : 0);
   const padding = 12;
   let y = 32;
   for (const stage of stages.filter(
@@ -419,45 +360,69 @@ export function canvasLayout(fixture: CanvasData, options: LayoutOptions) {
     });
     y = maxBottom + 48;
   }
-  const panels: Panel[] = [];
+  return y;
+}
+
+// Match issue-group clearance for the router's 20px bottom port and 32px turning room.
+const bottomPortClearance = 20 + 32;
+
+function buildReviewPanel(
+  spec: CanvasData['stackSpecs'][number],
+  records: Item[],
+  options: LayoutOptions,
+  incoming: Set<number>,
+  x: number,
+  rowY: number,
+  prHeight: (item: Item) => number
+): Panel {
+  const isCollapsed = options.collapsed?.has(`stack:${spec.key}`) ?? false;
+  const ids = isCollapsed ? [] : [...spec.ids].reverse(),
+    rows: StackRow[] = [];
+  let offset = 32;
+  for (const id of ids) {
+    const item = records.find((i) => i.id === id);
+    if (!item) continue;
+    const previous = rows.at(-1);
+    if (previous && !spec.stacked)
+      offset += incoming.has(previous.item.id) ? bottomPortClearance : 12;
+    const height = prHeight(item);
+    rows.push({ item, key: String(id), y: rowY + offset, offset, height });
+    offset += height;
+  }
+  return {
+    ...spec,
+    name: spec.stacked ? 'PR stack' : 'Independent pull requests',
+    x,
+    y: rowY,
+    width: PR_W,
+    height: offset,
+    rows,
+    collapsed: isCollapsed,
+  };
+}
+
+function placeReviewStage(
+  fixture: CanvasData,
+  options: LayoutOptions,
+  prHeight: (item: Item) => number,
+  y: number,
+  boxes: Box[],
+  panels: Panel[],
+  areas: Area[]
+) {
   let maxRight = 32,
     maxBottom = y + 32;
-  const specs = fixture.stackSpecs;
+  const { connections, items: records, stackSpecs: specs } = fixture;
   const columns = fixture.items.length >= 100 ? Math.min(3, specs.length) : specs.length;
   const columnY = Array<number>(columns).fill(y + 32);
   const incoming = new Set(connections.map((edge) => edge.target));
-  // Match issue-group clearance for the router's 20px bottom port and 32px turning room.
-  const bottomPortClearance = 20 + 32;
   for (const [index, spec] of specs.entries()) {
     const column = index % columns,
       x = 32 + column * (PR_W + 96),
       rowY = columnY[column];
-    const isCollapsed = options.collapsed?.has(`stack:${spec.key}`) ?? false;
-    const ids = isCollapsed ? [] : [...spec.ids].reverse(),
-      rows: StackRow[] = [];
-    let offset = 32;
-    for (const id of ids) {
-      const item = records.find((i) => i.id === id);
-      if (!item) continue;
-      const previous = rows.at(-1);
-      if (previous && !spec.stacked)
-        offset += incoming.has(previous.item.id) ? bottomPortClearance : 12;
-      const height = prHeight(item);
-      rows.push({ item, key: String(id), y: rowY + offset, offset, height });
-      offset += height;
-    }
-    const panel: Panel = {
-      ...spec,
-      name: spec.stacked ? 'PR stack' : 'Independent pull requests',
-      x,
-      y: rowY,
-      width: PR_W,
-      height: offset,
-      rows,
-      collapsed: isCollapsed,
-    };
+    const panel = buildReviewPanel(spec, records, options, incoming, x, rowY, prHeight);
     panels.push(panel);
-    for (const row of rows)
+    for (const row of panel.rows)
       if (row.item)
         boxes.push({
           id: row.item.id,
@@ -468,14 +433,14 @@ export function canvasLayout(fixture: CanvasData, options: LayoutOptions) {
           height: row.height,
           stacked: spec.stacked,
         });
-    maxBottom = Math.max(maxBottom, rowY + offset);
+    maxBottom = Math.max(maxBottom, rowY + panel.height);
     maxRight = Math.max(maxRight, x + PR_W);
     const collapsedTarget =
-      isCollapsed &&
+      panel.collapsed &&
       connections.some((edge) => spec.ids.includes(edge.target) && !spec.ids.includes(edge.source));
     columnY[column] = Math.max(
-      rowY + offset + (collapsedTarget ? bottomPortClearance : 12),
-      ...rows
+      rowY + panel.height + (collapsedTarget ? bottomPortClearance : 12),
+      ...panel.rows
         .filter((row) => incoming.has(row.item.id))
         .map((row) => row.y + row.height + bottomPortClearance)
     );
@@ -487,8 +452,92 @@ export function canvasLayout(fixture: CanvasData, options: LayoutOptions) {
     height: maxBottom - y + 12,
     width: Math.max(stageHeadingWidth + 32, maxRight + 32),
   });
-  const width = Math.max(...areas.map((a) => a.width)) + 16,
-    height = maxBottom + 48;
+  return maxBottom + 48;
+}
+
+export function canvasLayout(fixture: CanvasData, options: LayoutOptions) {
+  const records = fixture.items,
+    issueMetadata = fixture.metadata;
+  const { connections, parentIds: parents } = fixture;
+  const boxes: Box[] = [],
+    groups: Group[] = [],
+    areas: Area[] = [];
+  const isExpanded = (key: string) =>
+    options.titleMode === 'expand' && (options.expandedNames.has(key) || options.hoverName === key);
+  const titleLines = (id: number, width: number, size: number, key: string) =>
+    isExpanded(key)
+      ? linesFor(issueMetadata[id].title, width, size)
+      : options.titleMode === 'wrap'
+        ? Math.min(2, linesFor(issueMetadata[id].title, width, size))
+        : 1;
+  const labelColumn =
+    Math.ceil(
+      Math.max(
+        0,
+        ...records
+          .filter((i) => i.pr)
+          .map((i) => {
+            if (!issueMetadata[i.id].labelsKnown) return textWidth('Labels unavailable', 9);
+            const ls = issueMetadata[i.id].labels,
+              shown = ls.slice(0, 2);
+            return (
+              shown.reduce((w, l) => w + Math.min(155, textWidth(l.name, 9) + 12), 0) +
+              Math.max(0, shown.length - 1) * 4 +
+              (ls.length > 2 ? textWidth(`+${ls.length - 2}`, 9) + 4 : 0)
+            );
+          })
+      ) / 4
+    ) * 4;
+  const badgeWidth = Math.max(120, PR_W - 16 - 20 - labelColumn - 24 - 98);
+  const prHeight = (item: Item) =>
+    PR_H +
+    Math.max(
+      0,
+      18 *
+        titleLines(
+          item.id,
+          PR_W -
+            16 -
+            20 -
+            (textWidth(`#${item.pr}`, 11) +
+              item.issueNumbers.reduce((sum, issue) => sum + textWidth(`#${issue.number}`, 10), 0) +
+              14 +
+              item.issueNumbers.length * 20 +
+              8) -
+            84 -
+            47 -
+            24 -
+            (item.thread ? 31 : 0),
+          12,
+          `issue:${item.id}`
+        ) -
+        19
+    ) +
+    (item.parent && (options.titleMode === 'wrap' || isExpanded(`badge:${item.id}`))
+      ? Math.max(
+          0,
+          15 *
+            (options.titleMode === 'wrap'
+              ? Math.min(
+                  2,
+                  linesFor(
+                    `#${issueMetadata[item.parent].number} ${issueMetadata[item.parent].title}`,
+                    badgeWidth,
+                    9
+                  )
+                )
+              : linesFor(
+                  `#${issueMetadata[item.parent].number} ${issueMetadata[item.parent].title}`,
+                  badgeWidth,
+                  9
+                )) -
+            19
+        )
+      : 0);
+  const y = placeIssueStages(fixture, options, titleLines, boxes, groups, areas);
+  const panels: Panel[] = [];
+  const height = placeReviewStage(fixture, options, prHeight, y, boxes, panels, areas);
+  const width = Math.max(...areas.map((a) => a.width)) + 16;
   const headerNodes: Rect[] = groups
     .filter((g) => g.parent)
     .map((g) => ({
@@ -627,15 +676,7 @@ export function relationshipHighlights(
     prerequisites.delete(id);
     dependants.delete(id);
   }
-  if (active !== undefined && parentIds.includes(active) && mode === 'direct')
-    for (const [child, parent] of Object.entries(parents))
-      if (parent === active) prerequisites.add(Number(child));
-  // Traverse through parents, but omit them from the results when their highlights are hidden.
-  if (mode === 'transitive')
-    for (const parent of parentIds) {
-      prerequisites.delete(parent);
-      dependants.delete(parent);
-    }
+  applyParentRelationshipHighlights(active, parents, parentIds, mode, prerequisites, dependants);
   const related = new Set<number>([
     ...(direction !== 'dependants' ? prerequisites : []),
     ...(direction !== 'prerequisites' ? dependants : []),
@@ -649,4 +690,23 @@ export function relationshipHighlights(
     parentIds.filter((id) => related.has(id) && (mode !== 'transitive' || id === active))
   );
   return { prerequisites, dependants, related, highlightedParents, activeEdges };
+}
+
+function applyParentRelationshipHighlights(
+  active: number | undefined,
+  parents: Record<number, number>,
+  parentIds: number[],
+  mode: RelationshipMode,
+  prerequisites: Set<number>,
+  dependants: Set<number>
+) {
+  if (active !== undefined && parentIds.includes(active) && mode === 'direct')
+    for (const [child, parent] of Object.entries(parents))
+      if (parent === active) prerequisites.add(Number(child));
+  // Traverse through parents, but omit them from the results when their highlights are hidden.
+  if (mode === 'transitive')
+    for (const parent of parentIds) {
+      prerequisites.delete(parent);
+      dependants.delete(parent);
+    }
 }

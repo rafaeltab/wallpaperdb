@@ -49,6 +49,9 @@ function rootFor(directory: string) {
     current = parent;
   }
 }
+function assertFilenameNumber(actual: number, expected: number, message: string): void {
+  if (actual !== expected) throw new Error(message);
+}
 function validate(namespace: string, name: string, value: unknown) {
   const revision = /^(control|wait|schedule|planner)-(\d+)\.json$/.exec(name);
   if (revision) {
@@ -60,7 +63,7 @@ function validate(namespace: string, name: string, value: unknown) {
     };
     const schema = schemas[revision[1] as keyof typeof schemas];
     const parsed = schema.parse(value);
-    if (parsed.revision !== Number(revision[2])) throw new Error('Invalid record revision');
+    assertFilenameNumber(parsed.revision, Number(revision[2]), 'Invalid record revision');
   } else if (name === 'intent.json') {
     if (
       namespace
@@ -75,8 +78,11 @@ function validate(namespace: string, name: string, value: unknown) {
   else if (name === 'landing.json') journalLanding.parse(value);
   else if (/^stage-\d+\.json$/.test(name)) {
     const parsed = stageSchema.parse(value);
-    if (parsed.index !== Number(name.split('-')[1].slice(0, -5)))
-      throw new Error('Invalid stage index');
+    assertFilenameNumber(
+      parsed.index,
+      Number(name.split('-')[1].slice(0, -5)),
+      'Invalid stage index'
+    );
   } else if (/^stage-\d+-run(?:-[a-f0-9]+)?\.json$/.test(name))
     stageSchema.extend({ runId: z.string().min(1) }).parse(value);
   else if (/^writer-\d+\.json$/.test(name)) z.object({ key: z.string().min(1) }).parse(value);
@@ -104,11 +110,20 @@ function rejectNestedDatabases(root: string, namespace = ''): void {
       rejectNestedDatabases(root, join(namespace, entry.name));
   }
 }
-function legacy(
-  root: string,
-  namespace = ''
-): { namespace: string; name: string; value: unknown }[] {
-  const result: { namespace: string; name: string; value: unknown }[] = [];
+type LegacyRecord = { namespace: string; name: string; value: unknown };
+
+function isLegacyRecordName(namespace: string, name: string) {
+  if (!name.endsWith('.json') || name === 'format.json') return false;
+  return (
+    namespace !== '' ||
+    /^(?:intent|launch-claimed|stage-\d+(?:-claimed|-run(?:-[a-f0-9]+)?)?|(?:control|wait|schedule|planner)-\d+)\.json$/.test(
+      name
+    )
+  );
+}
+
+function legacy(root: string, namespace = ''): LegacyRecord[] {
+  const result: LegacyRecord[] = [];
   const directory = join(root, namespace);
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) continue; // Unpublished crash debris has no authority.
@@ -122,19 +137,17 @@ function legacy(
       // Git replay worktrees are scratch space, not journal namespaces.
       if (!stateNamespace(namespace, entry.name)) continue;
       result.push(...legacy(root, join(namespace, entry.name)));
-    } else if (entry.name.endsWith('.json') && entry.name !== 'format.json') {
-      if (
-        !namespace &&
-        !/^(?:intent|launch-claimed|stage-\d+(?:-claimed|-run(?:-[a-f0-9]+)?)?|(?:control|wait|schedule|planner)-\d+)\.json$/.test(
-          entry.name
-        )
-      )
-        continue;
+    } else if (isLegacyRecordName(namespace, entry.name)) {
       const value: unknown = JSON.parse(readFileSync(join(directory, entry.name), 'utf8'));
       validate(namespace, entry.name, value);
       result.push({ namespace, name: entry.name, value });
     }
   }
+  validateLegacyRevisionHistory(namespace, result);
+  return result;
+}
+
+function validateLegacyRevisionHistory(namespace: string, records: readonly LegacyRecord[]) {
   for (const kind of [
     'control',
     'wait',
@@ -142,14 +155,49 @@ function legacy(
     'planner',
     ...(namespace.split('/').includes('writers') ? ['writer'] : []),
   ]) {
-    const revisions = result
-      .filter((r) => r.namespace === namespace && new RegExp(`^${kind}-\\d+\\.json$`).test(r.name))
-      .map((r) => Number(r.name.slice(kind.length + 1, -5)))
+    const revisions = records
+      .filter(
+        (record) =>
+          record.namespace === namespace && new RegExp(`^${kind}-\\d+\\.json$`).test(record.name)
+      )
+      .map((record) => Number(record.name.slice(kind.length + 1, -5)))
       .sort((a, b) => a - b);
     if (revisions.some((revision, index) => revision !== index))
       throw new Error('Incomplete legacy revision history');
   }
-  return result;
+}
+function syncStateDirectoryAndAncestors(root: string) {
+  for (let current = root; ; current = dirname(current)) {
+    const descriptor = openSync(current, 'r');
+    try {
+      fsyncSync(descriptor);
+    } finally {
+      closeSync(descriptor);
+    }
+    if (dirname(current) === current) break;
+  }
+}
+function prepareStateSchema(client: Database.Database, root: string, migrateSchema: boolean) {
+  const db = drizzle(client);
+  const hasMetadata = client
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'metadata'")
+    .get();
+  const format = hasMetadata
+    ? db.select().from(metadata).where(eq(metadata.key, 'format')).get()?.value
+    : undefined;
+  if (format !== undefined && format !== '2') throw new Error('Unsupported SQLite state format');
+  if (format === undefined || migrateSchema) {
+    // Persist the database name and any newly created state-directory ancestors.
+    syncStateDirectoryAndAncestors(root);
+  }
+  if (!hasMetadata || migrateSchema)
+    migrate(db, {
+      migrationsFolder:
+        ['../../drizzle', '../drizzle', './drizzle']
+          .map((path) => fileURLToPath(new URL(path, import.meta.url)))
+          .find((path) => existsSync(join(path, 'meta/_journal.json'))) ?? '',
+    });
+  return { db, needsLegacyImport: format === undefined };
 }
 export function stateConnection<A>(
   directory: string,
@@ -167,34 +215,8 @@ export function stateConnection<A>(
     client.pragma('synchronous = EXTRA');
     if (client.pragma('journal_mode', { simple: true }) !== 'delete')
       throw new Error('Factory requires SQLite DELETE journal mode');
-    const db = drizzle(client);
-    const hasMetadata = client
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'metadata'")
-      .get();
-    const format = hasMetadata
-      ? db.select().from(metadata).where(eq(metadata.key, 'format')).get()?.value
-      : undefined;
-    if (format !== undefined && format !== '2') throw new Error('Unsupported SQLite state format');
-    if (format === undefined || migrateSchema) {
-      // Persist the database name and any newly created state-directory ancestors.
-      for (let current = root; ; current = dirname(current)) {
-        const descriptor = openSync(current, 'r');
-        try {
-          fsyncSync(descriptor);
-        } finally {
-          closeSync(descriptor);
-        }
-        if (dirname(current) === current) break;
-      }
-    }
-    if (!hasMetadata || migrateSchema)
-      migrate(db, {
-        migrationsFolder:
-          ['../../drizzle', '../drizzle', './drizzle']
-            .map((path) => fileURLToPath(new URL(path, import.meta.url)))
-            .find((path) => existsSync(join(path, 'meta/_journal.json'))) ?? '',
-      });
-    if (format === undefined)
+    const { db, needsLegacyImport } = prepareStateSchema(client, root, migrateSchema);
+    if (needsLegacyImport)
       db.transaction(
         (tx) => {
           if (tx.select().from(metadata).where(eq(metadata.key, 'format')).get()?.value === '2')

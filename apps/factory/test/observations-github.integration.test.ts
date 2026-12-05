@@ -9,6 +9,7 @@ import {
   Observations,
   ObservationsLive,
 } from '../src/capabilities/observe/index.js';
+import { command } from '../src/platform/index.js';
 import { controlledObservations } from './fixtures/observations.js';
 import { protocol } from './fixtures/setup.js';
 
@@ -79,7 +80,13 @@ it('retains native merged PRs, open PRs without issues and owner-specific projec
       githubObservations(host.repository, () => Effect.succeed([])).read()
     );
     expect(facts.issues).toMatchObject([
-      { projectStatus: 'Planned', projectPriority: 'P2', projectSize: 'M', pullRequests: [42] },
+      {
+        projectDetails: undefined,
+        projectStatus: 'Planned',
+        projectPriority: 'P2',
+        projectSize: 'M',
+        pullRequests: [42],
+      },
     ]);
     expect(facts.pullRequests.find((p) => p.number === 42)).toMatchObject({
       state: 'MERGED',
@@ -325,6 +332,31 @@ it('collects comparison-bound PR titles, drafts, mergeability, checks and review
                     startedAt: '2026-11-06T11:00:00Z',
                     completedAt: '2026-11-06T11:01:00Z',
                   },
+                  {
+                    __typename: 'CheckRun',
+                    id: 'C2',
+                    name: 'integration',
+                    status: 'COMPLETED',
+                    conclusion: 'TIMED_OUT',
+                  },
+                  {
+                    __typename: 'CheckRun',
+                    id: 'C3',
+                    name: 'browser',
+                    status: 'QUEUED',
+                    conclusion: null,
+                  },
+                  {
+                    __typename: 'StatusContext',
+                    id: 'C4',
+                    context: 'deploy/preview',
+                    state: 'PENDING',
+                    targetUrl: 'https://github.com/check/4',
+                  },
+                  { __typename: 'CheckRun', id: 'C5', name: 'docs', conclusion: 'SKIPPED' },
+                  { __typename: 'CheckRun', id: 'C6', name: 'advisory', conclusion: 'NEUTRAL' },
+                  { __typename: 'CheckRun', id: 'C7', name: 'custom', status: 'constructor' },
+                  { __typename: 'CheckRun', id: 'C8', name: 'missing state' },
                 ]),
               },
             },
@@ -351,6 +383,13 @@ it('collects comparison-bound PR titles, drafts, mergeability, checks and review
           head: 'a'.repeat(40),
           requirement: 'required',
         },
+        { id: 'C2', name: 'integration', state: 'failed' },
+        { id: 'C3', name: 'browser', state: 'queued' },
+        { id: 'C4', name: 'deploy/preview', url: 'https://github.com/check/4', state: 'running' },
+        { id: 'C5', state: 'skipped' },
+        { id: 'C6', state: 'neutral' },
+        { id: 'C7', state: 'unknown' },
+        { id: 'C8', state: 'unknown' },
       ],
       reviewers: [{ user: { login: 'reviewer' }, state: 'requested', head: null }],
     });
@@ -440,6 +479,204 @@ it('reports incomplete reviewer identities when GitHub requests review from a te
     );
     expect(facts.pullRequests[0]).toMatchObject({ reviewers: [], reviewersComplete: false });
   }));
+
+it('retains exact approval evidence when some reviewer identities are unavailable', async () =>
+  withGithub(async (host) => {
+    const pull = {
+      ...pr(43, 'OPEN'),
+      reviewDecision: 'APPROVED',
+      reviews: connection([{ state: 'APPROVED', author: null, commit: { oid: 'a'.repeat(40) } }]),
+      reviewRequests: connection([
+        {
+          requestedReviewer: {
+            __typename: 'User',
+            id: 'U2',
+            login: 'requested',
+            avatarUrl: null,
+            url: 'https://github.com/requested',
+          },
+        },
+      ]),
+    };
+    await host.save({ planning: { candidates: [], issues: [], openPulls: [pull] } });
+    const facts = await Effect.runPromise(
+      githubObservations(host.repository, () => Effect.succeed([])).read()
+    );
+    expect(facts.pullRequests[0]).toMatchObject({
+      review: 'APPROVED',
+      reviewersComplete: false,
+      reviewers: [{ user: { login: 'requested' }, state: 'requested', head: null }],
+    });
+  }));
+
+const projectItem = {
+  project: { id: 'P7', title: 'WallpaperDB', number: 7, owner: { login: 'rafaeltab' } },
+  fieldValueByName: { name: 'Planned', optionId: 'planned' },
+  priority: { name: 'P2', optionId: 'normal' },
+  size: { name: 'M', optionId: 'medium' },
+};
+
+it.each([
+  {
+    kind: 'owner project',
+    items: [projectItem],
+    details: {
+      projectId: 'P7',
+      status: { name: 'Planned', id: 'planned', rank: null },
+      priority: { name: 'P2', id: 'normal', rank: 2 },
+      size: { name: 'M', id: 'medium', rank: 2 },
+    },
+  },
+  {
+    kind: 'no membership',
+    items: [],
+    details: { projectId: null, status: null, priority: null, size: null },
+  },
+  {
+    kind: 'another owner',
+    items: [
+      { ...projectItem, project: { ...projectItem.project, owner: { login: 'other-owner' } } },
+    ],
+    details: undefined,
+  },
+])('translates structured project details for $kind', async ({ items, details }) =>
+  withGithub(async (host) => {
+    await host.save({ planning: { candidates: [1], issues: [issue], projectItems: items } });
+    const facts = await Effect.runPromise(
+      githubObservations(host.repository, () => Effect.succeed([])).read()
+    );
+    expect(facts.issues).toHaveLength(1);
+    expect(facts.issues[0].projectDetails).toEqual(details);
+  })
+);
+
+it('retains submitted reviews while applying approvals and checks only to the current head', async () =>
+  withGithub(async (host) => {
+    const head = 'a'.repeat(40);
+    const previous = 'c'.repeat(40);
+    const submittedAt = '2026-11-06T11:00:00Z';
+    const reviewers = [
+      ['APPROVED', 'approved'],
+      ['CHANGES_REQUESTED', 'changes-requested'],
+      ['DISMISSED', 'dismissed'],
+      ['COMMENTED', 'commented'],
+    ] as const;
+    const observed = (number: number, reviewedHead: string) => ({
+      ...pr(number, 'OPEN'),
+      reviewDecision: 'APPROVED',
+      reviewRequests: connection([]),
+      reviews: connection(
+        reviewers.map(([state], index) => ({
+          state,
+          commit: { oid: reviewedHead },
+          author: {
+            id: `U${index}`,
+            login: `reviewer-${index}`,
+            avatarUrl: null,
+            url: `https://github.com/reviewer-${index}`,
+          },
+          submittedAt,
+        }))
+      ),
+      commits: {
+        nodes: [
+          {
+            commit: {
+              oid: reviewedHead,
+              statusCheckRollup: {
+                state: 'SUCCESS',
+                contexts: connection([
+                  { __typename: 'CheckRun', id: 'C1', name: 'CI', conclusion: 'SUCCESS' },
+                ]),
+              },
+            },
+          },
+        ],
+      },
+    });
+    await host.save({
+      planning: {
+        candidates: [],
+        issues: [],
+        openPulls: [observed(43, head), observed(44, previous)],
+      },
+    });
+    const facts = await Effect.runPromise(
+      githubObservations(host.repository, () => Effect.succeed([])).read()
+    );
+    function expectedReviews(reviewedHead: string) {
+      return reviewers.map(([, state], index) => ({
+        user: { login: `reviewer-${index}` },
+        state,
+        submittedAt,
+        head: reviewedHead,
+      }));
+    }
+    expect(facts.pullRequests.find((pull) => pull.number === 43)).toMatchObject({
+      evidenceHead: head,
+      review: 'APPROVED',
+      ci: 'SUCCESS',
+      checkRuns: [{ id: 'C1', state: 'passed', head }],
+      reviewersComplete: true,
+      reviewers: expectedReviews(head),
+    });
+    const stale = facts.pullRequests.find((pull) => pull.number === 44);
+    expect(stale).toMatchObject({
+      evidenceHead: head,
+      review: 'UNKNOWN',
+      ci: 'UNKNOWN',
+      reviewersComplete: true,
+      reviewers: expectedReviews(previous),
+    });
+    expect(stale?.checkRuns).toBeUndefined();
+  }));
+
+it.each([
+  { case: 'verified', status: 'ahead', mergeBase: 'a', ambiguous: false, accepted: true },
+  { case: 'wrong merge base', status: 'ahead', mergeBase: 'b', ambiguous: false, accepted: false },
+  { case: 'diverged', status: 'diverged', mergeBase: 'b', ambiguous: false, accepted: false },
+  { case: 'ambiguous', status: 'ahead', mergeBase: 'a', ambiguous: true, accepted: false },
+])(
+  'records only a verified open PR base ($case)',
+  async ({ status, mergeBase, ambiguous, accepted }) =>
+    withGithub(async (host) => {
+      const parent = pr(43, 'OPEN');
+      const tip = {
+        ...pr(44, 'OPEN'),
+        headRefOid: 'd'.repeat(40),
+        baseRefName: parent.headRefName,
+        baseRefOid: parent.headRefOid,
+      };
+      const openPulls = ambiguous
+        ? [
+            parent,
+            tip,
+            { ...pr(45, 'OPEN'), headRefName: parent.headRefName, baseRefName: 'maintenance' },
+          ]
+        : [parent, tip];
+      await host.save({ planning: { candidates: [], issues: [], openPulls } });
+      const comparisons: string[] = [];
+      const source = githubObservations(
+        host.repository,
+        () => Effect.succeed([]),
+        undefined,
+        (args, signal) => {
+          if (args[0] === 'api' && args[1]?.includes('/compare/')) {
+            comparisons.push(args[1]);
+            return Promise.resolve({ status, merge_base_commit: { sha: mergeBase.repeat(40) } });
+          }
+          return command('gh', args, host.repository, signal).then(JSON.parse);
+        }
+      );
+      const facts = await Effect.runPromise(source.read());
+      expect(comparisons).toEqual(
+        ambiguous
+          ? []
+          : [`repos/rafaeltab/wallpaperdb/compare/${parent.headRefOid}...${tip.headRefOid}`]
+      );
+      expect(facts.verifiedPrBases).toEqual(accepted ? [{ base: 43, tip: 44 }] : []);
+    })
+);
 
 it('collects local closing issue context while ignoring foreign repository references', async () =>
   withGithub(async (host) => {

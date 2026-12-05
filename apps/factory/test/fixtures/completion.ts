@@ -41,7 +41,7 @@ export async function completionFixture(
   let landed = false;
   let lifecycle: string | undefined;
   let manual = false;
-  let managedIdle = true;
+  let managedIdle: boolean | 'unavailable' = true;
   let failed = false;
   let dependencyResult: 'valid' | 'invalid' | 'cycle' = 'valid';
   let handbackVerified = false;
@@ -100,7 +100,10 @@ export async function completionFixture(
                     }),
           }),
           Layer.succeed(Execution, {
-            isIdle: () => Effect.succeed(managedIdle),
+            isIdle: () =>
+              managedIdle === 'unavailable'
+                ? Effect.fail(new Unavailable({ operation: 'is-idle', cause: 'controlled outage' }))
+                : Effect.succeed(managedIdle),
             release: (intent) =>
               Effect.sync(() => {
                 releases.push(intent.issue);
@@ -217,7 +220,7 @@ export async function completionFixture(
       landed?: boolean;
       lifecycle?: string;
       manual?: boolean;
-      managedIdle?: boolean;
+      managedIdle?: boolean | 'unavailable';
       failed?: boolean;
       clean?: boolean;
       rejection?: StageEvidence['rejection'];

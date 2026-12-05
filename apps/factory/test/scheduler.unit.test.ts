@@ -115,6 +115,7 @@ function fixture(
   let publicationSources: import('../src/capabilities/plan/index.js').PlanningInput['publicationSources'];
   let basePullRequest: number | undefined;
   let observedBase: { open: boolean; head: string } | undefined;
+  const observedBasePullRequests: number[] = [];
   let inspectGate: (...args: Parameters<Issues['inspect']>) => Effect.Effect<void> = () =>
     Effect.void;
   let statusGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
@@ -315,11 +316,14 @@ function fixture(
                 : i
             );
         }),
-      observeImplementationBase: () =>
-        Effect.sync(() => ({
-          branch: 'factory/issue-4',
-          ...(observedBase ?? { open: true, head: base }),
-        })),
+      observeImplementationBase: (pr) =>
+        Effect.sync(() => {
+          observedBasePullRequests.push(pr);
+          return {
+            branch: 'factory/issue-4',
+            ...(observedBase ?? { open: true, head: base }),
+          };
+        }),
       inspect: (number, candidate) =>
         inspectGate(number, candidate).pipe(
           Effect.andThen(
@@ -494,6 +498,7 @@ function fixture(
     setObservedBase: (value: typeof observedBase) => {
       observedBase = value;
     },
+    observedBasePullRequests,
     gateStatus: (gate: typeof statusGate) => {
       statusGate = gate;
     },
@@ -1171,6 +1176,45 @@ it('starts an independent selection while retaining a blocked preparation across
   }
 });
 
+it('retains a legacy batch when its first admission loses the schedule revision', async () => {
+  const f = fixture();
+  let plans = 0;
+  let advanced = false;
+  f.duringPlan(() => plans++);
+  f.setIssues([issue(5), issue(6)]);
+  try {
+    await f.run((s) => s.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false }));
+    await f.retainSelection({ issue: 5 }, { issue: 6 });
+    f.beforeSave((next) =>
+      Effect.gen(function* () {
+        if (advanced || next.admissions[0]?.issue !== 5) return;
+        advanced = true;
+        const current = f.snapshot();
+        expect(
+          yield* f.store.save({ ...current, revision: current.revision + 1 }).pipe(Effect.orDie)
+        ).toBe(true);
+      })
+    );
+
+    await f.run((s) => s.tick(base));
+    expect(advanced).toBe(true);
+    expect(f.launches).toEqual([]);
+    expect(f.snapshot().admissions).toEqual([]);
+    expect(f.snapshot().cycle).toMatchObject({
+      requestId: 'pre-cutover-selection',
+      selected: [{ issue: 5 }, { issue: 6 }],
+      bases: [{ issue: 5, base }],
+    });
+
+    await f.run((s) => s.tick(base));
+    expect(f.launches).toEqual([5, 6]);
+    expect(f.snapshot().cycle).toBeUndefined();
+    expect(plans).toBe(0);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it('retries selected join preparation without asking the advisory planner again for unchanged input', async () => {
   const f = fixture();
   let plans = 0;
@@ -1528,6 +1572,42 @@ it('retries local selection persistence across restart without buying another mo
     await f.runtime.dispose();
   }
 });
+
+it('keeps the proposed actions pending when their acceptance loses the schedule revision', async () => {
+  const f = fixture();
+  let plans = 0;
+  let advanced = false;
+  f.duringPlan(() => plans++);
+  try {
+    f.beforeSave((next) =>
+      Effect.gen(function* () {
+        if (advanced || next.cycle?.selected === undefined || !next.actions?.length) return;
+        advanced = true;
+        const current = f.snapshot();
+        expect(
+          yield* f.store.save({ ...current, revision: current.revision + 1 }).pipe(Effect.orDie)
+        ).toBe(true);
+      })
+    );
+
+    await f.run((s) => s.tick(base));
+    const requestId = f.snapshot().cycle?.requestId;
+    expect(advanced).toBe(true);
+    expect(requestId).toBeDefined();
+    expect(f.snapshot().cycle?.selected).toBeUndefined();
+    expect(f.snapshot().actions).toBeUndefined();
+    expect(f.launches).toEqual([]);
+
+    await f.run((s) => s.tick(base));
+    expect(f.launches).toEqual([1]);
+    expect(f.snapshot().actions?.map(({ action }) => action.id)).toEqual([`work-1-${requestId}`]);
+    expect(f.snapshot().cycle).toBeUndefined();
+    expect(plans).toBe(1);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it('uses the owned preparation reservation at concurrency one and automatically launches its selection', async () => {
   const f = fixture();
   f.setIssues([{ ...issue(5), blockersReady: false, joinRequired: true }]);
@@ -1746,6 +1826,33 @@ it('blocks ordinary pickup on the discovered prerequisite then admits a fresh ge
   }
 });
 
+it('starts the next generation with the latest saved context even when it is empty', async () => {
+  const f = fixture();
+  try {
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...f.snapshot(),
+          revision: 0,
+          released: [
+            { jobId: '1', admission: { issue: 1, base, context: 'Earlier scope' } },
+            { jobId: '1:1', admission: { issue: 1, base, generation: 1, context: '' } },
+            { jobId: '2', admission: { issue: 2, base, context: 'Unrelated scope' } },
+          ],
+        })
+      )
+    ).toBe(true);
+    await f.reopen();
+
+    expect(
+      await f.run((s) => s.start({ issue: 1, base, context: 'New request scope' }))
+    ).toMatchObject({ kind: 'job', intent: { id: '1:2', generation: 2, context: '' } });
+    expect(f.snapshot().admissions).toMatchObject([{ issue: 1, generation: 2, context: '' }]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it('retains admission and allowance when cancellation wins before handback release commits', async () => {
   const f = fixture();
   try {
@@ -1900,6 +2007,11 @@ it.each([
     name: 'unknown reference',
     additions: [implementationAction('a', 1, ['missing'])],
     reason: 'Unknown action dependency',
+  },
+  {
+    name: 'duplicate unknown dependency',
+    additions: [implementationAction('a', 1, ['missing', 'missing'])],
+    reason: 'Duplicate action dependency',
   },
   {
     name: 'cycle',
@@ -2092,11 +2204,21 @@ it('dispatches an independent action while another action is still resolving its
 });
 
 it.each([
-  { name: 'CI pending', head: 'c'.repeat(40), state: 'queued' },
-  { name: 'head superseded', head: 'd'.repeat(40), state: 'failed' },
+  { name: 'CI pending', head: 'c'.repeat(40), outcome: { state: 'queued' } },
+  {
+    name: 'head superseded',
+    head: 'd'.repeat(40),
+    outcome: { state: 'failed', reason: 'Proposed PR base was superseded' },
+  },
+  {
+    name: 'legacy join required despite the changed head',
+    head: 'd'.repeat(40),
+    joinRequired: true,
+    outcome: { state: 'failed', reason: 'Proposed base requires a legacy join' },
+  },
 ])(
-  'distinguishes a temporarily blocked PR base from a superseded one, $name',
-  async ({ head, state }) => {
+  'classifies a PR base after readiness changes during planning, $name',
+  async ({ head, joinRequired, outcome }) => {
     const factory = fixture();
     const pinned = 'c'.repeat(40);
     factory.setIssues([issue(1), issue(4)]);
@@ -2106,11 +2228,19 @@ it.each([
       { ...implementationAction('first', 1), base: { kind: 'pr', issue: 4, pr: 42, head: pinned } },
     ]);
     // The base was available to the planner. Simulate losing verified readiness before dispatch.
-    factory.duringPlan(() => factory.setIssues([{ ...issue(1), blockersReady: false }, issue(4)]));
+    factory.duringPlan(() =>
+      factory.setIssues([{ ...issue(1), blockersReady: false, joinRequired }, issue(4)])
+    );
     try {
       const snapshot = await factory.run((scheduler) => scheduler.tick(base));
-      expect(snapshot.state.actions).toMatchObject([{ action: { id: 'first' }, state }]);
+      expect(snapshot.state.actions).toMatchObject([{ action: { id: 'first' }, ...outcome }]);
+      if (joinRequired) {
+        expect(factory.observedBasePullRequests).toEqual([]);
+      } else {
+        expect(factory.observedBasePullRequests).toContain(42);
+      }
       expect(factory.launches).toEqual([]);
+      expect(factory.preparations).toEqual([]);
     } finally {
       await factory.runtime.dispose();
     }
@@ -2968,6 +3098,45 @@ it('accepts unfinished code supplied through a rebase destination chain', async 
   }
 });
 
+it('rejects an action base when its retained predecessor is outside current planning context', async () => {
+  const f = fixture();
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false })
+    );
+    const current = f.snapshot();
+    expect(
+      await Effect.runPromise(
+        f.store.save({
+          ...current,
+          revision: current.revision + 1,
+          actions: [{ state: 'queued', action: implementationAction('predecessor', 1) }],
+        })
+      )
+    ).toBe(true);
+    f.setIssues([issue(2)]);
+    f.proposeActions([
+      {
+        id: 'moved',
+        kind: 'rebase',
+        reason: 'Prepare the queued predecessor on the release branch',
+        dependsOn: ['predecessor'],
+        topic: { kind: 'action', id: 'predecessor' },
+        destination: { kind: 'branch', branch: 'release' },
+      },
+      {
+        ...implementationAction('consumer', 2, ['moved']),
+        base: { kind: 'action', id: 'moved', issue: 1, includes: [] },
+      },
+    ]);
+    const preview = await f.runtime.runPromise(Effect.flatMap(Plan, (plan) => plan.preview()));
+    expect(preview.rejected).toEqual([{ issue: 2, reason: 'Unknown included issue' }]);
+    expect(preview.additions).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it.each(['destination', 'topic'] as const)(
   'checks inherited code when C is the rebase %s',
   async (role) => {
@@ -3708,6 +3877,96 @@ it('rechecks live recovery capacity when a legacy recovery replaces its durable 
       await ticking;
     }
     expect(launches).toBe(0);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('does not reserve a conflict slot or start recovery when pause wins the save', async () => {
+  let recoveries = 0;
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: () =>
+        Effect.sync(() => {
+          recoveries++;
+          return { kind: 'pending' } as const;
+        }),
+    }
+  );
+  factory.readRecoveries(() => Effect.succeed([]));
+  try {
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          concurrency: 1,
+          paused: false,
+          actions: [
+            {
+              state: 'running',
+              action: {
+                kind: 'rebase',
+                id: 'move',
+                reason: 'Connect the stack',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+              progress: {
+                phase: 'conflicted',
+                id: 'move',
+                comparison: {
+                  branch: 'topic',
+                  target: 'main',
+                  previousTarget: 'old-base',
+                  expectedHead: base,
+                  boundary: base,
+                  onto: base,
+                  checks: [],
+                },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    let pauseWon = false;
+    factory.beforeSave((next) =>
+      Effect.gen(function* () {
+        if (
+          pauseWon ||
+          !next.actions?.some(
+            (entry) => entry.action.id === 'move' && entry.state === 'running' && entry.conflictSlot
+          )
+        )
+          return;
+        const current = factory.snapshot();
+        pauseWon = yield* factory.store
+          .save({
+            ...current,
+            revision: current.revision + 1,
+            controlsRevision: (current.controlsRevision ?? current.revision) + 1,
+            paused: true,
+          })
+          .pipe(Effect.orDie);
+      })
+    );
+
+    await factory.run((scheduler) => scheduler.tick(base));
+    expect(pauseWon).toBe(true);
+    expect(factory.snapshot().paused).toBe(true);
+    expect(factory.snapshot().actions).toEqual([
+      expect.objectContaining({
+        action: expect.objectContaining({ id: 'move' }),
+        state: 'running',
+      }),
+    ]);
+    expect(factory.snapshot().actions?.[0]).not.toHaveProperty('conflictSlot');
+    expect(recoveries).toBe(0);
   } finally {
     await factory.runtime.dispose();
   }
@@ -4854,12 +5113,14 @@ const rewrittenBase = 'c'.repeat(40);
 const managedBranch = 'factory/previous-pr';
 
 it.each([
-  { head: base, branch: managedBranch, release: true },
-  { head: rewrittenBase, branch: managedBranch, release: true },
-  { head: base, branch: 'different-branch', release: false },
-  { head: rewrittenBase, branch: 'different-branch', release: false },
-  { head: 'd'.repeat(40), branch: managedBranch, release: false },
-])('reconciles an unused reservation for $branch at $head', async ({ head, branch, release }) => {
+  { head: base, branch: managedBranch, release: true, concurrentPause: false },
+  { head: rewrittenBase, branch: managedBranch, release: true, concurrentPause: false },
+  { head: rewrittenBase, branch: managedBranch, release: true, concurrentPause: true },
+  { head: base, branch: 'different-branch', release: false, concurrentPause: false },
+  { head: rewrittenBase, branch: 'different-branch', release: false, concurrentPause: false },
+  { head: 'd'.repeat(40), branch: managedBranch, release: false, concurrentPause: false },
+])('reconciles $branch at $head (competing pause: $concurrentPause)', async (scenario) => {
+  const { head, branch, release, concurrentPause } = scenario;
   const factory = fixture();
   try {
     factory.setIssues([]);
@@ -4905,8 +5166,27 @@ it.each([
         })
       )
     ).toBe(true);
+    const publication = factory.snapshot().actions?.[0];
+    let paused = false;
+    if (concurrentPause) {
+      factory.beforeSave((next) =>
+        Effect.gen(function* () {
+          if (paused || next.admissions.some(({ issue }) => issue === 1)) return;
+          paused = true;
+          const current = factory.snapshot();
+          expect(
+            yield* factory.store
+              .save({ ...current, revision: current.revision + 1, paused: true })
+              .pipe(Effect.orDie)
+          ).toBe(true);
+        })
+      );
+    }
     const result = await factory.run((scheduler) => scheduler.tick(base));
     expect(result.state.admissions).toEqual(release ? [] : [admission]);
+    expect(result.state.paused).toBe(concurrentPause);
+    expect(result.state.actions?.[0]).toEqual(publication);
+    expect(factory.launches).toEqual([]);
   } finally {
     await factory.runtime.dispose();
   }
@@ -5627,6 +5907,53 @@ const repairSource = (
   },
 });
 
+it.each([
+  { name: 'exact publication', pr: 42, head: 'c'.repeat(40), matches: true },
+  { name: 'different head', pr: 42, head: base, matches: false },
+  { name: 'different PR', pr: 43, head: 'c'.repeat(40), matches: false },
+])(
+  'checks retained rebase evidence without implementation candidates: $name',
+  async ({ pr, head, matches }) => {
+    const factory = fixture();
+    factory.setIssues([]);
+    try {
+      const current = factory.snapshot();
+      expect(
+        await factory.runtime.runPromise(
+          factory.store.save({
+            ...current,
+            revision: current.revision + 1,
+            paused: false,
+            actions: [
+              repairSource('c'.repeat(40), 'retained-publication', 'old-base', 'main', base, 0),
+            ],
+          })
+        )
+      ).toBe(true);
+      const move = {
+        id: 'later-rebase',
+        kind: 'rebase',
+        reason: 'Move the published topic to the release branch',
+        dependsOn: [],
+        topic: { kind: 'pr', pr, head },
+        destination: { kind: 'branch', branch: 'release' },
+      } satisfies ProposedAction;
+      factory.proposeActions([move]);
+      const preview = await factory.runtime.runPromise(
+        Effect.flatMap(Plan, (plan) => plan.preview())
+      );
+      expect(preview.input.maximumSelections).toBe(0);
+      expect(preview.selected).toEqual([]);
+      expect(preview.additions).toEqual(matches ? [move] : []);
+      expect(preview.rejected).toEqual(
+        matches ? [] : [{ issue: 0, reason: 'Unknown or invalid rebase input' }]
+      );
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
 it.each([false, true])(
   'queues a distinct failure after the earlier worker stops (check absent: %s)',
   async (absent) => {
@@ -6278,6 +6605,7 @@ it.each(['unavailable', 'paused', 'allowed'] as const)(
   async (scenario) => {
     const head = 'c'.repeat(40);
     const checks = ['E2E Tests'];
+    const stopped = { kind: 'stopped' as const, attemptedChecks: ['Earlier audit'] };
     let paused = false;
     const dispatches: boolean[] = [];
     const layer = CiRepairLive.pipe(
@@ -6305,6 +6633,7 @@ it.each(['unavailable', 'paused', 'allowed'] as const)(
             run: (_, __, { allowLaunch }) =>
               Effect.sync(() => {
                 dispatches.push(allowLaunch);
+                if (scenario === 'unavailable') return stopped;
                 return allowLaunch ? 'pending' : 'parked';
               }),
             ownsHead: () => Effect.die('Unexpected worker provenance read'),
@@ -6346,8 +6675,78 @@ it.each(['unavailable', 'paused', 'allowed'] as const)(
         );
       }).pipe(Effect.provide(layer))
     );
-    expect(result).toBe(expected ? 'pending' : 'parked');
+    expect(result).toEqual(scenario === 'unavailable' ? stopped : expected ? 'pending' : 'parked');
     expect(dispatches).toEqual([expected]);
+  }
+);
+
+it.each(['pending', 'foreign'] as const)(
+  'retains raw CI failures for an advanced head with %s worker ownership',
+  async (ownership) => {
+    const head = 'c'.repeat(40);
+    const advanced = 'd'.repeat(40);
+    const repair = {
+      id: 'repair',
+      kind: 'ci-repair' as const,
+      reason: 'Failed CI',
+      dependsOn: ['rebase'] as const,
+      pr: 42,
+      head,
+    };
+    const comparison = {
+      pr: 42,
+      url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+      branch: 'topic',
+      head,
+      target: 'new-base',
+      previousTarget: 'old-base',
+      previousHead: base,
+      onto: base,
+      previousChecks: [],
+    };
+    const rawFailure = { head: advanced, checks: ['E2E Tests', 'Optional audit'] };
+    const layer = CiRepairLive.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RebaseSource, {
+            boundary: () => Effect.die('Unexpected boundary preparation'),
+            remoteHead: () => Effect.die('Unexpected remote head read'),
+            replay: () => Effect.die('Unexpected replay'),
+            retainResolution: () => Effect.die('Unexpected resolution'),
+            publish: () => Effect.die('Unexpected publication'),
+          }),
+          Layer.succeed(CiRepairChecks, {
+            observe: () =>
+              Effect.succeed({ kind: 'failed', head: advanced, checks: ['E2E Tests'], rawFailure }),
+          }),
+          Layer.succeed(CiRepairWorker, {
+            run: () => Effect.die('Unexpected worker launch'),
+            ownsHead: (action, currentComparison, liveHead) =>
+              Effect.sync(() => {
+                expect(action).toEqual(repair);
+                expect(currentComparison).toEqual(comparison);
+                expect(liveHead).toBe(advanced);
+                return ownership;
+              }),
+            release: () => Effect.die('Unexpected release'),
+          })
+        )
+      )
+    );
+    const observation = await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* CiRepair).observe(comparison, repair);
+      }).pipe(Effect.provide(layer))
+    );
+    expect(observation).toEqual(
+      ownership === 'pending'
+        ? { kind: 'pending', rawFailure }
+        : {
+            kind: 'superseded',
+            live: { branch: 'topic', target: 'new-base', head: advanced },
+            rawFailure,
+          }
+    );
   }
 );
 
@@ -7101,6 +7500,85 @@ it.each(['current', 'retargeted with current attempt', 'retargeted with earlier 
   }
 );
 
+it('retains the selected comparison and failure when CI cannot verify repository identity', async () => {
+  const head = 'c'.repeat(40);
+  const audit = 'Optional audit';
+  const passing = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests', audit];
+  const comparison = {
+    pr: 42,
+    url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+    branch: 'topic',
+    target: 'new-base',
+    head,
+  };
+  let sameRepository = false;
+  const checks = ciRepairChecks(
+    {
+      observe: () =>
+        Effect.sync(() => ({
+          ...comparison,
+          sameRepository,
+          open: true,
+          targetHead: base,
+          checks: passing.map((name) => ({ name, state: 'passed' as const })),
+        })),
+    },
+    {
+      remoteHead: () => Effect.succeed(head),
+      boundary: () => Effect.die('The head has not advanced'),
+    },
+    Effect.succeed([])
+  );
+  const f = fixture(undefined, {}, undefined, {
+    observe: (publication, _, verify) => checks.observe(publication, verify ?? false),
+    run: () => Effect.die('Unexpected repair launch'),
+  });
+  try {
+    await f.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+    );
+    f.setIssues([]);
+    f.proposeActions([]);
+    const state = f.snapshot();
+    const revision = state.revision + 1;
+    expect(
+      await f.runtime.runPromise(
+        f.store.save({
+          ...state,
+          revision,
+          actions: [
+            {
+              ...repairSource(head, 'moved', 'main', comparison.target, base, revision),
+              observedFailures: [{ head, checks: [audit], observedRevision: revision }],
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    await f.run((scheduler) => scheduler.tick(base));
+    const retained = f.snapshot().actions ?? [];
+    expect(retained).toHaveLength(1);
+    expect(retained[0]).not.toHaveProperty('repairRetired');
+    expect(currentCiRepairComparisons(retained)).toMatchObject([comparison]);
+    expect(ciFailureEvidence(retained)).toEqual([
+      { pr: 42, head, checks: [audit], recordedRevision: revision },
+    ]);
+
+    sameRepository = true;
+    await f.run((scheduler) => scheduler.tick(base));
+    const verified = f.snapshot().actions ?? [];
+    expect(verified).toHaveLength(2);
+    expect(verified[1]).toMatchObject({
+      state: 'published',
+      action: { kind: 'ci-repair', pr: 42, head, dependsOn: ['moved'] },
+      result: { pr: 42, url: comparison.url, head, passingChecks: passing },
+    });
+    expect(ciFailureEvidence(verified)).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it.each([false, true])(
   'preserves a reopened failure recorded during a closed read (already queued: %s)',
   async (alreadyQueued) => {
@@ -7510,6 +7988,89 @@ it.each(['an exclusion changes', 'a newer head fails'] as const)(
   }
 );
 
+it.each(['current', 'stale', 'unavailable'] as const)(
+  'settles a stopped repair when the final CI observation is %s',
+  async (receipt) => {
+    const head = 'c'.repeat(40);
+    const attempted = 'E2E Tests';
+    const finalFailure = 'Container E2E Tests';
+    const excluded = 'Optional audit';
+    let stoppedAction: string | undefined;
+    const released: { id: string; state: ActionRecord['state'] | undefined }[] = [];
+    const f = fixture(undefined, {}, undefined, {
+      observe: (_, repair) =>
+        Effect.gen(function* () {
+          if (!repair || repair.id !== stoppedAction)
+            return { kind: 'failed' as const, head, checks: [attempted] };
+          if (receipt === 'unavailable')
+            return yield* Effect.fail(
+              new Unavailable({ operation: 'controlled-final-observation', cause: 'offline' })
+            );
+          if (receipt === 'stale') yield* Effect.promise(() => configure([excluded]));
+          return { kind: 'failed' as const, head, checks: [attempted, finalFailure, excluded] };
+        }),
+      run: (repair) =>
+        Effect.sync(() => {
+          stoppedAction = repair.id;
+          return { kind: 'stopped' as const, attemptedChecks: [attempted] };
+        }),
+      release: (repair) =>
+        Effect.sync(() => {
+          const saved = f.snapshot().actions?.find(({ action }) => action.id === repair.id);
+          released.push({ id: repair.id, state: saved?.state });
+        }),
+    });
+    const configure = async (ignoredCiChecks: readonly string[]) => {
+      const state = f.snapshot();
+      expect(
+        await f.run((scheduler) =>
+          scheduler.configure({
+            revision: state.controlsRevision ?? state.revision,
+            concurrency: 1,
+            allowance: 1,
+            paused: false,
+            ignoredCiChecks,
+          })
+        )
+      ).toBe('saved');
+    };
+    try {
+      await configure([]);
+      f.setIssues([]);
+      f.proposeActions([]);
+      const state = f.snapshot();
+      const revision = state.revision + 1;
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({
+            ...state,
+            revision,
+            actions: [repairSource(head, 'moved', 'main', 'new-base', base, revision)],
+          })
+        )
+      ).toBe(true);
+
+      await f.run((scheduler) => scheduler.tick(base));
+
+      expect(stoppedAction).toBeDefined();
+      const actions = f.snapshot().actions ?? [];
+      const settled = actions.find(({ action }) => action.id === stoppedAction);
+      if (receipt === 'current') {
+        expect(settled).toMatchObject({ state: 'failed', attemptedChecks: [attempted] });
+        expect(released).toEqual([{ id: stoppedAction, state: 'failed' }]);
+      } else {
+        expect(settled).toMatchObject({
+          state: 'queued',
+          failingChecks: receipt === 'stale' ? [attempted, finalFailure] : [attempted],
+        });
+        expect(released).toEqual([]);
+      }
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+
 it('retains a failed check on a changed head before worker ownership is verified', async () => {
   const head = 'c'.repeat(40);
   const advanced = 'd'.repeat(40);
@@ -7718,14 +8279,13 @@ it.each(['same', 'distinct', 'excluded', 'retargeted'] as const)(
       f.setIssues([]);
       f.proposeActions([]);
       const state = f.snapshot();
+      const sourceRevision = state.revision + 1;
       expect(
         await f.runtime.runPromise(
           f.store.save({
             ...state,
-            revision: state.revision + 1,
-            actions: [
-              repairSource(head, 'moved', 'old-base', 'new-base', base, state.revision + 1),
-            ],
+            revision: sourceRevision,
+            actions: [repairSource(head, 'moved', 'old-base', 'new-base', base, sourceRevision)],
           })
         )
       ).toBe(true);
@@ -7805,7 +8365,12 @@ it.each(['same', 'distinct', 'excluded', 'retargeted'] as const)(
       const published = f.snapshot().actions;
       expect(published?.at(-1)).toMatchObject({
         state: 'published',
-        result: { head: advanced, rebase: { previousHead: head, classification: 'complex' } },
+        action: { id: `repair:42:${advanced}:${sourceRevision}:2`, dependsOn: ['moved'] },
+        result: {
+          head: advanced,
+          passingChecks,
+          rebase: { previousHead: head, classification: 'complex' },
+        },
       });
       expect(published?.[1]).toMatchObject({ state: 'failed', action: { head } });
       await tick();
@@ -7815,6 +8380,116 @@ it.each(['same', 'distinct', 'excluded', 'retargeted'] as const)(
       expect(
         ciFailureEvidence(f.snapshot().actions ?? []).filter(({ head }) => head === advanced)
       ).toMatchObject(ignored.length ? [{ pr: 42, head: advanced, checks: [second] }] : []);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+
+it.each([true, false])(
+  'restores an intermediate head from a stopped repair only with verified history (verified: %s)',
+  async (verified) => {
+    const head = 'c'.repeat(40);
+    const intermediate = 'd'.repeat(40);
+    const terminal = 'e'.repeat(40);
+    const attempted = 'E2E Tests';
+    const audit = 'Optional audit';
+    const live = { branch: 'topic', target: 'new-base', head: intermediate };
+    let observation: Effect.Success<ReturnType<CiRepair['observe']>> = {
+      kind: 'failed',
+      head,
+      checks: [attempted],
+    };
+    const run = vi.fn<CiRepair['run']>(() => Effect.succeed('pending'));
+    const f = fixture(undefined, {}, undefined, {
+      observe: () => Effect.sync(() => observation),
+      run,
+    });
+    const tick = () => f.run((scheduler) => scheduler.tick(base));
+    try {
+      await f.run((scheduler) =>
+        scheduler.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false })
+      );
+      f.setIssues([]);
+      f.proposeActions([]);
+      const state = f.snapshot();
+      const publishedRevision = state.revision + 1;
+      const source = repairSource(head, 'moved', 'main', live.target, base, publishedRevision);
+      const restoredComparison = { pr: 42, url: source.result.url, ...live };
+      expect(
+        await f.runtime.runPromise(
+          f.store.save({ ...state, revision: publishedRevision, actions: [source] })
+        )
+      ).toBe(true);
+      await tick();
+      observation = verified
+        ? { kind: 'failed', head: intermediate, checks: [audit], workerVerified: true }
+        : { kind: 'pending', rawFailure: { head: intermediate, checks: [audit] } };
+      await tick();
+      observation = { kind: 'failed', head: terminal, checks: [attempted], workerVerified: true };
+      run.mockImplementationOnce(() =>
+        Effect.succeed({ kind: 'stopped', attemptedChecks: [attempted] })
+      );
+      await tick();
+      const settled = f.snapshot().actions ?? [];
+      expect(settled.slice(1)).toMatchObject([
+        {
+          state: 'failed',
+          action: { head, dependsOn: ['moved'] },
+          attemptedChecks: [attempted],
+          failedHead: terminal,
+          advancedFailures: [
+            { head: intermediate, checks: [audit], verified },
+            { head: terminal, checks: [attempted], verified: true },
+          ],
+        },
+      ]);
+      const auditEvidence = ciFailureEvidence(settled).find(({ head }) => head === intermediate);
+      expect(auditEvidence).toMatchObject({ pr: 42, head: intermediate, checks: [audit] });
+
+      await f.reopen();
+      run.mockClear();
+      expect(currentCiRepairComparisons(f.snapshot().actions ?? [])).toMatchObject([
+        { ...restoredComparison, head: terminal },
+      ]);
+      observation = { kind: 'superseded', live };
+      await tick();
+
+      const plan = f.snapshot().actions ?? [];
+      expect(currentCiRepairComparisons(plan)).toMatchObject([
+        { ...restoredComparison, head: verified ? intermediate : terminal },
+      ]);
+      expect(ciFailureEvidence(plan)).toContainEqual(auditEvidence);
+      expect(run).not.toHaveBeenCalled();
+      const repair = {
+        id: `repair:42:${intermediate}:${publishedRevision}:2`,
+        kind: 'ci-repair',
+        dependsOn: ['moved'],
+        reason: 'Applicable CI failed after a managed rebase',
+        pr: 42,
+        head: intermediate,
+      };
+      const queued = { state: 'queued', action: repair, failingChecks: [audit] };
+      expect(plan).toMatchObject([
+        { state: 'published', action: { id: 'moved' } },
+        { state: 'failed', action: { head, dependsOn: ['moved'] } },
+        ...(verified ? [queued] : []),
+      ]);
+      if (!verified) return;
+
+      observation = { kind: 'pending', comparisonOpen: true };
+      await tick();
+      expect(f.snapshot().actions?.slice(2)).toMatchObject([queued]);
+      expect(run).not.toHaveBeenCalled();
+
+      observation = { kind: 'failed', head: intermediate, checks: [audit] };
+      await tick();
+      expect(f.snapshot().actions?.slice(2)).toMatchObject([{ ...queued, state: 'running' }]);
+      expect(run).toHaveBeenCalledExactlyOnceWith(
+        repair,
+        expect.objectContaining(restoredComparison),
+        expect.objectContaining({ allowLaunch: true })
+      );
     } finally {
       await f.runtime.dispose();
     }

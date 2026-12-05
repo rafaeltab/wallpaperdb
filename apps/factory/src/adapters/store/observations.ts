@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { Effect } from 'effect';
 import { Unavailable } from '../../capabilities/job/index.js';
 import {
@@ -6,7 +7,12 @@ import {
   retainedWaitDelivery,
   retainIssuePullRequests,
   retainUnobservedFacts,
+  type Facts,
+  type ItemFreshness,
+  type ItemObservation,
   type ObservationStore,
+  type PullObservation,
+  type ReportingState,
   type ReportingStore,
 } from '../../capabilities/observe/index.js';
 import {
@@ -36,18 +42,10 @@ export function sqliteObservations(directory: string): ObservationStore & Report
             const legacyObservedAt = prior
               ? undefined
               : tx.select().from(table).where(eq(table.id, 1)).get()?.observedAt;
-            const value = {
-              observedAt: prior?.observedAt ?? legacyObservedAt ?? 0,
-              facts:
-                prior?.facts ??
-                (legacyObservedAt == null
-                  ? { issues: [], pullRequests: [] }
-                  : {
-                      issues: tx.select().from(githubIssues).all(),
-                      pullRequests: tx.select().from(githubPulls).all(),
-                    }),
-              reporting: { ...prior?.reporting, generation, items: prior?.reporting?.items ?? {} },
-            };
+            const value = beginReporting(prior, legacyObservedAt, generation, () => ({
+              issues: tx.select().from(githubIssues).all(),
+              pullRequests: tx.select().from(githubPulls).all(),
+            }));
             tx.insert(githubRichFacts)
               .values({ id: 1, value })
               .onConflictDoUpdate({ target: githubRichFacts.id, set: { value } })
@@ -68,104 +66,20 @@ export function sqliteObservations(directory: string): ObservationStore & Report
             if (!prior?.reporting || generation > prior.reporting.generation)
               throw new Error('Unknown reporting generation');
             const row = tx.select().from(table).where(eq(table.id, 1)).get();
-            const freshness = { ...prior.reporting.items };
-            const issues = new Map(prior.facts.issues.map((item) => [item.number, item]));
-            const pulls = new Map(prior.facts.pullRequests.map((item) => [item.number, item]));
-            const jobs = new Map(
-              (row?.jobs ?? []).flatMap((item) =>
-                item.kind === 'job' ? [[item.intent.id, item] as const] : []
-              )
+            const { facts, freshness, jobs, jobsObservedAt } = mergePublishedItems(
+              prior.facts,
+              prior.reporting,
+              row,
+              generation,
+              items
             );
-            let jobsObservedAt = row?.jobsObservedAt;
-            for (const item of items) {
-              const itemGeneration = item.generation ?? generation;
-              if (itemGeneration > prior.reporting.generation)
-                throw new Error('Unknown item generation');
-              if (
-                item.kind !== 'job' &&
-                !(item.kind === 'failure' && item.key.startsWith('job:')) &&
-                itemGeneration < (prior.reporting.completedGeneration ?? 0)
-              )
-                continue;
-              const key =
-                item.kind === 'failure'
-                  ? item.key
-                  : item.kind === 'job'
-                    ? `job:${item.value.intent.id}`
-                    : `${item.kind}:${item.value.number}`;
-              const previous = freshness[key];
-              if (item.kind === 'job') {
-                const priorJob = jobs.get(item.value.intent.id);
-                if (jobObservationIsOlder(priorJob, item.value)) continue;
-              }
-              if (
-                previous &&
-                (previous.generation > itemGeneration ||
-                  (previous.generation === itemGeneration && previous.sequence >= item.sequence))
-              )
-                continue;
-              freshness[key] = {
-                generation: itemGeneration,
-                sequence: item.sequence,
-                attemptedAt: item.at,
-                ...(item.kind === 'failure'
-                  ? { observedAt: previous?.observedAt, failedAt: item.at, error: item.error }
-                  : { observedAt: item.at }),
-              };
-              if (item.kind === 'issue')
-                issues.set(
-                  item.value.number,
-                  item.pullRequestsUnobserved
-                    ? retainIssuePullRequests(item.value, issues.get(item.value.number))
-                    : item.value
-                );
-              if (item.kind === 'pull') {
-                const before = pulls.get(item.value.number);
-                pulls.set(item.value.number, {
-                  ...item.value,
-                  linkedIssues: [
-                    ...new Set([...(before?.linkedIssues ?? []), ...item.value.linkedIssues]),
-                  ],
-                  crossReferencedIssues: [
-                    ...new Set([
-                      ...(before?.crossReferencedIssues ?? []),
-                      ...item.value.crossReferencedIssues,
-                    ]),
-                  ],
-                });
-              }
-              if (item.kind === 'job') {
-                const priorJob = jobs.get(item.value.intent.id);
-                jobs.set(item.value.intent.id, {
-                  ...item.value,
-                  delivery: retainedWaitDelivery(priorJob, item.value),
-                  acknowledgement: item.value.acknowledgement ?? priorJob?.acknowledgement,
-                });
-                jobsObservedAt = Math.max(jobsObservedAt ?? 0, item.at);
-              }
-            }
-            const value = {
-              ...prior,
-              facts: {
-                ...prior.facts,
-                verifiedPrBases: prior.facts.verifiedPrBases?.filter((edge) =>
-                  [edge.base, edge.tip].every((n) => {
-                    const before = prior.facts.pullRequests.find((pr) => pr.number === n);
-                    const after = pulls.get(n);
-                    return before?.head === after?.head && before?.base === after?.base;
-                  })
-                ),
-                issues: [...issues.values()],
-                pullRequests: [...pulls.values()],
-              },
-              reporting: { ...prior.reporting, items: freshness },
-            };
+            const value = { ...prior, facts, reporting: { ...prior.reporting, items: freshness } };
             tx.update(githubRichFacts).set({ value }).where(eq(githubRichFacts.id, 1)).run();
             tx.insert(table)
-              .values({ id: 1, jobs: [...jobs.values()], jobsObservedAt })
+              .values({ id: 1, jobs, jobsObservedAt })
               .onConflictDoUpdate({
                 target: table.id,
-                set: { jobs: [...jobs.values()], jobsObservedAt },
+                set: { jobs, jobsObservedAt },
               })
               .run();
           })
@@ -180,26 +94,10 @@ export function sqliteObservations(directory: string): ObservationStore & Report
             .from(githubRichFacts)
             .where(eq(githubRichFacts.id, 1))
             .get()?.value;
-          return {
-            startedAt: row?.startedAt ?? undefined,
-            observedAt: row?.observedAt ?? undefined,
-            failedAt: row?.failedAt ?? undefined,
-            error: row?.error ?? undefined,
-            items: rich?.reporting?.items,
-            facts:
-              rich !== undefined &&
-              (rich.reporting !== undefined || rich.observedAt === row?.observedAt)
-                ? rich.facts
-                : row?.observedAt == null
-                  ? undefined
-                  : {
-                      issues: db.select().from(githubIssues).all(),
-                      pullRequests: db.select().from(githubPulls).all(),
-                    },
-            jobs: row?.jobs ?? undefined,
-            recoveries: row?.recoveries ?? undefined,
-            jobsObservedAt: row?.jobsObservedAt ?? undefined,
-          };
+          return projectObservation(row, rich, () => ({
+            issues: db.select().from(githubIssues).all(),
+            pullRequests: db.select().from(githubPulls).all(),
+          }));
         })
       ),
     refresh: (value) =>
@@ -216,115 +114,10 @@ export function sqliteObservations(directory: string): ObservationStore & Report
               value.generation < (retained?.reporting?.completedGeneration ?? 0)
             )
               return;
-            const changes = {
-              startedAt: value.startedAt,
-              ...(value.observedAt !== undefined
-                ? { observedAt: value.observedAt, failedAt: null, error: null }
-                : {}),
-              ...(value.failedAt !== undefined
-                ? { failedAt: value.failedAt, error: value.error }
-                : {}),
-            };
-            if (value.facts) {
-              const prior = tx
-                .select()
-                .from(githubRichFacts)
-                .where(eq(githubRichFacts.id, 1))
-                .get()?.value;
-              const generation = value.generation;
-              const items = { ...prior?.reporting?.items };
-              const merge = <T extends { number: number }>(
-                kind: string,
-                incoming: readonly T[],
-                previous: readonly T[]
-              ): T[] => {
-                if (generation === undefined) return [...incoming];
-                const newer = previous.filter(
-                  (item) => (items[`${kind}:${item.number}`]?.generation ?? 0) > generation
-                );
-                const newerIds = new Set(newer.map((item) => item.number));
-                const accepted = incoming.filter((item) => !newerIds.has(item.number));
-                for (const item of accepted)
-                  items[`${kind}:${item.number}`] = {
-                    generation,
-                    sequence: Number.MAX_SAFE_INTEGER,
-                    attemptedAt: value.observedAt ?? 0,
-                    observedAt: value.observedAt,
-                  };
-                return [...accepted, ...newer];
-              };
-              const incoming = value.facts;
-              const oldIssues = prior?.facts.issues ?? tx.select().from(githubIssues).all();
-              const oldPulls = prior?.facts.pullRequests ?? tx.select().from(githubPulls).all();
-              if (incoming.unobserved) {
-                const lastObservedAt =
-                  prior?.observedAt ??
-                  tx.select().from(table).where(eq(table.id, 1)).get()?.observedAt;
-                if (lastObservedAt !== null && lastObservedAt !== undefined) {
-                  const withheld = incoming.unobserved === 'issues' ? oldIssues : oldPulls;
-                  const kind = incoming.unobserved === 'issues' ? 'issue' : 'pull';
-                  for (const item of withheld)
-                    items[`${kind}:${item.number}`] ??= {
-                      generation: prior?.reporting?.completedGeneration ?? 0,
-                      sequence: 0,
-                      attemptedAt: lastObservedAt,
-                      observedAt: lastObservedAt,
-                    };
-                }
-              }
-              const retained = retainUnobservedFacts(incoming, {
-                ...prior?.facts,
-                issues: oldIssues,
-                pullRequests: oldPulls,
-              });
-              const issues =
-                incoming.unobserved === 'issues'
-                  ? retained.issues
-                  : merge('issue', retained.issues, oldIssues);
-              const pullRequests =
-                incoming.unobserved === 'pullRequests'
-                  ? retained.pullRequests
-                  : merge('pull', retained.pullRequests, oldPulls);
-              const facts = {
-                ...incoming,
-                issues,
-                pullRequests,
-                verifiedPrBases:
-                  incoming.unobserved === 'pullRequests'
-                    ? retained.verifiedPrBases
-                    : incoming.verifiedPrBases?.filter((edge) =>
-                        [edge.base, edge.tip].every((n) => {
-                          const collected = incoming.pullRequests.find((pr) => pr.number === n);
-                          const accepted = pullRequests.find((pr) => pr.number === n);
-                          return (
-                            collected?.head === accepted?.head && collected?.base === accepted?.base
-                          );
-                        })
-                      ),
-              };
-              const rich = {
-                ...prior,
-                observedAt: value.observedAt ?? 0,
-                facts,
-                ...(generation === undefined
-                  ? incoming.unobserved
-                    ? {
-                        reporting: {
-                          ...prior?.reporting,
-                          generation: prior?.reporting?.generation ?? 0,
-                          items,
-                        },
-                      }
-                    : {}
-                  : {
-                      reporting: {
-                        ...prior?.reporting,
-                        generation: prior?.reporting?.generation ?? generation,
-                        completedGeneration: generation,
-                        items,
-                      },
-                    }),
-              };
+            const changes = refreshChanges(value);
+            const rich = prepareRefreshedFacts(tx, value);
+            if (rich) {
+              const { facts } = rich;
               tx.insert(githubRichFacts)
                 .values({ id: 1, value: rich })
                 .onConflictDoUpdate({ target: githubRichFacts.id, set: { value: rich } })
@@ -377,6 +170,347 @@ export function sqliteObservations(directory: string): ObservationStore & Report
         })
       ),
   };
+}
+
+function beginReporting(
+  prior: RichFacts | undefined,
+  legacyObservedAt: number | null | undefined,
+  generation: number,
+  readLegacyFacts: () => Facts
+): RichFacts {
+  return {
+    observedAt: prior?.observedAt ?? legacyObservedAt ?? 0,
+    facts:
+      prior?.facts ??
+      (legacyObservedAt == null ? { issues: [], pullRequests: [] } : readLegacyFacts()),
+    reporting: { ...prior?.reporting, generation, items: prior?.reporting?.items ?? {} },
+  };
+}
+
+function projectObservation(
+  row: ObservationRow | undefined,
+  rich: RichFacts | undefined,
+  readLegacyFacts: () => Facts
+) {
+  return {
+    ...refreshObservation(row),
+    items: rich?.reporting?.items,
+    facts: readableFacts(rich, row?.observedAt, readLegacyFacts),
+    jobs: row?.jobs ?? undefined,
+    recoveries: row?.recoveries ?? undefined,
+    jobsObservedAt: row?.jobsObservedAt ?? undefined,
+  };
+}
+
+function refreshObservation(row: ObservationRow | undefined) {
+  return {
+    startedAt: row?.startedAt ?? undefined,
+    observedAt: row?.observedAt ?? undefined,
+    failedAt: row?.failedAt ?? undefined,
+    error: row?.error ?? undefined,
+  };
+}
+
+function readableFacts(
+  rich: RichFacts | undefined,
+  observedAt: number | null | undefined,
+  readLegacyFacts: () => Facts
+) {
+  if (rich !== undefined && (rich.reporting !== undefined || rich.observedAt === observedAt))
+    return rich.facts;
+  return observedAt == null ? undefined : readLegacyFacts();
+}
+
+type RichFacts = (typeof githubRichFacts.$inferSelect)['value'];
+type Refresh = Parameters<ObservationStore['refresh']>[0];
+type Transaction = Parameters<
+  Parameters<BetterSQLite3Database<Record<string, unknown>>['transaction']>[0]
+>[0];
+
+function refreshChanges(value: Refresh) {
+  return {
+    startedAt: value.startedAt,
+    ...(value.observedAt !== undefined
+      ? { observedAt: value.observedAt, failedAt: null, error: null }
+      : {}),
+    ...(value.failedAt !== undefined ? { failedAt: value.failedAt, error: value.error } : {}),
+  };
+}
+
+function prepareRefreshedFacts(tx: Transaction, value: Refresh): RichFacts | undefined {
+  if (!value.facts) return;
+  const prior = tx.select().from(githubRichFacts).where(eq(githubRichFacts.id, 1)).get()?.value;
+  const oldIssues = prior?.facts.issues ?? tx.select().from(githubIssues).all();
+  const oldPulls = prior?.facts.pullRequests ?? tx.select().from(githubPulls).all();
+  const lastObservedAt = value.facts.unobserved
+    ? (prior?.observedAt ?? tx.select().from(table).where(eq(table.id, 1)).get()?.observedAt)
+    : undefined;
+  return projectRefreshedFacts(value, value.facts, prior, oldIssues, oldPulls, lastObservedAt);
+}
+
+function projectRefreshedFacts(
+  value: Refresh,
+  incoming: Facts,
+  prior: RichFacts | undefined,
+  oldIssues: Facts['issues'],
+  oldPulls: Facts['pullRequests'],
+  lastObservedAt: number | null | undefined
+): RichFacts {
+  const versions = { ...prior?.reporting?.items };
+  seedWithheldFreshness(
+    incoming.unobserved,
+    oldIssues,
+    oldPulls,
+    lastObservedAt,
+    prior?.reporting,
+    versions
+  );
+  const retained = retainUnobservedFacts(incoming, {
+    ...prior?.facts,
+    issues: oldIssues,
+    pullRequests: oldPulls,
+  });
+  const merge = createRefreshMerger(value.generation, value.observedAt, versions);
+  const issues =
+    incoming.unobserved === 'issues' ? retained.issues : merge('issue', retained.issues, oldIssues);
+  const pullRequests =
+    incoming.unobserved === 'pullRequests'
+      ? retained.pullRequests
+      : merge('pull', retained.pullRequests, oldPulls);
+  const facts = {
+    ...incoming,
+    issues,
+    pullRequests,
+    verifiedPrBases:
+      incoming.unobserved === 'pullRequests'
+        ? retained.verifiedPrBases
+        : retainVerifiedEdges(
+            incoming.verifiedPrBases,
+            (number) => incoming.pullRequests.find((pr) => pr.number === number),
+            (number) => pullRequests.find((pr) => pr.number === number)
+          ),
+  };
+  return {
+    ...prior,
+    observedAt: value.observedAt ?? 0,
+    facts,
+    ...refreshedReporting(prior?.reporting, value.generation, incoming.unobserved, versions),
+  };
+}
+
+function seedWithheldFreshness(
+  unobserved: Facts['unobserved'],
+  oldIssues: Facts['issues'],
+  oldPulls: Facts['pullRequests'],
+  lastObservedAt: number | null | undefined,
+  reporting: ReportingState | undefined,
+  versions: Record<string, ItemFreshness>
+) {
+  if (!unobserved || lastObservedAt == null) return;
+  const withheld = unobserved === 'issues' ? oldIssues : oldPulls;
+  const kind = unobserved === 'issues' ? 'issue' : 'pull';
+  for (const item of withheld)
+    versions[`${kind}:${item.number}`] ??= {
+      generation: reporting?.completedGeneration ?? 0,
+      sequence: 0,
+      attemptedAt: lastObservedAt,
+      observedAt: lastObservedAt,
+    };
+}
+
+function createRefreshMerger(
+  generation: number | undefined,
+  observedAt: number | undefined,
+  versions: Record<string, ItemFreshness>
+) {
+  return <T extends { number: number }>(
+    kind: 'issue' | 'pull',
+    incoming: readonly T[],
+    previous: readonly T[]
+  ): T[] => {
+    if (generation === undefined) return [...incoming];
+    const newer = previous.filter(
+      (item) => (versions[`${kind}:${item.number}`]?.generation ?? 0) > generation
+    );
+    const newerIds = new Set(newer.map((item) => item.number));
+    const accepted = incoming.filter((item) => !newerIds.has(item.number));
+    for (const item of accepted)
+      versions[`${kind}:${item.number}`] = {
+        generation,
+        sequence: Number.MAX_SAFE_INTEGER,
+        attemptedAt: observedAt ?? 0,
+        observedAt,
+      };
+    return [...accepted, ...newer];
+  };
+}
+
+function refreshedReporting(
+  prior: ReportingState | undefined,
+  generation: number | undefined,
+  unobserved: Facts['unobserved'],
+  items: Record<string, ItemFreshness>
+): Pick<RichFacts, 'reporting'> {
+  if (generation !== undefined)
+    return {
+      reporting: {
+        ...prior,
+        generation: prior?.generation ?? generation,
+        completedGeneration: generation,
+        items,
+      },
+    };
+  if (unobserved) return { reporting: { ...prior, generation: prior?.generation ?? 0, items } };
+  return {};
+}
+
+type ObservationRow = typeof table.$inferSelect;
+type ReportedJob = Extract<ItemObservation, { kind: 'job' }>['value'];
+interface PublishedCollections {
+  issues: Map<number, Facts['issues'][number]>;
+  pulls: Map<number, PullObservation>;
+  jobs: Map<string, ReportedJob>;
+}
+
+function mergePublishedItems(
+  prior: Facts,
+  reporting: ReportingState,
+  row: ObservationRow | undefined,
+  generation: number,
+  items: readonly ItemObservation[]
+) {
+  const freshness = { ...reporting.items };
+  const issues = new Map(prior.issues.map((item) => [item.number, item]));
+  const pulls = new Map(prior.pullRequests.map((item) => [item.number, item]));
+  const jobs = new Map<string, ReportedJob>(
+    (row?.jobs ?? []).flatMap((item) => (item.kind === 'job' ? [[item.intent.id, item]] : []))
+  );
+  const collections = { issues, pulls, jobs };
+  let jobsObservedAt = row?.jobsObservedAt;
+  for (const item of items) {
+    const itemGeneration = publishableGeneration(reporting, generation, item);
+    if (itemGeneration === undefined) continue;
+    const key = publishedItemKey(item);
+    const previous = freshness[key];
+    const priorJob = item.kind === 'job' ? jobs.get(item.value.intent.id) : undefined;
+    if (item.kind === 'job' && jobObservationIsOlder(priorJob, item.value)) continue;
+    if (hasCurrentOrNewerVersion(previous, itemGeneration, item.sequence)) continue;
+
+    freshness[key] = publishedFreshness(item, itemGeneration, previous);
+    jobsObservedAt = mergePublishedFact(collections, item, priorJob, jobsObservedAt);
+  }
+  return {
+    facts: {
+      ...prior,
+      verifiedPrBases: retainVerifiedEdges(
+        prior.verifiedPrBases,
+        (number) => prior.pullRequests.find((pr) => pr.number === number),
+        (number) => pulls.get(number)
+      ),
+      issues: [...issues.values()],
+      pullRequests: [...pulls.values()],
+    },
+    freshness,
+    jobs: [...jobs.values()],
+    jobsObservedAt,
+  };
+}
+
+function mergePublishedFact(
+  { issues, pulls, jobs }: PublishedCollections,
+  item: ItemObservation,
+  priorJob: ReportedJob | undefined,
+  jobsObservedAt: ObservationRow['jobsObservedAt'] | undefined
+) {
+  if (item.kind === 'issue') {
+    const current = item.value;
+    issues.set(
+      current.number,
+      item.pullRequestsUnobserved
+        ? retainIssuePullRequests(current, issues.get(current.number))
+        : current
+    );
+  }
+  if (item.kind === 'pull')
+    pulls.set(item.value.number, mergePullAssociations(pulls.get(item.value.number), item.value));
+  if (item.kind === 'job') {
+    jobs.set(item.value.intent.id, {
+      ...item.value,
+      delivery: retainedWaitDelivery(priorJob, item.value),
+      acknowledgement: item.value.acknowledgement ?? priorJob?.acknowledgement,
+    });
+    return Math.max(jobsObservedAt ?? 0, item.at);
+  }
+  return jobsObservedAt;
+}
+
+function publishableGeneration(
+  reporting: ReportingState,
+  batchGeneration: number,
+  item: ItemObservation
+) {
+  const generation = item.generation ?? batchGeneration;
+  if (generation > reporting.generation) throw new Error('Unknown item generation');
+  if (item.kind === 'job' || (item.kind === 'failure' && item.key.startsWith('job:')))
+    return generation;
+  return generation < (reporting.completedGeneration ?? 0) ? undefined : generation;
+}
+
+function publishedItemKey(item: ItemObservation) {
+  if (item.kind === 'failure') return item.key;
+  if (item.kind === 'job') return `job:${item.value.intent.id}`;
+  return `${item.kind}:${item.value.number}`;
+}
+
+function hasCurrentOrNewerVersion(
+  previous: ItemFreshness | undefined,
+  generation: number,
+  sequence: number
+) {
+  return (
+    previous &&
+    (previous.generation > generation ||
+      (previous.generation === generation && previous.sequence >= sequence))
+  );
+}
+
+function publishedFreshness(
+  item: ItemObservation,
+  generation: number,
+  previous: ItemFreshness | undefined
+) {
+  return {
+    generation,
+    sequence: item.sequence,
+    attemptedAt: item.at,
+    ...(item.kind === 'failure'
+      ? { observedAt: previous?.observedAt, failedAt: item.at, error: item.error }
+      : { observedAt: item.at }),
+  };
+}
+
+function mergePullAssociations(before: PullObservation | undefined, current: PullObservation) {
+  return {
+    ...current,
+    linkedIssues: [...new Set([...(before?.linkedIssues ?? []), ...current.linkedIssues])],
+    crossReferencedIssues: [
+      ...new Set([...(before?.crossReferencedIssues ?? []), ...current.crossReferencedIssues]),
+    ],
+  };
+}
+
+function retainVerifiedEdges(
+  edges: Facts['verifiedPrBases'],
+  before: (number: number) => PullObservation | undefined,
+  after: (number: number) => PullObservation | undefined
+) {
+  return edges?.filter((edge) =>
+    [edge.base, edge.tip].every((number) => {
+      const previous = before(number);
+      const current = after(number);
+      return previous?.head === current?.head && previous?.base === current?.base;
+    })
+  );
 }
 
 /** The scheduler publishes only facts it has completely observed, independent of later planning. */

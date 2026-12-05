@@ -49,31 +49,7 @@ export function planDetails(
   basis?: PlanAttempt['basis'],
   currentInputVersion?: string
 ): PlanDetails {
-  const issues: Tables['issues'] = { ...snapshot.entities.issues };
-  const referenced = new Set<number>();
-  for (const selected of attempt.result?.selected ?? []) {
-    referenced.add(selected.issue);
-    for (const n of selected.includeCodeFromIssues) referenced.add(n);
-  }
-  for (const rejected of attempt.result?.rejected ?? [])
-    if (rejected.issue > 0) referenced.add(rejected.issue);
-  for (const number of referenced) {
-    const id = issueId(number);
-    if (!issues[id])
-      Object.assign(issues, {
-        [id]: entity({
-          id,
-          repositoryId: 'repository:rafaeltab/wallpaperdb',
-          number,
-          metadata: unknown(
-            'source:github',
-            'Historical proposal context is not currently observed.'
-          ),
-          project: unknown('source:github'),
-          eligibility: { state: 'unknown', reasons: [], sourceIds: ['source:github'] },
-        }),
-      });
-  }
+  const issues = planContextIssues(attempt.result, snapshot.entities.issues);
   const plan: PlanAttempt = entity({
     id: `plan:${attempt.id}`,
     executionSettings: attempt.launch?.execution,
@@ -81,37 +57,15 @@ export function planDetails(
     startedAt: new Date(attempt.startedAt).toISOString(),
     deadline: timestamp(attempt.launch?.deadline),
     finishedAt: timestamp(attempt.finishedAt),
-    phase:
-      attempt.launch?.phase === 'uncertain' ||
-      attempt.launch?.phase === 'launch-intent' ||
-      (!!attempt.finishedAt &&
-        !!attempt.launch &&
-        !attempt.launch.retired &&
-        attempt.launch.phase !== 'succeeded' &&
-        attempt.launch.phase !== 'failed')
-        ? 'uncertain'
-        : attempt.phase,
+    phase: planPhase(attempt),
     progress: attempt.detail ?? attempt.phase,
-    threadId: attempt.launch?.run
-      ? (Object.values(snapshot.entities.threads).find(
-          (t) =>
-            t.metadata.state === 'known' &&
-            t.metadata.value.threadId === attempt.launch?.run?.threadId
-        )?.id ?? null)
-      : null,
+    threadId: planThreadId(snapshot.entities.threads, attempt.launch?.run),
     basis: basis ?? {
       boardCursor: 'unavailable',
       inputVersion: 'unknown',
       controlVersion: 'unknown',
     },
-    applicability:
-      attempt.result?.kind === 'stale'
-        ? 'stale'
-        : basis && currentInputVersion
-          ? basis.inputVersion === currentInputVersion
-            ? 'current'
-            : 'stale'
-          : 'unknown',
+    applicability: planApplicability(attempt.result, basis, currentInputVersion),
     result: attempt.result
       ? {
           selected: attempt.result.selected.map((s) => ({
@@ -131,4 +85,65 @@ export function planDetails(
     attempt: plan,
     entities: { issues, repositories, labels, users, sources, threads },
   };
+}
+
+function planContextIssues(result: BoardPlan['result'], existing: Tables['issues']) {
+  const issues: Tables['issues'] = { ...existing };
+  if (!result) return issues;
+  const referenced = new Set<number>();
+  for (const selected of result.selected) {
+    referenced.add(selected.issue);
+    for (const n of selected.includeCodeFromIssues) referenced.add(n);
+  }
+  for (const rejected of result.rejected) if (rejected.issue > 0) referenced.add(rejected.issue);
+  for (const number of referenced) {
+    const id = issueId(number);
+    if (!issues[id])
+      Object.assign(issues, {
+        [id]: entity({
+          id,
+          repositoryId: 'repository:rafaeltab/wallpaperdb',
+          number,
+          metadata: unknown(
+            'source:github',
+            'Historical proposal context is not currently observed.'
+          ),
+          project: unknown('source:github'),
+          eligibility: { state: 'unknown', reasons: [], sourceIds: ['source:github'] },
+        }),
+      });
+  }
+  return issues;
+}
+
+function planPhase(attempt: BoardPlan): PlanAttempt['phase'] {
+  const launch = attempt.launch;
+  if (!launch) return attempt.phase;
+  if (launch.phase === 'uncertain' || launch.phase === 'launch-intent') return 'uncertain';
+  return attempt.finishedAt &&
+    !launch.retired &&
+    launch.phase !== 'succeeded' &&
+    launch.phase !== 'failed'
+    ? 'uncertain'
+    : attempt.phase;
+}
+
+function planThreadId(threads: Tables['threads'], run: NonNullable<BoardPlan['launch']>['run']) {
+  if (!run) return null;
+  return (
+    Object.values(threads).find(
+      (thread) =>
+        thread.metadata.state === 'known' && thread.metadata.value.threadId === run.threadId
+    )?.id ?? null
+  );
+}
+
+function planApplicability(
+  result: BoardPlan['result'],
+  basis: PlanAttempt['basis'] | undefined,
+  currentInputVersion: string | undefined
+): PlanAttempt['applicability'] {
+  if (result?.kind === 'stale') return 'stale';
+  if (!basis || !currentInputVersion) return 'unknown';
+  return basis.inputVersion === currentInputVersion ? 'current' : 'stale';
 }

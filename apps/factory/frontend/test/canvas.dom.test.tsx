@@ -1,9 +1,27 @@
-import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+  waitFor,
+} from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
+import {
+  fakeV2Server,
+  type FactoryV2Command,
+  type FactoryV2CommandReceipt,
+  type FactoryV2IssueSearch,
+  type FactoryV2Snapshot,
+} from '../../src/http/index.js';
+import { requireFixture } from '../../test/fixtures/required.js';
 import { FactoryApp } from '../src/canvas/app.js';
+import { Icon } from '../src/canvas/canvas-presentation.js';
 import { FactoryClient } from '../src/canvas/client.js';
+import { useFactory } from '../src/canvas/use-factory.js';
 const json = (value: unknown) =>
   new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 async function sample() {
@@ -176,6 +194,80 @@ it('preserves a dirty control draft and blocks saving when the observed control 
     true
   );
 });
+it('allows limit changes while admissions remain paused after planning exhaustion', async () => {
+  const seed = await sample();
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    meta: {
+      ...seed.meta,
+      factory: {
+        ...seed.meta.factory,
+        paused: true,
+        planning: {
+          maximumAttempts: 3,
+          consecutiveModelDeadlineFailures: 3,
+          pendingNoticeCount: 1,
+          notice: {
+            id: 'planning-notice:exhausted',
+            version: 'unseen',
+            createdAt: '2026-11-08T12:15:00.000Z',
+            acknowledgedAt: null,
+            failures: [0, 15, 30].map((startMinute) => {
+              const time = (offset: number) =>
+                `2026-11-08T12:${String(startMinute + offset).padStart(2, '0')}:00.000Z`;
+              return {
+                attemptId: `automatic-attempt-${startMinute}`,
+                code: 'model-deadline',
+                message: 'Automatic planning attempt exceeded its model deadline.',
+                attemptStartedAt: time(0),
+                modelHandedOffAt: time(4),
+                deadline: time(15),
+                failedAt: time(15),
+                attemptElapsedMs: 900000,
+                modelElapsedMs: 660000,
+                threadId: null,
+                runId: null,
+              };
+            }),
+          },
+        },
+      },
+    },
+  };
+  const commands: FactoryV2Command[] = [];
+  const client = new FactoryClient(async (_path, init) => {
+    if (init?.method !== 'POST') return json(board);
+    const command: FactoryV2Command = JSON.parse(String(init.body));
+    commands.push(command);
+    return json({ commandId: command.commandId, state: 'succeeded', reasons: [] });
+  });
+  const user = userEvent.setup();
+  render(<FactoryApp client={client} />);
+  await user.click(await screen.findByRole('button', { name: 'Factory settings' }));
+  const controls = within(screen.getByRole('dialog', { name: 'Factory controls' }));
+  const paused = controls.getByRole('checkbox', { name: 'Pause new admissions' });
+  const allowance = controls.getByRole('textbox', { name: 'Admission allowance' });
+  const apply = controls.getByRole<HTMLButtonElement>('button', { name: 'Apply controls' });
+  const form = requireFixture(apply.form, 'Factory controls form');
+  await user.clear(allowance);
+  await user.type(allowance, '12');
+  await user.click(paused);
+  expect(apply.disabled).toBe(true);
+  fireEvent.submit(form);
+  expect(commands).toHaveLength(0);
+
+  await user.click(paused);
+  expect(controls.getByText(/Acknowledge the planning failures before resuming/)).toBeTruthy();
+  expect(apply.disabled).toBe(false);
+  await user.click(apply);
+  await controls.findByText('Command succeeded');
+  expect(commands).toMatchObject([
+    {
+      kind: 'configure',
+      payload: { paused: true, admissionAllowance: { kind: 'limited', maximum: 12 } },
+    },
+  ]);
+});
 it('discards a board response owned by a page lifetime before restoration', async () => {
   const board = await sample();
   let reads = 0,
@@ -288,45 +380,137 @@ it.each(['network', '503', '500'] as const)(
   }
 );
 
-it('edits supported factory execution controls and submits them with the captured control version', async () => {
+async function openExecutionSettings(
+  settings: Pick<FactoryV2Snapshot['meta']['factory'], 'execution' | 'executionCatalog'>
+) {
   const seed = await sample();
-  const board = {
+  const board: FactoryV2Snapshot = {
     ...seed,
-    meta: {
-      ...seed.meta,
-      factory: {
-        ...seed.meta.factory,
-        execution: { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: null },
-        executionCatalog: {
-          models: [{ id: 'gpt-6.1-sol', efforts: ['low', 'high'], modes: ['standard', 'fast'] }],
-          permissionLevels: ['auto', 'full-access'],
-        },
-      },
-    },
+    meta: { ...seed.meta, factory: { ...seed.meta.factory, ...settings } },
   };
-  const bodies: string[] = [];
+  const commands: FactoryV2Command[] = [];
   const client = new FactoryClient(async (_path, init) => {
     if (init?.method !== 'POST') return json(board);
-    bodies.push(String(init.body));
-    return json({ commandId: JSON.parse(bodies[0]).commandId, state: 'succeeded', reasons: [] });
+    const command: FactoryV2Command = JSON.parse(String(init.body));
+    commands.push(command);
+    return json({ commandId: command.commandId, state: 'succeeded', reasons: [] });
   });
   const user = userEvent.setup();
   render(<FactoryApp client={client} />);
-  await screen.findByText('Implement the command centre');
-  await user.click(screen.getByRole('button', { name: 'Factory settings' }));
-  await user.selectOptions(screen.getByLabelText('Reasoning effort', { exact: true }), 'high');
-  await user.selectOptions(screen.getByLabelText('Execution mode', { exact: true }), 'fast');
-  await user.selectOptions(screen.getByLabelText('Permission level', { exact: true }), 'auto');
-  await user.clear(screen.getByLabelText('Model', { exact: true }));
-  await user.type(screen.getByLabelText('Model', { exact: true }), 'gpt-6.2-sol');
-  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
-  await screen.findByText('Command succeeded');
-  expect(JSON.parse(bodies[0])).toMatchObject({
-    kind: 'configure',
-    payload: {
-      execution: { model: 'gpt-6.2-sol', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
+  await user.click(await screen.findByRole('button', { name: 'Factory settings' }));
+  return { user, commands };
+}
+
+it('uses the selected catalog model choices and keeps them when saving a custom ID', async () => {
+  const { user, commands } = await openExecutionSettings({
+    execution: { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: null },
+    executionCatalog: {
+      models: [
+        { id: 'gpt-6.1-sol', efforts: ['minimal'], modes: ['standard'] },
+        { id: 'gpt-6.1-astra', efforts: ['low', 'high'], modes: ['standard', 'fast'] },
+      ],
+      permissionLevels: ['auto', 'full-access'],
     },
   });
+  const model = screen.getByRole<HTMLInputElement>('combobox', { name: 'Model' });
+  const effort = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Reasoning effort' });
+  const mode = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Execution mode' });
+  const permission = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Permission level' });
+  expect(Array.from(model.list?.options ?? [], (option) => option.value)).toEqual([
+    'gpt-6.1-sol',
+    'gpt-6.1-astra',
+  ]);
+  expect([effort.value, mode.value, permission.value]).toEqual(['', '', '']);
+  await user.clear(model);
+  await user.type(model, 'gpt-6.1-astra');
+  await user.selectOptions(effort, 'high');
+  await user.selectOptions(mode, 'Standard');
+  expect(mode.value).toBe('standard');
+  await user.selectOptions(mode, 'Fast');
+  await user.selectOptions(permission, 'Automatic within sandbox');
+  await user.clear(model);
+  await user.type(model, 'gpt-6.2-sol');
+  expect(effort.selectedOptions[0].textContent).toBe('high (verify on save)');
+  expect(mode.selectedOptions[0].textContent).toBe('fast (verify on save)');
+  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+  await screen.findByText('Command succeeded');
+  expect(commands).toMatchObject([
+    {
+      kind: 'configure',
+      payload: {
+        execution: { model: 'gpt-6.2-sol', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
+      },
+    },
+  ]);
+});
+
+it('retains unavailable execution choices for a known model until they are cleared', async () => {
+  const { user, commands } = await openExecutionSettings({
+    execution: { model: 'known-model', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
+    executionCatalog: {
+      models: [{ id: 'known-model', efforts: ['medium', 'low'], modes: ['standard'] }],
+      permissionLevels: ['approval-required'],
+    },
+  });
+  const effort = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Reasoning effort' });
+  const mode = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Execution mode' });
+  const permission = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Permission level' });
+  expect(Array.from(effort.options, (option) => option.textContent)).toEqual([
+    'Inherited/default',
+    'high (unavailable)',
+    'medium',
+    'low',
+  ]);
+  expect(effort.value).toBe('high');
+  expect(mode.selectedOptions[0].textContent).toBe('fast (unavailable)');
+  expect(permission.selectedOptions[0].textContent).toBe('auto (unavailable)');
+  await user.selectOptions(effort, 'Inherited/default');
+  await user.selectOptions(mode, 'Inherited/default');
+  await user.selectOptions(permission, 'Inherited/default');
+  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+  await screen.findByText('Command succeeded');
+  expect(commands).toMatchObject([
+    {
+      kind: 'configure',
+      payload: {
+        execution: { model: 'known-model', effort: null, mode: null, permissionLevel: null },
+      },
+    },
+  ]);
+});
+
+it('keeps scheduling editable when execution choices are unavailable', async () => {
+  const { user, commands } = await openExecutionSettings({
+    execution: { model: 'saved-model', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
+    executionCatalog: undefined,
+  });
+  const execution = within(screen.getByRole('group', { name: 'Execution settings' }));
+  expect(execution.getByRole('status').textContent).toMatch(/Execution choices are unavailable/);
+  const model = execution.getByRole<HTMLInputElement>('combobox', { name: 'Model' });
+  const effort = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Reasoning effort' });
+  const mode = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Execution mode' });
+  const permission = execution.getByRole<HTMLSelectElement>('combobox', {
+    name: 'Permission level',
+  });
+  expect([model.disabled, effort.disabled, mode.disabled, permission.disabled]).toEqual([
+    true,
+    true,
+    true,
+    true,
+  ]);
+  expect(model.value).toBe('saved-model');
+  expect(effort.selectedOptions[0].textContent).toBe('high (verify on save)');
+  expect(mode.selectedOptions[0].textContent).toBe('fast (verify on save)');
+  expect(permission.selectedOptions[0].textContent).toBe('auto (unavailable)');
+  const concurrency = screen.getByRole('textbox', { name: 'Concurrency' });
+  await user.clear(concurrency);
+  await user.type(concurrency, '3');
+  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+  await screen.findByText('Command succeeded');
+  expect(commands).toMatchObject([
+    { kind: 'configure', payload: { concurrency: { kind: 'limited', maximum: 3 } } },
+  ]);
+  expect(commands[0].payload).not.toHaveProperty('execution');
 });
 it('saves an observed CI check and removes the rule after the check disappears', async () => {
   const app = fakeV2Server({ epoch: 'ignored-check-settings' });
@@ -385,6 +569,57 @@ it('saves an observed CI check and removes the rule after the check disappears',
   } finally {
     await app.close();
   }
+});
+
+it('reserves the command across competing operations in the same React turn', async () => {
+  const board = await sample();
+  const action = board.entities.actions['action:preview'];
+  let finishPost: (response: Response) => void = () => {
+    throw new Error('Expected a pending command request');
+  };
+  const postResponse = new Promise<Response>((resolve) => {
+    finishPost = resolve;
+  });
+  const posted: FactoryV2Command[] = [];
+  const client = new FactoryClient(async (_path, init) => {
+    if (init?.method !== 'POST') return json(board);
+    posted.push(JSON.parse(String(init.body)));
+    return postResponse;
+  });
+  const { result } = renderHook(() => useFactory(client));
+  await waitFor(() => expect(result.current.board).toBeDefined());
+
+  let submission: Promise<void> | undefined;
+  await act(async () => {
+    submission = result.current.submit(action, { kind: 'preview-plan', payload: {} });
+    await result.current.observe();
+  });
+  expect(posted).toHaveLength(1);
+  expect(result.current.busy).toBe(true);
+  expect(result.current.commandError).toBe('');
+
+  await act(async () => {
+    finishPost(
+      json({
+        commandId: posted[0].commandId,
+        version: '1',
+        actionId: action.id,
+        state: 'succeeded',
+        acceptedAt: '2026-01-01T00:00:00.000Z',
+        completedAt: '2026-01-01T00:00:01.000Z',
+        reasons: [],
+        result: null,
+        resultingCursor: null,
+      } satisfies FactoryV2CommandReceipt)
+    );
+    await submission;
+  });
+  expect(result.current.receipt).toMatchObject({
+    commandId: posted[0].commandId,
+    state: 'succeeded',
+  });
+  expect(result.current.busy).toBe(false);
+  expect(result.current.commandError).toBe('');
 });
 
 it('allows a fresh command after a definitive stale-action rejection', async () => {
@@ -744,6 +979,132 @@ it('keeps a valid later-page Start selection when an index change resets paginat
   );
 });
 
+it.each(['same action', 'different action ID', 'different action version', 'no hit'] as const)(
+  'revalidates a search-only Start selection after a board refresh with %s',
+  async (refresh) => {
+    let board = await sample();
+    const boardIssue = board.entities.issues['issue:1001'];
+    if (boardIssue.metadata.state !== 'known') throw new Error('Expected known sample issue');
+    const issue = {
+      ...boardIssue,
+      id: 'issue:search-only',
+      number: 9999,
+      metadata: {
+        ...boardIssue.metadata,
+        value: { ...boardIssue.metadata.value, title: 'Search-only issue' },
+      },
+    } satisfies typeof boardIssue;
+    const boardAction = board.entities.actions['action:start-1001'];
+    const selectedAction = {
+      ...boardAction,
+      id: 'action:search-only-start',
+      targetId: issue.id,
+      availability: {
+        state: 'available',
+        precondition: 'selected-search-precondition',
+        validUntil: null,
+      },
+    } satisfies typeof boardAction;
+    let hits: FactoryV2IssueSearch['hits'] = [{ issue, startAction: selectedAction }];
+    const commands: FactoryV2Command[] = [];
+    const client = new FactoryClient(async (path, init) => {
+      if (init?.method === 'POST') {
+        const command = JSON.parse(String(init.body));
+        commands.push(command);
+        return json({ commandId: command.commandId, state: 'succeeded', reasons: [] });
+      }
+      const url = new URL(String(path), 'http://controlled.invalid');
+      if (url.pathname.endsWith('/issues/search'))
+        return json({
+          apiVersion: 2,
+          query: url.searchParams.get('q') ?? '',
+          coverage: board.meta.coverage,
+          sources: board.entities.sources,
+          users: board.entities.users,
+          labels: board.entities.labels,
+          repositories: board.entities.repositories,
+          nextPageToken: null,
+          hits,
+        } satisfies FactoryV2IssueSearch);
+      return json(board);
+    });
+    vi.useFakeTimers();
+    await act(async () => {
+      render(<FactoryApp client={client} />);
+    });
+    fireEvent.click(screen.getByRole('button', { name: '+ Start issue' }));
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    fireEvent.click(screen.getByRole('button', { name: '#9999 Search-only issue' }));
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    board = {
+      ...board,
+      entities: {
+        ...board.entities,
+        issues: {
+          ...board.entities.issues,
+          [boardIssue.id]: { ...boardIssue, version: 'refreshed-board-issue' },
+        },
+      },
+    };
+    const refreshedIssue = {
+      ...issue,
+      version: 'refreshed-search-issue',
+      metadata: {
+        ...issue.metadata,
+        value: { ...issue.metadata.value, title: 'Updated search-only issue' },
+      },
+    };
+    const refreshedAction = {
+      ...selectedAction,
+      id: refresh === 'different action ID' ? 'action:replacement' : selectedAction.id,
+      version: refresh === 'different action version' ? 'replacement' : selectedAction.version,
+    } satisfies typeof boardAction;
+    hits = refresh === 'no hit' ? [] : [{ issue: refreshedIssue, startAction: refreshedAction }];
+    await act(async () => window.dispatchEvent(new Event('pageshow')));
+    const context = screen.getByLabelText<HTMLTextAreaElement>('Execution context');
+    fireEvent.change(context, { target: { value: 'Scope edited during refresh' } });
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Start selected issue' }).disabled
+    ).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    expect(context.value).toBe('Scope edited during refresh');
+    if (refresh === 'same action') {
+      expect(screen.getByText('Start #9999 · Updated search-only issue')).toBeTruthy();
+      const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start selected issue' });
+      expect(start.disabled).toBe(false);
+      await act(async () => {
+        fireEvent.click(start);
+      });
+      expect(commands).toEqual([
+        expect.objectContaining({
+          kind: 'start',
+          actionId: selectedAction.id,
+          precondition: 'selected-search-precondition',
+          payload: { context: 'Scope edited during refresh' },
+        }),
+      ]);
+    } else {
+      expect(screen.queryByRole('button', { name: 'Start selected issue' })).toBeNull();
+      expect(commands).toEqual([]);
+    }
+  }
+);
+
+it.each(['constructor', 'toString', '__proto__'])(
+  'uses the hidden fallback icon for %s',
+  (kind) => {
+    const { container } = render(<Icon kind={kind} />);
+    const icon = container.querySelector('svg[aria-hidden="true"]');
+    expect(icon).not.toBeNull();
+    expect(
+      Array.from(icon?.children ?? [], (child) => [child.localName, child.getAttribute('r')])
+    ).toEqual([
+      ['circle', '9'],
+      ['circle', '2'],
+    ]);
+  }
+);
+
 it.each(['passed', 'running', 'queued', 'failed', 'skipped', 'neutral', 'unknown'] as const)(
   'displays current-head %s checks without tested-base metadata',
   async (state) => {
@@ -781,12 +1142,127 @@ it.each(['passed', 'running', 'queued', 'failed', 'skipped', 'neutral', 'unknown
   }
 );
 
+it('keeps visible partial checks in provider order and only links HTTP destinations', async () => {
+  const seed = await sample();
+  const pr = seed.entities.pullRequests['pr:2003'];
+  if (pr.checks.state !== 'known') throw new Error('Expected known sample checks');
+  const [ci, browser, coverage] = pr.checks.value.groups;
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    meta: {
+      ...seed.meta,
+      factory: { ...seed.meta.factory, ignoredCiChecks: [browser.name] },
+    },
+    entities: {
+      ...seed.entities,
+      pullRequests: {
+        ...seed.entities.pullRequests,
+        [pr.id]: {
+          ...pr,
+          checks: {
+            ...pr.checks,
+            value: {
+              ...pr.checks.value,
+              comparison: { ...pr.checks.value.comparison, headOid: 'previous-head' },
+              complete: false,
+              groups: [{ ...coverage, url: 'ftp://example.invalid/coverage' }, browser, ci],
+            },
+          },
+        },
+      },
+    },
+  };
+  render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
+  const card = await screen.findByRole('group', { name: 'Select Expose observation metadata' });
+  const checks = within(card).getByLabelText('Checks: passed. Previous head');
+  const coverageTip = 'Coverage · passed · 1/1 · required · Previous head · Partial checks';
+  const ciTip = 'CI · passed · 1/1 · required · Previous head · Partial checks';
+  const mark = within(checks).getByRole('img', { name: coverageTip });
+  const link = within(checks).getByRole('link', { name: ciTip });
+  expect(Array.from(checks.children)).toEqual([mark, link]);
+  expect(link.getAttribute('href')).toBe('https://example.invalid/checks/2003/0');
+  expect(link.getAttribute('target')).toBe('_blank');
+  expect(link.getAttribute('rel')).toBe('noreferrer');
+  expect(mark.querySelector('.cc-check.unknown')?.getAttribute('data-tip')).toBe(coverageTip);
+  expect(link.querySelector('.cc-check.unknown')?.getAttribute('data-tip')).toBe(ciTip);
+  expect(mark.querySelector('svg circle[r="2"]')).toBeTruthy();
+  expect(link.querySelector('svg circle[r="2"]')).toBeTruthy();
+});
+
+it.each([
+  {
+    observation: 'unavailable',
+    checksLabel: 'Checks unknown',
+    checkMark: 'Checks unknown',
+    reviewMark: 'Reviews unknown',
+    symbol: '?',
+  },
+  {
+    observation: 'known but empty',
+    checksLabel: 'Checks: passed. Current head',
+    checkMark: 'Checks: passed',
+    reviewMark: 'Reviews: required',
+    symbol: '—',
+  },
+])('shows $observation check and review evidence with distinct markers', async (scenario) => {
+  const seed = await sample();
+  const pr = seed.entities.pullRequests['pr:2003'];
+  if (pr.checks.state !== 'known' || pr.reviews.state !== 'known')
+    throw new Error('Expected known sample evidence');
+  const unavailable = {
+    state: 'unknown' as const,
+    sourceId: pr.checks.sourceId,
+    reason: 'Observation unavailable',
+  };
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    meta: {
+      ...seed.meta,
+      factory: {
+        ...seed.meta.factory,
+        ignoredCiChecks: pr.checks.value.groups.map((group) => group.name),
+      },
+    },
+    entities: {
+      ...seed.entities,
+      pullRequests: {
+        ...seed.entities.pullRequests,
+        [pr.id]: {
+          ...pr,
+          checks: scenario.observation === 'unavailable' ? unavailable : pr.checks,
+          reviews:
+            scenario.observation === 'unavailable'
+              ? unavailable
+              : { ...pr.reviews, value: { ...pr.reviews.value, reviewers: [] } },
+        },
+      },
+    },
+  };
+  render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
+  const card = await screen.findByRole('group', { name: 'Select Expose observation metadata' });
+  const checks = within(card).getByRole('group', { name: scenario.checksLabel });
+  const check = within(checks).getByRole('img', { name: scenario.checkMark });
+  const review = within(card).getByRole('img', { name: scenario.reviewMark });
+  expect(Array.from(checks.children)).toEqual([check]);
+  expect(check.textContent).toBe(scenario.symbol);
+  expect(review.textContent).toBe(scenario.symbol);
+  expect(check.getAttribute('data-tip')).toBe(scenario.checkMark);
+  expect(review.getAttribute('data-tip')).toBe(scenario.reviewMark);
+});
+
 it('keeps failed checks and detail check names visible without URLs', async () => {
   let board = await sample();
   const pr = board.entities.pullRequests['pr:2003'];
   if (pr.checks.state !== 'known') throw new Error('Expected known sample checks');
   board = {
     ...board,
+    meta: {
+      ...board.meta,
+      factory: {
+        ...board.meta.factory,
+        ignoredCiChecks: ['Check without a provider link'],
+      },
+    },
     entities: {
       ...board.entities,
       pullRequests: {
@@ -841,7 +1317,130 @@ it('keeps failed checks and detail check names visible without URLs', async () =
     await screen.findByRole('group', { name: 'Select Expose observation metadata' })
   );
   await user.click(screen.getByRole('button', { name: 'Details' }));
-  await screen.findByText('Check without a provider link');
+  const check = await screen.findByText('Check without a provider link');
+  expect(check.closest('a')).toBeNull();
+  expect(check.closest('li')?.textContent).toContain('Ignored for CI');
+  expect(check.closest('li')?.textContent).toContain('Previous head');
+});
+
+it('shows the reviewer with the partial head-only evidence in Details', async () => {
+  const seed = await sample();
+  const pr = seed.entities.pullRequests['pr:2003'];
+  if (pr.reviews.state !== 'known') throw new Error('Expected sampled review evidence');
+  const item = seed.entities.items['item:1003'];
+  const reviewer = seed.entities.users['user:demo'];
+  const avatarUrl = 'https://example.invalid/reviewer.png';
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    entities: {
+      ...seed.entities,
+      users: { ...seed.entities.users, [reviewer.id]: { ...reviewer, avatarUrl } },
+      pullRequests: {
+        ...seed.entities.pullRequests,
+        [pr.id]: {
+          ...pr,
+          reviews: {
+            ...pr.reviews,
+            value: {
+              ...pr.reviews.value,
+              comparison: { ...pr.reviews.value.comparison, baseOid: null, baseRef: null },
+              complete: false,
+            },
+          },
+        },
+      },
+    },
+  };
+  const client = new FactoryClient(async (path) =>
+    String(path).includes('/items/')
+      ? json({
+          apiVersion: 2,
+          itemId: item.id,
+          itemVersion: item.version,
+          observedAt: board.committedAt,
+          questions: [],
+          checkRuns: { state: 'unknown', sourceId: 'source:github', reason: 'Not observed.' },
+        })
+      : json(board)
+  );
+  const user = userEvent.setup();
+  render(<FactoryApp client={client} />);
+  await user.click(
+    await screen.findByRole('group', { name: 'Select Expose observation metadata' })
+  );
+  await user.click(screen.getByRole('button', { name: 'Details' }));
+
+  const panel = within(screen.getByRole('dialog', { name: 'Work item details' }));
+  const summary = within(
+    panel.getByTitle('required. Head-only evidence; tested base unknown. Partial reviews')
+  );
+  expect(summary.getByText('Head-only evidence; tested base unknown')).toBeTruthy();
+  expect(summary.getByRole('img', { name: 'demo-reviewer' }).getAttribute('src')).toBe(avatarUrl);
+});
+
+it('shows unavailable prerequisite metadata and its verification reason in Details', async () => {
+  const seed = await sample();
+  const prerequisite = seed.entities.issues['issue:1002'];
+  const relationship = seed.entities.relationships['relationship:blocker'];
+  const item = seed.entities.items['item:1007'];
+  if (relationship.kind !== 'prerequisite') throw new Error('Expected a prerequisite relation');
+  const reason = 'Current-tree prerequisite verification is unavailable.';
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    entities: {
+      ...seed.entities,
+      issues: {
+        ...seed.entities.issues,
+        [prerequisite.id]: {
+          ...prerequisite,
+          metadata: {
+            state: 'unknown',
+            sourceId: 'source:github',
+            reason: 'Referenced issue metadata has not been collected.',
+          },
+        },
+      },
+      relationships: {
+        ...seed.entities.relationships,
+        [relationship.id]: {
+          ...relationship,
+          satisfaction: { state: 'unknown', reasons: [{ code: 'unverified', message: reason }] },
+        },
+      },
+      items: {
+        ...seed.entities.items,
+        [item.id]: { ...item, actionIds: [...item.actionIds, 'action:start-1007'] },
+      },
+    },
+  };
+  const client = new FactoryClient(async (path) =>
+    String(path).includes('/items/')
+      ? json({
+          apiVersion: 2,
+          itemId: item.id,
+          itemVersion: item.version,
+          observedAt: board.committedAt,
+          questions: [],
+          checkRuns: {
+            state: 'unknown',
+            sourceId: 'source:github',
+            reason: 'Check runs not observed.',
+          },
+        })
+      : json(board)
+  );
+  const user = userEvent.setup();
+  render(<FactoryApp client={client} />);
+  await user.click(
+    await screen.findByRole('group', { name: 'Select Publish after prerequisites' })
+  );
+  await user.click(screen.getByRole('button', { name: 'Details' }));
+  const panel = within(screen.getByRole('dialog', { name: 'Work item details' }));
+  const linkless = panel.getByText('#1002 Title unavailable');
+  expect(linkless.closest('a')).toBeNull();
+  expect(linkless.closest('li')?.textContent).toContain(reason);
+  expect(panel.queryByRole('button', { name: 'Start issue' })).toBeNull();
+  await panel.findByText('Check runs unavailable: Check runs not observed.');
 });
 
 it.each([
@@ -892,6 +1491,47 @@ it.each([
   render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
   const reviewer = await screen.findByLabelText(`demo-reviewer · approved · ${scenario.qualifier}`);
   expect(!!reviewer.querySelector('b.approved')).toBe(scenario.approved);
+});
+
+it('shows ordered partial review evidence with avatar and missing-user fallbacks', async () => {
+  const seed = await sample();
+  const pr = seed.entities.pullRequests['pr:2003'];
+  if (pr.reviews.state !== 'known') throw new Error('Expected known sample reviews');
+  const [review] = pr.reviews.value.reviewers;
+  const user = seed.entities.users['user:demo'];
+  const avatarUrl = 'https://example.invalid/avatar';
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    entities: {
+      ...seed.entities,
+      users: { ...seed.entities.users, [user.id]: { ...user, avatarUrl } },
+      pullRequests: {
+        ...seed.entities.pullRequests,
+        [pr.id]: {
+          ...pr,
+          reviews: {
+            ...pr.reviews,
+            value: {
+              ...pr.reviews.value,
+              complete: false,
+              reviewers: [{ ...review, userId: 'user:missing' }, review],
+            },
+          },
+        },
+      },
+    },
+  };
+  render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
+  const card = await screen.findByRole('group', { name: 'Select Expose observation metadata' });
+  const reviewers = within(card).getAllByRole('img', { name: /Partial reviews$/ });
+  const labels = [
+    'Unknown reviewer · requested · Current comparison · Partial reviews',
+    'demo-reviewer · requested · Current comparison · Partial reviews',
+  ];
+  expect(reviewers.map((mark) => mark.getAttribute('aria-label'))).toEqual(labels);
+  expect(reviewers.map((mark) => mark.getAttribute('data-tip'))).toEqual(labels);
+  expect(reviewers[0].textContent).toBe('?·');
+  expect(within(reviewers[1]).getByAltText('demo-reviewer').getAttribute('src')).toBe(avatarUrl);
 });
 
 it('retains supported browser links when native T3 links are unavailable', async () => {
@@ -1155,6 +1795,27 @@ it('preserves the chosen cancel action and precondition while confirmation is op
     precondition: 'second-original',
   });
 });
+it.each([
+  { key: 'Enter', input: '{Enter}' },
+  { key: 'Space', input: ' ' },
+])('locks Canvas card selection with $key', async ({ input }) => {
+  const board = await sample();
+  const user = userEvent.setup();
+  render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
+
+  const card = await screen.findByRole('group', { name: 'Select Add a searchable issue list' });
+  act(() => card.focus());
+  await user.keyboard(input);
+  const fit = screen.getByRole('button', { name: 'Fit all nodes' });
+  act(() => fit.focus());
+
+  expect(document.activeElement).toBe(fit);
+  const selection = screen.getByRole('toolbar', { name: 'Selected item actions' });
+  expect(within(selection).getByRole('link', { name: '#1001' }).getAttribute('href')).toBe(
+    'https://example.invalid/factory/issues/1001'
+  );
+});
+
 it('shows both relationship directions initially and restores both when the active filter is clicked again', async () => {
   let board = await sample();
   const edge = board.entities.relationships['relationship:blocker'];
@@ -1176,9 +1837,26 @@ it('shows both relationship directions initially and restores both when the acti
   };
   const user = userEvent.setup();
   render(<FactoryApp client={new FactoryClient(async () => json(board))} />);
-  await user.click(
-    await screen.findByRole('group', { name: 'Select Implement the command centre' })
-  );
+  const activeJob = await screen.findByRole('group', {
+    name: 'Select Implement the command centre',
+  });
+  const statusColor = '#83aff0';
+  const expectedBorder = document.createElement('div').style;
+  expectedBorder.borderColor = statusColor;
+  await user.click(screen.getByRole('group', { name: 'Select Add a searchable issue list' }));
+  expect(activeJob.classList.contains('cc-dimmed')).toBe(true);
+  expect(activeJob.style.borderColor).toBe('');
+  expect(activeJob.style.getPropertyValue('--cc-status-color')).toBe(statusColor);
+
+  await user.click(screen.getByRole('group', { name: 'Select Publish after prerequisites' }));
+  expect(activeJob.classList.contains('cc-related')).toBe(true);
+  expect(activeJob.style.borderColor).toBe(expectedBorder.borderColor);
+  expect(activeJob.style.getPropertyValue('--cc-status-color')).toBe(statusColor);
+
+  await user.click(activeJob);
+  expect(activeJob.classList.contains('cc-selected')).toBe(true);
+  expect(activeJob.style.borderColor).toBe('');
+  expect(activeJob.style.getPropertyValue('--cc-status-color')).toBe(statusColor);
   const filter = screen.getByRole('button', { name: 'Highlight prerequisites' });
   expect(filter.textContent).toContain('1 prerequisites');
   expect(filter.getAttribute('aria-pressed')).toBe('false');
@@ -1338,6 +2016,74 @@ it.each([
     expect(link.getAttribute('href')).toBe('t3code://threads/env/planner');
   }
 );
+
+it('draws plan dependencies between selected issues while retaining outside dependencies in the text', async () => {
+  const seed = await sample();
+  const attempt = {
+    id: 'plan:dependencies',
+    version: '1',
+    startedAt: seed.committedAt,
+    deadline: null,
+    finishedAt: seed.committedAt,
+    phase: 'succeeded',
+    progress: 'Planning completed',
+    threadId: null,
+    basis: {
+      boardCursor: seed.cursor,
+      inputVersion: '1',
+      controlVersion: seed.meta.factory.version,
+    },
+    applicability: 'current',
+    result: {
+      selected: [
+        {
+          issueId: 'issue:1001',
+          reason: 'Finish the search experience',
+          includeCodeFromIssues: ['issue:1002', 'issue:1007'],
+        },
+        { issueId: 'issue:1002', reason: 'Provide the command surface', includeCodeFromIssues: [] },
+      ],
+      deferred: [],
+      rejected: [{ issueId: 'issue:1005', reason: 'Needs an operator decision' }],
+    },
+  } satisfies import('../../src/http/index.js').FactoryV2PlanDetails['attempt'];
+  const board: FactoryV2Snapshot = {
+    ...seed,
+    meta: { ...seed.meta, currentPlanId: attempt.id },
+    entities: { ...seed.entities, plans: { [attempt.id]: attempt } },
+  };
+  const client = new FactoryClient(async (path) =>
+    json(
+      String(path).includes('/plans/')
+        ? { apiVersion: 2, attempt, entities: board.entities }
+        : board
+    )
+  );
+  const user = userEvent.setup();
+  render(<FactoryApp client={client} />);
+  await user.click(await screen.findByRole('button', { name: '◇ Preview plan' }));
+
+  const dialog = screen.getByRole('dialog', { name: 'Plan preview' });
+  const panel = within(dialog);
+  await panel.findByRole('heading', { name: 'Proposed work' });
+  expect(panel.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+    '#1001 Add a searchable issue listFinish the search experience',
+    '#1002 Implement the command centreProvide the command surface',
+  ]);
+  const graph = dialog.querySelector('.fc-plan-graph svg');
+  expect(graph?.getAttribute('aria-hidden')).toBe('true');
+  expect(
+    Array.from(graph?.querySelectorAll('path[marker-end]') ?? [], (edge) => edge.getAttribute('d'))
+  ).toEqual(['M480 30H510V130H480']);
+  expect(
+    panel.getByText(
+      'Include code from: #1002 Implement the command centre, #1007 Publish after prerequisites'
+    )
+  ).toBeTruthy();
+  expect(
+    panel.getByText('#1005 Reconcile a paused worker · Needs an operator decision')
+  ).toBeTruthy();
+});
 
 it('refreshes an open plan when the same attempt completes and its applicability changes', async () => {
   let board = await sample();

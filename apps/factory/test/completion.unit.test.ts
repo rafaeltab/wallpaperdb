@@ -2,8 +2,54 @@ import { Deferred, Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { completionFixture as fixture } from './fixtures/completion.js';
 import { controlledStore } from './fixtures/store.js';
-import { type JobStore, Unavailable } from '../src/capabilities/job/index.js';
+import { type JobStore, type StageRequest, Unavailable } from '../src/capabilities/job/index.js';
 import { requireFixture } from './fixtures/required.js';
+
+it('claims and sends the retained winner after competing publication stage saves', async () => {
+  const store = controlledStore();
+  const winner: StageRequest = {
+    stage: 'publication',
+    index: 2,
+    threadId: 'owner',
+    receiptProtocol: 'delivery-v1',
+    commit: 'b'.repeat(40),
+    previousRunId: 'run-2',
+    ordinal: 3,
+    publicationStartedAt: 90,
+  };
+  const sentBeforeClaim: number[] = [];
+  const competingStore: JobStore = {
+    ...store,
+    saveStage: (request) =>
+      request.stage === 'publication'
+        ? store.saveStage(winner).pipe(Effect.andThen(() => store.saveStage(request)))
+        : store.saveStage(request),
+    claimStage: (index) =>
+      Effect.gen(function* () {
+        if (index === winner.index) sentBeforeClaim.push(f.sends.length);
+        return yield* store.claimStage(index);
+      }),
+  };
+  const f = await fixture(3, competingStore);
+  try {
+    f.state({ accepted: true, idle: true });
+    await f.status();
+    expect(f.sends).toMatchObject([{ stage: 'review' }]);
+
+    f.state({ accepted: true, idle: true });
+    expect(await f.status()).toMatchObject({
+      publicationStartedAt: 90,
+      delivery: { stage: 'publication', commit: 'b'.repeat(40), ready: false },
+    });
+    expect(await Effect.runPromise(store.readStage(2))).toEqual(winner);
+    expect(sentBeforeClaim).toEqual([1]);
+    expect((await Effect.runPromise(store.readControl())).claimed).toEqual([1, 2]);
+    expect(f.sends).toHaveLength(2);
+    expect(f.sends[1]).toEqual(winner);
+  } finally {
+    await f.close();
+  }
+});
 
 it.each([false, true])(
   'interrupts cancelled work when provisional reporting fails %s',
@@ -70,7 +116,18 @@ it.each([false, true])(
 );
 
 it('retains discovered publication ownership when receipt inspection fails', async () => {
-  const f = await fixture();
+  const store = controlledStore();
+  const failures: { operation: string; prUrl?: string }[] = [];
+  const f = await fixture(3, store, undefined, {
+    begin: () => Effect.succeed(1),
+    accepted: () => Effect.void,
+    failed: (_generation, _intent, operation) =>
+      Effect.gen(function* () {
+        const control = yield* store.readControl();
+        failures.push({ operation, prUrl: control.ownership?.prUrl });
+      }),
+    observed: () => Effect.void,
+  });
   try {
     for (let stage = 0; stage < 2; stage++) {
       f.state({ accepted: true, idle: true });
@@ -80,6 +137,10 @@ it('retains discovered publication ownership when receipt inspection fails', asy
     await expect(f.status()).rejects.toMatchObject({ operation: 'inspect-stage' });
     expect(await Effect.runPromise(f.store.readControl())).toMatchObject({
       ownership: { threadId: 'owner', prUrl: 'https://github.com/rafaeltab/wallpaperdb/pull/999' },
+    });
+    expect(failures).toContainEqual({
+      operation: 'inspect-stage',
+      prUrl: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
     });
   } finally {
     await f.close();
@@ -331,6 +392,35 @@ it('requires explicit revision-checked reset after budget exhaustion and preserv
       })
     ).toEqual({ kind: 'rejected' });
     expect(f.sends).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+it('preserves the exhausted reconciliation budget when the provider run advances', async () => {
+  const f = await fixture(1);
+  try {
+    f.state({ idle: true });
+    await f.status();
+    await f.status();
+    f.state({ idle: true });
+    const exhausted = await f.status();
+    if (exhausted.kind !== 'job') throw new Error('Missing job');
+    const control = await Effect.runPromise(f.store.readControl());
+    expect(control.reconciliation?.attempts).toBe(1);
+    expect(exhausted.execution).toMatchObject({ run: { id: 'run-2' } });
+
+    f.state({ run: 3 });
+    expect(
+      await f.resume({
+        jobId: exhausted.intent.id,
+        index: requireFixture(exhausted.stageIndex, 'exhausted.stageIndex'),
+        runId: 'run-2',
+        revision: control.revision,
+        resetReconciliation: true,
+      })
+    ).toEqual({ kind: 'rejected' });
+    expect((await Effect.runPromise(f.store.readControl())).reconciliation?.attempts).toBe(1);
+    expect(f.sends).toHaveLength(1);
   } finally {
     await f.close();
   }
@@ -890,26 +980,38 @@ it.each([
   }
 );
 
-it('retains landed work until the completed owner and all managed descendants are idle', async () => {
-  const f = await fixture();
-  try {
-    f.state({
-      observationStatus: 'completed',
-      landed: true,
-      managedIdle: false,
-      inspectFailed: true,
-    });
-    expect(await f.status()).toMatchObject({ delivery: { landed: false, active: true } });
-    expect(f.releases).toEqual([]);
-    expect(f.sends).toEqual([]);
-    f.state({ managedIdle: true });
-    expect(await f.status()).toMatchObject({ delivery: { landed: true, active: false } });
-    expect(f.releases).toEqual([757]);
-    expect(f.sends).toEqual([]);
-  } finally {
-    await f.close();
+it.each([
+  { reason: 'managed work is active', managedIdle: false },
+  { reason: 'managed idleness is unavailable', managedIdle: 'unavailable' },
+] as const)(
+  'retains landed work while $reason and releases once idleness is verified',
+  async ({ managedIdle }) => {
+    const f = await fixture();
+    try {
+      f.state({
+        observationStatus: 'completed',
+        landed: true,
+        managedIdle,
+        inspectFailed: true,
+      });
+      expect(await f.status()).toMatchObject({
+        delivery: {
+          landed: false,
+          active: true,
+          progress: 'Landing verified; managed work is active or unverified.',
+        },
+      });
+      expect(f.releases).toEqual([]);
+      expect(f.sends).toEqual([]);
+      f.state({ managedIdle: true });
+      expect(await f.status()).toMatchObject({ delivery: { landed: true, active: false } });
+      expect(f.releases).toEqual([757]);
+      expect(f.sends).toEqual([]);
+    } finally {
+      await f.close();
+    }
   }
-});
+);
 
 it('keeps verified retirement after releasing the managed observation subscription', async () => {
   const f = await fixture();

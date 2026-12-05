@@ -56,6 +56,9 @@ const recoveryAnswer = z.object({
   text: z.string(),
   startedAt: z.number().finite().optional(),
 });
+function restackActivityStartedAt(value: unknown) {
+  return z.object({ startedAt: z.number().finite() }).optional().parse(value)?.startedAt;
+}
 type Layer = z.infer<typeof layer>;
 type Intent = z.infer<typeof intent>;
 type RepairAuthority = { request: StageRequest; evidence: StageEvidence };
@@ -408,23 +411,20 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     return stateConnection(dir, (db, namespace) =>
       db.transaction((tx) => {
         const name = `restack-activity-${generation}-${item.issue}.json`;
-        const saved = z
-          .object({ startedAt: z.number().finite() })
-          .optional()
-          .parse(
-            tx
-              .select({ value: records.value })
-              .from(records)
-              .where(and(eq(records.namespace, namespace), eq(records.name, name)))
-              .get()?.value
-          );
+        const startedAt = restackActivityStartedAt(
+          tx
+            .select({ value: records.value })
+            .from(records)
+            .where(and(eq(records.namespace, namespace), eq(records.name, name)))
+            .get()?.value
+        );
         const value = {
           issue: item.issue,
           pr: item.url,
           phase,
           active: phase !== 'waiting-capacity',
           progress: `Restack ${phase}`,
-          startedAt: saved?.startedAt ?? Date.now(),
+          startedAt: startedAt ?? Date.now(),
         };
         tx.insert(records)
           .values({ namespace, name, value })
@@ -1506,6 +1506,27 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       !names.includes('landing.json') || landing.safeParse(await read(dir, 'landing.json')).success
     );
   };
+  const confirmBranchPublication = async (operation: Intent, dir: string, signal?: AbortSignal) => {
+    const marker = publishedBranchesName(operation);
+    if (await read(dir, marker)) return true;
+    if (!(await branchComparisonsPublished(operation, signal, true))) return false;
+    // New work may change these refs before the retained CI/registration stage.
+    // Keep the observed publication so later pins do not revive the old writer.
+    await publish(dir, marker, { published: true });
+    return true;
+  };
+  const unreleasedOwnerPublicationPending = async (key: string, signal?: AbortSignal) => {
+    const ownerDir = join(config.directory, key);
+    const repair = writerOwnerRecord.nullable().parse(await read(ownerDir, 'owner.json'));
+    const dir = repair ? join(config.directory, repair.parent) : ownerDir;
+    if (repair && !(await read(dir, `repair-${repair.generation}.json`))) return true;
+    const operation = await effective(dir);
+    if (!operation) {
+      if (!repair && (await unpreparedMaintenanceClaim(key, dir))) return false;
+      return true;
+    }
+    return !(await confirmBranchPublication(operation, dir, signal));
+  };
   const publicationPending = async (branches: readonly string[], signal?: AbortSignal) => {
     const owners = new Set<string>();
     for (const branch of branches) {
@@ -1514,21 +1535,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     }
     for (const key of owners) {
       if (await released(key)) continue;
-      const ownerDir = join(config.directory, key);
-      const repair = writerOwnerRecord.nullable().parse(await read(ownerDir, 'owner.json'));
-      const dir = repair ? join(config.directory, repair.parent) : ownerDir;
-      if (repair && !(await read(dir, `repair-${repair.generation}.json`))) return true;
-      const operation = await effective(dir);
-      if (!operation) {
-        if (!repair && (await unpreparedMaintenanceClaim(key, dir))) continue;
-        return true;
-      }
-      const marker = publishedBranchesName(operation);
-      if (await read(dir, marker)) continue;
-      if (!(await branchComparisonsPublished(operation, signal, true))) return true;
-      // New work may change these refs before the retained CI/registration stage.
-      // Keep the observed publication so later pins do not revive the old writer.
-      await publish(dir, marker, { published: true });
+      if (await unreleasedOwnerPublicationPending(key, signal)) return true;
     }
     return false;
   };
@@ -1684,37 +1691,45 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (operation.landing) return restoreLandingBoundary(operation, signal);
     return openRequest(operation.numbers, signal);
   };
+  const validateReplayWithAutomaticReview = async (
+    operation: Intent,
+    item: Intent['replay'][number],
+    dir: string,
+    signal?: AbortSignal
+  ) => {
+    if (!(await read(dir, `reviewed-${item.next}.json`))) {
+      const reviewed = await reviewAutomatic(item, item.next, item.onto, dir, signal);
+      if (!reviewed) return false;
+      if (reviewed !== item.next) {
+        if (!(await isAncestor(item.next, reviewed, signal))) return false;
+        if (!(await publicationSafe(operation, dir, signal))) return false;
+        await promoteRepair(
+          {
+            operation,
+            directory: dir,
+            history: await operationHistory(dir),
+            complete: false,
+          },
+          {
+            ...item,
+            commit: item.next,
+            next: reviewed,
+            tree: await git(['rev-parse', `${reviewed}^{tree}`], signal),
+            reviewedCommit: reviewOrigin(item),
+          },
+          signal
+        );
+        // The successor must be reloaded before publishing or checking CI.
+        return false;
+      }
+    }
+    return validate(item, dir, signal);
+  };
   const validateReplays = async (operation: Intent, dir: string, signal?: AbortSignal) => {
     for (const item of operation.replay) {
       const saved = await read(dir, `resolved-${item.issue}.json`);
       if (repairedResolution(operation, item, saved)) {
-        if (!(await read(dir, `reviewed-${item.next}.json`))) {
-          const reviewed = await reviewAutomatic(item, item.next, item.onto, dir, signal);
-          if (!reviewed) return false;
-          if (reviewed !== item.next) {
-            if (!(await isAncestor(item.next, reviewed, signal))) return false;
-            if (!(await publicationSafe(operation, dir, signal))) return false;
-            await promoteRepair(
-              {
-                operation,
-                directory: dir,
-                history: await operationHistory(dir),
-                complete: false,
-              },
-              {
-                ...item,
-                commit: item.next,
-                next: reviewed,
-                tree: await git(['rev-parse', `${reviewed}^{tree}`], signal),
-                reviewedCommit: reviewOrigin(item),
-              },
-              signal
-            );
-            // The successor must be reloaded before publishing or checking CI.
-            return false;
-          }
-        }
-        if (!(await validate(item, dir, signal))) return false;
+        if (!(await validateReplayWithAutomaticReview(operation, item, dir, signal))) return false;
         continue;
       }
       const resolved = z
@@ -2057,21 +2072,41 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     return records;
   };
   type ReplayRecord = Awaited<ReturnType<typeof replayRecords>>[number];
+  type CompletedReplayCandidate = { operation: Intent; item: Intent['replay'][number] };
   // Preserve each completed issue-only review association independently. Current
   // publication checks still gate readiness; evidence() separately verifies the
   // complete group before it can supply a joined prerequisite comparison.
   const completedCandidates = async (records: readonly ReplayRecord[], issue: number) => {
-    const result: Intent['replay'] = [];
+    const result: CompletedReplayCandidate[] = [];
     for (const record of records.filter((record) => record.complete)) {
       for (const item of record.operation.replay.filter((item) => item.issue === issue)) {
         z.object({ commit: z.literal(item.next), tree: z.literal(item.tree) }).parse(
           await read(record.directory, `ci-${item.next}.json`)
         );
         await verifyReplayTree(item, record.directory);
-        result.push(item);
+        result.push({ operation: record.operation, item });
       }
     }
     return result;
+  };
+  const equivalentCompletedComparisons = async (
+    candidates: readonly CompletedReplayCandidate[],
+    selected: Intent['replay'][number],
+    signal?: AbortSignal
+  ) => {
+    if (
+      !candidates.every(
+        ({ item }) =>
+          sameOwningIssue(item, selected) &&
+          item.next === selected.next &&
+          item.tree === selected.tree &&
+          item.onto === selected.onto
+      )
+    )
+      return false;
+    for (const { operation, item } of candidates)
+      if (!(await completedComparisonValid(operation, item, signal))) return false;
+    return true;
   };
   const historicalComparisonValid = async (record: ReplayRecord, signal?: AbortSignal) =>
     !!(await read(record.directory, completionName(record.operation))) &&
@@ -2114,27 +2149,12 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     signal?: AbortSignal
   ) => {
     const candidates = await completedCandidates(records, issue);
-    let latest = latestReplay(candidates);
-    const selected = latest?.item;
+    let latest = latestReplay(candidates.map(({ item }) => item));
     if (
       latest?.uncertain &&
-      selected &&
-      candidates.every(
-        (item) =>
-          sameOwningIssue(item, selected) &&
-          item.next === selected.next &&
-          item.tree === selected.tree &&
-          item.onto === selected.onto
-      )
-    ) {
-      let valid = true;
-      for (const record of records.filter((value) => value.complete))
-        for (const certificate of record.operation.replay.filter(
-          (value) => value.issue === issue && value.next === latest?.item.next
-        ))
-          valid &&= await completedComparisonValid(record.operation, certificate, signal);
-      if (valid) latest = { ...latest, uncertain: false };
-    }
+      (await equivalentCompletedComparisons(candidates, latest.item, signal))
+    )
+      latest = { ...latest, uncertain: false };
     for (const record of records.filter((value) => !value.complete))
       for (const item of record.operation.replay.filter((value) => value.issue === issue)) {
         const pending = await pendingReplayObservation(records, record, item, signal);
@@ -2346,15 +2366,12 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const settled = operation && (await read(dir, completionName(operation)));
     return {
       ...progress,
-      startedAt: z
-        .object({ startedAt: z.number().finite() })
-        .optional()
-        .parse(
-          (await read(
-            dir,
-            `restack-activity-${operation?.generation ?? 'initial'}-${item.issue}.json`
-          )) ?? undefined
-        )?.startedAt,
+      startedAt: restackActivityStartedAt(
+        (await read(
+          dir,
+          `restack-activity-${operation?.generation ?? 'initial'}-${item.issue}.json`
+        )) ?? undefined
+      ),
       issue: item.issue,
       pr: item.url,
       phase: verified ? ('complete' as const) : progress.phase,
@@ -2922,6 +2939,25 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const boundary = await repairRequestBoundary(record, item, head, current, signal);
     return boundary ? saveRepairRequest(record, item, head, boundary) : false;
   };
+  const verifyCiRepairRequest = async (
+    record: ReplayRecord,
+    item: Intent['replay'][number],
+    head: string,
+    signal?: AbortSignal
+  ) => {
+    const operation = await selectRepairOperation(record, item, signal);
+    if (!operation) return null;
+    const selected = operation.replay.find((value) =>
+      sameReplay(value, item.issue, item.branch, head)
+    );
+    if (!selected) return null;
+    const comparison = { ...record, operation };
+    const current = await repairObservation(comparison, selected, head, undefined, signal);
+    if (!current) return null;
+    const boundary = await repairRequestBoundary(comparison, selected, head, current, signal);
+    if (!boundary || !(await repairWritersReady(operation, item.issue, signal))) return null;
+    return { operation, selected, boundary };
+  };
   const reserveCiRepair = async (
     record: ReplayRecord,
     item: Intent['replay'][number],
@@ -2929,16 +2965,9 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     canRequestRepair: RepairPolicy,
     signal?: AbortSignal
   ) => {
-    const operation = await selectRepairOperation(record, item, signal);
-    const selected = operation?.replay.find((value) =>
-      sameReplay(value, item.issue, item.branch, head)
-    );
-    if (!operation || !selected) return false;
-    const comparison = { ...record, operation };
-    const current = await repairObservation(comparison, selected, head, undefined, signal);
-    if (!current) return false;
-    const boundary = await repairRequestBoundary(comparison, selected, head, current, signal);
-    if (!boundary || !(await repairWritersReady(operation, item.issue, signal))) return false;
+    const request = await verifyCiRepairRequest(record, item, head, signal);
+    if (!request) return false;
+    const { operation, selected, boundary } = request;
     const resources = await repairResources(operation, signal);
     if (!resources) return false;
     const rows = await planRepairClaimRows(record, operation, head, resources);

@@ -298,6 +298,36 @@ it('uses EXTRA synchronization with DELETE journaling on production connections'
   }
 });
 
+it('rejects a future SQLite format without changing the existing state', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-sqlite-'));
+  try {
+    const claim = { version: 1 };
+    expect(await publisher(root)('launch-claimed.json', claim)).toBe(true);
+    const databasePath = join(root, 'factory.sqlite');
+    const writer = new Database(databasePath);
+    try {
+      writer.prepare("UPDATE metadata SET value = '3' WHERE key = 'format'").run();
+    } finally {
+      writer.close();
+    }
+
+    expect(() => initializeState(root)).toThrow('Unsupported SQLite state format');
+
+    const inspector = new Database(databasePath);
+    try {
+      expect(inspector.prepare("SELECT value FROM metadata WHERE key = 'format'").get()).toEqual({
+        value: '3',
+      });
+      inspector.prepare("UPDATE metadata SET value = '2' WHERE key = 'format'").run();
+    } finally {
+      inspector.close();
+    }
+    expect(await readRecord(root, 'launch-claimed.json')).toEqual(claim);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it('rejects explicit migration of an existing child database beneath another authority', async () => {
   const root = await mkdtemp(join(tmpdir(), 'factory-sqlite-'));
   const source = await mkdtemp(join(tmpdir(), 'factory-sqlite-child-'));

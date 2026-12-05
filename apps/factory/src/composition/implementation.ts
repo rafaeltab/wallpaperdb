@@ -21,6 +21,7 @@ import {
   ObservationCheckpoints,
   ObservationSource,
   LocalSnapshot,
+  type LocalWork,
 } from '../capabilities/observe/index.js';
 import { resolve } from 'node:path';
 import { Effect, Exit, Layer, ManagedRuntime, Scope } from 'effect';
@@ -109,6 +110,7 @@ import {
   t3ObserverCredential,
   t3RebaseResolver,
   t3CiRepair,
+  type T3Observations,
 } from '../adapters/t3/index.js';
 import { ReconciliationReset, ReconciliationResetLive } from '../capabilities/board/index.js';
 import { factoryServer } from '../http/index.js';
@@ -249,10 +251,7 @@ export async function startFactory(
     );
     if (!help.includes('--worktree') || !help.includes('--model'))
       throw new Error('T3 installation lacks required headless thread interface');
-    const observerEndpoint =
-      configuration.FACTORY_T3_OBSERVER_ORIGIN ?? configuration.FACTORY_T3_MCP_ENDPOINT;
-    if (!observerEndpoint)
-      throw new Error('Configure FACTORY_T3_OBSERVER_ORIGIN or FACTORY_T3_MCP_ENDPOINT');
+    const observerEndpoint = requireObserverEndpoint(configuration);
     const { hosting, sourceControl, orchestration } = await observerRuntime.runPromise(
       Effect.all(
         {
@@ -428,20 +427,9 @@ export async function startFactory(
     const retained = await Effect.runPromise(
       sqliteLocalSnapshot(configuration.FACTORY_STATE).read()
     );
-    for (const entry of retained.entries)
-      if (entry.intent) {
-        executionObservations.retainJob(
-          entry.intent.issue,
-          entry.intent.id,
-          entry.control.ownership?.threadId
-        );
-        if (entry.control.manualRepair?.threadId)
-          executionObservations.retainForIssue(
-            entry.intent.issue,
-            entry.control.manualRepair.threadId
-          );
-      }
-    let rootIssue = legacy?.issue;
+    restoreRetainedExecutionObservations(executionObservations, retained.entries);
+    const legacyRoot = legacy?.issue;
+    let rootIssue = legacyRoot;
     const pool: JobPool = {
       job: (issue, plannedAction) =>
         Effect.tryPromise({
@@ -456,8 +444,11 @@ export async function startFactory(
             // An explicit admission only uses the legacy root if a durable intent already
             // owns it. A process-local allocation cannot identify its journal after restart.
             const explicit = plannedAction || admission?.actionId !== undefined;
-            if (!explicit) rootIssue ??= issue;
-            const root = explicit ? legacy?.issue : rootIssue;
+            let root = legacyRoot;
+            if (!explicit) {
+              rootIssue ??= issue;
+              root = rootIssue;
+            }
             const journalDirectory = jobStateDirectory(
               configuration.FACTORY_STATE,
               issue,
@@ -1004,6 +995,28 @@ export async function startFactory(
     if (failures.length)
       throw new AggregateError([cause, ...failures], 'Factory startup and resource cleanup failed');
     throw cause;
+  }
+}
+
+function requireObserverEndpoint(configuration: {
+  FACTORY_T3_OBSERVER_ORIGIN?: string;
+  FACTORY_T3_MCP_ENDPOINT?: string;
+}) {
+  const endpoint =
+    configuration.FACTORY_T3_OBSERVER_ORIGIN ?? configuration.FACTORY_T3_MCP_ENDPOINT;
+  if (!endpoint) throw new Error('Configure FACTORY_T3_OBSERVER_ORIGIN or FACTORY_T3_MCP_ENDPOINT');
+  return endpoint;
+}
+
+function restoreRetainedExecutionObservations(
+  observations: Pick<T3Observations, 'retainJob' | 'retainForIssue'>,
+  entries: readonly LocalWork[]
+) {
+  for (const { intent, control } of entries) {
+    if (!intent) continue;
+    observations.retainJob(intent.issue, intent.id, control.ownership?.threadId);
+    if (control.manualRepair?.threadId)
+      observations.retainForIssue(intent.issue, control.manualRepair.threadId);
   }
 }
 

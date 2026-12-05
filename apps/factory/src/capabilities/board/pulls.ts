@@ -1,13 +1,15 @@
 import { type ProjectionContext, gh, local, reason, repositoryId } from './context.js';
 import type { PullObservation } from '../observe/index.js';
-import type { CheckSummary, Readiness } from './model.js';
+import type { CheckSummary, EvidenceComparison, PullRequest, Readiness } from './model.js';
 import { entity, pullId, unknown } from './values.js';
+type ItemFact = ReturnType<ProjectionContext['itemFact']>;
+type CheckRuns = NonNullable<PullObservation['checkRuns']>;
+
 export function populatePulls(context: ProjectionContext) {
   const { tables, addUser, addLabel, ensureIssue, facts } = context;
   for (const p of facts?.pullRequests ?? []) {
     const id = pullId(p.number);
     const fact = context.itemFact(`pull:${p.number}`);
-    const comparison = { headOid: p.head, baseOid: p.base, baseRef: p.baseBranch };
     const evidence = { headOid: p.evidenceHead, baseOid: null, baseRef: null };
     const managed =
       p.state === 'OPEN' &&
@@ -27,69 +29,9 @@ export function populatePulls(context: ProjectionContext) {
       repositoryId,
       number: p.number,
       observation: context.input.observations.items?.[`pull:${p.number}`],
-      metadata:
-        p.title !== undefined && p.draft !== undefined && p.updatedAt && p.labelDetails
-          ? fact({
-              title: p.title,
-              url: p.url,
-              state:
-                p.state === 'OPEN'
-                  ? ('open' as const)
-                  : p.state === 'MERGED'
-                    ? ('merged' as const)
-                    : ('closed' as const),
-              draft: p.draft,
-              labelIds: p.labelDetails.map(addLabel),
-              headRef: p.headBranch,
-              baseRef: p.baseBranch,
-              comparison,
-              mergeability:
-                p.mergeability === 'MERGEABLE'
-                  ? ('clean' as const)
-                  : p.mergeability === 'CONFLICTING'
-                    ? ('conflicting' as const)
-                    : p.mergeability === 'UNKNOWN'
-                      ? ('pending' as const)
-                      : ('unknown' as const),
-              updatedAt: p.updatedAt,
-            })
-          : unknown(gh, 'Refresh rich PR metadata.'),
-      checks: p.checkRuns
-        ? fact({
-            comparison: evidence,
-            state: checkStatus(p, context.input.state.ignoredCiChecks ?? [], managed),
-            complete: true,
-            groups: p.checkRuns.map((c) => ({
-              id: c.id,
-              name: c.name,
-              state: c.state,
-              requirement: c.requirement ?? 'unknown',
-              total: 1,
-              completed: ['passed', 'failed', 'skipped', 'neutral'].includes(c.state) ? 1 : 0,
-              url: c.url,
-            })),
-          })
-        : unknown(gh, 'Individual checks not observed.'),
-      reviews: p.reviewers
-        ? fact({
-            comparison: evidence,
-            state:
-              p.review === 'APPROVED'
-                ? ('approved' as const)
-                : p.review === 'CHANGES_REQUESTED'
-                  ? ('changes-requested' as const)
-                  : p.review === 'REVIEW_REQUIRED'
-                    ? ('required' as const)
-                    : ('unknown' as const),
-            complete: p.reviewersComplete ?? false,
-            reviewers: p.reviewers.map((r) => ({
-              userId: addUser(r.user),
-              state: r.state,
-              submittedAt: r.submittedAt,
-              reviewedHeadOid: r.head,
-            })),
-          })
-        : unknown(gh, 'Reviewers not observed.'),
+      metadata: pullMetadata(p, fact, addLabel),
+      checks: pullChecks(p, fact, evidence, context.input.state.ignoredCiChecks ?? [], managed),
+      reviews: pullReviews(p, fact, evidence, addUser),
       readiness,
     });
     for (const n of [...p.linkedIssues, ...p.crossReferencedIssues]) {
@@ -108,17 +50,99 @@ export function populatePulls(context: ProjectionContext) {
   }
 }
 
+function pullMetadata(
+  pull: PullObservation,
+  fact: ItemFact,
+  addLabel: ProjectionContext['addLabel']
+): PullRequest['metadata'] {
+  const { title, draft, updatedAt, labelDetails } = pull;
+  if (title === undefined || draft === undefined || !updatedAt || !labelDetails)
+    return unknown(gh, 'Refresh rich PR metadata.');
+  return fact({
+    title,
+    url: pull.url,
+    state: pull.state === 'OPEN' ? 'open' : pull.state === 'MERGED' ? 'merged' : 'closed',
+    draft,
+    labelIds: labelDetails.map(addLabel),
+    headRef: pull.headBranch,
+    baseRef: pull.baseBranch,
+    comparison: { headOid: pull.head, baseOid: pull.base, baseRef: pull.baseBranch },
+    mergeability:
+      pull.mergeability === 'MERGEABLE'
+        ? 'clean'
+        : pull.mergeability === 'CONFLICTING'
+          ? 'conflicting'
+          : pull.mergeability === 'UNKNOWN'
+            ? 'pending'
+            : 'unknown',
+    updatedAt,
+  });
+}
+
+function pullChecks(
+  pull: PullObservation,
+  fact: ItemFact,
+  comparison: EvidenceComparison,
+  ignored: readonly string[],
+  managed: boolean
+): PullRequest['checks'] {
+  const runs = pull.checkRuns;
+  if (!runs) return unknown(gh, 'Individual checks not observed.');
+  return fact({
+    comparison,
+    state: checkStatus(pull, runs, ignored, managed),
+    complete: true,
+    groups: runs.map((run) => ({
+      id: run.id,
+      name: run.name,
+      state: run.state,
+      requirement: run.requirement ?? 'unknown',
+      total: 1,
+      completed: ['passed', 'failed', 'skipped', 'neutral'].includes(run.state) ? 1 : 0,
+      url: run.url,
+    })),
+  });
+}
+
+function pullReviews(
+  pull: PullObservation,
+  fact: ItemFact,
+  comparison: EvidenceComparison,
+  addUser: ProjectionContext['addUser']
+): PullRequest['reviews'] {
+  if (!pull.reviewers) return unknown(gh, 'Reviewers not observed.');
+  return fact({
+    comparison,
+    state:
+      pull.review === 'APPROVED'
+        ? 'approved'
+        : pull.review === 'CHANGES_REQUESTED'
+          ? 'changes-requested'
+          : pull.review === 'REVIEW_REQUIRED'
+            ? 'required'
+            : 'unknown',
+    complete: pull.reviewersComplete ?? false,
+    reviewers: pull.reviewers.map((reviewer) => ({
+      userId: addUser(reviewer.user),
+      state: reviewer.state,
+      submittedAt: reviewer.submittedAt,
+      reviewedHeadOid: reviewer.head,
+    })),
+  });
+}
+
 function checkStatus(
   pull: PullObservation,
+  runs: CheckRuns,
   ignored: readonly string[],
   managed: boolean
 ): CheckSummary['state'] {
-  const states = (pull.checkRuns ?? [])
+  if (pull.evidenceHead !== pull.head) return 'unknown';
+  if (!runs.length) return managed && pull.ci === 'PENDING' ? 'pending' : 'unknown';
+
+  const states = runs
     .filter((run) => run.head === pull.head && !ignored.includes(run.name))
     .map((run) => run.state);
-  if (pull.evidenceHead !== pull.head) return 'unknown';
-  if (!states.length)
-    return managed && pull.ci === 'PENDING' && !pull.checkRuns?.length ? 'pending' : 'unknown';
   if (states.includes('failed')) return 'failed';
   if (states.includes('queued') || states.includes('running')) return 'pending';
   return states.includes('passed') && !states.includes('unknown') ? 'passed' : 'unknown';

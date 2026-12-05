@@ -91,7 +91,8 @@ const associationPull = ref.extend({
   __typename: z.literal('PullRequest'),
   state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
 });
-type AssociatedPull = z.infer<typeof associationPull> & {
+type PullAssociationState = z.infer<typeof associationPull>;
+type AssociatedPull = PullAssociationState & {
   linkedIssues: readonly number[];
   crossReferencedIssues: readonly number[];
 };
@@ -151,16 +152,51 @@ const issueMetadata = schema.shape.data.shape.repository.shape.issue.omit({
 });
 const issuePresentationFields = `author { login } parent { number url } labels(first:100) { nodes { ${labelFields} } pageInfo { hasNextPage } } assignees(first:100) { nodes { ${userFields} } pageInfo { hasNextPage } } comments { totalCount } projectItems(first:100) { nodes { project { id title number owner { ... on User { login } ... on Organization { login } } } priority:fieldValueByName(name:"Priority") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } size:fieldValueByName(name:"Size") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } } pageInfo { hasNextPage } }`;
 const issueFields = `number url title updatedAt body state ${issuePresentationFields}`;
+const issuePullFields = `closedByPullRequestsReferences(first:100,includeClosedPrs:true) { nodes { ${associationFields} } pageInfo { hasNextPage } } timelineItems(first:100,itemTypes:[CROSS_REFERENCED_EVENT]) { nodes { ... on CrossReferencedEvent { source { ... on PullRequest { ${associationFields} } ... on Issue { __typename } } } } pageInfo { hasNextPage } }`;
+type IssueMetadata = z.infer<typeof issueMetadata>;
+
+function projectFacts(
+  items: IssueMetadata['projectItems']['nodes']
+): Pick<IssueObservation, 'projectDetails' | 'projectStatus' | 'projectPriority' | 'projectSize'> {
+  const projectItem = items.find(
+    (item) => item.project.number === 7 && item.project.owner.login === 'rafaeltab'
+  );
+  if (!projectItem)
+    return {
+      projectDetails:
+        items.length === 0
+          ? { projectId: null, status: null, priority: null, size: null }
+          : undefined,
+      projectStatus: null,
+      projectPriority: null,
+      projectSize: null,
+    };
+  const { project, fieldValueByName, priority, size } = projectItem;
+  return {
+    projectDetails: project.id
+      ? {
+          projectId: project.id,
+          status: selectedChoice(fieldValueByName),
+          priority: selectedChoice(priority, ['P0', 'P1', 'P2', 'P3', 'P4']),
+          size: selectedChoice(size, ['XS', 'S', 'M', 'L', 'XL']),
+        }
+      : undefined,
+    projectStatus: fieldValueByName?.name ?? null,
+    projectPriority: priority?.name ?? null,
+    projectSize: size?.name ?? null,
+  };
+}
+
 function translateIssue(
-  issue: z.infer<typeof issueMetadata>,
+  issue: IssueMetadata,
   candidate: boolean,
   blockers: readonly number[],
   parents: readonly number[],
   pullRequests: readonly number[],
   nativeBlockers: readonly number[]
 ): IssueObservation {
-  const projectItem = issue.projectItems.nodes.find(
-    (p) => p.project.number === 7 && p.project.owner.login === 'rafaeltab'
+  const { projectDetails, projectStatus, projectPriority, projectSize } = projectFacts(
+    issue.projectItems.nodes
   );
   return {
     author: issue.author.login,
@@ -171,16 +207,7 @@ function translateIssue(
     assigneeDetails: issue.assignees.nodes.every((a) => a.id && a.url)
       ? issue.assignees.nodes.map((a) => user.parse(a))
       : undefined,
-    projectDetails: projectItem?.project.id
-      ? {
-          projectId: projectItem.project.id,
-          status: selectedChoice(projectItem.fieldValueByName),
-          priority: selectedChoice(projectItem.priority, ['P0', 'P1', 'P2', 'P3', 'P4']),
-          size: selectedChoice(projectItem.size, ['XS', 'S', 'M', 'L', 'XL']),
-        }
-      : issue.projectItems.nodes.length === 0
-        ? { projectId: null, status: null, priority: null, size: null }
-        : undefined,
+    projectDetails,
     nativeParent: issue.parent?.number ?? null,
     nativeBlockers: nativeBlockers,
     number: issue.number,
@@ -190,9 +217,9 @@ function translateIssue(
     candidate,
     labels: issue.labels.nodes.map((l) => l.name),
     assignees: issue.assignees.nodes.map((a) => a.login),
-    projectStatus: projectItem?.fieldValueByName?.name ?? null,
-    projectPriority: projectItem?.priority?.name ?? null,
-    projectSize: projectItem?.size?.name ?? null,
+    projectStatus,
+    projectPriority,
+    projectSize,
     commentCount: issue.comments.totalCount,
     blockers,
     parents,
@@ -228,8 +255,10 @@ export async function observeIssue(
     .flat();
   return observedIssue(schema.parse(raw).data.repository.issue, n, candidate, native);
 }
+type IssueWithAssociations = z.infer<typeof schema>['data']['repository']['issue'];
+
 function observedIssue(
-  issue: z.infer<typeof schema>['data']['repository']['issue'],
+  issue: IssueWithAssociations,
   n: number,
   candidate: boolean,
   native: readonly { number: number; html_url: string }[]
@@ -256,6 +285,19 @@ function observedIssue(
       ].map((m) => Number(m[1])),
     ]),
   ];
+  const prs = associatedPulls(issue, n);
+  const metadata = translateIssue(
+    issue,
+    candidate,
+    blockers,
+    parents,
+    prs.map((p) => p.number),
+    native.map((b) => b.number)
+  );
+  return { metadata, pullRequests: prs };
+}
+
+function associatedPulls(issue: IssueWithAssociations, n: number): AssociatedPull[] {
   const linked = new Map<number, AssociatedPull>();
   for (const pr of issue.closedByPullRequestsReferences.nodes) {
     if (pr.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr.number}`)
@@ -274,17 +316,62 @@ function observedIssue(
       crossReferencedIssues: [n],
     });
   }
-  const prs = [...linked.values()];
-  const metadata = translateIssue(
-    issue,
-    candidate,
-    blockers,
-    parents,
-    prs.map((p) => p.number),
-    native.map((b) => b.number)
-  );
-  return { metadata, pullRequests: prs };
+  return [...linked.values()];
 }
+
+function seedIssueNumbers(
+  indexed: readonly number[],
+  retained: readonly number[],
+  readIssues: boolean
+): number[] {
+  if (indexed.length > 1000) throw new Error('Issue index exceeds supported bound');
+  return readIssues ? [...new Set([...indexed, ...retained])] : [];
+}
+
+function takeIssueBatch(pending: number[], seen: Set<number>): number[] {
+  const batch = [...new Set(pending.splice(0, 20))].filter((n) => !seen.has(n));
+  for (const n of batch) seen.add(n);
+  if (seen.size > 1000) throw new Error('Context exceeds supported bound');
+  return batch;
+}
+
+function knownPullAssociationStates(
+  related: readonly AssociatedPull[],
+  pulls: ReadonlyMap<number, PullObservation>
+): Map<number, PullAssociationState> {
+  const states = new Map<number, PullAssociationState>();
+  for (const pr of related) {
+    const observed = pulls.get(pr.number);
+    if (observed)
+      states.set(pr.number, {
+        __typename: 'PullRequest',
+        number: observed.number,
+        url: observed.url,
+        state: observed.state,
+      });
+  }
+  return states;
+}
+
+function verifyPullAssociationStates(
+  expected: readonly AssociatedPull[],
+  states: Map<number, PullAssociationState>,
+  fresh: ReadonlyMap<number, unknown>
+): void {
+  for (const [n, item] of fresh) {
+    const related = associationPull.parse(item);
+    if (
+      related.number !== n ||
+      related.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${n}`
+    )
+      throw new Error('Invalid related PR identity');
+    states.set(n, related);
+  }
+  for (const pr of expected)
+    if (states.get(pr.number)?.state !== pr.state)
+      throw new Error('Inconsistent related PR observation');
+}
+
 type EvaluateIssue = (
   number: number
 ) => Effect.Effect<
@@ -319,6 +406,7 @@ export function githubObservations(
           : undefined,
   });
   const emptyConnection = { nodes: [], pageInfo: { hasNextPage: false } };
+  const issueFieldsWithContext = `number url ${issuePresentationFields} blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } } ${readPullRequests ? issuePullFields : ''}`;
   return {
     read: (publish) =>
       Effect.gen(function* () {
@@ -428,13 +516,15 @@ export function githubObservations(
             let initialPulls: Promise<void> | undefined;
             try {
               const snapshot = await synchronizationCache.begin(gh, signal);
-              const issuePointers = snapshot.members.filter(
-                (item) => item.__typename === 'Issue' && item.state === 'OPEN'
+              const openProjectNumbers = (kind: 'Issue' | 'PullRequest'): number[] =>
+                snapshot.members
+                  .filter((item) => item.__typename === kind && item.state === 'OPEN')
+                  .map((item) => item.number);
+              const pendingIssues = seedIssueNumbers(
+                openProjectNumbers('Issue'),
+                retained,
+                readIssues
               );
-              if (issuePointers.length > 1000)
-                throw new Error('Issue index exceeds supported bound');
-              const issuePullFields = `closedByPullRequestsReferences(first:100,includeClosedPrs:true) { nodes { ${associationFields} } pageInfo { hasNextPage } } timelineItems(first:100,itemTypes:[CROSS_REFERENCED_EVENT]) { nodes { ... on CrossReferencedEvent { source { ... on PullRequest { ${associationFields} } ... on Issue { __typename } } } } pageInfo { hasNextPage } }`;
-              const issueFieldsWithContext = `number url ${issuePresentationFields} blockedBy(first:100) { nodes { number url } pageInfo { hasNextPage } } ${readPullRequests ? issuePullFields : ''}`;
               const rawIssues = new Map<number, unknown>();
               const refreshRelationships = async (numbers: readonly number[]) => {
                 const relations = await snapshot.hydrate(
@@ -468,11 +558,6 @@ export function githubObservations(
                   native.map((b) => ({ number: b.number, html_url: b.url }))
                 );
               };
-              const pendingIssues = [
-                ...(readIssues
-                  ? new Set([...issuePointers.map((i) => i.number), ...retained])
-                  : []),
-              ];
               const seen = new Set<number>();
               const issues: IssueObservation[] = [];
               const pulls = new Map<number, PullObservation>();
@@ -496,6 +581,32 @@ export function githubObservations(
                 };
                 pulls.set(value.number, complete);
                 Queue.offerUnsafe(queue, { kind: 'pull', value: complete });
+              };
+              const publishIssue = ({
+                metadata,
+                pullRequests,
+              }: ReturnType<typeof observedIssue>) => {
+                for (const pr of pullRequests) {
+                  const previous = associations.get(pr.number);
+                  associations.set(pr.number, {
+                    linkedIssues: [
+                      ...new Set([...(previous?.linkedIssues ?? []), ...pr.linkedIssues]),
+                    ],
+                    crossReferencedIssues: [
+                      ...new Set([
+                        ...(previous?.crossReferencedIssues ?? []),
+                        ...pr.crossReferencedIssues,
+                      ]),
+                    ],
+                  });
+                  const complete = pulls.get(pr.number);
+                  if (complete) publishPull(complete);
+                }
+                const existing = issues.findIndex((i) => i.number === metadata.number);
+                if (existing >= 0) issues.splice(existing, 1);
+                issues.push(metadata);
+                Queue.offerUnsafe(queue, { kind: 'issue', value: metadata });
+                pendingIssues.push(...metadata.blockers, ...metadata.parents);
               };
               // Reviews, mergeability, heads and checks are independently mutable. Refresh
               // every relevant PR in bounded batches, regardless of project timestamps.
@@ -564,13 +675,7 @@ export function githubObservations(
                 ]);
               };
               let pullsFinished = false;
-              initialPulls = collectPulls(
-                !readPullRequests
-                  ? []
-                  : snapshot.members
-                      .filter((item) => item.__typename === 'PullRequest' && item.state === 'OPEN')
-                      .map((item) => item.number)
-              )
+              initialPulls = collectPulls(readPullRequests ? openProjectNumbers('PullRequest') : [])
                 .then(() => {
                   for (const pr of pulls.values()) {
                     if (readIssues && pr.state === 'OPEN') pendingIssues.push(...pr.linkedIssues);
@@ -586,9 +691,7 @@ export function githubObservations(
                   await initialPulls;
                   continue;
                 }
-                const batch = [...new Set(pendingIssues.splice(0, 20))].filter((n) => !seen.has(n));
-                for (const n of batch) seen.add(n);
-                if (seen.size > 1000) throw new Error('Context exceeds supported bound');
+                const batch = takeIssueBatch(pendingIssues, seen);
                 const missing = batch.filter((n) => !rawIssues.has(n));
                 try {
                   for (const [n, raw] of await snapshot.hydrate('Issue', missing, issueFields))
@@ -608,17 +711,7 @@ export function githubObservations(
                 });
                 const completeValues: typeof values = [];
                 for (const value of values) {
-                  const states = new Map<number, z.infer<typeof associationPull>>();
-                  for (const pr of value.pullRequests) {
-                    const observed = pulls.get(pr.number);
-                    if (observed)
-                      states.set(pr.number, {
-                        __typename: 'PullRequest',
-                        number: observed.number,
-                        url: observed.url,
-                        state: observed.state,
-                      });
-                  }
+                  const states = knownPullAssociationStates(value.pullRequests, pulls);
                   const missing = value.pullRequests
                     .filter((pr) => !states.has(pr.number))
                     .map((pr) => pr.number);
@@ -629,44 +722,13 @@ export function githubObservations(
                         for (const n of missing) failed(`pull:${n}`, cause);
                         throw cause;
                       });
-                    for (const [n, item] of raw) {
-                      const related = associationPull.parse(item);
-                      if (
-                        related.number !== n ||
-                        related.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${n}`
-                      )
-                        throw new Error('Invalid related PR identity');
-                      states.set(n, related);
-                    }
-                    for (const pr of value.pullRequests)
-                      if (states.get(pr.number)?.state !== pr.state)
-                        throw new Error('Inconsistent related PR observation');
+                    verifyPullAssociationStates(value.pullRequests, states, raw);
                   } catch (cause) {
                     failed(`issue:${value.metadata.number}`, cause);
                     continue;
                   }
                   completeValues.push(value);
-                  for (const pr of value.pullRequests) {
-                    const previous = associations.get(pr.number);
-                    associations.set(pr.number, {
-                      linkedIssues: [
-                        ...new Set([...(previous?.linkedIssues ?? []), ...pr.linkedIssues]),
-                      ],
-                      crossReferencedIssues: [
-                        ...new Set([
-                          ...(previous?.crossReferencedIssues ?? []),
-                          ...pr.crossReferencedIssues,
-                        ]),
-                      ],
-                    });
-                    const complete = pulls.get(pr.number);
-                    if (complete) publishPull(complete);
-                  }
-                  const existing = issues.findIndex((i) => i.number === value.metadata.number);
-                  if (existing >= 0) issues.splice(existing, 1);
-                  issues.push(value.metadata);
-                  Queue.offerUnsafe(queue, { kind: 'issue', value: value.metadata });
-                  pendingIssues.push(...value.metadata.blockers, ...value.metadata.parents);
+                  publishIssue(value);
                 }
                 await collectPulls(
                   [
@@ -718,53 +780,76 @@ export function githubObservations(
   };
 }
 
-function translatePull(pr: z.infer<typeof pull>): PullObservation {
+type ParsedPull = z.infer<typeof pull>;
+type PullReviewer = NonNullable<PullObservation['reviewers']>[number];
+
+const rollupStates: ReadonlyMap<string, PullObservation['ci']> = new Map([
+  ['SUCCESS', 'SUCCESS'],
+  ['FAILURE', 'FAILURE'],
+  ['ERROR', 'FAILURE'],
+  ['PENDING', 'PENDING'],
+  ['EXPECTED', 'PENDING'],
+]);
+
+function pullCheckFacts(pr: ParsedPull): Pick<PullObservation, 'ci' | 'checkRuns'> {
   const commit = pr.commits.nodes[0]?.commit;
-  const ci = commit?.oid === pr.headRefOid ? commit.statusCheckRollup?.state : undefined;
+  const rollup = commit?.oid === pr.headRefOid ? commit.statusCheckRollup : undefined;
+  return {
+    ci: rollupStates.get(rollup?.state ?? '') ?? 'UNKNOWN',
+    checkRuns: rollup?.contexts?.nodes.map((check) => ({
+      id: check.id,
+      name: check.name ?? check.context ?? 'Unknown check',
+      state: checkState(check.conclusion ?? check.state ?? check.status),
+      url: check.detailsUrl ?? check.targetUrl ?? null,
+      head: pr.headRefOid,
+      startedAt: check.startedAt ?? null,
+      completedAt: check.completedAt ?? null,
+    })),
+  };
+}
+
+function pullReviewerFacts(
+  pr: ParsedPull
+): Pick<PullObservation, 'reviewersComplete' | 'reviewers'> {
+  const requests = pr.reviewRequests?.nodes;
+  if (!requests) return { reviewersComplete: undefined, reviewers: undefined };
+  const reviews = pr.reviews.nodes;
+  const submitted = reviews.flatMap((review): PullReviewer[] =>
+    review.author
+      ? [
+          {
+            user: review.author,
+            state: reviewState(review.state),
+            submittedAt: review.submittedAt ?? null,
+            head: review.commit?.oid ?? null,
+          },
+        ]
+      : []
+  );
+  const requested = requests.flatMap((request): PullReviewer[] => {
+    const parsed = user.safeParse(request.requestedReviewer);
+    return parsed.success
+      ? [{ user: parsed.data, state: 'requested', submittedAt: null, head: null }]
+      : [];
+  });
+  return {
+    reviewersComplete: submitted.length === reviews.length && requested.length === requests.length,
+    reviewers: [...submitted, ...requested],
+  };
+}
+
+function translatePull(pr: ParsedPull): PullObservation {
+  const { ci, checkRuns } = pullCheckFacts(pr);
+  const { reviewersComplete, reviewers } = pullReviewerFacts(pr);
   return {
     title: pr.title,
     draft: pr.isDraft,
     updatedAt: pr.updatedAt,
     mergeability: pr.mergeable,
     labelDetails: pr.labels?.nodes,
-    checkRuns:
-      commit?.oid === pr.headRefOid
-        ? commit.statusCheckRollup?.contexts?.nodes.map((c) => ({
-            id: c.id,
-            name: c.name ?? c.context ?? 'Unknown check',
-            state: checkState(c.conclusion ?? c.state ?? c.status),
-            url: c.detailsUrl ?? c.targetUrl ?? null,
-            head: commit.oid,
-            startedAt: c.startedAt ?? null,
-            completedAt: c.completedAt ?? null,
-          }))
-        : undefined,
-    reviewersComplete: pr.reviewRequests
-      ? pr.reviews.nodes.every((r) => !!r.author) &&
-        pr.reviewRequests.nodes.every((r) => user.safeParse(r.requestedReviewer).success)
-      : undefined,
-    reviewers: pr.reviewRequests
-      ? [
-          ...pr.reviews.nodes.flatMap((r) =>
-            r.author
-              ? [
-                  {
-                    user: r.author,
-                    state: reviewState(r.state),
-                    submittedAt: r.submittedAt ?? null,
-                    head: r.commit?.oid ?? null,
-                  },
-                ]
-              : []
-          ),
-          ...pr.reviewRequests.nodes.flatMap((r) => {
-            const parsed = user.safeParse(r.requestedReviewer);
-            return parsed.success
-              ? [{ user: parsed.data, state: 'requested' as const, submittedAt: null, head: null }]
-              : [];
-          }),
-        ]
-      : undefined,
+    checkRuns,
+    reviewersComplete,
+    reviewers,
     number: pr.number,
     url: pr.url,
     state: pr.state,
@@ -781,14 +866,7 @@ function translatePull(pr: z.infer<typeof pull>): PullObservation {
       !pr.reviews.nodes.some((r) => r.state === 'APPROVED' && r.commit?.oid === pr.headRefOid)
         ? 'UNKNOWN'
         : (pr.reviewDecision ?? 'UNKNOWN'),
-    ci:
-      ci === 'SUCCESS'
-        ? 'SUCCESS'
-        : ci === 'FAILURE' || ci === 'ERROR'
-          ? 'FAILURE'
-          : ci === 'PENDING' || ci === 'EXPECTED'
-            ? 'PENDING'
-            : 'UNKNOWN',
+    ci,
     evidenceHead: pr.headRefOid,
   };
 }
@@ -798,34 +876,28 @@ function selectedChoice(value: z.infer<typeof choice> | null, order: string[] = 
   const rank = order.indexOf(value.name);
   return { id: value.optionId, name: value.name, rank: rank < 0 ? null : rank };
 }
-function checkState(
-  value: string | null | undefined
-): NonNullable<PullObservation['checkRuns']>[number]['state'] {
-  switch (value) {
-    case 'SUCCESS':
-      return 'passed';
-    case 'FAILURE':
-    case 'ERROR':
-    case 'TIMED_OUT':
-    case 'CANCELLED':
-    case 'ACTION_REQUIRED':
-    case 'STARTUP_FAILURE':
-      return 'failed';
-    case 'IN_PROGRESS':
-    case 'PENDING':
-      return 'running';
-    case 'QUEUED':
-    case 'WAITING':
-    case 'REQUESTED':
-    case 'EXPECTED':
-      return 'queued';
-    case 'SKIPPED':
-      return 'skipped';
-    case 'NEUTRAL':
-      return 'neutral';
-    default:
-      return 'unknown';
-  }
+type CheckRunState = NonNullable<PullObservation['checkRuns']>[number]['state'];
+
+const checkStates: ReadonlyMap<string, CheckRunState> = new Map([
+  ['SUCCESS', 'passed'],
+  ['FAILURE', 'failed'],
+  ['ERROR', 'failed'],
+  ['TIMED_OUT', 'failed'],
+  ['CANCELLED', 'failed'],
+  ['ACTION_REQUIRED', 'failed'],
+  ['STARTUP_FAILURE', 'failed'],
+  ['IN_PROGRESS', 'running'],
+  ['PENDING', 'running'],
+  ['QUEUED', 'queued'],
+  ['WAITING', 'queued'],
+  ['REQUESTED', 'queued'],
+  ['EXPECTED', 'queued'],
+  ['SKIPPED', 'skipped'],
+  ['NEUTRAL', 'neutral'],
+]);
+
+function checkState(value: string | null | undefined): CheckRunState {
+  return checkStates.get(value ?? '') ?? 'unknown';
 }
 function reviewState(value: string): NonNullable<PullObservation['reviewers']>[number]['state'] {
   switch (value) {

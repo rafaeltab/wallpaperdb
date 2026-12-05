@@ -39,28 +39,108 @@ const state = z.object({
 type State = z.infer<typeof state>;
 const membershipIntervalMs = 5 * 60_000;
 const timestampSettlingMs = 60_000;
+const projectPage = z.object({
+  id: z.string().min(1),
+  items: z.object({
+    nodes: z.array(
+      z.object({
+        id: z.string(),
+        updatedAt: z.string(),
+        isArchived: z.boolean(),
+        content: z.object({ __typename: z.string() }).passthrough().nullable(),
+      })
+    ),
+    pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+  }),
+});
+type ProjectPage = z.infer<typeof projectPage>;
 const response = z.array(
   z.object({
-    data: z.object({
-      user: z.object({
-        projectV2: z.object({
-          id: z.string().min(1),
-          items: z.object({
-            nodes: z.array(
-              z.object({
-                id: z.string(),
-                updatedAt: z.string(),
-                isArchived: z.boolean(),
-                content: z.object({ __typename: z.string() }).passthrough().nullable(),
-              })
-            ),
-            pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
-          }),
-        }),
-      }),
-    }),
+    data: z.object({ user: z.object({ projectV2: projectPage }) }),
   })
 );
+
+function parseProjectPages(raw: unknown, previousProjectId: string | undefined) {
+  const pages = response.parse(raw).map((page) => page.data.user.projectV2);
+  const last = pages.at(-1);
+  if (!last || last.items.pageInfo.hasNextPage)
+    throw new Error('Incomplete project synchronization');
+  const projectId = pages[0].id;
+  if (previousProjectId !== undefined && previousProjectId !== projectId)
+    throw new Error('Project synchronization identity changed');
+  return { projectId, pages };
+}
+
+function parseProjectMember(raw: ProjectPage['items']['nodes'][number]) {
+  if (raw.content === null) throw new Error('Project item content is unavailable');
+  const linked = ['Issue', 'PullRequest'].includes(raw.content.__typename)
+    ? content.parse(raw.content)
+    : null;
+  const local =
+    linked && /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/(issues|pull)\/\d+$/.test(linked.url);
+  return member.parse({ ...raw, content: local ? linked : null });
+}
+
+function mergeProjectMembers(
+  pages: ProjectPage[],
+  projectId: string,
+  retainedMembers: State['members']
+) {
+  const members = new Map(retainedMembers.map((item) => [item.id, item]));
+  const seen = new Set<string>();
+  for (const [offset, { id, items }] of pages.entries()) {
+    if (
+      id !== projectId ||
+      (offset < pages.length - 1 && (!items.pageInfo.hasNextPage || !items.pageInfo.endCursor))
+    )
+      throw new Error('Invalid project pagination');
+    for (const raw of items.nodes) {
+      if (seen.has(raw.id)) throw new Error('Duplicate project item during pagination');
+      seen.add(raw.id);
+      const parsed = parseProjectMember(raw);
+      members.set(parsed.id, parsed);
+    }
+  }
+  if (members.size > 5000) throw new Error('Project synchronization exceeds supported bound');
+  return [...members.values()];
+}
+
+function indexProjectContentsAndPruneDetails({ members, details }: State) {
+  const contents: z.infer<typeof content>[] = [];
+  const pointers = new Map<string, z.infer<typeof member>>();
+  for (const item of members) {
+    if (!item.content) continue;
+    const key = `${item.content.__typename}/${item.content.number}`;
+    if (pointers.has(key)) throw new Error('Duplicate project content identity');
+    pointers.set(key, item);
+    contents.push(item.content);
+  }
+  for (const key of Object.keys(details)) if (!pointers.has(key)) delete details[key];
+  return { contents, pointers };
+}
+
+type ProjectMember = State['members'][number];
+type ProjectDetail = State['details'][string];
+
+function detailMarker(pointer: ProjectMember) {
+  return JSON.stringify([pointer.id, pointer.updatedAt, pointer.content?.updatedAt]);
+}
+
+function reusableDetail(
+  pointer: ProjectMember | undefined,
+  cached: ProjectDetail | undefined,
+  fresh: boolean
+) {
+  if (fresh || !pointer || !cached || cached.marker !== detailMarker(pointer)) return undefined;
+  // GitHub markers have second precision. Verify an early capture again
+  // after the marker settles so a second edit in that second is retained.
+  const settledAt =
+    Math.max(
+      Date.parse(pointer.updatedAt),
+      Date.parse(pointer.content?.updatedAt ?? pointer.updatedAt)
+    ) + timestampSettlingMs;
+  return cached.fetchedAt >= settledAt ? cached : undefined;
+}
 
 /** A private GitHub transport cache. It cannot authorize planning or execution. */
 export function projectSynchronization(options: ProjectSynchronizationOptions = {}) {
@@ -99,7 +179,7 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
         ? ''
         : `updated:>=${new Date(previous.checkpoint - 86_400_000).toISOString().slice(0, 10)}`;
       const filter = [typeFilter, updatedFilter].filter(Boolean).join(' ');
-      const pages = response.parse(
+      const { projectId, pages } = parseProjectPages(
         await read(
           [
             'api',
@@ -110,57 +190,21 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
             `query=query($endCursor:String) { user(login:"rafaeltab") { projectV2(number:7) { id items(first:100,after:$endCursor,query:${JSON.stringify(filter)}) { nodes { id updatedAt isArchived content { __typename ${contentSelection} } } pageInfo { hasNextPage endCursor } } } } }`,
           ],
           signal
-        )
+        ),
+        previous?.projectId
       );
-      if (!pages.length || pages.at(-1)?.data.user.projectV2.items.pageInfo.hasNextPage)
-        throw new Error('Incomplete project synchronization');
-      const projectId = pages[0].data.user.projectV2.id;
-      if (previous && previous.projectId !== projectId)
-        throw new Error('Project synchronization identity changed');
-      const members = new Map((full ? [] : previous.members).map((item) => [item.id, item]));
-      const seen = new Set<string>();
-      for (const [offset, page] of pages.entries()) {
-        const { items } = page.data.user.projectV2;
-        if (
-          page.data.user.projectV2.id !== projectId ||
-          (offset < pages.length - 1 && (!items.pageInfo.hasNextPage || !items.pageInfo.endCursor))
-        )
-          throw new Error('Invalid project pagination');
-        for (const raw of items.nodes) {
-          if (seen.has(raw.id)) throw new Error('Duplicate project item during pagination');
-          seen.add(raw.id);
-          if (raw.content === null) throw new Error('Project item content is unavailable');
-          const linked =
-            raw.content && ['Issue', 'PullRequest'].includes(raw.content.__typename)
-              ? content.parse(raw.content)
-              : null;
-          const local =
-            linked &&
-            /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/(issues|pull)\/\d+$/.test(linked.url);
-          const parsed = member.parse({ ...raw, content: local ? linked : null });
-          members.set(parsed.id, parsed);
-        }
-      }
-      if (members.size > 5000) throw new Error('Project synchronization exceeds supported bound');
       const next: State = {
         format: 1,
         revision: (previous?.revision ?? 0) + 1,
         projectId,
         checkpoint: startedAt,
         indexedAt: full ? startedAt : previous.indexedAt,
-        members: [...members.values()],
+        members: mergeProjectMembers(pages, projectId, full ? [] : previous.members),
         details: { ...previous?.details },
       };
-      const pointers = new Map<string, z.infer<typeof member>>(
-        next.members.flatMap((item) =>
-          item.content ? [[`${item.content.__typename}/${item.content.number}`, item] as const] : []
-        )
-      );
-      if (pointers.size !== next.members.filter((item) => item.content).length)
-        throw new Error('Duplicate project content identity');
-      for (const key of Object.keys(next.details)) if (!pointers.has(key)) delete next.details[key];
+      const { contents, pointers } = indexProjectContentsAndPruneDetails(next);
       return {
-        members: next.members.flatMap((item) => (item.content ? [item.content] : [])),
+        members: contents,
         hydrate: async (
           kind: 'Issue' | 'PullRequest',
           numbers: readonly number[],
@@ -171,29 +215,19 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
           const pending: number[] = [];
           for (const number of new Set(numbers)) {
             const key = `${kind}/${number}`;
-            const pointer = pointers.get(key);
-            const marker = pointer
-              ? JSON.stringify([pointer.id, pointer.updatedAt, pointer.content?.updatedAt])
-              : undefined;
-            const cached = next.details[key];
-            // GitHub markers have second precision. Verify an early capture again
-            // after the marker settles so a second edit in that second is retained.
-            const settledAt = pointer
-              ? Math.max(
-                  Date.parse(pointer.updatedAt),
-                  Date.parse(pointer.content?.updatedAt ?? pointer.updatedAt)
-                ) + timestampSettlingMs
-              : Infinity;
-            if (!fresh && marker && cached?.marker === marker && cached.fetchedAt >= settledAt)
-              result.set(number, cached.value);
+            const cached = reusableDetail(pointers.get(key), next.details[key], fresh);
+            if (cached) result.set(number, cached.value);
             else pending.push(number);
           }
+          const { aliasPrefix, objectField } =
+            kind === 'Issue'
+              ? { aliasPrefix: 'i', objectField: 'issue' }
+              : { aliasPrefix: 'p', objectField: 'pullRequest' };
           for (let offset = 0; offset < pending.length; offset += 20) {
             const batch = pending.slice(offset, offset + 20);
             const selection = batch
               .map(
-                (number) =>
-                  `${kind === 'Issue' ? 'i' : 'p'}${number}:${kind === 'Issue' ? 'issue' : 'pullRequest'}(number:${number}) { ${fields} }`
+                (number) => `${aliasPrefix}${number}:${objectField}(number:${number}) { ${fields} }`
               )
               .join(' ');
             const raw = z
@@ -210,18 +244,14 @@ export function projectSynchronization(options: ProjectSynchronizationOptions = 
                 )
               );
             for (const number of batch) {
-              const value = raw.data.repository[`${kind === 'Issue' ? 'i' : 'p'}${number}`];
+              const value = raw.data.repository[`${aliasPrefix}${number}`];
               if (!value) throw new Error('Missing project content');
               result.set(number, value);
               const key = `${kind}/${number}`;
               const pointer = pointers.get(key);
               if (pointer && !fresh)
                 next.details[key] = {
-                  marker: JSON.stringify([
-                    pointer.id,
-                    pointer.updatedAt,
-                    pointer.content?.updatedAt,
-                  ]),
+                  marker: detailMarker(pointer),
                   fetchedAt: startedAt,
                   value,
                 };

@@ -9,6 +9,7 @@ import {
   Execution,
   Unavailable,
   JobReporting,
+  type Intent,
 } from '../src/capabilities/job/index.js';
 import { controlledStore } from './fixtures/store.js';
 
@@ -78,7 +79,7 @@ it('holds a new implementation when its PR base fails CI during provider prepara
   expect(await Effect.runPromise(store.launchClaim())).toBe('claimed');
 });
 
-it('holds a fresh retry before recording a restart when its PR base fails during preparation', async () => {
+async function freshRetryWithPreparedLaunch() {
   const { ManagedRuntime } = await import('effect');
   const { AgentReconciliationPolicy } = await import('../src/capabilities/job/index.js');
   const store = controlledStore();
@@ -112,9 +113,11 @@ it('holds a fresh retry before recording a restart when its PR base fails during
       receiptProtocol: 'delivery-v1',
     })
   );
-  let red = false;
-  let failDuringPreparation = true;
-  let launches = 0;
+  const preparation: { basePassing: boolean; work: Effect.Effect<void> } = {
+    basePassing: true,
+    work: Effect.void,
+  };
+  const launches: Intent[] = [];
   const dependencies = Layer.mergeAll(
     Layer.succeed(JobStore, store),
     Layer.succeed(AgentReconciliationPolicy, { limit: 0 }),
@@ -127,9 +130,9 @@ it('holds a fresh retry before recording a restart when its PR base fails during
           author: 'rafaeltab',
           labels: ['ready-for-agent'],
           blockers: [1],
-          blockersReady: !red,
+          blockersReady: preparation.basePassing,
           url: intent.issueUrl,
-          ...(!red && {
+          ...(preparation.basePassing && {
             prerequisite: {
               base: intent.base,
               prBase: intent.prBase,
@@ -140,20 +143,20 @@ it('holds a fresh retry before recording a restart when its PR base fails during
         })),
     }),
     Layer.succeed(Execution, {
-      prepareLaunch: () =>
-        Effect.sync(() => {
-          red = failDuringPreparation;
-          return Effect.sync(() => {
-            launches++;
+      prepareLaunch: (active) =>
+        Effect.as(
+          Effect.suspend(() => preparation.work),
+          Effect.sync(() => {
+            launches.push(active);
             return { kind: 'uncertain' as const };
-          });
-        }),
+          })
+        ),
       launch: () => Effect.die('Expected prepared launch'),
       sendStage: () => Effect.void,
       interrupt: () => Effect.void,
       observe: (active) =>
         Effect.sync(() =>
-          launches
+          launches.length
             ? { kind: 'absent' as const }
             : {
                 kind: 'found' as const,
@@ -178,22 +181,65 @@ it('holds a fresh retry before recording a restart when its PR base fails during
     })
   );
   const runtime = ManagedRuntime.make(JobLive.pipe(Layer.provide(dependencies)));
+  return { runtime, store, intent, preparation, launches };
+}
+
+it('holds a fresh retry before recording a restart when its PR base fails during preparation', async () => {
+  const { runtime, store, intent, preparation, launches } = await freshRetryWithPreparedLaunch();
+  preparation.work = Effect.sync(() => {
+    preparation.basePassing = false;
+  });
   try {
     const job = await runtime.runPromise(Job);
     const status = await runtime.runPromise(job.status());
     if (status.kind !== 'job' || !status.retry) throw new Error('Missing supported fresh retry');
     const command = { ...status.retry, jobId: intent.id };
     expect(await runtime.runPromise(job.retry(command))).toEqual({ kind: 'rejected' });
-    expect(launches).toBe(0);
+    expect(launches).toHaveLength(0);
     const control = await runtime.runPromise(store.readControl());
     expect(control.restart).toBeUndefined();
     expect(control.claimed).not.toContain(2);
 
-    red = false;
-    failDuringPreparation = false;
+    preparation.basePassing = true;
+    preparation.work = Effect.void;
     expect(await runtime.runPromise(job.retry(command))).toMatchObject({ kind: 'job' });
-    expect(launches).toBe(1);
+    expect(launches).toHaveLength(1);
     expect((await runtime.runPromise(store.readControl())).restart).toEqual({ index: 2 });
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it('rejects a fresh retry when the job is cancelled during launch preparation', async () => {
+  const { Deferred, Fiber } = await import('effect');
+  const { runtime, store, intent, preparation, launches } = await freshRetryWithPreparedLaunch();
+  try {
+    const job = await runtime.runPromise(Job);
+    const status = await runtime.runPromise(job.status());
+    if (status.kind !== 'job' || !status.retry) throw new Error('Missing supported fresh retry');
+
+    const command = { ...status.retry, jobId: intent.id };
+    const result = await runtime.runPromise(
+      Effect.gen(function* () {
+        const preparing = yield* Deferred.make<void>();
+        const finishPreparation = yield* Deferred.make<void>();
+        preparation.work = Deferred.succeed(preparing, undefined).pipe(
+          Effect.andThen(Deferred.await(finishPreparation))
+        );
+
+        const retry = yield* Effect.forkChild(job.retry(command));
+        yield* Deferred.await(preparing);
+        yield* job.cancel(intent.id);
+        yield* Deferred.succeed(finishPreparation, undefined);
+        return yield* Fiber.join(retry);
+      }).pipe(Effect.timeout('5 seconds'))
+    );
+    expect(result).toEqual({ kind: 'rejected' });
+    expect(await runtime.runPromise(job.status())).toMatchObject({ kind: 'job', cancelled: true });
+    const control = await runtime.runPromise(store.readControl());
+    expect(control.restart).toBeUndefined();
+    expect(control.claimed).not.toContain(2);
+    expect(launches).toHaveLength(0);
   } finally {
     await runtime.dispose();
   }
@@ -465,9 +511,13 @@ it.each([
   }
 );
 
-it.each([false, true])(
-  'retains a provisional question through metadata failure and unavailable observation, new run=%s',
-  async (newRun) => {
+it.each([
+  { newRun: false, concurrentTiming: false },
+  { newRun: true, concurrentTiming: false },
+  { newRun: false, concurrentTiming: true },
+])(
+  'retains a provisional question through unavailable observations (new run=$newRun, concurrent timing=$concurrentTiming)',
+  async ({ newRun, concurrentTiming }) => {
     const store = controlledStore();
     const intent = {
       id: 'provisional-729',
@@ -497,8 +547,25 @@ it.each([false, true])(
     let staleOrdinal = 1;
     const baseOrdinal = newRun ? 10 : 1;
     const reports: import('../src/capabilities/job/index.js').Status[] = [];
+    let timingRecorded = false;
+    const saveControl: JobStore['saveControl'] = (next, stage) =>
+      Effect.gen(function* () {
+        const answerWait = next.answerWait;
+        if (stage || !concurrentTiming || timingRecorded || answerWait?.question?.id !== 'q2')
+          return yield* store.saveControl(next, stage);
+        const current = yield* store.readControl();
+        timingRecorded = yield* store.saveControl({
+          ...current,
+          revision: current.revision + 1,
+          answerWait: {
+            ...answerWait,
+            question: { id: 'q2', text: 'Previous replacement text', startedAt: 2000 },
+          },
+        });
+        return yield* store.saveControl(next);
+      });
     const deps = Layer.mergeAll(
-      Layer.succeed(JobStore, store),
+      Layer.succeed(JobStore, { ...store, saveControl }),
       Layer.succeed(JobReporting, {
         begin: () => Effect.succeed(1),
         accepted: () => Effect.void,
@@ -551,7 +618,11 @@ it.each([false, true])(
                       : closed
                         ? undefined
                         : replacement
-                          ? { id: 'q2', text: 'Replacement decision', startedAt: 2000 }
+                          ? {
+                              id: 'q2',
+                              text: 'Replacement decision',
+                              startedAt: concurrentTiming ? undefined : 2000,
+                            }
                           : { id: 'q1', text: 'First decision', startedAt: 1000 },
                   closedQuestions: noQuestionOrdinal
                     ? []
@@ -590,8 +661,9 @@ it.each([false, true])(
     expect(await run(Effect.exit(Effect.flatMap(Job, (job) => job.status())))).toMatchObject({
       _tag: 'Failure',
     });
+    expect(timingRecorded).toBe(concurrentTiming);
     expect(await Effect.runPromise(store.readControl())).toMatchObject({
-      answerWait: { question: { id: 'q2', startedAt: 2000 } },
+      answerWait: { question: { id: 'q2', text: 'Replacement decision', startedAt: 2000 } },
     });
     unavailable = true;
     await run(Effect.flatMap(Job, (job) => job.status()));
@@ -1053,7 +1125,7 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
     };
     let loseClaim = true;
     let eligibility: typeof state | 'ci-pending' = 'eligible';
-    let launches = 0;
+    const launches: Intent[] = [];
     const dependencies = Layer.mergeAll(
       Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
       Layer.succeed(JobStore, {
@@ -1065,14 +1137,19 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
       }),
       Layer.succeed(Issues, {
         pullRequest: () => Effect.succeed({ kind: 'absent' }),
-        observeImplementationBase: () =>
-          Effect.sync(() => ({
-            open: true,
-            head: eligibility === 'superseded' ? 'b'.repeat(40) : base,
-            branch: prBase,
-          })),
-        inspect: () =>
+        observeImplementationBase: (pr) =>
+          Effect.sync(() => {
+            expect(pr).toBe(command.basePullRequest);
+            return {
+              open: true,
+              head: eligibility === 'superseded' ? 'b'.repeat(40) : base,
+              branch: prBase,
+            };
+          }),
+        inspect: (number, comparison) =>
           Effect.gen(function* () {
+            expect(number).toBe(command.issue);
+            expect(comparison).toMatchObject({ explicit: true, base, prBase });
             if (eligibility === 'claimed') yield* store.claimLaunch();
             return {
               open: eligibility !== 'unauthorized',
@@ -1094,16 +1171,16 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
         inspectStage: () => Effect.succeed(null),
         sendStage: () => Effect.void,
         observe: () => Effect.succeed({ kind: 'absent' }),
-        launch: () =>
+        launch: (intent) =>
           Effect.sync(() => {
-            launches++;
+            launches.push(intent);
             return { kind: 'uncertain' as const };
           }),
       })
     );
-    const start = () =>
+    const start = (requested = command) =>
       Effect.runPromise(
-        Effect.flatMap(Job, (job) => job.start(command)).pipe(
+        Effect.flatMap(Job, (job) => job.start(requested)).pipe(
           Effect.provide(JobLive.pipe(Layer.provide(dependencies)))
         )
       );
@@ -1111,11 +1188,11 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
       eligibility = 'ci-pending';
       await expect(start()).resolves.toEqual({ kind: 'occupied', launchDeferred: true });
       expect(await Effect.runPromise(store.read())).toBeNull();
-      expect(launches).toBe(0);
+      expect(launches).toHaveLength(0);
       eligibility = 'eligible';
     }
     await expect(start()).rejects.toMatchObject({ operation: 'injected-claim-failure' });
-    expect(launches).toBe(0);
+    expect(launches).toHaveLength(0);
     const retained = await Effect.runPromise(store.read());
     expect(retained).toMatchObject({ actionId: 'first' });
     loseClaim = false;
@@ -1123,7 +1200,7 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
     if (state === 'claimed') {
       await expect(start()).resolves.toEqual({ kind: 'occupied' });
       expect(await Effect.runPromise(store.launchClaim())).toBe('claimed');
-      expect(launches).toBe(0);
+      expect(launches).toHaveLength(0);
       return;
     }
     if (state !== 'eligible') {
@@ -1135,19 +1212,26 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
       });
       eligibility = 'eligible';
       expect(await start()).toEqual(rejected);
-      expect(launches).toBe(0);
+      expect(launches).toHaveLength(0);
       return;
     }
+    const replay = {
+      ...command,
+      base: 'c'.repeat(40),
+      prBase: 'another-base',
+      basePullRequest: 43,
+      context: 'new scope',
+    };
     eligibility = 'ci-pending';
-    await expect(start()).resolves.toEqual({ kind: 'occupied', launchDeferred: true });
+    await expect(start(replay)).resolves.toEqual({ kind: 'occupied', launchDeferred: true });
     expect(await Effect.runPromise(store.launchClaim())).toBe('unclaimed');
     expect(await Effect.runPromise(store.read())).toEqual(retained);
     eligibility = 'eligible';
-    await expect(start()).resolves.toMatchObject({
+    await expect(start(replay)).resolves.toMatchObject({
       kind: 'job',
-      intent: { id: retained?.id, actionId: 'first', base },
+      intent: { id: retained?.id, ...command },
     });
     await expect(start()).resolves.toEqual({ kind: 'occupied' });
-    expect(launches).toBe(1);
+    expect(launches).toEqual([retained]);
   }
 );

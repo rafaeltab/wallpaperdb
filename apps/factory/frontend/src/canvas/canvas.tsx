@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { Action, WorkItem } from '../../../src/http/index.js';
 import type { Board } from './model.js';
+import type { CanvasMetadata } from './view-model.js';
 import { createProjectCanvasScene } from './project-canvas-scene.js';
 import { createItemDependencyLinkInput, type ItemDependencyLink } from './item-dependency-links.js';
 import { useItemDependencyLinks } from './use-item-dependency-links.js';
@@ -24,6 +25,7 @@ import { relationshipHighlights, stages } from './geometry.js';
 import type {
   Box,
   CanvasFocus,
+  Group,
   Stage,
   TitleMode,
   RelationshipMode,
@@ -84,6 +86,157 @@ const DependencyLinkPath = memo(function DependencyLinkPath({
   );
 });
 
+interface CanvasProps {
+  board: Board;
+  native: boolean;
+  busy: boolean;
+  titleMode: TitleMode;
+  reach: RelationshipMode;
+  onDetails: (item: WorkItem) => void;
+  onStart: (item: WorkItem) => void;
+  onCommand: (item: WorkItem, action: Action) => void;
+  onSettings: () => void;
+  onPlan: () => void;
+  onStartIssue: () => void;
+  onPause: () => void;
+  canConfigure: boolean;
+  children?: ReactNode;
+  notice?: ReactNode;
+  activityRefresh?: { failures: number; lastSuccess: number | null };
+}
+
+type CanvasRelationshipFilter = {
+  instance: string;
+  direction: Exclude<RelationshipDirection, 'both'>;
+};
+
+function visibleCanvasFocus(
+  locked: CanvasFocus | undefined,
+  hovered: CanvasFocus | undefined,
+  attentionOnly: boolean,
+  metadata: Readonly<Record<number, CanvasMetadata>>
+) {
+  const candidate = locked ?? hovered;
+  return attentionOnly || !candidate || !metadata[candidate.id] ? undefined : candidate;
+}
+
+function focusDirection(
+  filter: CanvasRelationshipFilter | undefined,
+  focus: CanvasFocus | undefined
+): RelationshipDirection {
+  return filter?.instance === focus?.instance ? (filter?.direction ?? 'both') : 'both';
+}
+
+function CanvasToolbar({
+  board,
+  busy,
+  canConfigure,
+  activityRefresh,
+  attentionCount,
+  attentionOnly,
+  onToggleAttention,
+  onPlan,
+  onStartIssue,
+  onPause,
+  onSettings,
+}: Pick<
+  CanvasProps,
+  | 'board'
+  | 'busy'
+  | 'canConfigure'
+  | 'activityRefresh'
+  | 'onPlan'
+  | 'onStartIssue'
+  | 'onPause'
+  | 'onSettings'
+> & {
+  attentionCount: number;
+  attentionOnly: boolean;
+  onToggleAttention: () => void;
+}) {
+  const paused = board.meta.factory.paused;
+  return (
+    <header className="cc-toolbar">
+      <strong>Factory</strong>
+      <FactoryActivity facts={board.meta.activity} paused={paused} refresh={activityRefresh} />
+      <AttentionControl
+        board={board}
+        count={attentionCount}
+        active={attentionOnly}
+        onToggle={onToggleAttention}
+      />
+      {board.meta.dataMode === 'fake' && (
+        <span className="cc-fixture" data-tip="Fake v2 server · commands are simulated">
+          Fake data · commands are simulated
+        </span>
+      )}
+      {Object.values(board.entities.items).some((i) => i.attention.state === 'unknown') && (
+        <span className="cc-muted">Attention partly unknown</span>
+      )}
+      {board.meta.factory.permissions?.automationBlocked && (
+        <span className="cc-muted" role="status">
+          Automation blocked · see Settings
+        </span>
+      )}
+      {board.meta.coverage.reasons.some(
+        (reason) => reason.code === 'pull-requests-unavailable'
+      ) && (
+        <span className="cc-muted" role="status">
+          Pull request data unavailable
+        </span>
+      )}
+      <span className="cc-toolbar-space" />
+      <button
+        type="button"
+        onClick={onPlan}
+        disabled={board.meta.factory.permissions?.automationBlocked}
+      >
+        ◇ Preview plan
+      </button>
+      <button
+        type="button"
+        onClick={onStartIssue}
+        disabled={board.meta.factory.permissions?.automationBlocked}
+      >
+        + Start issue
+      </button>
+      <button
+        type="button"
+        onClick={onPause}
+        disabled={busy || !canConfigure}
+        data-tip="Pause new admissions. Existing jobs continue."
+      >
+        {paused ? '▶ Resume' : 'Ⅱ Pause'}
+      </button>
+      <button
+        type="button"
+        className="cc-settings-button"
+        aria-label="Factory settings"
+        onClick={onSettings}
+      >
+        <Icon kind="gear" size={18} />
+      </button>
+    </header>
+  );
+}
+
+function renderIssueNumber(
+  { number, url }: CanvasMetadata,
+  linkClass?: string,
+  unavailableClass?: string
+) {
+  const displayNumber = number ?? '?';
+  return url ? (
+    <a className={linkClass} href={url} target="_blank" rel="noreferrer">
+      #{displayNumber}
+    </a>
+  ) : (
+    <span className={unavailableClass} data-tip="GitHub destination unavailable">
+      #{displayNumber}
+    </span>
+  );
+}
+
 export function Canvas({
   board,
   native,
@@ -101,24 +254,7 @@ export function Canvas({
   children,
   notice,
   activityRefresh,
-}: {
-  board: Board;
-  native: boolean;
-  busy: boolean;
-  titleMode: TitleMode;
-  reach: RelationshipMode;
-  onDetails: (item: WorkItem) => void;
-  onStart: (item: WorkItem) => void;
-  onCommand: (item: WorkItem, action: Action) => void;
-  onSettings: () => void;
-  onPlan: () => void;
-  onStartIssue: () => void;
-  onPause: () => void;
-  canConfigure: boolean;
-  children?: ReactNode;
-  notice?: ReactNode;
-  activityRefresh?: { failures: number; lastSuccess: number | null };
-}) {
+}: CanvasProps) {
   const [scene] = useState(createProjectCanvasScene);
   const motionRoot = useProjectCanvasMotion();
   const tooltip = useRef<ProjectCanvasTooltipHandle>(null);
@@ -130,10 +266,7 @@ export function Canvas({
   const [hovered, setHovered] = useState<CanvasFocus>(),
     [locked, setLocked] = useState<CanvasFocus>();
   const [attentionOnly, setAttentionOnly] = useState(false);
-  const [relationshipFilter, setRelationshipFilter] = useState<{
-    instance: string;
-    direction: Exclude<RelationshipDirection, 'both'>;
-  }>();
+  const [relationshipFilter, setRelationshipFilter] = useState<CanvasRelationshipFilter>();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const targetScene = useMemo(
     () => scene(board, { titleMode, expandedNames, hoverName, collapsed }),
@@ -170,17 +303,9 @@ export function Canvas({
     fixture.parentIds,
   ]);
   const issueMetadata = fixture.metadata;
-  const candidateFocus = locked ?? hovered;
-  const focus =
-      attentionOnly || !candidateFocus || !targetScene.layout.fixture.metadata[candidateFocus.id]
-        ? undefined
-        : candidateFocus,
-    active = focus?.id,
-    direction =
-      relationshipFilter?.instance === focus?.instance
-        ? (relationshipFilter?.direction ?? 'both')
-        : 'both';
-  const paused = board.meta.factory.paused;
+  const focus = visibleCanvasFocus(locked, hovered, attentionOnly, issueMetadata);
+  const active = focus?.id;
+  const direction = focusDirection(relationshipFilter, focus);
   const records = data.fixture.items;
   const attentionItems = records.filter((item) => item.item.attention.state === 'required');
   const attentionIds = new Set(attentionItems.map((item) => item.id));
@@ -353,19 +478,22 @@ export function Canvas({
       },
     };
   }
+  function itemCardEmphasis(id: number) {
+    if (attentionOnly) return attentionIds.has(id) ? 'selected' : 'dimmed';
+    if (active === undefined) return 'neutral';
+    if (active === id) return 'selected';
+    return related.has(id) ? 'related' : 'dimmed';
+  }
   function itemCard(box: Box) {
-    const { item } = box,
-      meta = issueMetadata[item.id],
-      itemStatus = item.status,
-      isActive = active === item.id,
-      isHighlighted = attentionOnly ? attentionIds.has(item.id) : isActive,
-      connected = attentionOnly ? attentionIds.has(item.id) : related.has(item.id),
-      isRelated = !attentionOnly && active !== undefined && connected && !isActive;
+    const { item } = box;
+    const meta = issueMetadata[item.id];
+    const emphasis = itemCardEmphasis(item.id);
+    const statusColor = statusAppearance(item.status).color;
     return (
       <div
         key={item.id}
         {...attributes(item.id)}
-        className={`cc-item ${item.pr ? `cc-pr-row ${box.stacked ? '' : 'cc-solo-pr'}` : 'cc-issue-card'} ${item.active ? 'cc-active-job' : ''} ${isHighlighted ? 'cc-selected' : ''} ${isRelated ? 'cc-related' : ''} ${(attentionOnly || active !== undefined) && !connected ? 'cc-dimmed' : ''} `}
+        className={`cc-item ${item.pr ? `cc-pr-row ${box.stacked ? '' : 'cc-solo-pr'}` : 'cc-issue-card'} ${item.active ? 'cc-active-job' : ''} ${emphasis === 'selected' ? 'cc-selected' : ''} ${emphasis === 'related' ? 'cc-related' : ''} ${emphasis === 'dimmed' ? 'cc-dimmed' : ''} `}
         style={
           {
             left: box.x,
@@ -373,14 +501,10 @@ export function Canvas({
             width: box.width,
             height: box.height,
             borderColor:
-              isHighlighted && item.active
-                ? undefined
-                : (item.pr && isHighlighted) ||
-                    (attentionOnly && connected) ||
-                    (active !== undefined && connected)
-                  ? statusAppearance(itemStatus).color
-                  : undefined,
-            '--cc-status-color': statusAppearance(itemStatus).color,
+              emphasis === 'related' || (emphasis === 'selected' && !item.active)
+                ? statusColor
+                : undefined,
+            '--cc-status-color': statusColor,
           } as CSSProperties
         }
       >
@@ -393,6 +517,86 @@ export function Canvas({
           parentHighlighted={!!item.parent && highlightedParents.has(item.parent)}
         />
       </div>
+    );
+  }
+  function renderGroupCollapseButton(group: Group, description: string) {
+    const action = group.collapsed ? 'Expand' : 'Collapse';
+    const stage = stages.find((stage) => stage.id === group.stage);
+    return (
+      <button
+        type="button"
+        className={`cc-collapse ${group.collapsed ? '' : 'cc-expanded'}`}
+        aria-label={`${action} ${description} in ${stage?.name}`}
+        aria-expanded={!group.collapsed}
+        onClick={() => toggleCollapsed(group.key)}
+      >
+        <Icon kind={group.collapsed ? 'expand' : 'collapse'} size={14} />
+      </button>
+    );
+  }
+  function renderGroupHeading(group: Group, isPrimaryParent: boolean) {
+    const parent = group.parent;
+    if (!parent) {
+      return (
+        <div
+          className="cc-parent-head cc-no-parent-heading"
+          style={{
+            height: group.head,
+            width: group.collapsed ? group.headingWidth : undefined,
+          }}
+        >
+          {renderGroupCollapseButton(group, 'unparented issues')}
+          <span className="cc-heading-text cc-unparented-copy">
+            <span>Unparented issues</span>
+            <span className="cc-group-count">{group.ids.length}</span>
+          </span>
+        </div>
+      );
+    }
+    const metadata = issueMetadata[parent];
+    return (
+      <div
+        {...attributes(parent, group.key)}
+        className={`cc-parent-head ${focus?.instance === group.key ? 'cc-parent-focused' : ''}`}
+        style={{ height: group.head - (group.collapsed ? 2 : 0) }}
+      >
+        {renderGroupCollapseButton(group, `parent #${metadata.number}`)}
+        <i className={isPrimaryParent ? 'cc-dot-green' : 'cc-dot-purple'} />
+        <span className="cc-heading-text cc-parent-copy">
+          {renderIssueNumber(metadata, 'cc-parent-number', 'cc-synthetic-number cc-parent-number')}
+          {title(metadata.title, `parent:${group.stage}:${parent}`, 'cc-parent-name')}
+          <span className="cc-group-count">{group.ids.length}</span>
+        </span>
+      </div>
+    );
+  }
+  function renderGroup(group: Group) {
+    const isPrimaryParent = group.parent === fixture.parentIds[0];
+    const highlighted = highlightedParents.has(group.parent ?? -1);
+    const borderColor = highlighted
+      ? routes.find(({ source, target }) =>
+          source === active ? target === group.parent : target === active && source === group.parent
+        )?.color
+      : undefined;
+    return (
+      <section
+        className={`cc-parent-group ${group.parent ? '' : 'cc-unparented'} ${group.collapsed ? 'cc-collapsed' : ''} ${highlighted ? 'cc-group-selected' : ''}`}
+        key={group.key}
+        data-group={group.key}
+        style={
+          {
+            left: group.x,
+            top: group.y,
+            width: group.width,
+            height: group.height,
+            zIndex: 1 + group.depth * 0.1,
+            '--cc-parent-accent': isPrimaryParent ? '#62bea0' : '#b19ad8',
+            borderColor,
+          } as CSSProperties
+        }
+      >
+        {renderGroupHeading(group, isPrimaryParent)}
+      </section>
     );
   }
   const activeGroup = data.groups.find((g) => g.key === focus?.instance);
@@ -427,67 +631,19 @@ export function Canvas({
           suppressCanvasClick.current = false;
         }}
       >
-        <header className="cc-toolbar">
-          <strong>Factory</strong>
-          <FactoryActivity facts={board.meta.activity} paused={paused} refresh={activityRefresh} />
-          <AttentionControl
-            board={board}
-            count={attentionIds.size}
-            active={attentionOnly}
-            onToggle={toggleAttention}
-          />
-          {board.meta.dataMode === 'fake' && (
-            <span className="cc-fixture" data-tip="Fake v2 server · commands are simulated">
-              Fake data · commands are simulated
-            </span>
-          )}
-          {Object.values(board.entities.items).some((i) => i.attention.state === 'unknown') && (
-            <span className="cc-muted">Attention partly unknown</span>
-          )}
-          {board.meta.factory.permissions?.automationBlocked && (
-            <span className="cc-muted" role="status">
-              Automation blocked · see Settings
-            </span>
-          )}
-          {board.meta.coverage.reasons.some(
-            (reason) => reason.code === 'pull-requests-unavailable'
-          ) && (
-            <span className="cc-muted" role="status">
-              Pull request data unavailable
-            </span>
-          )}
-          <span className="cc-toolbar-space" />
-          <button
-            type="button"
-            onClick={onPlan}
-            disabled={board.meta.factory.permissions?.automationBlocked}
-          >
-            ◇ Preview plan
-          </button>
-          <button
-            type="button"
-            onClick={onStartIssue}
-            disabled={board.meta.factory.permissions?.automationBlocked}
-          >
-            + Start issue
-          </button>
-          <button
-            type="button"
-            onClick={onPause}
-            disabled={busy || !canConfigure}
-            data-tip="Pause new admissions. Existing jobs continue."
-          >
-            {paused ? '▶ Resume' : 'Ⅱ Pause'}
-          </button>
-          <button
-            type="button"
-            className="cc-settings-button"
-            aria-label="Factory settings"
-            onClick={onSettings}
-          >
-            <Icon kind="gear" size={18} />
-          </button>
-        </header>
+        <CanvasToolbar
+          board={board}
+          busy={busy}
+          canConfigure={canConfigure}
+          activityRefresh={activityRefresh}
+          attentionCount={attentionIds.size}
+          attentionOnly={attentionOnly}
+          onToggleAttention={toggleAttention}
+          onPlan={onPlan}
+          onStartIssue={onStartIssue}
+          onPause={onPause}
+          onSettings={onSettings}
+        />
         {notice}
         {routing.error && (
           <p role="alert">Item dependency links unavailable: {routing.error.message}</p>
@@ -519,14 +675,8 @@ export function Canvas({
                   <strong className="cc-selection-identity">
                     {activeRecord ? (
                       <Identity item={activeRecord} />
-                    ) : issueMetadata[active]?.url ? (
-                      <a href={issueMetadata[active].url} target="_blank" rel="noreferrer">
-                        #{issueMetadata[active].number ?? '?'}
-                      </a>
                     ) : (
-                      <span data-tip="GitHub destination unavailable">
-                        #{issueMetadata[active].number ?? '?'}
-                      </span>
+                      renderIssueNumber(issueMetadata[active])
                     )}
                   </strong>
                   {activeRecord && <CanvasThread item={activeRecord} />}
@@ -643,101 +793,7 @@ export function Canvas({
               </h2>
             </section>
           ))}
-          {data.groups.map((group) => (
-            <section
-              className={`cc-parent-group ${group.parent ? '' : 'cc-unparented'} ${group.collapsed ? 'cc-collapsed' : ''} ${highlightedParents.has(group.parent ?? -1) ? 'cc-group-selected' : ''}`}
-              key={group.key}
-              data-group={group.key}
-              style={
-                {
-                  left: group.x,
-                  top: group.y,
-                  width: group.width,
-                  height: group.height,
-                  zIndex: 1 + group.depth * 0.1,
-                  '--cc-parent-accent':
-                    group.parent === fixture.parentIds[0] ? '#62bea0' : '#b19ad8',
-                  borderColor: highlightedParents.has(group.parent ?? -1)
-                    ? routes.find(
-                        (r) =>
-                          (r.source === active && r.target === group.parent) ||
-                          (r.target === active && r.source === group.parent)
-                      )?.color
-                    : undefined,
-                } as CSSProperties
-              }
-            >
-              {group.parent ? (
-                <div
-                  {...attributes(group.parent, group.key)}
-                  className={`cc-parent-head ${focus?.instance === group.key ? 'cc-parent-focused' : ''}`}
-                  style={{ height: group.head - (group.collapsed ? 2 : 0) }}
-                >
-                  <button
-                    type="button"
-                    className={`cc-collapse ${group.collapsed ? '' : 'cc-expanded'}`}
-                    aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} parent #${issueMetadata[group.parent].number} in ${stages.find((s) => s.id === group.stage)?.name}`}
-                    aria-expanded={!group.collapsed}
-                    onClick={() => toggleCollapsed(group.key)}
-                  >
-                    <Icon kind={group.collapsed ? 'expand' : 'collapse'} size={14} />
-                  </button>
-                  <i
-                    className={
-                      group.parent === fixture.parentIds[0] ? 'cc-dot-green' : 'cc-dot-purple'
-                    }
-                  />
-                  <span className="cc-heading-text cc-parent-copy">
-                    {issueMetadata[group.parent].url ? (
-                      <a
-                        className="cc-parent-number"
-                        href={issueMetadata[group.parent].url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        #{issueMetadata[group.parent].number ?? '?'}
-                      </a>
-                    ) : (
-                      <span
-                        className="cc-synthetic-number cc-parent-number"
-                        data-tip="GitHub destination unavailable"
-                      >
-                        #{issueMetadata[group.parent].number ?? '?'}
-                      </span>
-                    )}
-                    {title(
-                      issueMetadata[group.parent].title,
-                      `parent:${group.stage}:${group.parent}`,
-                      'cc-parent-name'
-                    )}
-                    <span className="cc-group-count">{group.ids.length}</span>
-                  </span>
-                </div>
-              ) : (
-                <div
-                  className="cc-parent-head cc-no-parent-heading"
-                  style={{
-                    height: group.head,
-                    width: group.collapsed ? group.headingWidth : undefined,
-                  }}
-                >
-                  <button
-                    type="button"
-                    className={`cc-collapse ${group.collapsed ? '' : 'cc-expanded'}`}
-                    aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} unparented issues in ${stages.find((s) => s.id === group.stage)?.name}`}
-                    aria-expanded={!group.collapsed}
-                    onClick={() => toggleCollapsed(group.key)}
-                  >
-                    <Icon kind={group.collapsed ? 'expand' : 'collapse'} size={14} />
-                  </button>
-                  <span className="cc-heading-text cc-unparented-copy">
-                    <span>Unparented issues</span>
-                    <span className="cc-group-count">{group.ids.length}</span>
-                  </span>
-                </div>
-              )}
-            </section>
-          ))}
+          {data.groups.map(renderGroup)}
           {data.panels.map((panel) => (
             <section
               key={panel.key}

@@ -136,110 +136,126 @@ function commandAdapter(config: {
   planningSafety: PlanningSafety;
   submitPlan: (parent?: Tracer.Span) => Promise<AttemptSubmission>;
 }): Commands {
+  type Targets = NonNullable<Parameters<Commands['execute']>[3]>;
+  type ConfigurePayload = Extract<BoardCommand, { kind: 'configure' }>['payload'];
+  type ConfigureResult = Effect.Success<ReturnType<Scheduler['configure']>>;
+
   const rejected = (code: string, message: string) => ({
     state: 'rejected' as const,
     result: null,
     reasons: [{ code, message }],
   });
+  const controlRejections: Record<Exclude<ConfigureResult, 'saved'>, string> = {
+    conflict: 'Controls changed or limits were rejected. Refresh the board.',
+    rejected: 'Controls changed or limits were rejected. Refresh the board.',
+    'unsupported-execution':
+      'Execution settings are unsupported or unavailable. Refresh Factory settings and choose a supported model, effort, mode and permission level.',
+    'acknowledgement-required': 'Acknowledge the planning failures before resuming the factory.',
+    'invalid-ci-rules': 'The list of ignored CI check names is too large.',
+  };
+  const limitValue = (limit: ConfigurePayload['concurrency']) =>
+    limit.kind === 'unlimited' ? -1 : limit.maximum;
+  const acknowledge = (notice: Targets['planningNotice']) =>
+    Effect.gen(function* () {
+      const result = notice ? yield* config.planningSafety.acknowledge(notice) : 'stale';
+      return result === 'saved'
+        ? { state: 'succeeded' as const, result: null, reasons: [] }
+        : rejected(
+            'stale-action',
+            'The planning failure notice changed. Refresh before acknowledging it.'
+          );
+    });
+  const configure = (payload: ConfigurePayload, input: ScheduleSnapshot) =>
+    Effect.gen(function* () {
+      const result = yield* config.scheduler.configure({
+        revision: input.state.controlsRevision ?? input.state.revision,
+        paused: payload.paused,
+        execution: payload.execution,
+        ignoredCiChecks: payload.ignoredCiChecks,
+        concurrency: limitValue(payload.concurrency),
+        allowance: limitValue(payload.admissionAllowance),
+      });
+      return result === 'saved'
+        ? { state: 'succeeded' as const, result: null, reasons: [] }
+        : rejected(result, controlRejections[result]);
+    });
+  const preview = () =>
+    Effect.gen(function* () {
+      const parent = yield* Effect.currentSpan.pipe(Effect.catch(() => Effect.succeed(undefined)));
+      const result = yield* Effect.tryPromise({
+        try: () => config.submitPlan(parent),
+        catch: (cause) => new Unavailable({ operation: 'v2-preview', cause }),
+      });
+      if (result.kind === 'permissions-blocked')
+        return rejected(result.kind, permissionBlockedMessage);
+      return result.kind === 'accepted'
+        ? {
+            state: 'succeeded' as const,
+            result: { planId: `plan:${result.id}` as const },
+            reasons: [],
+          }
+        : rejected(
+            result.kind,
+            'Planning ownership prevents another preview. Observe the existing attempt.'
+          );
+    });
+  const start = (context: string, action: Action, input: ScheduleSnapshot) =>
+    Effect.gen(function* () {
+      const issue = Object.values(input.observations.facts?.issues ?? []).find(
+        (i) => `issue:rafaeltab/wallpaperdb/${i.number}` === action.targetId
+      );
+      if (!issue) return rejected('missing-issue', 'Issue is no longer observed.');
+      const result = yield* config.scheduler.start({
+        issue: issue.number,
+        base: config.base,
+        context,
+      });
+      return commandResult(result, issue.number);
+    });
+  const executeJobCommand = (
+    kind: 'cancel' | 'retry' | 'resume',
+    action: Action,
+    input: ScheduleSnapshot,
+    retryTarget: Targets['retryTarget']
+  ) =>
+    Effect.gen(function* () {
+      const job = input.jobs.find(
+        (j) => j.kind === 'job' && `job:rafaeltab/wallpaperdb/${j.intent.issue}` === action.targetId
+      );
+      if (job?.kind !== 'job') return rejected('missing-job', 'Owning job is no longer observed.');
+      if (kind === 'retry') {
+        if (!retryTarget || retryTarget.retry.jobId !== job.intent.id)
+          return rejected('stale-retry', 'The displayed failed attempt changed.');
+        return commandResult(
+          yield* config.scheduler.retry(retryTarget.retry, retryTarget.scheduleRevision),
+          job.intent.issue
+        );
+      }
+      if (kind === 'cancel')
+        return commandResult(yield* config.scheduler.cancel(job.intent.id), job.intent.issue);
+      if (!job.resume) return rejected('stale-resume', 'The stage, run or question changed.');
+      return commandResult(
+        yield* config.scheduler.resume({ jobId: job.intent.id, ...job.resume }),
+        job.intent.issue
+      );
+    });
   return {
     execute: (command: BoardCommand, action: Action, input: ScheduleSnapshot, targets = {}) =>
       Effect.gen(function* () {
-        const { planningNotice, retryTarget } = targets;
-        if (command.kind === 'acknowledge-planning-failures') {
-          const result = planningNotice
-            ? yield* config.planningSafety.acknowledge(planningNotice)
-            : 'stale';
-          return result === 'saved'
-            ? { state: 'succeeded' as const, result: null, reasons: [] }
-            : rejected(
-                'stale-action',
-                'The planning failure notice changed. Refresh before acknowledging it.'
-              );
+        switch (command.kind) {
+          case 'acknowledge-planning-failures':
+            return yield* acknowledge(targets.planningNotice);
+          case 'configure':
+            return yield* configure(command.payload, input);
+          case 'preview-plan':
+            return yield* preview();
+          case 'start':
+            return yield* start(command.payload.context, action, input);
+          case 'retry':
+          case 'cancel':
+          case 'resume':
+            return yield* executeJobCommand(command.kind, action, input, targets.retryTarget);
         }
-        if (command.kind === 'configure') {
-          const result = yield* config.scheduler.configure({
-            revision: input.state.controlsRevision ?? input.state.revision,
-            paused: command.payload.paused,
-            execution: command.payload.execution,
-            ignoredCiChecks: command.payload.ignoredCiChecks,
-            concurrency:
-              command.payload.concurrency.kind === 'unlimited'
-                ? -1
-                : command.payload.concurrency.maximum,
-            allowance:
-              command.payload.admissionAllowance.kind === 'unlimited'
-                ? -1
-                : command.payload.admissionAllowance.maximum,
-          });
-          return result === 'saved'
-            ? { state: 'succeeded' as const, result: null, reasons: [] }
-            : rejected(
-                result,
-                result === 'unsupported-execution'
-                  ? 'Execution settings are unsupported or unavailable. Refresh Factory settings and choose a supported model, effort, mode and permission level.'
-                  : result === 'acknowledgement-required'
-                    ? 'Acknowledge the planning failures before resuming the factory.'
-                    : result === 'invalid-ci-rules'
-                      ? 'The list of ignored CI check names is too large.'
-                      : 'Controls changed or limits were rejected. Refresh the board.'
-              );
-        }
-        if (command.kind === 'preview-plan') {
-          const parent = yield* Effect.currentSpan.pipe(
-            Effect.catch(() => Effect.succeed(undefined))
-          );
-          const result = yield* Effect.tryPromise({
-            try: () => config.submitPlan(parent),
-            catch: (cause) => new Unavailable({ operation: 'v2-preview', cause }),
-          });
-          if (result.kind === 'permissions-blocked')
-            return rejected(result.kind, permissionBlockedMessage);
-          return result.kind === 'accepted'
-            ? {
-                state: 'succeeded' as const,
-                result: { planId: `plan:${result.id}` as const },
-                reasons: [],
-              }
-            : rejected(
-                result.kind,
-                'Planning ownership prevents another preview. Observe the existing attempt.'
-              );
-        }
-        if (command.kind === 'start') {
-          const issue = Object.values(input.observations.facts?.issues ?? []).find(
-            (i) => `issue:rafaeltab/wallpaperdb/${i.number}` === action.targetId
-          );
-          if (!issue) return rejected('missing-issue', 'Issue is no longer observed.');
-          const result = yield* config.scheduler.start({
-            issue: issue.number,
-            base: config.base,
-            context: command.payload.context,
-          });
-          return commandResult(result, issue.number);
-        }
-        const job = input.jobs.find(
-          (j) =>
-            j.kind === 'job' && `job:rafaeltab/wallpaperdb/${j.intent.issue}` === action.targetId
-        );
-        if (job?.kind !== 'job')
-          return rejected('missing-job', 'Owning job is no longer observed.');
-        if (command.kind === 'retry') {
-          if (!retryTarget || retryTarget.retry.jobId !== job.intent.id)
-            return rejected('stale-retry', 'The displayed failed attempt changed.');
-          return commandResult(
-            yield* config.scheduler.retry(retryTarget.retry, retryTarget.scheduleRevision),
-            job.intent.issue
-          );
-        }
-        if (command.kind === 'resume' && !job.resume)
-          return rejected('stale-resume', 'The stage, run or question changed.');
-        const result =
-          command.kind === 'cancel'
-            ? yield* config.scheduler.cancel(job.intent.id)
-            : job.resume
-              ? yield* config.scheduler.resume({ jobId: job.intent.id, ...job.resume })
-              : { kind: 'rejected' as const };
-        return commandResult(result, job.intent.issue);
       }),
   };
 }

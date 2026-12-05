@@ -1,7 +1,25 @@
 import { Effect, Layer } from 'effect';
 import { Unavailable } from '../job/index.js';
 import { Time } from '../job/index.js';
-import { PlanningSafety, PlanningSafetyStore } from './safety-contract.js';
+import {
+  type AutomaticDeadlineFailure,
+  type PlanningNotice,
+  PlanningSafety,
+  PlanningSafetyStore,
+} from './safety-contract.js';
+
+function appendDeadlineFailure(
+  previous: PlanningNotice | null,
+  failure: AutomaticDeadlineFailure
+): PlanningNotice {
+  return {
+    id: previous?.id ?? failure.attemptId,
+    version: (previous?.version ?? 0) + 1,
+    createdAt: previous?.createdAt ?? failure.failedAt,
+    acknowledgedAt: null,
+    failures: [...(previous?.failures ?? []), failure],
+  };
+}
 
 export const PlanningSafetyLive = Layer.effect(
   PlanningSafety,
@@ -55,16 +73,12 @@ export const PlanningSafetyLive = Layer.effect(
         Effect.gen(function* () {
           const snapshot = yield* store.read();
           if (snapshot.schedule.revision !== command.revision) return 'conflict' as const;
-          if (
-            !command.paused &&
-            snapshot.state.consecutiveModelDeadlineFailures === 3 &&
-            (snapshot.currentNotice?.acknowledgedAt ?? null) === null
-          )
-            return 'acknowledgement-required' as const;
-          const resumed =
-            snapshot.schedule.paused &&
-            !command.paused &&
-            snapshot.state.consecutiveModelDeadlineFailures === 3;
+          let resumed = false;
+          if (!command.paused && snapshot.state.consecutiveModelDeadlineFailures === 3) {
+            if ((snapshot.currentNotice?.acknowledgedAt ?? null) === null)
+              return 'acknowledgement-required' as const;
+            resumed = snapshot.schedule.paused;
+          }
           const result = yield* store.commit({
             expectedVersion: snapshot.state.version,
             expectedScheduleRevision: snapshot.schedule.revision,
@@ -112,13 +126,7 @@ export const PlanningSafetyLive = Layer.effect(
                 new Unavailable({ operation: 'planning-attempt-limit', cause: null })
               );
             const previous = snapshot.currentNotice;
-            const notice = {
-              id: previous?.id ?? failure.attemptId,
-              version: (previous?.version ?? 0) + 1,
-              createdAt: previous?.createdAt ?? failure.failedAt,
-              acknowledgedAt: null,
-              failures: [...(previous?.failures ?? []), failure],
-            };
+            const notice = appendDeadlineFailure(previous, failure);
             const result = yield* store.commit({
               expectedVersion: snapshot.state.version,
               expectedScheduleRevision: snapshot.schedule.revision,

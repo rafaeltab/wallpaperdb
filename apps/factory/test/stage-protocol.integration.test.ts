@@ -301,8 +301,12 @@ it('requires clean matching Git state and allows fresh review after a publicatio
       accepted: true,
     });
     await writeFile(join(binding.worktree, 'publication.txt'), 'necessary publication correction');
-    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
-      accepted: true,
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
+      accepted: false,
+      runId: 'run-1',
+      commit: host.base,
+      worktreeClean: false,
+      rejection: { kind: 'checkout-dirty' },
     });
     git('add', '.');
     git(
@@ -315,8 +319,12 @@ it('requires clean matching Git state and allows fresh review after a publicatio
       'publication correction'
     );
     const published = git('rev-parse', 'HEAD');
-    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
-      accepted: true,
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
+      accepted: false,
+      runId: 'run-1',
+      commit: published,
+      worktreeClean: true,
+      rejection: { kind: 'head-mismatch' },
     });
     await save(published);
     expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
@@ -380,6 +388,24 @@ it('resolves omitted publication enrichment through the exact owning thread asso
     expect((await host.calls()).filter((c) => ['start', 'send'].includes(c.args[1]))).toHaveLength(
       1
     );
+  }));
+
+it('preserves an explicitly empty publication transcript association', () =>
+  publicationFixture(async ({ host, adapter, intent, request, complete }) => {
+    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/999';
+    await host.save({
+      ...complete,
+      overrides: { status: 'completed', latestRunId: 'run-1', runCount: 1, pullRequests: [] },
+      associationReply: { structuredContent: { pullRequests: [{ url, source: 'agent' }] } },
+    });
+
+    expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toMatchObject({
+      accepted: true,
+      linked: [],
+    });
+    expect(
+      (await host.calls()).filter((call) => call.args[1] === 'list_thread_pull_requests')
+    ).toHaveLength(0);
   }));
 
 it.each([
@@ -516,6 +542,7 @@ it.each([
   String.raw`{"kind":"st\u0061te`,
   '{"note":"{ not structural }","version":1,',
   '{"checks":{"lint":false} "jobId":"1",',
+  '{"checks":[{"lint":false}] "jobId"',
   '{"checks":{"lint":false} "kind":"state",',
   '{"checks":"failed" "jobId":"1",',
   '{"checks":false "jobId":"1",',
@@ -544,6 +571,7 @@ it.each([
       accepted: false,
       responseObserved: true,
       idle: true,
+      rejection: { kind: 'invalid-response' },
     });
     await host.save({ overrides, messages: [...messages, malformed, success] });
     expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toMatchObject({
@@ -786,6 +814,56 @@ it('traverses a completed child to reject an active grandchild and rejects missi
     });
     expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toBeNull();
   }));
+it('observes paginated lineage in discovery order until a busy descendant', () =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    const root = request.threadId;
+    await host.save({
+      overrides: { status: 'completed' },
+      messages: [instruction(intent, request), response(intent, host.base)],
+      lineagePages: {
+        first: {
+          threads: [
+            { threadId: root, parentThreadId: null },
+            { threadId: 'early-leaf', parentThreadId: 'parent' },
+          ],
+          nextCursor: 17,
+        },
+        17: {
+          threads: [
+            { threadId: 'parent', parentThreadId: root },
+            { threadId: 'second-leaf', parentThreadId: 'parent' },
+            { threadId: 'sibling', parentThreadId: root },
+            { threadId: 'late-leaf', parentThreadId: 'early-leaf' },
+          ],
+          nextCursor: null,
+        },
+      },
+      descendantSnapshots: {
+        parent: { blockedOnThreadWait: true },
+        'early-leaf': { status: 'running' },
+      },
+    });
+    const start = (await host.calls()).length;
+
+    expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toBeNull();
+
+    const calls = (await host.calls())
+      .slice(start)
+      .filter(({ binary, args }) => binary === 't3' && args[0] === 'acp-mcp-call');
+    const listCalls = calls.filter(({ args }) => args[1] === 't3_thread_list');
+    expect(listCalls.map(({ args }) => JSON.parse(args[2]).cursor)).toEqual([undefined, 17]);
+    const firstList = calls.indexOf(listCalls[0]);
+    const lastList = calls.lastIndexOf(listCalls[1]);
+    expect(calls.slice(firstList, lastList + 1)).toEqual(listCalls);
+    expect(
+      calls
+        .slice(lastList + 1)
+        .filter(({ args }) => args[1] === 't3_thread_read')
+        .map(({ args }) => JSON.parse(args[2]))
+        .filter(({ view }) => view === 'activity')
+        .map(({ threadId }) => threadId)
+    ).toEqual([root, 'parent', 'second-leaf', 'sibling', 'early-leaf']);
+  }));
 it.each(['message', 'user_input_request'])(
   'keeps pending %s activity busy even without an active run',
   (type) =>
@@ -816,6 +894,133 @@ it.each(['message', 'user_input_request'])(
       ).toHaveLength(0);
     })
 );
+
+const settledActivityThread = {
+  threadId: 'thread-live',
+  latestRunId: 'run-1',
+  activeRunId: null,
+  status: 'completed',
+  pendingRequestCount: 0,
+  pendingBackgroundTasks: [],
+  blockedOnThreadWait: false,
+};
+
+function observeIdle(adapter: Fixture['adapter'], threadId: string, runId: string) {
+  if (!adapter.isIdle) throw new Error('Missing receipt-independent inactivity observation');
+  return Effect.runPromise(adapter.isIdle(threadId, runId));
+}
+
+it.each([
+  { visibility: 'local', sourceThreadId: 'thread-live', expected: null },
+  {
+    visibility: 'local',
+    sourceThreadId: 'unrelated',
+    expected: { idle: false, waitingForGitHub: true },
+  },
+  {
+    visibility: 'inherited',
+    sourceThreadId: 'thread-live',
+    expected: { idle: false, waitingForGitHub: true },
+  },
+])(
+  'checks $visibility activity from $sourceThreadId after an earlier watched page',
+  ({ visibility, sourceThreadId, expected }) =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      await host.save({
+        overrides: { status: 'completed' },
+        messages: [instruction(intent, request), response(intent, host.base)],
+        activityPages: [
+          {
+            thread: { ...settledActivityThread, pullRequests: [{ watching: true }] },
+            items: [],
+            hasMore: true,
+            nextPosition: 0,
+          },
+          {
+            thread: { ...settledActivityThread, pullRequests: [] },
+            items: [
+              {
+                itemId: 'pending',
+                runId: 'earlier-run',
+                type: 'message',
+                status: 'pending',
+                text: null,
+                visibility,
+                sourceThreadId,
+              },
+            ],
+            hasMore: false,
+            nextPosition: null,
+          },
+        ],
+      });
+      const observed = await Effect.runPromise(adapter.inspectStage(intent, request));
+      if (expected === null) expect(observed).toBeNull();
+      else expect(observed).toMatchObject(expected);
+    })
+);
+
+it('reuses an unwatched PR lookup across activity pages that omit enrichment', () =>
+  stageFixture(async ({ host, adapter, request }) => {
+    await host.save({
+      activityPages: [
+        { thread: settledActivityThread, items: [], hasMore: true, nextPosition: 0 },
+        { thread: settledActivityThread, items: [], hasMore: false, nextPosition: null },
+      ],
+      watcherReplies: {
+        'thread-live': { structuredContent: { pullRequests: [], nextCursor: null } },
+      },
+    });
+
+    const callsBefore = (await host.calls()).length;
+    expect(await observeIdle(adapter, request.threadId, 'run-1')).toBe(true);
+    const calls = (await host.calls())
+      .slice(callsBefore)
+      .filter((call) => call.args[0] === 'acp-mcp-call')
+      .map((call) => call.args[1]);
+    expect(calls).toEqual([
+      't3_thread_list',
+      't3_thread_read',
+      'list_thread_pull_requests',
+      't3_thread_read',
+    ]);
+  }));
+
+it('requires omitted watcher evidence even after an earlier page reports a wait', () =>
+  stageFixture(async ({ host, adapter, request }) => {
+    await host.save({
+      activityPages: [
+        {
+          thread: { ...settledActivityThread, blockedOnThreadWait: true, pullRequests: [] },
+          items: [],
+          hasMore: true,
+          nextPosition: 0,
+        },
+        { thread: settledActivityThread, items: [], hasMore: false, nextPosition: null },
+      ],
+      watcherReplies: { 'thread-live': { isError: true } },
+    });
+    await expect(observeIdle(adapter, request.threadId, 'run-1')).rejects.toMatchObject({
+      operation: 'observe-managed-inactivity',
+    });
+  }));
+
+it.each([null, 0, -1])('rejects a later activity page with next position %j', (nextPosition) =>
+  stageFixture(async ({ host, adapter, request }) => {
+    const thread = { ...settledActivityThread, pullRequests: [] };
+    await host.save({
+      activityPages: [
+        { thread, items: [], hasMore: true, nextPosition: 0 },
+        { thread, items: [], hasMore: true, nextPosition },
+      ],
+    });
+    expect(await observeIdle(adapter, request.threadId, 'run-1')).toBe(false);
+    expect((await host.calls()).filter((call) => call.args[1] === 't3_thread_read')).toHaveLength(
+      2
+    );
+  })
+);
+
 it('cannot accept a response when the actual instruction has fallen out of retained history', () =>
   stageFixture(async ({ host, adapter, intent, request }) => {
     await host.save({
@@ -907,6 +1112,24 @@ it('retries settled publication inspection when provider snapshots disagree', ()
       await Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
     ).toMatchObject({ accepted: true, runId: current.latestRunId, ordinal: 38 });
   }));
+
+it.each([{ status: 'running' }, { pendingRequestCount: 1 }])(
+  'retries settled publication when the transcript snapshot is unsettled: %j',
+  (historyOverrides) =>
+    publicationFixture(async ({ host, adapter, intent, request, complete }) => {
+      await host.save({ ...complete, historyOverrides });
+
+      expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toBeNull();
+      await expect(
+        Effect.runPromise(adapter.inspectStage(intent, request, 'settled-publication'))
+      ).rejects.toMatchObject({ operation: 'inspect-stage' });
+
+      await host.save(complete);
+      expect(
+        await Effect.runPromise(adapter.inspectStage(intent, request, 'settled-publication'))
+      ).toMatchObject({ accepted: true });
+    })
+);
 
 it('keeps a claimed publication unsettled while only its predecessor is visible', () =>
   stageFixture(async ({ host, adapter, intent, review }) => {
@@ -1132,25 +1355,37 @@ it.each(['implementation', 'review', 'publication', 'babysitting'] as const)(
     })
 );
 
+async function comparisonCheckout({ adapter, intent }: Fixture) {
+  const binding = await Effect.runPromise(adapter.observe(intent));
+  if (binding.kind !== 'found') throw new Error('Missing owner');
+  const { worktree } = binding;
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', worktree, ...args], { encoding: 'utf8' }).trim();
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.invalid');
+  return { git, worktree };
+}
+
+async function checkoutAheadOfMain(fixture: Fixture) {
+  const { git, worktree } = await comparisonCheckout(fixture);
+  const origin = join(fixture.host.directory, 'origin.git');
+  execFileSync('git', ['init', '--bare', origin]);
+  git('remote', 'add', 'origin', origin);
+  await writeFile(join(worktree, 'main.txt'), 'new main');
+  git('add', '.');
+  git('commit', '-m', 'main advancement');
+  const base = git('rev-parse', 'HEAD');
+  git('push', 'origin', 'HEAD:refs/heads/main');
+  await writeFile(join(worktree, 'issue.txt'), 'issue only');
+  git('add', '.');
+  git('commit', '-m', 'issue');
+  return { git, base, head: git('rev-parse', 'HEAD') };
+}
+
 it('accepts an authenticated newer-main comparison at a freshly checked and reviewed head', () =>
-  stageFixture(async ({ host, adapter, intent, request }) => {
-    const binding = await Effect.runPromise(adapter.observe(intent));
-    if (binding.kind !== 'found') throw new Error('Missing owner');
-    const git = (...args: string[]) =>
-      execFileSync('git', ['-C', binding.worktree, ...args], { encoding: 'utf8' }).trim();
-    execFileSync('git', ['init', '--bare', join(host.directory, 'origin.git')]);
-    git('remote', 'add', 'origin', join(host.directory, 'origin.git'));
-    git('config', 'user.name', 'Test');
-    git('config', 'user.email', 'test@example.invalid');
-    await writeFile(join(binding.worktree, 'main.txt'), 'new main');
-    git('add', '.');
-    git('commit', '-m', 'main advancement');
-    const base = git('rev-parse', 'HEAD');
-    git('push', 'origin', 'HEAD:refs/heads/main');
-    await writeFile(join(binding.worktree, 'issue.txt'), 'issue only');
-    git('add', '.');
-    git('commit', '-m', 'issue');
-    const head = git('rev-parse', 'HEAD');
+  stageFixture(async (fixture) => {
+    const { host, adapter, intent, request } = fixture;
+    const { git, base, head } = await checkoutAheadOfMain(fixture);
     const current = { ...request, stage: 'publication' as const };
     await host.save({
       overrides: { status: 'completed' },
@@ -1202,6 +1437,55 @@ it('accepts an authenticated newer-main comparison at a freshly checked and revi
     git('push', 'origin', `${intent.base}:refs/heads/main`, '--force');
     expect(await Effect.runPromise(adapter.inspectStage(intent, current))).not.toMatchObject({
       accepted: true,
+    });
+  }));
+
+it('rejects a newer authenticated main comparison when the issue diff disappears', () =>
+  stageFixture(async (fixture) => {
+    const { host, adapter, intent, request } = fixture;
+    const { git, base, head } = await checkoutAheadOfMain(fixture);
+    const current = { ...request, stage: 'publication' as const };
+    const inspect = async (commit: string) => {
+      await host.save({
+        authenticatedMain: base,
+        overrides: { status: 'completed' },
+        messages: [
+          instruction(intent, current),
+          { role: 'assistant', text: JSON.stringify({ ...state(intent, commit), base }) },
+        ],
+      });
+      return Effect.runPromise(adapter.inspectStage(intent, current));
+    };
+    expect(await inspect(head)).toMatchObject({ accepted: true, base, commit: head });
+
+    git('revert', '--no-edit', head);
+    const revertedHead = git('rev-parse', 'HEAD');
+    expect(git('diff', '--name-only', base, revertedHead)).toBe('');
+    expect(await inspect(revertedHead)).toMatchObject({
+      accepted: false,
+      unexpectedBase: true,
+      rejection: { kind: 'comparison-unverified' },
+    });
+  }));
+
+it('rejects a reported base with no common ancestor as an unverified comparison', () =>
+  stageFixture(async (fixture) => {
+    const { host, adapter, intent, request } = fixture;
+    const { git } = await comparisonCheckout(fixture);
+    const head = git('rev-parse', 'HEAD');
+    const unrelated = git('commit-tree', git('rev-parse', 'HEAD^{tree}'), '-m', 'unrelated root');
+    const current = { ...request, stage: 'publication' as const };
+    await host.save({
+      overrides: { status: 'completed' },
+      messages: [
+        instruction(intent, current),
+        { role: 'assistant', text: JSON.stringify({ ...state(intent, head), base: unrelated }) },
+      ],
+    });
+    expect(await Effect.runPromise(adapter.inspectStage(intent, current))).toMatchObject({
+      accepted: false,
+      unexpectedBase: true,
+      rejection: { kind: 'comparison-unverified' },
     });
   }));
 
@@ -1276,5 +1560,53 @@ it.each(['review', 'publication'] as const)(
         expect(message).toContain('against PR target reconstructed-parent,');
         expect(message).toContain(`pinned comparison ${host.base}`);
       }
+    })
+);
+
+it.each([
+  { association: 'previous', dirty: false, sends: true },
+  { association: 'retained', dirty: false, sends: true },
+  { association: 'unbound', dirty: false, sends: false },
+  { association: 'retained', dirty: true, sends: false },
+])(
+  'delivers owned replay CI only from a clean authorized checkout: $association, dirty=$dirty',
+  ({ association, dirty, sends }) =>
+    stageFixture(async ({ host, adapter, intent, review }) => {
+      await host.save({ overrides: { status: 'completed' } });
+      const binding = await Effect.runPromise(adapter.observe(intent));
+      if (binding.kind !== 'found') throw new Error('Missing owner');
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-C', binding.worktree, ...args], { encoding: 'utf8' }).trim();
+      git(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'Previous issue-only head'
+      );
+      const head = git('rev-parse', 'HEAD');
+      if (dirty) await writeFile(join(binding.worktree, 'uncommitted.txt'), 'uncommitted');
+      const delivery = Effect.runPromise(
+        adapter.sendStage(intent, {
+          ...review,
+          stage: 'babysitting',
+          comparison: {
+            base: host.base,
+            prBase: 'main',
+            previousHead: association === 'previous' ? head : host.base,
+            owningHeads: association === 'retained' ? [head] : undefined,
+          },
+        })
+      );
+
+      if (sends) await expect(delivery).resolves.toBeUndefined();
+      else await expect(delivery).rejects.toMatchObject({ operation: 'deliver-stage-uncertain' });
+      const deliveries = (await host.calls()).filter((call) =>
+        ['send', 't3_thread_send'].includes(call.args[1])
+      );
+      expect(deliveries).toHaveLength(sends ? 1 : 0);
     })
 );

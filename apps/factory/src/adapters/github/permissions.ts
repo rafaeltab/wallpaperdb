@@ -44,21 +44,29 @@ const requestFailure = z.object({
   ),
 });
 
+type FailedResponse = z.infer<typeof requestFailure>['responses'][number];
+
+function isRateLimited(rateLimited: boolean, response: FailedResponse | undefined): boolean {
+  if (rateLimited) return true;
+  if (!response) return false;
+  return response.status === 429 || Boolean(response.retryAfter) || response.remaining === 0;
+}
+
 function unavailable(error: unknown): Observation<never> {
   const result = requestFailure.safeParse(error instanceof Error ? error.cause : undefined);
   if (!result.success) return { state: 'unverified', reason: 'deadline-or-quota-unavailable' };
   const { failure, rateLimited, diagnostics, responses } = result.data;
   if (failure) return { state: 'unverified', reason: 'request-process-failed' };
   const response = responses.at(-1);
-  if (rateLimited || response?.status === 429 || response?.retryAfter || response?.remaining === 0)
-    return { state: 'unverified', reason: 'rate-limited' };
+  if (isRateLimited(rateLimited, response)) return { state: 'unverified', reason: 'rate-limited' };
+  const status = response?.status;
   if (
-    response?.status === 401 ||
+    status === 401 ||
     diagnostics.includes('authentication') ||
     diagnostics.includes('permissions')
   )
     return { state: 'missing' };
-  if (response?.status === 404) return { state: 'unverified', reason: 'target-unavailable' };
+  if (status === 404) return { state: 'unverified', reason: 'target-unavailable' };
   const transport = ['dns', 'tls', 'connection', 'graphql-schema', 'graphql'].find((kind) =>
     diagnostics.includes(kind)
   );

@@ -71,6 +71,62 @@ it('serves a stable, explicitly fake board with UI metadata and independent v1 i
     expect((await app.inject('/api/job')).statusCode).toBe(404);
   }));
 
+it('advertises the initial working issue controls in display order', () =>
+  contract(async (app) => {
+    const { items } = (await board(app)).entities;
+    expect(items['item:1002']).toMatchObject({
+      section: 'working',
+      actionIds: ['action:resume-1002', 'action:cancel-1002'],
+    });
+    expect(items['item:1005']).toMatchObject({
+      section: 'working',
+      actionIds: ['action:resume-1005', 'action:cancel-1005'],
+      attention: {
+        state: 'required',
+        reasons: [{ code: 'manual-recovery', actionIds: ['action:resume-1005'] }],
+      },
+    });
+  }));
+
+it.each([
+  {
+    scenario: 'concurrency is full',
+    concurrency: { kind: 'limited', maximum: 2 },
+    admissionAllowance: { kind: 'unlimited' },
+    start: 'disabled',
+    resume: 'disabled',
+  },
+  {
+    scenario: 'the admission allowance is spent',
+    concurrency: { kind: 'unlimited' },
+    admissionAllowance: { kind: 'limited', maximum: 4 },
+    start: 'disabled',
+    resume: 'available',
+  },
+  {
+    scenario: 'both limits are unlimited',
+    concurrency: { kind: 'unlimited' },
+    admissionAllowance: { kind: 'unlimited' },
+    start: 'available',
+    resume: 'available',
+  },
+] as const)(
+  'advertises start and recovery availability when $scenario',
+  ({ concurrency, admissionAllowance, start, resume }) =>
+    contract(async (app) => {
+      const command = configure(await board(app), 1, false);
+      const response = await submit(app, {
+        ...command,
+        payload: { ...command.payload, concurrency, admissionAllowance },
+      });
+      expect(response.statusCode).toBe(202);
+
+      const { actions } = (await board(app)).entities;
+      expect(actions['action:start-1001'].availability.state).toBe(start);
+      expect(actions['action:resume-1005'].availability.state).toBe(resume);
+    })
+);
+
 it('implements conditional snapshots, including weak validators and lists', () =>
   contract(async (app) => {
     const first = await app.inject('/api/v2/board');
@@ -128,13 +184,41 @@ it('observes command receipts and deduplicates retries before checking stale pre
     expect(replay.statusCode).toBe(200);
     expect(replay.json()).toEqual(receipt);
     expect((await board(app)).cursor).toBe(cursor);
-    expect(
-      (await submit(app, { ...command, payload: { ...command.payload, paused: false } })).statusCode
-    ).toBe(409);
+    const collision = await submit(app, {
+      ...command,
+      payload: { ...command.payload, paused: false },
+    });
+    expect(collision.statusCode).toBe(409);
+    expect(collision.json()).toMatchObject({ code: 'id-reused' });
     expect((await submit(app, { ...command, commandId: commandId(2) })).json()).toMatchObject({
       code: 'stale-action',
       retry: 'refresh',
     });
+  }));
+
+it('rejects a stale start token for an action disabled by pause before creating a receipt', () =>
+  contract(async (app) => {
+    const initial = await board(app);
+    const start = available(initial, 'start');
+    expect((await submit(app, configure(initial, 1))).statusCode).toBe(202);
+    const paused = await board(app);
+    expect(paused.meta.factory.paused).toBe(true);
+
+    const command = commandId(2);
+    const rejected = await submit(app, {
+      ...start,
+      commandId: command,
+      kind: 'start',
+      payload: { context: '' },
+    });
+    expect(rejected.statusCode).toBe(422);
+    expect(rejected.json()).toMatchObject({ code: 'command-rejected' });
+    expect((await app.inject(`/api/v2/commands/${command}`)).statusCode).toBe(404);
+
+    const current = await board(app);
+    expect(current.cursor).toBe(paused.cursor);
+    expect(current.meta.factory.admission).toEqual(paused.meta.factory.admission);
+    expect(current.entities.jobs).toEqual(paused.entities.jobs);
   }));
 
 it('simulates start/resume/cancel without real workers, preserving consumed admissions and emitting removals', () =>
@@ -179,6 +263,33 @@ it('simulates start/resume/cancel without real workers, preserving consumed admi
         )
     ).toBe(true);
     expect(Object.values(snapshot.entities.jobs).some((job) => job.cancelled)).toBe(true);
+  }));
+
+it('cancels a demo recovery job without releasing capacity it does not occupy', () =>
+  contract(async (app) => {
+    const initial = await board(app);
+    const action = initial.entities.actions['action:cancel-1005'];
+    expect(initial.entities.jobs['job:1005'].occupiesCapacity).toBe(false);
+    expect(initial.entities.items['item:1005']).toBeDefined();
+    if (action.availability.state !== 'available') throw new Error('Missing recovery cancel');
+
+    const accepted = await submit(app, {
+      commandId: commandId(1),
+      actionId: action.id,
+      precondition: action.availability.precondition,
+      kind: 'cancel',
+      payload: {},
+    });
+    expect(accepted.statusCode).toBe(202);
+    const receipt = (
+      await app.inject(`/api/v2/commands/${commandId(1)}`)
+    ).json<FactoryV2CommandReceipt>();
+    expect(receipt).toMatchObject({ state: 'succeeded', result: { jobId: 'job:1005' } });
+
+    const current = await board(app);
+    expect(current.entities.items['item:1005']).toBeUndefined();
+    expect(current.meta.factory.concurrency).toEqual(initial.meta.factory.concurrency);
+    expect(current.meta.factory.admission).toEqual(initial.meta.factory.admission);
   }));
 
 it('provides fake plan previews and self-contained plan detail without admitting work', () =>
@@ -263,6 +374,55 @@ it('requires matching strong entity versions for lazy details', () =>
     expect(
       (await app.inject({ url, headers: { 'if-match': `"${item.version}"` } })).json().checkRuns
     ).toEqual(before);
+  }));
+
+it('reports completed and running demo check runs for the displayed comparison', () =>
+  contract(async (app) => {
+    const snapshot = await board(app);
+    const item = snapshot.entities.items['item:1004'];
+    if (item.subject.kind !== 'pull-request') throw new Error('Expected the browser checks PR');
+    const { checks } = snapshot.entities.pullRequests[item.subject.pullRequestId];
+    if (checks.state !== 'known') throw new Error('Expected visible demo check groups');
+    const response = await app.inject({
+      url: '/api/v2/items/item%3A1004',
+      headers: { 'if-match': `"${item.version}"` },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().checkRuns).toMatchObject({ state: 'known' });
+    expect(response.json().checkRuns.value).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'check-2004-0',
+          state: 'running',
+          comparison: checks.value.comparison,
+          completedAt: null,
+        }),
+        expect.objectContaining({
+          id: 'check-2004-1',
+          state: 'passed',
+          comparison: checks.value.comparison,
+          completedAt: checks.observedAt,
+        }),
+      ])
+    );
+  }));
+
+it('returns known empty check runs for a demo item without a pull request', () =>
+  contract(async (app) => {
+    const snapshot = await board(app);
+    const item = snapshot.entities.items['item:1001'];
+    const response = await app.inject({
+      url: '/api/v2/items/item%3A1001',
+      headers: { 'if-match': `"${item.version}"` },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().checkRuns).toMatchObject({
+      state: 'known',
+      value: [],
+      observedAt: snapshot.committedAt,
+    });
   }));
 
 it('accepts a full Unicode start context and rejects an oversized context without changing the board', () =>

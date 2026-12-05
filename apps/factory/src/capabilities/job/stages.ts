@@ -56,47 +56,22 @@ export function reconcileStages(
     if (((yield* store.readControl()).restart?.index ?? 0) !== initialIndex) return undefined;
     // Landing is an external delivery fact, independent of the worker receipt.
     // Check it before recovering or sending any further stage instructions.
-    if (
-      (observation.kind === 'found' || observation.kind === 'unverified') &&
-      ['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-        observation.status
-      )
-    ) {
-      const pr = yield* issues
-        .pullRequest(intent, intent.actionId ? 'landing' : undefined)
-        .pipe(Effect.catch(() => Effect.succeed(null)));
-      if (pr?.kind === 'found' && pr.landed && execution.isIdle) {
-        const idle = yield* execution
-          .isIdle(observation.threadId, observation.run?.id ?? null)
-          .pipe(Effect.catch(() => Effect.succeed(false)));
-        // Receipt read or write failures leave the job available for another reconciliation.
-        if (idle && intent.actionId && !authority.publication)
-          yield* recoverLandedPublication(
-            store,
-            execution,
-            intent,
-            observation.threadId,
-            authority,
-            pr
-          );
-        return {
-          stage: 'ci' as const,
-          commit: pr.commit,
-          pr,
-          ready: false,
-          landed: idle,
-          active: !idle,
-          progress: idle ? undefined : 'Landing verified; managed work is active or unverified.',
-        };
-      }
-    }
+    const landing = yield* reconcileObservedLanding(
+      store,
+      execution,
+      issues,
+      intent,
+      observation,
+      authority
+    );
+    if (landing) return landing;
     if (observation.kind !== 'found') return undefined;
     yield* retainInitialStage(store, intent, initialIndex, observation.threadId);
     yield* recoverManualRepair(store);
     yield* recoverReconciliation(store);
     const waiting = yield* currentStage(store);
     if (!waiting || waiting.threadId !== observation.threadId) return undefined;
-    return yield* reconcileStage(
+    return yield* reconcileStage({
       store,
       execution,
       issues,
@@ -106,10 +81,71 @@ export function reconcileStages(
       time,
       continuation,
       reconciliationLimit,
-      authority
-    );
+      authority,
+    });
   }).pipe(Effect.withSpan('factory.job.stages'));
 }
+
+function reconcileObservedLanding(
+  store: JobStore,
+  execution: Execution,
+  issues: Issues,
+  intent: Intent,
+  observation: Observation,
+  authority: Control
+) {
+  return Effect.gen(function* () {
+    if (observation.kind !== 'found' && observation.kind !== 'unverified') return undefined;
+    if (
+      !['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
+        observation.status
+      )
+    )
+      return undefined;
+
+    const pr = yield* issues
+      .pullRequest(intent, intent.actionId ? 'landing' : undefined)
+      .pipe(Effect.catch(() => Effect.succeed(null)));
+    if (pr?.kind !== 'found' || !pr.landed) return undefined;
+    return yield* settleLandedDelivery(store, execution, intent, observation, authority, pr);
+  });
+}
+
+function settleLandedDelivery(
+  store: JobStore,
+  execution: Execution,
+  intent: Intent,
+  observation: Extract<Observation, { kind: 'found' | 'unverified' }>,
+  authority: Control,
+  pr: Extract<PullRequestObservation, { kind: 'found' }>
+) {
+  return Effect.gen(function* () {
+    if (!execution.isIdle) return undefined;
+    const idle = yield* execution
+      .isIdle(observation.threadId, observation.run?.id ?? null)
+      .pipe(Effect.catch(() => Effect.succeed(false)));
+    // Receipt read or write failures leave the job available for another reconciliation.
+    if (idle && intent.actionId && !authority.publication)
+      yield* recoverLandedPublication(
+        store,
+        execution,
+        intent,
+        observation.threadId,
+        authority,
+        pr
+      );
+    return {
+      stage: 'ci' as const,
+      commit: pr.commit,
+      pr,
+      ready: false,
+      landed: idle,
+      active: !idle,
+      progress: idle ? undefined : 'Landing verified; managed work is active or unverified.',
+    };
+  });
+}
+
 function deliver(store: JobStore, execution: Execution, intent: Intent, request: StageRequest) {
   return Effect.gen(function* () {
     if (request.previousRunId === null || request.observedRunId) return;
@@ -157,25 +193,34 @@ function advance(
     };
     yield* store.saveStage(proposed);
     const next = yield* store.readStage(proposed.index);
-    if (!next)
-      return yield* Effect.fail(
-        new Unavailable({ operation: 'stage-record-missing', cause: null })
-      );
-    if (next.stage === 'ci') {
-      if (intent.actionId && !next.ciRepair)
-        return {
-          stage: 'ci' as const,
-          commit: next.commit,
-          ready: false,
-          landed: false,
-          activity: 'waiting-for-github' as const,
-        };
-      return yield* readiness(store, execution, issues, intent, next);
-    }
-    yield* deliver(store, execution, intent, next);
-    return { stage: next.stage, commit: next.commit, ready: false, landed: false };
+    return yield* advanceRetainedStage(store, execution, issues, intent, next);
   });
 }
+
+function* advanceRetainedStage(
+  store: JobStore,
+  execution: Execution,
+  issues: Issues,
+  intent: Intent,
+  next: StageRequest | null
+) {
+  if (!next)
+    return yield* Effect.fail(new Unavailable({ operation: 'stage-record-missing', cause: null }));
+  if (next.stage === 'ci') {
+    if (intent.actionId && !next.ciRepair)
+      return {
+        stage: 'ci' as const,
+        commit: next.commit,
+        ready: false,
+        landed: false,
+        activity: 'waiting-for-github' as const,
+      };
+    return yield* readiness(store, execution, issues, intent, next);
+  }
+  yield* deliver(store, execution, intent, next);
+  return { stage: next.stage, commit: next.commit, ready: false, landed: false };
+}
+
 export function currentStage(store: JobStore) {
   return Effect.gen(function* () {
     let latest: StageRequest | null = null;
@@ -241,34 +286,9 @@ function readiness(
     const evidence = publication ? yield* execution.inspectStage(intent, publication) : null;
     const pr = yield* issues.pullRequest(intent);
     const retained = (yield* store.readControl()).prerequisite;
-    const cached = retainedAssociation(retained, pr);
-    const fresh = publicationMatches(evidence, accepted, pr, !!observation?.manual);
-    // A fresh fully checked/reviewed/published state can update readiness after
-    // manual work. The accepted stage journal remains immutable and never rewinds.
-    const commit = fresh && evidence ? evidence.commit : accepted.commit;
-    const verifiedCommit =
-      pr.kind === 'found' && retained?.url === pr.url && retained.base === pr.base
-        ? retained.commit
-        : accepted.commit;
-    const unchanged =
-      observation?.manual &&
-      evidence?.worktreeClean === true &&
-      evidence.idle !== false &&
-      !evidence.responseObserved &&
-      evidence.commit === verifiedCommit &&
-      pr.kind === 'found' &&
-      pr.commit === verifiedCommit &&
-      ['completed', 'idle'].includes(observation.status);
-    const ownerActive =
-      observation &&
-      !['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
-        observation.status
-      );
-    const matches = fresh || !!unchanged || (!observation?.manual && !ownerActive && cached);
-    if (
-      (pr.kind === 'found' && pr.manualRecovery) ||
-      (manualReplay(pr, commit, cached) && !observation?.manual)
-    )
+    const evaluated = assessPublicationEvidence(accepted, evidence, pr, retained, observation);
+    const { cached, commit, matches } = evaluated;
+    if (publicationNeedsManualRecovery(pr, commit, cached, observation))
       return {
         stage: 'ci' as const,
         commit: accepted.commit,
@@ -278,17 +298,16 @@ function readiness(
         activity: 'manual-recovery' as const,
         pr,
       };
-    if (!observation?.manual && !matches && publication && evidence?.migrationRequired) {
-      // Older installations already entered CI using legacy publication receipts.
-      // Retain that history and append migration after the current CI record.
-      const migration = yield* requestReconciliation(
-        store,
-        { ...publication, index: accepted.index },
-        evidence,
-        reconciliationLimit
-      );
-      if (migration) return migration;
-    }
+    const migration = yield* requestRetainedPublicationMigration(
+      store,
+      publication,
+      evidence,
+      accepted.index,
+      matches,
+      observation,
+      reconciliationLimit
+    );
+    if (migration) return migration;
     if (pr.kind === 'found' && (yield* repairAllowed(issues, intent, matches, pr))) {
       yield* dispatchRepair(store, execution, intent, accepted, evidence, pr, observation);
       return {
@@ -299,31 +318,136 @@ function readiness(
         pr,
       };
     }
-    const pending = maintenanceDelivery(pr, commit);
-    const result = pending ?? observedReadiness(pr, matches, commit);
-    if (
-      (matches || pending !== null) &&
-      !ownerActive &&
-      pr.kind === 'found' &&
-      !result.ready &&
-      !result.landed &&
-      !pr.manualRecovery
-    )
-      return {
-        ...result,
-        activity: 'waiting-for-ci' as const,
-        // The separate repair action takes over the slot for this failed comparison.
-        ...(pr.managedRebase && pr.ci?.failed && { active: false }),
-        // A retained ready publication ends the original interval. Its later rerun has no known start.
-        waitStartedAt:
-          pr.commit === accepted.commit &&
-          !observation?.manual &&
-          !(retained?.url === pr.url && retained.commit === pr.commit && retained.base === pr.base)
-            ? accepted.ciStartedAt
-            : undefined,
-      };
-    return result;
+    return projectCiDelivery(pr, evaluated, accepted, retained, observation);
   });
+}
+
+type ReadinessObservation = Extract<Observation, { kind: 'found' }>;
+
+function* requestRetainedPublicationMigration(
+  store: JobStore,
+  publication: StageRequest | null,
+  evidence: StageEvidence | null,
+  ciIndex: number,
+  matchesPublication: boolean,
+  observation: ReadinessObservation | undefined,
+  reconciliationLimit: number
+) {
+  if (observation?.manual || matchesPublication || !publication || !evidence?.migrationRequired)
+    return null;
+  // Older installations already entered CI using legacy publication receipts.
+  // Retain that history and append migration after the current CI record.
+  return yield* requestReconciliation(
+    store,
+    { ...publication, index: ciIndex },
+    evidence,
+    reconciliationLimit
+  );
+}
+
+function publicationNeedsManualRecovery(
+  pr: PullRequestObservation,
+  commit: string,
+  cached: boolean,
+  observation: ReadinessObservation | undefined
+) {
+  return (
+    (pr.kind === 'found' && pr.manualRecovery) ||
+    (manualReplay(pr, commit, cached) && !observation?.manual)
+  );
+}
+
+function assessPublicationEvidence(
+  accepted: StageRequest,
+  evidence: StageEvidence | null,
+  pr: PullRequestObservation,
+  retained: Control['prerequisite'],
+  observation: ReadinessObservation | undefined
+) {
+  const cached = retainedAssociation(retained, pr);
+  const fresh = publicationMatches(evidence, accepted, pr, !!observation?.manual);
+  // A fresh fully checked/reviewed/published state can update readiness after
+  // manual work. The accepted stage journal remains immutable and never rewinds.
+  const commit = fresh && evidence ? evidence.commit : accepted.commit;
+  const unchanged = unchangedManualPublication(accepted, evidence, pr, retained, observation);
+  const ownerActive =
+    observation &&
+    !['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(
+      observation.status
+    );
+  const matches = fresh || !!unchanged || (!observation?.manual && !ownerActive && cached);
+  return { cached, commit, matches, ownerActive };
+}
+
+function unchangedManualPublication(
+  accepted: StageRequest,
+  evidence: StageEvidence | null,
+  pr: PullRequestObservation,
+  retained: Control['prerequisite'],
+  observation: ReadinessObservation | undefined
+) {
+  const verifiedCommit =
+    pr.kind === 'found' && sameRetainedPublication(pr, retained)
+      ? retained.commit
+      : accepted.commit;
+  return (
+    observation?.manual &&
+    evidence?.worktreeClean === true &&
+    evidence.idle !== false &&
+    !evidence.responseObserved &&
+    evidence.commit === verifiedCommit &&
+    pr.kind === 'found' &&
+    pr.commit === verifiedCommit &&
+    ['completed', 'idle'].includes(observation.status)
+  );
+}
+
+function projectCiDelivery(
+  pr: PullRequestObservation,
+  { commit, matches, ownerActive }: ReturnType<typeof assessPublicationEvidence>,
+  accepted: StageRequest,
+  retained: Control['prerequisite'],
+  observation: ReadinessObservation | undefined
+) {
+  const pending = maintenanceDelivery(pr, commit);
+  const result = pending ?? observedReadiness(pr, matches, commit);
+  if (
+    (matches || pending !== null) &&
+    !ownerActive &&
+    pr.kind === 'found' &&
+    !result.ready &&
+    !result.landed &&
+    !pr.manualRecovery
+  )
+    return {
+      ...result,
+      activity: 'waiting-for-ci' as const,
+      // The separate repair action takes over the slot for this failed comparison.
+      ...(pr.managedRebase && pr.ci?.failed && { active: false }),
+      // A retained ready publication ends the original interval. Its later rerun has no known start.
+      waitStartedAt: originalCiWaitStart(accepted, pr, retained, observation),
+    };
+  return result;
+}
+
+function originalCiWaitStart(
+  accepted: StageRequest,
+  pr: Extract<PullRequestObservation, { kind: 'found' }>,
+  retained: Control['prerequisite'],
+  observation: ReadinessObservation | undefined
+) {
+  return pr.commit === accepted.commit &&
+    !observation?.manual &&
+    !(sameRetainedPublication(pr, retained) && retained.commit === pr.commit)
+    ? accepted.ciStartedAt
+    : undefined;
+}
+
+function sameRetainedPublication(
+  pr: Extract<PullRequestObservation, { kind: 'found' }>,
+  retained: Control['prerequisite']
+): retained is NonNullable<Control['prerequisite']> {
+  return retained?.url === pr.url && retained.base === pr.base;
 }
 
 function retainPublication(
@@ -467,18 +591,22 @@ function isReady(pr: PullRequestObservation) {
   return pr.kind === 'found' && pr.ready;
 }
 
-function reconcileStage(
-  store: JobStore,
-  execution: Execution,
-  issues: Issues,
-  intent: Intent,
-  waiting: StageRequest,
-  observation: Extract<Observation, { kind: 'found' }>,
-  time: Time,
-  continuation: ContinuationAdmission | undefined,
-  reconciliationLimit: number,
-  authority: Control
-) {
+type StageReconciliation = {
+  store: JobStore;
+  execution: Execution;
+  issues: Issues;
+  intent: Intent;
+  waiting: StageRequest;
+  observation: Extract<Observation, { kind: 'found' }>;
+  time: Time;
+  continuation: ContinuationAdmission | undefined;
+  reconciliationLimit: number;
+  authority: Control;
+};
+
+function reconcileStage(stage: StageReconciliation) {
+  const { store, execution, issues, intent, waiting, observation, time, reconciliationLimit } =
+    stage;
   return Effect.gen(function* () {
     const control = yield* controlForStage(store, waiting);
     if (
@@ -505,6 +633,13 @@ function reconcileStage(
         observation,
         reconciliationLimit
       );
+    return yield* reconcileDeliveredStage(stage);
+  });
+}
+
+function reconcileDeliveredStage(stage: StageReconciliation) {
+  const { store, execution, issues, intent, waiting, reconciliationLimit, authority } = stage;
+  return Effect.gen(function* () {
     yield* deliver(store, execution, intent, waiting);
     const observed = yield* execution.inspectStage(intent, waiting);
     const evidence = yield* associateStage(store, observed, waiting);
@@ -535,50 +670,112 @@ function reconcileStage(
         activity: 'manual-recovery' as const,
         progress: 'Unexpected comparison base; manual recovery required.',
       };
-    const verified = completedEvidence(evidence) ? evidence : null;
+    const receipt = yield* verifyStageReceipt(issues, intent, waiting, evidence);
+    if (receipt.kind !== 'verified')
+      return yield* reconcilePendingReceipt(stage, receipt, delivery);
+    return yield* advanceVerifiedReceipt(stage, receipt, delivery);
+  });
+}
+
+type ReceiptDecision =
+  | {
+      kind: 'verified';
+      evidence: StageEvidence;
+      publicationToRetain?: Extract<PullRequestObservation, { kind: 'found' }>;
+    }
+  | { kind: 'pending'; evidence: StageEvidence | null }
+  | { kind: 'publication-mismatch'; evidence: StageEvidence };
+
+function verifyStageReceipt(
+  issues: Issues,
+  intent: Intent,
+  waiting: StageRequest,
+  evidence: StageEvidence | null
+): Effect.Effect<ReceiptDecision, Unavailable> {
+  return Effect.gen(function* () {
+    if (!completedEvidence(evidence)) return { kind: 'pending', evidence };
+    if (waiting.stage !== 'publication' && waiting.stage !== 'babysitting')
+      return { kind: 'verified', evidence };
     const explicitPublication = Boolean(intent.actionId && waiting.stage === 'publication');
-    const publication =
-      verified && ['publication', 'babysitting'].includes(waiting.stage)
-        ? yield* issues.pullRequest(intent, explicitPublication ? 'comparison' : undefined)
-        : null;
-    const publicationValid =
-      !publication || matchingPublication(publication, verified, explicitPublication);
-    if (!verified || !publicationValid) {
-      if (waiting.stage === 'babysitting') {
-        const reconciled = yield* terminalCI(store, issues, intent, waiting, observation, evidence);
-        if (reconciled) return reconciled;
-      }
-      const reconciliation = yield* requestReconciliation(
+    const publication = yield* issues.pullRequest(
+      intent,
+      explicitPublication ? 'comparison' : undefined
+    );
+    if (!matchingPublication(publication, evidence, explicitPublication))
+      return { kind: 'publication-mismatch', evidence };
+    return {
+      kind: 'verified',
+      evidence,
+      publicationToRetain: explicitPublication ? publication : undefined,
+    };
+  });
+}
+
+function reconcilePendingReceipt(
+  {
+    store,
+    execution,
+    issues,
+    intent,
+    waiting,
+    observation,
+    time,
+    reconciliationLimit,
+  }: StageReconciliation,
+  receipt: Exclude<ReceiptDecision, { kind: 'verified' }>,
+  delivery: Delivery
+) {
+  return Effect.gen(function* () {
+    if (waiting.stage === 'babysitting') {
+      const reconciled = yield* terminalCI(
         store,
-        waiting,
-        verified && !publicationValid
-          ? { ...verified, rejection: { kind: 'publication-mismatch' as const } }
-          : evidence,
-        reconciliationLimit
-      );
-      if (reconciliation) return reconciliation;
-      return yield* pendingDelivery(
-        store,
-        execution,
         issues,
         intent,
         waiting,
         observation,
-        time,
-        evidence,
-        delivery
+        receipt.evidence
       );
+      if (reconciled) return reconciled;
     }
+    const reconciliation = yield* requestReconciliation(
+      store,
+      waiting,
+      receipt.kind === 'publication-mismatch'
+        ? { ...receipt.evidence, rejection: { kind: 'publication-mismatch' } }
+        : receipt.evidence,
+      reconciliationLimit
+    );
+    if (reconciliation) return reconciliation;
+    return yield* pendingDelivery(
+      store,
+      execution,
+      issues,
+      intent,
+      waiting,
+      observation,
+      time,
+      receipt.evidence,
+      delivery
+    );
+  });
+}
+
+function advanceVerifiedReceipt(
+  { store, execution, issues, intent, waiting, time, continuation }: StageReconciliation,
+  { evidence, publicationToRetain }: Extract<ReceiptDecision, { kind: 'verified' }>,
+  delivery: Delivery
+) {
+  return Effect.gen(function* () {
     // This run has conclusively finished. A pending journal or descendant
     // recovery keeps the receipt unaccepted, without occupying another worker slot.
-    if (!(yield* acceptReplayRepair(issues, intent, waiting, verified)))
+    if (!(yield* acceptReplayRepair(issues, intent, waiting, evidence)))
       return { ...delivery, active: false };
-    if (!(yield* continuationAllowed(intent, waiting, verified, continuation)))
+    if (!(yield* continuationAllowed(intent, waiting, evidence, continuation)))
       return { ...delivery, active: false };
-    if (explicitPublication && publication?.kind === 'found') {
+    if (publicationToRetain) {
       const { basePullRequest, prBase, branch } = intent;
-      const { number, commit } = publication;
-      const retained = yield* retainPublication(store, publication);
+      const { number, commit } = publicationToRetain;
+      const retained = yield* retainPublication(store, publicationToRetain);
       if (retained && basePullRequest && prBase && number && issues.registerStack)
         yield* issues
           .registerStack({
@@ -587,7 +784,7 @@ function reconcileStage(
           })
           .pipe(Effect.ignore);
     }
-    return yield* advance(store, execution, issues, intent, waiting, verified, time);
+    return yield* advance(store, execution, issues, intent, waiting, evidence, time);
   });
 }
 
@@ -708,24 +905,13 @@ function suspension(
     const repaired = yield* adoptManualRepair(store, waiting, observation, control);
     if (repaired) return adoptedDelivery(repaired, observation);
     if (observation.question) {
-      const changed = changedPark(control, waiting, observation.question);
-      const run = retainedRunOrder(observation.run);
-      if (changed || replacesRunOrder(control.parked?.run, run))
-        yield* store.saveControl({
-          ...control,
-          revision: control.revision + 1,
-          parked: {
-            index: waiting.index,
-            run,
-            question: {
-              ...observation.question,
-              startedAt:
-                observation.question.startedAt ??
-                (changed ? undefined : control.parked?.question.startedAt),
-            },
-            closed: changed ? undefined : control.parked?.closed,
-          },
-        });
+      const update = controlForObservedQuestion(
+        control,
+        waiting,
+        observation.question,
+        observation.run
+      );
+      if (update) yield* store.saveControl(update);
       return {
         stage: waiting.stage,
         commit: waiting.commit,
@@ -752,6 +938,32 @@ function suspension(
     return undefined;
   });
 }
+
+function controlForObservedQuestion(
+  control: Control,
+  waiting: StageRequest,
+  question: NonNullable<Extract<Observation, { kind: 'found' }>['question']>,
+  observedRun: ObservedRun | undefined
+): Control | undefined {
+  const changed = changedPark(control, waiting, question);
+  const run = retainedRunOrder(observedRun);
+  if (!changed && !replacesRunOrder(control.parked?.run, run)) return undefined;
+  const previousPark = changed ? undefined : control.parked;
+  return {
+    ...control,
+    revision: control.revision + 1,
+    parked: {
+      index: waiting.index,
+      run,
+      question: {
+        ...question,
+        startedAt: question.startedAt ?? previousPark?.question.startedAt,
+      },
+      closed: previousPark?.closed,
+    },
+  };
+}
+
 function completedEvidence(evidence: StageEvidence | null): evidence is StageEvidence {
   return evidence?.accepted === true;
 }

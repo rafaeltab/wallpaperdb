@@ -31,6 +31,24 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
 
   const records = input.actionPlan ?? [];
   const active = records.filter((record) => record.state !== 'failed');
+  const inputError = validateActionInputs(additions, records, active, input);
+  if (inputError) return inputError;
+
+  const evidence = indexActionEvidence(active, additions, input);
+  return (
+    validateActionDependencies(additions, evidence.graph) ??
+    validateImplementationSources(additions, evidence)
+  );
+}
+
+type ProposedActions = NonNullable<Proposal['additions']>;
+
+function validateActionInputs(
+  additions: ProposedActions,
+  records: readonly ActionRecord[],
+  active: readonly ActionRecord[],
+  input: PlanningInput
+) {
   const ids = new Set(records.map(({ action }) => action.id));
   const owned = new Set([
     ...active
@@ -40,29 +58,51 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
     ...(input.admissions ?? []),
   ]);
   for (const action of additions) {
-    if (action.kind !== 'implement' && action.kind !== 'rebase')
-      return 'Factory does not authorize that action type';
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(action.id) || ids.has(action.id))
-      return 'Invalid or duplicate action ID';
-    if (!action.reason.trim() || action.reason.length > 16000)
-      return 'Missing or invalid rationale';
+    const headerError = validateActionHeader(action, ids);
+    if (headerError) return headerError;
     if (action.kind === 'implement') {
-      if (!Number.isSafeInteger(action.issue) || action.issue < 1 || owned.has(action.issue))
-        return 'Invalid or already owned implementation issue';
-      if (!validBase(action, input)) return 'Unknown or ineligible implementation base';
+      const error = validateImplementationInput(action, owned, input);
+      if (error) return error;
       owned.add(action.issue);
     } else {
-      if (
-        !validPull(action.topic, action.dependsOn, input) ||
-        (action.destination.kind === 'branch'
-          ? !validBranchName(action.destination.branch)
-          : !validPull(action.destination, action.dependsOn, input))
-      )
-        return 'Unknown or invalid rebase input';
+      if (!validRebaseInput(action, input)) return 'Unknown or invalid rebase input';
     }
     ids.add(action.id);
   }
+  return undefined;
+}
 
+function validateActionHeader(action: PlanAction, ids: ReadonlySet<string>) {
+  if (action.kind !== 'implement' && action.kind !== 'rebase')
+    return 'Factory does not authorize that action type';
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(action.id) || ids.has(action.id))
+    return 'Invalid or duplicate action ID';
+  if (!action.reason.trim() || action.reason.length > 16000) return 'Missing or invalid rationale';
+  return undefined;
+}
+
+function validateImplementationInput(
+  action: ImplementationAction,
+  owned: ReadonlySet<number>,
+  input: PlanningInput
+) {
+  if (!Number.isSafeInteger(action.issue) || action.issue < 1 || owned.has(action.issue))
+    return 'Invalid or already owned implementation issue';
+  return validBase(action, input) ? undefined : 'Unknown or ineligible implementation base';
+}
+
+function validRebaseInput(action: RebaseAction, input: PlanningInput) {
+  if (!validPull(action.topic, action.dependsOn, input)) return false;
+  return action.destination.kind === 'branch'
+    ? validBranchName(action.destination.branch)
+    : validPull(action.destination, action.dependsOn, input);
+}
+
+function indexActionEvidence(
+  active: readonly ActionRecord[],
+  additions: ProposedActions,
+  input: PlanningInput
+) {
   const graph = new Map(
     [...active.map(({ action }) => action), ...additions].map((a) => [a.id, a])
   );
@@ -85,52 +125,85 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
     if (isImplementation(action) && !published.has(action.id))
       unfinished.set(action.issue, action.id);
   }
+  return { graph, published, pullsByIssue, unfinished };
+}
+
+type ActionEvidence = ReturnType<typeof indexActionEvidence>;
+
+function validateActionDependencies(additions: ProposedActions, graph: ActionEvidence['graph']) {
   for (const action of additions) {
     if (new Set(action.dependsOn).size !== action.dependsOn.length)
       return 'Duplicate action dependency';
     if (action.dependsOn.some((id) => !graph.has(id))) return 'Unknown action dependency';
   }
   if (cyclic(graph)) return 'Cyclic action dependencies';
+  return undefined;
+}
+
+function validateImplementationSources(additions: ProposedActions, evidence: ActionEvidence) {
   for (const action of additions) {
-    if (
-      action.kind === 'implement' &&
-      action.dependsOn.some((id) => graph.get(id)?.kind === 'implement')
-    )
+    if (action.kind !== 'implement') continue;
+    if (action.dependsOn.some((id) => evidence.graph.get(id)?.kind === 'implement'))
       return 'Direct implementation dependencies are forbidden';
-    if (action.kind === 'implement' && action.base.kind === 'action') {
-      const { id, issue } = action.base;
-      const producer = owningRebase(graph, id);
-      if (!action.dependsOn.includes(id) || !producer)
-        return 'An implementation action base must reference a rebase, conflict resolution or CI repair dependency';
-      const result = published.get(id);
-      if (result && !changedRebase(result) && graph.get(id)?.kind !== 'ci-repair')
-        return unchangedRebaseBaseReason;
-      const topic = originalTopic(producer.topic, graph);
-      if (topic.kind === 'action') {
-        const owner = graph.get(topic.id);
-        if (owner?.kind !== 'implement') return 'Unknown implementation base topic';
-        if (owner.issue !== issue) return 'Implementation base names the wrong topic issue';
-      }
-      if (topic.kind === 'pr') {
-        const pulls = pullsByIssue.get(issue);
-        if (pulls?.size !== 1 || !pulls.has(topic.pr))
-          return 'Implementation base names the wrong topic issue';
-      }
-      const included = includedIssues(action);
-      if (
-        included.some((number) => !unfinished.has(number) && pullsByIssue.get(number)?.size !== 1)
-      )
-        return 'Included issue lacks a publication or action predecessor';
-      const required = included.flatMap((number) => {
-        const implementation = unfinished.get(number);
-        return implementation ? [implementation] : [];
-      });
-      if (required.length) {
-        const suppliers = supplyingImplementations(producer, graph);
-        if (required.some((implementation) => !suppliers.has(implementation)))
-          return 'Unfinished included implementation is missing from rebase dependencies';
-      }
-    }
+    if (action.base.kind !== 'action') continue;
+    const error = validateActionBase(action, action.base, evidence);
+    if (error) return error;
+  }
+  return undefined;
+}
+
+function validateActionBase(
+  action: ImplementationAction,
+  { id, issue }: Extract<ImplementationAction['base'], { kind: 'action' }>,
+  evidence: ActionEvidence
+) {
+  const { graph, published } = evidence;
+  const producer = owningRebase(graph, id);
+  if (!action.dependsOn.includes(id) || !producer)
+    return 'An implementation action base must reference a rebase, conflict resolution or CI repair dependency';
+  const result = published.get(id);
+  if (result && !changedRebase(result) && graph.get(id)?.kind !== 'ci-repair')
+    return unchangedRebaseBaseReason;
+  const topic = originalTopic(producer.topic, graph);
+  return (
+    topicAuthorityError(topic, issue, evidence) ?? includedSourceError(action, producer, evidence)
+  );
+}
+
+function topicAuthorityError(
+  topic: PullInput,
+  issue: number,
+  { graph, pullsByIssue }: ActionEvidence
+) {
+  if (topic.kind === 'action') {
+    const owner = graph.get(topic.id);
+    if (owner?.kind !== 'implement') return 'Unknown implementation base topic';
+    if (owner.issue !== issue) return 'Implementation base names the wrong topic issue';
+  }
+  if (topic.kind === 'pr') {
+    const pulls = pullsByIssue.get(issue);
+    if (pulls?.size !== 1 || !pulls.has(topic.pr))
+      return 'Implementation base names the wrong topic issue';
+  }
+  return undefined;
+}
+
+function includedSourceError(
+  action: ImplementationAction,
+  producer: RebaseAction,
+  { graph, unfinished, pullsByIssue }: ActionEvidence
+) {
+  const included = includedIssues(action);
+  if (included.some((issue) => !unfinished.has(issue) && pullsByIssue.get(issue)?.size !== 1))
+    return 'Included issue lacks a publication or action predecessor';
+  const required = included.flatMap((issue) => {
+    const implementation = unfinished.get(issue);
+    return implementation ? [implementation] : [];
+  });
+  if (required.length) {
+    const suppliers = supplyingImplementations(producer, graph);
+    if (required.some((implementation) => !suppliers.has(implementation)))
+      return 'Unfinished included implementation is missing from rebase dependencies';
   }
   return undefined;
 }
@@ -202,9 +275,8 @@ function validPull(reference: PullInput, dependsOn: readonly string[], input: Pl
         ({ pr, commit }) => pr === reference.pr && commit === reference.head
       ) ||
       input.actionPlan?.some(
-        ({ state, ...record }) =>
-          state === 'published' &&
-          'result' in record &&
+        (record) =>
+          record.state === 'published' &&
           record.result.pr === reference.pr &&
           record.result.head === reference.head
       ))

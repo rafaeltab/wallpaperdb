@@ -3,9 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Checks } from '../src/canvas/presentation.js';
 import { expect, it } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot, type WorkItem } from '../../src/http/index.js';
-import { related } from '../src/canvas/model.js';
 import { createCanvasProjection } from '../src/canvas/view-model.js';
-import { canvasLayout } from '../src/canvas/geometry.js';
+import { canvasLayout, relationshipHighlights } from '../src/canvas/geometry.js';
 import { scenarioBoard } from './fixtures/canvas/board.js';
 function layout(board: FactoryV2Snapshot, collapsed: Set<string>) {
   return canvasLayout(createCanvasProjection()(board), {
@@ -29,6 +28,56 @@ async function sample() {
     await app.close();
   }
 }
+
+const walkedEdges = ['4-0', '1-0', '3-0', '2-1', '6-4', '0-9'];
+it.each([
+  {
+    mode: 'direct',
+    prerequisites: [1, 3],
+    dependants: [],
+    related: [1, 3, 0],
+    highlightedParents: [0, 1],
+    activeEdges: ['4-0'],
+  },
+  {
+    mode: 'transitive',
+    prerequisites: [3, 2, 6],
+    dependants: [],
+    related: [3, 2, 6, 0],
+    highlightedParents: [0],
+    activeEdges: walkedEdges,
+  },
+  {
+    mode: 'all',
+    prerequisites: [1, 3, 2, 6],
+    dependants: [9],
+    related: [1, 3, 2, 6, 9, 0],
+    highlightedParents: [0, 1, 9],
+    activeEdges: walkedEdges,
+  },
+] as const)('projects ordered parent highlights in $mode mode', ({ mode, ...expected }) => {
+  const highlights = relationshipHighlights(
+    0,
+    [
+      { source: 4, target: 0 },
+      { source: 6, target: 4 },
+    ],
+    { 0: 9, 1: 0, 2: 1, 3: 0, 8: 9 },
+    [0, 1, 9],
+    mode,
+    'both',
+    [4]
+  );
+
+  expect({
+    prerequisites: [...highlights.prerequisites],
+    dependants: [...highlights.dependants],
+    related: [...highlights.related],
+    highlightedParents: [...highlights.highlightedParents],
+    activeEdges: [...highlights.activeEdges],
+  }).toEqual(expected);
+});
+
 it('distinguishes unavailable priority and size ranks from known unmarked fields', async () => {
   const seed = await sample();
   const template = seed.entities.issues['issue:1001'];
@@ -147,8 +196,6 @@ it('places each authoritative work item once and stacks tip above base', async (
     (i) => i.subject.kind === 'issue' && i.subject.issueId === 'issue:1007'
   );
   if (!blocked) throw new Error('Expected blocked candidate');
-  expect([...related(board, blocked, 'prerequisites')]).toEqual(['item:1002']);
-  expect(related(board, blocked, 'prerequisites').has(blocked.id)).toBe(false);
   expect(graph.connections).toContainEqual({
     source: graph.boxes.find((b) => b.item.item.id === 'item:1002')?.id,
     target: graph.boxes.find((b) => b.item.item.id === blocked.id)?.id,
@@ -164,6 +211,79 @@ it('retains external dependency anchors when parent groups collapse', async () =
   expect(graph.groups.find((g) => g.key === planned.key)?.collapsed).toBe(true);
   expect(graph.routingConnections.length).toBeGreaterThan(0);
   expect(graph.aggregateNodes.length).toBeGreaterThan(0);
+});
+it('routes a dependency from a hidden nested parent through collapsed group headings', async () => {
+  const seed = await sample();
+  const scenario = scenarioBoard(seed, {
+    items: [
+      { id: 30, parent: 20, stage: 'planned', status: 'Planned', deps: [] },
+      { id: 40, stage: 'planned', status: 'Planned', deps: [20] },
+    ],
+    metadata: Object.fromEntries(
+      [10, 20, 30, 40].map((number) => [
+        number,
+        {
+          number,
+          title: `Issue ${number}`,
+          url: `https://github.com/rafaeltab/wallpaperdb/issues/${number}`,
+          labels: [],
+          priority: null,
+          size: null,
+        },
+      ])
+    ),
+    parentIds: [10, 20],
+    parentOf: { 20: 10, 30: 20 },
+    stackSpecs: [],
+    synthetic: true,
+  });
+  const { factory } = scenario.meta;
+  const model = createCanvasProjection()({
+    ...scenario,
+    meta: {
+      ...scenario.meta,
+      factory: {
+        ...factory,
+        concurrency: { ...factory.concurrency, occupied: 0 },
+        admission: { ...factory.admission, consumed: 0 },
+      },
+    },
+    entities: {
+      ...scenario.entities,
+      jobs: {},
+      threads: {},
+      maintenance: {},
+      actions: Object.fromEntries(factory.actionIds.map((id) => [id, seed.entities.actions[id]])),
+    },
+  });
+  const outer = model.parentIds.find((id) => model.metadata[id].number === 10);
+  const nested = model.parentIds.find((id) => model.metadata[id].number === 20);
+  const target = model.items.find((item) => item.item.id === 'item:visual-40');
+  if (outer === undefined || nested === undefined || !target)
+    throw new Error('Expected both parents and the dependant card');
+
+  const outerKey = `planned-${outer}`;
+  const unparentedKey = 'planned-none';
+  const graph = canvasLayout(model, {
+    collapsed: new Set([outerKey, unparentedKey]),
+    titleMode: 'ellipsis',
+    expandedNames: new Set(),
+  });
+  const headingAnchor = (key: string) => {
+    const heading = graph.groups.find((group) => group.key === key);
+    if (!heading?.collapsed) throw new Error(`Missing collapsed heading for ${key}`);
+    const anchor = graph.aggregateNodes.find(
+      (node) => node.x === heading.x && node.y === heading.y
+    );
+    if (!anchor) throw new Error(`Missing routing anchor for ${key}`);
+    return anchor.id;
+  };
+  const sourceAnchor = headingAnchor(outerKey);
+  const targetAnchor = headingAnchor(unparentedKey);
+  expect(graph.routingConnections).toEqual([{ source: sourceAnchor, target: targetAnchor }]);
+  expect(graph.routeRelationships.get(`${sourceAnchor}-${targetAnchor}`)).toEqual([
+    { source: nested, target: target.id },
+  ]);
 });
 it('routes around an intervening card and ends its arrow on the prerequisite', () => {
   const graph = routeCanvas(
@@ -203,14 +323,24 @@ it('packs sibling issues into two lanes inside their parent namespace', async ()
   expect(Math.abs(left.x - right.x)).toBeGreaterThanOrEqual(left.width);
 });
 it('highlights verified PR-base relationships in the selected direction', async () => {
-  const board = await sample();
-  expect([...related(board, board.entities.items['item:1004'], 'prerequisites')]).toEqual([
-    'item:1003',
-  ]);
-  expect([...related(board, board.entities.items['item:1003'], 'dependants')]).toEqual([
-    'item:1004',
-  ]);
-  expect(related(board, board.entities.items['item:1004'], 'dependants').size).toBe(0);
+  const model = createCanvasProjection()(await sample());
+  const base = model.items.find((item) => item.item.id === 'item:1003');
+  const tip = model.items.find((item) => item.item.id === 'item:1004');
+  if (!base || !tip) throw new Error('Expected both PR cards');
+  const highlights = (active: number, direction: 'prerequisites' | 'dependants') =>
+    relationshipHighlights(
+      active,
+      model.selectionConnections ?? model.connections,
+      model.parentOf,
+      model.parentIds,
+      'direct',
+      direction,
+      model.selectionContextIds
+    );
+
+  expect(highlights(tip.id, 'prerequisites').related).toEqual(new Set([base.id, tip.id]));
+  expect(highlights(base.id, 'dependants').related).toEqual(new Set([base.id, tip.id]));
+  expect(highlights(tip.id, 'dependants').related).toEqual(new Set([tip.id]));
 });
 
 it('keeps opaque work identities stable across snapshots and separate from displayed GitHub numbers', async () => {
@@ -256,6 +386,53 @@ it('does not let cyclic parent context hide authoritative work items', async () 
   };
   const graph = layout(board, new Set());
   expect(graph.boxes).toHaveLength(Object.keys(board.entities.items).length);
+});
+
+it('keeps an existing selection identity when it becomes a parent context', async () => {
+  const seed = await sample();
+  const relation = Object.values(seed.entities.relationships).find(
+    (edge) => edge.kind === 'parent'
+  );
+  const prerequisite = Object.values(seed.entities.relationships).find(
+    (edge) => edge.kind === 'prerequisite'
+  );
+  if (!relation || !prerequisite) throw new Error('Expected parent and prerequisite relations');
+  const hidden = 'issue:9998' as const;
+  const board = {
+    ...seed,
+    entities: {
+      ...seed.entities,
+      relationships: {
+        [relation.id]: { ...relation, childIssueId: hidden },
+        [prerequisite.id]: {
+          ...prerequisite,
+          prerequisiteIssueId: hidden,
+          dependantIssueId: 'issue:1001' as const,
+        },
+      },
+    },
+  };
+  const project = createCanvasProjection();
+  const first = project(board);
+  const youngerChild = {
+    ...relation,
+    id: 'relationship:new-child' as const,
+    childIssueId: 'issue:9999' as const,
+    parentIssueId: hidden,
+  };
+  const next = project({
+    ...board,
+    entities: {
+      ...board.entities,
+      relationships: { ...board.entities.relationships, [youngerChild.id]: youngerChild },
+    },
+  });
+  expect(next.parentIds).toHaveLength(2);
+  expect(first.selectionContextIds).toHaveLength(1);
+  expect(next.parentIds[0]).toBe(first.parentIds[0]);
+  expect(next.parentOf[next.parentIds[1]]).toBe(first.parentIds[0]);
+  expect(next.parentIds[1]).toBe(first.selectionContextIds?.[0]);
+  expect(next.items.map(({ id }) => id)).toEqual(first.items.map(({ id }) => id));
 });
 
 it('uses PR ancestry for selection while stack ordering supplies its visual connection', async () => {
@@ -454,7 +631,10 @@ it.each(['expanded', 'target collapsed', 'all collapsed'])(
       next = graph.panels.find((p) => p.key === 'stack:s4');
     if (!target || !next) throw new Error('Expected packed target and following panel');
     expect(next.x).toBe(target.x);
-    expect(next.y).toBeGreaterThanOrEqual(target.y + target.height + 20);
+    expect(next.y - target.y - target.height).toBe(52);
+    expect(target.rows.map((row) => row.item.pr)).toEqual(
+      visibility === 'expanded' ? [13, 12] : []
+    );
     const routes = routeLayout(graph);
     expect(routes).toHaveLength(2);
     expect(routes.every((route) => !route.failed)).toBe(true);
@@ -506,10 +686,20 @@ it('displays a cyclic prerequisite component beside another dependency chain', a
     },
   };
   const graph = layout(board, new Set());
-  expect(new Set(graph.boxes.map((box) => box.item.item.id))).toEqual(new Set(Object.keys(items)));
   expect(
-    graph.boxes.every((box) => [box.x, box.y, box.width, box.height].every(Number.isFinite))
-  ).toBe(true);
+    graph.boxes.map(({ item, x, y, width, height }) => ({
+      id: item.item.id,
+      x,
+      y,
+      width,
+      height,
+    }))
+  ).toEqual([
+    { id: 'item:1002', x: 44, y: 250, width: 384, height: 82 },
+    { id: 'item:1001', x: 44, y: 108, width: 384, height: 82 },
+    { id: 'item:1005', x: 468, y: 250, width: 384, height: 82 },
+    { id: 'item:1007', x: 468, y: 108, width: 384, height: 82 },
+  ]);
 });
 
 it.each([

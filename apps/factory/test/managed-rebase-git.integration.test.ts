@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Deferred, Effect, Fiber } from 'effect';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { gitRebaseSource } from '../src/adapters/git/index.js';
@@ -146,6 +146,17 @@ it('retains the old fork point when the parent PR has already been rebased', asy
   expect(await git(['diff', '--name-only', parent.head, child.head])).toBe('topic');
 });
 
+it('does not pin a fork point when the possible old bases diverged', async () => {
+  const { git, boundary, onto, source } = await repository();
+  await git(['switch', 'topic']);
+  await git(['merge', '--no-ff', '--no-edit', onto]);
+  const head = await git(['rev-parse', 'HEAD']);
+
+  const result = await Effect.runPromise(source.boundary(head, [boundary, onto]));
+
+  expect(result).toBeUndefined();
+});
+
 rebaseSourceContract(async () => {
   const { git, boundary, expectedHead, onto, commit, source } = await repository();
   return {
@@ -279,6 +290,49 @@ it('preserves a non-linear topic with merge-only edits for reconciliation', asyn
   });
   expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(expectedHead);
   expect(await git(['show', 'topic:merge-only'])).toBe('merge-only');
+});
+
+it('preserves the setup failure and removes a temporary directory before worktree registration', async () => {
+  const { git, source, project, boundary, expectedHead, onto } = await repository();
+  const checkoutFile = join(project, 'main');
+  await writeFile(checkoutFile, 'local operator changes');
+  const registered = await git(['worktree', 'list', '--porcelain']);
+  const setupError = Object.assign(new Error('Could not register worktree: permission denied'), {
+    code: 128,
+  });
+  let temporaryDirectory: string | undefined;
+  const original = commands.run;
+  const spy = vi.spyOn(commands, 'run').mockImplementation(async (...args) => {
+    const [executable, [command, operation, flag, worktree]] = args;
+    if (
+      executable === 'git' &&
+      command === 'worktree' &&
+      operation === 'add' &&
+      flag === '--detach'
+    ) {
+      temporaryDirectory = dirname(worktree);
+      throw setupError;
+    }
+    return original(...args);
+  });
+
+  try {
+    const failure = await Effect.runPromise(
+      Effect.flip(source.replay({ boundary, expectedHead, onto }))
+    );
+    expect(failure.operation).toBe('replay-topic');
+    expect(failure.cause).toBe(setupError);
+    if (!temporaryDirectory) throw new Error('Expected replay worktree path');
+    await expect(access(temporaryDirectory)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await git(['worktree', 'list', '--porcelain'])).toBe(registered);
+    expect(await git(['branch', '--show-current'])).toBe('main');
+    expect(await git(['rev-parse', 'HEAD', 'topic'])).toBe(`${onto}\n${expectedHead}`);
+    expect(await readFile(checkoutFile, 'utf8')).toBe('local operator changes');
+    expect(await Effect.runPromise(source.remoteHead('topic'))).toBe(expectedHead);
+  } finally {
+    spy.mockRestore();
+    if (temporaryDirectory) await rm(temporaryDirectory, { recursive: true, force: true });
+  }
 });
 
 it('waits for the owned worktree cleanup when replay is interrupted', async () => {

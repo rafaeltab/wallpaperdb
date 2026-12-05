@@ -124,6 +124,262 @@ function rounded(points: Point[]) {
   const last = points[points.length - 1];
   return `${d} L${last.x},${last.y}`;
 }
+type Obstacle = { x: number; y: number; right: number; bottom: number };
+type Bounds = { ox: number; oy: number; rx: number; by: number };
+type Range = { min: number; max: number };
+type OccupiedLines = ReadonlyMap<string, readonly Range[]>;
+type Grid = { xs: number[]; ys: number[]; cols: number; rows: number };
+
+function routeGrid(
+  bounds: Bounds,
+  obstacles: readonly Obstacle[],
+  occupiedLines: OccupiedLines,
+  start: Point,
+  end: Point
+): Grid {
+  const { ox, oy, rx, by } = bounds;
+  // Compress empty distances into one step. Cost still uses real pixels, so long detours remain expensive.
+  const xx = new Set([ox, rx, start.x, end.x]),
+    yy = new Set([oy, by, start.y, end.y]);
+  for (const n of obstacles) {
+    for (const x of [n.x - 4, n.x, n.right, n.right + 4]) if (x >= ox && x <= rx) xx.add(x);
+    for (const y of [n.y - 4, n.y, n.bottom, n.bottom + 4]) if (y >= oy && y <= by) yy.add(y);
+  }
+  addOccupiedLanes(bounds, occupiedLines, xx, yy);
+  addGapMidpoints(xx);
+  addGapMidpoints(yy);
+  const xs = [...xx].sort((a, b) => a - b);
+  const ys = [...yy].sort((a, b) => a - b);
+  return { xs, ys, cols: xs.length, rows: ys.length };
+}
+
+function addOccupiedLanes(
+  bounds: Bounds,
+  occupiedLines: OccupiedLines,
+  xx: Set<number>,
+  yy: Set<number>
+) {
+  const { ox, oy, rx, by } = bounds;
+  // Give each used axis nearby parallel lanes. Perpendicular crossings remain available.
+  for (const [key, ranges] of occupiedLines) {
+    const horizontal = key.startsWith('h:'),
+      axis = Number(key.slice(2));
+    const low = horizontal ? oy : ox,
+      high = horizontal ? by : rx;
+    if (
+      axis < low - 8 ||
+      axis > high + 8 ||
+      !ranges.some((r) => r.max >= (horizontal ? ox : oy) && r.min <= (horizontal ? rx : by))
+    )
+      continue;
+    const longRun = ranges.some((r) => r.max - r.min >= 48);
+    for (const lane of longRun ? [axis - 14, axis - 8, axis + 8, axis + 14] : [axis - 8, axis + 8])
+      if (lane >= low && lane <= high) (horizontal ? yy : xx).add(lane);
+  }
+}
+
+function addGapMidpoints(axes: Set<number>) {
+  // Compact gaps need a middle lane when their outer lanes are already occupied.
+  const values = [...axes].sort((a, b) => a - b);
+  for (let i = 1; i < values.length; i++) {
+    const gap = values[i] - values[i - 1];
+    if (gap >= 8 && gap <= 160) axes.add((values[i] + values[i - 1]) / 2);
+  }
+}
+
+function blockedCells({ xs, ys, cols, rows }: Grid, obstacles: readonly Obstacle[]) {
+  const cell = (x: number, y: number) => y * cols + x;
+  const blocked = new Uint8Array(cols * rows);
+  for (const n of obstacles)
+    for (let y = lowerBound(ys, n.y); y < rows && ys[y] <= n.bottom; y++) {
+      const first = lowerBound(xs, n.x),
+        last = lowerBound(xs, n.right);
+      // The original obstacle test includes both boundaries.
+      const until = last < cols && xs[last] === n.right ? last + 1 : last;
+      blocked.fill(1, cell(first, y), cell(until, y));
+    }
+  return blocked;
+}
+
+function parallelCrowding({ xs, ys, cols, rows }: Grid, occupiedLines: OccupiedLines) {
+  // Prefer breathing room along parallel runs, without penalizing crossings or short port fans.
+  const horizontalCrowding = new Float64Array(cols * rows),
+    verticalCrowding = new Float64Array(cols * rows);
+  for (const [key, ranges] of occupiedLines) {
+    const horizontal = key.startsWith('h:'),
+      axis = Number(key.slice(2));
+    const across = horizontal ? ys : xs,
+      along = horizontal ? xs : ys,
+      crowding = horizontal ? horizontalCrowding : verticalCrowding;
+    addLineCrowding(across, along, crowding, axis, ranges, horizontal, cols);
+  }
+  return { horizontalCrowding, verticalCrowding };
+}
+
+function addLineCrowding(
+  across: number[],
+  along: number[],
+  crowding: Float64Array,
+  axis: number,
+  ranges: readonly Range[],
+  horizontal: boolean,
+  cols: number
+) {
+  for (let i = lowerBound(across, axis - 14); i < across.length && across[i] < axis + 14; i++) {
+    const distance = Math.abs(across[i] - axis);
+    if (distance < 1e-6) continue;
+    const strength = 3 * (1 - distance / 14) ** 2;
+    for (const range of ranges) {
+      const length = range.max - range.min;
+      if (length < 48) continue;
+      // A capped cost encourages using nearby space before considering a long detour.
+      const weight = (strength * Math.min(80, length)) / length;
+      for (
+        let j = Math.max(0, lowerBound(along, range.min) - 1);
+        j < along.length - 1 && along[j] < range.max;
+        j++
+      ) {
+        const shared = Math.max(
+          0,
+          Math.min(along[j + 1], range.max) - Math.max(along[j], range.min)
+        );
+        crowding[horizontal ? i * cols + j : j * cols + i] += shared * weight;
+      }
+    }
+  }
+}
+
+function segmentOverlaps({ xs, ys, cols, rows }: Grid, occupiedLines: OccupiedLines) {
+  const cell = (x: number, y: number) => y * cols + x;
+  // Occupied runs stay fixed throughout this search. Only segments on an
+  // occupied axis can overlap. Sum ranges in their original order before
+  // applying the same tolerance as the point-wise overlap calculation.
+  const horizontalOverlap = new Uint8Array(cols * rows),
+    verticalOverlap = new Uint8Array(cols * rows),
+    segmentOverlap = new Float64Array(Math.max(cols, rows));
+  for (const [key, ranges] of occupiedLines) {
+    const horizontal = key.startsWith('h:'),
+      axis = Number(key.slice(2)),
+      across = horizontal ? ys : xs,
+      along = horizontal ? xs : ys,
+      i = lowerBound(across, axis);
+    if (across[i] !== axis) continue;
+    segmentOverlap.fill(0, 0, along.length - 1);
+    for (const range of ranges)
+      for (
+        let j = Math.max(0, lowerBound(along, range.min) - 1);
+        j < along.length - 1 && along[j] < range.max;
+        j++
+      )
+        segmentOverlap[j] += Math.max(
+          0,
+          Math.min(along[j + 1], range.max) - Math.max(along[j], range.min)
+        );
+    const overlap = horizontal ? horizontalOverlap : verticalOverlap;
+    for (let j = 0; j < along.length - 1; j++)
+      if (segmentOverlap[j] > 1e-6) overlap[horizontal ? cell(j, i) : cell(i, j)] = 1;
+  }
+  return { horizontalOverlap, verticalOverlap };
+}
+
+function routeMoves(
+  cols: number,
+  { horizontalOverlap, verticalOverlap }: ReturnType<typeof segmentOverlaps>,
+  { horizontalCrowding, verticalCrowding }: ReturnType<typeof parallelCrowding>
+) {
+  function move(dx: number, dy: number, overlap: Uint8Array, crowding: Float64Array) {
+    const cellOffset = dy * cols + dx;
+    // A segment is stored at its left or top endpoint.
+    return {
+      dx,
+      dy,
+      axis: dy === 0 ? 0 : 1,
+      cellOffset,
+      segmentOffset: Math.min(0, cellOffset),
+      overlap,
+      crowding,
+    };
+  }
+  // Neighbor order breaks ties between paths with the same score.
+  return [
+    move(1, 0, horizontalOverlap, horizontalCrowding),
+    move(-1, 0, horizontalOverlap, horizontalCrowding),
+    move(0, 1, verticalOverlap, verticalCrowding),
+    move(0, -1, verticalOverlap, verticalCrowding),
+  ];
+}
+
+function traceRoute({ xs, ys, cols }: Grid, previous: Int32Array, final: number) {
+  const path: Point[] = [];
+  for (let at = final; at !== -1; at = previous[at]) {
+    const p = Math.floor(at / 3);
+    path.push({ x: xs[p % cols], y: ys[Math.floor(p / cols)] });
+  }
+  return final < 0 ? undefined : path.reverse();
+}
+
+function edgesAtPhysicalPosition(
+  nodeId: number,
+  physicalKeys: Map<number, string>,
+  edgesByPosition: Map<string, Edge[]>
+): Edge[] {
+  // A collapsed header can represent both a parent and its hidden children.
+  return edgesByPosition.get(physicalKeys.get(nodeId) ?? '') ?? [];
+}
+
+function destinationPort(target: Rect, right: boolean, incoming: Edge[], edge: Edge): Point {
+  return target.header
+    ? {
+        x: right ? target.x + target.width : target.x,
+        y: target.y + (target.height * (incoming.indexOf(edge) + 1)) / (incoming.length + 1),
+      }
+    : {
+        x:
+          (target.bottomPort?.x ?? target.x) +
+          ((target.bottomPort?.width ?? target.width) * (incoming.indexOf(edge) + 1)) /
+            (incoming.length + 1),
+        y: target.y + target.height,
+      };
+}
+
+function indexNodes(nodes: Rect[]): Map<number, Rect> {
+  const nodeById = new Map<number, Rect>();
+  for (const node of nodes) if (!nodeById.has(node.id)) nodeById.set(node.id, node);
+  return nodeById;
+}
+
+function groupEdgesByPosition(
+  edges: Edge[],
+  physicalKeys: ReadonlyMap<number, string>,
+  outgoingByPosition: Map<string, Edge[]>,
+  incomingByPosition: Map<string, Edge[]>
+) {
+  for (const edge of edges) {
+    for (const [id, positions] of [
+      [edge.source, outgoingByPosition],
+      [edge.target, incomingByPosition],
+    ] as const) {
+      const key = physicalKeys.get(id);
+      if (key === undefined) continue;
+      const group = positions.get(key);
+      if (group) group.push(edge);
+      else positions.set(key, [edge]);
+    }
+  }
+}
+
+function reserveTerminals(
+  ports: readonly ({ from: Point; start: Point; end: Point; to: Point } | undefined)[],
+  remember: (a: Point, b: Point) => void
+) {
+  // Reserve every terminal before routing, so later ports cannot land on an earlier run.
+  for (const port of ports)
+    if (port) {
+      remember(port.from, port.start);
+      remember(port.end, port.to);
+    }
+}
+
 /** A session retains only the preceding completed scene's validated search footprints. */
 export function createCanvasRouter() {
   type Cached = { signatures: string[]; link: CanvasRoute };
@@ -134,25 +390,13 @@ export function createCanvasRouter() {
     width: number,
     height: number
   ): Generator<CanvasRoute> {
-    const nodeById = new Map<number, Rect>();
-    for (const node of nodes) if (!nodeById.has(node.id)) nodeById.set(node.id, node);
+    const nodeById = indexNodes(nodes);
     const physicalKeys = new Map(
       [...nodeById].map(([id, node]) => [id, `${node.x}:${node.y}:${node.width}:${node.height}`])
     );
     const outgoingByPosition = new Map<string, Edge[]>(),
       incomingByPosition = new Map<string, Edge[]>();
-    for (const edge of edges) {
-      for (const [id, positions] of [
-        [edge.source, outgoingByPosition],
-        [edge.target, incomingByPosition],
-      ] as const) {
-        const key = physicalKeys.get(id);
-        if (key === undefined) continue;
-        const group = positions.get(key);
-        if (group) group.push(edge);
-        else positions.set(key, [edge]);
-      }
-    }
+    groupEdgesByPosition(edges, physicalKeys, outgoingByPosition, incomingByPosition);
     const occupiedLines = new Map<string, { min: number; max: number }[]>();
     const remember = (a: Point, b: Point) => {
       const h = a.y === b.y,
@@ -168,37 +412,20 @@ export function createCanvasRouter() {
       const a = nodeById.get(edge.source),
         b = nodeById.get(edge.target);
       if (!a || !b) return undefined;
-      // A collapsed header can represent both a parent and its hidden children.
-      const outgoing = outgoingByPosition.get(physicalKeys.get(a.id) ?? '') ?? [],
-        incoming = incomingByPosition.get(physicalKeys.get(b.id) ?? '') ?? [],
+      const outgoing = edgesAtPhysicalPosition(a.id, physicalKeys, outgoingByPosition),
+        incoming = edgesAtPhysicalPosition(b.id, physicalKeys, incomingByPosition),
         left = !a.stacked && b.x + b.width / 2 <= a.x + a.width / 2;
       const from = {
         x: left ? a.x : a.x + a.width,
         y: a.y + (a.height * (outgoing.indexOf(edge) + 1)) / (outgoing.length + 1),
       };
       const right = a.x + a.width / 2 > b.x + b.width / 2;
-      const to = b.header
-        ? {
-            x: right ? b.x + b.width : b.x,
-            y: b.y + (b.height * (incoming.indexOf(edge) + 1)) / (incoming.length + 1),
-          }
-        : {
-            x:
-              (b.bottomPort?.x ?? b.x) +
-              ((b.bottomPort?.width ?? b.width) * (incoming.indexOf(edge) + 1)) /
-                (incoming.length + 1),
-            y: b.y + b.height,
-          };
+      const to = destinationPort(b, right, incoming, edge);
       const start = { x: from.x + (left ? -20 : 20), y: from.y },
         end = b.header ? { x: to.x + (right ? 20 : -20), y: to.y } : { x: to.x, y: to.y + 20 };
       return { a, b, from, to, start, end };
     });
-    // Reserve every terminal before routing, so later ports cannot land on an earlier run.
-    for (const port of ports)
-      if (port) {
-        remember(port.from, port.start);
-        remember(port.end, port.to);
-      }
+    reserveTerminals(ports, remember);
     const nextCache = new Map<string, Cached>();
     for (const [index, edge] of edges.entries()) {
       const port = ports[index];
@@ -281,185 +508,63 @@ export function createCanvasRouter() {
       }
       const signatures: string[] = [];
       const findRoute = (margin: number) => {
-        const prepared = prepareSearch(margin),
-          { ox, oy, rx, by, obstacles } = prepared;
+        const prepared = prepareSearch(margin);
+        const { obstacles } = prepared;
         signatures.push(signature(prepared));
-        // Compress empty distances into one step. Cost still uses real pixels, so long detours remain expensive.
-        const xx = new Set([ox, rx, start.x, end.x]),
-          yy = new Set([oy, by, start.y, end.y]);
-        for (const n of obstacles) {
-          for (const x of [n.x - 4, n.x, n.right, n.right + 4]) if (x >= ox && x <= rx) xx.add(x);
-          for (const y of [n.y - 4, n.y, n.bottom, n.bottom + 4]) if (y >= oy && y <= by) yy.add(y);
-        }
-        // Give each used axis nearby parallel lanes. Perpendicular crossings remain available.
-        for (const [key, ranges] of occupiedLines) {
-          const horizontal = key.startsWith('h:'),
-            axis = Number(key.slice(2));
-          const low = horizontal ? oy : ox,
-            high = horizontal ? by : rx;
-          if (
-            axis < low - 8 ||
-            axis > high + 8 ||
-            !ranges.some((r) => r.max >= (horizontal ? ox : oy) && r.min <= (horizontal ? rx : by))
-          )
-            continue;
-          const longRun = ranges.some((r) => r.max - r.min >= 48);
-          for (const lane of longRun
-            ? [axis - 14, axis - 8, axis + 8, axis + 14]
-            : [axis - 8, axis + 8])
-            if (lane >= low && lane <= high) (horizontal ? yy : xx).add(lane);
-        }
-        // Compact gaps need a middle lane when their outer lanes are already occupied.
-        for (const axes of [xx, yy]) {
-          const values = [...axes].sort((a, b) => a - b);
-          for (let i = 1; i < values.length; i++) {
-            const gap = values[i] - values[i - 1];
-            if (gap >= 8 && gap <= 160) axes.add((values[i] + values[i - 1]) / 2);
-          }
-        }
-        const xs = [...xx].sort((a, b) => a - b),
-          ys = [...yy].sort((a, b) => a - b),
-          cols = xs.length,
-          rows = ys.length,
-          cell = (x: number, y: number) => y * cols + x;
-        const blocked = new Uint8Array(cols * rows);
-        for (const n of obstacles)
-          for (let y = lowerBound(ys, n.y); y < rows && ys[y] <= n.bottom; y++) {
-            const first = lowerBound(xs, n.x),
-              last = lowerBound(xs, n.right);
-            // The original obstacle test includes both boundaries.
-            const until = last < cols && xs[last] === n.right ? last + 1 : last;
-            blocked.fill(1, cell(first, y), cell(until, y));
-          }
-        // Prefer breathing room along parallel runs, without penalizing crossings or short port fans.
-        const horizontalCrowding = new Float64Array(cols * rows),
-          verticalCrowding = new Float64Array(cols * rows);
-        for (const [key, ranges] of occupiedLines) {
-          const horizontal = key.startsWith('h:'),
-            axis = Number(key.slice(2));
-          const across = horizontal ? ys : xs,
-            along = horizontal ? xs : ys,
-            crowding = horizontal ? horizontalCrowding : verticalCrowding;
-          for (
-            let i = lowerBound(across, axis - 14);
-            i < across.length && across[i] < axis + 14;
-            i++
-          ) {
-            const distance = Math.abs(across[i] - axis);
-            if (distance < 1e-6) continue;
-            const strength = 3 * (1 - distance / 14) ** 2;
-            for (const range of ranges) {
-              const length = range.max - range.min;
-              if (length < 48) continue;
-              // A capped cost encourages using nearby space before considering a long detour.
-              const weight = (strength * Math.min(80, length)) / length;
-              for (
-                let j = Math.max(0, lowerBound(along, range.min) - 1);
-                j < along.length - 1 && along[j] < range.max;
-                j++
-              ) {
-                const shared = Math.max(
-                  0,
-                  Math.min(along[j + 1], range.max) - Math.max(along[j], range.min)
-                );
-                crowding[horizontal ? cell(j, i) : cell(i, j)] += shared * weight;
-              }
-            }
-          }
-        }
+        const geometry = routeGrid(prepared, obstacles, occupiedLines, start, end);
+        const { xs, ys, cols, rows } = geometry;
+        const cell = (x: number, y: number) => y * cols + x;
+        const blocked = blockedCells(geometry, obstacles);
+        const crowding = parallelCrowding(geometry, occupiedLines);
         const sx = xs.indexOf(start.x),
           sy = ys.indexOf(start.y),
           ex = xs.indexOf(end.x),
           ey = ys.indexOf(end.y),
           encode = (x: number, y: number, d: number) => cell(x, y) * 3 + d;
-        // Occupied runs stay fixed throughout this search. Only segments on an
-        // occupied axis can overlap. Sum ranges in their original order before
-        // applying the same tolerance as the point-wise overlap calculation.
-        const horizontalOverlap = new Uint8Array(cols * rows),
-          verticalOverlap = new Uint8Array(cols * rows),
-          segmentOverlap = new Float64Array(Math.max(cols, rows));
-        for (const [key, ranges] of occupiedLines) {
-          const horizontal = key.startsWith('h:'),
-            axis = Number(key.slice(2)),
-            across = horizontal ? ys : xs,
-            along = horizontal ? xs : ys,
-            i = lowerBound(across, axis);
-          if (across[i] !== axis) continue;
-          segmentOverlap.fill(0, 0, along.length - 1);
-          for (const range of ranges)
-            for (
-              let j = Math.max(0, lowerBound(along, range.min) - 1);
-              j < along.length - 1 && along[j] < range.max;
-              j++
-            )
-              segmentOverlap[j] += Math.max(
-                0,
-                Math.min(along[j + 1], range.max) - Math.max(along[j], range.min)
-              );
-          const overlap = horizontal ? horizontalOverlap : verticalOverlap;
-          for (let j = 0; j < along.length - 1; j++)
-            if (segmentOverlap[j] > 1e-6) overlap[horizontal ? cell(j, i) : cell(i, j)] = 1;
-        }
+        const overlaps = segmentOverlaps(geometry, occupiedLines);
+        const moves = routeMoves(cols, overlaps, crowding);
         const costs = new Float64Array(cols * rows * 3).fill(Infinity),
           previous = new Int32Array(costs.length).fill(-1),
           queue = new Queue(costs.length - 1),
           initial = encode(sx, sy, 2);
         costs[initial] = 0;
         queue.push(initial, 0);
-        let final = -1;
-        while (queue.length) {
-          const current = queue.pop();
-          if (current === undefined) break;
+        for (let current = queue.pop(); current !== undefined; current = queue.pop()) {
           const at = Math.floor(current / 3),
             x = at % cols,
             y = Math.floor(at / cols),
             dir = current % 3,
-            baseCost = costs[current];
-          if (queue.score > baseCost + Math.abs(xs[x] - end.x) + Math.abs(ys[y] - end.y) + 1e-6)
-            continue;
-          if (x === ex && y === ey) {
-            final = current;
-            break;
-          }
-          // Keep the established +x, -x, +y, -y order without tuple iterators.
-          for (let move = 0; move < 4; move++) {
-            const horizontal = move < 2,
-              forward = move % 2 === 0,
-              step = forward ? 1 : -1,
-              nx = horizontal ? x + step : x,
-              ny = horizontal ? y : y + step,
-              nextCell = at + (horizontal ? step : step * cols),
-              d = horizontal ? 0 : 1;
+            baseCost = costs[current],
+            px = xs[x],
+            py = ys[y];
+          if (queue.score > baseCost + Math.abs(px - end.x) + Math.abs(py - end.y) + 1e-6) continue;
+          if (x === ex && y === ey) return traceRoute(geometry, previous, current);
+          for (let index = 0; index < moves.length; index++) {
+            const move = moves[index],
+              nx = x + move.dx,
+              ny = y + move.dy,
+              nextCell = at + move.cellOffset;
             if (nx < 0 || nx >= cols || ny < 0 || ny >= rows || blocked[nextCell]) continue;
-            const next = nextCell * 3 + d;
+            const next = nextCell * 3 + move.axis;
             // Every step adds nonnegative distance, turn and crowding costs.
             if (baseCost >= costs[next]) continue;
-            const px = xs[x],
-              py = ys[y],
-              qx = xs[nx],
-              qy = ys[ny];
-            const overlapCache = horizontal ? horizontalOverlap : verticalOverlap,
-              segment = forward ? at : nextCell;
-            if (overlapCache[segment]) continue;
+            const qx = xs[nx],
+              qy = ys[ny],
+              segment = at + move.segmentOffset;
+            if (move.overlap[segment]) continue;
             const cost =
               baseCost +
               Math.abs(px - qx) +
               Math.abs(py - qy) +
-              (d !== dir ? 5 : 0) +
-              (horizontal ? horizontalCrowding[segment] : verticalCrowding[segment]);
+              (move.axis !== dir ? 5 : 0) +
+              move.crowding[segment];
             if (cost >= costs[next]) continue;
             costs[next] = cost;
             previous[next] = current;
             queue.push(next, cost + Math.abs(qx - end.x) + Math.abs(qy - end.y));
           }
         }
-        const grid: Point[] = [];
-        for (let at = final; at !== -1; at = previous[at]) {
-          const p = Math.floor(at / 3);
-          grid.push({ x: xs[p % cols], y: ys[Math.floor(p / cols)] });
-        }
-        grid.reverse();
-        return final < 0 ? undefined : grid;
+        return undefined;
       };
       const grid = findRoute(margins[0]) ?? findRoute(margins[1]) ?? findRoute(margins[2]);
       const points = grid ? tidy([from, ...grid, to]) : [from, to];

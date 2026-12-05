@@ -146,10 +146,11 @@ export async function prerequisiteReadiness(
   );
   if (config.ciEvidence && observations.length) {
     const ci = await runInContext(config.ciEvidence, signal);
-    for (const { observation, prerequisite } of observations) {
+    const stillVerified = observations.every(({ observation, prerequisite }) => {
       const current = verifyOpenPrerequisite(observation, ci, rebases);
-      if (!current || current.parent !== prerequisite.parent) return { blockersReady: false };
-    }
+      return current !== null && current.parent === prerequisite.parent;
+    });
+    if (!stillVerified) return { blockersReady: false };
   }
   return selected;
 }
@@ -195,28 +196,12 @@ async function openPrerequisite(
       failures: [],
     }));
   let ci: CiEvidence | undefined;
-  if (
-    config.recordCiFailure &&
-    current.state === 'OPEN' &&
-    current.baseRefName &&
-    current.url === `https://github.com/rafaeltab/wallpaperdb/pull/${assertion.pr}`
-  ) {
-    const failed = current.statusCheckRollup.filter(ciFailed);
-    if (failed.length) {
-      ci = await runInContext(
-        config.recordCiFailure({
-          pr: assertion.pr,
-          url: current.url,
-          head: current.headRefOid,
-          branch: current.headRefName,
-          target: current.baseRefName,
-          checks: failed.map((check) => ('name' in check ? check.name : check.context)),
-          ...(observedAfterRevision !== undefined && { observedAfterRevision }),
-          ...(observedAtRevision !== undefined && { observedAtRevision }),
-        }),
-        signal
-      );
-    }
+  if (config.recordCiFailure) {
+    const failure = prerequisiteCiFailure(assertion.pr, current, {
+      observedAfterRevision,
+      observedAtRevision,
+    });
+    if (failure) ci = await runInContext(config.recordCiFailure(failure), signal);
   }
   ci ??= await runInContext(readCi, signal);
   const observation = { assertion, current, evidence, startedAt: observedAfterRevision };
@@ -230,6 +215,34 @@ async function openPrerequisite(
       signal
     );
   return { observation, prerequisite };
+}
+
+function prerequisiteCiFailure(
+  prNumber: number,
+  current: z.infer<typeof pr>,
+  {
+    observedAfterRevision,
+    observedAtRevision,
+  }: { observedAfterRevision: number | undefined; observedAtRevision: number | undefined }
+): ObservedCiFailure | undefined {
+  if (
+    current.state !== 'OPEN' ||
+    !current.baseRefName ||
+    current.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${prNumber}`
+  )
+    return undefined;
+  const failed = current.statusCheckRollup.filter(ciFailed);
+  if (!failed.length) return undefined;
+  return {
+    pr: prNumber,
+    url: current.url,
+    head: current.headRefOid,
+    branch: current.headRefName,
+    target: current.baseRefName,
+    checks: failed.map((check) => ('name' in check ? check.name : check.context)),
+    ...(observedAfterRevision !== undefined && { observedAfterRevision }),
+    ...(observedAtRevision !== undefined && { observedAtRevision }),
+  };
 }
 
 function verifyOpenPrerequisite(
@@ -360,10 +373,7 @@ function valid(
   lineage: readonly PublishedRebase[],
   knownFailures: readonly string[]
 ) {
-  const original = lineage.at(-1)?.previousHead;
-  const reviewed = lineage.length
-    ? (assertion.reviewedCommit ?? original ?? assertion.commit)
-    : assertion.commit;
+  const reviewed = reviewedPrerequisiteCommit(assertion, lineage);
   const accepted =
     current.headRefOid === assertion.commit ||
     lineage.some(({ previousHead }) => previousHead === assertion.commit);
@@ -372,16 +382,34 @@ function valid(
   return (
     /^[a-f0-9]{40}$/.test(assertion.commit) &&
     accepted &&
+    eligiblePrerequisitePullRequest(assertion, current, lineage) &&
+    (recordedEvidence(body, current.url, assertion.commit) ||
+      (lineage.length > 0 && recordedEvidence(body, current.url, reviewed))) &&
+    retainedChecksPassed(checks, knownFailures) &&
+    usableChecks(checks, knownFailures.length ? [] : reusableChecks(lineage), ignored)
+  );
+}
+function reviewedPrerequisiteCommit(
+  assertion: VerifiedPrerequisite,
+  lineage: readonly PublishedRebase[]
+) {
+  const original = lineage.at(-1)?.previousHead;
+  return lineage.length
+    ? (assertion.reviewedCommit ?? original ?? assertion.commit)
+    : assertion.commit;
+}
+function eligiblePrerequisitePullRequest(
+  assertion: Pick<VerifiedPrerequisite, 'pr'>,
+  current: z.infer<typeof pr>,
+  lineage: readonly PublishedRebase[]
+) {
+  return (
     current.state !== 'CLOSED' &&
     current.mergeable === 'MERGEABLE' &&
     current.url === `https://github.com/rafaeltab/wallpaperdb/pull/${assertion.pr}` &&
     (lineage.length > 0
       ? validBranchName(current.headRefName)
-      : /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName)) &&
-    (recordedEvidence(body, current.url, assertion.commit) ||
-      (lineage.length > 0 && recordedEvidence(body, current.url, reviewed))) &&
-    retainedChecksPassed(checks, knownFailures) &&
-    usableChecks(checks, knownFailures.length ? [] : reusableChecks(lineage), ignored)
+      : /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName))
   );
 }
 function recordedEvidence(body: string, url: string, commit: string) {

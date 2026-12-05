@@ -388,6 +388,43 @@ function journaledRestack(f: Awaited<ReturnType<typeof persistentFixture>>) {
   return { journal, open };
 }
 
+it('binds the winning worker without launching when a competing caller claims the restack', async () => {
+  const f = await persistentFixture({
+    inProcess: true,
+    conflict: true,
+    restack: { outcome: 'SIMPLE' },
+  });
+  try {
+    const { journal, open } = journaledRestack(f);
+    const competing = open();
+    const losing = open({
+      ...journal,
+      write: async (name, value) => {
+        if (name === 'launch.json') {
+          expect(await Effect.runPromise(competing.resolve())).toMatchObject({
+            threadId: 'restacker',
+            bindingAvailable: true,
+          });
+          expect(await journal.write(name, value)).toBe(false);
+          return false;
+        }
+        return journal.write(name, value);
+      },
+    });
+    expect(await Effect.runPromise(losing.resolve())).toMatchObject({
+      threadId: 'restacker',
+      bindingAvailable: true,
+    });
+    expect(await journal.read('worker.json')).toMatchObject({ threadId: 'restacker' });
+    const starts = (await f.host.calls()).filter(
+      (call) => call.binary === 't3' && call.args[1] === 'start'
+    );
+    expect(starts).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
 it('keeps the first recorded worker when another worker wins the initial journal write', async () => {
   const f = await persistentFixture({ conflict: true, restack: { outcome: 'SIMPLE' } });
   try {

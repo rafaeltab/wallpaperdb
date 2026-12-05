@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
 import { Time } from '../src/capabilities/job/index.js';
-import { sqlitePlanningSafety } from '../src/adapters/store/index.js';
+import { fileScheduleStore, sqlitePlanningSafety } from '../src/adapters/store/index.js';
 import {
   initialScheduleState,
   PlanningSafety,
@@ -148,6 +148,7 @@ it('keeps a competing schedule write when an acknowledged resume loses its revis
   const directory = await mkdtemp(join(tmpdir(), 'factory-planning-resume-race-'));
   try {
     const store = sqlitePlanningSafety(directory);
+    const schedule = fileScheduleStore(directory);
     let resumeWrites = 0;
     const competingStore: PlanningSafetyStore = {
       ...store,
@@ -159,18 +160,13 @@ it('keeps a competing schedule write when an acknowledged resume loses its revis
             const before = yield* store.read();
             const revision = before.schedule.revision + 1;
             expect(
-              yield* store.commit({
-                expectedVersion: before.state.version,
-                expectedScheduleRevision: before.schedule.revision,
-                state: { ...before.state, version: before.state.version + 1 },
-                schedule: {
-                  ...before.schedule,
-                  revision,
-                  controlsRevision: revision,
-                  allowance: 9,
-                },
+              yield* schedule.save({
+                ...before.schedule,
+                revision,
+                controlsRevision: revision,
+                allowance: 9,
               })
-            ).toBe('saved');
+            ).toBe(true);
           }
           return yield* store.commit(change);
         }),
@@ -194,6 +190,16 @@ it('keeps a competing schedule write when an acknowledged resume loses its revis
         if (!notice) throw new Error('Missing notice after three deadlines');
         expect(exhausted.state.consecutiveModelDeadlineFailures).toBe(3);
         expect(exhausted.schedule.paused).toBe(true);
+        expect(
+          yield* safety.configure({
+            revision: exhausted.schedule.revision - 1,
+            concurrency: 2,
+            allowance: 4,
+            paused: false,
+          })
+        ).toBe('conflict');
+        expect(resumeWrites).toBe(0);
+        expect(yield* store.read()).toEqual(exhausted);
         expect(yield* safety.acknowledge({ id: notice.id, version: notice.version })).toBe('saved');
 
         const before = yield* store.read();
@@ -213,7 +219,7 @@ it('keeps a competing schedule write when an acknowledged resume loses its revis
           controlsRevision: before.schedule.revision + 1,
           allowance: 9,
         });
-        expect(retained.state).toEqual({ ...before.state, version: before.state.version + 1 });
+        expect(retained.state).toEqual(before.state);
         expect(retained.currentNotice).toEqual(before.currentNotice);
       }).pipe(Effect.provide(live))
     );

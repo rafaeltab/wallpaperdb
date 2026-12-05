@@ -9,6 +9,14 @@ export function populatePulls(context: ProjectionContext) {
     const fact = context.itemFact(`pull:${p.number}`);
     const comparison = { headOid: p.head, baseOid: p.base, baseRef: p.baseBranch };
     const evidence = { headOid: p.evidenceHead, baseOid: null, baseRef: null };
+    const managed =
+      p.state === 'OPEN' &&
+      context.hasManagedComparison({
+        pr: p.number,
+        branch: p.headBranch,
+        head: p.head,
+        target: p.baseBranch,
+      });
     const readiness: Readiness = {
       state: 'unknown',
       reasons: [reason('unverified', 'Provider checks do not establish factory readiness.')],
@@ -49,7 +57,7 @@ export function populatePulls(context: ProjectionContext) {
       checks: p.checkRuns
         ? fact({
             comparison: evidence,
-            state: checkStatus(p, context.input.state.ignoredCiChecks ?? []),
+            state: checkStatus(p, context.input.state.ignoredCiChecks ?? [], managed),
             complete: true,
             groups: p.checkRuns.map((c) => ({
               id: c.id,
@@ -100,11 +108,17 @@ export function populatePulls(context: ProjectionContext) {
   }
 }
 
-function checkStatus(pull: PullObservation, ignored: readonly string[]): CheckSummary['state'] {
+function checkStatus(
+  pull: PullObservation,
+  ignored: readonly string[],
+  managed: boolean
+): CheckSummary['state'] {
   const states = (pull.checkRuns ?? [])
     .filter((run) => run.head === pull.head && !ignored.includes(run.name))
     .map((run) => run.state);
-  if (pull.evidenceHead !== pull.head || states.length === 0) return 'unknown';
+  if (pull.evidenceHead !== pull.head) return 'unknown';
+  if (!states.length)
+    return managed && pull.ci === 'PENDING' && !pull.checkRuns?.length ? 'pending' : 'unknown';
   if (states.includes('failed')) return 'failed';
   if (states.includes('queued') || states.includes('running')) return 'pending';
   return states.includes('passed') && !states.includes('unknown') ? 'passed' : 'unknown';

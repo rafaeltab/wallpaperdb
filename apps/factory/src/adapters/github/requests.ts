@@ -8,6 +8,13 @@ export interface GitHubProbedResponse {
   oauthScopes?: RateResponse['oauthScopes'];
 }
 
+export interface MutationGuard {
+  readonly read: readonly string[];
+  accepts(value: unknown): boolean;
+}
+
+type RequestResult = GitHubProbedResponse & { skipped?: true };
+
 const repository = 'repos/rafaeltab/wallpaperdb';
 const startupRequests = {
   repository: ['api', repository],
@@ -36,7 +43,7 @@ const quota = z.object({
 });
 const object = z.record(z.unknown());
 const jsonFields = new Set(
-  'number,state,author,url,body,labels,title,comments,headRefOid,headRefName,baseRefName,baseRefOid,mergeable,isDraft,statusCheckRollup,projectItems,closingIssuesReferences'.split(
+  'number,state,author,url,body,labels,title,comments,headRefOid,headRefName,baseRefName,baseRefOid,mergeable,isDraft,isCrossRepository,statusCheckRollup,projectItems,closingIssuesReferences'.split(
     ','
   )
 );
@@ -54,7 +61,8 @@ export function githubRequests(config: {
     signal: AbortSignal;
     priority: 'work' | 'background';
     probe: boolean;
-    resolve: (value: GitHubProbedResponse) => void;
+    guard?: MutationGuard;
+    resolve: (value: RequestResult) => void;
     reject: (error: unknown) => void;
     abort: () => void;
   };
@@ -67,7 +75,7 @@ export function githubRequests(config: {
     args[0] === 'api'
       ? args.some((a) => ['POST', 'PATCH', 'PUT', 'DELETE'].includes(a))
       : ['comment', 'edit'].includes(args[1]);
-  const execute = async (entry: Entry) => {
+  const execute = async (entry: Entry): Promise<RequestResult> => {
     const { args, signal } = entry;
     const api = args[0] === 'api',
       graphql = api && args[1] === 'graphql';
@@ -150,6 +158,17 @@ export function githubRequests(config: {
         query.slice(0, at) +
         ' factoryRateLimit: rateLimit { cost limit remaining resetAt } ' +
         query.slice(at);
+    }
+    if (entry.guard) {
+      // Check inside the mutation's queue slot, after its pacing wait.
+      const observed = await execute({ ...entry, args: entry.guard.read, guard: undefined });
+      if (
+        !entry.guard.accepts(observed.value) ||
+        !budget.known(names) ||
+        !budget.dispatchReady(names, mutation)
+      )
+        return { value: undefined, skipped: true };
+      signal.throwIfAborted();
     }
     // Reserve before dispatch. An interrupted process retains this conservative responsibility.
     const estimate = args.includes('--paginate') ? 1000 : graphql ? 10 : api ? 1 : 2;
@@ -254,8 +273,9 @@ export function githubRequests(config: {
     args: readonly string[],
     caller: AbortSignal | undefined,
     priority: 'work' | 'background',
-    probe = false
-  ): Promise<GitHubProbedResponse> => {
+    probe = false,
+    guard?: MutationGuard
+  ): Promise<RequestResult> => {
     const signal = caller ? AbortSignal.any([config.signal, caller]) : config.signal;
     if (signal.aborted) return Promise.reject(signal.reason);
     if (queue.length >= 128) return Promise.reject(new Error('GitHub request queue is full'));
@@ -265,6 +285,7 @@ export function githubRequests(config: {
         signal,
         priority,
         probe,
+        guard,
         resolve,
         reject,
         abort: () => {
@@ -285,6 +306,11 @@ export function githubRequests(config: {
     priority: 'work' | 'background' = 'work'
   ) => (await request(args, signal, priority)).value;
   return Object.assign(read, {
+    guardedMutation: async (args: readonly string[], signal: AbortSignal, guard: MutationGuard) => {
+      if (!mutating(args) || mutating(guard.read))
+        throw new Error('Expected a mutation guarded by a read');
+      return !(await request(args, signal, 'work', false, guard)).skipped;
+    },
     startupRead: (probe: StartupPermissionProbe, signal: AbortSignal) =>
       request(startupRequests[probe], signal, 'work', true),
     cycleReady: budget.cycleReady,

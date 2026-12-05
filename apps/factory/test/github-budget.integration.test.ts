@@ -4,7 +4,13 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { inspect } from 'node:util';
 import { expect, it, vi } from 'vitest';
-import { githubIssues, githubObservations, githubRequests } from '../src/adapters/github/index.js';
+import {
+  githubIssues,
+  githubObservations,
+  githubRebaseHosting,
+  githubRequests,
+} from '../src/adapters/github/index.js';
+import { rebaseHostingContract } from './fixtures/rebase-contract.js';
 import { protocol } from './fixtures/setup.js';
 
 async function withGithub(
@@ -1243,4 +1249,161 @@ it('creates fresh shared prerequisite evidence once per metadata collection', as
     const second = await Effect.runPromise(source.read());
     expect(second.issues.map((issue) => issue.evaluation?.verifiedAt)).toEqual([2, 2]);
     expect(proofsRead).toBe(2);
+  }));
+
+function withRebaseHosting(
+  exercise: (
+    hosting: ReturnType<typeof githubRebaseHosting>,
+    fixture: { hideEarlierHistory: () => Promise<void>; retargetDuringPacing: () => void }
+  ) => Promise<void>
+) {
+  return withGithub(async (host, stop) => {
+    const incompleteHistory = host.directory + '/incomplete-target-history';
+    await host.nodeCommand(
+      'gh',
+      `
+      const fs = require('node:fs');
+      const target = ${JSON.stringify(host.directory + '/rebase-target')};
+      const incomplete = ${JSON.stringify(incompleteHistory)};
+      const [, , noun, operation, number, ...args] = process.argv;
+      const baseRefName = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : 'release/2.0+hotfix';
+      if (noun === 'api' && operation === 'rate_limit') {
+        console.log(JSON.stringify({ resources: Object.fromEntries(['core', 'graphql'].map(name =>
+          [name, { limit: 7200, remaining: 7200, reset: Math.floor(Date.now()/1000) + 3600 }]
+        )) }));
+      } else if (noun === 'api' && operation === 'repos/rafaeltab/wallpaperdb/pulls/42' &&
+          number === '--method' && args.includes('PATCH')) {
+        fs.writeFileSync(target, args.find(arg => arg.startsWith('base=')).slice(5));
+        console.log('{}');
+      } else if (noun === 'api' && operation === 'graphql' &&
+          args.some(arg => arg.includes('query FactoryRebaseWrite'))) {
+        const prefix = 'qualified=refs/heads/';
+        const target = args.find(arg => arg.startsWith(prefix)).slice(prefix.length);
+        const topic = args.includes('topic=42') ? {
+          number: 42, state: 'OPEN', isCrossRepository: false,
+          headRefName: 'topic+checks', headRefOid: 'a'.repeat(40), baseRefName,
+        } : null;
+        const missingDestination = args.includes('destination=1042');
+        console.log(JSON.stringify({ data: { repository: {
+          topic,
+          target: ['release/2.0+hotfix', 'main'].includes(target) ? { target: { oid: 'b'.repeat(40) } } : null,
+          ...(args.includes('withDestination=true') ? { destination: missingDestination ? null : {
+            number: 43, state: 'OPEN', isCrossRepository: false,
+            headRefName: baseRefName, headRefOid: 'b'.repeat(40),
+          } } : {}),
+        } }, ...(topic === null || missingDestination
+          ? { errors: [{ type: 'NOT_FOUND', message: 'Could not resolve pull request' }] } : {}) }));
+        if (topic === null || missingDestination) process.exitCode = 1;
+      } else if (noun === 'api' && operation === 'graphql' && args.includes('number=42')) {
+        const hasPreviousPage = fs.existsSync(incomplete);
+        const forcePush = (digit) => ({
+          __typename: 'BaseRefForcePushedEvent',
+          ref: { prefix: 'refs/heads/', name: 'release/2.0+hotfix' },
+          beforeCommit: { oid: digit.repeat(40) },
+        });
+        console.log(JSON.stringify({ data: { repository: { pullRequest: {
+          number: 42, state: 'OPEN', headRefOid: 'a'.repeat(40),
+          baseRefName, baseRefOid: 'b'.repeat(40),
+          timelineItems: {
+            pageInfo: { hasPreviousPage },
+            nodes: [
+              forcePush('e'),
+              ...(hasPreviousPage ? [] : [{ __typename: 'BaseRefChangedEvent' }]),
+              forcePush('f'),
+            ],
+          },
+        } } } }));
+      } else if (noun === 'pr' && operation === 'view' && number === '42' &&
+        args[args.indexOf('--repo') + 1] === 'rafaeltab/wallpaperdb') {
+          const values = {
+            number: 42, url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+            state: 'OPEN', isCrossRepository: false, headRefName: 'topic+checks',
+            headRefOid: 'a'.repeat(40), baseRefOid: 'b'.repeat(40),
+            baseRefName,
+            statusCheckRollup: [],
+          };
+          const fields = args[args.indexOf('--json') + 1].split(',');
+          console.log(JSON.stringify(Object.fromEntries(fields.map(field => [field, values[field]]))));
+      } else if (noun === 'pr' && operation === 'view' && number === '1042') {
+        process.exitCode = 1;
+      } else {
+        process.exitCode = 1;
+      }
+    `
+    );
+    let now = Date.now();
+    let retargetDuringPacing = false;
+    const requests = githubRequests({
+      project: host.repository,
+      directory: host.directory + '/state',
+      signal: stop.signal,
+      clock: {
+        now: () => now,
+        wait: async (delay) => {
+          now += delay;
+          if (retargetDuringPacing) await writeFile(host.directory + '/rebase-target', 'external');
+        },
+      },
+    });
+    try {
+      await exercise(githubRebaseHosting(requests), {
+        hideEarlierHistory: () => writeFile(incompleteHistory, ''),
+        retargetDuringPacing: () => {
+          retargetDuringPacing = true;
+        },
+      });
+    } finally {
+      await requests.drain();
+    }
+  });
+}
+
+const rebaseOriginalTarget = 'release/2.0+hotfix';
+
+rebaseHostingContract((exercise) =>
+  withRebaseHosting((host, { hideEarlierHistory }) =>
+    exercise({
+      host,
+      pr: 42,
+      head: 'a'.repeat(40),
+      previousHead: 'f'.repeat(40),
+      hideEarlierHistory,
+      originalTarget: rebaseOriginalTarget,
+    })
+  )
+);
+
+it('checks destination PR identity through the production request budget', () =>
+  withRebaseHosting(async (hosting) => {
+    expect(
+      await Effect.runPromise(hosting.observeComparison(42, rebaseOriginalTarget, 43))
+    ).toMatchObject({
+      topic: { target: rebaseOriginalTarget },
+      destinationHead: 'b'.repeat(40),
+    });
+    expect(
+      await Effect.runPromise(hosting.observeComparison(42, rebaseOriginalTarget, 44))
+    ).toMatchObject({ destinationHead: undefined });
+  }));
+
+it('preserves an external retarget during production mutation pacing', () =>
+  withRebaseHosting(async (hosting, { retargetDuringPacing }) => {
+    const topic = {
+      pr: 42,
+      branch: 'topic+checks',
+      head: 'a'.repeat(40),
+      destinationHead: 'b'.repeat(40),
+    };
+    expect(
+      await Effect.runPromise(
+        hosting.retarget({ ...topic, previousTarget: rebaseOriginalTarget, target: 'main' })
+      )
+    ).toBe(true);
+    retargetDuringPacing();
+    expect(
+      await Effect.runPromise(
+        hosting.retarget({ ...topic, previousTarget: 'main', target: rebaseOriginalTarget })
+      )
+    ).toBe(false);
+    expect(await Effect.runPromise(hosting.observe(42))).toMatchObject({ target: 'external' });
   }));

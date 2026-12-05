@@ -19,6 +19,17 @@ export function populateCards(context: ProjectionContext) {
         (r) => r.question && pr.metadata.state === 'known' && r.pr === pr.metadata.value.url
       );
     const current = currentPublication(context, pr);
+    const metadata = pr?.metadata.state === 'known' ? pr.metadata.value : undefined;
+    const managed =
+      pr &&
+      metadata?.state === 'open' &&
+      !!current?.head &&
+      context.hasManagedComparison({
+        pr: pr.number,
+        branch: metadata.headRef,
+        head: current.head,
+        target: metadata.baseRef,
+      });
     const automatic = factoryStatus(
         jobs,
         maintenance,
@@ -27,7 +38,12 @@ export function populateCards(context: ProjectionContext) {
         current?.mergeability,
         current?.head
       ),
-      provider = providerStatus(pr, current?.mergeability, current?.head);
+      provider = providerStatus(pr, current?.mergeability, current?.head, managed);
+    const currentCi =
+      managed &&
+      provider &&
+      ['ci-running', 'ci-failed'].includes(provider) &&
+      (!automatic || ['completion-unverified', 'ci-running'].includes(automatic));
     const terminal =
       (provider === 'ready' || provider === 'landed') &&
       jobs.every((j) => !j.occupiesCapacity) &&
@@ -35,15 +51,16 @@ export function populateCards(context: ProjectionContext) {
       automatic !== 'manual-recovery' &&
       automatic !== 'awaiting-answer' &&
       automatic !== 'cancelled';
-    const code = terminal
-      ? provider
-      : (automatic ??
-        provider ??
-        (subject.kind === 'issue'
-          ? tables.issues[subject.issueId].eligibility.state === 'allowed'
-            ? 'ready'
-            : 'blocked'
-          : 'unknown'));
+    const code =
+      terminal || currentCi
+        ? provider
+        : (automatic ??
+          provider ??
+          (subject.kind === 'issue'
+            ? tables.issues[subject.issueId].eligibility.state === 'allowed'
+              ? 'ready'
+              : 'blocked'
+            : 'unknown'));
     const id = `item:${pid ?? (subject.kind === 'issue' ? subject.issueId : 'unknown')}` as const;
     const tids = [
       ...new Set([

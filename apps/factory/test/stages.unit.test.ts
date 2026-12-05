@@ -38,29 +38,33 @@ async function verifyPublicationLifecycle(actionId?: string) {
   let ciUnavailable = false;
   let landed = false;
   let publicationAvailable = true;
+  let anotherPullOnBranch = false;
   let releasedOwner = false;
   let publishedCommit = 'b'.repeat(40);
+  const owningUrl = 'https://github.com/rafaeltab/wallpaperdb/pull/999';
   const sent: number[] = [];
   const released: number[] = [];
   const deps = Layer.mergeAll(
     Layer.succeed(JobStore, store),
     Layer.succeed(Time, { now: () => Effect.succeed(now) }),
     Layer.succeed(Issues, {
-      pullRequest: (_intent, purpose) =>
-        ciPending && purpose === undefined
-          ? Effect.never
-          : ciUnavailable && purpose === undefined
-            ? Effect.fail(new Unavailable({ operation: 'controlled-ci-unavailable', cause: null }))
-            : !publicationAvailable
-              ? Effect.succeed({ kind: 'ambiguous' as const })
-              : Effect.succeed({
-                  kind: 'found' as const,
-                  number: 999,
-                  url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-                  commit: publishedCommit,
-                  ready: ci,
-                  landed,
-                }),
+      pullRequest: (_intent, purpose, url) => {
+        if (ciPending && purpose === undefined) return Effect.never;
+        if (ciUnavailable && purpose === undefined)
+          return Effect.fail(
+            new Unavailable({ operation: 'controlled-ci-unavailable', cause: null })
+          );
+        if (!publicationAvailable) return Effect.succeed({ kind: 'ambiguous' as const });
+        const number = anotherPullOnBranch && url !== owningUrl ? 998 : 999;
+        return Effect.succeed({
+          kind: 'found' as const,
+          number,
+          url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
+          commit: publishedCommit,
+          ready: ci,
+          landed,
+        });
+      },
       inspect: () =>
         Effect.succeed({
           open: true,
@@ -149,7 +153,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
     actionId
       ? {
           pr: 999,
-          url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+          url: owningUrl,
           commit: 'b'.repeat(40),
         }
       : undefined
@@ -167,9 +171,13 @@ async function verifyPublicationLifecycle(actionId?: string) {
     });
     ciUnavailable = false;
   }
+  expect(await Effect.runPromise(store.readControl())).toMatchObject({
+    ownership: { prUrl: owningUrl },
+  });
+  anotherPullOnBranch = true;
   ci = true;
   expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
-    delivery: { stage: 'ci', ready: true, landed: false, active: false },
+    delivery: { stage: 'ci', ready: true, landed: false, active: false, pr: { url: owningUrl } },
   });
   publicationAvailable = false;
   expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
@@ -180,10 +188,10 @@ async function verifyPublicationLifecycle(actionId?: string) {
   ci = false;
   expect(await run(Effect.flatMap(Job, (job) => job.status()))).toMatchObject({
     prerequisite: {
-      url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+      url: owningUrl,
       commit: 'b'.repeat(40),
     },
-    delivery: { ready: false },
+    delivery: { ready: false, pr: { url: owningUrl } },
   });
   landed = true;
   expect(released).toEqual([]);

@@ -1,9 +1,14 @@
-import type { Effect } from 'effect';
+import { Effect } from 'effect';
 import { z } from 'zod';
 import type { Unavailable } from '../../capabilities/job/index.js';
 import { runInContext } from './context.js';
 import { command } from '../../platform/index.js';
-import { eligibleChecks, passingChecks, normalizeChecks } from './checks.js';
+import { checkRollup, rebaseChecks, usableChecks } from './checks.js';
+import {
+  rebaseLineage,
+  validBranchName,
+  type CleanRebase,
+} from '../../capabilities/rebase/index.js';
 import { ancestor } from './ancestry.js';
 import { containsRequired, type JoinBoundary } from './join-boundary.js';
 import { landedPrerequisite, type LandedPrerequisite } from './landed-prerequisite.js';
@@ -34,12 +39,7 @@ const pr = z.object({
   baseRefOid: z.string().optional(),
   state: z.enum(['OPEN', 'MERGED', 'CLOSED']),
   mergeable: z.string(),
-  statusCheckRollup: z.array(
-    z.union([
-      z.object({ name: z.string(), status: z.string(), conclusion: z.string().nullable() }),
-      z.object({ context: z.string(), state: z.string() }),
-    ])
-  ),
+  statusCheckRollup: checkRollup,
 });
 /** Acceptance and independent review are asserted by the owning completed job or
  * operator configuration. Revalidate their exact PR, CI and linear ancestry here. */
@@ -65,6 +65,7 @@ export async function prerequisiteReadiness(
     prBase?: string;
     ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
     prerequisites: readonly VerifiedPrerequisite[];
+    managedRebases?: Effect.Effect<readonly CleanRebase[], Unavailable>;
   },
   numbers: readonly number[],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
@@ -73,6 +74,7 @@ export async function prerequisiteReadiness(
 ): Promise<Readiness> {
   if (numbers.length > 100) return { blockersReady: false };
   const verified = [];
+  const rebases = await runInContext(config.managedRebases ?? Effect.succeed([]), signal);
   const landed: LandedPrerequisite[] = [];
   for (const number of numbers) {
     const observed = issue.parse(
@@ -96,7 +98,14 @@ export async function prerequisiteReadiness(
       landed.push(delivery);
       continue;
     }
-    const accepted = await openPrerequisite(config, number, issueEvidence(observed), gh, signal);
+    const accepted = await openPrerequisite(
+      config,
+      number,
+      issueEvidence(observed),
+      rebases,
+      gh,
+      signal
+    );
     if (!accepted) return { blockersReady: false };
     verified.push(accepted);
   }
@@ -112,6 +121,7 @@ async function openPrerequisite(
   },
   number: number,
   evidence: string,
+  rebases: readonly CleanRebase[],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   signal?: AbortSignal
 ) {
@@ -135,22 +145,33 @@ async function openPrerequisite(
   );
   let ignored: readonly string[] = [];
   if (config.ignoredCiChecks) ignored = await runInContext(config.ignoredCiChecks, signal);
-  if (!valid(assertion, current, evidence, ignored)) return null;
+  const lineage =
+    current.baseRefName && current.state === 'OPEN'
+      ? rebaseLineage(rebases, {
+          pr: assertion.pr,
+          branch: current.headRefName,
+          head: current.headRefOid,
+          target: current.baseRefName,
+        })
+      : [];
+  if (!valid(assertion, current, evidence, ignored, lineage)) return null;
   if (config.fetchIncludedCode)
     await command(
       'git',
-      ['fetch', '--no-write-fetch-head', 'origin', assertion.commit],
+      ['fetch', '--no-write-fetch-head', 'origin', current.headRefOid],
       config.project,
       signal
     );
   return {
     ...assertion,
+    commit: current.headRefOid,
     branch: current.headRefName,
     url: current.url,
-    parent: current.baseRefOid,
+    parent: lineage[0]?.onto ?? current.baseRefOid,
     prBase: current.baseRefName,
   };
 }
+
 async function selectBase(
   config: { project: string; base: string; prBase?: string },
   verified: readonly (VerifiedPrerequisite & {
@@ -244,18 +265,33 @@ function valid(
   assertion: VerifiedPrerequisite,
   current: z.infer<typeof pr>,
   body: string,
-  ignored: readonly string[]
+  ignored: readonly string[],
+  lineage: readonly CleanRebase[]
 ) {
-  const checks = normalizeChecks(eligibleChecks(current.statusCheckRollup, ignored));
+  const original = lineage.at(-1)?.previousHead;
+  const reviewed = lineage.length
+    ? (assertion.reviewedCommit ?? original ?? assertion.commit)
+    : assertion.commit;
+  const accepted =
+    current.headRefOid === assertion.commit ||
+    lineage.some(({ previousHead }) => previousHead === assertion.commit);
+
   return (
     /^[a-f0-9]{40}$/.test(assertion.commit) &&
-    current.headRefOid === assertion.commit &&
+    accepted &&
     current.state !== 'CLOSED' &&
     current.mergeable === 'MERGEABLE' &&
     current.url === `https://github.com/rafaeltab/wallpaperdb/pull/${assertion.pr}` &&
-    /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName) &&
-    recordedEvidence(body, current.url, assertion.commit) &&
-    passingChecks(checks, ignored)
+    (lineage.length > 0
+      ? validBranchName(current.headRefName)
+      : /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(current.headRefName)) &&
+    (recordedEvidence(body, current.url, assertion.commit) ||
+      (lineage.length > 0 && recordedEvidence(body, current.url, reviewed))) &&
+    usableChecks(
+      rebaseChecks(current.statusCheckRollup),
+      lineage.map((rebase) => rebase.previousChecks),
+      ignored
+    )
   );
 }
 function recordedEvidence(body: string, url: string, commit: string) {

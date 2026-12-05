@@ -727,3 +727,147 @@ it('observes actual default landing after external retarget while keeping featur
     await f.close();
   }
 });
+
+it.each(['main', 'factory/parent'])(
+  'classifies unchanged-head CI repair for target %s',
+  async (target) => {
+    const host = await protocol();
+    const branch = 'factory/job-1';
+    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/999';
+    try {
+      await host.save({
+        prs: [
+          {
+            url,
+            headRefName: branch,
+            baseRefName: target,
+            headRefOid: host.base,
+            baseRefOid: host.base,
+            state: 'OPEN',
+            isDraft: false,
+            mergeable: 'MERGEABLE',
+            statusCheckRollup: [
+              { name: 'Build, Lint, and Test', status: 'COMPLETED', conclusion: 'FAILURE' },
+            ],
+          },
+        ],
+      });
+      const issues = githubIssues({
+        project: host.repository,
+        base: host.base,
+        prerequisites: [],
+        read: host.readGitHub,
+        managedRebases: Effect.succeed([
+          {
+            pr: 999,
+            url,
+            head: host.base,
+            branch,
+            previousHead: host.base,
+            previousTarget: 'main',
+            target,
+            onto: host.base,
+            previousChecks: [],
+          },
+        ]),
+      });
+      const intent = {
+        id: 'job-1',
+        issue: 577,
+        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
+        createdAt: 0,
+        expectedStage: 'implementation' as const,
+        base: host.base,
+        branch,
+        context: '',
+      };
+      const observed = await Effect.runPromise(issues.pullRequest(intent));
+      expect(observed).toMatchObject({ kind: 'found', commit: host.base, ci: { failed: true } });
+      if (target === 'main') expect(observed).not.toHaveProperty('reviewedCommit');
+      else
+        expect(observed).toMatchObject({
+          reviewedCommit: host.base,
+          previousHead: host.base,
+          parent: host.base,
+        });
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
+
+it('keeps the owning publication when separate pull requests share a head branch', async () => {
+  const { host, read, intent, pr, close } = await publicationScenario();
+  const rewritten = 'c'.repeat(40);
+  const rebases = [
+    {
+      pr: 999,
+      url: pr.url,
+      head: rewritten,
+      branch: intent.branch,
+      previousHead: host.base,
+      previousTarget: 'main',
+      target: 'factory/parent',
+      onto: 'd'.repeat(40),
+      previousChecks: [],
+    },
+  ];
+  const adapter = githubIssues({
+    project: host.repository,
+    base: host.base,
+    prerequisites: [],
+    read,
+    managedRebases: Effect.succeed(rebases),
+  });
+  const other = { ...pr, url: 'https://github.com/rafaeltab/wallpaperdb/pull/998' };
+  const moved = {
+    ...pr,
+    headRefOid: rewritten,
+    baseRefName: 'factory/parent',
+    statusCheckRollup: [{ name: 'Build, Lint, and Test', status: 'IN_PROGRESS', conclusion: null }],
+  };
+  try {
+    await host.save({
+      respectPRFilters: true,
+      prs: [{ ...other, state: 'CLOSED' }, moved],
+    });
+    expect(await Effect.runPromise(adapter.pullRequest(intent))).toMatchObject({
+      kind: 'found',
+      url: pr.url,
+      commit: rewritten,
+      base: 'factory/parent',
+      reviewedCommit: host.base,
+      ready: false,
+      ci: { failed: false },
+    });
+    expect(await Effect.runPromise(adapter.pullRequest(intent, 'comparison'))).toMatchObject({
+      kind: 'found',
+      number: 999,
+      url: pr.url,
+      commit: rewritten,
+    });
+
+    // Both open comparisons now see the same branch head. The planned target
+    // identifies the unbound comparison and a recorded owner takes precedence.
+    await host.save({
+      respectPRFilters: true,
+      prs: [{ ...other, headRefOid: rewritten }, moved],
+    });
+    expect(await Effect.runPromise(adapter.pullRequest(intent, 'comparison'))).toMatchObject({
+      kind: 'found',
+      number: 998,
+      url: other.url,
+      base: 'main',
+    });
+    expect(
+      await Effect.runPromise(adapter.pullRequest(intent, 'comparison', pr.url))
+    ).toMatchObject({
+      kind: 'found',
+      number: 999,
+      url: pr.url,
+      base: 'factory/parent',
+    });
+  } finally {
+    await close();
+  }
+});

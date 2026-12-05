@@ -63,7 +63,8 @@ export function factoryStatus(
 export function providerStatus(
   pr: PullRequest | undefined,
   mergeability?: 'clean' | 'conflicting' | 'pending' | 'unknown',
-  head = pr?.metadata.state === 'known' ? pr.metadata.value.comparison.headOid : undefined
+  head = pr?.metadata.state === 'known' ? pr.metadata.value.comparison.headOid : undefined,
+  preferCurrentCi = false
 ): StatusCode | undefined {
   if (!pr) return undefined;
   if (pr.readiness.state === 'landed' && pr.readiness.comparison.headOid === head) return 'landed';
@@ -81,6 +82,9 @@ export function providerStatus(
     pr.checks.value.comparison.headOid === head;
   if (currentChecks && pr.checks.state === 'known' && pr.checks.value.state === 'failed')
     return 'ci-failed';
+  const pending =
+    currentChecks && pr.checks.state === 'known' && pr.checks.value.state === 'pending';
+  if (preferCurrentCi && pending) return 'ci-running';
   if (
     pr.reviews.state === 'known' &&
     pr.reviews.value.state === 'required' &&
@@ -89,8 +93,7 @@ export function providerStatus(
     !pr.metadata.value.draft
   )
     return 'needs-review';
-  if (currentChecks && pr.checks.state === 'known' && pr.checks.value.state === 'pending')
-    return 'ci-running';
+  if (pending) return 'ci-running';
   return undefined;
 }
 export function attention(code: StatusCode): Attention {

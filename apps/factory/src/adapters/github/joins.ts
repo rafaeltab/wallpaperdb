@@ -49,6 +49,7 @@ import {
   journalIntent as intent,
 } from '../../platform/index.js';
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
+const writerOwnerRecord = z.object({ parent: z.string(), generation: z.string() });
 const recoveryAnswer = z.object({
   id: z.string(),
   text: z.string(),
@@ -66,6 +67,7 @@ type RepairReservationRow = {
 };
 export interface JoinConfiguration {
   readonly ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
+  readonly managedRebaseBranches?: Effect.Effect<ReadonlySet<string>, Unavailable>;
   readonly readExecution?: () => Promise<
     import('../../capabilities/job/index.js').ExecutionSettings | undefined
   >;
@@ -156,6 +158,16 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
   };
   const completionName = (operation: Intent) =>
     operation.generation ? `complete-${operation.generation}.json` : 'complete.json';
+  const publishedBranchesName = (operation: Intent) => {
+    const comparisons = operation.replay.map(({ pr, branch, next, target }) => [
+      pr,
+      branch,
+      next,
+      target,
+    ]);
+    const identity = createHash('sha256').update(JSON.stringify(comparisons)).digest('hex');
+    return `branches-published-${operation.generation ?? 'initial'}-${identity}.json`;
+  };
   const repairRequestName = (operation: Intent, head: string) =>
     `repair-request-${operation.generation ?? 'initial'}-${head}.json`;
   const completed = async (dir: string) => {
@@ -283,9 +295,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const dir = join(config.directory, key);
     const owner = await read(dir, 'owner.json');
     if (!owner) return !!(await completed(dir));
-    const { parent, generation: previous } = z
-      .object({ parent: z.string(), generation: z.string() })
-      .parse(owner);
+    const { parent, generation: previous } = writerOwnerRecord.parse(owner);
     // Only the authoritative append chooses the successor. A lost append
     // response or an old completion must not release an active repair.
     const saved = await read(join(config.directory, parent), `repair-${previous}.json`);
@@ -326,7 +336,20 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const winner = z.object({ key: z.string() }).parse(await read(claims, name));
     return winner.key === key;
   };
-  const acquire = async (key: string, resources: readonly string[], predecessor?: string) => {
+  const overlapsManagedRebase = async (resources: readonly string[], signal?: AbortSignal) => {
+    if (!config.managedRebaseBranches) return false;
+    const reserved = await runInContext(config.managedRebaseBranches, signal);
+    return resources.some(
+      (resource) => resource.startsWith('branch:') && reserved.has(resource.slice('branch:'.length))
+    );
+  };
+  const acquire = async (
+    key: string,
+    resources: readonly string[],
+    signal?: AbortSignal,
+    predecessor?: string
+  ) => {
+    if (await overlapsManagedRebase(resources, signal)) return false;
     for (const resource of [...resources].sort())
       if (!(await claimResource(key, resource, predecessor))) return false;
     return true;
@@ -1431,9 +1454,60 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
         )
       );
   };
+  const samePull = (current: Awaited<ReturnType<typeof prState>>, item: Layer) =>
+    current.url === item.url && current.headRefName === item.branch;
+  const branchComparisonPublished = async (
+    item: Intent['replay'][number],
+    signal?: AbortSignal,
+    recoverLandings?: Intent
+  ) => {
+    const current = await prState(item, signal);
+    if (!samePull(current, item) || current.headRefOid !== item.next) return false;
+    if (recoverLandings && current.state === 'MERGED')
+      return authenticatedRetiredReplay(recoverLandings, item, current.baseRefName, signal);
+    if (current.state !== 'OPEN' || (await remote(item.branch, signal)) !== item.next) return false;
+    return (
+      current.baseRefName === item.target ||
+      (recoverLandings !== undefined &&
+        (await authenticatedTarget(recoverLandings, item, current.baseRefName, signal)))
+    );
+  };
+  const branchComparisonsPublished = async (
+    operation: Intent,
+    signal?: AbortSignal,
+    recoverLandings = false
+  ) => {
+    for (const item of operation.replay)
+      if (!(await branchComparisonPublished(item, signal, recoverLandings ? operation : undefined)))
+        return false;
+    return true;
+  };
+  const publicationPending = async (branches: readonly string[], signal?: AbortSignal) => {
+    const owners = new Set<string>();
+    for (const branch of branches) {
+      const { previous } = await latestClaim(writerClaims(`branch:${branch}`));
+      if (previous) owners.add(z.object({ key: z.string() }).parse(previous).key);
+    }
+    for (const key of owners) {
+      if (await released(key)) continue;
+      const ownerDir = join(config.directory, key);
+      const repair = writerOwnerRecord.nullable().parse(await read(ownerDir, 'owner.json'));
+      const dir = repair ? join(config.directory, repair.parent) : ownerDir;
+      if (repair && !(await read(dir, `repair-${repair.generation}.json`))) return true;
+      const operation = await effective(dir);
+      if (!operation) return true;
+      const marker = publishedBranchesName(operation);
+      if (await read(dir, marker)) continue;
+      if (!(await branchComparisonsPublished(operation, signal, true))) return true;
+      // New work may change these refs before the retained CI/registration stage.
+      // Keep the observed publication so later pins do not revive the old writer.
+      await publish(dir, marker, { published: true });
+    }
+    return false;
+  };
   const publishLayer = async (item: Intent['replay'][number], signal?: AbortSignal) => {
     const before = await prState(item, signal);
-    if (!allowedPublication(before, item)) return false;
+    if (!samePull(before, item) || !allowedPublication(before, item)) return false;
     if ((await remote(item.branch, signal)) !== item.next) {
       await git(
         [
@@ -1447,13 +1521,18 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     }
     if ((await remote(item.branch, signal)) !== item.next) return false;
     const current = await prState(item, signal);
-    if (current.headRefOid !== item.next || !allowedPublication(current, item)) return false;
-    if (current.baseRefName !== item.target)
-      await gh(
-        ['pr', 'edit', String(item.pr), '--repo', 'rafaeltab/wallpaperdb', '--base', item.target],
-        signal
-      );
-    return true;
+    if (
+      !samePull(current, item) ||
+      current.headRefOid !== item.next ||
+      !allowedPublication(current, item)
+    )
+      return false;
+    if (current.baseRefName === item.target) return true;
+    await gh(
+      ['pr', 'edit', String(item.pr), '--repo', 'rafaeltab/wallpaperdb', '--base', item.target],
+      signal
+    );
+    return branchComparisonPublished(item, signal);
   };
   const groupsFor = async (numbers: readonly number[], signal?: AbortSignal) => {
     const result: z.infer<typeof group>[] = [];
@@ -1697,10 +1776,12 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     return publicationSafe(operation, dir, signal);
   };
   const publishComparisons = async (operation: Intent, signal?: AbortSignal) => {
+    const dir = directory(operation.numbers);
     for (const item of operation.replay) {
-      await restackActivity(directory(operation.numbers), item, 'publishing');
+      await restackActivity(dir, item, 'publishing');
       if (!(await publishLayer(item, signal))) return false;
     }
+    await publish(dir, publishedBranchesName(operation), { published: true });
     return true;
   };
   const refreshAssertions = async (operation: Intent, dir: string, signal?: AbortSignal) => {
@@ -1766,7 +1847,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (
       !(await acquire(
         operation ? await operationOwner(operation) : id(numbers),
-        layers.map((item) => `branch:${item.branch}`)
+        layers.map((item) => `branch:${item.branch}`),
+        signal
       ))
     )
       return null;
@@ -1822,13 +1904,16 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (
       !(await acquire(
         await operationOwner(operation),
-        operation.groups.map((group) => `group:${group.number}`)
+        operation.groups.map((group) => `group:${group.number}`),
+        signal
       ))
     )
       return;
 
     if (!(await verifyHeads(operation, dir, signal))) return;
-    if (!(await publishComparisons(operation, signal))) return;
+    if (await read(dir, publishedBranchesName(operation))) {
+      if (!(await branchComparisonsPublished(operation, signal))) return;
+    } else if (!(await publishComparisons(operation, signal))) return;
     if (!(await validateOperation(operation, dir, signal))) return;
     await deliver(operation, dir, signal);
   };
@@ -2646,7 +2731,8 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (
       !(await acquire(
         id(numbers),
-        descendants.map((item) => `branch:${item.branch}`)
+        descendants.map((item) => `branch:${item.branch}`),
+        signal
       ))
     )
       return;
@@ -2839,7 +2925,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     const keys = await repairResources(operation, signal);
     if (!keys) return false;
     const key = await repairOwner(operation, head);
-    return key ? acquire(key, keys, operation.writerKey ?? id(operation.numbers)) : false;
+    return key ? acquire(key, keys, signal, operation.writerKey ?? id(operation.numbers)) : false;
   };
   const planRepairClaimRows = async (
     record: ReplayRecord,
@@ -3157,6 +3243,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     // Competing writers can consume a planned slot while the current rules are read.
     // Grant ownership and record the request together only if all slots are still available.
     if (!(await runInContext(canRequestRepair, signal))) return false;
+    if (await overlapsManagedRebase(resources, signal)) return false;
     return saveRepairReservation(rows);
   };
   const promoteRepair = async (
@@ -3552,6 +3639,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     evidence,
     state,
     replayFor,
+    publicationPending,
     reconcile,
     restackActivities: async () => {
       const result = [];

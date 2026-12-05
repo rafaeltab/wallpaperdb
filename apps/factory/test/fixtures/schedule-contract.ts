@@ -10,6 +10,23 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
     paused: false,
     admissions: [],
   });
+  const rebase = {
+    branch: 'factory/published-action',
+    previousTarget: 'old-base',
+    target: 'main',
+    expectedHead: 'b'.repeat(40),
+    onto: 'c'.repeat(40),
+    boundary: 'a'.repeat(40),
+    checks: [{ name: 'Build, Lint, and Test', state: 'passed' as const }],
+  };
+  const rebaseAction = {
+    id: 'rebase-action',
+    kind: 'rebase' as const,
+    reason: 'Move existing PR',
+    dependsOn: ['published-action'],
+    topic: { kind: 'action' as const, id: 'published-action' },
+    destination: { kind: 'branch' as const, branch: rebase.target },
+  };
   const first: ScheduleState = {
     revision: 0,
     concurrency: -1,
@@ -67,6 +84,11 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
         },
         state: 'running',
       },
+      {
+        action: rebaseAction,
+        state: 'running',
+        progress: { phase: 'replayed', comparison: rebase, head: 'd'.repeat(40) },
+      },
     ],
     cycle: {
       requestId: 'retained-cycle',
@@ -103,8 +125,36 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
     released: first.released,
   });
   expect(await Effect.runPromise(store.save({ ...read, revision: 0 }))).toBe(false);
-  expect(await Effect.runPromise(store.save({ ...read, revision: 1, paused: false }))).toBe(true);
-  expect(await Effect.runPromise(reopen().read())).toEqual({ ...read, revision: 1, paused: false });
+  const published: ScheduleState = {
+    ...read,
+    revision: 1,
+    paused: false,
+    actions: read.actions?.map((record) =>
+      record.action.id === rebaseAction.id
+        ? {
+            action: rebaseAction,
+            state: 'published',
+            publishedRevision: 1,
+            result: {
+              kind: 'published-pr',
+              pr: 102,
+              head: 'd'.repeat(40),
+              url: 'https://github.com/rafaeltab/wallpaperdb/pull/102',
+              rebase: {
+                branch: rebase.branch,
+                previousHead: rebase.expectedHead,
+                previousTarget: rebase.previousTarget,
+                target: rebase.target,
+                onto: rebase.onto,
+                previousChecks: rebase.checks,
+              },
+            },
+          }
+        : record
+    ),
+  };
+  expect(await Effect.runPromise(store.save(published))).toBe(true);
+  expect(await Effect.runPromise(reopen().read())).toEqual(published);
   const entered = await Effect.runPromise(Deferred.make<void>());
   const release = await Effect.runPromise(Deferred.make<void>());
   const owning = Effect.runPromise(
@@ -141,9 +191,9 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
     )
   ).toBe('after-failure');
   const retry: ScheduleState = {
-    ...read,
+    ...published,
     revision: 2,
-    actions: read.actions?.map((record) =>
+    actions: published.actions?.map((record) =>
       record.state === 'queued'
         ? { action: record.action, state: 'failed', reason: 'Issue authorization was withdrawn' }
         : record

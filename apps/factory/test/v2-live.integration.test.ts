@@ -6421,3 +6421,68 @@ it('keeps live restack retirement authoritative while launch reconciliation is a
     board.close();
   }
 });
+
+it('shows current CI running after a clean rebase with retained review evidence', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const pr = pullObservation(42, {
+    ci: 'PENDING',
+    review: 'REVIEW_REQUIRED',
+    checkRuns: [],
+  });
+  const old = 'c'.repeat(40);
+  const board = await liveBoard({
+    scopeId: 'published-rebase-current-ci',
+    initial: {
+      ...initial,
+      state: {
+        ...initial.state,
+        actions: [
+          {
+            state: 'published',
+            action: {
+              id: 'rebase-42',
+              kind: 'rebase',
+              reason: 'Move to main',
+              dependsOn: [],
+              topic: { kind: 'pr', pr: 42, head: old },
+              destination: { kind: 'branch', branch: pr.baseBranch },
+            },
+            result: {
+              kind: 'published-pr',
+              pr: 42,
+              url: pr.url,
+              head: pr.head,
+              rebase: {
+                branch: pr.headBranch,
+                previousHead: old,
+                previousTarget: 'old-base',
+                target: pr.baseBranch,
+                onto: pr.base,
+                previousChecks: [],
+              },
+            },
+          },
+        ],
+      },
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: { issues: [], pullRequests: [pr] },
+      },
+    },
+  });
+  const app = factoryServer(board);
+  try {
+    const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+    expect(snapshot.entities.items['item:pr:rafaeltab/wallpaperdb/42'].status.code).toBe(
+      'ci-running'
+    );
+    expect(snapshot.entities.pullRequests['pr:rafaeltab/wallpaperdb/42'].checks).toMatchObject({
+      state: 'known',
+      value: { state: 'pending', groups: [] },
+    });
+  } finally {
+    await app.close();
+  }
+});

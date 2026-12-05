@@ -14,7 +14,7 @@ import {
 } from '../../capabilities/plan/index.js';
 import { Unavailable } from '../../capabilities/job/index.js';
 import { plannerState } from './planner-state.js';
-import { command, implementationActionSchema } from '../../platform/index.js';
+import { command, proposedActionSchema } from '../../platform/index.js';
 import { mcpCall } from './questions.js';
 class ModelDeadline extends Error {}
 const numbers = z.array(z.number().int().positive().safe()).max(1000);
@@ -22,7 +22,7 @@ const reason = z.string().min(1).max(16000);
 const proposalSchema = z
   .object({
     requestId: z.string(),
-    additions: z.array(implementationActionSchema).max(1000).optional(),
+    additions: z.array(proposedActionSchema).max(1000).optional(),
     selected: z
       .array(
         z

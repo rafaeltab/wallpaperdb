@@ -8,6 +8,7 @@ import {
   JobPool,
   Plan,
   PlanningSource,
+  type ProposedAction,
 } from '../src/capabilities/plan/index.js';
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
 import type { Status } from '../src/capabilities/job/index.js';
@@ -25,10 +26,11 @@ import {
   Time,
   ContinuationAdmission,
 } from '../src/capabilities/job/index.js';
-import { fileStore } from '../src/adapters/store/index.js';
+import { fileScheduleStore, fileStore } from '../src/adapters/store/index.js';
 import { t3Execution } from '../src/adapters/t3/index.js';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { githubIssues, githubRequests } from '../src/adapters/github/index.js';
+import { startFactory } from '../src/composition/index.js';
 import { reuseGitAncestry } from './fixtures/git-ancestry.js';
 import { joinFixture } from './fixtures/join.js';
 import { inProcessT3Reads } from './fixtures/in-process-t3.js';
@@ -120,6 +122,120 @@ async function landedFixture(options: Parameters<typeof fixture>[0] = {}) {
     initial,
   };
 }
+it('defers retained maintenance on the destination of a composed managed checkpoint', async () => {
+  const f = await landedFixture({ lose: 'base' });
+  const branchHead = (branch: string) =>
+    f.git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`).split(/\s/)[0];
+  const state = f.host.directory;
+  const schedule = fileScheduleStore(state);
+  const start = () =>
+    startFactory({
+      ...f.host.mcpEnvironment,
+      FACTORY_PROJECT: f.host.repository,
+      FACTORY_T3_PROJECT_ID: 'project-id',
+      FACTORY_BASE: f.host.base,
+      FACTORY_T3_BINARY: f.host.binary,
+      FACTORY_STATE: state,
+      FACTORY_PREREQUISITES: JSON.stringify(f.config.prerequisites),
+      FACTORY_PORT: '0',
+    });
+  let running: Awaited<ReturnType<typeof startFactory>> | undefined;
+  try {
+    if (!f.issues.reconcile) throw new Error('Missing reconciliation');
+    await expect(Effect.runPromise(f.issues.reconcile())).rejects.toMatchObject({
+      operation: 'reconcile-prerequisite-joins',
+    });
+    const partiallyPublishedB = branchHead('B');
+    const livePath = join(state, 'join-live.json');
+    const retained = JSON.parse(await readFile(livePath, 'utf8'));
+    const head = f.git('commit-tree', `${f.c}^{tree}`, '-p', f.c, '-m', 'Replayed E');
+    f.git('push', 'origin', `${head}:refs/heads/E`);
+    const action: ProposedAction = {
+      kind: 'rebase',
+      id: 'existing-pr',
+      reason: 'Finish publishing E on C',
+      dependsOn: [],
+      topic: { kind: 'pr', pr: 105, head: f.host.base },
+      destination: { kind: 'pr', pr: 104, head: f.c },
+    };
+    const comparison = {
+      expectedHead: f.host.base,
+      boundary: f.host.base,
+      onto: f.c,
+      branch: 'E',
+      target: 'C',
+      previousTarget: 'main',
+      checks: [],
+    };
+    const prs = {
+      ...retained.prs,
+      105: { branch: 'E', base: 'main', head: f.host.base },
+    };
+    await writeFile(livePath, JSON.stringify({ ...retained, prs }));
+    expect(
+      await Effect.runPromise(
+        schedule.save({
+          revision: 0,
+          concurrency: 1,
+          allowance: 1,
+          paused: false,
+          admissions: [],
+          actions: [
+            { state: 'running', action, progress: { phase: 'replayed', comparison, head } },
+          ],
+        })
+      )
+    ).toBe(true);
+
+    const callsBeforeStartup = (await f.host.calls()).length;
+    running = await start();
+    await vi.waitFor(
+      async () => {
+        expect(
+          (await f.host.calls())
+            .slice(callsBeforeStartup)
+            .some(
+              ({ args }) =>
+                args[0] === 'pr' &&
+                args[1] === 'view' &&
+                args[2] === '104' &&
+                args[args.indexOf('--json') + 1]?.split(',').includes('baseRefOid')
+            )
+        ).toBe(true);
+      },
+      { timeout: 15000, interval: 30 }
+    );
+    // The existing cycle lock waits for maintenance to finish before refusing the closed issue.
+    await running.start(1);
+    expect((await running.schedule()).state.actions?.[0]?.state).toBe('running');
+    expect(['B', 'C', 'D'].map(branchHead)).toEqual([partiallyPublishedB, f.c, f.d]);
+    await running.close();
+
+    await writeFile(
+      livePath,
+      JSON.stringify({
+        ...retained,
+        prs: { ...prs, 105: { branch: 'E', base: 'main' } },
+      })
+    );
+    running = await start();
+    await vi.waitFor(
+      async () => {
+        expect((await running?.schedule())?.state.actions?.[0]).toMatchObject({
+          state: 'published',
+          result: { pr: 105, head, rebase: { target: 'C', onto: f.c } },
+        });
+        expect(branchHead('C')).not.toBe(f.c);
+      },
+      { timeout: 15000, interval: 30 }
+    );
+    expect(f.git('log', '--format=%s', `${f.merged}..${branchHead('C')}`)).toBe('C\nD\nB');
+  } finally {
+    await running?.close();
+    await f.close();
+  }
+});
+
 it('maintains issue-only descendants through the shared budget after landing without replaying A', async () => {
   const f = await landedFixture();
   const { host, git, merged } = f;
@@ -500,23 +616,180 @@ it('keeps missing closing-link automation pending after retargeting to default',
     await f.close();
   }
 });
-it('reconciles a lost retarget response from durable landing intent after reopening', async () => {
-  const f = await landedFixture({ lose: 'base' });
+it.each([false, true])(
+  'reconciles a lost retarget response with pending CI %s',
+  async (pendingCI) => {
+    const f = await landedFixture({ lose: 'base' });
+    try {
+      if (!f.issues.reconcile) throw new Error('Missing reconciliation');
+      await expect(Effect.runPromise(f.issues.reconcile())).rejects.toMatchObject({
+        operation: 'reconcile-prerequisite-joins',
+      });
+      const reopened = githubIssues(f.config, f.readGitHub);
+      if (!reopened.reconcile || !reopened.retainedPublicationPending)
+        throw new Error('Missing retained publication service');
+      const overlap = reopened.retainedPublicationPending(['B', 'new-target']);
+      expect(await Effect.runPromise(overlap)).toBe(true);
+      expect(await Effect.runPromise(reopened.retainedPublicationPending(['independent']))).toBe(
+        false
+      );
+
+      const livePath = join(f.host.directory, 'join-live.json');
+      const interrupted = JSON.parse(await readFile(livePath, 'utf8'));
+      if (pendingCI)
+        await writeFile(livePath, JSON.stringify({ ...interrupted, newCI: 'IN_PROGRESS' }));
+      await Effect.runPromise(reopened.reconcile());
+      if (!pendingCI) expect(await Effect.runPromise(overlap)).toBe(false);
+      const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
+      expect(f.git('log', '--format=%s', `${f.merged}..${head}`)).toBe('C\nD\nB');
+      const live = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));
+      expect(live.prs[102].base).toBe('main');
+      expect(live.members).toEqual(
+        pendingCI
+          ? interrupted.members
+          : [102, 103, 104].map(
+              (number) => `https://github.com/rafaeltab/wallpaperdb/pull/${number}`
+            )
+      );
+      if (pendingCI) {
+        await writeFile(
+          livePath,
+          JSON.stringify({
+            ...live,
+            prs: { ...live.prs, 102: { ...live.prs[102], base: 'A' } },
+          })
+        );
+        const afterManagedRetarget = githubIssues(f.config, f.readGitHub);
+        if (!afterManagedRetarget.retainedPublicationPending || !afterManagedRetarget.reconcile)
+          throw new Error('Missing retained publication service');
+        expect(
+          await Effect.runPromise(afterManagedRetarget.retainedPublicationPending(['B', 'C']))
+        ).toBe(false);
+        await Effect.runPromise(afterManagedRetarget.reconcile());
+        const updated = JSON.parse(await readFile(livePath, 'utf8'));
+        expect(updated.prs[102].base).toBe('A');
+      }
+    } finally {
+      await f.close();
+    }
+  }
+);
+it.each(['lost reply', 'unconfirmed edit'] as const)(
+  'reconciles retained publication after %s',
+  async (scenario) => {
+    const f = await landedFixture();
+    const read = f.readGitHub;
+    const remoteHead = (branch: string) =>
+      f.git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`).split(/\s/)[0];
+    const livePath = join(f.host.directory, 'join-live.json');
+    let interruptEdit = true;
+    try {
+      if (!read) throw new Error('Missing GitHub transport');
+      const interruptPr = scenario === 'unconfirmed edit' ? '102' : '104';
+      const issues = githubIssues(f.config, async (args, signal) => {
+        if (interruptEdit && args[0] === 'pr' && args[1] === 'edit' && args[2] === interruptPr) {
+          if (scenario === 'unconfirmed edit') return null;
+          await read(args, signal);
+          throw new Error('Lost final retarget response');
+        }
+        return read(args, signal);
+      });
+      if (!issues.reconcile || !issues.retainedPublicationPending)
+        throw new Error('Missing retained publication service');
+      const overlap = issues.retainedPublicationPending(['C']);
+      if (scenario === 'unconfirmed edit') {
+        await saveLanding(f, { join: { ...f.joinState, newCI: 'IN_PROGRESS' } });
+        await Effect.runPromise(issues.reconcile());
+        expect(remoteHead('B')).not.toBe(f.b);
+        expect(remoteHead('C')).toBe(f.c);
+        expect(await Effect.runPromise(overlap)).toBe(true);
+        interruptEdit = false;
+        await Effect.runPromise(issues.reconcile());
+        expect(await Effect.runPromise(overlap)).toBe(false);
+        return;
+      }
+
+      await expect(Effect.runPromise(issues.reconcile())).rejects.toMatchObject({
+        operation: 'reconcile-prerequisite-joins',
+      });
+      const settled = JSON.parse(await readFile(livePath, 'utf8'));
+      expect(settled.prs[104].base).toBe('D');
+      const headB = remoteHead('B');
+      const headC = remoteHead('C');
+      f.git('switch', 'main');
+      f.git('merge', '--ff-only', headB);
+      const mergedB = f.git('rev-parse', 'HEAD');
+      f.git('push', 'origin', 'main');
+      f.git('push', 'origin', '--delete', 'B');
+      f.git('switch', '--detach', f.host.base);
+      const prs = {
+        ...settled.prs,
+        102: { ...settled.prs[102], state: 'MERGED', head: headB },
+        103: { ...settled.prs[103], base: 'main' },
+      };
+      await saveLanding(f, {
+        landing: { merge: f.merged, head: f.a, merges: { 102: { merge: mergedB, head: headB } } },
+      });
+      await writeFile(livePath, JSON.stringify({ ...settled, prs, newCI: 'IN_PROGRESS' }));
+      const reopened = githubIssues(f.config, read);
+      if (!reopened.reconcile || !reopened.retainedPublicationPending)
+        throw new Error('Missing retained publication service');
+      expect(await Effect.runPromise(reopened.retainedPublicationPending(['C']))).toBe(false);
+      await Effect.runPromise(reopened.reconcile());
+      expect(remoteHead('C')).toBe(headC);
+      const current = JSON.parse(await readFile(livePath, 'utf8'));
+      expect(current.prs[103].base).toBe('main');
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it('keeps retained maintenance on the latest published target after repeated retargets', async () => {
+  const f = await fixture();
   try {
-    if (!f.issues.reconcile) throw new Error('Missing reconciliation');
-    await expect(Effect.runPromise(f.issues.reconcile())).rejects.toMatchObject({
-      operation: 'reconcile-prerequisite-joins',
+    const onto = f.git('rev-parse', 'A');
+    f.git('branch', 'alternate', onto);
+    f.git('branch', 'third-base', onto);
+    f.git('push', 'origin', 'alternate', 'third-base');
+    const config = JSON.parse(await readFile(f.host.configFile, 'utf8'));
+    await f.host.save({
+      ...config,
+      join: {
+        ...config.join,
+        prs: { ...config.join.prs, 104: { branch: 'C', base: 'alternate' } },
+      },
     });
-    const reopened = githubIssues(f.config, f.readGitHub);
-    if (!reopened.reconcile) throw new Error('Missing reconciliation');
-    await Effect.runPromise(reopened.reconcile());
-    const head = f.git('ls-remote', '--heads', 'origin', 'refs/heads/C').split(/\s/)[0];
-    expect(f.git('log', '--format=%s', `${f.merged}..${head}`)).toBe('C\nD\nB');
-    const live = JSON.parse(await readFile(join(f.host.directory, 'join-live.json'), 'utf8'));
-    expect(live.prs[102].base).toBe('main');
-    expect(live.members).toEqual(
-      [102, 103, 104].map((number) => `https://github.com/rafaeltab/wallpaperdb/pull/${number}`)
+    const directory = join(f.host.directory, 'joins');
+    const history = [
+      ['A', 'alternate'],
+      ['alternate', 'third-base'],
+      ['third-base', 'alternate'],
+    ].map(([previousTarget, target]) => ({
+      pr: 104,
+      url: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
+      branch: 'C',
+      previousHead: f.c,
+      head: f.c,
+      previousTarget,
+      target,
+      onto,
+      previousChecks: [],
+    }));
+    const issues = githubIssues(
+      {
+        project: f.host.repository,
+        base: f.host.base,
+        prerequisites: [],
+        readyPrerequisites: () =>
+          Effect.succeed([{ issue: 4, pr: 104, commit: f.c, branch: 'C', prBase: 'third-base' }]),
+        managedRebases: Effect.succeed(history),
+        joins: { directory, binary: f.host.binary, projectId: 'project-id', ...f.host.mcp },
+      },
+      f.readGitHub
     );
+    await Effect.runPromise(required(issues.reconcile)());
+    expect(await readdir(join(directory, 'manual'))).toEqual([]);
   } finally {
     await f.close();
   }

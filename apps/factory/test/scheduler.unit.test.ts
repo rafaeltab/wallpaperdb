@@ -1,7 +1,12 @@
+import {
+  ManagedRebase,
+  rebaseLineage,
+  type RebaseOutcome,
+} from '../src/capabilities/rebase/index.js';
 import { controlledPlanningSafetyLayer } from './fixtures/planning-safety.js';
 import { Time, ExecutionConfiguration } from '../src/capabilities/job/index.js';
 import { Effect, Layer, ManagedRuntime, Deferred } from 'effect';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   PlanLive,
   PlanningDiscovery,
@@ -13,15 +18,24 @@ import {
   SchedulerLive,
   StartupPermissions,
   assessPermissions,
+  publishedRebases,
   type PermissionObservations,
   ScheduleStore,
   ScheduleObservations,
   JobPool,
   type PlanningIssue,
+  type ImplementationAction,
   type ProposedAction,
+  type ScheduleState,
   type ScheduleStatus,
 } from '../src/capabilities/plan/index.js';
-import { Unavailable, Issues, type Job, type Status } from '../src/capabilities/job/index.js';
+import {
+  Unavailable,
+  Issues,
+  type Job,
+  type ObservePrerequisites,
+  type Status,
+} from '../src/capabilities/job/index.js';
 import { controlledScheduleStore } from './fixtures/schedule-store.js';
 const base = 'a'.repeat(40);
 const issue = (number: number): PlanningIssue => ({
@@ -40,7 +54,8 @@ const issue = (number: number): PlanningIssue => ({
 });
 function fixture(
   hooks?: { read: () => void; propose: (deadline?: number) => void },
-  permissions: PermissionObservations = {}
+  permissions: PermissionObservations = {},
+  rebase?: ManagedRebase
 ) {
   const persisted = controlledScheduleStore((issue, generation) => {
     const status = statuses.get(issue);
@@ -58,6 +73,7 @@ function fixture(
   let failSelection = false;
   let scheduleReads = 0;
   let beforeRelease: (() => Effect.Effect<void>) | undefined;
+  let beforeSave: ((next: ScheduleState) => Effect.Effect<void>) | undefined;
   const store = {
     ...persisted,
     read: () =>
@@ -73,6 +89,7 @@ function fixture(
             new Unavailable({ operation: 'controlled-selection-persistence', cause: null })
           )
         : Effect.gen(function* () {
+            if (beforeSave) yield* beforeSave(next);
             if (next.released?.length && beforeRelease) yield* beforeRelease();
             return yield* persisted.save(next, guards);
           }),
@@ -83,7 +100,9 @@ function fixture(
   let observedBase: { open: boolean; head: string } | undefined;
   let inspectGate: (issue: number) => Effect.Effect<void> = () => Effect.void;
   let statusGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
+  let captureBeforeStatusGate: (issue: number) => boolean = () => false;
   let launchGate: (issue: number) => Effect.Effect<void, Unavailable> = () => Effect.void;
+  let publicationRead: (issue: number) => Effect.Effect<void> = () => Effect.void;
   let observePlan:
     | ((input: import('../src/capabilities/plan/index.js').PlanningInput) => void)
     | undefined;
@@ -93,11 +112,16 @@ function fixture(
   const snapshot = () => Effect.runSync(store.read());
   const preparations: number[] = [];
   let recoveries: NonNullable<ScheduleStatus['recoveries']> = [];
+  let recoveryGate: Effect.Effect<void> = Effect.void;
+  let retainedBranches: readonly string[] = [];
   let prepared = false;
   let reconciliation: () => void = () => {};
+  let retainedObservation: (observe?: ObservePrerequisites) => Effect.Effect<void, Unavailable> =
+    () => Effect.void;
   let duringPlan: (() => void) | undefined;
   const statuses = new Map<number, Status>();
   const launches: number[] = [];
+  const rejectedStarts = new Set<number>();
   const resumed: number[] = [];
   const jobs = new Map<number, Job>();
   const pool: JobPool = {
@@ -113,11 +137,14 @@ function fixture(
                 return status?.kind === 'job' && status.intent.actionId === actionId
                   ? status.publication
                   : undefined;
-              }),
+              }).pipe(Effect.tap(() => publicationRead(number))),
             status: () =>
-              statusGate(number).pipe(
-                Effect.andThen(Effect.sync<Status>(() => statuses.get(number) ?? { kind: 'empty' }))
-              ),
+              Effect.suspend(() => {
+                const read = Effect.sync<Status>(() => statuses.get(number) ?? { kind: 'empty' });
+                return captureBeforeStatusGate(number)
+                  ? read.pipe(Effect.tap(() => statusGate(number)))
+                  : statusGate(number).pipe(Effect.andThen(read));
+              }),
             start: (command) =>
               Effect.sync(() => {
                 const prior = statuses.get(number);
@@ -126,6 +153,7 @@ function fixture(
                   (prior.intent.generation ?? 0) === (command.generation ?? 0)
                 )
                   return { kind: 'occupied' as const };
+                if (rejectedStarts.has(number)) return { kind: 'rejected' as const };
                 launches.push(number);
                 const status: Status = {
                   kind: 'job',
@@ -233,8 +261,13 @@ function fixture(
             }),
     }),
     Layer.succeed(Issues, {
-      recoveries: () => Effect.sync(() => recoveries),
-      reconcile: () => Effect.sync(() => reconciliation()),
+      recoveries: () => recoveryGate.pipe(Effect.andThen(Effect.sync(() => recoveries))),
+      retainedPublicationPending: (branches) =>
+        Effect.sync(() => branches.some((branch) => retainedBranches.includes(branch))),
+      reconcile: (_, observe) =>
+        Effect.sync(() => reconciliation()).pipe(
+          Effect.andThen(Effect.suspend(() => retainedObservation(observe)))
+        ),
       prepare: (number, authorize) =>
         Effect.gen(function* () {
           if (authorize) preparationDecisions.push(yield* authorize(number));
@@ -330,6 +363,7 @@ function fixture(
   );
   const discoveryDeps = PlanningDiscoveryLive.pipe(Layer.provideMerge(deps));
   const layers = SchedulerLive.pipe(
+    Layer.provide(rebase ? Layer.succeed(ManagedRebase, rebase) : Layer.empty),
     Layer.provide(Layer.succeed(StartupPermissions, assessPermissions(permissions))),
     Layer.provide(controlledPlanningSafetyLayer),
     Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(0) })),
@@ -348,8 +382,29 @@ function fixture(
     setRecoveries: (values: NonNullable<ScheduleStatus['recoveries']>) => {
       recoveries = values;
     },
+    gateRecoveries: (gate: Effect.Effect<void>) => {
+      recoveryGate = gate;
+    },
+    afterPublicationRead: (work: typeof publicationRead) => {
+      publicationRead = work;
+    },
+    captureStatusBeforeGate: (capture: typeof captureBeforeStatusGate) => {
+      captureBeforeStatusGate = capture;
+    },
+    rejectStart: (number: number) => {
+      rejectedStarts.add(number);
+    },
+    duringRetainedObservation: (work: typeof retainedObservation) => {
+      retainedObservation = work;
+    },
+    retainPublicationBranches: (branches: readonly string[]) => {
+      retainedBranches = branches;
+    },
     beforeRelease: (work: () => Effect.Effect<void>) => {
       beforeRelease = work;
+    },
+    beforeSave: (work: (next: ScheduleState) => Effect.Effect<void>) => {
+      beforeSave = work;
     },
     proposeActions: (value: readonly ProposedAction[]) => {
       explicit = value;
@@ -1741,7 +1796,7 @@ const implementationAction = (
   id: string,
   issue: number,
   dependsOn: readonly string[] = []
-): ProposedAction => ({
+): ImplementationAction => ({
   id,
   issue,
   kind: 'implement',
@@ -2190,6 +2245,1734 @@ it.each([
       await factory.run((scheduler) => scheduler.tick(base));
       expect(factory.launches).toEqual([...duringJoin, 5]);
       expect(factory.snapshot().cycle).toBeUndefined();
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it('uses a published rebase result as the destination of the next PR before CI is ready', async () => {
+  const firstHead = 'b'.repeat(40);
+  const secondHead = 'c'.repeat(40);
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, destination }) =>
+        Effect.succeed({
+          kind: 'published',
+          result: {
+            pr: topic.pr,
+            url: `https://github.com/rafaeltab/wallpaperdb/pull/${topic.pr}`,
+            head: topic.pr === 42 ? firstHead : secondHead,
+            branch: `issue-${topic.pr}`,
+            previousHead: topic.head,
+            previousTarget: 'main',
+            target: destination.kind === 'branch' ? destination.branch : `issue-${destination.pr}`,
+            onto: destination.kind === 'branch' ? base : destination.head,
+            previousChecks: [],
+          },
+        }),
+    }
+  );
+  // There are existing open PRs and no new implementation candidates.
+  factory.setIssues([
+    { ...issue(3), labels: [] },
+    { ...issue(4), labels: [] },
+  ]);
+  factory.setAvailableCode(
+    [
+      { issue: 3, pr: 42, commit: base },
+      { issue: 4, pr: 43, commit: base },
+    ],
+    42
+  );
+  factory.proposeActions([
+    {
+      kind: 'rebase',
+      id: 'first-rebase',
+      reason: 'Move the predecessor',
+      dependsOn: [],
+      topic: { kind: 'pr', pr: 42, head: base },
+      destination: { kind: 'branch', branch: 'main' },
+    },
+    {
+      kind: 'rebase',
+      id: 'second-rebase',
+      reason: 'Rebase on its published head',
+      dependsOn: ['first-rebase'],
+      topic: { kind: 'pr', pr: 43, head: base },
+      destination: { kind: 'action', id: 'first-rebase' },
+    },
+  ]);
+  try {
+    const snapshot = await factory.run((scheduler) => scheduler.tick(base));
+    expect(snapshot.state.actions).toMatchObject([
+      { state: 'published', result: { pr: 42, head: firstHead } },
+      {
+        state: 'published',
+        result: { pr: 43, head: secondHead, rebase: { target: 'issue-42', onto: firstHead } },
+      },
+    ]);
+    expect(snapshot.state.admissions).toEqual([]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each(['branch', 'pr'] as const)(
+  'reconciles an uncertain publication before rewriting its pinned %s destination',
+  async (kind) => {
+    const topicHead = 'b'.repeat(40);
+    const rewrittenBase = 'c'.repeat(40);
+    let recover = false;
+    const comparisons = {
+      expectedHead: base,
+      boundary: base,
+      previousTarget: 'old-base',
+      checks: [],
+    };
+    const factory = fixture(
+      undefined,
+      {},
+      {
+        advance: ({ topic, destination }, progress) =>
+          Effect.sync<RebaseOutcome>(() => {
+            if (!progress)
+              return {
+                kind: 'checkpoint',
+                progress: {
+                  phase: 'pinned',
+                  comparison: {
+                    ...comparisons,
+                    onto: base,
+                    branch: `topic-${topic.pr}`,
+                    target:
+                      destination.kind === 'branch'
+                        ? destination.branch
+                        : `topic-${destination.pr}`,
+                  },
+                },
+              };
+            if (progress.phase === 'pinned')
+              return {
+                kind: 'checkpoint',
+                progress: { ...progress, phase: 'replayed', head: rewrittenBase },
+              };
+            if (topic.pr === 42 && !recover) return { kind: 'pending' };
+            return {
+              kind: 'published',
+              result: {
+                pr: topic.pr,
+                url: `https://github.com/rafaeltab/wallpaperdb/pull/${topic.pr}`,
+                head: progress.head,
+                onto: progress.comparison.onto,
+                branch: progress.comparison.branch,
+                target: progress.comparison.target,
+                previousHead: base,
+                previousTarget: 'old-base',
+                previousChecks: [],
+              },
+            };
+          }),
+      }
+    );
+    const queuedRewrite = (pr: number, id: string) => ({
+      state: 'queued' as const,
+      action: {
+        kind: 'rebase' as const,
+        id,
+        reason: 'Move a published pull request',
+        dependsOn: [],
+        topic: { kind: 'pr' as const, pr, head: base },
+        destination: { kind: 'branch' as const, branch: 'main' },
+      },
+    });
+    const destination = kind === 'pr' ? { kind, pr: 43, head: base } : { kind, branch: 'topic-43' };
+    factory.setIssues([]);
+    factory.retainPublicationBranches(['topic-45']);
+    try {
+      expect(
+        await Effect.runPromise(
+          factory.store.save({
+            ...factory.snapshot(),
+            revision: 0,
+            actions: [
+              {
+                state: 'running',
+                action: { ...queuedRewrite(42, 'uncertain').action, destination },
+                progress: {
+                  phase: 'replayed',
+                  comparison: {
+                    ...comparisons,
+                    onto: base,
+                    branch: 'topic-42',
+                    target: 'topic-43',
+                  },
+                  head: topicHead,
+                },
+              },
+              queuedRewrite(43, 'move-base'),
+              queuedRewrite(44, 'independent'),
+              queuedRewrite(45, 'retained'),
+            ],
+          })
+        )
+      ).toBe(true);
+
+      const waiting = await factory.run((scheduler) => scheduler.tick(base));
+      expect(waiting.state.actions).toMatchObject([
+        { action: { id: 'uncertain' }, state: 'running' },
+        { action: { id: 'move-base' }, state: 'queued' },
+        { action: { id: 'independent' }, state: 'published' },
+        { action: { id: 'retained' }, state: 'queued' },
+      ]);
+
+      recover = true;
+      factory.retainPublicationBranches([]);
+      await factory.reopen();
+      const reconciled = await factory.run((scheduler) => scheduler.tick(base));
+      expect(reconciled.state.actions).toMatchObject([
+        { action: { id: 'uncertain' }, state: 'published', result: { head: topicHead } },
+        { action: { id: 'move-base' }, state: 'published', result: { head: rewrittenBase } },
+        { action: { id: 'independent' }, state: 'published' },
+        { action: { id: 'retained' }, state: 'published' },
+      ]);
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it('publishes a disjoint rebase while a competing topic reservation is still replaying', async () => {
+  const releaseReplay = Effect.runSync(Deferred.make<void>());
+  const bothSavesStarted = Effect.runSync(Deferred.make<void>());
+  const competingPins = new Set<string>();
+  const head = 'c'.repeat(40);
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, destination }, progress) => {
+        if (!progress) {
+          if (destination.kind !== 'branch') return Effect.die('Expected branch destination');
+          const checkpoint = {
+            kind: 'checkpoint',
+            progress: {
+              phase: 'pinned',
+              comparison: {
+                branch: `topic-${topic.pr}`,
+                expectedHead: topic.head,
+                previousTarget: 'main',
+                target: destination.branch,
+                boundary: base,
+                onto: base,
+                checks: [],
+              },
+            },
+          } as const;
+          return topic.pr === 42
+            ? Effect.succeed(checkpoint)
+            : Deferred.await(bothSavesStarted).pipe(Effect.as(checkpoint));
+        }
+        if (topic.pr === 42)
+          return Deferred.await(releaseReplay).pipe(Effect.as({ kind: 'pending' } as const));
+        if (progress.phase === 'pinned')
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: { ...progress, phase: 'replayed', head },
+          });
+        return Effect.succeed({
+          kind: 'published',
+          result: {
+            pr: topic.pr,
+            url: `https://github.com/rafaeltab/wallpaperdb/pull/${topic.pr}`,
+            branch: progress.comparison.branch,
+            head,
+            previousHead: topic.head,
+            previousTarget: 'main',
+            target: progress.comparison.target,
+            onto: base,
+            previousChecks: [],
+          },
+        });
+      },
+    }
+  );
+  factory.setIssues([]);
+  const proposal = (id: string, pr: number): ProposedAction => ({
+    kind: 'rebase',
+    id,
+    reason: 'Move a published pull request',
+    dependsOn: [],
+    topic: { kind: 'pr', pr, head: base },
+    destination: { kind: 'branch', branch: `destination-${id}` },
+  });
+  try {
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...factory.snapshot(),
+          revision: 0,
+          actions: [
+            { state: 'queued', action: proposal('slow', 42) },
+            { state: 'queued', action: proposal('competitor', 42) },
+            { state: 'queued', action: proposal('independent', 43) },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.beforeSave((next) =>
+      Effect.gen(function* () {
+        const competitor = next.actions?.find(
+          (record) =>
+            record.state === 'running' &&
+            record.action.kind === 'rebase' &&
+            record.action.topic.kind === 'pr' &&
+            record.action.topic.pr === 42
+        );
+        if (next.revision !== 1 || !competitor) return;
+        competingPins.add(competitor.action.id);
+        if (competingPins.size === 2) yield* Deferred.succeed(bothSavesStarted, undefined);
+        yield* Deferred.await(bothSavesStarted);
+      })
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await vi.waitFor(
+        () => {
+          const actions = factory.snapshot().actions ?? [];
+          expect(actions[2]).toMatchObject({ state: 'published', result: { pr: 43, head } });
+          expect(
+            actions
+              .slice(0, 2)
+              .map(({ state }) => state)
+              .sort()
+          ).toEqual(['queued', 'running']);
+        },
+        { timeout: 1000, interval: 10 }
+      );
+    } finally {
+      await Effect.runPromise(Deferred.succeed(bothSavesStarted, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseReplay, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('retries a rebase when its branch reservation clears during the same pass', async () => {
+  const releaseOwner = Effect.runSync(Deferred.make<void>());
+  const releaseOthers = Effect.runSync(Deferred.make<void>());
+  const head = 'c'.repeat(40);
+  const comparison = (pr: number, target: string) => ({
+    expectedHead: base,
+    boundary: base,
+    onto: base,
+    branch: `topic-${pr}`,
+    previousTarget: 'main',
+    target,
+    checks: [],
+  });
+  const published = (pr: number, target: string): RebaseOutcome => ({
+    kind: 'published',
+    result: {
+      pr,
+      url: `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`,
+      head,
+      branch: `topic-${pr}`,
+      previousHead: base,
+      previousTarget: 'main',
+      target,
+      onto: base,
+      previousChecks: [],
+    },
+  });
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, destination }, progress) => {
+        if (destination.kind !== 'branch') return Effect.die('Expected branch destination');
+        if (topic.pr === 41)
+          return Deferred.await(releaseOwner).pipe(
+            Effect.as(published(topic.pr, destination.branch))
+          );
+        if (topic.pr === 43 || topic.pr === 44)
+          return Deferred.await(releaseOthers).pipe(Effect.as({ kind: 'pending' } as const));
+        if (topic.pr === 45) return Effect.succeed(published(topic.pr, destination.branch));
+        if (!progress)
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: { phase: 'pinned', comparison: comparison(topic.pr, destination.branch) },
+          });
+        if (progress.phase === 'pinned')
+          return Effect.succeed({
+            kind: 'checkpoint',
+            progress: { ...progress, phase: 'replayed', head },
+          });
+        return Effect.succeed(published(topic.pr, destination.branch));
+      },
+    }
+  );
+  const action = (pr: number, target: string): ProposedAction => ({
+    kind: 'rebase',
+    id: `rebase-${pr}`,
+    reason: 'Move a published pull request',
+    dependsOn: [],
+    topic: { kind: 'pr', pr, head: base },
+    destination: { kind: 'branch', branch: target },
+  });
+  factory.setIssues([]);
+  try {
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...factory.snapshot(),
+          revision: 0,
+          actions: [
+            {
+              state: 'running',
+              action: action(41, 'base-41'),
+              progress: { phase: 'replayed', comparison: comparison(41, 'base-41'), head },
+            },
+            { state: 'queued', action: action(42, 'topic-41') },
+            { state: 'queued', action: action(43, 'base-43') },
+            { state: 'queued', action: action(44, 'base-44') },
+            { state: 'queued', action: action(45, 'base-45') },
+          ],
+        })
+      )
+    ).toBe(true);
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      // The fifth action can run only after the competing pin has yielded its worker.
+      await vi.waitFor(() => expect(factory.snapshot().actions?.[4]?.state).toBe('published'));
+      expect(factory.snapshot().actions?.[1]?.state).toBe('queued');
+      await Effect.runPromise(Deferred.succeed(releaseOwner, undefined));
+      await vi.waitFor(() => {
+        expect(factory.snapshot().actions?.[1]).toMatchObject({
+          state: 'published',
+          result: { pr: 42, head },
+        });
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseOwner, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseOthers, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('dispatches across implementation and rebase publications while unrelated work is held', async () => {
+  const slowRebaseStarted = Effect.runSync(Deferred.make<void>());
+  const releaseSlowRebase = Effect.runSync(Deferred.make<void>());
+  const releaseOwnerObservation = Effect.runSync(Deferred.make<void>());
+  const implementationHead = 'b'.repeat(40);
+  const rebasedHead = 'c'.repeat(40);
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic }) =>
+        topic.pr === 41
+          ? Deferred.succeed(slowRebaseStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSlowRebase)),
+              Effect.as({ kind: 'pending' } as const)
+            )
+          : Effect.sync(() => {
+              expect(topic).toEqual({ kind: 'pr', pr: 42, head: implementationHead });
+              return {
+                kind: 'published',
+                result: {
+                  pr: 42,
+                  url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+                  branch: 'implementation',
+                  head: rebasedHead,
+                  previousHead: implementationHead,
+                  previousTarget: 'old-base',
+                  target: 'new-base',
+                  onto: base,
+                  previousChecks: [],
+                },
+              } as const;
+            }),
+    }
+  );
+  factory.proposeActions([implementationAction('implementation', 1)]);
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 3, allowance: 3, paused: false })
+    );
+    await tick();
+    const owner = factory.statuses.get(1);
+    if (owner?.kind !== 'job') throw new Error('Missing owning job');
+    factory.statuses.set(1, {
+      ...owner,
+      publication: {
+        pr: 42,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+        commit: implementationHead,
+      },
+    });
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [
+            ...(state.actions ?? []),
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'slow',
+                reason: 'Move an unrelated PR',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 41, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'move-implementation',
+                reason: 'Move the newly published implementation',
+                dependsOn: ['implementation'],
+                topic: { kind: 'action', id: 'implementation' },
+                destination: { kind: 'branch', branch: 'new-base' },
+              },
+            },
+            {
+              state: 'queued',
+              action: implementationAction('downstream', 3, ['move-implementation']),
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.beforeSave((next) =>
+      next.actions?.some(
+        ({ action, state }) => action.id === 'implementation' && state === 'published'
+      )
+        ? Deferred.await(slowRebaseStarted)
+        : Effect.void
+    );
+    factory.gateStatus((issue) =>
+      issue === 1 ? Deferred.await(releaseOwnerObservation) : Effect.void
+    );
+    const ticking = tick();
+    try {
+      await vi.waitFor(
+        () => {
+          expect(factory.snapshot().actions).toMatchObject([
+            { action: { id: 'implementation' }, state: 'published' },
+            { action: { id: 'slow' }, state: 'queued' },
+            {
+              action: { id: 'move-implementation' },
+              state: 'published',
+              result: { head: rebasedHead },
+            },
+            { action: { id: 'downstream' }, state: 'running' },
+          ]);
+          expect(factory.launches).toEqual([1, 3]);
+        },
+        { timeout: 1000, interval: 10 }
+      );
+    } finally {
+      await Effect.runPromise(Deferred.succeed(slowRebaseStarted, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseSlowRebase, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseOwnerObservation, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('finds a durable receipt while all job status readers are held', async () => {
+  const releaseStatuses = Effect.runSync(Deferred.make<void>());
+  const head = 'b'.repeat(40);
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic }) =>
+        Effect.sync(() => {
+          expect(topic).toEqual({ kind: 'pr', pr: 45, head });
+          return {
+            kind: 'published',
+            result: {
+              pr: 45,
+              url: 'https://github.com/rafaeltab/wallpaperdb/pull/45',
+              head,
+              branch: 'implementation',
+              previousHead: head,
+              previousTarget: 'old-base',
+              target: 'main',
+              onto: base,
+              previousChecks: [],
+            },
+          } as const;
+        }),
+    }
+  );
+  const issues = [1, 2, 3, 4, 5];
+  factory.setIssues(issues.map(issue));
+  factory.proposeActions(issues.map((number) => implementationAction(`work-${number}`, number)));
+  const tick = () => factory.run((scheduler) => scheduler.tick(base));
+  try {
+    await factory.run((scheduler) =>
+      scheduler.configure({ revision: -1, concurrency: 5, allowance: 5, paused: false })
+    );
+    await tick();
+    expect([...factory.launches].sort()).toEqual(issues);
+    const owner = factory.statuses.get(5);
+    if (owner?.kind !== 'job') throw new Error('Missing owning job');
+    factory.statuses.set(5, {
+      ...owner,
+      publication: {
+        pr: 45,
+        url: 'https://github.com/rafaeltab/wallpaperdb/pull/45',
+        commit: head,
+      },
+    });
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          admissions: [...state.admissions].sort((a, b) => a.issue - b.issue),
+          actions: [
+            ...(state.actions ?? []),
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'later-rebase',
+                reason: 'Move a published PR',
+                dependsOn: ['work-5'],
+                topic: { kind: 'action', id: 'work-5' },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.gateStatus((number) => (number < 5 ? Deferred.await(releaseStatuses) : Effect.void));
+    const ticking = tick();
+    try {
+      await vi.waitFor(() => {
+        expect(factory.snapshot().actions?.at(-1)).toMatchObject({
+          state: 'published',
+          result: { pr: 45, head },
+        });
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseStatuses, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('retries implementation admission when an independent rebase saves its checkpoint', async () => {
+  const attemptingAdmission = Effect.runSync(Deferred.make<void>());
+  const replayStarted = Effect.runSync(Deferred.make<void>());
+  const releaseReplay = Effect.runSync(Deferred.make<void>());
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: (_, progress) =>
+        progress
+          ? Deferred.succeed(replayStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseReplay)),
+              Effect.as({ kind: 'pending' })
+            )
+          : Deferred.await(attemptingAdmission).pipe(
+              Effect.as({
+                kind: 'checkpoint',
+                progress: {
+                  phase: 'pinned',
+                  comparison: {
+                    branch: 'unrelated-topic',
+                    boundary: base,
+                    expectedHead: base,
+                    previousTarget: 'old-base',
+                    target: 'main',
+                    onto: base,
+                    checks: [],
+                  },
+                },
+              })
+            ),
+    }
+  );
+  try {
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [
+            { state: 'queued', action: implementationAction('implementation', 1) },
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'rebase',
+                reason: 'Move an unrelated PR',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.beforeSave((next) =>
+      next.revision === state.revision + 2 &&
+      next.admissions.some((a) => a.actionId === 'implementation')
+        ? Deferred.succeed(attemptingAdmission, undefined).pipe(
+            Effect.andThen(Deferred.await(replayStarted))
+          )
+        : Effect.void
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await vi.waitFor(() => {
+        expect(factory.snapshot().actions).toMatchObject([
+          { action: { id: 'implementation' }, state: 'running' },
+          { action: { id: 'rebase' }, state: 'running' },
+        ]);
+        expect(factory.launches).toEqual([1]);
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(attemptingAdmission, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseReplay, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('publishes an independent rebase while retained recovery capacity is unknown', async () => {
+  const observingRecoveries = Effect.runSync(Deferred.make<void>());
+  const releaseRecoveries = Effect.runSync(Deferred.make<void>());
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic }) =>
+        Effect.succeed({
+          kind: 'published',
+          result: {
+            pr: topic.pr,
+            url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+            branch: 'unrelated-topic',
+            previousHead: topic.head,
+            head: topic.head,
+            previousTarget: 'old-base',
+            target: 'main',
+            onto: base,
+            previousChecks: [],
+          },
+        }),
+    }
+  );
+  try {
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          actions: [
+            { state: 'queued', action: implementationAction('implementation', 1) },
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'rebase',
+                reason: 'Move an unrelated PR',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.setRecoveries([
+      {
+        issue: 4,
+        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/44',
+        progress: 'Reviewing retained repair',
+        active: true,
+      },
+    ]);
+    factory.gateRecoveries(
+      Deferred.succeed(observingRecoveries, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseRecoveries))
+      )
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await Effect.runPromise(Deferred.await(observingRecoveries));
+      await vi.waitFor(() => {
+        expect(factory.snapshot().actions).toMatchObject([
+          { action: { id: 'implementation' }, state: 'queued' },
+          { action: { id: 'rebase' }, state: 'published', result: { pr: 42, head: base } },
+        ]);
+        expect(factory.launches).toEqual([]);
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseRecoveries, undefined));
+      await ticking;
+    }
+    expect(factory.launches).toEqual([]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('retries an implementation after observing that another job has freed a slot', async () => {
+  const releaseObservation = Effect.runSync(Deferred.make<void>());
+  const releaseRebase = Effect.runSync(Deferred.make<void>());
+  const firstStarted = Effect.runSync(Deferred.make<void>());
+  const secondInspected = Effect.runSync(Deferred.make<void>());
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: () => Deferred.await(releaseRebase).pipe(Effect.as({ kind: 'pending' })),
+    }
+  );
+  try {
+    const state = factory.snapshot();
+    const prior = { issue: 3, base, includeCodeFromIssues: [], context: '' };
+    factory.statuses.set(3, {
+      kind: 'job',
+      intent: {
+        ...prior,
+        id: '3',
+        branch: 'factory/3',
+        expectedStage: 'implementation',
+        issueUrl: issue(3).url,
+        createdAt: 0,
+      },
+      elapsedMs: 0,
+      execution: { kind: 'absent' },
+      delivery: { stage: 'ci', ready: true, landed: false, commit: base },
+    });
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          concurrency: 2,
+          allowance: 3,
+          admissions: [prior],
+          actions: [
+            { state: 'queued', action: implementationAction('first', 1) },
+            { state: 'queued', action: implementationAction('second', 2) },
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'rebase',
+                reason: 'Move an unrelated PR',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 42, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    factory.gateStatus((issue) => (issue === 3 ? Deferred.await(releaseObservation) : Effect.void));
+    factory.gateLaunch((issue) =>
+      issue === 1 ? Deferred.succeed(firstStarted, undefined).pipe(Effect.asVoid) : Effect.void
+    );
+    factory.gateInspection((issue) =>
+      issue === 2
+        ? Deferred.await(firstStarted).pipe(
+            Effect.andThen(Deferred.succeed(secondInspected, undefined)),
+            Effect.asVoid
+          )
+        : Effect.void
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await Effect.runPromise(Deferred.await(secondInspected).pipe(Effect.timeout('2 seconds')));
+      expect(factory.launches).toEqual([1]);
+      await Effect.runPromise(Deferred.succeed(releaseObservation, undefined));
+      await vi.waitFor(() => {
+        expect(factory.launches).toEqual([1, 2]);
+        expect(factory.snapshot().actions).toMatchObject([
+          { action: { id: 'first' }, state: 'running' },
+          { action: { id: 'second' }, state: 'running' },
+          { action: { id: 'rebase' }, state: 'queued' },
+        ]);
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseObservation, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseRebase, undefined));
+      await ticking;
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each(['after launch', 'during status', 'during the final status sweep'] as const)(
+  'dispatches a dependent rebase when its implementation receipt becomes durable %s',
+  async (timing) => {
+    const receiptRead = Effect.runSync(Deferred.make<void>());
+    const ownerInFlight = Effect.runSync(Deferred.make<void>());
+    const releaseStatus = Effect.runSync(Deferred.make<void>());
+    const releaseRebase = Effect.runSync(Deferred.make<void>());
+    const head = 'b'.repeat(40);
+    const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+    const factory = fixture(
+      undefined,
+      {},
+      {
+        advance: ({ topic }) =>
+          topic.pr === 41
+            ? Deferred.await(releaseRebase).pipe(Effect.as({ kind: 'pending' }))
+            : Effect.sync(() => {
+                expect(topic).toEqual({ kind: 'pr', pr: 42, head });
+                return {
+                  kind: 'published',
+                  result: {
+                    pr: 42,
+                    url,
+                    head,
+                    branch: 'implementation',
+                    previousHead: head,
+                    previousTarget: 'old-base',
+                    target: 'main',
+                    onto: base,
+                    previousChecks: [],
+                  },
+                } as const;
+              }),
+      }
+    );
+    try {
+      const state = factory.snapshot();
+      const finalStatus = timing === 'during the final status sweep';
+      const existing = timing !== 'after launch';
+      const admission = {
+        issue: 1,
+        base,
+        context: '',
+        includeCodeFromIssues: [],
+        actionId: 'owner',
+      };
+      if (existing) {
+        factory.statuses.set(1, {
+          kind: 'job',
+          intent: {
+            ...admission,
+            id: '1',
+            branch: 'implementation',
+            expectedStage: 'implementation',
+            issueUrl: issue(1).url,
+            createdAt: 0,
+          },
+          elapsedMs: 0,
+          execution: { kind: 'absent' },
+        });
+        if (finalStatus) {
+          let reads = 0;
+          factory.gateStatus(() =>
+            Effect.suspend(() =>
+              ++reads === 2
+                ? Deferred.succeed(ownerInFlight, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseStatus))
+                  )
+                : Effect.void
+            )
+          );
+        } else {
+          factory.afterPublicationRead(() =>
+            Deferred.succeed(receiptRead, undefined).pipe(Effect.asVoid)
+          );
+          factory.gateStatus(() =>
+            Deferred.await(receiptRead).pipe(
+              Effect.andThen(Deferred.succeed(ownerInFlight, undefined)),
+              Effect.andThen(Deferred.await(releaseStatus))
+            )
+          );
+        }
+      } else {
+        factory.gateLaunch(() => Deferred.succeed(ownerInFlight, undefined).pipe(Effect.asVoid));
+      }
+      expect(
+        await Effect.runPromise(
+          factory.store.save({
+            ...state,
+            revision: state.revision + 1,
+            admissions: existing ? [admission] : [],
+            actions: [
+              {
+                state: existing ? 'running' : 'queued',
+                action: implementationAction('owner', 1),
+              },
+              ...(finalStatus
+                ? []
+                : [
+                    {
+                      state: 'queued',
+                      action: {
+                        kind: 'rebase',
+                        id: 'unrelated',
+                        reason: 'Move an unrelated PR',
+                        dependsOn: [],
+                        topic: { kind: 'pr', pr: 41, head: base },
+                        destination: { kind: 'branch', branch: 'main' },
+                      },
+                    } as const,
+                  ]),
+              {
+                state: 'queued',
+                action: {
+                  kind: 'rebase',
+                  id: 'dependent',
+                  reason: 'Move the newly published implementation',
+                  dependsOn: ['owner'],
+                  topic: { kind: 'action', id: 'owner' },
+                  destination: { kind: 'branch', branch: 'main' },
+                },
+              },
+            ],
+          })
+        )
+      ).toBe(true);
+      const ticking = factory.run((scheduler) => scheduler.tick(base));
+      try {
+        await Effect.runPromise(Deferred.await(ownerInFlight).pipe(Effect.timeout('2 seconds')));
+        const owner = factory.statuses.get(1);
+        if (owner?.kind !== 'job') throw new Error('Missing owning job');
+        factory.statuses.set(1, {
+          ...owner,
+          publication: { pr: 42, url, commit: head },
+        });
+        await vi.waitFor(() => {
+          expect(factory.snapshot().actions).toMatchObject([
+            { action: { id: 'owner' }, state: 'published' },
+            ...(finalStatus ? [] : [{ action: { id: 'unrelated' }, state: 'queued' }]),
+            { action: { id: 'dependent' }, state: 'published', result: { pr: 42, head } },
+          ]);
+        });
+      } finally {
+        await Effect.runPromise(Deferred.succeed(receiptRead, undefined));
+        await Effect.runPromise(Deferred.succeed(releaseStatus, undefined));
+        await Effect.runPromise(Deferred.succeed(releaseRebase, undefined));
+        await ticking;
+      }
+    } finally {
+      await factory.runtime.dispose();
+    }
+  }
+);
+
+it.each([
+  'retained prerequisites',
+  'a retained admission',
+  'the final status sweep',
+  'an older owner read',
+] as const)('advances the late publication chain while observing %s', async (phase) => {
+  const observingUnrelatedJob = Effect.runSync(Deferred.make<void>());
+  const releaseObservation = Effect.runSync(Deferred.make<void>());
+  const olderReadStarted = Effect.runSync(Deferred.make<void>());
+  const releaseOlderRead = Effect.runSync(Deferred.make<void>());
+  const olderReadReturning = Effect.runSync(Deferred.make<void>());
+  const preparingConsumer = Effect.runSync(Deferred.make<void>());
+  const releasePreparation = Effect.runSync(Deferred.make<void>());
+  const head = 'b'.repeat(40);
+  const rebasedHead = 'c'.repeat(40);
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+  const retainedAdmission = phase === 'a retained admission';
+  const olderOwner = phase === 'an older owner read';
+  let comparison = { head, target: 'old-base' };
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic }) =>
+        (olderOwner ? Deferred.await(olderReadStarted) : Effect.void).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              expect(topic).toEqual({ kind: 'pr', pr: 42, head });
+              comparison = { head: rebasedHead, target: 'main' };
+              return {
+                kind: 'published',
+                result: {
+                  pr: 42,
+                  url,
+                  branch: 'factory/1',
+                  head: rebasedHead,
+                  previousHead: head,
+                  previousTarget: 'old-base',
+                  target: 'main',
+                  onto: base,
+                  previousChecks: [{ name: 'CI', state: 'passed' }],
+                },
+              } as const;
+            })
+          )
+        ),
+    }
+  );
+  const implementations = [1, 2].map((number) => implementationAction(`work-${number}`, number));
+  const admissions = implementations.map(({ issue, id }) => ({
+    issue,
+    actionId: retainedAdmission && issue === 2 ? undefined : id,
+    base,
+    context: '',
+    includeCodeFromIssues: [],
+  }));
+  try {
+    for (const admission of admissions) {
+      factory.statuses.set(admission.issue, {
+        kind: 'job',
+        intent: {
+          ...admission,
+          id: String(admission.issue),
+          branch: `factory/${admission.issue}`,
+          expectedStage: 'implementation',
+          issueUrl: issue(admission.issue).url,
+          createdAt: 0,
+        },
+        elapsedMs: 0,
+        execution: {
+          kind: 'unverified',
+          threadId: `thread-${admission.issue}`,
+          status: 'running',
+        },
+      });
+    }
+    factory.setIssues([
+      {
+        ...issue(3),
+        blockers: [1],
+        prerequisite: {
+          base: rebasedHead,
+          prBase: 'factory/1',
+          evidence: 'Prior passing CI',
+        },
+      },
+    ]);
+    factory.setAvailableCode([{ issue: 1, pr: 42, commit: rebasedHead }], 42);
+    factory.setObservedBase({ open: true, head: rebasedHead });
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          concurrency: 4,
+          allowance: 4,
+          admissions,
+          actions: [
+            ...implementations
+              .filter((action) => !retainedAdmission || action.issue === 1)
+              .map((action) => ({ state: 'running' as const, action })),
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'rebase',
+                reason: 'Move the newly published implementation',
+                dependsOn: ['work-1'],
+                topic: { kind: 'action', id: 'work-1' },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+            {
+              state: 'queued',
+              action: {
+                ...implementationAction('consumer', 3, ['rebase']),
+                base: { kind: 'pr', issue: 1, pr: 42, head: rebasedHead },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    const saveReceipt = () => {
+      const owner = factory.statuses.get(1);
+      if (owner?.kind !== 'job') throw new Error('Missing owning job');
+      const published: Status = {
+        ...owner,
+        publication: { pr: 42, url, commit: head },
+        delivery: {
+          stage: 'ci',
+          activity: 'waiting-for-ci',
+          active: true,
+          commit: comparison.head,
+          ready: false,
+          landed: false,
+          pr: {
+            kind: 'found',
+            url,
+            commit: comparison.head,
+            base: comparison.target,
+            ready: false,
+            landed: false,
+          },
+        },
+      };
+      factory.statuses.set(1, published);
+      return published;
+    };
+    const hold = Deferred.succeed(observingUnrelatedJob, undefined).pipe(
+      Effect.andThen(Deferred.await(releaseObservation))
+    );
+    if (olderOwner) {
+      saveReceipt();
+      let captured = false;
+      factory.captureStatusBeforeGate((number) => {
+        if (number !== 1 || captured) return false;
+        captured = true;
+        return true;
+      });
+      factory.gateInspection((number) =>
+        number === 3
+          ? Deferred.succeed(preparingConsumer, undefined).pipe(
+              Effect.andThen(Deferred.await(releasePreparation))
+            )
+          : Effect.void
+      );
+    }
+    if (phase === 'retained prerequisites') {
+      factory.duringRetainedObservation(
+        (observe) =>
+          observe?.((record) =>
+            Effect.gen(function* () {
+              const read = Effect.sync(saveReceipt);
+              yield* record?.(admissions[0], read) ?? read;
+              yield* hold;
+            })
+          ) ?? Effect.void
+      );
+    }
+    const reads = new Map<number, number>();
+    factory.gateStatus((number) =>
+      Effect.gen(function* () {
+        const count = (reads.get(number) ?? 0) + 1;
+        reads.set(number, count);
+        if (olderOwner && count === 1) {
+          if (number === 1) {
+            yield* Deferred.succeed(olderReadStarted, undefined);
+            yield* Deferred.await(releaseOlderRead);
+            yield* Deferred.succeed(olderReadReturning, undefined);
+          } else if (number === 2) yield* hold;
+          return;
+        }
+        if (number === 1 && comparison.head === rebasedHead) {
+          saveReceipt();
+          return;
+        }
+        if (phase === 'retained prerequisites' || count !== 2) return;
+        if (number === 1 && !retainedAdmission) saveReceipt();
+        if (number === 2) {
+          if (retainedAdmission) saveReceipt();
+          yield* hold;
+        }
+      })
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await Effect.runPromise(
+        Deferred.await(observingUnrelatedJob).pipe(Effect.timeout('2 seconds'))
+      );
+      if (olderOwner) {
+        await Effect.runPromise(
+          Deferred.await(preparingConsumer).pipe(Effect.timeout('2 seconds'))
+        );
+        await Effect.runPromise(Deferred.succeed(releaseOlderRead, undefined));
+        await Effect.runPromise(
+          Deferred.await(olderReadReturning).pipe(Effect.timeout('2 seconds'))
+        );
+        await Effect.runPromise(Deferred.succeed(releasePreparation, undefined));
+      }
+      await vi.waitFor(() => {
+        expect(factory.snapshot().actions).toMatchObject([
+          { action: { id: 'work-1' }, state: 'published' },
+          ...(retainedAdmission ? [] : [{ action: { id: 'work-2' }, state: 'running' }]),
+          { action: { id: 'rebase' }, state: 'published', result: { pr: 42, head: rebasedHead } },
+          { action: { id: 'consumer' }, state: 'running' },
+        ]);
+        expect(factory.launches).toEqual([3]);
+        expect(factory.statuses.get(3)).toMatchObject({ intent: { base: rebasedHead } });
+      });
+    } finally {
+      await Effect.runPromise(Deferred.succeed(olderReadStarted, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseOlderRead, undefined));
+      await Effect.runPromise(Deferred.succeed(releasePreparation, undefined));
+      await Effect.runPromise(Deferred.succeed(releaseObservation, undefined));
+      const result = await ticking;
+      expect(result.jobs).toHaveLength(result.state.admissions.length);
+    }
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('retains the publication order of reverse-listed retarget actions', async () => {
+  const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+  let target = 'main';
+  const checks: ('failed' | 'pending' | 'passed')[] = ['failed', 'pending', 'passed'];
+  const factory = fixture(
+    undefined,
+    {},
+    {
+      advance: ({ topic, destination }) =>
+        Effect.sync(() => {
+          expect(topic).toEqual({ kind: 'pr', pr: 42, head: base });
+          if (destination.kind !== 'branch') throw new Error('Expected branch destination');
+          const previousTarget = target;
+          target = destination.branch;
+          const state = checks.shift();
+          if (!state) throw new Error('Unexpected retarget');
+          return {
+            kind: 'published',
+            result: {
+              pr: 42,
+              url,
+              branch: 'topic',
+              head: base,
+              previousHead: base,
+              previousTarget,
+              target,
+              onto: base,
+              previousChecks: [{ name: 'CI', state }],
+            },
+          } as const;
+        }),
+    }
+  );
+  factory.setAvailableCode([{ issue: 4, pr: 42, commit: base }], 42);
+  factory.proposeActions([
+    {
+      kind: 'rebase',
+      id: 'third',
+      reason: 'Return to the requested target',
+      dependsOn: ['second'],
+      topic: { kind: 'action', id: 'second' },
+      destination: { kind: 'branch', branch: 'alternate' },
+    },
+    {
+      kind: 'rebase',
+      id: 'second',
+      reason: 'Return to main for the comparison',
+      dependsOn: ['first'],
+      topic: { kind: 'action', id: 'first' },
+      destination: { kind: 'branch', branch: 'main' },
+    },
+    {
+      kind: 'rebase',
+      id: 'first',
+      reason: 'Move the existing PR onto the requested target',
+      dependsOn: [],
+      topic: { kind: 'pr', pr: 42, head: base },
+      destination: { kind: 'branch', branch: 'alternate' },
+    },
+  ]);
+  try {
+    const result = await factory.run((scheduler) => scheduler.tick(base));
+    const history = publishedRebases(result.state.actions ?? []);
+    expect(history).toHaveLength(3);
+    expect(
+      rebaseLineage(history, { pr: 42, branch: 'topic', head: base, target: 'alternate' })
+    ).toEqual([...history].reverse());
+    expect(history.map((publication) => publication.previousChecks[0]?.state)).toEqual([
+      'failed',
+      'pending',
+      'passed',
+    ]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it('preserves a current recovery claim after receipt capacity has been observed', async () => {
+  const capacityRead = Effect.runSync(Deferred.make<void>());
+  const statusHeld = Effect.runSync(Deferred.make<void>());
+  const releaseStatus = Effect.runSync(Deferred.make<void>());
+  const factory = fixture(undefined, {}, { advance: () => Effect.succeed({ kind: 'pending' }) });
+  try {
+    const admission = { issue: 1, actionId: 'owner', base, context: '', includeCodeFromIssues: [] };
+    factory.statuses.set(1, {
+      kind: 'job',
+      intent: {
+        ...admission,
+        id: '1',
+        branch: 'factory/1',
+        issueUrl: issue(1).url,
+        expectedStage: 'implementation',
+        createdAt: 0,
+      },
+      elapsedMs: 0,
+      execution: { kind: 'unverified', threadId: 'thread-1', status: 'running' },
+    });
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          concurrency: 2,
+          allowance: 2,
+          admissions: [admission],
+          recovering: [42],
+          actions: [
+            { state: 'running', action: implementationAction('owner', 1) },
+            {
+              state: 'queued',
+              action: {
+                kind: 'rebase',
+                id: 'rebase',
+                reason: 'Move the newly published implementation',
+                dependsOn: ['owner'],
+                topic: { kind: 'action', id: 'owner' },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    const recovery = {
+      issue: 42,
+      pr: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
+      active: true,
+      progress: 'Running',
+    };
+    factory.setRecoveries([recovery]);
+    let statusReads = 0;
+    factory.gateStatus(() =>
+      Effect.suspend(() =>
+        ++statusReads === 2
+          ? Deferred.succeed(statusHeld, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseStatus))
+            )
+          : Effect.void
+      )
+    );
+    let recoveryReads = 0;
+    factory.gateRecoveries(
+      Effect.suspend(() =>
+        ++recoveryReads === 2
+          ? Deferred.succeed(capacityRead, undefined).pipe(Effect.asVoid)
+          : Effect.void
+      )
+    );
+    const ticking = factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await Effect.runPromise(
+        Effect.all([Deferred.await(capacityRead), Deferred.await(statusHeld)], {
+          concurrency: 'unbounded',
+        }).pipe(Effect.timeout('2 seconds'))
+      );
+      factory.setRecoveries([{ ...recovery, active: false, progress: 'Waiting to start' }]);
+      expect(await factory.run((scheduler) => scheduler.authorizeRecovery(42))).toBe(true);
+      expect(factory.snapshot().recovering).toEqual([42]);
+    } finally {
+      await Effect.runPromise(Deferred.succeed(releaseStatus, undefined));
+      await ticking;
+    }
+    expect(factory.snapshot().recovering).toEqual([42]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+const rewrittenBase = 'c'.repeat(40);
+const managedBranch = 'factory/previous-pr';
+
+it.each([
+  { head: base, branch: managedBranch, release: true },
+  { head: rewrittenBase, branch: managedBranch, release: true },
+  { head: base, branch: 'different-branch', release: false },
+  { head: rewrittenBase, branch: 'different-branch', release: false },
+  { head: 'd'.repeat(40), branch: managedBranch, release: false },
+])('reconciles an unused reservation for $branch at $head', async ({ head, branch, release }) => {
+  const factory = fixture();
+  try {
+    factory.setIssues([]);
+    factory.rejectStart(1);
+    const admission = { issue: 1, base: head, prBase: branch, context: '' };
+    const state = factory.snapshot();
+    expect(
+      await Effect.runPromise(
+        factory.store.save({
+          ...state,
+          revision: state.revision + 1,
+          paused: false,
+          concurrency: 1,
+          allowance: 1,
+          admissions: [admission],
+          actions: [
+            {
+              state: 'published',
+              action: {
+                id: 'previous-rebase',
+                kind: 'rebase',
+                reason: 'Move the prerequisite onto main',
+                dependsOn: [],
+                topic: { kind: 'pr', pr: 43, head: base },
+                destination: { kind: 'branch', branch: 'main' },
+              },
+              result: {
+                kind: 'published-pr',
+                pr: 43,
+                url: 'https://github.com/rafaeltab/wallpaperdb/pull/43',
+                head: rewrittenBase,
+                rebase: {
+                  branch: managedBranch,
+                  previousHead: base,
+                  previousTarget: 'old-base',
+                  target: 'main',
+                  onto: 'b'.repeat(40),
+                  previousChecks: [],
+                },
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true);
+    const result = await factory.run((scheduler) => scheduler.tick(base));
+    expect(result.state.admissions).toEqual(release ? [] : [admission]);
+  } finally {
+    await factory.runtime.dispose();
+  }
+});
+
+it.each([
+  { kind: 'an explicit action', lateFailure: false, rejectedStart: false, optional: false },
+  { kind: 'a retained selection', lateFailure: false, rejectedStart: false, optional: false },
+  { kind: 'a retained selection', lateFailure: true, rejectedStart: false, optional: false },
+  { kind: 'a retained selection', lateFailure: true, rejectedStart: false, optional: true },
+  { kind: 'a retained selection', lateFailure: false, rejectedStart: true, optional: false },
+  { kind: 'a manual start', lateFailure: false, rejectedStart: false, optional: false },
+  { kind: 'a manual start', lateFailure: true, rejectedStart: false, optional: false },
+])(
+  'checks $kind on a rebased stack (late CI failure: $lateFailure, optional tip: $optional, rejected start: $rejectedStart)',
+  async ({ kind, lateFailure, rejectedStart, optional }) => {
+    const lower = 'b'.repeat(40);
+    const tip = 'c'.repeat(40);
+    const factory = fixture(
+      undefined,
+      {},
+      {
+        advance: ({ topic, destination }) =>
+          Effect.succeed({
+            kind: 'published',
+            result: {
+              pr: topic.pr,
+              url: `https://github.com/rafaeltab/wallpaperdb/pull/${topic.pr}`,
+              head: topic.pr === 42 ? lower : tip,
+              branch: topic.pr === 42 ? 'factory/3' : 'factory/4',
+              previousHead: topic.head,
+              previousTarget: 'old-base',
+              target: destination.kind === 'branch' ? destination.branch : 'factory/3',
+              onto: destination.kind === 'branch' ? base : destination.head,
+              previousChecks: [],
+            },
+          }),
+      }
+    );
+    const prs = [
+      { issue: 3, pr: 42, commit: lower },
+      { issue: 4, pr: 43, commit: tip },
+    ];
+    const tick = () => factory.run((scheduler) => scheduler.tick(base));
+    try {
+      await factory.run((scheduler) =>
+        scheduler.configure({
+          revision: -1,
+          concurrency: 3,
+          allowance: 3,
+          paused: false,
+        })
+      );
+      factory.proposeActions([
+        implementationAction('implementation-three', 3),
+        implementationAction('implementation-four', 4),
+      ]);
+      await tick();
+      for (const { issue, pr } of prs) {
+        const job = factory.statuses.get(issue);
+        if (job?.kind !== 'job') throw new Error('Missing owning job');
+        factory.statuses.set(issue, {
+          ...job,
+          publication: {
+            pr,
+            url: `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`,
+            commit: base,
+          },
+        });
+      }
+      factory.setAvailableCode(
+        prs.map((pr) => ({ ...pr, commit: base })),
+        43
+      );
+      factory.proposeActions([
+        {
+          id: 'rebase-three',
+          kind: 'rebase',
+          reason: 'Move the lower PR',
+          dependsOn: [],
+          topic: { kind: 'pr', pr: 42, head: base },
+          destination: { kind: 'branch', branch: 'main' },
+        },
+        {
+          id: 'rebase-four',
+          kind: 'rebase',
+          reason: 'Move the tip to the lower PR',
+          dependsOn: ['rebase-three'],
+          topic: { kind: 'pr', pr: 43, head: base },
+          destination: { kind: 'action', id: 'rebase-three' },
+        },
+      ]);
+      await tick();
+      expect(
+        factory
+          .snapshot()
+          .actions?.filter(({ state, action }) => state === 'published' && action.kind === 'rebase')
+      ).toHaveLength(2);
+      for (const { issue, commit } of prs) {
+        const job = factory.statuses.get(issue);
+        if (job?.kind !== 'job' || !job.publication) throw new Error('Missing published job');
+        factory.statuses.set(issue, {
+          ...job,
+          delivery: {
+            stage: 'ci',
+            activity: 'waiting-for-ci',
+            active: true,
+            commit,
+            ready: false,
+            landed: false,
+            pr: {
+              kind: 'found',
+              url: job.publication.url,
+              commit,
+              ready: false,
+              landed: false,
+              base: issue === 3 ? 'main' : 'factory/3',
+            },
+          },
+        });
+      }
+      factory.setAvailableCode(prs, 43);
+      factory.setIssues([
+        {
+          ...issue(1),
+          blockers: optional ? [3] : [3, 4],
+          prerequisite: { base: tip, prBase: 'factory/4', evidence: 'Eligible CI' },
+        },
+        issue(3),
+        issue(4),
+      ]);
+      if (kind === 'an explicit action') {
+        factory.proposeActions([
+          {
+            ...implementationAction('implementation-one', 1),
+            base: { kind: 'pr', issue: 4, pr: 43, head: tip, includes: [3] },
+          },
+        ]);
+      } else if (kind === 'a retained selection') {
+        const state = factory.snapshot();
+        expect(
+          await Effect.runPromise(
+            factory.store.save({
+              ...state,
+              revision: state.revision + 1,
+              cycle: {
+                requestId: 'retained-eligible-comparison',
+                startedAt: 0,
+                concurrency: state.concurrency,
+                allowance: state.allowance,
+                selected: [
+                  { issue: 1, reason: 'Use the verified stack', includeCodeFromIssues: [4, 3] },
+                ],
+                bases: [{ issue: 1, base }],
+              },
+            })
+          )
+        ).toBe(true);
+      }
+      if (lateFailure) {
+        let inspected = false;
+        factory.gateInspection((number) =>
+          Effect.sync(() => {
+            if (number === 1) inspected = true;
+          })
+        );
+        factory.gateStatus((number) =>
+          Effect.sync(() => {
+            if (number !== 4 || !inspected) return;
+            const job = factory.statuses.get(number);
+            if (job?.kind !== 'job' || job.delivery?.pr?.kind !== 'found')
+              throw new Error('Missing published comparison');
+            factory.statuses.set(number, {
+              ...job,
+              delivery: {
+                ...job.delivery,
+                pr: { ...job.delivery.pr, ci: { failed: true, progress: 'CI failed' } },
+              },
+            });
+          })
+        );
+      }
+      if (rejectedStart) factory.rejectStart(1);
+      const manual = kind === 'a manual start';
+      if (manual) {
+        const started = await factory.run((scheduler) =>
+          scheduler.start({ issue: 1, base, context: '' })
+        );
+        expect(started.kind).toBe(lateFailure ? 'rejected' : 'job');
+      }
+      const result = await (manual ? factory.run((scheduler) => scheduler.status()) : tick());
+      if (lateFailure || rejectedStart) {
+        expect(result.state.admissions.map(({ issue }) => issue).sort((a, b) => a - b)).toEqual([
+          3, 4,
+        ]);
+        if (!manual)
+          expect(result.state.cycle?.selected).toEqual([
+            { issue: 1, reason: 'Use the verified stack', includeCodeFromIssues: [4, 3] },
+          ]);
+        return;
+      }
+      expect(result.state.admissions).toContainEqual(
+        expect.objectContaining({
+          issue: 1,
+          base: tip,
+          ...(kind === 'an explicit action' ? { basePullRequest: 43 } : {}),
+          ...(manual ? {} : { includeCodeFromIssues: [4, 3] }),
+        })
+      );
     } finally {
       await factory.runtime.dispose();
     }

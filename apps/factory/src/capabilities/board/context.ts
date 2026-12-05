@@ -1,3 +1,4 @@
+import { publishedRebases } from '../plan/index.js';
 import type { ObservedLabel, ObservedUser, ScheduleSnapshot } from '../observe/index.js';
 import type { Decision, Fact, ItemDetails, Source, Tables } from './model.js';
 import { entity, issueId, known, timestamp, unknown } from './values.js';
@@ -108,6 +109,7 @@ export function projectionContext(input: ScheduleSnapshot, at: string) {
     });
     return id;
   };
+  const rebases = publishedRebases(input.state.actions ?? []);
   return {
     tables,
     details,
@@ -125,6 +127,11 @@ export function projectionContext(input: ScheduleSnapshot, at: string) {
     addLabel,
     ensureIssue,
     facts: input.observations.facts,
+    hasManagedComparison: (pull: { pr: number; branch: string; head: string; target: string }) =>
+      rebases.some(
+        ({ pr, branch, head, target }) =>
+          pr === pull.pr && branch === pull.branch && head === pull.head && target === pull.target
+      ),
   };
 }
 export type ProjectionContext = ReturnType<typeof projectionContext>;

@@ -1,4 +1,4 @@
-import type { ActionRecord, ProposedAction } from './action-contract.js';
+import type { ActionRecord, ImplementationAction, ProposedAction } from './action-contract.js';
 import { Context, type Effect, type Option } from 'effect';
 import type { Status, Unavailable, RecoveryStatus } from '../job/index.js';
 export const requiredPermissions = [
@@ -97,7 +97,7 @@ export interface PlanningSource {
    * verified divergent code whose automatic base construction remains in this cycle. */
   verify(
     selection: Proposal['selected'][number],
-    action?: ProposedAction
+    action?: ImplementationAction
   ): Effect.Effect<string | undefined, Unavailable>;
   /** Periodic discovery may coalesce demand without returning cached authority.
    * Undefined means no new observation; explicit previews and freshness checks use read. */
@@ -211,7 +211,10 @@ export interface ScheduleState {
   /** Durable active-slot claims for resumption or completed-stage continuation,
    * including uncertain sends, without another distinct admission. */
   readonly resuming?: readonly ResumeClaim[];
-  /** Reservations survive uncertain starts; only verified dependency handback releases them. */
+  /** Reservations survive uncertain starts. Verified dependency handback can release a
+   * started reservation. A definitive pre-launch rejection can release an unused explicit
+   * admission or one whose comparison was affected by a managed rebase. An unclaimed
+   * explicit admission can also be released if it loses launch authorization. */
   readonly admissions: readonly import('../job/index.js').Start[];
 }
 /** Atomic revision compare-and-set of controls and all admission reservations.

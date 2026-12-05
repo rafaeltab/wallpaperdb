@@ -83,6 +83,10 @@ export async function runProtocol(
     };
     const args = process.argv.slice(2);
     const apiResource = args[1]?.slice(args[1].lastIndexOf('/') + 1) ?? '';
+    const managedEdit =
+      args[0] === 'api' && args.includes('PATCH')
+        ? /^repos\/rafaeltab\/wallpaperdb\/pulls\/(\d+)$/.exec(args[1])
+        : null;
     // Manual-operation fixtures still serve the background observation queries.
     // Reuse the project protocol without inventing discoverable admissions.
     const observationQuery =
@@ -854,6 +858,7 @@ export async function runProtocol(
       basename(process.argv[1]) === 'gh' &&
       args[0] === 'api' &&
       args[1].includes('/pulls/') &&
+      !managedEdit &&
       (!config.landing ||
         (Number(apiResource) !== config.landing.pr &&
           !Object.hasOwn(config.landing.merges ?? {}, apiResource)))
@@ -872,6 +877,7 @@ export async function runProtocol(
       config.landing &&
       basename(process.argv[1]) === 'gh' &&
       args[0] === 'api' &&
+      !managedEdit &&
       (args[1] === 'repos/rafaeltab/wallpaperdb' ||
         args[1].includes('/compare/') ||
         (args[1].includes('/pulls/') &&
@@ -951,8 +957,9 @@ export async function runProtocol(
       const state = existsSync(statePath)
         ? JSON.parse(readFileSync(statePath, 'utf8'))
         : config.join;
-      const number =
-        args[0] === 'pr' && args[1] === 'list'
+      const number = managedEdit
+        ? Number(managedEdit[1])
+        : args[0] === 'pr' && args[1] === 'list'
           ? Number(
               Object.entries(state.prs).find(
                 ([, value]) =>
@@ -981,7 +988,71 @@ export async function runProtocol(
         };
       else if (args[0] === 'issue' && args[1] === 'comment')
         state.evidence += `\n${flag('--body')}`;
-      else if (args[0] === 'api' && args[1] === 'graphql')
+      else if (
+        args[0] === 'api' &&
+        args[1] === 'graphql' &&
+        args.some((arg) => arg.includes('query FactoryRebaseWrite'))
+      ) {
+        const value = (key: string) =>
+          args.find((arg) => arg.startsWith(`${key}=`))?.slice(key.length + 1);
+        const refHead = (ref: string) => git('ls-remote', '--heads', 'origin', ref).split(/\s/)[0];
+        const pull = (pr: number) => {
+          const item = state.prs[String(pr)];
+          return item
+            ? {
+                number: pr,
+                state: item.state ?? 'OPEN',
+                isCrossRepository: false,
+                headRefName: item.branch,
+                headRefOid: refHead(`refs/heads/${item.branch}`),
+                baseRefName: item.base,
+              }
+            : null;
+        };
+        const oid = refHead(value('qualified') ?? '');
+        result = {
+          data: {
+            repository: {
+              topic: pull(Number(value('topic'))),
+              target: oid ? { target: { oid } } : null,
+              ...(value('withDestination') === 'true'
+                ? { destination: pull(Number(value('destination'))) }
+                : {}),
+            },
+          },
+        };
+      } else if (
+        args[0] === 'api' &&
+        args[1] === 'graphql' &&
+        args.some((arg) => arg.includes('query FactoryOldRebaseTarget'))
+      ) {
+        const pr = Number(args.find((arg) => arg.startsWith('number='))?.split('=')[1]);
+        const item = state.prs[String(pr)];
+        result = {
+          data: {
+            repository: {
+              pullRequest: {
+                number: pr,
+                state: item.state ?? 'OPEN',
+                headRefOid: git(
+                  'ls-remote',
+                  '--heads',
+                  'origin',
+                  `refs/heads/${item.branch}`
+                ).split(/\s/)[0],
+                baseRefName: item.base,
+                baseRefOid: git('ls-remote', '--heads', 'origin', `refs/heads/${item.base}`).split(
+                  /\s/
+                )[0],
+                timelineItems: {
+                  pageInfo: { hasPreviousPage: false },
+                  nodes: state.managedBaseChanges?.[String(pr)] ?? [],
+                },
+              },
+            },
+          },
+        };
+      } else if (args[0] === 'api' && args[1] === 'graphql')
         result = { data: { repository: { issue: { parent: { number: 571 } } } } };
       else if (args[0] === 'api' && args[1].includes('dependencies'))
         result = [
@@ -1003,6 +1074,8 @@ export async function runProtocol(
         const head =
           needs('headRefOid') || needs('statusCheckRollup') ? (item.head ?? readHead()) : undefined;
         const pullRequest = {
+          number,
+          isCrossRepository: false,
           url: `https://github.com/rafaeltab/wallpaperdb/pull/${number}`,
           closingIssuesReferences: config.missingClosingLink
             ? []
@@ -1033,7 +1106,9 @@ export async function runProtocol(
           ? Object.fromEntries(Object.entries(pullRequest).filter(([field]) => needs(field)))
           : pullRequest;
         if (args[1] === 'list') result = [result];
-      } else if (args[0] === 'pr' && args[1] === 'edit')
+      } else if (managedEdit)
+        state.prs[String(number)].base = args.find((value) => value.startsWith('base='))?.slice(5);
+      else if (args[0] === 'pr' && args[1] === 'edit')
         state.prs[String(number)].base = flag('--base');
       else if (
         args[0] === 'api' &&
@@ -1087,7 +1162,7 @@ export async function runProtocol(
       const boundary =
         args.includes('repos/rafaeltab/wallpaperdb/stacks') && args.includes('POST')
           ? 'group'
-          : args[0] === 'pr' && args[1] === 'edit'
+          : managedEdit || (args[0] === 'pr' && args[1] === 'edit')
             ? 'base'
             : args[0] === 'issue' && args[1] === 'comment'
               ? 'evidence'
@@ -1434,6 +1509,16 @@ export async function runProtocol(
               )
             : prs
         );
+      } else if (
+        args[0] === 'pr' &&
+        args[1] === 'view' &&
+        args.some((arg) => arg.startsWith('url,headRefName,baseRefName,headRefOid')) &&
+        config.prs
+      ) {
+        const url = `https://github.com/rafaeltab/wallpaperdb/pull/${args[2]}`;
+        const pr = config.prs.find((candidate: { url: string }) => candidate.url === url);
+        if (!pr) throw new Error('No matching PR');
+        reply(pr);
       } else if (
         args[0] === 'pr' &&
         args[1] === 'view' &&

@@ -1,0 +1,531 @@
+import { rebaseHostingContract, rebaseSourceContract } from './fixtures/rebase-contract.js';
+import { Effect } from 'effect';
+import { expect, it } from 'vitest';
+import type {
+  PullComparison,
+  RebaseHosting,
+  RebaseRequest,
+  RebaseSource,
+} from '../src/capabilities/rebase/index.js';
+import { managedRebase } from '../src/capabilities/rebase/index.js';
+import { Unavailable } from '../src/capabilities/job/index.js';
+
+const commit = (digit: string) => digit.repeat(40);
+const old = commit('a');
+const base = commit('b');
+const replayed = commit('c');
+const oldBase = commit('d');
+const conflictBase = commit('9');
+const root = commit('1');
+const url = 'https://github.com/rafaeltab/wallpaperdb/pull/42';
+const request = {
+  topic: { pr: 42, head: old },
+  destination: { kind: 'branch' as const, branch: 'main' },
+};
+function fixture(replayHead = replayed, sameTarget = false) {
+  let topic: PullComparison = {
+    pr: 42,
+    url,
+    branch: 'topic',
+    head: old,
+    target: sameTarget ? 'main' : 'old-base',
+    targetHead: sameTarget ? base : oldBase,
+    open: true,
+    sameRepository: true,
+    checks: [{ name: 'Build, Lint, and Test', state: 'passed' }],
+  };
+  const remote = new Map([
+    ['topic', old],
+    ['main', base],
+    ['old-base', topic.targetHead],
+  ]);
+  const parents = new Map([
+    [oldBase, root],
+    [old, replayHead === old ? base : topic.targetHead],
+    [base, replayHead === old ? oldBase : root],
+    [replayed, base],
+    [conflictBase, base],
+  ]);
+  const ancestors = (head: string) => {
+    const chain = [];
+    for (let commit: string | undefined = head; commit; commit = parents.get(commit))
+      chain.push(commit);
+    return chain;
+  };
+  let retargetLost = false;
+  let destinationAfterRetarget: string | undefined;
+  let advanceOnPush: string | undefined;
+  let externalHead: string | undefined;
+  let onDestinationRead: (() => void) | undefined;
+  let onTopicRead: (() => void) | undefined;
+  let onEditGuard: (() => void) | undefined;
+  let onBoundaryRead: (() => void) | undefined;
+  let onTopicRefRead: (() => void) | undefined;
+  let historyIncomplete = false;
+  let previousTargetHeads: string[] = [];
+  let pushes = 0;
+  let edits = 0;
+  let destinationOpen = true;
+  const destination = () => ({
+    ...topic,
+    pr: 43,
+    branch: 'main',
+    head: remote.get('main') ?? base,
+    open: destinationOpen,
+  });
+  const observeTopic = Effect.sync(() => {
+    const change = onTopicRead;
+    onTopicRead = undefined;
+    change?.();
+    return topic;
+  });
+  const host: RebaseHosting = {
+    observe: (pr) => {
+      if (pr === 43) return Effect.sync(destination);
+      if (pr === topic.pr) return observeTopic;
+      return Effect.fail(new Unavailable({ operation: 'observe-rebase-pull', cause: null }));
+    },
+    observeComparison: (pr, target, destinationPr) =>
+      Effect.flatMap(observeTopic, (topic) => {
+        if (topic.pr !== pr || (destinationPr !== undefined && destinationPr !== 43))
+          return Effect.fail(
+            new Unavailable({ operation: 'observe-rebase-comparison', cause: null })
+          );
+        const validDestination =
+          destinationPr === undefined ||
+          (destinationPr === 43 && destinationOpen && target === 'main');
+        return Effect.succeed({
+          topic,
+          destinationHead: validDestination ? remote.get(target) : undefined,
+        });
+      }),
+    targetHistory: (observed) =>
+      Effect.sync(() => {
+        if (
+          !topic.open ||
+          observed.pr !== topic.pr ||
+          observed.head !== topic.head ||
+          observed.target !== topic.target ||
+          observed.targetHead !== topic.targetHead
+        )
+          return { kind: 'changed' };
+        if (historyIncomplete) return { kind: 'incomplete' };
+        return { kind: 'observed', previousHeads: previousTargetHeads };
+      }),
+    retarget: ({ pr, branch, head, previousTarget, target, destinationHead, destinationPr }) =>
+      Effect.gen(function* () {
+        onEditGuard?.();
+        if (topic.pr !== pr || (destinationPr !== undefined && destinationPr !== 43))
+          return yield* new Unavailable({ operation: 'retarget-rebase-pull', cause: null });
+        if (
+          !topic.open ||
+          !topic.sameRepository ||
+          topic.branch !== branch ||
+          topic.head !== head ||
+          topic.target !== previousTarget ||
+          remote.get(target) !== destinationHead ||
+          (destinationPr !== undefined && (!destinationOpen || target !== 'main'))
+        )
+          return false;
+        edits++;
+        if (destinationAfterRetarget) remote.set(target, destinationAfterRetarget);
+        topic = { ...topic, target, targetHead: remote.get(target) ?? base };
+        previousTargetHeads = [];
+        historyIncomplete = false;
+        if (retargetLost)
+          yield* new Unavailable({ operation: 'lost-retarget-response', cause: null });
+        return true;
+      }),
+  };
+  const source: RebaseSource = {
+    remoteHead: (branch) =>
+      Effect.sync(() => {
+        if (branch === 'main' && onDestinationRead) {
+          const change = onDestinationRead;
+          onDestinationRead = undefined;
+          change();
+        }
+        if (branch === 'topic' && onTopicRefRead) {
+          const change = onTopicRefRead;
+          onTopicRefRead = undefined;
+          change();
+        }
+        return remote.get(branch);
+      }),
+    boundary: (head, otherHeads) =>
+      Effect.sync(() => {
+        const change = onBoundaryRead;
+        onBoundaryRead = undefined;
+        change?.();
+        const known = new Set(otherHeads.flatMap(ancestors));
+        return ancestors(head).find((ancestor) => known.has(ancestor));
+      }),
+    replay: ({ expectedHead, boundary, onto }) =>
+      Effect.sync(() => {
+        expect(expectedHead).toBe(old);
+        expect(boundary).toBe(sameTarget ? base : oldBase);
+        if (onto === conflictBase) return { kind: 'conflict' };
+        expect(onto).toBe(base);
+        return { kind: 'replayed', head: replayHead };
+      }),
+    publish: (branch, expected, next) =>
+      Effect.gen(function* () {
+        pushes++;
+        if (externalHead) {
+          remote.set(branch, externalHead);
+          topic = { ...topic, head: externalHead };
+        }
+        if (remote.get(branch) !== expected) return 'lease-rejected';
+        remote.set(branch, next);
+        topic = { ...topic, head: next, checks: [] };
+        if (advanceOnPush) {
+          remote.set('main', advanceOnPush);
+          yield* new Unavailable({ operation: 'lost-push-response', cause: null });
+        }
+        return 'published';
+      }),
+  };
+  return {
+    host,
+    source,
+    service: () => managedRebase(host, source),
+    updateTopic: (head: string) => {
+      remote.set(topic.branch, head);
+      topic = { ...topic, head, checks: [] };
+    },
+    loseRetargetResponse: () => {
+      retargetLost = true;
+    },
+    moveDestinationOnRetarget: (head: string) => {
+      parents.set(head, oldBase);
+      destinationAfterRetarget = head;
+    },
+    setTargetHistory: (previousHeads: string[]) => {
+      previousTargetHeads = previousHeads;
+    },
+    hideEarlierHistory: async () => {
+      historyIncomplete = true;
+    },
+    concurrentPush: (head: string) => {
+      externalHead = head;
+    },
+    losePushWhileDestinationMoves: (head: string, forward: boolean) => {
+      parents.set(head, forward ? base : oldBase);
+      advanceOnPush = head;
+    },
+    moveDestination: (head: string) => {
+      remote.set('main', head);
+      if (topic.target === 'main') topic = { ...topic, targetHead: head };
+    },
+    retargetTopic: (target: string) => {
+      topic = { ...topic, target, targetHead: remote.get(target) ?? base };
+    },
+    duringDestinationRead: (change: () => void) => {
+      onDestinationRead = change;
+    },
+    duringTopicRead: (change: () => void) => {
+      onTopicRead = change;
+    },
+    beforeGuardedEdit: (change: () => void) => {
+      onEditGuard = change;
+    },
+    closeDestinationPr: () => {
+      destinationOpen = false;
+    },
+    duringBoundaryRead: (change: () => void) => {
+      onBoundaryRead = change;
+    },
+    duringTopicRefRead: (change: () => void) => {
+      onTopicRefRead = change;
+    },
+    get: () => ({ topic, pushes, edits }),
+  };
+}
+async function prepare(service: ReturnType<typeof managedRebase>, input: RebaseRequest = request) {
+  const pinned = await Effect.runPromise(service.advance(input));
+  if (pinned.kind !== 'checkpoint') throw new Error('Missing pin');
+  const staged = await Effect.runPromise(service.advance(input, pinned.progress));
+  if (staged.kind !== 'checkpoint') throw new Error('Missing replay');
+  return staged.progress;
+}
+
+it('recovers publication after losing the retarget response and returns the observed PR head', async () => {
+  const f = fixture();
+  const staged = await prepare(f.service());
+  f.loseRetargetResponse();
+  await expect(Effect.runPromise(f.service().advance(request, staged))).rejects.toThrow();
+  expect(f.get()).toMatchObject({ topic: { head: replayed, target: 'main' } });
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+    kind: 'published',
+    result: { pr: 42, url, head: replayed, previousHead: old, onto: base, target: 'main' },
+  });
+  expect(f.get()).toMatchObject({ pushes: 1, edits: 1 });
+});
+
+it('re-observes a rejected lease and preserves the other writer’s head and target', async () => {
+  const f = fixture();
+  const staged = await prepare(f.service());
+  const concurrent = commit('e');
+  f.concurrentPush(concurrent);
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toEqual({
+    kind: 'pending',
+  });
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+    kind: 'failed',
+  });
+  expect(f.get()).toMatchObject({
+    topic: { head: concurrent, target: 'old-base' },
+    pushes: 1,
+    edits: 0,
+  });
+});
+
+it('preserves the target when the pinned destination moves before a metadata-only rebase', async () => {
+  const f = fixture(old);
+  const staged = await prepare(f.service());
+  f.moveDestination(commit('e'));
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+    kind: 'failed',
+  });
+  expect(f.get()).toMatchObject({ topic: { head: old, target: 'old-base' }, pushes: 0, edits: 0 });
+});
+
+rebaseSourceContract(async () => {
+  const f = fixture();
+  return {
+    source: f.source,
+    branch: 'topic',
+    expectedHead: old,
+    oldBase,
+    onto: base,
+    conflictingDestination: async () => conflictBase,
+    concurrentPush: async () => {
+      const current = commit('e');
+      f.updateTopic(current);
+      return current;
+    },
+  };
+});
+
+rebaseHostingContract(async (exercise) => {
+  const f = fixture();
+  const previousHead = commit('f');
+  f.setTargetHistory([previousHead]);
+  await exercise({
+    host: f.host,
+    pr: 42,
+    head: old,
+    previousHead,
+    hideEarlierHistory: f.hideEarlierHistory,
+    originalTarget: 'old-base',
+  });
+});
+
+it('reconciles an already-pushed head when the destination advances during an uncertain push', async () => {
+  const f = fixture();
+  const staged = await prepare(f.service());
+  f.losePushWhileDestinationMoves(commit('e'), true);
+  await expect(Effect.runPromise(f.service().advance(request, staged))).rejects.toThrow();
+  expect(f.get()).toMatchObject({ topic: { head: replayed, target: 'old-base' } });
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+    kind: 'published',
+    result: { pr: 42, head: replayed, target: 'main', onto: base },
+  });
+  expect(f.get()).toMatchObject({ pushes: 1, edits: 1 });
+});
+
+it.each([false, true])(
+  'retains the partial publication while the destination is divergent (same target: %s)',
+  async (sameTarget) => {
+    const f = fixture(replayed, sameTarget);
+    const target = sameTarget ? 'main' : 'old-base';
+    const staged = await prepare(f.service());
+    f.losePushWhileDestinationMoves(commit('e'), false);
+    await expect(Effect.runPromise(f.service().advance(request, staged))).rejects.toThrow();
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toEqual({
+      kind: 'pending',
+    });
+    expect(f.get()).toMatchObject({ topic: { head: replayed, target }, pushes: 1, edits: 0 });
+    f.moveDestination(base);
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+      kind: 'published',
+      result: { pr: 42, head: replayed, target: 'main' },
+    });
+  }
+);
+
+it('revalidates the pinned destination before completing a same-target no-op', async () => {
+  const f = fixture(old, true);
+  const staged = await prepare(f.service());
+  f.moveDestination(commit('e'));
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+    kind: 'failed',
+  });
+  expect(f.get()).toMatchObject({ topic: { head: old, target: 'main' }, pushes: 0, edits: 0 });
+});
+
+it('holds publication when the topic is pushed during the destination read', async () => {
+  const f = fixture(old, true);
+  const staged = await prepare(f.service());
+  f.duringDestinationRead(() => f.updateTopic(conflictBase));
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toEqual({
+    kind: 'pending',
+  });
+  expect(f.get()).toMatchObject({
+    topic: { head: conflictBase, target: 'main' },
+    pushes: 0,
+    edits: 0,
+  });
+});
+
+it('preserves a retarget during the final topic head read', async () => {
+  const f = fixture(old, true);
+  const staged = await prepare(f.service());
+  f.duringDestinationRead(() => f.duringTopicRefRead(() => f.retargetTopic('external-target')));
+  expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+    kind: 'failed',
+  });
+  expect(f.get()).toMatchObject({
+    topic: { head: old, target: 'external-target' },
+    pushes: 0,
+    edits: 0,
+  });
+});
+
+it.each([false, true])(
+  'holds the topic when the write comparison shows a moved destination (same target: %s)',
+  async (sameTarget) => {
+    const f = fixture(replayed, sameTarget);
+    const staged = await prepare(f.service());
+    f.duringDestinationRead(() => f.duringTopicRead(() => f.moveDestination(conflictBase)));
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+      kind: 'failed',
+    });
+    expect(f.get()).toMatchObject({
+      topic: { head: old, target: sameTarget ? 'main' : 'old-base' },
+      pushes: 0,
+      edits: 0,
+    });
+  }
+);
+
+it.each(['retarget', 'push', 'destination'])(
+  'preserves changes during the final pre-edit reads (%s)',
+  async (movement) => {
+    const f = fixture();
+    const staged = await prepare(f.service());
+    f.beforeGuardedEdit(() => {
+      if (movement === 'retarget') f.retargetTopic('external-target');
+      if (movement === 'push') f.updateTopic(conflictBase);
+      if (movement === 'destination') f.moveDestination(conflictBase);
+    });
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toEqual({
+      kind: 'pending',
+    });
+    expect(f.get()).toMatchObject({
+      topic: {
+        head: movement === 'push' ? conflictBase : replayed,
+        target: movement === 'retarget' ? 'external-target' : 'old-base',
+      },
+      pushes: 1,
+      edits: 0,
+    });
+  }
+);
+
+it('holds publication when the destination PR closes while the final topic is read', async () => {
+  const f = fixture();
+  const input = {
+    topic: request.topic,
+    destination: { kind: 'pr' as const, pr: 43, head: base },
+  };
+  const staged = await prepare(f.service(), input);
+  f.beforeGuardedEdit(() => f.duringTopicRead(f.closeDestinationPr));
+  expect(await Effect.runPromise(f.service().advance(input, staged))).toEqual({ kind: 'pending' });
+  expect(f.get()).toMatchObject({
+    topic: { head: replayed, target: 'main' },
+    pushes: 1,
+    edits: 1,
+  });
+});
+
+it.each([
+  { advances: true, movement: 'none', expected: 'published' },
+  { advances: false, movement: 'none', expected: 'pending' },
+  { advances: true, movement: 'topic', expected: 'pending' },
+  { advances: true, movement: 'destination', expected: 'pending' },
+])(
+  'checks the target head in the final topic observation ($advances, $movement)',
+  async ({ advances, movement, expected }) => {
+    const f = fixture(replayed, true);
+    const staged = await prepare(f.service());
+    const later = commit('e');
+    f.losePushWhileDestinationMoves(later, advances);
+    await expect(Effect.runPromise(f.service().advance(request, staged))).rejects.toThrow();
+    f.moveDestination(base);
+    f.duringDestinationRead(() =>
+      f.duringTopicRead(() => {
+        f.moveDestination(later);
+        f.duringBoundaryRead(() => {
+          if (movement === 'topic') f.updateTopic(conflictBase);
+          if (movement === 'destination') f.moveDestination(oldBase);
+        });
+      })
+    );
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+      kind: expected,
+    });
+    expect(f.get()).toMatchObject({
+      topic: { head: movement === 'topic' ? conflictBase : replayed, target: 'main' },
+      pushes: 1,
+      edits: 0,
+    });
+  }
+);
+
+it.each([old, replayed])(
+  'preserves a concurrent topic retarget during the destination read (replayed head: %s)',
+  async (head) => {
+    const f = fixture(head);
+    const staged = await prepare(f.service());
+    f.duringDestinationRead(() => f.retargetTopic('external-target'));
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+      kind: 'failed',
+    });
+    expect(f.get()).toMatchObject({
+      topic: { head: old, target: 'external-target' },
+      pushes: 0,
+      edits: 0,
+    });
+  }
+);
+
+it.each([
+  { head: replayed, pushes: 1 },
+  { head: old, pushes: 0 },
+])(
+  'keeps publication pending if the destination diverges during retargeting ($pushes pushes)',
+  async ({ head, pushes }) => {
+    const f = fixture(head);
+    const staged = await prepare(f.service());
+    const divergent = commit('e');
+    f.moveDestinationOnRetarget(divergent);
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toEqual({
+      kind: 'pending',
+    });
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toEqual({
+      kind: 'pending',
+    });
+    expect(f.get()).toMatchObject({
+      topic: { head, target: 'main', targetHead: divergent },
+      pushes,
+      edits: 1,
+    });
+    f.moveDestination(base);
+    expect(await Effect.runPromise(f.service().advance(request, staged))).toMatchObject({
+      kind: 'published',
+      result: { head, target: 'main', onto: base },
+    });
+    expect(f.get()).toMatchObject({ pushes, edits: 1 });
+  }
+);

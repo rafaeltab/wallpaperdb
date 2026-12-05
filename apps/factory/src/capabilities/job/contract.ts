@@ -266,6 +266,15 @@ export type RecoveryAdmission = (
   issue: number,
   continuation?: ContinuationReceipt
 ) => Effect.Effect<boolean, Unavailable>;
+export type ObserveAdmission = (
+  admission: Start,
+  read: Effect.Effect<Status, Unavailable>
+) => Effect.Effect<Status, Unavailable>;
+/** Lets the scheduler advance accepted dependencies during prerequisite reads.
+ * The retained branch writers remain outside the observation phase. */
+export type ObservePrerequisites = <A>(
+  read: (observeAdmission?: ObserveAdmission) => Effect.Effect<A, Unavailable>
+) => Effect.Effect<A, Unavailable>;
 export interface Issues {
   /** Authoritative PR identity check. Unavailable observations do not prove a changed base. */
   observeImplementationBase?(
@@ -309,9 +318,16 @@ export interface Issues {
    * reserve downstream maintenance from retained accepted publications, even
    * while admissions are paused or capacity is occupied. Record operation intent
    * before external changes; coordinate affected writers and expected-head leases.
-   * New issue admissions are never performed by this operation. When supplied,
+   * The adapter never originates new issue admissions. The scheduler may dispatch
+   * previously accepted actions while the adapter observes prerequisites.
    * admitRecovery authorizes resumed review before capacity reservation and delivery. */
-  reconcile?(admitRecovery?: RecoveryAdmission): Effect.Effect<void, Unavailable>;
+  reconcile?(
+    admitRecovery?: RecoveryAdmission,
+    observePrerequisites?: ObservePrerequisites
+  ): Effect.Effect<void, Unavailable>;
+  /** Check whether retained work still owes a branch publication.
+   * Retain observed completion before allowing a newer comparison to publish. */
+  retainedPublicationPending?(branches: readonly string[]): Effect.Effect<boolean, Unavailable>;
   /** Prepare the exact included verified code, or legacy explicit prerequisites when absent.
    * Retain the selected default root through leased, writer-coordinated replay.
    * No child admission; inspect remains blocked until CI and metadata agree. */
@@ -328,7 +344,9 @@ export interface Issues {
   pullRequest(
     intent: Intent,
     /** Comparison and landing reads verify their own milestone without observing CI or granting readiness. */
-    purpose?: 'comparison' | 'landing'
+    purpose?: 'comparison' | 'landing',
+    /** A verified owning PR can distinguish comparisons sharing the job's branch. */
+    owningUrl?: string
   ): Effect.Effect<PullRequestObservation, Unavailable>;
   /** Read-only verification. An explicit inclusion list is authoritative for new work:
    * anchor it at the retained selectionBase or freshly fetched origin/main and return
@@ -461,6 +479,7 @@ export type Status =
 export type StartResult = Status | { kind: 'occupied' } | { kind: 'rejected' };
 export interface Job {
   retry(command: Retry): Effect.Effect<StartResult, Unavailable>;
+  /** A rejected start returns before the job is reserved or sent. */
   start(command: Start): Effect.Effect<StartResult, Unavailable>;
   status(): Effect.Effect<Status, Unavailable>;
   /** Read an accepted publication from the owning journal without reconciling CI. */

@@ -3,29 +3,61 @@ import type {
   ProposedAction,
   ImplementationAction,
   ImplementationBase,
+  PullInput,
 } from './action-contract.js';
+import { comparisonChanged, matchesRebasedPull, validBranchName } from '../rebase/index.js';
+import type { Status } from '../job/index.js';
 import type { PlanningInput, Proposal } from './contract.js';
+
+export function hasRebaseInputs(input: PlanningInput) {
+  return (
+    !!input.availableCode?.length ||
+    input.issues.some((issue) =>
+      issue.metadata?.pullRequests.some((pull) => pull.state === 'OPEN')
+    ) ||
+    input.actionPlan?.some((record) => record.state === 'published')
+  );
+}
 
 export function validateAdditions(proposal: Proposal, input: PlanningInput): string | undefined {
   const additions = proposal.additions ?? [];
   if (proposal.selected.length) return 'Choose either action additions or retained selections';
-  if (additions.length > (input.maximumSelections ?? 0)) return 'Too many implementation actions';
+  if (additions.length > 1000) return 'Too many action additions';
+  if (additions.filter(isImplementation).length > (input.maximumSelections ?? 0))
+    return 'Too many implementation actions';
 
   const records = input.actionPlan ?? [];
   const active = records.filter((record) => record.state !== 'failed');
   const ids = new Set(records.map(({ action }) => action.id));
-  const owned = new Set([...active.map(({ action }) => action.issue), ...(input.admissions ?? [])]);
+  const owned = new Set([
+    ...active
+      .map(({ action }) => action)
+      .filter(isImplementation)
+      .map(({ issue }) => issue),
+    ...(input.admissions ?? []),
+  ]);
   for (const action of additions) {
-    if (action.kind !== 'implement') return 'Factory does not authorize that action type';
+    if (action.kind !== 'implement' && action.kind !== 'rebase')
+      return 'Factory does not authorize that action type';
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(action.id) || ids.has(action.id))
       return 'Invalid or duplicate action ID';
-    if (!Number.isSafeInteger(action.issue) || action.issue < 1 || owned.has(action.issue))
-      return 'Invalid or already owned implementation issue';
     if (!action.reason.trim() || action.reason.length > 16000)
       return 'Missing or invalid rationale';
-    if (!validBase(action, input)) return 'Unknown or ineligible implementation base';
+    if (action.kind === 'implement') {
+      if (!Number.isSafeInteger(action.issue) || action.issue < 1 || owned.has(action.issue))
+        return 'Invalid or already owned implementation issue';
+      if (!validBase(action, input)) return 'Unknown or ineligible implementation base';
+      owned.add(action.issue);
+    } else {
+      if (
+        !validPull(action.topic, action.dependsOn, input) ||
+        (action.destination.kind === 'branch'
+          ? !validBranchName(action.destination.branch)
+          : !validPull(action.destination, action.dependsOn, input))
+      )
+        return 'Unknown or invalid rebase input';
+    }
     ids.add(action.id);
-    owned.add(action.issue);
   }
 
   const graph = new Map(
@@ -38,13 +70,43 @@ export function validateAdditions(proposal: Proposal, input: PlanningInput): str
   }
   if (cyclic(graph)) return 'Cyclic action dependencies';
   for (const action of additions) {
-    if (action.dependsOn.some((id) => graph.get(id)?.kind === 'implement'))
+    if (
+      action.kind === 'implement' &&
+      action.dependsOn.some((id) => graph.get(id)?.kind === 'implement')
+    )
       return 'Direct implementation dependencies are forbidden';
   }
   return undefined;
 }
 
-function validBase(action: ProposedAction, input: PlanningInput) {
+export const isImplementation = (action: ProposedAction): action is ImplementationAction =>
+  action.kind === 'implement';
+
+function validPull(reference: PullInput, dependsOn: readonly string[], input: PlanningInput) {
+  if (reference.kind === 'action') return dependsOn.includes(reference.id);
+  return (
+    Number.isSafeInteger(reference.pr) &&
+    reference.pr > 0 &&
+    /^[a-f0-9]{40}$/.test(reference.head) &&
+    (input.issues.some((issue) =>
+      issue.metadata?.pullRequests?.some(
+        (pull) => pull.number === reference.pr && pull.state === 'OPEN'
+      )
+    ) ||
+      input.availableCode?.some(
+        ({ pr, commit }) => pr === reference.pr && commit === reference.head
+      ) ||
+      input.actionPlan?.some(
+        ({ state, ...record }) =>
+          state === 'published' &&
+          'result' in record &&
+          record.result.pr === reference.pr &&
+          record.result.head === reference.head
+      ))
+  );
+}
+
+function validBase(action: ImplementationAction, input: PlanningInput) {
   const { base } = action;
   if (base.kind === 'main') return true;
   const included = includedIssues(action);
@@ -117,4 +179,55 @@ export function matchesImplementationBase(
     : prerequisite.base === expected.head &&
         prerequisite.pullRequest === expected.pr &&
         prerequisite.prBase !== 'main';
+}
+
+export function publishedRebases(plan: readonly ActionRecord[]) {
+  return plan
+    .flatMap((record) => {
+      if (record.state !== 'published' || record.action.kind !== 'rebase') return [];
+      const { pr, url, head, rebase } = record.result;
+      if (!rebase) return [];
+      const result = { pr, url, head, ...rebase };
+      return comparisonChanged(result)
+        ? [{ revision: record.publishedRevision ?? -1, result }]
+        : [];
+    })
+    .sort((a, b) => a.revision - b.revision)
+    .map(({ result }) => result);
+}
+
+export function reservedRebaseBranches(plan: readonly ActionRecord[]): ReadonlySet<string> {
+  const branches = new Set<string>();
+  for (const record of plan) {
+    if (record.state !== 'running' || record.action.kind !== 'rebase' || !record.progress) continue;
+    branches.add(record.progress.comparison.branch);
+    branches.add(record.progress.comparison.target);
+  }
+  return branches;
+}
+
+/** A passive wait for the new head's CI is compatible with independently
+ * verified prerequisite eligibility. All other owning-job gates still apply. */
+export function filterRebasedCiWait(
+  jobs: readonly Status[],
+  includedIssues: readonly number[],
+  plan: readonly ActionRecord[]
+) {
+  const included = new Set(includedIssues);
+  if (!included.size) return jobs;
+  const rebases = publishedRebases(plan);
+  return jobs.filter((job) => {
+    if (
+      job.kind !== 'job' ||
+      !included.has(job.intent.issue) ||
+      job.delivery?.activity !== 'waiting-for-ci'
+    )
+      return true;
+    const pull = job.delivery.pr;
+    return (
+      pull?.kind !== 'found' ||
+      pull.ci?.failed ||
+      !rebases.some((rebase) => matchesRebasedPull(rebase, job.intent.branch, pull))
+    );
+  });
 }

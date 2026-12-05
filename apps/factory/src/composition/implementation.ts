@@ -1,3 +1,5 @@
+import { ManagedRebaseLive, RebaseHosting, RebaseSource } from '../capabilities/rebase/index.js';
+import { gitRebaseSource } from '../adapters/git/index.js';
 import { ExecutionConfiguration } from '../capabilities/job/index.js';
 import {
   Reporting,
@@ -33,6 +35,7 @@ import {
   Unavailable,
   type Status,
   type RecoveryAdmission,
+  type ObserveAdmission,
 } from '../capabilities/job/index.js';
 import { systemTime } from '../adapters/clock/index.js';
 import {
@@ -60,6 +63,8 @@ import {
   Scheduler,
   SchedulerLive,
   capacityOccupied,
+  publishedRebases,
+  reservedRebaseBranches,
   JobPool,
   ScheduleStore,
   ScheduleObservations,
@@ -75,6 +80,7 @@ import {
   githubObservations,
   githubRequests,
   githubPermissionObservations,
+  githubRebaseHosting,
   gitPermissionObservations,
   type VerifiedPrerequisite,
 } from '../adapters/github/index.js';
@@ -271,12 +277,16 @@ export async function startFactory(
       report: observerReport,
     });
     startupCleanup.push(() => executionObservations.close());
-    const readyPrerequisites = (numbers?: readonly number[]) =>
+    const readyPrerequisites = (numbers?: readonly number[], observeAdmission?: ObserveAdmission) =>
       Effect.gen(function* () {
         const result: VerifiedPrerequisite[] = [];
-        for (const admission of (yield* scheduleStore.read()).admissions) {
+        const state = yield* scheduleStore.read();
+        const rebases = publishedRebases(state.actions ?? []);
+        for (const admission of state.admissions) {
           if (numbers && !numbers.includes(admission.issue)) continue;
-          const assertion = readyAssertion(yield* (yield* pool.job(admission.issue)).status());
+          const read = (yield* pool.job(admission.issue)).status();
+          const job = yield* observeAdmission?.(admission, read) ?? read;
+          const assertion = readyAssertion(job, rebases);
           if (assertion) result.push(assertion);
         }
         return result;
@@ -286,6 +296,12 @@ export async function startFactory(
       github(args, signal, 'background');
     let ciPolicyUrl: string | undefined;
     const scheduleStore = fileScheduleStore(configuration.FACTORY_STATE);
+    const managedRebases = scheduleStore
+      .read()
+      .pipe(Effect.map((state) => publishedRebases(state.actions ?? [])));
+    const managedRebaseBranches = scheduleStore
+      .read()
+      .pipe(Effect.map((state) => reservedRebaseBranches(state.actions ?? [])));
     const ignoredCiChecks = scheduleStore
       .read()
       .pipe(Effect.map((state) => state.ignoredCiChecks ?? []));
@@ -300,8 +316,10 @@ export async function startFactory(
       base: configuration.FACTORY_BASE,
       prerequisites: configuration.FACTORY_PREREQUISITES,
       readyPrerequisites: prerequisites,
+      managedRebases,
       admitRecovery: (issue) => recoveryAdmission(issue),
       joins: {
+        managedRebaseBranches,
         observations: executionObservations,
         readExecution: async () => (await runtime.runPromise(scheduleStore.read())).execution,
         reconciliationLimit: configuration.FACTORY_AGENT_RECONCILIATION_LIMIT,
@@ -448,6 +466,14 @@ export async function startFactory(
       )
     );
     const schedulerDeps = Layer.mergeAll(
+      ManagedRebaseLive.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(RebaseSource, gitRebaseSource(project)),
+            Layer.succeed(RebaseHosting, githubRebaseHosting(github))
+          )
+        )
+      ),
       Layer.succeed(ExecutionConfiguration, executionConfiguration),
       Layer.succeed(StartupPermissions, permissions),
       deps,
@@ -888,10 +914,33 @@ export async function startFactory(
   }
 }
 
-function readyAssertion(status: Status): VerifiedPrerequisite | null {
+function readyAssertion(
+  status: Status,
+  rebases: ReturnType<typeof publishedRebases>
+): VerifiedPrerequisite | null {
   if (status.kind !== 'job') return null;
   const pr = status.prerequisite;
-  if (!pr) return null;
+  if (!pr) {
+    // An independently reviewed implementation can publish before its status
+    // observer saves ready CI. The managed rebase records the prior head's checks.
+    const receipt = status.publication;
+    if (
+      !receipt ||
+      !rebases.some(
+        (rebase) =>
+          rebase.pr === receipt.pr &&
+          rebase.branch === status.intent.branch &&
+          rebase.previousHead === receipt.commit
+      )
+    )
+      return null;
+    return {
+      issue: status.intent.issue,
+      pr: receipt.pr,
+      commit: receipt.commit,
+      branch: status.intent.branch,
+    };
+  }
   return {
     issue: status.intent.issue,
     pr: Number(pr.url.split('/').at(-1)),

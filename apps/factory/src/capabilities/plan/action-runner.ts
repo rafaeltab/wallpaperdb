@@ -8,8 +8,15 @@ import {
   type Status,
   type Unavailable,
 } from '../job/index.js';
-import type { ProposedAction, PublishedActionResult } from './action-contract.js';
+import type {
+  ActionRecord,
+  ImplementationAction,
+  PublishedActionResult,
+  PullInput,
+  RebaseAction,
+} from './action-contract.js';
 import { includedIssues, matchesImplementationBase } from './action-plan.js';
+import type { ManagedRebase, RebaseProgress } from '../rebase/index.js';
 import type { JobPool } from './contract.js';
 
 type Resolution =
@@ -28,28 +35,37 @@ type ActionOutcome =
     };
 
 export interface ActionRunner {
-  resolve(action: ProposedAction): Effect.Effect<Resolution, Unavailable>;
+  rebase(
+    action: RebaseAction,
+    plan: readonly ActionRecord[],
+    progress?: RebaseProgress
+  ): Effect.Effect<ActionOutcome | { kind: 'checkpoint'; progress: RebaseProgress }, Unavailable>;
+  resolve(action: ImplementationAction): Effect.Effect<Resolution, Unavailable>;
   readPublication(
-    action: ProposedAction
+    action: ImplementationAction
   ): Effect.Effect<PublishedActionResult | undefined, Unavailable>;
   /** A reservation is durable before execution. An existing job is observed, never relaunched. */
   run(
-    action: ProposedAction,
+    action: ImplementationAction,
     admission: Start,
     allowStart: boolean,
     observedJob?: Status
   ): Effect.Effect<ActionOutcome, Unavailable>;
 }
 
-export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
+export function actionRunner(
+  issues: Issues,
+  jobs: JobPool,
+  managedRebase?: ManagedRebase
+): ActionRunner {
   const implementation = {
-    readPublication: (action: ProposedAction) =>
+    readPublication: (action: ImplementationAction) =>
       Effect.gen(function* () {
         const job = yield* jobs.job(action.issue);
         const receipt = yield* job.readPublication(action.id);
         return receipt && publishedResult(receipt);
       }),
-    resolve: (action: ProposedAction) =>
+    resolve: (action: ImplementationAction) =>
       Effect.gen(function* () {
         const includeCodeFromIssues = includedIssues(action);
         const facts = yield* issues.inspect(action.issue, {
@@ -92,7 +108,12 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
           },
         } as const;
       }),
-    run: (action: ProposedAction, admission: Start, allowStart: boolean, observedJob?: Status) =>
+    run: (
+      action: ImplementationAction,
+      admission: Start,
+      allowStart: boolean,
+      observedJob?: Status
+    ) =>
       Effect.gen(function* () {
         const job = yield* jobs.job(action.issue);
         const observed = observedJob ?? (yield* job.status());
@@ -111,17 +132,41 @@ export function actionRunner(issues: Issues, jobs: JobPool): ActionRunner {
           ? ({ kind: 'pending' } as const)
           : implementationOutcome(action, started);
       }),
-  } satisfies ActionRunner;
-  const strategies = { implement: implementation };
+  } satisfies Omit<ActionRunner, 'rebase'>;
   return {
-    resolve: (action) => strategies[action.kind].resolve(action),
-    readPublication: (action) => strategies[action.kind].readPublication(action),
-    run: (action, admission, allowStart, observedJob) =>
-      strategies[action.kind].run(action, admission, allowStart, observedJob),
+    ...implementation,
+    rebase: (action, plan, progress) =>
+      Effect.gen(function* () {
+        if (!managedRebase)
+          return { kind: 'failed', reason: 'Managed rebase is unavailable' } as const;
+        const topic = pullResult(action.topic, plan);
+        const destination =
+          action.destination.kind === 'branch'
+            ? action.destination
+            : pullResult(action.destination, plan);
+        if (!topic || !destination)
+          return { kind: 'failed', reason: 'Published rebase input is unavailable' } as const;
+        const outcome = yield* managedRebase.advance({ topic, destination }, progress);
+        if (outcome.kind === 'checkpoint' && outcome.progress.phase === 'pinned') {
+          const { branch, target } = outcome.progress.comparison;
+          if (yield* issues.retainedPublicationPending?.([branch, target]) ?? Effect.succeed(false))
+            return { kind: 'pending' } as const;
+        }
+        if (outcome.kind !== 'published') return outcome;
+        const { pr, url, head, ...rebase } = outcome.result;
+        return { kind: 'published-pr', pr, url, head, rebase } as const;
+      }),
   };
 }
 
-function implementationOutcome(action: ProposedAction, status: Status): ActionOutcome {
+function pullResult(reference: PullInput, plan: readonly ActionRecord[]) {
+  if (reference.kind === 'pr') return reference;
+  const found = plan.find((record) => record.action.id === reference.id);
+  if (found?.state !== 'published') return undefined;
+  return { kind: 'pr' as const, pr: found.result.pr, head: found.result.head };
+}
+
+function implementationOutcome(action: ImplementationAction, status: Status): ActionOutcome {
   if (status.kind !== 'job' || status.intent.actionId !== action.id) return { kind: 'pending' };
   if (status.publication) return publishedResult(status.publication);
   if (status.launchRejected)

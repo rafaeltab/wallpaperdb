@@ -216,7 +216,8 @@ it('retains external dependency anchors when parent groups collapse', async () =
   expect(graph.aggregateNodes.length).toBeGreaterThan(0);
 });
 it('routes a dependency from a hidden nested parent through collapsed group headings', async () => {
-  const board = scenarioBoard(await sample(), {
+  const seed = await sample();
+  const scenario = scenarioBoard(seed, {
     items: [
       { id: 30, parent: 20, stage: 'planned', status: 'Planned', deps: [] },
       { id: 40, stage: 'planned', status: 'Planned', deps: [20] },
@@ -239,11 +240,53 @@ it('routes a dependency from a hidden nested parent through collapsed group head
     stackSpecs: [],
     synthetic: true,
   });
+  const { factory } = scenario.meta;
+  const model = createCanvasProjection()({
+    ...scenario,
+    meta: {
+      ...scenario.meta,
+      factory: {
+        ...factory,
+        concurrency: { ...factory.concurrency, occupied: 0 },
+        admission: { ...factory.admission, consumed: 0 },
+      },
+    },
+    entities: {
+      ...scenario.entities,
+      jobs: {},
+      threads: {},
+      maintenance: {},
+      actions: Object.fromEntries(factory.actionIds.map((id) => [id, seed.entities.actions[id]])),
+    },
+  });
+  const outer = model.parentIds.find((id) => model.metadata[id].number === 10);
+  const nested = model.parentIds.find((id) => model.metadata[id].number === 20);
+  const target = model.items.find((item) => item.item.id === 'item:visual-40');
+  if (outer === undefined || nested === undefined || !target)
+    throw new Error('Expected both parents and the dependant card');
 
-  const graph = layout(board, new Set(['planned-1', 'planned-none']));
-
-  expect(graph.routingConnections).toEqual([{ source: -1_000_000, target: -1_000_001 }]);
-  expect(graph.routeRelationships.get('-1000000--1000001')).toEqual([{ source: 2, target: 5 }]);
+  const outerKey = `planned-${outer}`;
+  const unparentedKey = 'planned-none';
+  const graph = canvasLayout(model, {
+    collapsed: new Set([outerKey, unparentedKey]),
+    titleMode: 'ellipsis',
+    expandedNames: new Set(),
+  });
+  const headingAnchor = (key: string) => {
+    const heading = graph.groups.find((group) => group.key === key);
+    if (!heading?.collapsed) throw new Error(`Missing collapsed heading for ${key}`);
+    const anchor = graph.aggregateNodes.find(
+      (node) => node.x === heading.x && node.y === heading.y
+    );
+    if (!anchor) throw new Error(`Missing routing anchor for ${key}`);
+    return anchor.id;
+  };
+  const sourceAnchor = headingAnchor(outerKey);
+  const targetAnchor = headingAnchor(unparentedKey);
+  expect(graph.routingConnections).toEqual([{ source: sourceAnchor, target: targetAnchor }]);
+  expect(graph.routeRelationships.get(`${sourceAnchor}-${targetAnchor}`)).toEqual([
+    { source: nested, target: target.id },
+  ]);
 });
 it('routes around an intervening card and ends its arrow on the prerequisite', () => {
   const graph = routeCanvas(

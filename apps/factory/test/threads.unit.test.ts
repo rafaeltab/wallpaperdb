@@ -129,9 +129,9 @@ it('keeps last-known thread metadata dated on failure and never calls T3 from re
 
 it.each([
   {
-    name: 'confirmed closing reference',
+    name: 'closing references for multiple issues without a local binding',
     observed: true,
-    linkedIssues: [648],
+    linkedIssues: [648, 649],
     expected: 'evidenced',
   },
   {

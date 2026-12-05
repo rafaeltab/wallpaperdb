@@ -1691,37 +1691,45 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     if (operation.landing) return restoreLandingBoundary(operation, signal);
     return openRequest(operation.numbers, signal);
   };
+  const validateReplayWithAutomaticReview = async (
+    operation: Intent,
+    item: Intent['replay'][number],
+    dir: string,
+    signal?: AbortSignal
+  ) => {
+    if (!(await read(dir, `reviewed-${item.next}.json`))) {
+      const reviewed = await reviewAutomatic(item, item.next, item.onto, dir, signal);
+      if (!reviewed) return false;
+      if (reviewed !== item.next) {
+        if (!(await isAncestor(item.next, reviewed, signal))) return false;
+        if (!(await publicationSafe(operation, dir, signal))) return false;
+        await promoteRepair(
+          {
+            operation,
+            directory: dir,
+            history: await operationHistory(dir),
+            complete: false,
+          },
+          {
+            ...item,
+            commit: item.next,
+            next: reviewed,
+            tree: await git(['rev-parse', `${reviewed}^{tree}`], signal),
+            reviewedCommit: reviewOrigin(item),
+          },
+          signal
+        );
+        // The successor must be reloaded before publishing or checking CI.
+        return false;
+      }
+    }
+    return validate(item, dir, signal);
+  };
   const validateReplays = async (operation: Intent, dir: string, signal?: AbortSignal) => {
     for (const item of operation.replay) {
       const saved = await read(dir, `resolved-${item.issue}.json`);
       if (repairedResolution(operation, item, saved)) {
-        if (!(await read(dir, `reviewed-${item.next}.json`))) {
-          const reviewed = await reviewAutomatic(item, item.next, item.onto, dir, signal);
-          if (!reviewed) return false;
-          if (reviewed !== item.next) {
-            if (!(await isAncestor(item.next, reviewed, signal))) return false;
-            if (!(await publicationSafe(operation, dir, signal))) return false;
-            await promoteRepair(
-              {
-                operation,
-                directory: dir,
-                history: await operationHistory(dir),
-                complete: false,
-              },
-              {
-                ...item,
-                commit: item.next,
-                next: reviewed,
-                tree: await git(['rev-parse', `${reviewed}^{tree}`], signal),
-                reviewedCommit: reviewOrigin(item),
-              },
-              signal
-            );
-            // The successor must be reloaded before publishing or checking CI.
-            return false;
-          }
-        }
-        if (!(await validate(item, dir, signal))) return false;
+        if (!(await validateReplayWithAutomaticReview(operation, item, dir, signal))) return false;
         continue;
       }
       const resolved = z

@@ -1635,6 +1635,9 @@ it.each([false, true])(
       };
       const observed = await Effect.runPromise(f.issues.pullRequest(intent));
       if (observed.kind !== 'found') throw new Error('Missing replay');
+      const retainedPublication = () =>
+        Effect.runPromise(required(f.reopen().retainedPublicationPending)(['C']));
+      expect(await retainedPublication()).toBe(false);
       expect(
         await Effect.runPromise(required(f.issues.repairReplay)(intent, observed.commit))
       ).toBe(true);
@@ -1647,6 +1650,7 @@ it.each([false, true])(
       };
       const active = await owner();
       expect(active).not.toBe(original);
+      expect(await retainedPublication()).toBe(true);
       for (const group of saved.groups) {
         const dir = join(
           root,

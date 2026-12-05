@@ -904,6 +904,22 @@ export async function runProtocol(
       process.exit(0);
     }
     if (
+      config.nativeLandingStacks &&
+      basename(process.argv[1]) === 'gh' &&
+      args[0] === 'api' &&
+      args[1].includes('/stacks?pull_request=')
+    ) {
+      const requested = Number(args[1].split('pull_request=')[1]);
+      console.log(
+        JSON.stringify(
+          config.nativeLandingStacks.filter((stack: { pull_requests: { number: number }[] }) =>
+            stack.pull_requests.some(({ number }) => number === requested)
+          )
+        )
+      );
+      process.exit(0);
+    }
+    if (
       config.landing &&
       basename(process.argv[1]) === 'gh' &&
       args[0] === 'api' &&
@@ -927,8 +943,10 @@ export async function runProtocol(
           JSON.stringify({
             merged: true,
             merge_commit_sha: value.merge,
+            merged_at: value.mergedAt,
+            html_url: 'https://github.com/rafaeltab/wallpaperdb/pull/' + apiResource,
             head: { sha: value.head },
-            base: { ref: value.base ?? 'main' },
+            base: { ref: value.base ?? 'main', repo: { full_name: 'rafaeltab/wallpaperdb' } },
           })
         );
       else console.log(JSON.stringify({ default_branch: config.defaultBranch?.name ?? 'main' }));

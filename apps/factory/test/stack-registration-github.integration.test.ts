@@ -17,6 +17,7 @@ async function withPublication(
     failure?: string;
     lose?: 'group';
     advancedTopicHead?: string;
+    nativeParent?: boolean;
   },
   verify: (fixture: {
     register: () => Promise<'registered' | 'standalone' | 'unregistered' | 'scheduled'>;
@@ -32,7 +33,34 @@ async function withPublication(
   process.env.FACTORY_FIXTURE = host.configFile;
   try {
     await host.save({
-      landing: { pr: 101, head: host.base, merge: host.base },
+      landing: {
+        pr: 101,
+        head: host.base,
+        merge: host.base,
+        ...(options.nativeParent && { base: 'bottom', mergedAt: '2026-12-03T12:46:08Z' }),
+      },
+      ...(options.nativeParent && {
+        nativeLandingStacks: [
+          {
+            number: 42,
+            base: { ref: 'main' },
+            pull_requests: [
+              {
+                number: 100,
+                state: 'closed',
+                merged_at: '2026-12-03T12:46:06Z',
+                head: { sha: host.base },
+              },
+              {
+                number: 101,
+                state: 'closed',
+                merged_at: '2026-12-03T12:46:08Z',
+                head: { sha: host.base },
+              },
+            ],
+          },
+        ],
+      }),
       join: {
         members: [],
         groups: options.groups ?? [],
@@ -40,7 +68,11 @@ async function withPublication(
         advancedTopicHead: options.advancedTopicHead,
         stackWriteFailure: options.failure,
         prs: {
-          101: { branch: 'parent', base: 'main', head: host.base },
+          101: {
+            branch: 'parent',
+            base: options.nativeParent ? 'bottom' : 'main',
+            head: host.base,
+          },
           102: { branch: 'topic', base: 'parent', head: 'a'.repeat(40) },
         },
       },
@@ -140,12 +172,18 @@ it('retries a rejected registration while the PRs still form the same stack', as
   });
 });
 
-it('accepts a standalone topic that GitHub rebased onto main when the parent landed', async () => {
-  await withPublication({ failure: 'land-parent' }, async ({ register, writes }) => {
-    expect(await register()).toBe('standalone');
-    expect(await writes()).toBe(1);
-  });
-});
+it.each([false, true])(
+  'accepts a standalone topic retargeted to main when the parent landed (native non-bottom: %s)',
+  async (nativeParent) => {
+    await withPublication(
+      { failure: 'land-parent', nativeParent },
+      async ({ register, writes }) => {
+        expect(await register()).toBe('standalone');
+        expect(await writes()).toBe(1);
+      }
+    );
+  }
+);
 
 it('accepts the newer topic membership when another writer appends it during reconciliation', async () => {
   await withPublication(

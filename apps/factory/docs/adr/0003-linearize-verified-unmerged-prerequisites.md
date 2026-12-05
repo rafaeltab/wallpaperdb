@@ -1,6 +1,6 @@
 # Linearize verified unmerged prerequisites
 
-For the accepted target design, see [explicit action plans](0012-execute-explicit-action-plans.md), [managed rebases](0013-publish-managed-rebases-without-waiting-for-ci.md), and [landing evidence](0014-recognize-github-delivery-to-main.md).
+For the current policies, see [explicit action plans](0012-execute-explicit-action-plans.md), [managed rebases](0013-publish-managed-rebases-without-waiting-for-ci.md), and [landing evidence](0014-recognize-github-delivery-to-main.md).
 
 Waiting for every prerequisite to merge would make the maintainer a synchronous dependency gate. Serializing an entire dependency graph would avoid joins but sacrifice the parallel work required by [spec #571](https://github.com/rafaeltab/wallpaperdb/issues/571). The factory instead admits dependents on verified unmerged prerequisite code and linearizes parallel branches when their changes must be combined.
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { command } from '../../platform/index.js';
 import { ancestor } from './ancestry.js';
+import { landingEvidence } from './landing.js';
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const snapshot = z.object({
   data: z.object({
@@ -23,13 +24,6 @@ const snapshot = z.object({
     }),
   }),
 });
-const merged = z.object({
-  merged: z.boolean(),
-  head: z.object({ sha }).optional(),
-  merge_commit_sha: sha.nullable(),
-  html_url: z.string(),
-  base: z.object({ ref: z.string(), repo: z.object({ full_name: z.string() }) }),
-});
 export interface LandedPrerequisite {
   readonly issue: number;
   readonly pr: number;
@@ -39,8 +33,7 @@ export interface LandedPrerequisite {
   readonly tip: string;
   readonly originalHead?: string;
 }
-/** Closure alone is not delivery. Bind a unique closing PR's merge result to
- * the authenticated current default tip, then acquire only its Git objects. */
+/** Find delivery from a unique closing PR and verify that the current default tip supplies its code. */
 export async function landedPrerequisite(
   project: string,
   number: number,
@@ -89,18 +82,9 @@ export async function landedPrerequisite(
     tip: target.target.oid,
   };
 }
-function landedAssociation(pr: z.infer<typeof merged>, url: string, branch: string) {
-  return (
-    pr.merged &&
-    pr.html_url === url &&
-    pr.base.repo.full_name === 'rafaeltab/wallpaperdb' &&
-    pr.base.ref === branch
-  );
-}
-
 async function closingPullRequest(
   references: readonly { number: number; url: string }[],
-  branch: string,
+  defaultBranch: string,
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   signal?: AbortSignal
 ) {
@@ -108,15 +92,8 @@ async function closingPullRequest(
   for (const reference of references) {
     const url = `https://github.com/rafaeltab/wallpaperdb/pull/${reference.number}`;
     if (reference.url !== url) throw new Error('Mismatched closing PR');
-    const pr = merged.parse(
-      await gh(['api', `repos/rafaeltab/wallpaperdb/pulls/${reference.number}`], signal)
-    );
-    if (pr.merge_commit_sha && landedAssociation(pr, url, branch))
-      delivered.push({
-        pr: reference.number,
-        commit: pr.merge_commit_sha,
-        originalHead: pr.head?.sha,
-      });
+    const landing = await landingEvidence(gh, { url, defaultBranch }, signal);
+    if (landing) delivered.push({ pr: reference.number, ...landing });
   }
   return delivered.length === 1 ? delivered[0] : null;
 }

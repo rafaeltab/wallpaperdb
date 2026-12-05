@@ -126,11 +126,15 @@ it.each([false, true])(
         planner: {
           status: 'completed',
           proposal: {
-            selected: [
+            selected: [],
+            additions: [
               {
+                id: 'implement-581',
+                kind: 'implement',
                 issue: 581,
                 reason: 'Eligible bounded implementation',
-                includeCodeFromIssues: [],
+                dependsOn: [],
+                base: { kind: 'main' },
               },
             ],
             deferred: [],
@@ -155,7 +159,9 @@ it.each([false, true])(
         { timeout: 6000, interval: 20 }
       );
       expect((await board()).meta.factory.planning.consecutiveModelDeadlineFailures).toBe(1);
-      expect((await board()).meta.factory.admission.consumed).toBe(0);
+      expect(await requireFixture(running, 'running').schedule()).toMatchObject({
+        state: { actions: [{ action: { id: 'implement-581' } }] },
+      });
       const faultCount = () =>
         output.mock.calls.filter((args) =>
           format(...args).includes('Controlled planning acceptance write failure')
@@ -173,7 +179,7 @@ it.each([false, true])(
         interval: 20,
       });
       expect(await discoveryCount()).toBe(discoveries);
-      expect(await starts()).toHaveLength(2);
+      expect((await starts()).filter((call) => !call.args.includes('--worktree'))).toHaveLength(2);
       if (changed) {
         const saved = JSON.parse(await readFile(host.configFile, 'utf8'));
         await host.save({
@@ -207,11 +213,16 @@ it.each([false, true])(
           }),
         { timeout: 10000, interval: 20 }
       );
-      await vi.waitFor(async () => expect(await starts()).toHaveLength(3), {
-        timeout: 6000,
-        interval: 20,
+      await vi.waitFor(
+        async () =>
+          expect((await starts()).filter((call) => call.args.includes('--worktree'))).toHaveLength(
+            1
+          ),
+        { timeout: 6000, interval: 20 }
+      );
+      expect(await requireFixture(running, 'running').schedule()).toMatchObject({
+        state: { admissions: [{ issue: 581, actionId: 'implement-581' }] },
       });
-      expect((await starts()).filter((call) => call.args.includes('--worktree'))).toHaveLength(1);
     } finally {
       database?.close();
       await running?.close();

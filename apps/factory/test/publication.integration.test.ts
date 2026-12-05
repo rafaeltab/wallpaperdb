@@ -679,7 +679,7 @@ it('verifies authenticated default landing and exposes missing lifecycle automat
       landed: true,
       lifecycle: expect.stringContaining('automation pending'),
     });
-    for (const patch of [{ reachable: false }, { head: 'e'.repeat(40) }, { base: 'feature' }]) {
+    for (const patch of [{ head: 'e'.repeat(40) }, { base: 'feature' }]) {
       await f.host.save({ prs: [merged], landing: { ...landing, ...patch } });
       expect(await Effect.runPromise(f.adapter.pullRequest(f.intent))).toMatchObject({
         landed: false,
@@ -717,12 +717,57 @@ it('observes actual default landing after external retarget while keeping featur
     await f.host.save({
       respectPRFilters: true,
       prs: [{ ...f.pr, baseRefName: 'feature', state: 'MERGED' }],
-      landing: { ...landing, base: 'feature' },
+      landing: { ...landing, base: 'feature', mergedAt: '2026-12-03T12:46:08Z' },
+      nativeLandingStacks: [],
     });
     expect(await Effect.runPromise(f.adapter.pullRequest(intent))).toMatchObject({
       ready: false,
       landed: false,
     });
+  } finally {
+    await f.close();
+  }
+});
+
+it('recognizes a non-bottom native stack merge even while higher layers remain open', async () => {
+  const f = await publicationScenario();
+  try {
+    const base = 'middle-parent';
+    const merged = { ...f.pr, state: 'MERGED', baseRefName: base };
+    const mergedAt = '2026-12-03T12:46:08Z';
+    const landing = {
+      pr: 999,
+      merge: 'd'.repeat(40),
+      head: f.pr.headRefOid,
+      base,
+      mergedAt,
+    };
+    const bottom = {
+      number: 998,
+      state: 'closed',
+      merged_at: '2026-12-03T12:46:06Z',
+      head: { sha: 'b'.repeat(40) },
+    };
+    const middle = {
+      number: 999,
+      state: 'closed',
+      merged_at: mergedAt,
+      head: { sha: f.pr.headRefOid },
+    };
+    const top = { number: 1000, state: 'open', merged_at: null, head: { sha: 'c'.repeat(40) } };
+    const stack = { number: 7, base: { ref: 'main' }, pull_requests: [bottom, middle, top] };
+    const observe = async (group: typeof stack) => {
+      await f.host.save({ prs: [merged], landing, nativeLandingStacks: [group] });
+      return Effect.runPromise(f.adapter.pullRequest({ ...f.intent, prBase: base }, 'landing'));
+    };
+    expect(await observe(stack)).toMatchObject({ landed: true, comparisonTargetMatched: true });
+    expect(await observe({ ...stack, base: { ref: 'feature' } })).toMatchObject({ landed: false });
+    expect(
+      await observe({
+        ...stack,
+        pull_requests: [{ ...bottom, state: 'open', merged_at: null }, middle, top],
+      })
+    ).toMatchObject({ landed: false });
   } finally {
     await f.close();
   }

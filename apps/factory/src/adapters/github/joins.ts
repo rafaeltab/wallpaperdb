@@ -29,8 +29,7 @@ import { passingChecks } from '../../capabilities/rebase/index.js';
 import { eligibleChecks, normalizeChecks } from './checks.js';
 import { runInContext, admitRecovery } from './context.js';
 import { landingEvidence } from './landing.js';
-import { refreshBoundary, retainedBoundary } from './maintenance-boundary.js';
-import type { VerifiedPrerequisite } from './prerequisites.js';
+import { refreshBoundary } from './maintenance-boundary.js';
 import { landedPrerequisite } from './landed-prerequisite.js';
 import { readStacks, writeStack } from './stacks.js';
 import {
@@ -293,10 +292,17 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       ? z.object({ key: z.string() }).parse(saved).key
       : (operation.writerKey ?? id(operation.numbers));
   };
+  const hasReplayState = async (dir: string) =>
+    !!((await read(dir, 'seed.json')) || (await read(dir, 'intent.json')));
   const released = async (key: string) => {
     const dir = join(config.directory, key);
     const owner = await read(dir, 'owner.json');
-    if (!owner) return !!(await completed(dir));
+    if (!owner) {
+      if (await completed(dir)) return true;
+      // Old maintenance claimed branches before verifying the replay boundary.
+      // Only a retained seed or intent authorizes replay after cutover.
+      return !!(await read(dir, 'boundary-problem.json')) && !(await hasReplayState(dir));
+    }
     const { parent, generation: previous } = writerOwnerRecord.parse(owner);
     // Only the authoritative append chooses the successor. A lost append
     // response or an old completion must not release an active repair.
@@ -1484,6 +1490,22 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
         return false;
     return true;
   };
+  const unpreparedMaintenanceClaim = async (key: string, dir: string) => {
+    if (!/^[a-f0-9]{64}$/.test(key)) return false;
+    const names = await recordNames(dir);
+    if (names.length === 0) return true;
+    // Legacy maintenance wrote the boundary and landing before the seed and request.
+    // Ordinary joins saved their request before the boundary.
+    if (
+      !names.includes('boundary.json') ||
+      names.some((name) => name !== 'boundary.json' && name !== 'landing.json')
+    )
+      return false;
+    if (!joinBoundary.safeParse(await read(dir, 'boundary.json')).success) return false;
+    return (
+      !names.includes('landing.json') || landing.safeParse(await read(dir, 'landing.json')).success
+    );
+  };
   const publicationPending = async (branches: readonly string[], signal?: AbortSignal) => {
     const owners = new Set<string>();
     for (const branch of branches) {
@@ -1497,7 +1519,10 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       const dir = repair ? join(config.directory, repair.parent) : ownerDir;
       if (repair && !(await read(dir, `repair-${repair.generation}.json`))) return true;
       const operation = await effective(dir);
-      if (!operation) return true;
+      if (!operation) {
+        if (!repair && (await unpreparedMaintenanceClaim(key, dir))) continue;
+        return true;
+      }
       const marker = publishedBranchesName(operation);
       if (await read(dir, marker)) continue;
       if (!(await branchComparisonsPublished(operation, signal, true))) return true;
@@ -1844,7 +1869,6 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
         gh,
         {
           url: landed.anchor.url,
-          baseRefName: landed.branch,
           headRefOid: landed.anchor.commit,
         },
         signal
@@ -2222,10 +2246,16 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
     };
   };
   const recoveryNumbers = async (key: string, layers: readonly Layer[]) => {
-    const saved = await read(join(config.directory, key), 'request.json');
-    const numbers = saved
-      ? z.object({ numbers: z.array(z.number().int()).max(100) }).parse(saved).numbers
-      : layers.map((item) => item.issue);
+    const dir = join(config.directory, key);
+    const saved = await read(dir, 'request.json');
+    if (saved) {
+      const { numbers } = z.object({ numbers: z.array(z.number().int()).max(100) }).parse(saved);
+      return id(numbers) === key ? numbers : null;
+    }
+    const numbers = layers.map((item) => item.issue);
+    // Legacy maintenance saved its landing and seed before writing the request.
+    const landed = landing.nullable().parse(await read(dir, 'landing.json'));
+    if (landed) numbers.unshift(-landed.anchor.pr);
     // Older records are usable only when their original identity is reconstructable.
     return id(numbers) === key ? numbers : null;
   };
@@ -2409,7 +2439,7 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
   };
   const pendingBoundary = async (dir: string, signal?: AbortSignal) => {
     const saved = await read(dir, 'boundary-problem.json');
-    if (!saved) return [];
+    if (!saved || !(await hasReplayState(dir))) return [];
     const operation = await effective(dir);
     if (operation && (await completed(dir)) && (await operationFactsValid(operation, signal)))
       return [];
@@ -2513,300 +2543,6 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       signal
     );
     return found?.branch;
-  };
-  const currentLayer = async (assertion: VerifiedPrerequisite, signal?: AbortSignal) => {
-    const pr = z
-      .object({
-        url: z.string(),
-        headRefOid: sha,
-        headRefName: z.string(),
-        baseRefName: z.string(),
-        baseRefOid: sha,
-        state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-      })
-      .parse(
-        await gh(
-          [
-            'pr',
-            'view',
-            String(assertion.pr),
-            '--repo',
-            'rafaeltab/wallpaperdb',
-            '--json',
-            'url,headRefOid,headRefName,baseRefName,baseRefOid,state',
-          ],
-          signal
-        )
-      );
-    if (pr.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${assertion.pr}`)
-      throw new Error('Mismatched maintenance PR');
-    return {
-      ...assertion,
-      url: pr.url,
-      commit: assertion.commit,
-      liveHead: pr.headRefOid,
-      branch: pr.headRefName,
-      prBase: pr.baseRefName,
-      parent: assertion.parent ?? pr.baseRefOid,
-      state: pr.state,
-      targetChanged: assertion.prBase !== undefined && assertion.prBase !== pr.baseRefName,
-      acceptedTarget: assertion.prBase,
-      parentPinned: assertion.parent !== undefined,
-      divergent: layerDivergence(
-        pr,
-        assertion,
-        pr.state !== 'MERGED' && (await publicationGuard(assertion.issue, assertion.commit, pr))
-      ),
-    };
-  };
-  type CurrentLayer = Awaited<ReturnType<typeof currentLayer>>;
-  const descendantsOf = async (
-    anchor: Layer,
-    observed: readonly CurrentLayer[],
-    defaultBranch: string,
-    landed: readonly CurrentLayer[],
-    signal?: AbortSignal
-  ) => {
-    const descendants = [];
-    for (const item of observed.filter((item) => item.state !== 'MERGED')) {
-      if (!(await isAncestor(anchor.commit, item.commit, signal))) continue;
-      const previous =
-        observed.find((parent) => parent.branch === item.acceptedTarget) ??
-        observed.find((parent) => parent.branch === item.prBase);
-      // GitHub may retarget children automatically. Keep the original accepted
-      // parent boundary even though the rebased prerequisite has new object IDs.
-      const parent = await acceptedParent(item, previous, anchor, defaultBranch, signal);
-      const automatic = await automaticTarget(item, landed, defaultBranch, signal);
-      descendants.push({ ...item, parent, divergent: maintenanceDivergent(item, automatic) });
-    }
-    return descendants;
-  };
-  const acceptedParent = async (
-    item: CurrentLayer,
-    previous: CurrentLayer | undefined,
-    anchor: Layer,
-    defaultBranch: string,
-    signal?: AbortSignal
-  ) => {
-    if (item.parentPinned) return item.parent;
-    if (previous) return previous.commit;
-    if (item.prBase === defaultBranch && !(await isAncestor(anchor.commit, item.parent, signal)))
-      return anchor.commit;
-    return item.parent;
-  };
-  const automaticTarget = async (
-    item: CurrentLayer,
-    landed: readonly CurrentLayer[],
-    defaultBranch: string,
-    signal?: AbortSignal
-  ) => {
-    if (!item.targetChanged || item.prBase !== defaultBranch) return false;
-    const parent = landed.find((parent) => parent.branch === item.acceptedTarget);
-    if (!parent) return false;
-    return item.parentPinned
-      ? item.parent === parent.commit
-      : await isAncestor(parent.commit, item.commit, signal);
-  };
-  const maintainAnchor = async (
-    anchor: CurrentLayer,
-    observed: readonly CurrentLayer[],
-    landed: readonly CurrentLayer[],
-    signal?: AbortSignal
-  ) => {
-    if (anchor.divergent) return;
-    const found = await landingEvidence(
-      gh,
-      { url: anchor.url, baseRefName: anchor.prBase, headRefOid: anchor.commit },
-      signal
-    );
-    if (!found) return;
-    const descendants = await descendantsOf(anchor, observed, found.branch, landed, signal);
-    if (!descendants.length) return;
-    await git(['fetch', 'origin', found.branch], signal);
-    const tip = await git(['rev-parse', 'FETCH_HEAD'], signal);
-    if (!(await isAncestor(found.commit, tip, signal))) return;
-    const required = await affectedLandings(anchor, descendants, landed, signal);
-    await maintainDescendants(
-      {
-        anchor,
-        commit: tip,
-        branch: found.branch,
-        covered: required.map((item) => item.commit),
-        removed: required.map((item) => item.pr),
-      },
-      descendants,
-      signal,
-      required.map((item) => item.issue)
-    );
-  };
-  const affectedLandings = async (
-    anchor: Layer,
-    descendants: readonly Layer[],
-    landed: readonly CurrentLayer[],
-    signal?: AbortSignal
-  ) => {
-    const required = [];
-    for (const item of landed) {
-      for (const child of [anchor, ...descendants]) {
-        if (!(await isAncestor(item.commit, child.commit, signal))) continue;
-        required.push(item);
-        break;
-      }
-    }
-    return required;
-  };
-  const oversizedMaintenance = async (
-    landed: z.infer<typeof landing>,
-    descendants: readonly CurrentLayer[]
-  ) => {
-    // The resource bound applies to one affected stack, not the lifetime history
-    // of ready/landed admissions. No writer or external change is claimed here.
-    if (descendants.length < 100) return false;
-    const dir = directory([-landed.anchor.pr, ...descendants.map((item) => item.issue)]);
-    await publish(dir, 'limit.json', {
-      layers: descendants.length + 1,
-      maximum: 100,
-      source: descendants[0],
-    });
-    return true;
-  };
-  const maintenanceBoundary = async (
-    landed: z.infer<typeof landing>,
-    descendants: readonly CurrentLayer[],
-    closed: readonly number[],
-    signal?: AbortSignal
-  ) => {
-    const records = await replayRecords();
-    const prior = records
-      .filter((record) =>
-        record.operation.layers.some((item) =>
-          descendants.some((child) => child.issue === item.issue)
-        )
-      )
-      .map((record) => record.operation.boundary)
-      .filter((value): value is JoinBoundary => !!value);
-    const boundary = retainedBoundary(prior);
-    if (boundary === null) return null;
-    return refreshBoundary(
-      project,
-      base,
-      boundary,
-      [landed.anchor.issue, ...closed],
-      [
-        { base: landed.commit, prBase: landed.branch },
-        ...descendants.map((item) => ({ base: item.commit, prBase: item.branch })),
-      ],
-      gh,
-      signal
-    );
-  };
-  const maintainDescendants = async (
-    landed: z.infer<typeof landing>,
-    descendants: readonly CurrentLayer[],
-    signal?: AbortSignal,
-    closed: readonly number[] = []
-  ) => {
-    if (await oversizedMaintenance(landed, descendants)) return;
-    const numbers = [-landed.anchor.pr, ...descendants.map((item) => item.issue)];
-    const dir = directory(numbers);
-    if (await completed(dir)) return;
-    if (
-      !(await acquire(
-        id(numbers),
-        descendants.map((item) => `branch:${item.branch}`),
-        signal
-      ))
-    )
-      return;
-    const requirements = await maintenanceBoundary(landed, descendants, closed, signal);
-    if (!requirements) {
-      await publish(dir, 'boundary-problem.json', descendants);
-      return;
-    }
-    const verifiedLanding = {
-      ...landed,
-      covered: requirements.landed.flatMap((fact) =>
-        fact.originalHead ? [fact.originalHead] : []
-      ),
-      removed: requirements.landed.map((fact) => fact.pr),
-    };
-    await publish(dir, 'boundary.json', requirements);
-    await publish(dir, 'landing.json', verifiedLanding);
-    await publish(dir, 'seed.json', descendants);
-    await publish(dir, 'request.json', { numbers });
-    const adverse = descendants.find((item) => item.divergent || item.state === 'CLOSED');
-    if (adverse) {
-      await publish(dir, 'blocked.json', { kind: 'manual-recovery', issue: adverse.issue });
-      await publish(dir, 'recovery-progress.json', {
-        issue: adverse.issue,
-        active: false,
-        progress: 'Closed-unmerged or externally divergent work requires manual recovery',
-      });
-      return;
-    }
-    await prepare(numbers, descendants, signal, requirements);
-  };
-  const verifiedLandings = async (observed: readonly CurrentLayer[], signal?: AbortSignal) => {
-    const result = [];
-    for (const item of observed.filter((item) => item.state === 'MERGED' && !item.divergent))
-      if (
-        await landingEvidence(
-          gh,
-          { url: item.url, baseRefName: item.prBase, headRefOid: item.commit },
-          signal
-        )
-      )
-        result.push(item);
-    return result;
-  };
-  const hasLandedAncestor = async (
-    anchor: Layer,
-    landed: readonly Layer[],
-    signal?: AbortSignal
-  ) => {
-    for (const other of landed)
-      if (other.pr !== anchor.pr && (await isAncestor(other.commit, anchor.commit, signal)))
-        return true;
-    return false;
-  };
-  const rememberTargetChange = async (
-    item: CurrentLayer,
-    landed: readonly CurrentLayer[],
-    defaultBranch: string | undefined,
-    signal?: AbortSignal
-  ) => {
-    if (item.state !== 'OPEN' || !item.targetChanged) return false;
-    if (defaultBranch !== undefined && (await automaticTarget(item, landed, defaultBranch, signal)))
-      return false;
-    return publicationGuard(
-      item.issue,
-      item.commit,
-      { state: item.state, headRefOid: item.liveHead, baseRefName: item.prBase },
-      item.acceptedTarget
-    );
-  };
-  const rememberTargetChanges = async (
-    observed: readonly CurrentLayer[],
-    landed: readonly CurrentLayer[],
-    signal?: AbortSignal
-  ) => {
-    const result = [];
-    const defaultBranch = landed[0]?.prBase;
-    for (const item of observed) {
-      const manual = await rememberTargetChange(item, landed, defaultBranch, signal);
-      result.push({ ...item, divergent: item.divergent || manual });
-    }
-    return result;
-  };
-  const maintain = async (assertions: readonly VerifiedPrerequisite[], signal?: AbortSignal) => {
-    const observed = [];
-    for (const assertion of assertions) observed.push(await currentLayer(assertion, signal));
-    const landed = await verifiedLandings(observed, signal);
-    const guarded = await rememberTargetChanges(observed, landed, signal);
-    for (const anchor of landed) {
-      if (await hasLandedAncestor(anchor, landed, signal)) continue;
-      await maintainAnchor(anchor, guarded, landed, signal);
-    }
   };
   const repairDirectory = (record: ReplayRecord, head: string) =>
     join(
@@ -3645,7 +3381,6 @@ export function prerequisiteJoin(project: string, base: string, config: JoinConf
       return result;
     },
     recoveries,
-    maintain,
     repair,
     claimPublicationRetry,
     boundaryProblem,
@@ -3796,13 +3531,6 @@ function completedPublicationProblem(
   return undefined;
 }
 
-function maintenanceDivergent(
-  item: { divergent: boolean; targetChanged: boolean; prBase: string },
-  automatic: boolean
-) {
-  return item.divergent || (item.targetChanged && !automatic);
-}
-
 function restoredPublication(
   current: { state: string; headRefOid: string; baseRefName: string },
   commit: string,
@@ -3830,18 +3558,6 @@ function changedPublication(
     current.state === 'CLOSED' ||
     current.headRefOid !== item.next ||
     current.baseRefName !== item.target
-  );
-}
-
-function layerDivergence(
-  pr: { headRefOid: string; headRefName: string },
-  assertion: VerifiedPrerequisite,
-  manual: boolean
-) {
-  return (
-    manual ||
-    pr.headRefOid !== assertion.commit ||
-    (assertion.branch !== undefined && assertion.branch !== pr.headRefName)
   );
 }
 

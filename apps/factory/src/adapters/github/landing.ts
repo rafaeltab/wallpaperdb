@@ -1,8 +1,8 @@
 import { z } from 'zod';
+import { readStackLanding } from './stacks.js';
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 type Gh = (args: string[], signal?: AbortSignal) => Promise<unknown>;
-/** A merged feature-branch PR is not delivery. GitHub's merge result must be
- * reachable from the repository's authenticated current default branch. */
+/** Verify delivery before observing the issue lifecycle driven by GitHub automation. */
 export async function observeLanding(
   gh: Gh,
   pr: { state: string; url: string; baseRefName: string; headRefOid: string },
@@ -53,49 +53,49 @@ function lifecycleStatus(linked: {
     ? `Linked issue closed; project ${status}`
     : `Landing verified; lifecycle automation pending: issue ${linked.state}, project ${status ?? 'missing'}`;
 }
+const repository = 'rafaeltab/wallpaperdb';
+const pullUrl = /^https:\/\/github\.com\/rafaeltab\/wallpaperdb\/pull\/([1-9]\d*)$/;
+const merge = z.object({
+  merged: z.boolean(),
+  merge_commit_sha: sha.nullable(),
+  merged_at: z.string().datetime().nullish(),
+  html_url: z.string().optional(),
+  head: z.object({ sha }).optional(),
+  base: z.object({ ref: z.string(), repo: z.object({ full_name: z.string() }).optional() }),
+});
+
 export async function landingEvidence(
   gh: Gh,
-  pr: { url: string; baseRefName: string; headRefOid: string },
+  pr: { url: string; baseRefName?: string; headRefOid?: string; defaultBranch?: string },
   signal?: AbortSignal
 ) {
-  const repo = z
-    .object({ default_branch: z.string() })
-    .parse(await gh(['api', 'repos/rafaeltab/wallpaperdb'], signal));
-  if (pr.baseRefName !== repo.default_branch) return null;
-  const number = pr.url.split('/').at(-1);
-  const merged = z
-    .object({
-      merged: z.boolean(),
-      merge_commit_sha: sha.nullable(),
-      head: z.object({ sha }),
-      base: z.object({ ref: z.string() }),
-    })
-    .parse(await gh(['api', `repos/rafaeltab/wallpaperdb/pulls/${number}`], signal));
-  if (!mergedAssociation(merged, pr.headRefOid, repo.default_branch) || !merged.merge_commit_sha)
-    return null;
-  const comparison = z
-    .object({ status: z.string(), merge_base_commit: z.object({ sha }) })
-    .parse(
-      await gh(
-        [
-          'api',
-          `repos/rafaeltab/wallpaperdb/compare/${merged.merge_commit_sha}...${encodeURIComponent(repo.default_branch)}`,
-        ],
-        signal
-      )
-    );
-  if (
-    !['ahead', 'identical'].includes(comparison.status) ||
-    comparison.merge_base_commit.sha !== merged.merge_commit_sha
-  )
-    return null;
-  return { commit: merged.merge_commit_sha, branch: repo.default_branch };
+  const number = Number(pullUrl.exec(pr.url)?.[1]);
+  if (!Number.isSafeInteger(number)) return null;
+  const merged = merge.parse(await gh(['api', `repos/${repository}/pulls/${number}`], signal));
+  if (!matchesMerge(merged, pr) || !merged.merge_commit_sha) return null;
+  const branch = pr.defaultBranch ?? (await readDefaultBranch(gh, signal));
+  if (merged.base.ref !== branch) {
+    if (!merged.merged_at || !merged.head) return null;
+    const evidence = { number, branch, head: merged.head.sha, mergedAt: merged.merged_at };
+    if (!(await readStackLanding(gh, evidence, signal))) return null;
+  }
+  return { commit: merged.merge_commit_sha, branch, originalHead: merged.head?.sha };
 }
 
-function mergedAssociation(
-  merged: { merged: boolean; head: { sha: string }; base: { ref: string } },
-  head: string,
-  branch: string
+async function readDefaultBranch(gh: Gh, signal?: AbortSignal) {
+  const response = await gh(['api', `repos/${repository}`], signal);
+  return z.object({ default_branch: z.string().min(1) }).parse(response).default_branch;
+}
+
+function matchesMerge(
+  merged: z.infer<typeof merge>,
+  pr: { url: string; baseRefName?: string; headRefOid?: string }
 ) {
-  return merged.merged && merged.head.sha === head && merged.base.ref === branch;
+  return (
+    merged.merged &&
+    merged.html_url === pr.url &&
+    merged.base.repo?.full_name === repository &&
+    (pr.baseRefName === undefined || merged.base.ref === pr.baseRefName) &&
+    (pr.headRefOid === undefined || merged.head?.sha === pr.headRefOid)
+  );
 }

@@ -123,23 +123,3 @@ async function currentCandidate(project: string, branch: string, signal?: AbortS
   );
   return { base, prBase: branch };
 }
-
-export function retainedBoundary(
-  boundaries: readonly JoinBoundary[]
-): JoinBoundary | null | undefined {
-  const first = boundaries[0];
-  if (!first) return undefined;
-  const landed: JoinBoundary['landed'] = [];
-  for (const boundary of boundaries) {
-    if (boundary.pin !== first.pin || !mergeFacts(landed, boundary.landed)) return null;
-  }
-  return { ...first, landed };
-}
-function mergeFacts(into: JoinBoundary['landed'], facts: JoinBoundary['landed']) {
-  for (const fact of facts) {
-    const existing = into.find((value) => value.issue === fact.issue);
-    if (!sameFact(existing, fact)) return false;
-    if (!existing) into.push(fact);
-  }
-  return true;
-}

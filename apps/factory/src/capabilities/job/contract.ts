@@ -270,11 +270,6 @@ export type ObserveAdmission = (
   admission: Start,
   read: Effect.Effect<Status, Unavailable>
 ) => Effect.Effect<Status, Unavailable>;
-/** Lets the scheduler advance accepted dependencies during prerequisite reads.
- * The retained branch writers remain outside the observation phase. */
-export type ObservePrerequisites = <A>(
-  read: (observeAdmission?: ObserveAdmission) => Effect.Effect<A, Unavailable>
-) => Effect.Effect<A, Unavailable>;
 export interface Issues {
   /** Reconcile native stack metadata for a verified publication. The parent precedes the topic.
    * Registration failure leaves the publication and its eligibility checks independent. */
@@ -320,17 +315,8 @@ export interface Issues {
   recoveries?(): Effect.Effect<readonly RecoveryStatus[], Unavailable>;
   /** Local reporting facts only; never used for capacity or execution authority. */
   restackActivities?(): Effect.Effect<readonly RecoveryStatus[], Unavailable>;
-  /** Reconcile durable joins and observe verified default-branch landings. May
-   * reserve downstream maintenance from retained accepted publications, even
-   * while admissions are paused or capacity is occupied. Record operation intent
-   * before external changes; coordinate affected writers and expected-head leases.
-   * The adapter never originates new issue admissions. The scheduler may dispatch
-   * previously accepted actions while the adapter observes prerequisites.
-   * admitRecovery authorizes resumed review before capacity reservation and delivery. */
-  reconcile?(
-    admitRecovery?: RecoveryAdmission,
-    observePrerequisites?: ObservePrerequisites
-  ): Effect.Effect<void, Unavailable>;
+  /** Resume durable join and maintenance operations. Admission authorizes resumed review. */
+  reconcile?(admitRecovery?: RecoveryAdmission): Effect.Effect<void, Unavailable>;
   /** Check whether retained work still owes a branch publication.
    * Retain observed completion before allowing a newer comparison to publish. */
   retainedPublicationPending?(branches: readonly string[]): Effect.Effect<boolean, Unavailable>;

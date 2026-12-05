@@ -63,11 +63,15 @@ it('plans and admits eligible work while owning-thread observation is held, reta
       planning: { candidates: [578], issues },
       planner: {
         proposal: {
-          selected: [
+          selected: [],
+          additions: [
             {
+              id: 'implement-578',
+              kind: 'implement',
               issue: 578,
               reason: 'Free capacity while the first worker remains owned',
-              includeCodeFromIssues: [],
+              dependsOn: [],
+              base: { kind: 'main' },
             },
           ],
           deferred: [],

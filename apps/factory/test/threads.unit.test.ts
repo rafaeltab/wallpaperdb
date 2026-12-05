@@ -128,12 +128,53 @@ it('keeps last-known thread metadata dated on failure and never calls T3 from re
 });
 
 it.each([
-  { observed: true, linkedIssues: [648], expected: 'evidenced' },
-  { observed: true, linkedIssues: [], expected: 'absent' },
-  { observed: false, linkedIssues: [], expected: 'unavailable' },
+  {
+    name: 'confirmed closing reference',
+    observed: true,
+    linkedIssues: [648],
+    expected: 'evidenced',
+  },
+  {
+    name: 'pull request with no closing reference',
+    observed: true,
+    linkedIssues: [],
+    expected: 'absent',
+  },
+  { name: 'missing pull request', observed: false, linkedIssues: [], expected: 'unavailable' },
+  {
+    name: 'same number with a different pull request URL',
+    observed: true,
+    differentUrl: true,
+    linkedIssues: [648],
+    expected: 'unavailable',
+  },
+  {
+    name: 'closing reference agrees with the local binding',
+    observed: true,
+    bound: true,
+    linkedIssues: [648],
+    expected: 'evidenced',
+  },
+  {
+    name: 'closing reference conflicts with the local binding',
+    observed: true,
+    bound: true,
+    linkedIssues: [649],
+    expected: 'conflicting',
+  },
 ])(
-  'classifies explicit PR evidence as $expected and leaves title-only issues absent',
-  async ({ observed, linkedIssues, expected }) => {
+  'classifies thread association evidence for $name',
+  async ({ observed, linkedIssues, expected, differentUrl = false, bound = false }) => {
+    const intent = {
+      id: 'job',
+      issue: 648,
+      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/648',
+      base: 'a'.repeat(40),
+      context: '',
+      branch: 'factory/648',
+      createdAt: 0,
+      expectedStage: 'implementation' as const,
+    };
     const state: ThreadState = {
       observedAt: 10,
       facts: {
@@ -181,24 +222,46 @@ it.each([
                   state: {
                     revision: 0,
                     concurrency: 1,
-                    allowance: 0,
+                    allowance: 1,
                     paused: true,
                     admissions: [],
                   },
-                  entries: [],
+                  entries: bound
+                    ? [{ intent, control: { revision: 0, cancelled: false, claimed: [] } }]
+                    : [],
                 }),
             }),
             Layer.succeed(ObservationStore, {
               read: () =>
                 Effect.succeed({
                   observedAt: 12,
+                  jobsObservedAt: 11,
+                  jobs: bound
+                    ? [
+                        {
+                          kind: 'job',
+                          intent,
+                          execution: {
+                            kind: 'found',
+                            threadId: 't',
+                            status: 'completed',
+                            branch: 'factory/648',
+                            worktree: '/bound',
+                            model: 'gpt-6.1-sol',
+                          },
+                          elapsedMs: 0,
+                        },
+                      ]
+                    : [],
                   facts: {
                     issues: [],
                     pullRequests: observed
                       ? [
                           {
                             number: 672,
-                            url: 'https://github.com/rafaeltab/wallpaperdb/pull/672',
+                            url: differentUrl
+                              ? 'https://github.com/other/wallpaperdb/pull/672'
+                              : 'https://github.com/rafaeltab/wallpaperdb/pull/672',
                             state: 'OPEN',
                             head: 'a',
                             headBranch: 'b',
@@ -231,16 +294,22 @@ it.each([
       await runtime.runPromise(service.refresh());
       const facts = (await runtime.runPromise(service.snapshot())).facts;
       expect(facts?.threads[0]).toMatchObject({
-        branch: null,
-        worktree: null,
+        branch: bound && expected === 'evidenced' ? 'factory/648' : null,
+        worktree: bound && expected === 'evidenced' ? '/bound' : null,
         associationState: expected,
-        associations: linkedIssues.map((issue) => ({
+      });
+      expect(facts?.threads[0].associations).toEqual([
+        ...(bound ? [{ issue: 648, evidence: 'factory-binding', observedAt: 11 }] : []),
+        ...(differentUrl ? [] : linkedIssues).map((issue) => ({
           issue,
           evidence: 'github-closing-reference',
           observedAt: 12,
         })),
+      ]);
+      expect(facts?.threads[1]).toMatchObject({
+        associationState: 'absent',
+        associations: [],
       });
-      expect(facts?.threads[1]).toMatchObject({ associationState: 'absent', associations: [] });
     } finally {
       await runtime.dispose();
     }

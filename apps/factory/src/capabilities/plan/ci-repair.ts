@@ -42,9 +42,14 @@ function sameRepairSource(left: RepairSource | undefined, right: RepairSource | 
   );
 }
 
-function terminalAdvancedFailure(record: Extract<ActionRecord, { state: 'failed' }>) {
-  return record.advancedFailures?.find(
-    ({ head, verified }) => head === record.failedHead && verified
+function verifiedAdvancedFailureOnHead(record: ActionRecord, expectedHead: string | undefined) {
+  return record.advancedFailures?.find(({ head, verified }) => head === expectedHead && verified);
+}
+
+function hasSettledRepairHistoryOnHead(record: ActionRecord, head: string) {
+  return (
+    (record.state === 'failed' || record.state === 'published') &&
+    verifiedAdvancedFailureOnHead(record, head) !== undefined
   );
 }
 
@@ -52,7 +57,7 @@ function repairFailureOnHead(record: ActionRecord, head: string) {
   if (record.action.kind !== 'ci-repair') return undefined;
   if (record.action.head === head)
     return { checks: record.failingChecks ?? [], observedRevision: record.failureObservedRevision };
-  return record.advancedFailures?.find((failure) => failure.head === head && failure.verified);
+  return verifiedAdvancedFailureOnHead(record, head);
 }
 
 function publishedRepairSources(plan: readonly ActionRecord[]) {
@@ -86,7 +91,7 @@ function repairPublications(plan: readonly ActionRecord[]) {
   for (const record of plan) {
     const { action } = record;
     if (action.kind !== 'ci-repair' || record.state !== 'failed') continue;
-    const advancedFailure = terminalAdvancedFailure(record);
+    const advancedFailure = verifiedAdvancedFailureOnHead(record, record.failedHead);
     if (!advancedFailure) continue;
     const source = sources.get(action.dependsOn[0]);
     if (
@@ -153,10 +158,8 @@ function knownRepairSource(
       comparison.target === target &&
       (comparison.head === head ||
         candidate.publishedHead === head ||
-        repairsFor(plan, candidate.id).some(
-          (entry) =>
-            (entry.state === 'failed' || entry.state === 'published') &&
-            entry.advancedFailures?.some((failure) => failure.head === head && failure.verified)
+        repairsFor(plan, candidate.id).some((entry) =>
+          hasSettledRepairHistoryOnHead(entry, head)
         )) &&
       revision >= (latest?.revision ?? -1)
     )
@@ -281,9 +284,7 @@ function latestAttempt(attempts: readonly ActionRecord[], head: string) {
     .filter(
       (record) =>
         record.action.kind === 'ci-repair' &&
-        (record.action.head === head ||
-          ((record.state === 'failed' || record.state === 'published') &&
-            record.advancedFailures?.some((failure) => failure.head === head && failure.verified)))
+        (record.action.head === head || hasSettledRepairHistoryOnHead(record, head))
     )
     .at(-1);
 }
@@ -690,9 +691,7 @@ function stopRepair(
 ) {
   const active = activeRepair(plan.find((record) => record.action.id === action.id));
   if (!active) return plan;
-  const failedHead = active.advancedFailures?.find(
-    ({ head, verified }) => head === observed.head && verified
-  )?.head;
+  const failedHead = verifiedAdvancedFailureOnHead(active, observed.head)?.head;
   const ended = failAction(plan, action.id, 'CI repair worker stopped').map((record) =>
     record.state === 'failed' && record.action.id === action.id
       ? {

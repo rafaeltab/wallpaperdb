@@ -1860,7 +1860,18 @@ it('serves a stable live board with explicit unavailable provider evidence witho
     expect(snapshot.meta).toMatchObject({
       dataMode: 'live',
       coverage: { state: 'unavailable' },
-      factory: { paused: true, admission: { consumed: 0 } },
+      factory: {
+        paused: true,
+        admission: { consumed: 0 },
+        execution: { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: null },
+        ignoredCiChecks: [],
+        planning: {
+          maximumAttempts: 3,
+          consecutiveModelDeadlineFailures: 0,
+          pendingNoticeCount: 0,
+          notice: null,
+        },
+      },
     });
     expect(snapshot.entities.sources['source:github']).toMatchObject({
       observedAt: null,

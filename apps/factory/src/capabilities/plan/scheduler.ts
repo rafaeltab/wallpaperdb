@@ -195,6 +195,11 @@ export const SchedulerLive = Layer.effect(
             }
             return { ...snapshot, recoveries };
           }).pipe(Effect.tap((snapshot) => observations?.publish(snapshot) ?? Effect.void));
+    const rejectsManualStart = (command: Start) =>
+      permissions?.automationBlocked ||
+      command.actionId !== undefined ||
+      command.basePullRequest !== undefined ||
+      !validStart(command);
     const reserve = (command: Start, snapshot: ScheduleStatus) =>
       Effect.gen(function* () {
         const { state } = snapshot;
@@ -993,13 +998,7 @@ export const SchedulerLive = Layer.effect(
         }).pipe(Effect.withSpan('factory.scheduler.configure')),
       start: (command) =>
         Effect.gen(function* () {
-          if (
-            permissions?.automationBlocked ||
-            command.actionId !== undefined ||
-            command.basePullRequest !== undefined ||
-            !validStart(command)
-          )
-            return { kind: 'rejected' as const };
+          if (rejectsManualStart(command)) return { kind: 'rejected' as const };
           const issue = yield* issues.inspect(command.issue);
           if (!eligible(issue) || issue.joinRequired) return { kind: 'rejected' as const };
           const snapshot = yield* status();

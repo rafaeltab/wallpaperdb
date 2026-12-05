@@ -428,7 +428,8 @@ export async function startFactory(
       sqliteLocalSnapshot(configuration.FACTORY_STATE).read()
     );
     restoreRetainedExecutionObservations(executionObservations, retained.entries);
-    let rootIssue = legacy?.issue;
+    const legacyRoot = legacy?.issue;
+    let rootIssue = legacyRoot;
     const pool: JobPool = {
       job: (issue, plannedAction) =>
         Effect.tryPromise({
@@ -443,8 +444,11 @@ export async function startFactory(
             // An explicit admission only uses the legacy root if a durable intent already
             // owns it. A process-local allocation cannot identify its journal after restart.
             const explicit = plannedAction || admission?.actionId !== undefined;
-            if (!explicit) rootIssue ??= issue;
-            const root = explicit ? legacy?.issue : rootIssue;
+            let root = legacyRoot;
+            if (!explicit) {
+              rootIssue ??= issue;
+              root = rootIssue;
+            }
             const journalDirectory = jobStateDirectory(
               configuration.FACTORY_STATE,
               issue,

@@ -52,6 +52,32 @@ it('marks the fallback link as failed when neither endpoint has a usable positio
   ).toMatchObject([{ source: 1, target: 2, failed: true }]);
 });
 
+it('fails only the links whose endpoint has an unusable position', () => {
+  const links = computeItemDependencyLinks({
+    nodes: [
+      { id: 1, x: 0, y: 100, width: 100, height: 40 },
+      { id: 2, x: NaN, y: 300, width: 100, height: 40 },
+      { id: 3, x: NaN, y: 100, width: 100, height: 40 },
+      { id: 4, x: 400, y: 300, width: 100, height: 40 },
+      { id: 5, x: 600, y: 60, width: 100, height: 40 },
+    ],
+    edges: [
+      { source: 1, target: 2 },
+      { source: 3, target: 4 },
+      { source: 1, target: 5 },
+    ],
+    width: 1000,
+    height: 800,
+  });
+
+  expect(links).toMatchObject([
+    { source: 1, target: 2, failed: true },
+    { source: 3, target: 4, failed: true },
+    { source: 1, target: 5, failed: false },
+  ]);
+  expect(links[2].d).not.toContain('NaN');
+});
+
 it.each(goldens)(
   'preserves exact Project canvas dependency-link geometry for $name',
   ({ input, links }) => {

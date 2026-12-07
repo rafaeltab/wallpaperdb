@@ -27,7 +27,8 @@
 		"format:check": "biome format .",
 		"lint": "biome lint --error-on-warnings .",
 		"lint:fix": "biome lint --write .",
-		"check-types": "tsc --noEmit"
+		"check-types": "tsc --noEmit",
+		"test:unit": "vitest run"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.2",

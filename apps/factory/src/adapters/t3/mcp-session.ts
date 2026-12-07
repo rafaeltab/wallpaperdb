@@ -24,9 +24,14 @@ export interface IssuedMcpSession {
 export class McpSessionIssueFailed extends Error {
   constructor(
     readonly step: string,
-    readonly detail?: string
+    readonly detail?: string,
+    /** Only another McpSessionIssueFailed, which is equally free of credentials. */
+    cause?: unknown
   ) {
-    super(`Unable to issue a T3 MCP session (${step}${detail ? `: ${detail}` : ''})`);
+    super(
+      `Unable to issue a T3 MCP session (${step}${detail ? `: ${detail}` : ''})`,
+      cause instanceof McpSessionIssueFailed ? { cause } : undefined
+    );
   }
 }
 function safeDetail(error: unknown) {
@@ -236,7 +241,7 @@ export function t3McpSessionIssuer(config: {
       } catch (error) {
         // A narrower session that cannot be revoked is reported, not dropped.
         await revoke(issued.access_token).catch(() => {
-          throw new McpSessionIssueFailed('verify', 'unrevoked session');
+          throw new McpSessionIssueFailed('verify', 'unrevoked session', error);
         });
         throw error;
       }

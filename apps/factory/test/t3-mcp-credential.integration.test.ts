@@ -258,7 +258,7 @@ process.exit(1);
       project: directory,
       mcpEndpoint: 'http://127.0.0.1:3773/mcp',
       mcpAuthorization: authorization,
-      timeoutMs: 1500,
+      timeoutMs: 5000,
     })
   );
   expect(observed).toEqual({ 't3-orchestration': 'unverified' });

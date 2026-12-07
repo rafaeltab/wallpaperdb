@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { testTagViolations } from "@wallpaperdb/vitest-config";
@@ -52,15 +53,24 @@ describe("Playwright journey classification", serviceCompositionTests, () => {
     };
     expect(report.errors).toEqual([]);
 
+    const manifest = JSON.parse(
+      readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+    ) as { scripts: Record<string, string> };
+    const selected = /--grep @(\S+)/.exec(manifest.scripts["test:e2e"])?.[1];
+    expect(selected, "test:e2e selects journeys by tag").toBeDefined();
+
     const specs = specsOf(report.suites);
     expect(specs.length).toBeGreaterThan(0);
     const violations = specs.flatMap(({ file, line, title, tags }) => {
       // Playwright requires an @ prefix on tags; the glossary names omit it.
       const glossaryTags = tags.map((tag) => tag.replace(/^@/, ""));
-      const problems = testTagViolations(glossaryTags);
-      // test:e2e greps @boundary/e2e, so any other boundary would never run.
-      if (!glossaryTags.includes("boundary/e2e"))
-        problems.push("not selected by test:e2e: missing boundary/e2e");
+      const problems = [
+        ...testTagViolations(glossaryTags),
+        // A journey outside the test:e2e grep would never run.
+        ...(selected && glossaryTags.includes(selected)
+          ? []
+          : [`not selected by test:e2e: missing ${selected}`]),
+      ];
       return problems.length
         ? [`${file}:${line} > ${title}: ${problems.join("; ")}`]
         : [];

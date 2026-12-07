@@ -127,21 +127,22 @@ describe("backend test selections", serviceCompositionTests, () => {
 	);
 
 	test.each([
-		"apps/asset",
-		"apps/color-extractor",
-		"apps/factory",
-		"apps/gateway",
-		"apps/ingestor",
-		"apps/tags",
-		"apps/user",
-		"apps/variant-generator",
-		"packages/auth",
-		"packages/crap-typescript-core",
-		"packages/events",
-		"packages/profile-markdown",
+		{ workspace: "apps/asset", tagsFilter: ["boundary/unit"] },
+		{ workspace: "apps/color-extractor", tagsFilter: ["boundary/unit"] },
+		{ workspace: "apps/factory", tagsFilter: ["boundary/unit"] },
+		{ workspace: "apps/gateway", tagsFilter: ["boundary/unit"] },
+		{ workspace: "apps/ingestor", tagsFilter: ["boundary/unit"] },
+		{ workspace: "apps/tags", tagsFilter: ["boundary/unit"] },
+		{ workspace: "apps/user", tagsFilter: ["boundary/unit"] },
+		{ workspace: "apps/variant-generator", tagsFilter: ["boundary/unit"] },
+		{ workspace: "packages/auth", tagsFilter: ["boundary/unit"] },
+		// Its mutation suite deliberately keeps the Git-backed integration tests.
+		{ workspace: "packages/crap-typescript-core", tagsFilter: undefined },
+		{ workspace: "packages/events", tagsFilter: ["boundary/unit"] },
+		{ workspace: "packages/profile-markdown", tagsFilter: ["boundary/unit"] },
 	])(
-		"%s mutation runner selects source tests without coverage",
-		async (workspace) => {
+		"$workspace mutation runner selects source tests without coverage",
+		async ({ workspace, tagsFilter }) => {
 			const root = path.join(repository, workspace);
 			const manifest = JSON.parse(
 				await readFile(path.join(root, "mutation.config.json"), "utf8"),
@@ -160,16 +161,9 @@ describe("backend test selections", serviceCompositionTests, () => {
 					),
 				).toBe(true);
 				expect(runner.config.coverage.enabled).toBe(false);
-				// The crap-typescript-core mutation suite deliberately keeps its Git-backed tests.
 				expect(
 					runner.projects.map((project) => project.config.tagsFilter),
-				).toEqual(
-					runner.projects.map(() =>
-						workspace === "packages/crap-typescript-core"
-							? undefined
-							: ["boundary/unit"],
-					),
-				);
+				).toEqual(runner.projects.map(() => tagsFilter));
 			} finally {
 				await runner.close();
 			}

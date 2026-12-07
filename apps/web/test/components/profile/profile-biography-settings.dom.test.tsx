@@ -8,6 +8,7 @@ import { profileQueryKey } from '@/components/profile-bootstrap';
 import { ProfileSettingsPage } from '@/components/profile/profile-settings-page';
 import { userApi, UserApiError, type Profile } from '@/lib/api/user';
 import { request } from '@/lib/graphql/client';
+import { componentTests } from '../../helpers/tags';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@clerk/react', () => ({ useAuth: vi.fn() }));
@@ -58,7 +59,7 @@ function renderPage(initial = profile) {
   };
 }
 
-describe('Biography settings', () => {
+describe('Biography settings', componentTests, () => {
   afterEach(() => vi.useRealTimers());
   beforeEach(() => {
     vi.clearAllMocks();

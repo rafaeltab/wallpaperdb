@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { MuuriGrid } from '../../src/MuuriGrid.js';
 import { MuuriItem } from '../../src/MuuriItem.js';
 import { useLayout } from '../../src/hooks/useLayout.js';
+import { functionalDetailTests } from '../helpers/tags.js';
 
-describe('useLayout', () => {
+describe('useLayout', functionalDetailTests, () => {
   describe('outside MuuriGrid context', () => {
     it('should return a no-op layout function when used outside context', () => {
       const { result } = renderHook(() => useLayout());

@@ -9,6 +9,7 @@ import type { Wallpaper } from '@/lib/graphql/types';
 import { shareWallpaper } from '@/features/wallpaper-details/adapters/share';
 import { toast } from 'sonner';
 import type { ComponentProps, ReactNode } from 'react';
+import { componentTests } from '../../helpers/tags';
 
 // Mock dependencies
 vi.mock('@/features/wallpaper-details/adapters/download', () => ({
@@ -56,7 +57,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
-describe('WallpaperCard', () => {
+describe('WallpaperCard', componentTests, () => {
   const mockWallpaper: Wallpaper = {
     wallpaperId: 'wlpr_test123',
     profileId: 'user_456',

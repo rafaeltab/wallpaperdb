@@ -23,7 +23,7 @@ export default defineBrowserConfig({
       enabled: true,
       provider: 'v8',
       include: ['src/**/*.{ts,tsx}'],
-      reportsDirectory: './coverage/integration',
+      reportsDirectory: './coverage/unit/browser',
     },
   },
 });

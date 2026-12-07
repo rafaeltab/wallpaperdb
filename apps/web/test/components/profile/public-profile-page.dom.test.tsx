@@ -6,6 +6,7 @@ import { profileQueryKey } from '@/components/profile-bootstrap';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { PublicProfilePage } from '@/components/profile/public-profile-page';
 import { useWallpaperInfiniteQuery } from '@/hooks/useWallpaperInfiniteQuery';
+import { componentTests } from '../../helpers/tags';
 
 vi.mock('@clerk/react', () => ({ useAuth: vi.fn() }));
 vi.mock('@tanstack/react-router', () => ({
@@ -63,7 +64,7 @@ vi.mock('@/components/LoadMoreTrigger', () => ({
     ) : null,
 }));
 
-describe('PublicProfilePage', () => {
+describe('PublicProfilePage', componentTests, () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (useAuth as Mock).mockReturnValue({ isLoaded: true, isSignedIn: false, userId: null });

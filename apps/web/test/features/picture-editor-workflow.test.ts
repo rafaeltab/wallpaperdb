@@ -6,6 +6,7 @@ import {
   type PictureSaveResult,
   type PictureCrop,
 } from '@/features/picture-editor';
+import { capabilityTests } from '../helpers/tags';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -157,7 +158,7 @@ async function selectReady(context: ReturnType<typeof setup>) {
 
 const canonical = new Blob(['processed'], { type: 'image/webp' });
 
-describe('picture workflow recovery and lifetimes', () => {
+describe('picture workflow recovery and lifetimes', capabilityTests, () => {
   it('retains a failed decode for retry and releases a cancelled late decode', async () => {
     const context = setup();
     const file = new File(['source'], 'portrait.png', { type: 'image/png' });
@@ -395,7 +396,7 @@ describe('picture workflow recovery and lifetimes', () => {
   );
 });
 
-describe('picture editing session', () => {
+describe('picture editing session', capabilityTests, () => {
   it('returns to selection without closing or writing and releases the discarded draft', async () => {
     const context = setup();
     const decoded = await selectReady(context);

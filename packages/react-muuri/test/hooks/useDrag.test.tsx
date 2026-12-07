@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { MuuriGrid } from '../../src/MuuriGrid.js';
 import { MuuriItem } from '../../src/MuuriItem.js';
 import { useDrag } from '../../src/hooks/useDrag.js';
+import { functionalDetailTests } from '../helpers/tags.js';
 
-describe('useDrag', () => {
+describe('useDrag', functionalDetailTests, () => {
   describe('outside context', () => {
     it('should return isDragging as false when outside MuuriItem', () => {
       const { result } = renderHook(() => useDrag());

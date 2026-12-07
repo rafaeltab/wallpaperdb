@@ -2,8 +2,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MuuriGrid } from '../src/MuuriGrid.js';
 import { MuuriItem } from '../src/MuuriItem.js';
+import { componentTests } from './helpers/tags.js';
 
-describe('MuuriGrid', () => {
+describe('MuuriGrid', componentTests, () => {
   describe('rendering', () => {
     it('should render a container div', () => {
       render(<MuuriGrid data-testid="grid" />);

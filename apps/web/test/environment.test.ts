@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
+import { functionalDetailTests } from './helpers/tags';
 
-it('runs unmarked tests without browser globals or DOM setup', () => {
+it('runs unmarked tests without browser globals or DOM setup', functionalDetailTests, () => {
   for (const name of [
     'window',
     'document',

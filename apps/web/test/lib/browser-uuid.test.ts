@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { browserUuid } from '@/lib/browser-uuid';
+import { functionalDetailTests } from '../helpers/tags';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('uses the native UUID with its Crypto receiver when available', () => {
+it('uses the native UUID with its Crypto receiver when available', functionalDetailTests, () => {
   const native = vi.fn(function (this: unknown) {
     expect(this).toBe(provider);
     return '12345678-1234-4234-8234-123456789abc';
@@ -28,6 +29,7 @@ it.each([
   },
 ])(
   'uses 16 cryptographic bytes and sets UUID v4 version and variant bits: $expected',
+  functionalDetailTests,
   ({ bytes, expected }) => {
     const provider = {
       getRandomValues: vi.fn(function (this: unknown, output: Uint8Array) {
@@ -44,7 +46,7 @@ it.each([
   }
 );
 
-it('draws fresh bytes for each fallback identifier', () => {
+it('draws fresh bytes for each fallback identifier', functionalDetailTests, () => {
   let draw = 0;
   vi.stubGlobal('crypto', {
     getRandomValues(output: Uint8Array) {

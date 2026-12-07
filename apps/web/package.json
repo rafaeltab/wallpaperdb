@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/node/coverage-final.json coverage/unit/browser/coverage-final.json coverage/integration/node/coverage-final.json coverage/integration/browser/coverage-final.json",
     "crap": "wallpaperdb-crap report",
     "check-crap": "wallpaperdb-crap check",
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch web",
@@ -15,11 +15,10 @@
     "lint": "biome lint --error-on-warnings .",
     "check": "biome check --write .",
     "check-types": "node scripts/generate-routes.ts && tsc -b",
-    "test": "vitest run",
-    "test:unit": "vitest run",
-    "test:integration": "vitest run --config vitest.browser.config.ts",
+    "test": "vitest run && vitest run --config vitest.browser.config.ts",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit/node && vitest run --config vitest.browser.config.ts --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit/browser",
+    "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration/node && vitest run --config vitest.browser.config.ts --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration/browser",
     "test:watch": "vitest",
-    "test:browser": "vitest run --config vitest.browser.config.ts",
     "test:browser:install": "playwright install --with-deps chromium"
   },
   "dependencies": {

@@ -10,8 +10,9 @@ import {
   parseBrowseSearch,
   resolveClosestAspectRatioPreset,
 } from '@/features/browse';
+import { capabilityTests } from '../helpers/tags';
 
-describe('browse filters', () => {
+describe('browse filters', capabilityTests, () => {
   it('preserves an exact Profile ID in the URL and combines it with wallpaper variant filters', () => {
     const state = parseBrowseSearch({ profileId: 'user_Ada', profile: 'Ada Lovelace' });
 
@@ -100,7 +101,7 @@ describe('browse filters', () => {
   });
 });
 
-describe('advanced browse color preferences', () => {
+describe('advanced browse color preferences', capabilityTests, () => {
   it('restores a mixed color search from the URL and sends complete per-target utilities', () => {
     const state = parseBrowseSearch({
       colors: [

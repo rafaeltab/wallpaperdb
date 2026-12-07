@@ -35,8 +35,9 @@ vi.mock('@tanstack/react-router', () => ({
 import { useAuth, useClerk, useUser } from '@clerk/react';
 import { UserMenu } from '@/components/user-menu';
 import { profileQueryKey } from '@/components/profile-bootstrap';
+import { componentTests } from '../helpers/tags';
 
-describe('UserMenu', () => {
+describe('UserMenu', componentTests, () => {
   const mockSignOut = vi.fn();
 
   beforeEach(() => {

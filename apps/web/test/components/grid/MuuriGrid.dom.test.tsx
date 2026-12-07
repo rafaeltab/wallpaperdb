@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MuuriGrid } from '@/components/grid/strategies/MuuriGrid';
 import type { GridItemRendererProps } from '@/components/grid/types';
+import { componentTests } from '../../helpers/tags';
 
 // Muuri animation is a driven adapter; exercise the real React expansion and sizing wiring.
 vi.mock('@wallpaperdb/react-muuri', () => ({
@@ -28,7 +29,7 @@ function Item({ item, isExpanded, span, onClick }: GridItemRendererProps) {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('Muuri grid expansion composition', () => {
+describe('Muuri grid expansion composition', componentTests, () => {
   it('expands one item, transfers expansion, and collapses a repeated click', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1000);
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(

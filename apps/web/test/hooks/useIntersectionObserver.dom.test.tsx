@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { clearIntersectionObservers, triggerIntersection } from '../setup';
 import { useIntersectionObserver } from '@/hooks/useIntersectionObserver';
+import { functionalDetailTests } from '../helpers/tags';
 
 // Test component that uses the hook and exposes its state
 function TestComponent({
@@ -57,7 +58,7 @@ function ControlledTestComponent({
   );
 }
 
-describe('useIntersectionObserver', () => {
+describe('useIntersectionObserver', functionalDetailTests, () => {
   beforeEach(() => {
     clearIntersectionObservers();
   });

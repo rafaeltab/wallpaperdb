@@ -11,6 +11,7 @@ import {
   redirectHandleToCanonical,
   redirectProfileIdToCanonical,
 } from '@/features/public-profile/adapters/routes';
+import { uiCompositionTests } from '../helpers/tags';
 
 const profile = {
   id: 'user_ada',
@@ -21,7 +22,7 @@ const profile = {
   canonicalPath: '/profiles/@ada-lovelace',
 };
 
-describe('Profile redirect preloading', () => {
+describe('Profile redirect preloading', uiCompositionTests, () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

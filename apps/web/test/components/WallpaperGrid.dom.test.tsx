@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WallpaperGrid } from '@/components/WallpaperGrid';
 import type { Wallpaper } from '@/lib/graphql/types';
+import { componentTests } from '../helpers/tags';
 
 const wallpaper: Wallpaper = {
   wallpaperId: 'landscape',
@@ -23,7 +24,7 @@ const wallpaper: Wallpaper = {
 
 afterEach(cleanup);
 
-describe('WallpaperGrid pagination', () => {
+describe('WallpaperGrid pagination', componentTests, () => {
   it('shows initial loading placeholders before a profile has any results', async () => {
     const { container, rerender } = render(<WallpaperGrid wallpapers={[]} isLoading />);
     const skeletons = container.querySelectorAll('[data-slot="skeleton"]');

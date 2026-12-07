@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfileFilter } from '@/components/profile/profile-filter';
+import { componentTests } from '../../helpers/tags';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -32,7 +33,7 @@ function renderFilter(profileId?: string) {
   return { onChange, client };
 }
 
-describe('Profile wallpaper filter', () => {
+describe('Profile wallpaper filter', componentTests, () => {
   beforeEach(() => mockFetch.mockReset());
 
   it('keeps a collapsed selection visible and removable without showing search', async () => {
@@ -284,7 +285,7 @@ describe('Profile wallpaper filter', () => {
   });
 });
 
-describe('Profile filter admission errors', () => {
+describe('Profile filter admission errors', componentTests, () => {
   beforeEach(() => mockFetch.mockReset());
   it.each([429, 503])('explains HTTP %s for a selected Profile', async (status) => {
     mockFetch.mockImplementation(() =>

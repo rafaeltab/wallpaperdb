@@ -1,8 +1,9 @@
 import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { usePersistentState } from '@/hooks/usePersistentState';
+import { functionalDetailTests } from '../helpers/tags';
 
-describe('usePersistentState', () => {
+describe('usePersistentState', functionalDetailTests, () => {
   let mockStorage: Record<string, string>;
 
   beforeEach(() => {

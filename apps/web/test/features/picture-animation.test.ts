@@ -5,10 +5,11 @@ import {
   pictureAnimationTiming,
   encodePictureAnimation,
 } from '../../src/features/picture-editor';
+import { capabilityTests } from '../helpers/tags';
 
 const resolvedLimits = { maxPixels: 20_000_000, maxDecodedBytes: 80_000_000 };
 
-describe('Picture animation', () => {
+describe('Picture animation', capabilityTests, () => {
   it('accepts 132 full-screen GIF frames under the resolved 512 MiB decoded limit while honoring a lower override', () => {
     const bytes = Buffer.concat([
       Buffer.from('47494638396100020002800000000000ffffff', 'hex'),

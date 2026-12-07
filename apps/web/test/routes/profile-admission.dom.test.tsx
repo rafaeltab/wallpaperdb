@@ -18,6 +18,7 @@ import {
   redirectHandleToCanonical,
   redirectProfileIdToCanonical,
 } from '@/features/public-profile/adapters/routes';
+import { uiCompositionTests } from '../helpers/tags';
 
 const profile = {
   id: 'user_ada',
@@ -41,7 +42,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Profile route admission states', () => {
+describe('Profile route admission states', uiCompositionTests, () => {
   it.each([
     ['/profiles/@ada', 429],
     ['/profiles/@ada', 503],

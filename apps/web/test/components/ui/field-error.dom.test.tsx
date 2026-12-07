@@ -1,8 +1,9 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { FieldError } from '@/components/ui/field';
+import { componentTests } from '../../helpers/tags';
 
-describe('Field error messages', () => {
+describe('Field error messages', componentTests, () => {
   it('prefers explicit content over generated messages', () => {
     render(<FieldError errors={[{ message: 'Ignored' }]}>Try again</FieldError>);
     expect(screen.getByRole('alert')).toHaveTextContent('Try again');

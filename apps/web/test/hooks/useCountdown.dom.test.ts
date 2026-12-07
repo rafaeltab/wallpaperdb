@@ -1,8 +1,9 @@
 import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { useCountdown } from '@/hooks/useCountdown';
+import { functionalDetailTests } from '../helpers/tags';
 
-describe('useCountdown', () => {
+describe('useCountdown', functionalDetailTests, () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });

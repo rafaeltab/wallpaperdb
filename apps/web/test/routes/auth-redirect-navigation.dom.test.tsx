@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Route as SignInRoute } from '@/routes/sign-in';
 import { Route as SignUpRoute } from '@/routes/sign-up';
+import { uiCompositionTests } from '../helpers/tags';
 
 const auth = vi.hoisted(() => {
   const password = vi.fn();
@@ -104,6 +105,7 @@ afterEach(() => {
 
 it.each(['/sign-in', '/sign-up'] as const)(
   'uses live router search for a new OAuth attempt on %s without remounting the form',
+  uiCompositionTests,
   async (path) => {
     const router = setup(path);
     const email = await screen.findByLabelText(/^email$/i);
@@ -122,6 +124,7 @@ it.each(['/sign-in', '/sign-up'] as const)(
 
 it.each(['/sign-in', '/sign-up'] as const)(
   'uses live router search for a new password attempt on %s',
+  uiCompositionTests,
   async (path) => {
     const router = setup(path);
     await screen.findByLabelText(/^email$/i);
@@ -136,6 +139,7 @@ it.each(['/sign-in', '/sign-up'] as const)(
 
 it.each(['/sign-in', '/sign-up'] as const)(
   'preserves the accepted password attempt destination on %s when router search changes while pending',
+  uiCompositionTests,
   async (path) => {
     let complete!: (result: { error: null }) => void;
     auth.password.mockImplementation(
@@ -156,22 +160,27 @@ it.each(['/sign-in', '/sign-up'] as const)(
   }
 );
 
-it('keeps the sign-up destination across the email verification step', async () => {
-  auth.signUp.status = 'missing_requirements';
-  const router = setup('/sign-up');
-  await screen.findByLabelText(/^email$/i);
-  credentials();
-  fireEvent.click(screen.getByRole('button', { name: /^sign up$/i }));
-  const code = await screen.findByLabelText(/verification code/i);
-  await act(() => router.navigate({ to: '/sign-up', search: { redirect: '/settings/profile' } }));
-  auth.signUp.status = 'complete';
-  fireEvent.change(code, { target: { value: '123456' } });
-  fireEvent.click(screen.getByRole('button', { name: /^verify email$/i }));
-  expect(await screen.findByText('Upload destination')).toBeInTheDocument();
-});
+it(
+  'keeps the sign-up destination across the email verification step',
+  uiCompositionTests,
+  async () => {
+    auth.signUp.status = 'missing_requirements';
+    const router = setup('/sign-up');
+    await screen.findByLabelText(/^email$/i);
+    credentials();
+    fireEvent.click(screen.getByRole('button', { name: /^sign up$/i }));
+    const code = await screen.findByLabelText(/verification code/i);
+    await act(() => router.navigate({ to: '/sign-up', search: { redirect: '/settings/profile' } }));
+    auth.signUp.status = 'complete';
+    fireEvent.change(code, { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: /^verify email$/i }));
+    expect(await screen.findByText('Upload destination')).toBeInTheDocument();
+  }
+);
 
 it.each(['/sign-in', '/sign-up'] as const)(
   'preserves the accepted OAuth destination on %s while SDK reset is pending',
+  uiCompositionTests,
   async (path) => {
     let reset!: () => void;
     auth.reset.mockImplementation(

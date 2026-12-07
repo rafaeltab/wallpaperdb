@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { parseBrowseSearch } from '@/features/browse';
 import { Route as RootRoute } from '@/routes/__root';
 import { HomePage } from '@/routes/index';
+import { uiCompositionTests } from '../helpers/tags';
 
 vi.mock('@/components/user-menu', () => ({ UserMenu: () => null }));
 vi.mock('@/components/theme-toggle', () => ({ ThemeToggle: () => null }));
@@ -75,6 +76,7 @@ afterEach(() => {
 
 it.each(['header Home', 'sidebar Browse'] as const)(
   'discards an unfinished modal color when the %s link clears browse search',
+  uiCompositionTests,
   async (link) => {
     const { router, dispose } = renderNavigation('/');
 
@@ -101,38 +103,46 @@ it.each(['header Home', 'sidebar Browse'] as const)(
   }
 );
 
-it('restores the selected color when Back remounts browse after a Home link visit', async () => {
-  const { router, dispose } = renderNavigation('/?color=%23FF0000');
+it(
+  'restores the selected color when Back remounts browse after a Home link visit',
+  uiCompositionTests,
+  async () => {
+    const { router, dispose } = renderNavigation('/?color=%23FF0000');
 
-  try {
-    fireEvent.click(await screen.findByRole('button', { name: 'Toggle filters' }));
-    expect(screen.getByRole('button', { name: 'Edit #FF0000' })).toBeInTheDocument();
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Toggle filters' }));
+      expect(screen.getByRole('button', { name: 'Edit #FF0000' })).toBeInTheDocument();
 
-    await act(async () => {
-      await router.navigate({
-        to: '/wallpapers/$wallpaperId',
-        params: { wallpaperId: 'wallpaper_1' },
+      await act(async () => {
+        await router.navigate({
+          to: '/wallpapers/$wallpaperId',
+          params: { wallpaperId: 'wallpaper_1' },
+        });
       });
-    });
-    expect(await screen.findByText('Wallpaper detail')).toBeInTheDocument();
+      expect(await screen.findByText('Wallpaper detail')).toBeInTheDocument();
 
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('link', { name: 'WallpaperDB' }));
-    await waitFor(() => expect(router.state.location.search).toEqual({}));
-    expect(await screen.findByRole('button', { name: 'Add color or feature' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit #FF0000' })).not.toBeInTheDocument();
+      fireEvent.click(
+        within(screen.getByRole('banner')).getByRole('link', { name: 'WallpaperDB' })
+      );
+      await waitFor(() => expect(router.state.location.search).toEqual({}));
+      expect(
+        await screen.findByRole('button', { name: 'Add color or feature' })
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Edit #FF0000' })).not.toBeInTheDocument();
 
-    await act(async () => {
-      router.history.back();
-    });
-    expect(await screen.findByText('Wallpaper detail')).toBeInTheDocument();
-    await act(async () => {
-      router.history.back();
-    });
-    await waitFor(() => expect(router.state.location.search).toEqual({ color: '#FF0000' }));
-    expect(await screen.findByRole('button', { name: 'Edit #FF0000' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit #FF0000' }));
-    expect(screen.getByRole('textbox', { name: 'Hex color' })).toHaveValue('#FF0000');
-  } finally {
-    dispose();
+      await act(async () => {
+        router.history.back();
+      });
+      expect(await screen.findByText('Wallpaper detail')).toBeInTheDocument();
+      await act(async () => {
+        router.history.back();
+      });
+      await waitFor(() => expect(router.state.location.search).toEqual({ color: '#FF0000' }));
+      expect(await screen.findByRole('button', { name: 'Edit #FF0000' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Edit #FF0000' }));
+      expect(screen.getByRole('textbox', { name: 'Hex color' })).toHaveValue('#FF0000');
+    } finally {
+      dispose();
+    }
   }
-});
+);

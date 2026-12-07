@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type LayoutItem, layoutGrid } from '@/features/grid-layout';
+import { capabilityTests } from '../helpers/tags';
 
 function assertPacking(
   items: LayoutItem[],
@@ -28,7 +29,7 @@ function assertPacking(
   }
 }
 
-describe('grid layout', () => {
+describe('grid layout', capabilityTests, () => {
   it('packs in input order from the lowest row then leftmost space', () => {
     const items = [
       { id: 'a', width: 50, height: 30 },

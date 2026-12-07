@@ -4,6 +4,7 @@ import {
   type EditableProfile,
   type SaveResult,
 } from '@/features/profile-editor';
+import { capabilityTests } from '../helpers/tags';
 
 const profile: EditableProfile = {
   id: 'owner',
@@ -91,7 +92,7 @@ async function resolveSave(
   await Promise.resolve();
 }
 
-describe('profile editor workflow', () => {
+describe('profile editor workflow', capabilityTests, () => {
   it('saves the raw draft and captured version, locks feedback, then closes after success', async () => {
     const { editor, requests, advance, notices } = setup();
     editor.beginEdit();
@@ -115,7 +116,7 @@ describe('profile editor workflow', () => {
   });
 });
 
-describe('profile editor decisions', () => {
+describe('profile editor decisions', capabilityTests, () => {
   it('follows a refreshed profile only while the draft is pristine', () => {
     const { editor } = setup();
     editor.beginEdit();
@@ -341,7 +342,7 @@ describe('profile editor decisions', () => {
   });
 });
 
-describe('profile editor lifecycle and refresh failures', () => {
+describe('profile editor lifecycle and refresh failures', capabilityTests, () => {
   it('keeps the draft and conflict when refresh fails, and permits a later refresh', async () => {
     const { editor, requests, notices } = setup('displayName', profile, async () => {
       throw new Error('Offline');
@@ -437,60 +438,72 @@ describe('profile editor lifecycle and refresh failures', () => {
   });
 });
 
-it('derives command availability without replacing the draft and releases subscriptions on cleanup', () => {
-  const { editor, setBusy, requests, deactivate, availabilityListeners } = setup();
-  editor.beginEdit();
-  editor.change('Draft');
-  const captured = editor.getSnapshot().edit;
-  setBusy(true);
-  expect(editor.getSnapshot()).toMatchObject({ busy: true, canSave: false });
-  editor.change('Blocked');
-  void editor.save();
-  expect(requests).toHaveLength(0);
-  expect(editor.getSnapshot().edit).toBe(captured);
-  setBusy(false);
-  expect(editor.getSnapshot().canSave).toBe(true);
-  deactivate();
-  expect(availabilityListeners.size).toBe(0);
-  setBusy(true);
-  const cleanup = editor.activate();
-  expect(availabilityListeners.size).toBe(1);
-  expect(editor.getSnapshot()).toMatchObject({ busy: true, canSave: false });
-  cleanup();
-  expect(availabilityListeners.size).toBe(0);
-});
+it(
+  'derives command availability without replacing the draft and releases subscriptions on cleanup',
+  capabilityTests,
+  () => {
+    const { editor, setBusy, requests, deactivate, availabilityListeners } = setup();
+    editor.beginEdit();
+    editor.change('Draft');
+    const captured = editor.getSnapshot().edit;
+    setBusy(true);
+    expect(editor.getSnapshot()).toMatchObject({ busy: true, canSave: false });
+    editor.change('Blocked');
+    void editor.save();
+    expect(requests).toHaveLength(0);
+    expect(editor.getSnapshot().edit).toBe(captured);
+    setBusy(false);
+    expect(editor.getSnapshot().canSave).toBe(true);
+    deactivate();
+    expect(availabilityListeners.size).toBe(0);
+    setBusy(true);
+    const cleanup = editor.activate();
+    expect(availabilityListeners.size).toBe(1);
+    expect(editor.getSnapshot()).toMatchObject({ busy: true, canSave: false });
+    cleanup();
+    expect(availabilityListeners.size).toBe(0);
+  }
+);
 
-it('checks live availability at command time even before subscribers are notified', () => {
-  const { editor, setBusy, requests } = setup();
-  editor.beginEdit();
-  editor.change('Draft');
-  setBusy(true, false);
-  void editor.save();
-  editor.change('Competing change');
-  expect(requests).toHaveLength(0);
-  expect(editor.getSnapshot().edit?.value).toBe('Draft');
-  setBusy(false);
-  void editor.save();
-  expect(requests).toHaveLength(1);
-});
+it(
+  'checks live availability at command time even before subscribers are notified',
+  capabilityTests,
+  () => {
+    const { editor, setBusy, requests } = setup();
+    editor.beginEdit();
+    editor.change('Draft');
+    setBusy(true, false);
+    void editor.save();
+    editor.change('Competing change');
+    expect(requests).toHaveLength(0);
+    expect(editor.getSnapshot().edit?.value).toBe('Draft');
+    setBusy(false);
+    void editor.save();
+    expect(requests).toHaveLength(1);
+  }
+);
 
-it('ignores an older save after cleanup and reactivation of the same editor', async () => {
-  const { editor, requests, notices, deactivate, timers } = setup();
-  editor.beginEdit();
-  editor.change('Original request');
-  void editor.save();
-  deactivate();
-  const cleanup = editor.activate();
-  editor.change('Current draft');
-  await resolveSave(requests[0], {
-    success: true,
-    profile: { ...profile, displayName: 'Original request', version: 2 },
-  });
-  expect(editor.getSnapshot()).toMatchObject({
-    phase: 'idle',
-    edit: { value: 'Current draft', baseVersion: 1 },
-  });
-  expect(notices).toEqual([]);
-  expect(timers.size).toBe(0);
-  cleanup();
-});
+it(
+  'ignores an older save after cleanup and reactivation of the same editor',
+  capabilityTests,
+  async () => {
+    const { editor, requests, notices, deactivate, timers } = setup();
+    editor.beginEdit();
+    editor.change('Original request');
+    void editor.save();
+    deactivate();
+    const cleanup = editor.activate();
+    editor.change('Current draft');
+    await resolveSave(requests[0], {
+      success: true,
+      profile: { ...profile, displayName: 'Original request', version: 2 },
+    });
+    expect(editor.getSnapshot()).toMatchObject({
+      phase: 'idle',
+      edit: { value: 'Current draft', baseVersion: 1 },
+    });
+    expect(notices).toEqual([]);
+    expect(timers.size).toBe(0);
+    cleanup();
+  }
+);

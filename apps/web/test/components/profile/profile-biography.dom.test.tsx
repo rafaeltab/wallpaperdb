@@ -8,6 +8,7 @@ import { BiographyMarkdown, ProfileBiography } from '@/components/profile/profil
 import { profileQueryKey } from '@/components/profile-bootstrap';
 import { request } from '@/lib/graphql/client';
 import type { Wallpaper } from '@/lib/graphql/types';
+import { componentTests } from '../../helpers/tags';
 
 vi.mock('@/lib/graphql/client', () => ({ request: vi.fn() }));
 vi.mock('@tanstack/react-router', () => ({
@@ -18,7 +19,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 const profileId = 'user_123';
 
-describe('Biography Markdown', () => {
+describe('Biography Markdown', componentTests, () => {
   beforeEach(() => vi.mocked(request).mockReset());
   afterEach(() => vi.useRealTimers());
 
@@ -393,7 +394,7 @@ describe('Biography Markdown', () => {
   });
 });
 
-describe('Biography wallpaper admission errors', () => {
+describe('Biography wallpaper admission errors', componentTests, () => {
   afterEach(() => vi.useRealTimers());
   it.each([429, 503] as const)(
     'explains HTTP %s and does not run missing-wallpaper retries after denial',

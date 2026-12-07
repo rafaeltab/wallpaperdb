@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { clearTokenProvider, getAuthToken, setTokenProvider } from '@/lib/auth/token-provider';
+import { functionalDetailTests } from '../../helpers/tags';
 
-describe('token-provider', () => {
+describe('token-provider', functionalDetailTests, () => {
   afterEach(() => {
     clearTokenProvider();
   });

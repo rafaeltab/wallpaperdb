@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { featureArchitectureErrors } from './feature-architecture';
+import { functionalDetailTests } from '../helpers/tags';
 
 const src = path.resolve(import.meta.dirname, '../../src');
 function files(directory: string): string[] {
@@ -11,7 +12,7 @@ function files(directory: string): string[] {
     return entry.isDirectory() ? files(filename) : /\.tsx?$/.test(filename) ? [filename] : [];
   });
 }
-it('keeps feature imports public, pure and acyclic', () => {
+it('keeps feature imports public, pure and acyclic', functionalDetailTests, () => {
   const sources = new Map(
     [...files(src), ...files(path.resolve(src, '../test'))].map((filename) => [
       filename,
@@ -26,7 +27,7 @@ function check(sources: Record<string, string>) {
     new Map(Object.entries(sources).map(([file, content]) => [path.join(src, file), content]))
   );
 }
-describe('feature dependency enforcement', () => {
+describe('feature dependency enforcement', functionalDetailTests, () => {
   it('allows deliberate pure-core collaboration through alias and relative public entries', () => {
     expect(
       check({

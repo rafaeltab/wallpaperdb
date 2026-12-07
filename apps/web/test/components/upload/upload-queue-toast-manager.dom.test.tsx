@@ -17,6 +17,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { UploadQueueToastManager } from '@/components/upload/upload-queue-toast-manager';
 import { UploadQueueProvider, useUploadQueue } from '@/contexts/upload-queue-context';
 import { type UploadResult, uploadWallpaperWithDetails } from '@/lib/api/wallpaper';
+import { componentTests } from '../../helpers/tags';
 
 const navigate = vi.fn();
 const originalAsyncWrapper = getConfig().asyncWrapper;
@@ -100,7 +101,7 @@ const uploaded: UploadResult = {
   },
 };
 
-describe('UploadQueueToastManager', () => {
+describe('UploadQueueToastManager', componentTests, () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(uploadWallpaperWithDetails).mockImplementation(() => new Promise(() => {}));

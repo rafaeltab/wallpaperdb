@@ -4,6 +4,7 @@ import { cdp, page } from 'vitest/browser';
 import type {} from '@vitest/browser-playwright';
 import { ProfilePictureImage } from '../../src/components/profile/profile-picture';
 import '../../src/index.css';
+import { componentTests } from '../helpers/tags';
 
 afterEach(async () => {
   cleanup();
@@ -16,6 +17,7 @@ it.each([
   'flex size-6 shrink-0 items-center justify-center object-cover text-xs font-medium text-white',
 ])(
   'preserves avatar dimensions and its accessible name through delayed success with class %s',
+  componentTests,
   async (className) => {
     await page.viewport(1280, 800);
     const canvas = document.createElement('canvas');

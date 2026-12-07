@@ -2,6 +2,7 @@ import { render, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
+import { uiCompositionTests } from './helpers/tags';
 
 const { ensureProfile, getToken } = vi.hoisted(() => ({
   ensureProfile: vi.fn(),
@@ -54,7 +55,7 @@ vi.mock('@/lib/api/user', async (importOriginal) => {
   return { ...original, userApi: { ensureProfile } };
 });
 
-describe('App', () => {
+describe('App', uiCompositionTests, () => {
   beforeEach(() => {
     ensureProfile.mockResolvedValue({
       id: 'user_app',

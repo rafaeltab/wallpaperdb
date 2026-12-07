@@ -10,6 +10,10 @@
         ".env.production.local"
       ]
     },
+    "test:unit": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png"],
+      "outputs": ["coverage/unit/**"]
+    },
     "test:integration": {
       "dependsOn": ["^build"],
       "inputs": [

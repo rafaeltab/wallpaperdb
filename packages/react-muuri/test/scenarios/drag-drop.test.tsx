@@ -5,6 +5,7 @@ import { MuuriItem } from '../../src/MuuriItem.js';
 import { useDrag } from '../../src/hooks/useDrag.js';
 import { useGrid } from '../../src/hooks/useGrid.js';
 import { useItem } from '../../src/hooks/useItem.js';
+import { componentTests } from '../helpers/tags.js';
 
 /**
  * Helper to simulate drag operation on an element
@@ -31,7 +32,7 @@ function simulateDrag(element: HTMLElement, deltaX = 50, deltaY = 50) {
   });
 }
 
-describe('Drag and Drop Integration', () => {
+describe('Drag and Drop Integration', componentTests, () => {
   describe('drag-enabled grid', () => {
     it('should render items with drag enabled', async () => {
       render(

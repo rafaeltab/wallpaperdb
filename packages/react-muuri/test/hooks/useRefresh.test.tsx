@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { MuuriGrid } from '../../src/MuuriGrid.js';
 import { MuuriItem } from '../../src/MuuriItem.js';
 import { useRefresh } from '../../src/hooks/useRefresh.js';
+import { functionalDetailTests } from '../helpers/tags.js';
 
-describe('useRefresh', () => {
+describe('useRefresh', functionalDetailTests, () => {
   describe('outside context', () => {
     it('should return a no-op refresh function when used outside MuuriItem', () => {
       const { result } = renderHook(() => useRefresh());

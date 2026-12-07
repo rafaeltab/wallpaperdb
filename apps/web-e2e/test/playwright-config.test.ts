@@ -25,6 +25,10 @@ import {
   verifyWebE2EEnvironment,
 } from "../src/environment-contract.ts";
 import { buildWebE2EConfig } from "../src/playwright-config.ts";
+import {
+  drivenAdapterIntegrationTests,
+  functionalDetailTests,
+} from "./helpers/tags.ts";
 
 function createFetchMock(
   implementation: (url: string) => Promise<Response>,
@@ -34,7 +38,7 @@ function createFetchMock(
   ) as typeof fetch;
 }
 
-describe("buildWebE2EConfig", () => {
+describe("buildWebE2EConfig", functionalDetailTests, () => {
   it("runs serially against the ingress-routed /web base URL by default", () => {
     const config = buildWebE2EConfig({
       INGRESS_PORT: "8120",
@@ -132,220 +136,6 @@ describe("buildWebE2EConfig", () => {
     ]);
   });
 
-  it.each([
-    {
-      scenario: "retry",
-      partial: false,
-      retries: 1,
-      summary: /1 flaky/,
-      exitCode: 1,
-      workerImport: "",
-      spec: `test("retries", async ({}, info) => {
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(info.retry).toBe(1);
-});
-test.skip("never ran", () => {});`,
-      expected: [
-        {
-          title: "retries",
-          duration_ms: expect.any(Number),
-          outcome: "failed",
-          retry: 0,
-        },
-        {
-          title: "retries",
-          duration_ms: expect.any(Number),
-          outcome: "passed",
-          retry: 1,
-        },
-      ],
-    },
-    {
-      scenario: "worker crash",
-      partial: true,
-      retries: 1,
-      summary: /1 flaky/,
-      exitCode: 1,
-      workerImport: "",
-      spec: `test("worker exits", async ({}, info) => {
-  if (info.retry === 0) process.exit(19);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(info.retry).toBe(1);
-});`,
-      expected: [
-        {
-          title: "worker exits",
-          duration_ms: null,
-          outcome: "failed",
-          retry: 0,
-        },
-        {
-          title: "worker exits",
-          duration_ms: expect.any(Number),
-          outcome: "passed",
-          retry: 1,
-        },
-      ],
-    },
-    ...[
-      {
-        scenario: "a teardown crash attached to a static skip",
-        teardown: "process.exit(19);",
-        summary: /1 failed/,
-        exitCode: 1,
-      },
-      {
-        scenario: "a teardown exception attached to a static skip",
-        teardown: 'throw new Error("teardown failed");',
-        summary: /1 failed/,
-        exitCode: 1,
-      },
-      {
-        scenario: "a successful teardown attached to a static skip",
-        teardown: "",
-        summary: /1 passed/,
-        exitCode: 0,
-      },
-    ].map(({ scenario, teardown, summary, exitCode }) => ({
-      scenario,
-      partial: exitCode === 1,
-      retries: 0,
-      summary,
-      exitCode,
-      workerImport: "",
-      spec: `test("passes before teardown", async () => {
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(true).toBe(true);
-});
-test.skip("never ran", () => {});
-test.afterAll(() => { ${teardown} });`,
-      expected: [
-        {
-          title: "passes before teardown",
-          duration_ms: expect.any(Number),
-          outcome: "passed",
-          retry: 0,
-        },
-      ],
-    })),
-    ...[
-      {
-        scenario: "worker exit during spec import",
-        failure: "process.exit(19);",
-      },
-      {
-        scenario: "exception during spec import",
-        failure: 'throw new Error("import failed in the worker");',
-      },
-    ].map(({ scenario, failure }) => ({
-      scenario,
-      partial: true,
-      retries: 0,
-      summary: /1 failed/,
-      exitCode: 1,
-      spec: `test("passes before a spec import failure", async () => {
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(true).toBe(true);
-});`,
-      workerImport: `if (process.env.TEST_WORKER_INDEX !== undefined) { ${failure} }
-test("never began", () => {});`,
-      expected: [
-        {
-          title: "passes before a spec import failure",
-          duration_ms: expect.any(Number),
-          outcome: "passed",
-          retry: 0,
-        },
-      ],
-    })),
-  ])(
-    "records Playwright attempts for $scenario and keeps the normal reports",
-    ({ spec, expected, partial, retries, summary, exitCode, workerImport }) => {
-      const directory = mkdtempSync(
-        join(tmpdir(), "playwright-test-executions-"),
-      );
-      const cli = fileURLToPath(import.meta.resolve("@playwright/test/cli"));
-      const buildConfig = new URL(
-        "../src/playwright-config.ts",
-        import.meta.url,
-      );
-      try {
-        writeFileSync(
-          join(directory, "fixture.config.mjs"),
-          `import { buildWebE2EConfig } from ${JSON.stringify(buildConfig.pathname)};
-export default {
-  ...buildWebE2EConfig(process.env),
-  testDir: ".",
-  testMatch: "*.spec.mjs",
-  projects: [{ name: "fixture" }],
-  retries: ${retries},
-};
-`,
-        );
-        const testImport = `import { expect, test } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@playwright/test")))};\n`;
-        writeFileSync(join(directory, "fixture.spec.mjs"), testImport + spec);
-        if (workerImport)
-          writeFileSync(
-            join(directory, "worker-import.spec.mjs"),
-            testImport + workerImport,
-          );
-
-        const started = Date.now();
-        const result = spawnSync(
-          process.execPath,
-          [cli, "test", "--config", "fixture.config.mjs"],
-          {
-            cwd: directory,
-            encoding: "utf8",
-            timeout: 30_000,
-            env: {
-              ...process.env,
-              CI: "true",
-              CI_PERFORMANCE_TEST_CAPTURE_DIR: directory,
-              E2E_ARTIFACTS_DIR: directory,
-              PLAYWRIGHT_HTML_OUTPUT_DIR: undefined,
-              PLAYWRIGHT_HTML_REPORT: undefined,
-              TEST_WORKER_INDEX: undefined,
-            },
-          },
-        );
-        expect(result.status, result.stderr).toBe(exitCode);
-        expect(result.stdout, result.stderr).toMatch(summary);
-        expect(
-          existsSync(join(directory, "playwright-report/index.html")),
-        ).toBe(true);
-        const events = readFileSync(
-          join(directory, "playwright-tests.jsonl"),
-          "utf8",
-        )
-          .trim()
-          .split(/\n+/)
-          .map((line) => JSON.parse(line));
-        expect(events).toMatchObject(expected);
-        expect(
-          readdirSync(directory).some(
-            (name) =>
-              name.startsWith(".playwright-tests.jsonl.") &&
-              name.endsWith(".running"),
-          ),
-        ).toBe(partial);
-        for (const event of events) {
-          expect(event.project).toBe("fixture");
-          expect(event.file).toBe("fixture.spec.mjs");
-          expect(event.worker).toBeGreaterThanOrEqual(0);
-          expect(event.start_ms).toBeGreaterThanOrEqual(started);
-          if (event.duration_ms !== null)
-            expect(event.duration_ms).toBeGreaterThan(0);
-          expect(event.start_ms + (event.duration_ms ?? 0)).toBeLessThanOrEqual(
-            Date.now(),
-          );
-        }
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
-      }
-    },
-  );
-
   it("keeps auth setup isolated from dependent browser specs", () => {
     const config = buildWebE2EConfig({} as NodeJS.ProcessEnv);
 
@@ -382,7 +172,235 @@ export default {
   });
 });
 
-describe("auth state contract", () => {
+describe(
+  "Playwright test execution capture",
+  drivenAdapterIntegrationTests,
+  () => {
+    it.each([
+      {
+        scenario: "retry",
+        partial: false,
+        retries: 1,
+        summary: /1 flaky/,
+        exitCode: 1,
+        workerImport: "",
+        spec: `test("retries", async ({}, info) => {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(info.retry).toBe(1);
+});
+test.skip("never ran", () => {});`,
+        expected: [
+          {
+            title: "retries",
+            duration_ms: expect.any(Number),
+            outcome: "failed",
+            retry: 0,
+          },
+          {
+            title: "retries",
+            duration_ms: expect.any(Number),
+            outcome: "passed",
+            retry: 1,
+          },
+        ],
+      },
+      {
+        scenario: "worker crash",
+        partial: true,
+        retries: 1,
+        summary: /1 flaky/,
+        exitCode: 1,
+        workerImport: "",
+        spec: `test("worker exits", async ({}, info) => {
+  if (info.retry === 0) process.exit(19);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(info.retry).toBe(1);
+});`,
+        expected: [
+          {
+            title: "worker exits",
+            duration_ms: null,
+            outcome: "failed",
+            retry: 0,
+          },
+          {
+            title: "worker exits",
+            duration_ms: expect.any(Number),
+            outcome: "passed",
+            retry: 1,
+          },
+        ],
+      },
+      ...[
+        {
+          scenario: "a teardown crash attached to a static skip",
+          teardown: "process.exit(19);",
+          summary: /1 failed/,
+          exitCode: 1,
+        },
+        {
+          scenario: "a teardown exception attached to a static skip",
+          teardown: 'throw new Error("teardown failed");',
+          summary: /1 failed/,
+          exitCode: 1,
+        },
+        {
+          scenario: "a successful teardown attached to a static skip",
+          teardown: "",
+          summary: /1 passed/,
+          exitCode: 0,
+        },
+      ].map(({ scenario, teardown, summary, exitCode }) => ({
+        scenario,
+        partial: exitCode === 1,
+        retries: 0,
+        summary,
+        exitCode,
+        workerImport: "",
+        spec: `test("passes before teardown", async () => {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(true).toBe(true);
+});
+test.skip("never ran", () => {});
+test.afterAll(() => { ${teardown} });`,
+        expected: [
+          {
+            title: "passes before teardown",
+            duration_ms: expect.any(Number),
+            outcome: "passed",
+            retry: 0,
+          },
+        ],
+      })),
+      ...[
+        {
+          scenario: "worker exit during spec import",
+          failure: "process.exit(19);",
+        },
+        {
+          scenario: "exception during spec import",
+          failure: 'throw new Error("import failed in the worker");',
+        },
+      ].map(({ scenario, failure }) => ({
+        scenario,
+        partial: true,
+        retries: 0,
+        summary: /1 failed/,
+        exitCode: 1,
+        spec: `test("passes before a spec import failure", async () => {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(true).toBe(true);
+});`,
+        workerImport: `if (process.env.TEST_WORKER_INDEX !== undefined) { ${failure} }
+test("never began", () => {});`,
+        expected: [
+          {
+            title: "passes before a spec import failure",
+            duration_ms: expect.any(Number),
+            outcome: "passed",
+            retry: 0,
+          },
+        ],
+      })),
+    ])(
+      "records Playwright attempts for $scenario and keeps the normal reports",
+      ({
+        spec,
+        expected,
+        partial,
+        retries,
+        summary,
+        exitCode,
+        workerImport,
+      }) => {
+        const directory = mkdtempSync(
+          join(tmpdir(), "playwright-test-executions-"),
+        );
+        const cli = fileURLToPath(import.meta.resolve("@playwright/test/cli"));
+        const buildConfig = new URL(
+          "../src/playwright-config.ts",
+          import.meta.url,
+        );
+        try {
+          writeFileSync(
+            join(directory, "fixture.config.mjs"),
+            `import { buildWebE2EConfig } from ${JSON.stringify(buildConfig.pathname)};
+export default {
+  ...buildWebE2EConfig(process.env),
+  testDir: ".",
+  testMatch: "*.spec.mjs",
+  projects: [{ name: "fixture" }],
+  retries: ${retries},
+};
+`,
+          );
+          const testImport = `import { expect, test } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@playwright/test")))};\n`;
+          writeFileSync(join(directory, "fixture.spec.mjs"), testImport + spec);
+          if (workerImport)
+            writeFileSync(
+              join(directory, "worker-import.spec.mjs"),
+              testImport + workerImport,
+            );
+
+          const started = Date.now();
+          const result = spawnSync(
+            process.execPath,
+            [cli, "test", "--config", "fixture.config.mjs"],
+            {
+              cwd: directory,
+              encoding: "utf8",
+              timeout: 30_000,
+              env: {
+                ...process.env,
+                CI: "true",
+                CI_PERFORMANCE_TEST_CAPTURE_DIR: directory,
+                E2E_ARTIFACTS_DIR: directory,
+                PLAYWRIGHT_HTML_OUTPUT_DIR: undefined,
+                PLAYWRIGHT_HTML_REPORT: undefined,
+                TEST_WORKER_INDEX: undefined,
+              },
+            },
+          );
+          expect(result.status, result.stderr).toBe(exitCode);
+          expect(result.stdout, result.stderr).toMatch(summary);
+          expect(
+            existsSync(join(directory, "playwright-report/index.html")),
+          ).toBe(true);
+          const events = readFileSync(
+            join(directory, "playwright-tests.jsonl"),
+            "utf8",
+          )
+            .trim()
+            .split(/\n+/)
+            .map((line) => JSON.parse(line));
+          expect(events).toMatchObject(expected);
+          expect(
+            readdirSync(directory).some(
+              (name) =>
+                name.startsWith(".playwright-tests.jsonl.") &&
+                name.endsWith(".running"),
+            ),
+          ).toBe(partial);
+          for (const event of events) {
+            expect(event.project).toBe("fixture");
+            expect(event.file).toBe("fixture.spec.mjs");
+            expect(event.worker).toBeGreaterThanOrEqual(0);
+            expect(event.start_ms).toBeGreaterThanOrEqual(started);
+            if (event.duration_ms !== null)
+              expect(event.duration_ms).toBeGreaterThan(0);
+            expect(
+              event.start_ms + (event.duration_ms ?? 0),
+            ).toBeLessThanOrEqual(Date.now());
+          }
+        } finally {
+          rmSync(directory, { recursive: true, force: true });
+        }
+      },
+    );
+  },
+);
+
+describe("auth state contract", functionalDetailTests, () => {
   it("reads the seeded base-user credentials from environment", () => {
     expect(
       resolveAuthCredentials({
@@ -454,7 +472,7 @@ describe("auth state contract", () => {
   });
 });
 
-describe("environment contract", () => {
+describe("environment contract", functionalDetailTests, () => {
   it("derives the ingress origin from the browser base URL contract", () => {
     expect(
       buildWebE2EBaseUrl({ INGRESS_PORT: "8120" } as NodeJS.ProcessEnv),
@@ -544,7 +562,7 @@ describe("environment contract", () => {
   });
 });
 
-describe("workspace commands", () => {
+describe("workspace commands", functionalDetailTests, () => {
   it("keeps browser E2E out of the default test path while exposing dedicated commands", () => {
     const packageJson = JSON.parse(
       readFileSync(new URL("../package.json", import.meta.url), "utf8"),

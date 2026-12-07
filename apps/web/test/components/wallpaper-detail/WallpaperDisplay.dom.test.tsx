@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { WallpaperDisplay } from '@/components/wallpaper-detail/WallpaperDisplay';
+import { componentTests } from '../../helpers/tags';
 
-it('shows the original variant indicator after the image loads', () => {
+it('shows the original variant indicator after the image loads', componentTests, () => {
   const variant = {
     width: 1920,
     height: 1080,

@@ -8,6 +8,7 @@ import { profileQueryKey } from '../../src/features/profile-management/adapters/
 import { userApi, UserApiError, type Profile } from '../../src/lib/api/user';
 import { openPictureSource } from '../../src/features/picture-editor/adapters/browser';
 import '../../src/index.css';
+import { uiCompositionTests } from '../helpers/tags';
 
 vi.mock('../../src/features/picture-editor/adapters/browser', async (importOriginal) => {
   const original =
@@ -100,6 +101,7 @@ function zoom() {
 
 it.each(['corrupt', 'over-budget'])(
   'replaces a %s source through the picker without reopening the dialog',
+  uiCompositionTests,
   async (failure) => {
     const owner = {
       ...profile,
@@ -159,6 +161,7 @@ it.each([
   { width: 360, height: 800 },
 ])(
   'keeps circular avatars and the edit control on their edge at $width pixels',
+  uiCompositionTests,
   async ({ width, height }) => {
     await page.viewport(width, height);
     mount();
@@ -181,27 +184,32 @@ it.each([
   }
 );
 
-it('hides selection guidance after a real file is chosen and lets Back discard it inside the dialog', async () => {
-  await choose(await png());
-  expect(screen.queryByText('Choose picture', { selector: 'button' })).toBeNull();
-  expect(screen.queryByText(/Choose, drop, or paste/)).toBeNull();
-  expect(screen.queryByText(/512 × 512 WebP/)).toBeNull();
-  expect(screen.getByRole('button', { name: 'Reset' }).getAttribute('data-variant')).toBe(
-    'destructive'
-  );
-  expect(screen.queryByText('picture.png')).toBeNull();
-  await userEvent.click(page.getByRole('button', { name: 'Back', exact: true }));
-  expect(screen.getByRole('dialog', { name: 'Profile picture' })).toBeTruthy();
-  expect(document.activeElement).toBe(screen.getByText('Choose picture', { selector: 'button' }));
-  await expect.element(screen.getByText('Choose picture', { selector: 'button' })).toBeVisible();
-  expect(screen.queryByRole('img', { name: 'Selected avatar' })).toBeNull();
-});
+it(
+  'hides selection guidance after a real file is chosen and lets Back discard it inside the dialog',
+  uiCompositionTests,
+  async () => {
+    await choose(await png());
+    expect(screen.queryByText('Choose picture', { selector: 'button' })).toBeNull();
+    expect(screen.queryByText(/Choose, drop, or paste/)).toBeNull();
+    expect(screen.queryByText(/512 × 512 WebP/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reset' }).getAttribute('data-variant')).toBe(
+      'destructive'
+    );
+    expect(screen.queryByText('picture.png')).toBeNull();
+    await userEvent.click(page.getByRole('button', { name: 'Back', exact: true }));
+    expect(screen.getByRole('dialog', { name: 'Profile picture' })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByText('Choose picture', { selector: 'button' }));
+    await expect.element(screen.getByText('Choose picture', { selector: 'button' })).toBeVisible();
+    expect(screen.queryByRole('img', { name: 'Selected avatar' })).toBeNull();
+  }
+);
 
 it.each([
   { width: 1280, height: 800 },
   { width: 360, height: 800 },
 ])(
   'shows source context around the crop and supports keyboard framing at $width pixels',
+  uiCompositionTests,
   async ({ width, height }) => {
     await page.viewport(width, height);
     await choose(await png());
@@ -226,42 +234,51 @@ it.each([
   }
 );
 
-it('keeps file-drag feedback across nested children, ignores text drags, and clears it on leave, drop, and reopening', async () => {
-  mount({ ...profile, pictureImportStatus: 'complete' });
-  await userEvent.click(page.getByRole('button', { name: 'Edit profile picture', exact: true }));
-  const dialog = screen.getByRole('dialog', { name: 'Profile picture' });
-  const picker = screen.getByText('Choose picture', { selector: 'button' });
-  const text = new DataTransfer();
-  text.setData('text/uri-list', 'https://example.test/picture.png');
-  dialog.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: text }));
-  expect(screen.queryByText('Drop to edit picture')).toBeNull();
-  const files = new DataTransfer();
-  files.items.add(await png());
-  dialog.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: files }));
-  await expect.element(page.getByText('Drop to edit picture', { exact: true })).toBeVisible();
-  picker.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: files }));
-  dialog.dispatchEvent(new DragEvent('dragleave', { bubbles: true, dataTransfer: files }));
-  expect(screen.getByText('Drop to edit picture')).toBeTruthy();
-  picker.dispatchEvent(new DragEvent('dragleave', { bubbles: true, dataTransfer: files }));
-  await expect.element(page.getByText('Drop an image here', { exact: true })).toBeVisible();
-  dialog.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: files }));
-  const dropping = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: files });
-  dialog.dispatchEvent(dropping);
-  expect(dropping.defaultPrevented).toBe(true);
-  await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
-  await userEvent.click(page.getByRole('button', { name: 'Back', exact: true }));
-  await expect.element(page.getByText('Drop an image here', { exact: true })).toBeVisible();
-  dialog.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: files }));
-  await userEvent.keyboard('{Escape}');
-  await userEvent.click(page.getByRole('button', { name: 'Edit profile picture', exact: true }));
-  await expect.element(page.getByText('Drop an image here', { exact: true })).toBeVisible();
-});
+it(
+  'keeps file-drag feedback across nested children, ignores text drags, and clears it on leave, drop, and reopening',
+  uiCompositionTests,
+  async () => {
+    mount({ ...profile, pictureImportStatus: 'complete' });
+    await userEvent.click(page.getByRole('button', { name: 'Edit profile picture', exact: true }));
+    const dialog = screen.getByRole('dialog', { name: 'Profile picture' });
+    const picker = screen.getByText('Choose picture', { selector: 'button' });
+    const text = new DataTransfer();
+    text.setData('text/uri-list', 'https://example.test/picture.png');
+    dialog.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: text }));
+    expect(screen.queryByText('Drop to edit picture')).toBeNull();
+    const files = new DataTransfer();
+    files.items.add(await png());
+    dialog.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: files }));
+    await expect.element(page.getByText('Drop to edit picture', { exact: true })).toBeVisible();
+    picker.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: files }));
+    dialog.dispatchEvent(new DragEvent('dragleave', { bubbles: true, dataTransfer: files }));
+    expect(screen.getByText('Drop to edit picture')).toBeTruthy();
+    picker.dispatchEvent(new DragEvent('dragleave', { bubbles: true, dataTransfer: files }));
+    await expect.element(page.getByText('Drop an image here', { exact: true })).toBeVisible();
+    dialog.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: files }));
+    const dropping = new DragEvent('drop', {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: files,
+    });
+    dialog.dispatchEvent(dropping);
+    expect(dropping.defaultPrevented).toBe(true);
+    await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
+    await userEvent.click(page.getByRole('button', { name: 'Back', exact: true }));
+    await expect.element(page.getByText('Drop an image here', { exact: true })).toBeVisible();
+    dialog.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: files }));
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(page.getByRole('button', { name: 'Edit profile picture', exact: true }));
+    await expect.element(page.getByText('Drop an image here', { exact: true })).toBeVisible();
+  }
+);
 
 it.each([
   { width: 1280, height: 800 },
   { width: 360, height: 640 },
 ])(
   'places wrapping initial-selection errors beside Retry and keeps exactly 16 pixels before actions at $width pixels',
+  uiCompositionTests,
   async ({ width, height }) => {
     await page.viewport(width, height);
     mount({ ...profile, pictureImportStatus: 'complete' });
@@ -303,6 +320,7 @@ it.each([
 
 it.each([1280, 360])(
   'keeps status spacing, reduced motion, and recovery readable at %s pixels',
+  uiCompositionTests,
   async (width) => {
     await page.viewport(width, 800);
     let finishProcessing!: (picture: Blob) => void;
@@ -420,7 +438,7 @@ it.each([1280, 360])(
   }
 );
 
-it('traps keyboard focus and restores the opener on close', async () => {
+it('traps keyboard focus and restores the opener on close', uiCompositionTests, async () => {
   await choose(await png());
   const close = page.getByRole('button', { name: 'Close', exact: true });
   await userEvent.click(close);
@@ -442,6 +460,7 @@ it.each([
   { width: 390, height: 844 },
 ])(
   'places quality feedback below Zoom and removes its layout space at $width pixels',
+  uiCompositionTests,
   async ({ width, height }) => {
     await page.viewport(width, height);
     await choose(await png(1024, 1024));
@@ -470,43 +489,51 @@ it.each([
   }
 );
 
-it('clamps native dragging without selecting the dialog title or file name', async () => {
-  await choose(await png());
-  const stage = crop().getBoundingClientRect();
-  expect(getComputedStyle(crop()).userSelect).toBe('none');
-  await userEvent.dragAndDrop(crop(), screen.getByRole('heading', { name: 'Profile picture' }));
-  expect(window.getSelection()?.toString()).toBe('');
-  await userEvent.click(page.getByRole('button', { name: 'Reset crop', exact: true }));
-  await userEvent.dragAndDrop(crop(), crop(), {
-    sourcePosition: { x: stage.width / 2, y: stage.height / 2 },
-    targetPosition: { x: stage.width - 2, y: stage.height / 2 },
-  });
-  expect(window.getSelection()?.toString()).toBe('');
-  await expect
-    .poll(() => image().getBoundingClientRect().x)
-    .toBeCloseTo(stage.x + stage.width * 0.125, -1);
-});
+it(
+  'clamps native dragging without selecting the dialog title or file name',
+  uiCompositionTests,
+  async () => {
+    await choose(await png());
+    const stage = crop().getBoundingClientRect();
+    expect(getComputedStyle(crop()).userSelect).toBe('none');
+    await userEvent.dragAndDrop(crop(), screen.getByRole('heading', { name: 'Profile picture' }));
+    expect(window.getSelection()?.toString()).toBe('');
+    await userEvent.click(page.getByRole('button', { name: 'Reset crop', exact: true }));
+    await userEvent.dragAndDrop(crop(), crop(), {
+      sourcePosition: { x: stage.width / 2, y: stage.height / 2 },
+      targetPosition: { x: stage.width - 2, y: stage.height / 2 },
+    });
+    expect(window.getSelection()?.toString()).toBe('');
+    await expect
+      .poll(() => image().getBoundingClientRect().x)
+      .toBeCloseTo(stage.x + stage.width * 0.125, -1);
+  }
+);
 
-it('zooms with the wheel and lets a bounded crop yield scrolling to the dialog', async () => {
-  await page.viewport(1280, 480);
-  await choose(await png());
-  const dialog = screen.getByRole('dialog', { name: 'Profile picture' });
-  expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
-  await userEvent.hover(crop());
-  const initialScroll = dialog.scrollTop;
-  await userEvent.wheel(crop(), { delta: { y: 80 } });
-  await expect.poll(() => dialog.scrollTop).toBeGreaterThan(initialScroll);
-  expect(zoom().value).toBe('1');
-  await userEvent.wheel(crop(), { delta: { y: -10000 } });
-  await expect.poll(() => zoom().value).toBe('6.25');
-  await userEvent.hover(crop());
-  const lowerScroll = dialog.scrollTop;
-  await userEvent.wheel(crop(), { delta: { y: -80 } });
-  await expect.poll(() => dialog.scrollTop).toBeLessThan(lowerScroll);
-  expect(zoom().value).toBe('6.25');
-});
+it(
+  'zooms with the wheel and lets a bounded crop yield scrolling to the dialog',
+  uiCompositionTests,
+  async () => {
+    await page.viewport(1280, 480);
+    await choose(await png());
+    const dialog = screen.getByRole('dialog', { name: 'Profile picture' });
+    expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
+    await userEvent.hover(crop());
+    const initialScroll = dialog.scrollTop;
+    await userEvent.wheel(crop(), { delta: { y: 80 } });
+    await expect.poll(() => dialog.scrollTop).toBeGreaterThan(initialScroll);
+    expect(zoom().value).toBe('1');
+    await userEvent.wheel(crop(), { delta: { y: -10000 } });
+    await expect.poll(() => zoom().value).toBe('6.25');
+    await userEvent.hover(crop());
+    const lowerScroll = dialog.scrollTop;
+    await userEvent.wheel(crop(), { delta: { y: -80 } });
+    await expect.poll(() => dialog.scrollTop).toBeLessThan(lowerScroll);
+    expect(zoom().value).toBe('6.25');
+  }
+);
 
-it('resizes the crop with a real two-finger pinch', async () => {
+it('resizes the crop with a real two-finger pinch', uiCompositionTests, async () => {
   await choose(await png(1024, 1024));
   const warning = 'This crop will be enlarged and may look pixelated.';
   expect(screen.queryByText(warning)).toBeNull();
@@ -547,7 +574,7 @@ it('resizes the crop with a real two-finger pinch', async () => {
   }
 });
 
-it('keeps the GIF preview playing after dragging and zooming', async () => {
+it('keeps the GIF preview playing after dragging and zooming', uiCompositionTests, async () => {
   const response = await fetch(new URL('../fixtures/profile-disposal.gif', import.meta.url));
   expect(response.ok).toBe(true);
   await choose(new File([await response.blob()], 'picture.gif', { type: 'image/gif' }));

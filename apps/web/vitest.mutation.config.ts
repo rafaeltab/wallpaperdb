@@ -14,6 +14,7 @@ export default defineWebConfig({
           environment: 'node',
           include: ['test/**/*.test.ts', 'test/**/*.test.tsx', 'src/**/*.test.ts'],
           exclude: ['test/**/*.dom.test.ts', 'test/**/*.dom.test.tsx'],
+          tagsFilter: ['boundary/unit'],
           retry: 0,
           maxWorkers: 1,
           maxConcurrency: 1,

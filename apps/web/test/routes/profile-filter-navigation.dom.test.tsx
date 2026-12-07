@@ -18,6 +18,7 @@ import { SearchBar } from '@/components/search-bar';
 import { parseBrowseSearch } from '@/features/browse';
 import { HomePage } from '@/routes/index';
 import { triggerIntersection } from '../setup';
+import { uiCompositionTests } from '../helpers/tags';
 
 function BrowseLayout() {
   const { isOpen, toggle } = useBrowseFilterPanel();
@@ -59,7 +60,7 @@ function renderBrowse(initialEntry: string) {
   return { router, view, queryClient };
 }
 
-describe('Profile filter navigation', () => {
+describe('Profile filter navigation', uiCompositionTests, () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('saves the displayed default color through the real route without changing the picker', async () => {

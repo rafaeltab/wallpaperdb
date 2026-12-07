@@ -4,8 +4,9 @@ import { createRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { MuuriGrid } from '../../src/MuuriGrid.js';
 import { MuuriItem } from '../../src/MuuriItem.js';
+import { componentTests } from '../helpers/tags.js';
 
-describe('removal around initial grid context publication', () => {
+describe('removal around initial grid context publication', componentTests, () => {
   it.each(['batched', 'settled'])(
     'should trigger layout animation after removing an item (%s)',
     async (publication) => {

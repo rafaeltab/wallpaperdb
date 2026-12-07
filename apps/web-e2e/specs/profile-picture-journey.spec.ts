@@ -10,6 +10,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fittingPicture } from "../fixtures/profile-fitting.ts";
 
 import { withDisposableOwner } from "../src/disposable-owner.ts";
+import { journeyTests } from "./tags.ts";
 
 test.use({ actionTimeout: 15000, storageState: { cookies: [], origins: [] } });
 
@@ -298,302 +299,310 @@ function profilePictureImage(page: Page) {
   return profilePicture(page).locator("img");
 }
 
-test("Profile picture upload reaches public delivery and removal retires the old URL", async ({
-  page,
-  browser,
-}) => {
-  test.setTimeout(120000);
-  await withDisposableOwner(process.env, async ({ email, password }) => {
-    const outgoing: Buffer[] = [];
-    // Base64 avoids Playwright validating and tracing each byte as a separate value.
-    await page.exposeFunction(
-      "observePictureUpload",
-      async (base64: string) => {
-        const picture = Buffer.from(base64, "base64");
-        outgoing.push(picture);
-        await writeFile(
-          test.info().outputPath(`processed-picture-${outgoing.length}.webp`),
-          picture,
-        );
-      },
-    );
-    await page.addInitScript(() => {
-      const send = window.fetch.bind(window);
-      window.fetch = async (input, options) => {
-        const url = input instanceof Request ? input.url : String(input);
-        if (
-          url.endsWith("/user/profile/me/picture") &&
-          options?.method === "PUT" &&
-          options.body instanceof FormData
-        ) {
-          const picture = options.body.get("picture");
-          if (picture instanceof Blob) {
-            const observe: (base64: string) => Promise<void> = Reflect.get(
-              window,
-              "observePictureUpload",
-            );
-            const dataUrl = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result));
-              reader.onerror = () => reject(reader.error);
-              reader.readAsDataURL(picture);
-            });
-            await observe(dataUrl.slice(dataUrl.indexOf(",") + 1));
+test(
+  "Profile picture upload reaches public delivery and removal retires the old URL",
+  journeyTests,
+  async ({ page, browser }) => {
+    test.setTimeout(120000);
+    await withDisposableOwner(process.env, async ({ email, password }) => {
+      const outgoing: Buffer[] = [];
+      // Base64 avoids Playwright validating and tracing each byte as a separate value.
+      await page.exposeFunction(
+        "observePictureUpload",
+        async (base64: string) => {
+          const picture = Buffer.from(base64, "base64");
+          outgoing.push(picture);
+          await writeFile(
+            test.info().outputPath(`processed-picture-${outgoing.length}.webp`),
+            picture,
+          );
+        },
+      );
+      await page.addInitScript(() => {
+        const send = window.fetch.bind(window);
+        window.fetch = async (input, options) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (
+            url.endsWith("/user/profile/me/picture") &&
+            options?.method === "PUT" &&
+            options.body instanceof FormData
+          ) {
+            const picture = options.body.get("picture");
+            if (picture instanceof Blob) {
+              const observe: (base64: string) => Promise<void> = Reflect.get(
+                window,
+                "observePictureUpload",
+              );
+              const dataUrl = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result));
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(picture);
+              });
+              await observe(dataUrl.slice(dataUrl.indexOf(",") + 1));
+            }
           }
-        }
-        return send(input, options);
-      };
-    });
-    const pageErrors: string[] = [];
-    page.on("pageerror", (error) => pageErrors.push(error.message));
-    await page.goto("/web/sign-in");
-    await page.getByTestId("sign-in-email-input").fill(email);
-    await page.getByTestId("sign-in-password-input").fill(password);
-    await page.getByTestId("sign-in-submit-button").click();
-    await expect(page).not.toHaveURL(/\/sign-in(?:\?|$)/);
+          return send(input, options);
+        };
+      });
+      const pageErrors: string[] = [];
+      page.on("pageerror", (error) => pageErrors.push(error.message));
+      await page.goto("/web/sign-in");
+      await page.getByTestId("sign-in-email-input").fill(email);
+      await page.getByTestId("sign-in-password-input").fill(password);
+      await page.getByTestId("sign-in-submit-button").click();
+      await expect(page).not.toHaveURL(/\/sign-in(?:\?|$)/);
 
-    await page.goto("/web/settings/profile");
-    await expect(
-      page.getByRole("button", { name: "Edit profile picture", exact: true }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Edit display name", exact: true })
-      .click();
-    const displayName = page.getByRole("textbox", {
-      name: "Display name",
-      exact: true,
-    });
-    const originalDisplayName = await displayName.inputValue();
-    await displayName.press("Escape");
-    await page
-      .getByRole("button", { name: "Edit biography", exact: true })
-      .click();
-    const biography = page.getByRole("textbox", {
-      name: "Biography Markdown",
-      exact: true,
-    });
-    const originalBiography = await biography.inputValue();
-    await biography.press("Escape");
-    const publicContext = await browser.newContext({
-      storageState: { cookies: [], origins: [] },
-    });
-    const journeyErrors: unknown[] = [];
-    try {
-      const publicPage = await publicContext.newPage();
-      publicPage.on("pageerror", (error) => pageErrors.push(error.message));
-      let uploads = 0;
-      page.on("request", (request) => {
-        if (
-          request.url().endsWith("/user/profile/me/picture") &&
-          request.method() === "PUT"
-        )
-          uploads++;
-      });
-      const policyResponse = page.waitForResponse(
-        (response) =>
-          response.url().endsWith("/user/profile/me/picture-policy") &&
-          response.request().method() === "GET",
-      );
-      const oriented = await fixture("profile-oriented.jpg", "image/jpeg");
-      const first = await uploadPicture(page, oriented, outgoing);
-      const effectivePolicyResponse = await policyResponse;
-      expect(effectivePolicyResponse.ok()).toBe(true);
-      const effectivePolicy = await effectivePolicyResponse.json();
-      const orientedPixels = await pixels(page, first.bytes, [
-        [64, 256],
-        [448, 256],
-        [0, 0],
-        [511, 511],
-      ]);
-      expect(orientedPixels).toMatchObject({
-        width: 512,
-        height: 512,
-        colorSpace: "srgb",
-      });
-      expect(orientedPixels.samples[0][2]).toBeGreaterThan(240);
-      expect(orientedPixels.samples[0][0]).toBeLessThan(15);
-      expect(orientedPixels.samples[1][0]).toBeGreaterThan(240);
-      expect(orientedPixels.samples[1][2]).toBeLessThan(15);
-      expect(
-        orientedPixels.samples.slice(2).map((sample) => sample[3]),
-      ).toEqual([255, 255]);
-      const fitting = await fittingPicture();
-      const fitted = await uploadPicture(page, fitting, outgoing);
-      expect((await animatedPixels(page, fitted.bytes)).frames).toHaveLength(
-        132,
-      );
-      expect(fitted.bytes.length).toBeLessThanOrEqual(
-        effectivePolicy.maxOutputBytes,
-      );
-      expect(fitted.profile).toMatchObject({
-        displayName: originalDisplayName,
-        biographyMarkdown: originalBiography,
-      });
-      await expect(profilePictureImage(page)).toHaveAttribute("src", /.+/);
-      const fittedUrl = await profilePictureImage(page).getAttribute("src");
-      if (!fittedUrl)
-        throw new Error("Accepted fitted picture has no public URL");
-      const fittedDelivery = await publicContext.request.get(
-        new URL(fittedUrl, page.url()).toString(),
-      );
-      expect(fittedDelivery.status()).toBe(200);
-      expect(await fittedDelivery.body()).toEqual(fitted.bytes);
-      const gif = await fixture("profile-disposal.gif", "image/gif");
-      const last = await uploadPicture(page, gif, outgoing, async (dialog) => {
-        await frameGifCrop(page, dialog);
-      });
-      await assertAnimation(page, last.bytes);
-      expect(uploads).toBe(3);
-      const saved = last.profile;
-      expect(saved).toMatchObject({
-        displayName: originalDisplayName,
-        biographyMarkdown: originalBiography,
-      });
-      expect(saved.pictureAssetId).toEqual(expect.any(String));
-      const image = profilePictureImage(page);
-      await expect
-        .poll(
-          () =>
-            image.evaluate((element) =>
-              element instanceof HTMLImageElement ? element.naturalWidth : 0,
-            ),
-          { timeout: 30000 },
-        )
-        .toBeGreaterThan(0);
-      const pictureUrl = await image.getAttribute("src");
-      if (!pictureUrl)
-        throw new Error("Saved Profile picture has no public URL");
-
+      await page.goto("/web/settings/profile");
+      await expect(
+        page.getByRole("button", { name: "Edit profile picture", exact: true }),
+      ).toBeVisible();
       await page
-        .getByRole("button", { name: "View profile", exact: true })
+        .getByRole("button", { name: "Edit display name", exact: true })
         .click();
-      const preview = page.getByRole("dialog", {
-        name: "Profile preview",
+      const displayName = page.getByRole("textbox", {
+        name: "Display name",
         exact: true,
       });
-      const profileHref = await preview
-        .getByRole("link", { name: "Open your profile" })
-        .getAttribute("href");
-      if (!profileHref) throw new Error("Profile preview has no public link");
-      await page.keyboard.press("Escape");
-      const publicUrl = new URL(profileHref, page.url()).toString();
-      const absolutePictureUrl = new URL(pictureUrl, page.url()).toString();
-      await expect
-        .poll(
-          async () => {
-            await publicPage.goto(publicUrl);
-            await expect(profilePicture(publicPage)).toBeVisible();
-            const src = await profilePictureImage(publicPage).evaluateAll(
-              ([image]) => image?.getAttribute("src") ?? null,
-            );
-            return src ? new URL(src, publicPage.url()).toString() : null;
-          },
-          { timeout: 30000 },
-        )
-        .toBe(absolutePictureUrl);
-      await expect
-        .poll(() =>
-          profilePictureImage(publicPage).evaluate((element) =>
-            element instanceof HTMLImageElement ? element.naturalWidth : 0,
-          ),
-        )
-        .toBeGreaterThan(0);
-
-      const publicImage = await publicContext.request.get(absolutePictureUrl);
-      expect(publicImage.status()).toBe(200);
-      expect(publicImage.headers()["content-type"]).toMatch(/^image\//);
-      expect(await publicImage.body()).toEqual(last.bytes);
-
-      await assertAnimation(publicPage, await publicImage.body());
-      const displayedColors = new Set<string>();
-      await expect
-        .poll(
-          async () => {
-            const displayed = profilePicture(publicPage);
-            const box = await displayed.boundingBox();
-            if (!box) return displayedColors.size;
-            const screenshot = await displayed.screenshot({
-              animations: "allow",
-            });
-            const sampled = await pixels(publicPage, screenshot, [
-              [Math.floor(box.width / 4), Math.floor(box.height / 2)],
-            ]);
-            const [red, green, blue] = sampled.samples[0];
-            if (red > 220 && green < 40 && blue < 40)
-              displayedColors.add("red");
-            if (green > 220 && red < 40 && blue < 40)
-              displayedColors.add("green");
-            if (red > 220 && green > 220 && blue > 220)
-              displayedColors.add("white");
-            if (red > 220 && green > 220 && blue < 40)
-              displayedColors.add("yellow");
-            return displayedColors.size;
-          },
-          {
-            timeout: 8000,
-            message:
-              "the delivered Profile picture displays distinct animation frames",
-          },
-        )
-        .toBeGreaterThanOrEqual(2);
-
-      await removePicture(page);
-      await expect.poll(() => profilePicture(page).textContent()).toMatch(/\S/);
-      await expect
-        .poll(
-          async () => {
-            return publicPage.evaluate(async (url) => {
-              const retired = await fetch(url, { cache: "no-store" });
-              return {
-                status: retired.status,
-                cache: retired.headers.get("cache-control"),
-              };
-            }, absolutePictureUrl);
-          },
-          {
-            message:
-              "retired pictures cannot be fetched by an anonymous client",
-            timeout: 30000,
-          },
-        )
-        .toEqual({ status: 404, cache: "no-store" });
-      await expect
-        .poll(
-          async () => {
-            await publicPage.goto(publicUrl);
-            return profilePicture(publicPage).textContent();
-          },
-          { timeout: 30000 },
-        )
-        .toMatch(/\S/);
-      expect(pageErrors).toEqual([]);
-    } catch (cause) {
-      journeyErrors.push(cause);
-    } finally {
-      test.setTimeout(test.info().timeout + 30000);
+      const originalDisplayName = await displayName.inputValue();
+      await displayName.press("Escape");
+      await page
+        .getByRole("button", { name: "Edit biography", exact: true })
+        .click();
+      const biography = page.getByRole("textbox", {
+        name: "Biography Markdown",
+        exact: true,
+      });
+      const originalBiography = await biography.inputValue();
+      await biography.press("Escape");
+      const publicContext = await browser.newContext({
+        storageState: { cookies: [], origins: [] },
+      });
+      const journeyErrors: unknown[] = [];
       try {
-        await page.goto("/web/settings/profile");
-        await expect(
-          page.getByRole("button", {
-            name: "Edit profile picture",
-            exact: true,
-          }),
-        ).toBeVisible();
+        const publicPage = await publicContext.newPage();
+        publicPage.on("pageerror", (error) => pageErrors.push(error.message));
+        let uploads = 0;
+        page.on("request", (request) => {
+          if (
+            request.url().endsWith("/user/profile/me/picture") &&
+            request.method() === "PUT"
+          )
+            uploads++;
+        });
+        const policyResponse = page.waitForResponse(
+          (response) =>
+            response.url().endsWith("/user/profile/me/picture-policy") &&
+            response.request().method() === "GET",
+        );
+        const oriented = await fixture("profile-oriented.jpg", "image/jpeg");
+        const first = await uploadPicture(page, oriented, outgoing);
+        const effectivePolicyResponse = await policyResponse;
+        expect(effectivePolicyResponse.ok()).toBe(true);
+        const effectivePolicy = await effectivePolicyResponse.json();
+        const orientedPixels = await pixels(page, first.bytes, [
+          [64, 256],
+          [448, 256],
+          [0, 0],
+          [511, 511],
+        ]);
+        expect(orientedPixels).toMatchObject({
+          width: 512,
+          height: 512,
+          colorSpace: "srgb",
+        });
+        expect(orientedPixels.samples[0][2]).toBeGreaterThan(240);
+        expect(orientedPixels.samples[0][0]).toBeLessThan(15);
+        expect(orientedPixels.samples[1][0]).toBeGreaterThan(240);
+        expect(orientedPixels.samples[1][2]).toBeLessThan(15);
+        expect(
+          orientedPixels.samples.slice(2).map((sample) => sample[3]),
+        ).toEqual([255, 255]);
+        const fitting = await fittingPicture();
+        const fitted = await uploadPicture(page, fitting, outgoing);
+        expect((await animatedPixels(page, fitted.bytes)).frames).toHaveLength(
+          132,
+        );
+        expect(fitted.bytes.length).toBeLessThanOrEqual(
+          effectivePolicy.maxOutputBytes,
+        );
+        expect(fitted.profile).toMatchObject({
+          displayName: originalDisplayName,
+          biographyMarkdown: originalBiography,
+        });
+        await expect(profilePictureImage(page)).toHaveAttribute("src", /.+/);
+        const fittedUrl = await profilePictureImage(page).getAttribute("src");
+        if (!fittedUrl)
+          throw new Error("Accepted fitted picture has no public URL");
+        const fittedDelivery = await publicContext.request.get(
+          new URL(fittedUrl, page.url()).toString(),
+        );
+        expect(fittedDelivery.status()).toBe(200);
+        expect(await fittedDelivery.body()).toEqual(fitted.bytes);
+        const gif = await fixture("profile-disposal.gif", "image/gif");
+        const last = await uploadPicture(
+          page,
+          gif,
+          outgoing,
+          async (dialog) => {
+            await frameGifCrop(page, dialog);
+          },
+        );
+        await assertAnimation(page, last.bytes);
+        expect(uploads).toBe(3);
+        const saved = last.profile;
+        expect(saved).toMatchObject({
+          displayName: originalDisplayName,
+          biographyMarkdown: originalBiography,
+        });
+        expect(saved.pictureAssetId).toEqual(expect.any(String));
+        const image = profilePictureImage(page);
+        await expect
+          .poll(
+            () =>
+              image.evaluate((element) =>
+                element instanceof HTMLImageElement ? element.naturalWidth : 0,
+              ),
+            { timeout: 30000 },
+          )
+          .toBeGreaterThan(0);
+        const pictureUrl = await image.getAttribute("src");
+        if (!pictureUrl)
+          throw new Error("Saved Profile picture has no public URL");
+
+        await page
+          .getByRole("button", { name: "View profile", exact: true })
+          .click();
+        const preview = page.getByRole("dialog", {
+          name: "Profile preview",
+          exact: true,
+        });
+        const profileHref = await preview
+          .getByRole("link", { name: "Open your profile" })
+          .getAttribute("href");
+        if (!profileHref) throw new Error("Profile preview has no public link");
+        await page.keyboard.press("Escape");
+        const publicUrl = new URL(profileHref, page.url()).toString();
+        const absolutePictureUrl = new URL(pictureUrl, page.url()).toString();
+        await expect
+          .poll(
+            async () => {
+              await publicPage.goto(publicUrl);
+              await expect(profilePicture(publicPage)).toBeVisible();
+              const src = await profilePictureImage(publicPage).evaluateAll(
+                ([image]) => image?.getAttribute("src") ?? null,
+              );
+              return src ? new URL(src, publicPage.url()).toString() : null;
+            },
+            { timeout: 30000 },
+          )
+          .toBe(absolutePictureUrl);
+        await expect
+          .poll(() =>
+            profilePictureImage(publicPage).evaluate((element) =>
+              element instanceof HTMLImageElement ? element.naturalWidth : 0,
+            ),
+          )
+          .toBeGreaterThan(0);
+
+        const publicImage = await publicContext.request.get(absolutePictureUrl);
+        expect(publicImage.status()).toBe(200);
+        expect(publicImage.headers()["content-type"]).toMatch(/^image\//);
+        expect(await publicImage.body()).toEqual(last.bytes);
+
+        await assertAnimation(publicPage, await publicImage.body());
+        const displayedColors = new Set<string>();
+        await expect
+          .poll(
+            async () => {
+              const displayed = profilePicture(publicPage);
+              const box = await displayed.boundingBox();
+              if (!box) return displayedColors.size;
+              const screenshot = await displayed.screenshot({
+                animations: "allow",
+              });
+              const sampled = await pixels(publicPage, screenshot, [
+                [Math.floor(box.width / 4), Math.floor(box.height / 2)],
+              ]);
+              const [red, green, blue] = sampled.samples[0];
+              if (red > 220 && green < 40 && blue < 40)
+                displayedColors.add("red");
+              if (green > 220 && red < 40 && blue < 40)
+                displayedColors.add("green");
+              if (red > 220 && green > 220 && blue > 220)
+                displayedColors.add("white");
+              if (red > 220 && green > 220 && blue < 40)
+                displayedColors.add("yellow");
+              return displayedColors.size;
+            },
+            {
+              timeout: 8000,
+              message:
+                "the delivered Profile picture displays distinct animation frames",
+            },
+          )
+          .toBeGreaterThanOrEqual(2);
+
         await removePicture(page);
-      } catch (cleanupError) {
-        journeyErrors.push(cleanupError);
+        await expect
+          .poll(() => profilePicture(page).textContent())
+          .toMatch(/\S/);
+        await expect
+          .poll(
+            async () => {
+              return publicPage.evaluate(async (url) => {
+                const retired = await fetch(url, { cache: "no-store" });
+                return {
+                  status: retired.status,
+                  cache: retired.headers.get("cache-control"),
+                };
+              }, absolutePictureUrl);
+            },
+            {
+              message:
+                "retired pictures cannot be fetched by an anonymous client",
+              timeout: 30000,
+            },
+          )
+          .toEqual({ status: 404, cache: "no-store" });
+        await expect
+          .poll(
+            async () => {
+              await publicPage.goto(publicUrl);
+              return profilePicture(publicPage).textContent();
+            },
+            { timeout: 30000 },
+          )
+          .toMatch(/\S/);
+        expect(pageErrors).toEqual([]);
+      } catch (cause) {
+        journeyErrors.push(cause);
+      } finally {
+        test.setTimeout(test.info().timeout + 30000);
+        try {
+          await page.goto("/web/settings/profile");
+          await expect(
+            page.getByRole("button", {
+              name: "Edit profile picture",
+              exact: true,
+            }),
+          ).toBeVisible();
+          await removePicture(page);
+        } catch (cleanupError) {
+          journeyErrors.push(cleanupError);
+        }
+        try {
+          await publicContext.close();
+        } catch (cleanupError) {
+          journeyErrors.push(cleanupError);
+        }
       }
-      try {
-        await publicContext.close();
-      } catch (cleanupError) {
-        journeyErrors.push(cleanupError);
-      }
-    }
-    if (journeyErrors.length === 1) throw journeyErrors[0];
-    if (journeyErrors.length > 1)
-      throw new AggregateError(
-        journeyErrors,
-        "Profile picture journey and cleanup failed.",
-      );
-  });
-});
+      if (journeyErrors.length === 1) throw journeyErrors[0];
+      if (journeyErrors.length > 1)
+        throw new AggregateError(
+          journeyErrors,
+          "Profile picture journey and cleanup failed.",
+        );
+    });
+  },
+);

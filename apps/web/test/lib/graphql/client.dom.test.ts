@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearTokenProvider, setTokenProvider } from '@/lib/auth/token-provider';
 import { graphqlClient } from '@/lib/graphql/client';
+import { drivenAdapterUnitTests } from '../../helpers/tags';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -15,7 +16,7 @@ function createGraphQLResponse(data: unknown) {
   };
 }
 
-describe('graphqlClient auth middleware', () => {
+describe('graphqlClient auth middleware', drivenAdapterUnitTests, () => {
   beforeEach(() => {
     mockFetch.mockReset();
   });

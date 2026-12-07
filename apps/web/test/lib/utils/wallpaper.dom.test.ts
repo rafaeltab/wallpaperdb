@@ -8,9 +8,10 @@ import {
   sortVariantsByQuality,
 } from '@/lib/utils/wallpaper';
 import type { Variant } from '@/lib/graphql/types';
+import { drivenAdapterUnitTests, functionalDetailTests } from '../../helpers/tags';
 
 describe('wallpaper utilities', () => {
-  describe('formatFileSize', () => {
+  describe('formatFileSize', functionalDetailTests, () => {
     it('formats bytes to B (< 1024)', () => {
       expect(formatFileSize(0)).toBe('0 B');
       expect(formatFileSize(100)).toBe('100 B');
@@ -52,7 +53,7 @@ describe('wallpaper utilities', () => {
     });
   });
 
-  describe('formatAspectRatio', () => {
+  describe('formatAspectRatio', functionalDetailTests, () => {
     it('formats common ratios to readable format (16:9)', () => {
       expect(formatAspectRatio(1.7777777777777777)).toBe('16:9');
       expect(formatAspectRatio(1.78)).toBe('16:9');
@@ -93,7 +94,7 @@ describe('wallpaper utilities', () => {
     });
   });
 
-  describe('formatDate', () => {
+  describe('formatDate', functionalDetailTests, () => {
     it('formats ISO date to readable format', () => {
       const isoDate = '2024-01-15T10:30:00.000Z';
       const formatted = formatDate(isoDate);
@@ -128,7 +129,7 @@ describe('wallpaper utilities', () => {
     });
   });
 
-  describe('truncateId', () => {
+  describe('truncateId', functionalDetailTests, () => {
     it('shows full ID if short (<= 15 chars)', () => {
       expect(truncateId('wlpr_123')).toBe('wlpr_123');
       expect(truncateId('short')).toBe('short');
@@ -162,7 +163,7 @@ describe('wallpaper utilities', () => {
     });
   });
 
-  describe('sortVariantsByQuality', () => {
+  describe('sortVariantsByQuality', functionalDetailTests, () => {
     const createVariant = (width: number, height: number, format = 'image/jpeg'): Variant => ({
       width,
       height,
@@ -249,7 +250,7 @@ describe('wallpaper utilities', () => {
     });
   });
 
-  describe('downloadVariant', () => {
+  describe('downloadVariant', drivenAdapterUnitTests, () => {
     let mockCache: {
       match: ReturnType<typeof vi.fn>;
       put: ReturnType<typeof vi.fn>;

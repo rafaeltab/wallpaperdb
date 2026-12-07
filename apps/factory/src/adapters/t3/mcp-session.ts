@@ -17,11 +17,22 @@ export interface IssuedMcpSession {
   expiresAt: number;
 }
 
-/** Credentials, response bodies and CLI output never enter this error or its cause. */
+/**
+ * Credentials, response bodies and CLI output never enter this error or its cause. The detail is
+ * limited to an HTTP status, an exit code or an error class name.
+ */
 export class McpSessionIssueFailed extends Error {
-  constructor(readonly step: string) {
-    super(`Unable to issue a T3 MCP session (${step})`);
+  constructor(
+    readonly step: string,
+    readonly detail?: string
+  ) {
+    super(`Unable to issue a T3 MCP session (${step}${detail ? `: ${detail}` : ''})`);
   }
+}
+function safeDetail(error: unknown) {
+  if (!(error instanceof Error)) return undefined;
+  const code = 'code' in error ? error.code : undefined;
+  return typeof code === 'number' ? `exit code ${code}` : error.name;
 }
 class RejectedClient extends Error {}
 
@@ -36,6 +47,8 @@ const scopes = [
 const registered = z.object({ client_id: z.string().min(1) });
 const pairing = z.object({ id: z.string().min(1), credential: z.string().min(1) });
 const decision = z.object({ redirectTo: z.string().url() });
+// T3 reports an unregistered client id with this approval error.
+const unknownClient = z.object({ message: z.string().regex(/unknown app/) });
 const token = z.object({
   access_token: z.string().min(1),
   token_type: z.literal('Bearer'),
@@ -71,8 +84,11 @@ export function t3McpSessionIssuer(config: {
       return await run();
     } catch (error) {
       if (error instanceof RejectedClient || error instanceof McpSessionIssueFailed) throw error;
-      throw new McpSessionIssueFailed(name);
+      throw new McpSessionIssueFailed(name, safeDetail(error));
     }
+  };
+  const expect = (name: string, actual: number, expected: number) => {
+    if (actual !== expected) throw new McpSessionIssueFailed(name, `HTTP ${actual}`);
   };
   const register = () =>
     step('register', async () => {
@@ -81,7 +97,7 @@ export function t3McpSessionIssuer(config: {
         redirect_uris: [callback],
         token_endpoint_auth_method: 'none',
       });
-      if (result.status !== 201) throw new McpSessionIssueFailed('register');
+      expect('register', result.status, 201);
       return registered.parse(result.body).client_id;
     });
   const mintPairing = () =>
@@ -132,16 +148,23 @@ export function t3McpSessionIssuer(config: {
           authorization,
           decision: { _tag: 'pairing-code', access, code: code.credential },
         });
-        if (result.status === 400) throw new RejectedClient();
-        if (result.status !== 200) throw new McpSessionIssueFailed('approval');
-        consumed = true;
+        if (result.status === 400 && unknownClient.safeParse(result.body).success)
+          throw new RejectedClient();
+        expect('approval', result.status, 200);
         const redirect = new URL(decision.parse(result.body).redirectTo);
+        const approvedCode = redirect.searchParams.get('code');
+        // An error redirect leaves the pairing code unused, so it is still revoked.
         if (
           `${redirect.origin}${redirect.pathname}` !== callback ||
-          redirect.searchParams.get('state') !== authorization.state
+          redirect.searchParams.get('state') !== authorization.state ||
+          !approvedCode
         )
-          throw new McpSessionIssueFailed('approval');
-        return z.string().min(1).parse(redirect.searchParams.get('code'));
+          throw new McpSessionIssueFailed(
+            'approval',
+            redirect.searchParams.get('error') ?? undefined
+          );
+        consumed = true;
+        return approvedCode;
       });
       return await step('token', async () => {
         const result = await post(
@@ -156,7 +179,7 @@ export function t3McpSessionIssuer(config: {
           },
           true
         );
-        if (result.status !== 200) throw new McpSessionIssueFailed('token');
+        expect('token', result.status, 200);
         const issued = token.parse(result.body);
         const granted = issued.scope.split(' ');
         if (!scopes.every((scope) => granted.includes(scope)))
@@ -167,13 +190,10 @@ export function t3McpSessionIssuer(config: {
       if (!consumed) await revokePairing(code.id);
     }
   };
-  const revoke = async (value: string) => {
-    try {
-      await post('/oauth/mcp/revoke', { token: value }, true);
-    } catch {
-      throw new McpSessionIssueFailed('revoke');
-    }
-  };
+  const revoke = (value: string) =>
+    step('revoke', async () => {
+      expect('revoke', (await post('/oauth/mcp/revoke', { token: value }, true)).status, 200);
+    });
   const verifyCeiling = (value: string) =>
     step('verify', async () => {
       const raw = await command(
@@ -187,18 +207,25 @@ export function t3McpSessionIssuer(config: {
       if (capabilities.parse(JSON.parse(raw)).structuredContent.runtimeMode !== access)
         throw new McpSessionIssueFailed('verify');
     });
+  // A client registered during a failed attempt is reused by the next one.
+  let registeredClient: string | undefined;
+  const registerOnce = async () => {
+    registeredClient = await register();
+    return registeredClient;
+  };
   return {
     revoke,
     async issue(retained) {
-      let clientId = retained ?? (await register());
+      const reused = retained ?? registeredClient;
+      let clientId = reused ?? (await registerOnce());
       let issued: z.infer<typeof token>;
       try {
         issued = await authorize(clientId);
       } catch (error) {
         // An unknown or forgotten client is registered again once.
-        if (!(error instanceof RejectedClient) || !retained)
+        if (!(error instanceof RejectedClient) || !reused)
           throw error instanceof RejectedClient ? new McpSessionIssueFailed('approval') : error;
-        clientId = await register();
+        clientId = await registerOnce();
         issued = await authorize(clientId).catch((retry: unknown) => {
           throw retry instanceof RejectedClient ? new McpSessionIssueFailed('approval') : retry;
         });

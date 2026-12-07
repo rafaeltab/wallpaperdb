@@ -41,7 +41,13 @@ export async function mcpCall(
   } catch (error) {
     if (mcpHttpStatus(error) !== '401') throw error;
     // A revoked or expired session recovers through one reissue before the call fails.
-    const replacement = await credential.rejected(authorization, signal).catch(() => undefined);
+    const replacement = await credential
+      .rejected(authorization, signal)
+      .catch((reason: unknown) => {
+        // A caller that stops waiting does not show that the credential failed.
+        if (signal?.aborted) throw reason;
+        return undefined;
+      });
     if (!replacement) {
       credential.observed(false);
       throw error;

@@ -25,11 +25,16 @@ export default async function setup(project: TestProject) {
     }
     return started;
   };
-  const pending = Symbol('pending');
+  const pending: unique symbol = Symbol('pending');
   const server = createServer((_request, response) => {
     // Answer within seconds so a slow pull never meets a client response timeout.
-    Promise.race([start(), delay(5_000, pending)]).then(
+    const waiting = new AbortController();
+    Promise.race([
+      start(),
+      delay(5_000, pending, { signal: waiting.signal }).catch((): typeof pending => pending),
+    ]).then(
       (container) => {
+        waiting.abort();
         if (container === pending) {
           response.statusCode = 202;
           response.end();
@@ -45,6 +50,7 @@ export default async function setup(project: TestProject) {
         );
       },
       (error: unknown) => {
+        waiting.abort();
         response.statusCode = 500;
         response.end(error instanceof Error ? (error.stack ?? error.message) : String(error));
       }

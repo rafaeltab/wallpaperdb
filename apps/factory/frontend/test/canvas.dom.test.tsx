@@ -405,11 +405,16 @@ it('uses the selected catalog model choices and keeps them when saving a custom 
   const { user, commands } = await openExecutionSettings({
     execution: { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: null },
     executionCatalog: {
-      models: [
-        { id: 'gpt-6.1-sol', efforts: ['minimal'], modes: ['standard'] },
-        { id: 'gpt-6.1-astra', efforts: ['low', 'high'], modes: ['standard', 'fast'] },
+      providers: [
+        {
+          id: 'codex',
+          models: [
+            { id: 'gpt-6.1-sol', efforts: ['minimal'], modes: ['standard'] },
+            { id: 'gpt-6.1-astra', efforts: ['low', 'high'], modes: ['standard', 'fast'] },
+          ],
+          permissionLevels: ['auto', 'full-access'],
+        },
       ],
-      permissionLevels: ['auto', 'full-access'],
     },
   });
   const model = screen.getByRole<HTMLInputElement>('combobox', { name: 'Model' });
@@ -448,8 +453,13 @@ it('retains unavailable execution choices for a known model until they are clear
   const { user, commands } = await openExecutionSettings({
     execution: { model: 'known-model', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
     executionCatalog: {
-      models: [{ id: 'known-model', efforts: ['medium', 'low'], modes: ['standard'] }],
-      permissionLevels: ['approval-required'],
+      providers: [
+        {
+          id: 'codex',
+          models: [{ id: 'known-model', efforts: ['medium', 'low'], modes: ['standard'] }],
+          permissionLevels: ['approval-required'],
+        },
+      ],
     },
   });
   const effort = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Reasoning effort' });
@@ -477,6 +487,107 @@ it('retains unavailable execution choices for a known model until they are clear
       },
     },
   ]);
+});
+
+it('switches to Claude choices and saves the Claude provider with ultracode', async () => {
+  const { user, commands } = await openExecutionSettings({
+    execution: { model: 'gpt-6.1-sol', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
+    executionCatalog: {
+      providers: [
+        {
+          id: 'codex',
+          models: [{ id: 'gpt-6.1-sol', efforts: ['high'], modes: ['standard', 'fast'] }],
+          permissionLevels: ['auto', 'full-access'],
+        },
+        {
+          id: 'claudeAgent',
+          models: [
+            {
+              id: 'claude-opus-5-5',
+              efforts: ['max', 'ultrathink'],
+              modes: ['standard', 'fast'],
+              ultracode: true,
+            },
+            { id: 'claude-sonnet-5-5', efforts: ['high'], modes: [] },
+          ],
+          permissionLevels: ['approval-required', 'auto'],
+        },
+      ],
+    },
+  });
+  const execution = within(screen.getByRole('group', { name: 'Execution settings' }));
+  const provider = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Provider' });
+  expect(Array.from(provider.options, (option) => option.textContent)).toEqual([
+    'Codex',
+    'Claude',
+  ]);
+  expect(execution.queryByRole('combobox', { name: 'Ultracode' })).toBeNull();
+  await user.selectOptions(provider, 'Claude');
+  const model = execution.getByRole<HTMLInputElement>('combobox', { name: 'Model' });
+  expect(model.value).toBe('claude-opus-5-5');
+  expect(Array.from(model.list?.options ?? [], (option) => option.value)).toEqual([
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+  ]);
+  const effort = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Reasoning effort' });
+  const mode = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Execution mode' });
+  const ultracode = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Ultracode' });
+  const permission = execution.getByRole<HTMLSelectElement>('combobox', {
+    name: 'Permission level',
+  });
+  expect([effort.value, mode.value, ultracode.value, permission.value]).toEqual([
+    '',
+    '',
+    '',
+    'auto',
+  ]);
+  await user.selectOptions(effort, 'ultrathink');
+  await user.selectOptions(mode, 'Fast');
+  await user.selectOptions(ultracode, 'On');
+  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+  await screen.findByText('Command succeeded');
+  expect(commands).toMatchObject([
+    {
+      kind: 'configure',
+      payload: {
+        execution: {
+          provider: 'claudeAgent',
+          model: 'claude-opus-5-5',
+          effort: 'ultrathink',
+          mode: 'fast',
+          ultracode: true,
+          permissionLevel: 'auto',
+        },
+      },
+    },
+  ]);
+});
+
+it('marks a saved provider that T3 no longer offers as unavailable', async () => {
+  await openExecutionSettings({
+    execution: {
+      provider: 'claudeAgent',
+      model: 'claude-opus-5-5',
+      effort: null,
+      mode: null,
+      ultracode: false,
+      permissionLevel: null,
+    },
+    executionCatalog: {
+      providers: [
+        {
+          id: 'codex',
+          models: [{ id: 'gpt-6.1-sol', efforts: [], modes: [] }],
+          permissionLevels: ['auto'],
+        },
+      ],
+    },
+  });
+  const execution = within(screen.getByRole('group', { name: 'Execution settings' }));
+  const provider = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Provider' });
+  expect(provider.selectedOptions[0].textContent).toBe('Claude (unavailable)');
+  const ultracode = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Ultracode' });
+  expect(ultracode.selectedOptions[0].textContent).toBe('off (verify on save)');
 });
 
 it('keeps scheduling editable when execution choices are unavailable', async () => {

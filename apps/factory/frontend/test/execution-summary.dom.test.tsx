@@ -20,24 +20,24 @@ it('distinguishes missing execution details from a captured request for inherite
   const view = render(<ExecutionSummary settings={undefined} />);
   expect(
     screen.getByText(
-      'Captured model: Unknown. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
+      'Captured provider: Unknown. Model: Unknown. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
     )
   ).toBeDefined();
   expect(
     screen.getByText(
-      'Observed model: Unknown. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
+      'Observed provider: Unknown. Model: Unknown. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
     )
   ).toBeDefined();
 
   view.rerender(<ExecutionSummary settings={inheritedSettings} observedModel="legacy-model" />);
   expect(
     screen.getByText(
-      'Captured model: captured-model. Effort: Inherited/default. Mode: Inherited/default. Permission level: Inherited/default.'
+      'Captured provider: Codex. Model: captured-model. Effort: Inherited/default. Mode: Inherited/default. Permission level: Inherited/default.'
     )
   ).toBeDefined();
   expect(
     screen.getByText(
-      'Observed model: legacy-model. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
+      'Observed provider: Unknown. Model: legacy-model. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
     )
   ).toBeDefined();
 });
@@ -70,13 +70,47 @@ it.each([
     );
     expect(
       screen.getByText(
-        'Captured model: captured-model. Effort: low. Mode: fast. Permission level: Approval required.'
+        'Captured provider: Codex. Model: captured-model. Effort: low. Mode: fast. Permission level: Approval required.'
       )
     ).toBeDefined();
     expect(
       screen.getByText(
-        `Observed model: observed-model. Effort: ${effortLabel}. Mode: ${modeLabel}. Permission level: provider-permission.`
+        `Observed provider: Codex. Model: observed-model. Effort: ${effortLabel}. Mode: ${modeLabel}. Permission level: provider-permission.`
       )
     ).toBeDefined();
   }
 );
+
+it('shows Claude fast mode and ultracode for captured and reported execution', () => {
+  render(
+    <ExecutionSummary
+      settings={{
+        provider: 'claudeAgent',
+        model: 'claude-opus-5-5',
+        effort: 'max',
+        mode: 'fast',
+        ultracode: true,
+        permissionLevel: 'auto',
+      }}
+      observed={{
+        provider: 'claudeAgent',
+        model: 'claude-opus-5-5',
+        effort: 'max',
+        serviceTier: null,
+        fastMode: false,
+        ultracode: null,
+        permissionLevel: 'auto',
+      }}
+    />
+  );
+  expect(
+    screen.getByText(
+      'Captured provider: Claude. Model: claude-opus-5-5. Effort: max. Mode: fast. Ultracode: On. Permission level: Automatic within sandbox.'
+    )
+  ).toBeDefined();
+  expect(
+    screen.getByText(
+      'Observed provider: Claude. Model: claude-opus-5-5. Effort: max. Mode: Standard. Ultracode: Inherited/default (effective value unknown). Permission level: auto.'
+    )
+  ).toBeDefined();
+});

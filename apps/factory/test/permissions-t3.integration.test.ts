@@ -49,6 +49,17 @@ it('uses the configured T3 MCP credential and distinguishes auth rejection from 
     ).toEqual({
       't3-orchestration': 'unverified',
     });
+    for (const runtimeMode of ['auto-accept-edits', 'auto', 'full-access']) {
+      const operating = await host.nodeCommand(
+        `t3-${runtimeMode}`,
+        `
+      console.log(JSON.stringify({ structuredContent: { runtimeMode: '${runtimeMode}', providers: [] } }));
+    `
+      );
+      expect(
+        await Effect.runPromise(t3PermissionObservations({ ...configuration, binary: operating }))
+      ).toEqual({ 't3-orchestration': 'granted' });
+    }
   } finally {
     await host.cleanup();
   }

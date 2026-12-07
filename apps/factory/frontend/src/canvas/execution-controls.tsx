@@ -14,6 +14,11 @@ const permissionLabels = {
   'full-access': 'Full access without approvals',
 };
 const inherited = 'Inherited/default';
+type Provider = NonNullable<Settings['provider']>;
+const providerLabels: Record<Provider, string> = { codex: 'Codex', claudeAgent: 'Claude' };
+const providerLabel = (provider: string) => providerLabels[provider as Provider] ?? provider;
+const ultracodeLabel = (value: boolean | null | undefined) =>
+  value == null ? inherited : value ? 'On' : 'Off';
 
 export function ExecutionControls({
   settings,
@@ -25,9 +30,26 @@ export function ExecutionControls({
   change: (settings: Settings) => void;
 }) {
   const modelChoicesId = useId();
-  const model = catalog?.models.find((m) => m.id === settings.model);
+  const providerId = settings.provider ?? 'codex';
+  const provider = catalog?.providers.find((p) => p.id === providerId);
+  const model = provider?.models.find((m) => m.id === settings.model);
   const disabled = !catalog;
   const modelUnavailableReason = model ? 'unavailable' : 'verify on save';
+  const selectProvider = (id: string) => {
+    const next = catalog?.providers.find((p) => p.id === id);
+    if (!next) return;
+    change({
+      provider: next.id,
+      model: next.models[0]?.id ?? '',
+      effort: null,
+      mode: null,
+      ...(next.id === 'claudeAgent' ? { ultracode: null } : {}),
+      permissionLevel:
+        settings.permissionLevel && next.permissionLevels.includes(settings.permissionLevel)
+          ? settings.permissionLevel
+          : null,
+    });
+  };
   return (
     <fieldset>
       <legend>Execution settings</legend>
@@ -37,6 +59,24 @@ export function ExecutionControls({
           be saved.
         </p>
       )}
+      <label>
+        Provider
+        <select
+          aria-label="Provider"
+          disabled={disabled}
+          value={providerId}
+          onChange={(event) => selectProvider(event.target.value)}
+        >
+          {!provider && (
+            <option value={providerId}>{providerLabel(providerId)} (unavailable)</option>
+          )}
+          {catalog?.providers.map((p) => (
+            <option key={p.id} value={p.id}>
+              {providerLabel(p.id)}
+            </option>
+          ))}
+        </select>
+      </label>
       <label>
         Model
         <input
@@ -49,7 +89,7 @@ export function ExecutionControls({
           onChange={(e) => change({ ...settings, model: e.target.value })}
         />
         <datalist id={modelChoicesId}>
-          {catalog?.models.map((m) => (
+          {provider?.models.map((m) => (
             <option key={m.id} value={m.id} />
           ))}
         </datalist>
@@ -80,23 +120,36 @@ export function ExecutionControls({
           })
         }
       />
+      {(providerId === 'claudeAgent' || settings.ultracode != null) && (
+        <ExecutionSelect
+          label="Ultracode"
+          disabled={disabled}
+          value={settings.ultracode == null ? null : settings.ultracode ? 'on' : 'off'}
+          choices={model?.ultracode ? (['on', 'off'] as const) : []}
+          unavailableReason={modelUnavailableReason}
+          labelChoice={(value) => (value === 'on' ? 'On' : 'Off')}
+          onChange={(value) =>
+            change({ ...settings, ultracode: value === '' ? null : value === 'on' })
+          }
+        />
+      )}
       <ExecutionSelect
         label="Permission level"
         disabled={disabled}
         value={settings.permissionLevel}
-        choices={catalog?.permissionLevels}
+        choices={provider?.permissionLevels}
         unavailableReason="unavailable"
         labelChoice={(level) => permissionLabels[level]}
         onChange={(value) =>
           change({
             ...settings,
-            permissionLevel: catalog?.permissionLevels.find((level) => level === value) ?? null,
+            permissionLevel: provider?.permissionLevels.find((level) => level === value) ?? null,
           })
         }
       />
       <p>
-        Fast requests priority processing, independently of reasoning effort. Inherited values use
-        T3 defaults.
+        Fast requests Codex priority service or Claude fast mode, independently of reasoning
+        effort. Ultracode is a Claude option. Inherited values use T3 defaults.
       </p>
       <p>
         Permissions control file and command access and approval prompts. T3 restrictions still
@@ -153,22 +206,28 @@ function ExecutionSelect<Choice extends string>({
 }
 
 type ObservedExecution = {
+  provider?: string;
   model: string;
   effort: string | null;
   serviceTier: string | null;
+  fastMode?: boolean | null;
+  ultracode?: boolean | null;
   permissionLevel: string;
 };
 
 type ExecutionLabels = {
+  provider: string;
   model: string;
   effort: string;
   mode: string;
+  ultracode?: string;
   permissionLevel: string;
 };
 
 const unknown = 'Unknown';
 const effectiveUnknown = 'Inherited/default (effective value unknown)';
 const unknownExecution: ExecutionLabels = {
+  provider: unknown,
   model: unknown,
   effort: unknown,
   mode: unknown,
@@ -195,7 +254,8 @@ export function ExecutionSummary({
 function ExecutionSummaryRow({ label, labels }: { label: string; labels: ExecutionLabels }) {
   return (
     <p>
-      {label} model: {labels.model}. Effort: {labels.effort}. Mode: {labels.mode}. Permission level:{' '}
+      {label} provider: {labels.provider}. Model: {labels.model}. Effort: {labels.effort}. Mode:{' '}
+      {labels.mode}.{labels.ultracode ? ` Ultracode: ${labels.ultracode}.` : ''} Permission level:{' '}
       {labels.permissionLevel}.
     </p>
   );
@@ -203,10 +263,13 @@ function ExecutionSummaryRow({ label, labels }: { label: string; labels: Executi
 
 function capturedLabels(settings: Settings | undefined): ExecutionLabels {
   if (!settings) return unknownExecution;
+  const provider = settings.provider ?? 'codex';
   return {
+    provider: providerLabel(provider),
     model: settings.model ?? unknown,
     effort: settings.effort ?? inherited,
     mode: settings.mode ?? inherited,
+    ...(provider === 'claudeAgent' ? { ultracode: ultracodeLabel(settings.ultracode) } : {}),
     permissionLevel: settings.permissionLevel
       ? permissionLabels[settings.permissionLevel]
       : inherited,
@@ -219,12 +282,29 @@ function observedLabels(
 ): ExecutionLabels {
   const model = observed?.model ?? observedModel ?? unknown;
   if (!observed) return { ...unknownExecution, model };
+  // Observations recorded before provider selection were always Codex.
+  const provider = observed.provider ?? 'codex';
   return {
+    provider: providerLabel(provider),
     model,
     effort: observed.effort ?? effectiveUnknown,
-    mode: observedModeLabel(observed.serviceTier),
+    mode:
+      observed.fastMode === undefined
+        ? observedModeLabel(observed.serviceTier)
+        : observedFastModeLabel(observed.fastMode),
+    ...(observed.ultracode === undefined
+      ? {}
+      : {
+          ultracode:
+            observed.ultracode === null ? effectiveUnknown : ultracodeLabel(observed.ultracode),
+        }),
     permissionLevel: observed.permissionLevel ?? unknown,
   };
+}
+
+function observedFastModeLabel(fastMode: boolean | null) {
+  if (fastMode === null) return effectiveUnknown;
+  return fastMode ? 'Fast' : 'Standard';
 }
 
 function observedModeLabel(tier: string | null) {

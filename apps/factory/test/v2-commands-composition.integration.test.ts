@@ -469,7 +469,12 @@ it('saves execution controls through HTTP, reloads them after restart and launch
           expect(board.meta.factory).toMatchObject({
             execution,
             executionCatalog: {
-              models: expect.arrayContaining([expect.objectContaining({ id: 'gpt-6.2-sol' })]),
+              providers: [
+                expect.objectContaining({
+                  id: 'codex',
+                  models: expect.arrayContaining([expect.objectContaining({ id: 'gpt-6.2-sol' })]),
+                }),
+              ],
             },
           });
         },

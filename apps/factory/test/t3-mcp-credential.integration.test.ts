@@ -267,3 +267,21 @@ process.exit(1);
   expect(await authorization.current()).toBe('Bearer token-2');
   expect(authorization.health()).toEqual({ state: 'ok' });
 });
+
+it('handles a failed reissue for a caller that already stopped waiting', async () => {
+  const unhandled: unknown[] = [];
+  const record = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', record);
+  try {
+    const running = credential();
+    await running.current();
+    now += 60000;
+    failIssue = true;
+    await expect(running.rejected('Bearer token-1', AbortSignal.abort())).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(unhandled).toEqual([]);
+    expect(issued).toHaveLength(2);
+  } finally {
+    process.off('unhandledRejection', record);
+  }
+});

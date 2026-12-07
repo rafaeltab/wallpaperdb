@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { command, resolveExecutable, type Executable } from '../../platform/index.js';
 
+/** Wait before reissuing through a new runtime after a failed attempt. */
+const retryAfter = 60000;
 const session = z.object({
   sessionId: z.string().min(1),
   token: z.string().min(1),
@@ -24,6 +26,7 @@ export function t3ObserverCredential(config: {
 }) {
   const now = config.now ?? Date.now;
   let pending: Promise<{ token: string; expiresAt: number; replaced: AbortSignal }> | undefined;
+  let reissueFailed: { binary: string; at: number } | undefined;
   let activeToken: string | undefined;
   let replacement = new AbortController();
   const file = join(config.directory, 'session');
@@ -69,6 +72,10 @@ export function t3ObserverCredential(config: {
       throw error;
     }
     if (reusable?.binary === binary) return reuse(reusable);
+    // After a runtime change, a failed reissue keeps the valid session and waits before
+    // trying the new binary again instead of issuing on every observer call.
+    if (reusable && reissueFailed?.binary === binary && now() - reissueFailed.at < retryAfter)
+      return reuse(reusable);
     let issued: z.infer<typeof session>;
     try {
       issued = session.parse(
@@ -95,8 +102,13 @@ export function t3ObserverCredential(config: {
       );
     } catch {
       // Child-process output and malformed credential JSON must never enter telemetry.
-      throw new Error('Unable to provision a read-only T3 observer session');
+      const failure = new Error('Unable to provision a read-only T3 observer session');
+      if (!reusable) throw failure;
+      reissueFailed = { binary, at: now() };
+      config.report(failure);
+      return reuse(reusable);
     }
+    reissueFailed = undefined;
     const temporary = join(config.directory, `.session-${randomUUID()}`);
     try {
       const descriptor = await open(temporary, 'wx', 0o600);

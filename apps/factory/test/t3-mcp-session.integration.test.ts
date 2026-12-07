@@ -4,7 +4,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { McpSessionIssueFailed, t3McpSessionIssuer } from '../src/adapters/t3/index.js';
+import {
+  McpSessionIssueFailed,
+  T3RuntimeUnavailable,
+  t3McpSessionIssuer,
+} from '../src/adapters/t3/index.js';
 
 type Request = { path: string; body: Record<string, unknown> };
 let directory: string;
@@ -108,6 +112,7 @@ else process.exit(1);
     { mode: 0o700 }
   );
   return {
+    binary,
     issuer: t3McpSessionIssuer({ binary, project: directory, endpoint, now: () => 1000 }),
     calls: async () =>
       (await readFile(calls, 'utf8'))
@@ -230,4 +235,27 @@ it('reports a narrower session that T3 does not confirm revoking', async () => {
   expect(failure).toMatchObject({ step: 'verify', detail: 'unrevoked session' });
   expect((failure as Error).cause).toMatchObject({ step: 'verify' });
   expect(String(failure)).not.toMatch(/issued-token|PAIRING-SECRET/);
+});
+
+it('issues through the T3 runtime active at each call and reports an unavailable runtime as is', async () => {
+  const t3 = await fakeT3();
+  const unavailable = new T3RuntimeUnavailable('state-missing', '/t3/runtime/service-state.json');
+  let active: string | undefined;
+  const issuer = t3McpSessionIssuer({
+    binary: async () => {
+      if (!active) throw unavailable;
+      return active;
+    },
+    project: directory,
+    endpoint,
+    now: () => 1000,
+  });
+
+  await expect(issuer.issue(undefined)).rejects.toBe(unavailable);
+  active = t3.binary;
+  expect(await issuer.issue(undefined)).toMatchObject({ token: 'issued-token' });
+  expect((await t3.calls()).map((call) => call.args.slice(0, 3).join(' '))).toEqual([
+    'auth pairing create',
+    'acp-mcp-call orchestrator_capabilities {}',
+  ]);
 });

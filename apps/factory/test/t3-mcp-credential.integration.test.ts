@@ -4,25 +4,27 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { Effect } from 'effect';
 import {
+  T3RuntimeUnavailable,
   managedMcpAuthorization,
   t3PermissionObservations,
   type McpAuthorization,
   type McpSessionIssuer,
 } from '../src/adapters/t3/index.js';
-import { factoryServer } from '../src/http/index.js';
+import { factoryServer, type RuntimeHealth } from '../src/http/index.js';
 
 const day = 86400000;
 let directory: string;
 let now: number;
 let issued: { clientId: string | undefined }[];
 let revoked: string[];
-let failIssue: boolean;
+let failIssue: boolean | Error;
 let reports: unknown[];
 
 const issuer: McpSessionIssuer = {
   async issue(clientId) {
     issued.push({ clientId });
-    if (failIssue) throw new Error('controlled issue failure');
+    if (failIssue)
+      throw failIssue instanceof Error ? failIssue : new Error('controlled issue failure');
     return {
       clientId: clientId ?? 'client-1',
       token: `token-${issued.length}`,
@@ -101,6 +103,19 @@ it('backs off after an issue failure and reports it without the cause reaching c
   expect(running.health()).toEqual({ state: 'ok' });
 });
 
+it('backs off without reporting MCP authentication failing while the T3 runtime is unavailable', async () => {
+  failIssue = new T3RuntimeUnavailable('state-missing', '/t3/runtime/service-state.json');
+  const running = credential();
+  await expect(running.current()).rejects.toThrow('Unable to provision a T3 MCP session');
+  await expect(running.current()).rejects.toThrow('backing off');
+  expect(issued).toHaveLength(1);
+  expect(running.health()).toEqual({ state: 'ok' });
+  expect(reports).toEqual([failIssue]);
+  failIssue = false;
+  now += 60000;
+  expect(await running.current()).toBe('Bearer token-2');
+});
+
 it('ignores a stored session for another endpoint', async () => {
   await credential().current();
   const file = join(directory, 'mcp', 'session');
@@ -147,9 +162,9 @@ if (process.env.T3_ACP_MCP_AUTHORIZATION === 'Bearer token-2') {
 
 it('reports persistent MCP authentication failure in health', async () => {
   let state: ReturnType<McpAuthorization['health']> = { state: 'ok' };
-  const app = factoryServer({ close: async () => undefined } as never, undefined, () => ({
-    t3Mcp: state,
-  }));
+  const app = factoryServer({ close: async () => undefined } as never, undefined, {
+    t3Mcp: () => state,
+  });
   try {
     expect((await app.inject('/health')).json()).toEqual({ status: 'ok' });
     state = { state: 'failing', since: Date.parse('2026-12-07T00:00:00.000Z') };
@@ -166,18 +181,14 @@ it('reports persistent MCP authentication failure in health', async () => {
 
 it('reports MCP authentication and the T3 runtime together in health', async () => {
   let mcp: ReturnType<McpAuthorization['health']> = { state: 'ok' };
-  let runtime:
-    | { state: 'available'; binary: string }
-    | { state: 'unavailable'; reason: string; path: string } = {
+  let runtime: RuntimeHealth = {
     state: 'available',
     binary: '/t3/runtime/versions/1.2.3/t3',
   };
-  const app = factoryServer(
-    { close: async () => undefined } as never,
-    undefined,
-    () => ({ t3Mcp: mcp }),
-    async () => runtime
-  );
+  const app = factoryServer({ close: async () => undefined } as never, undefined, {
+    t3Mcp: () => mcp,
+    t3Runtime: async () => runtime,
+  });
   try {
     expect((await app.inject('/health')).json()).toEqual({ status: 'ok', t3Runtime: runtime });
 

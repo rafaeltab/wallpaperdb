@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { Unavailable, type ExecutionSettings } from '../../capabilities/job/index.js';
 import type { CiRepairWorker } from '../../capabilities/plan/index.js';
 import { command, publisher, readRecord } from '../../platform/index.js';
+import { T3RuntimeUnavailable } from './runtime.js';
 import { executionInstructions, prepareExecution } from './execution-settings.js';
 import type { T3Observations } from './observations.js';
 import { factoryCiInstructions } from './stages.js';
@@ -183,16 +184,18 @@ export function t3CiRepair(
           try {
             await prepared.launch(signal);
           } catch (cause) {
-            // A spawn error proves the CLI never ran. A CLI exit or lost reply
-            // can still follow successful T3 delivery, so keep its claim.
+            // A spawn error or an unavailable runtime proves the CLI never ran. A CLI exit
+            // or lost reply can still follow successful T3 delivery, so keep its claim.
             const spawn = z.object({ code: z.string(), syscall: z.string() }).safeParse(cause);
-            if (!prepared.local || !spawn.success || !spawn.data.syscall.startsWith('spawn '))
-              throw cause;
-            await write(spawnFailed, {
-              reason: 'Repair CLI could not start',
-              code: spawn.data.code,
-            });
-            return { outcome: stopped(checks), code: spawn.data.code };
+            const code =
+              cause instanceof T3RuntimeUnavailable
+                ? cause.reason
+                : prepared.local && spawn.success && spawn.data.syscall.startsWith('spawn ')
+                  ? spawn.data.code
+                  : undefined;
+            if (code === undefined) throw cause;
+            await write(spawnFailed, { reason: 'Repair CLI could not start', code });
+            return { outcome: stopped(checks), code };
           }
           return 'pending';
         });

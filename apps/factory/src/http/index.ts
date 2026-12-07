@@ -1,5 +1,6 @@
 export { serveAssets } from './assets.js';
 export { factoryServer } from './factory-server.js';
+export type { FactoryHealth, RuntimeHealth } from './factory-server.js';
 export { fakeV2Server } from './v2/server.js';
 export type {
   Timestamp,

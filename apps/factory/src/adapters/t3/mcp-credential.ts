@@ -4,6 +4,7 @@ import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { McpSessionIssuer } from './mcp-session.js';
+import { T3RuntimeUnavailable } from './runtime.js';
 
 /** The authorization header source for every T3 MCP call. */
 export interface McpAuthorization {
@@ -88,6 +89,9 @@ export function managedMcpAuthorization(config: {
   let session: Session | null | undefined;
   let pending: Promise<Session> | undefined;
   let failedAt: number | undefined;
+  // An unavailable T3 runtime is reported through /health on its own, not as an MCP
+  // authentication failure.
+  let failedByRuntime = false;
   let lastIssuedAt: number | undefined;
 
   const load = async () => {
@@ -142,11 +146,13 @@ export function managedMcpAuthorization(config: {
       await save(issued);
     } catch (error) {
       failedAt = now();
+      failedByRuntime = error instanceof T3RuntimeUnavailable;
       if (issued) await revoke(issued.token);
       config.report(error);
       throw new McpCredentialUnavailable('Unable to provision a T3 MCP session');
     }
     failedAt = undefined;
+    failedByRuntime = false;
     lastIssuedAt = now();
     if (previous) await revoke(previous.token);
     return issued;
@@ -178,7 +184,7 @@ export function managedMcpAuthorization(config: {
     } catch (error) {
       // A failed renewal keeps the unexpired session that the endpoint still accepts.
       if (usable) return usable;
-      tracker.observed(false);
+      if (!failedByRuntime) tracker.observed(false);
       throw error;
     }
   };

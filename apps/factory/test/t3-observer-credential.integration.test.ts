@@ -126,3 +126,56 @@ else if(args.slice(0,3).join(' ')==='auth session revoke') console.log('Revoked'
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+it('keeps the valid session and backs off when reissuing through a new runtime fails', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-observer-reissue-'));
+  const log = join(directory, 'calls');
+  const runtime = async (name: string, issues: boolean) => {
+    const binary = join(directory, name, 't3');
+    await mkdir(join(directory, name));
+    await writeFile(
+      binary,
+      `#!/usr/bin/env node
+import {appendFileSync} from 'node:fs';
+const args=process.argv.slice(2); appendFileSync(${JSON.stringify(log)},JSON.stringify([${JSON.stringify(name)},...args])+'\\n');
+if(${issues}&&args.slice(0,3).join(' ')==='auth session issue') console.log(JSON.stringify({sessionId:'session-${name}',token:'token-${name}',scopes:['orchestration:read'],method:'bearer-access-token',expiresAt:new Date(Date.now()+30*86400000).toISOString()}));
+else process.exit(1);
+`,
+      { mode: 0o700 }
+    );
+    return binary;
+  };
+  let active = await runtime('old', true);
+  let now = Date.now();
+  const reports: unknown[] = [];
+  try {
+    const credential = t3ObserverCredential({
+      binary: async () => active,
+      project: directory,
+      directory: join(directory, 'private'),
+      origin: 'http://127.0.0.1:3773',
+      now: () => now,
+      report: (error) => reports.push(error),
+    });
+    const first = await credential();
+    active = await runtime('starting', false);
+
+    expect((await credential()).token).toBe('token-old');
+    expect((await credential()).token).toBe('token-old');
+    expect(first.replaced.aborted).toBe(false);
+    expect(reports).toHaveLength(1);
+    const issues = async () =>
+      (await readFile(log, 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+        .filter(([name, , , method]) => name === 'starting' && method === 'issue');
+    expect(await issues()).toHaveLength(1);
+
+    now += 60000;
+    expect((await credential()).token).toBe('token-old');
+    expect(await issues()).toHaveLength(2);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

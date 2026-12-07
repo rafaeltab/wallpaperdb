@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
-import { t3Planner } from '../src/adapters/t3/index.js';
+import { T3RuntimeUnavailable, t3Planner } from '../src/adapters/t3/index.js';
 import { protocol } from './fixtures/setup.js';
 import type { PlanningInput } from '../src/capabilities/plan/index.js';
 import type { Status } from '../src/capabilities/job/index.js';
@@ -600,6 +600,48 @@ it('retains uncertain launch responsibility after a lost start response', async 
       cause: expect.objectContaining({
         message: 'Planner launch is uncertain; operator reconciliation required',
       }),
+    });
+    expect((await host.calls()).filter((call) => call.args[1] === 'start')).toHaveLength(1);
+  } finally {
+    if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous;
+    await host.cleanup();
+  }
+});
+
+it('retires a launch the unavailable T3 runtime prevented and permits a fresh proposal', async () => {
+  const host = await protocol();
+  const previous = process.env.FACTORY_FIXTURE;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  let available = true;
+  let resolutions = 0;
+  try {
+    const config = {
+      binary: async () => {
+        resolutions++;
+        if (!available) throw new T3RuntimeUnavailable('state-missing', '/t3/service-state.json');
+        return host.binary;
+      },
+      project: host.repository,
+      projectId: 'project-id',
+      ...host.mcp,
+      stateDirectory: `${host.directory}/planner-state`,
+    };
+    const input = {
+      issues: [],
+      job: { kind: 'empty' as const },
+      capacity: { concurrency: 1, admission: 1 },
+    };
+    await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
+    available = false;
+    await expect(Effect.runPromise(t3Planner(config).propose(input))).rejects.toMatchObject({
+      _tag: 'Unavailable',
+    });
+    expect(resolutions).toBe(1);
+    available = true;
+    expect(await Effect.runPromise(t3Planner(config).propose(input))).toEqual({
+      selected: [],
+      deferred: [],
     });
     expect((await host.calls()).filter((call) => call.args[1] === 'start')).toHaveLength(1);
   } finally {

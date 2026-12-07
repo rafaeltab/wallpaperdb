@@ -1,0 +1,166 @@
+import sharp from 'sharp';
+import { describe, expect, it } from 'vitest';
+import { alphaCoverage, encodingSignals, iccSignals } from '../src/adapters/inspection/encoding.js';
+
+/** Minimal ICC v4 RGB profile carrying only the colorant and optional cicp tags. */
+function icc(
+  colorants: readonly (readonly [number, number, number])[],
+  cicp?: readonly [number, number, number, number]
+) {
+  const tags: [string, Buffer][] = colorants.map((xyz, index) => {
+    const tag = Buffer.alloc(20);
+    tag.write('XYZ ', 0, 'ascii');
+    for (const [component, value] of xyz.entries())
+      tag.writeInt32BE(Math.round(value * 65536), 8 + component * 4);
+    return [['rXYZ', 'gXYZ', 'bXYZ'][index] ?? 'xxxx', tag];
+  });
+  if (cicp) {
+    const tag = Buffer.alloc(12);
+    tag.write('cicp', 0, 'ascii');
+    Buffer.from(cicp).copy(tag, 8);
+    tags.push(['cicp', tag]);
+  }
+  const table = 4 + tags.length * 12;
+  let offset = 128 + table;
+  const header = Buffer.alloc(128);
+  header.write('RGB ', 16, 'ascii');
+  header.write('acsp', 36, 'ascii');
+  const entries = Buffer.alloc(table);
+  entries.writeUInt32BE(tags.length, 0);
+  tags.forEach(([signature, data], index) => {
+    entries.write(signature, 4 + index * 12, 'ascii');
+    entries.writeUInt32BE(offset, 8 + index * 12);
+    entries.writeUInt32BE(data.length, 12 + index * 12);
+    offset += data.length;
+  });
+  const profile = Buffer.concat([header, entries, ...tags.map(([, data]) => data)]);
+  profile.writeUInt32BE(profile.length, 0);
+  return profile;
+}
+const srgb = [
+  [0.436, 0.2225, 0.0139],
+  [0.3851, 0.7169, 0.0971],
+  [0.143, 0.0606, 0.7139],
+] as const;
+const p3 = [
+  [0.5151, 0.2412, -0.0011],
+  [0.292, 0.6922, 0.0419],
+  [0.1571, 0.0666, 0.7841],
+] as const;
+const rec2020 = [
+  [0.6735, 0.279, -0.0019],
+  [0.1657, 0.6753, 0.03],
+  [0.125, 0.0456, 0.7969],
+] as const;
+
+function pngChunk(type: string, data: Buffer) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  return Buffer.concat([length, Buffer.from(type, 'ascii'), data, Buffer.alloc(4)]);
+}
+/** Inserts an ancillary chunk directly after IHDR; CRCs are not validated by the parser. */
+const withPngChunk = (png: Buffer, type: string, data: Buffer) =>
+  Buffer.concat([png.subarray(0, 33), pngChunk(type, data), png.subarray(33)]);
+function withJpegSegment(jpeg: Buffer, marker: number, data: Buffer) {
+  const header = Buffer.from([0xff, marker, 0, 0]);
+  header.writeUInt16BE(data.length + 2, 2);
+  return Buffer.concat([jpeg.subarray(0, 2), header, data, jpeg.subarray(2)]);
+}
+const image = (channels: 3 | 4 = 3) =>
+  sharp({ create: { width: 4, height: 3, channels, background: '#336699' } });
+
+describe('ICC colorant primaries', () => {
+  it('identifies sRGB, Display P3 and Rec. 2020 primaries and leaves others unknown', () => {
+    expect(iccSignals(icc(srgb))).toEqual({ gamut: 'srgb', hdr: false });
+    expect(iccSignals(icc(p3))).toEqual({ gamut: 'p3', hdr: false });
+    expect(iccSignals(icc(rec2020))).toEqual({ gamut: 'rec2020', hdr: false });
+    const shifted = srgb.map(([x, y, z]) => [x + 0.01, y, z] as const);
+    expect(iccSignals(icc(shifted))).toEqual({ gamut: null, hdr: false });
+    expect(iccSignals(icc(srgb.slice(0, 2)))).toEqual({ gamut: null, hdr: false });
+    expect(iccSignals(Buffer.from('not an icc profile'))).toEqual({ gamut: null, hdr: false });
+  });
+
+  it('recognises PQ and HLG transfer signalling in an ICC cicp tag', () => {
+    expect(iccSignals(icc(rec2020, [9, 16, 0, 1]))).toEqual({ gamut: 'rec2020', hdr: true });
+    expect(iccSignals(icc(rec2020, [9, 18, 0, 1]))).toEqual({ gamut: 'rec2020', hdr: true });
+    expect(iccSignals(icc(srgb, [1, 13, 0, 1]))).toEqual({ gamut: 'srgb', hdr: false });
+  });
+
+  it('reads the built-in libvips sRGB and Display P3 profiles', async () => {
+    for (const [profile, gamut] of [
+      ['srgb', 'srgb'],
+      ['p3', 'p3'],
+    ] as const) {
+      const { icc: embedded } = await sharp(
+        await image().withIccProfile(profile).jpeg().toBuffer()
+      ).metadata();
+      if (!embedded) throw new Error('Expected embedded profile');
+      expect(iccSignals(embedded).gamut).toBe(gamut);
+    }
+  });
+});
+
+describe('container encoding signals', () => {
+  it('reads PNG sample depth and HDR chunks', async () => {
+    const png8 = await image().png().toBuffer();
+    expect(encodingSignals('png', png8)).toEqual({ bits: 8, hdr: false, gainMap: false });
+    const png16 = await image().toColourspace('rgb16').png().toBuffer();
+    expect(encodingSignals('png', png16)).toEqual({ bits: 16, hdr: false, gainMap: false });
+    const palette = await image().png({ palette: true, colours: 2 }).toBuffer();
+    expect(encodingSignals('png', palette).bits).toBe(8);
+    expect(encodingSignals('png', withPngChunk(png8, 'cICP', Buffer.from([9, 16, 0, 1])))).toEqual({
+      bits: 8,
+      hdr: true,
+      gainMap: false,
+    });
+    expect(encodingSignals('png', withPngChunk(png8, 'cICP', Buffer.from([1, 13, 0, 1]))).hdr).toBe(
+      false
+    );
+    expect(encodingSignals('png', withPngChunk(png8, 'mDCV', Buffer.alloc(24))).hdr).toBe(true);
+  });
+
+  it('reads JPEG precision and gain-map signalling', async () => {
+    const jpeg = await image().jpeg().toBuffer();
+    expect(encodingSignals('jpg', jpeg)).toEqual({ bits: 8, hdr: false, gainMap: false });
+    const mpf = withJpegSegment(jpeg, 0xe2, Buffer.from('MPF\0IIgarbage'));
+    expect(encodingSignals('jpg', mpf).gainMap).toBe(true);
+    const xmp = withJpegSegment(
+      jpeg,
+      0xe1,
+      Buffer.from('http://ns.adobe.com/xap/1.0/\0<x hdrgm:Version="1.0"/>')
+    );
+    expect(encodingSignals('jpg', xmp).gainMap).toBe(true);
+    expect(encodingSignals('jpg', Buffer.from([0xff, 0xd8, 0xff]))).toEqual({
+      bits: null,
+      hdr: false,
+      gainMap: false,
+    });
+  });
+
+  it('treats WebP samples as 8-bit', async () => {
+    const webp = await image().webp().toBuffer();
+    expect(encodingSignals('webp', webp)).toEqual({ bits: 8, hdr: false, gainMap: false });
+  });
+});
+
+describe('alpha coverage', () => {
+  it('classifies opaque, binary and fractional alpha across chunk boundaries', () => {
+    const coverage = alphaCoverage(255);
+    coverage.add(Buffer.from([255, 255]));
+    expect(coverage.result()).toBe('opaque');
+    coverage.add(Buffer.from([0]));
+    expect(coverage.result()).toBe('binary');
+    coverage.add(Buffer.from([128]));
+    expect(coverage.result()).toBe('fractional');
+    const wide = alphaCoverage(65535);
+    const value = Buffer.alloc(4);
+    value.writeUInt16LE(65535, 0);
+    value.writeUInt16LE(0, 2);
+    wide.add(value.subarray(0, 1));
+    wide.add(value.subarray(1, 3));
+    wide.add(value.subarray(3));
+    expect(wide.result()).toBe('binary');
+    wide.add(Buffer.from([0xfe, 0xff]));
+    expect(wide.result()).toBe('fractional');
+  });
+});

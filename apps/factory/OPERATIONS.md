@@ -80,7 +80,7 @@ The existing cancellation, parked-question, uncertainty and reconciliation-budge
 
 ## Operator-attested recovery
 
-A missing thread search result cannot prove that a launch failed. Retiring an uncertain planner claim requires explicit server evidence of non-launch. For the supported T3 `-32602` rejection recovery, the supervising operator must stop the service, retain a complete backup and supply the evidence reference and timestamp to the [reconciliation command](src/main.ts). Deployment and this attestation remain supervisor actions.
+A missing thread search result cannot prove that a launch failed. Planner and CI repair launches retire their own claim when the [request outcome](src/adapters/t3/request-outcome.ts) proves T3 never acted: the runtime or CLI could not start, the connection was refused, or T3 answered with an authentication, protocol or explicit launch rejection. Timeouts, lost replies and server errors stay uncertain. Retiring an uncertain planner claim requires explicit server evidence of non-launch. For the supported T3 `-32602` rejection recovery, the supervising operator must stop the service, retain a complete backup and supply the evidence reference and timestamp to the [reconciliation command](src/main.ts). Deployment and this attestation remain supervisor actions.
 
 ## Monitoring
 

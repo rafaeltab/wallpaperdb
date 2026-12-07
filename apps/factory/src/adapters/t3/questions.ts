@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { command, type Executable } from '../../platform/index.js';
 import type { T3Observations } from './observations.js';
 import { MissingMcpAuthorization, type McpAuthorization } from './mcp-credential.js';
+import { McpToolRejected } from './request-outcome.js';
 
 export { MissingMcpAuthorization };
 interface Configuration {
@@ -77,10 +78,27 @@ function mcpResult(raw: string) {
       isError: z.boolean().optional(),
     })
     .parse(JSON.parse(raw));
-  if (envelope.isError) throw new Error('T3 MCP request failed');
+  if (envelope.isError) throw toolRejection(envelope.content);
   return (
     envelope.structuredContent ??
     JSON.parse(envelope.content?.find((item) => item.type === 'text')?.text ?? 'null')
+  );
+}
+/** Keep T3's own verdict: its error code and whether it says nothing was created. */
+function toolRejection(content: readonly { type: string; text?: string }[] | undefined) {
+  const text = content?.find((item) => item.type === 'text')?.text;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text ?? 'null');
+  } catch {
+    parsed = undefined;
+  }
+  const verdict = z
+    .object({ code: z.string().optional(), message: z.string().optional() })
+    .safeParse(parsed);
+  return new McpToolRejected(
+    verdict.success ? verdict.data.code : undefined,
+    verdict.success ? (verdict.data.message ?? text) : text
   );
 }
 const activity = z.object({

@@ -1,7 +1,8 @@
 import type { ViteUserConfig } from 'vitest/config';
 import { compiledDependencySources, defineNativeConfig } from '@wallpaperdb/vitest-config';
 
-const instrumentationTests = ['dist/compiled/test/instrumentation/**/*.integration.test.js'];
+// Projects differ only in execution configuration; tags select tests (TESTING_GLOSSARY.md).
+const instrumentationTests = ['dist/compiled/test/instrumentation/**/*.test.js'];
 
 export const configuration = {
   test: {
@@ -14,13 +15,9 @@ export const configuration = {
     projects: [
       {
         extends: true,
-        test: { name: 'ingestor-unit', include: ['dist/compiled/test/**/*.unit.test.js'] },
-      },
-      {
-        extends: true,
         test: {
-          name: 'ingestor-integration',
-          include: ['dist/compiled/test/**/*.integration.test.js'],
+          name: 'ingestor-node',
+          include: ['dist/compiled/test/**/*.test.js'],
           exclude: instrumentationTests,
         },
       },

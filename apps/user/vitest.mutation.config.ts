@@ -7,7 +7,8 @@ export default defineNativeConfig(
     test: {
       ...configuration.test,
       name: 'user-unit',
-      include: ['test/**/*.unit.test.ts'],
+      include: ['test/**/*.test.ts'],
+      tagsFilter: ['boundary/unit'],
       coverage: { enabled: false },
       env: {
         // Every input consumed by loadConfig is present before dotenv runs.

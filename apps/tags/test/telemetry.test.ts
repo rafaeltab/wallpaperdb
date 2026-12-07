@@ -6,6 +6,7 @@ import { recordCounter } from '@wallpaperdb/core/telemetry';
 import { Effect, Logger } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initializeOtel } from '../src/otel-init.js';
+import { functionalDetailTests, serviceCompositionTests } from './helpers/tags.js';
 
 afterEach(() => {
   logs.disable();
@@ -15,7 +16,7 @@ afterEach(() => {
   propagation.disable();
 });
 
-describe('Telemetry SDK ownership', () => {
+describe('Telemetry configuration', functionalDetailTests, () => {
   it('allows startup when telemetry is disabled or cannot initialize', async () => {
     expect(
       await Effect.runPromise(initializeOtel({ otelServiceName: 'tags' }).pipe(Effect.scoped))
@@ -55,7 +56,9 @@ describe('Telemetry SDK ownership', () => {
     expect(JSON.stringify(entries)).not.toContain('initialization-private-marker');
     expect(JSON.stringify(entries)).not.toContain(endpoint);
   });
+});
 
+describe('Telemetry SDK ownership', serviceCompositionTests, () => {
   it('records collector rejection diagnostics while redacting endpoint credentials', async () => {
     const entries: unknown[] = [];
     const logger = Logger.make<unknown, void>(({ message }) => {

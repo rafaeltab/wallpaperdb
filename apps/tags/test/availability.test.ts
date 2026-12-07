@@ -5,8 +5,9 @@ import {
   AvailabilityProbe,
   availabilityLayer,
 } from '../src/capabilities/availability/index.js';
+import { capabilityTests } from './helpers/tags.js';
 
-it('reports the health of every shell dependency', async () => {
+it('reports the health of every shell dependency', capabilityTests, async () => {
   const layer = availabilityLayer.pipe(
     Layer.provide(
       Layer.succeed(AvailabilityProbe, {
@@ -28,7 +29,7 @@ it('reports the health of every shell dependency', async () => {
 it.each([
   [{ database: false, nats: true, otel: true }, 'degraded'],
   [{ database: false, nats: false, otel: false }, 'unhealthy'],
-] as const)('aggregates dependency failures %j', async (checks, status) => {
+] as const)('aggregates dependency failures %j', capabilityTests, async (checks, status) => {
   const result = await Effect.runPromise(
     Availability.use((service) => service.health(false)).pipe(
       Effect.provide(availabilityLayer),
@@ -38,7 +39,7 @@ it.each([
   expect(result).toMatchObject({ status, checks });
 });
 
-it('reports shutdown without inspecting dependencies', async () => {
+it('reports shutdown without inspecting dependencies', capabilityTests, async () => {
   const result = await Effect.runPromise(
     Availability.use((service) => service.health(true)).pipe(
       Effect.provide(availabilityLayer),
@@ -57,6 +58,7 @@ it.each([
   [true, true, false, 'Service is shutting down'],
 ] as const)(
   'readiness prioritizes shutdown and otherwise uses initialization state %s %s',
+  capabilityTests,
   async (shuttingDown, initialized, ready, reason) => {
     const result = await Effect.runPromise(
       Availability.use((service) => service.ready(shuttingDown, initialized)).pipe(

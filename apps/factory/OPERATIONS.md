@@ -20,7 +20,7 @@ Set `FACTORY_T3_MCP_AUTHORIZATION_FILE` only as an explicit operator override, f
 
 ## T3 runtime
 
-The [runtime resolver](src/adapters/t3/runtime.ts) runs the T3 version that T3 marks active. Before every CLI call it reads `activeVersion` from `runtime/service-state.json` below `FACTORY_T3_HOME`, default `~/.t3`, and runs `runtime/versions/<activeVersion>/t3`. A T3 update therefore takes effect at Factory's next CLI call, without a restart or configuration change. Factory reads no other field of this internal launcher state. Before first using a runtime, Factory checks that it supports the headless thread interface.
+The [runtime resolver](src/adapters/t3/runtime.ts) runs the T3 version that T3 marks active. Before every CLI call it reads `activeVersion` from `runtime/service-state.json` below `FACTORY_T3_HOME`, default `~/.t3`, and runs `runtime/versions/<activeVersion>/t3`. A T3 update therefore takes effect at Factory's next CLI call, without a restart or configuration change. Factory reads no other field of this internal launcher state. The MCP session issuer and the observer credential use the same resolved runtime, so credential renewal also follows T3 updates. Before first using a runtime, Factory checks that it supports the headless thread interface.
 
 `FACTORY_T3_BINARY` is an operator override. When set, Factory runs that binary and ignores the active runtime, so a T3 update that removes it breaks Factory until the override is changed or removed. Startup logs a warning when it points into `runtime/versions/`. When upgrading from a release that required `FACTORY_T3_BINARY`, remove that version-specific value from the private configuration before activation so Factory follows T3 updates.
 

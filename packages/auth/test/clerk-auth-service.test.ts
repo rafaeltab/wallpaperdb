@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { ClerkAuthService } from "../src/clerk-auth-service.js";
 import type { IAuthService } from "../src/i-auth-service.js";
 import type { FastifyRequest } from "fastify";
+import { drivenAdapterUnitTests } from "./helpers/tags.js";
 
 function createMockRequestWithAuth(auth: { userId: string | null }): Partial<FastifyRequest> {
   return {
@@ -9,7 +10,7 @@ function createMockRequestWithAuth(auth: { userId: string | null }): Partial<Fas
   } as Partial<FastifyRequest>;
 }
 
-describe("ClerkAuthService", () => {
+describe("ClerkAuthService", drivenAdapterUnitTests, () => {
   let service: IAuthService;
 
   beforeEach(() => {

@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createOtelSdk, shutdownOtelSdk } from "../../src/connections/otel.js";
 import { OtelConnection } from "../../src/connections/otel-connection.js";
 import type { OtelConfig } from "../../src/connections/types.js";
+import { drivenAdapterUnitTests } from "../helpers/tags.js";
 
-describe("OtelConnection (Integration)", () => {
+describe("OtelConnection (Integration)", drivenAdapterUnitTests, () => {
   let createdSdks: (NodeSDK | null)[] = [];
 
   afterEach(async () => {

@@ -13,8 +13,9 @@ import {
   PaginationMetaSchema,
   ReadyResponseSchema,
 } from "../src/openapi/index.js";
+import { contractDetailTests, functionalDetailTests } from "./helpers/tags.js";
 
-describe("OpenAPI Plugin Registration", () => {
+describe("OpenAPI Plugin Registration", functionalDetailTests, () => {
   let app: FastifyInstance;
 
   beforeEach(async () => {
@@ -317,7 +318,7 @@ describe("OpenAPI Plugin Registration", () => {
   });
 });
 
-describe("Shared OpenAPI Schemas", () => {
+describe("Shared OpenAPI Schemas", contractDetailTests, () => {
   describe("HealthResponseSchema", () => {
     it("should validate valid health response", () => {
       const validData = {
@@ -466,7 +467,7 @@ describe("Shared OpenAPI Schemas", () => {
   });
 });
 
-describe("Zod to JSON Schema Conversion", () => {
+describe("Zod to JSON Schema Conversion", functionalDetailTests, () => {
   it("returns the named definition for an explicit JSON Schema target", () => {
     const schema = z.object({ name: z.string() });
 

@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { createPool, checkPoolHealth } from "../src/connections/database.js";
 import type { DatabaseConfig } from "../src/connections/types.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("Database Utilities", () => {
+describe("Database Utilities", functionalDetailTests, () => {
   describe("createPool", () => {
     it("should create a pool with default options", async () => {
       const config: DatabaseConfig = {

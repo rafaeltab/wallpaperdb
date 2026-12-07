@@ -2,13 +2,14 @@ import "reflect-metadata";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerAuth } from "../src/register-auth.js";
+import { drivingAdapterUnitTests } from "./helpers/tags.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
-describe("service credentials with the production Clerk plugin", () => {
+describe("service credentials with the production Clerk plugin", drivingAdapterUnitTests, () => {
   it("allows independent service authentication without authenticating an owner command", async () => {
     const publicKey = `pk_test_${Buffer.from("picture-tests.clerk.accounts.dev$").toString("base64")}`;
     vi.stubEnv("CLERK_PUBLISHABLE_KEY", publicKey);

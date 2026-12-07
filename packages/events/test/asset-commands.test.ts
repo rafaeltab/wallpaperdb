@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { CreateAssetSchema, AssetCommandResultSchema } from "../src/schemas/index.js";
+import { contractDetailTests } from "./helpers/tags.js";
 
-describe("generic Asset commands", () => {
+describe("generic Asset commands", contractDetailTests, () => {
   const create = {
     commandId: "create-1",
     applicationReference: "profile-1",

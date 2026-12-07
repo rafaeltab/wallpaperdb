@@ -17,8 +17,9 @@ import {
   PROFILE_UPDATED_SUBJECT,
   ProfileUpdatedEventSchema,
 } from "../src/schemas/index.js";
+import { contractDetailTests } from "./helpers/tags.js";
 
-describe("Event Schemas", () => {
+describe("Event Schemas", contractDetailTests, () => {
   describe("ProfileCreatedEventSchema", () => {
     const timestamp = new Date().toISOString();
     const event = {

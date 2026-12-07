@@ -7,6 +7,7 @@ export default defineNativeConfig(
       globals: true,
       environment: "node",
       include: ["test/**/*.test.ts"],
+      tagsFilter: ["boundary/unit"],
       testTimeout: 10000,
       hookTimeout: 10000,
     },

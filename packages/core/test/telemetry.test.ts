@@ -12,8 +12,9 @@ import {
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { trace, type TracerProvider } from "@opentelemetry/api";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("Telemetry", () => {
+describe("Telemetry", functionalDetailTests, () => {
   describe("Attributes", () => {
     it("should have standard attribute keys", () => {
       expect(Attributes.USER_ID).toBe("user.id");

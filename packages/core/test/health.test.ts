@@ -9,8 +9,9 @@ import {
   type ReadyResponse,
   type LiveResponse,
 } from "../src/health/index.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("HealthAggregator", () => {
+describe("HealthAggregator", functionalDetailTests, () => {
   let aggregator: HealthAggregator;
 
   beforeEach(() => {
@@ -216,7 +217,7 @@ describe("HealthAggregator", () => {
   });
 });
 
-describe("Health Formatters", () => {
+describe("Health Formatters", functionalDetailTests, () => {
   describe("getHealthStatusCode", () => {
     it("should return 200 for healthy", () => {
       const response: HealthResponse = {

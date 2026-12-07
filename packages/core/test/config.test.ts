@@ -13,8 +13,9 @@ import {
   requireEnv,
   createConfigLoader,
 } from "../src/config/index.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("Config Schemas", () => {
+describe("Config Schemas", functionalDetailTests, () => {
   describe("ServerConfigSchema", () => {
     it("should validate valid config", () => {
       const config = ServerConfigSchema.parse({
@@ -168,7 +169,7 @@ describe("Config Schemas", () => {
   });
 });
 
-describe("Environment Parsing Utilities", () => {
+describe("Environment Parsing Utilities", functionalDetailTests, () => {
   describe("parseIntEnv", () => {
     it("should parse valid integer", () => {
       expect(parseIntEnv("42")).toBe(42);
@@ -274,7 +275,7 @@ describe("Environment Parsing Utilities", () => {
   });
 });
 
-describe("Config Composition Utilities", () => {
+describe("Config Composition Utilities", functionalDetailTests, () => {
   describe("createConfigLoader", () => {
     const TestSchema = z.object({
       port: z.number().default(3000),

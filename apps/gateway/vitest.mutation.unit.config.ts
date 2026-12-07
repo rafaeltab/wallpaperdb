@@ -23,5 +23,5 @@ export default defineNativeConfig(
       ],
     },
   },
-  { source: true, testTags: true }
+  { source: true }
 );

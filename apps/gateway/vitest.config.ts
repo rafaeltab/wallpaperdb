@@ -56,4 +56,4 @@ export const configuration = {
   },
 } satisfies ViteUserConfig;
 
-export default defineNativeConfig(configuration, { testTags: true });
+export default defineNativeConfig(configuration);

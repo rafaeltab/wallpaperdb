@@ -10,6 +10,8 @@ const facts: ActivityFacts = {
   observedAt: '2026-11-17T12:00:00Z',
   coverage: [],
   uncertainty: [],
+  coordinating: false,
+  unresolved: [],
   admissionReasons: [{ code: 'paused', message: 'Admissions paused' }],
   items: [
     {
@@ -23,11 +25,27 @@ const facts: ActivityFacts = {
     },
   ],
 };
+it('names stopped work that needs attention instead of reporting an unknown status', () => {
+  const refresh = { failures: 0, lastSuccess: Date.parse(facts.observedAt) };
+  render(
+    <FactoryActivity
+      facts={{ ...facts, items: [], unresolved: [930, 931] }}
+      paused
+      refresh={refresh}
+    />
+  );
+  fireEvent.focus(screen.getByRole('button', { name: /Needs attention/ }));
+  expect(
+    screen.getByText('Stopped work awaiting reconciliation or manual recovery: #930, #931')
+  ).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Status unknown/ })).toBeNull();
+  expect(screen.queryByText(/Activity coverage incomplete/)).toBeNull();
+});
 it('distinguishes unresolved outcomes from missing activity coverage in details', () => {
   const uncertain = {
     ...facts,
     items: [],
-    uncertainty: ['Managed execution outcome requires reconciliation or manual intervention.'],
+    uncertainty: ['Managed execution or wait coverage is incomplete.'],
   };
   const refresh = { failures: 0, lastSuccess: Date.parse(facts.observedAt) };
   const { rerender } = render(<FactoryActivity facts={uncertain} paused refresh={refresh} />);

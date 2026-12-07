@@ -26,6 +26,8 @@ it('provides keyboard and hover details, live switching and approved D layout at
           items: [],
           coverage: [],
           uncertainty: [],
+          coordinating: false,
+          unresolved: [],
           admissionReasons: [],
         },
       },

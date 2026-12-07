@@ -21,9 +21,11 @@ export function managedCoverage(input: ScheduleSnapshot, items: FactoryActivity[
   const complete = admissions.complete && recovery.complete && claimsCovered(input, recoveries);
   const uncertainty: string[] = [];
   if (!complete) uncertainty.push('Managed execution or wait coverage is incomplete.');
-  if (admissions.unresolved || recovery.unresolved)
-    uncertainty.push('Managed execution outcome requires reconciliation or manual intervention.');
-  return { complete, categories, uncertainty };
+  // Stopped work awaiting reconciliation is a known state, reported apart from coverage.
+  const unresolved = [...new Set([...admissions.unresolved, ...recovery.unresolved])].sort(
+    (a, b) => a - b
+  );
+  return { complete, categories, uncertainty, unresolved };
 }
 
 function observedRecoveries(input: ScheduleSnapshot) {
@@ -42,7 +44,7 @@ function observedRecoveries(input: ScheduleSnapshot) {
 
 function admissionCoverage(input: ScheduleSnapshot, items: FactoryActivity['items']) {
   let complete = true;
-  let unresolved = false;
+  const unresolved: number[] = [];
   for (const { issue } of input.state.admissions) {
     if (inactiveAdmission(input, issue)) continue;
     const job = observedJob(input, issue);
@@ -50,10 +52,10 @@ function admissionCoverage(input: ScheduleSnapshot, items: FactoryActivity['item
       complete = false;
       continue;
     }
-    if (job.delivery.activity === 'manual-recovery') unresolved = true;
+    if (job.delivery.activity === 'manual-recovery') unresolved.push(issue);
     if (items.some((item) => item.issue === issue)) continue;
     if (executionStopped(job.execution)) {
-      if (!job.delivery.ready && !job.delivery.landed) unresolved = true;
+      if (!job.delivery.ready && !job.delivery.landed) unresolved.push(issue);
     } else {
       complete = false;
     }
@@ -93,11 +95,11 @@ function executionStopped(execution: { status: string; backgroundTasks?: number 
 
 function recoveryCoverage(recoveries: readonly RecoveryStatus[]) {
   let complete = true;
-  let unresolved = false;
+  const unresolved: number[] = [];
   for (const recovery of recoveries) {
     if (recovery.phase === 'complete') continue;
     if (recovery.phase === undefined || recovery.bindingAvailable === false) complete = false;
-    else if (recovery.phase === 'manual-recovery') unresolved = true;
+    else if (recovery.phase === 'manual-recovery') unresolved.push(recovery.issue);
     else if (recovery.phase === 'awaiting-answer' && (!recovery.questionId || !recovery.question))
       complete = false;
   }

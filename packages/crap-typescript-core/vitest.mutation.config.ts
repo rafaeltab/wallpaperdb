@@ -1,11 +1,11 @@
 import { defineNativeConfig } from "@wallpaperdb/vitest-config";
-import { configuration as unit } from "./vitest.config.ts";
+import { configuration as complete } from "./vitest.config.ts";
 
 export default defineNativeConfig(
   {
-    ...unit,
+    ...complete,
     test: {
-      ...unit.test,
+      ...complete.test,
       coverage: { enabled: false },
       include: ["test/**/*.test.ts"],
       env: {

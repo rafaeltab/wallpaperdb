@@ -160,6 +160,16 @@ describe("backend test selections", serviceCompositionTests, () => {
 					),
 				).toBe(true);
 				expect(runner.config.coverage.enabled).toBe(false);
+				// The crap-typescript-core mutation suite deliberately keeps its Git-backed tests.
+				expect(
+					runner.projects.map((project) => project.config.tagsFilter),
+				).toEqual(
+					runner.projects.map(() =>
+						workspace === "packages/crap-typescript-core"
+							? undefined
+							: ["boundary/unit"],
+					),
+				);
 			} finally {
 				await runner.close();
 			}

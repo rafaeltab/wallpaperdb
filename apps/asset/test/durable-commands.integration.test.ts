@@ -663,3 +663,64 @@ it('reports an essential stopped command worker while the broker and other appli
     await runtime.runPromise(ProtectedCommandHealth);
   }
 });
+
+it.each([
+  ['missing', 1],
+  ['toString', 1],
+  ['user', 0],
+  ['user', -1],
+  ['user', 1.5],
+  ['user', Number.NaN],
+])(
+  'refuses quarantine recovery for application %j at sequence %j',
+  async (applicationId, sequence) => {
+    await expect(recoverQuarantine(operator, authority, applicationId, sequence)).rejects.toThrow(
+      'A configured application and quarantine sequence are required'
+    );
+  }
+);
+
+async function storeQuarantineRecord(type: string, subject: string, encoded: string) {
+  const record = { source: 'https://wallpaperdb/asset', type, data: { subject, encoded } };
+  return (await operator.jetstream().publish('asset.quarantine', JSON.stringify(record))).seq;
+}
+
+it('refuses to replay a quarantined payload that is not canonical base64', async () => {
+  const sequence = await storeQuarantineRecord(
+    'asset.command.quarantined',
+    'asset.commands.user.create',
+    // Decodes leniently to "hi", whose canonical encoding is "aGk=".
+    'aGk'
+  );
+  await expect(recoverQuarantine(operator, authority, 'user', sequence)).rejects.toThrow(
+    'Invalid quarantine encoding'
+  );
+});
+
+it('refuses to replay a quarantined notification to any subject but operator notifications', async () => {
+  const manager = await operator.jetstreamManager();
+  const commands = (await manager.streams.info('ASSET_COMMANDS')).state.last_seq;
+  const sequence = await storeQuarantineRecord(
+    'asset.notification.quarantined',
+    'asset.commands.user.create',
+    Buffer.from('{}').toString('base64')
+  );
+  await expect(recoverQuarantine(operator, authority, 'user', sequence)).rejects.toThrow(
+    'Invalid notification recovery target'
+  );
+  expect((await manager.streams.info('ASSET_COMMANDS')).state.last_seq).toBe(commands);
+});
+
+it('refuses to replay a quarantined command the recovering application cannot route', async () => {
+  const manager = await operator.jetstreamManager();
+  const commands = (await manager.streams.info('ASSET_COMMANDS')).state.last_seq;
+  const sequence = await storeQuarantineRecord(
+    'asset.command.quarantined',
+    'asset.commands.wallpaper.create',
+    Buffer.from('{}').toString('base64')
+  );
+  await expect(recoverQuarantine(operator, authority, 'user', sequence)).rejects.toThrow(
+    'Quarantined command needs correction before replay'
+  );
+  expect((await manager.streams.info('ASSET_COMMANDS')).state.last_seq).toBe(commands);
+});

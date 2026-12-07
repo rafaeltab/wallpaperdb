@@ -1,13 +1,23 @@
 import { defineNativeConfig } from '@wallpaperdb/vitest-config';
-import unit from './vitest.config.ts';
+import { configuration as base } from './vitest.config.ts';
 
 export default defineNativeConfig(
   {
-    ...unit,
+    ...base,
     test: {
-      ...unit.test,
-      include: ['test/**/*.unit.test.ts'],
-      exclude: [],
+      ...base.test,
+      projects: [
+        {
+          extends: true,
+          test: {
+            name: 'mutation-unit',
+            include: ['test/**/*.test.ts'],
+            tagsFilter: ['boundary/unit'],
+          },
+        },
+      ],
+      maxWorkers: 2,
+      fileParallelism: true,
       coverage: { enabled: false },
       env: {
         // Define every loadConfig input before dotenv can load ambient values.

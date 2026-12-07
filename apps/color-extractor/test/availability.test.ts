@@ -5,11 +5,12 @@ import {
   AvailabilityProbe,
   availabilityLayer,
 } from '../src/capabilities/availability/index.js';
+import { capabilityTests } from './helpers/tags.js';
 it.each([
   [{ s3: true, nats: true, otel: true, consumer: true }, 'healthy'],
   [{ s3: false, nats: true, otel: true, consumer: true }, 'degraded'],
   [{ s3: false, nats: false, otel: false, consumer: false }, 'unhealthy'],
-] as const)('reports dependency health %j', async (checks, status) => {
+] as const)('reports dependency health %j', capabilityTests, async (checks, status) => {
   const layer = availabilityLayer.pipe(
     Layer.provide(Layer.succeed(AvailabilityProbe, { inspect: () => Effect.succeed(checks) }))
   );
@@ -20,7 +21,7 @@ it.each([
   );
   expect(health).toMatchObject({ status, checks });
 });
-it('reports shutdown without probing dependencies', async () => {
+it('reports shutdown without probing dependencies', capabilityTests, async () => {
   const layer = availabilityLayer.pipe(
     Layer.provide(Layer.succeed(AvailabilityProbe, { inspect: () => Effect.die('must not probe') }))
   );

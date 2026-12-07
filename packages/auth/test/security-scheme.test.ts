@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { getClerkSecuritySchemes } from "../src/index.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("getClerkSecuritySchemes", () => {
+describe("getClerkSecuritySchemes", functionalDetailTests, () => {
   it("should return an object with a clerkOAuth key", () => {
     const schemes = getClerkSecuritySchemes({
       clerkDomain: "https://example.clerk.accounts.dev",

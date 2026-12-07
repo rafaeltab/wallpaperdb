@@ -9,6 +9,7 @@ import {
   ForbiddenError,
   ConflictError,
 } from "../src/errors/index.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
 class TestProblemError extends ProblemDetailsError {
   readonly type = "https://example.com/problems/test";
@@ -17,7 +18,7 @@ class TestProblemError extends ProblemDetailsError {
   readonly instance = "/test";
 }
 
-describe("ProblemDetailsError", () => {
+describe("ProblemDetailsError", functionalDetailTests, () => {
   it("should create error with required fields", () => {
     const error = new TestProblemError("Something went wrong");
 
@@ -49,7 +50,7 @@ describe("ProblemDetailsError", () => {
   });
 });
 
-describe("ApplicationError", () => {
+describe("ApplicationError", functionalDetailTests, () => {
   describe("InternalError", () => {
     it("should have correct code and status", () => {
       const error = new InternalError("Internal error occurred");

@@ -6,8 +6,9 @@ import { registerAuth } from "../src/register-auth.js";
 import { IAuthServiceToken } from "../src/i-auth-service.js";
 import type { IAuthService } from "../src/i-auth-service.js";
 import { MockAuthService } from "../src/mock-auth-service.js";
+import { drivingAdapterUnitTests } from "./helpers/tags.js";
 
-describe("registerAuth", () => {
+describe("registerAuth", drivingAdapterUnitTests, () => {
   let app: FastifyInstance;
 
   beforeEach(() => {

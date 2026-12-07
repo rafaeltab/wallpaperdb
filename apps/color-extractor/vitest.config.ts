@@ -1,17 +1,17 @@
 import { compiledDependencySources, defineNativeConfig } from '@wallpaperdb/vitest-config';
+import type { ViteUserConfig } from 'vitest/config';
 
-export default defineNativeConfig({
+// One project; package scripts select tests by glossary tag (TESTING_GLOSSARY.md).
+export const configuration = {
   test: {
     name: 'color-extractor',
     globals: true,
     environment: 'node',
     include: ['dist/compiled/test/**/*.test.js'],
-    exclude: ['dist/compiled/test/**/*.integration.test.js'],
     testTimeout: 120000,
     hookTimeout: 60000,
     maxConcurrency: 5,
-    maxWorkers: 1,
-    isolate: false,
+    isolate: true,
     coverage: {
       enabled: true,
       autoAttachSubprocess: true,
@@ -19,7 +19,9 @@ export default defineNativeConfig({
       allowExternal: true,
       include: ['dist/compiled/src/**/*.{js,mjs}', ...compiledDependencySources],
       exclude: ['dist/compiled/src/**/*.test.js'],
-      reportsDirectory: './coverage/unit',
+      reportsDirectory: './coverage/all',
     },
   },
-});
+} satisfies ViteUserConfig;
+
+export default defineNativeConfig(configuration);

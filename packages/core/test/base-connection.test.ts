@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { BaseConnection } from "../src/connections/base/base-connection.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
 interface TestConfig {
   url: string;
@@ -39,7 +40,7 @@ class FailingConnection extends BaseConnection<string, TestConfig> {
   }
 }
 
-describe("BaseConnection", () => {
+describe("BaseConnection", functionalDetailTests, () => {
   let connection: TestConnection;
   const testConfig: TestConfig = { url: "localhost:5432", timeout: 5000 };
 

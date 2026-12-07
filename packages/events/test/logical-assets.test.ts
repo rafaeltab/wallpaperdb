@@ -4,8 +4,9 @@ import {
   WallpaperVariantUploadedEventSchema,
   ProfileUpdatedEventSchema,
 } from "../src/index.js";
+import { contractDetailTests } from "./helpers/tags.js";
 
-describe("logical asset contracts", () => {
+describe("logical asset contracts", contractDetailTests, () => {
   it("accepts an uploaded original using its producer-owned asset identity", () => {
     const parsed = WallpaperUploadedCloudEventSchema.safeParse({
       specversion: "1.0",

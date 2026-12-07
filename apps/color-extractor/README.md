@@ -16,4 +16,4 @@ See the [domain context](GLOSSARY.md) and [decoding isolation decision](docs/adr
 
 ## Test isolation
 
-The [unit configuration](vitest.config.ts) reuses modules across files. Tests must restore globals and environment variables. Native decoding, event translation through the production broker graph, and telemetry belong in the [integration selection](vitest.integration.config.ts). Telemetry files need isolation because SDK instrumentation patches modules.
+Tests carry [glossary tags](../../TESTING_GLOSSARY.md) from the [local classifications](test/helpers/tags.ts); package scripts select unit and integration tests by `boundary/*` tag rather than file name. Native decoding, brokers, object storage, listening sockets, and telemetry collectors are infrastructure, so those tests use the integration boundary. The [test configuration](vitest.config.ts) isolates every file because telemetry SDK instrumentation patches modules. Tests must still restore globals and environment variables.

@@ -5,6 +5,7 @@ import {
   COLOR_FEATURE_NAMES,
   ColorMeasurementsSchema,
 } from "../src/index.js";
+import { contractDetailTests } from "./helpers/tags.js";
 const measurements = {
   version: "shade-hue-256-v1",
   sampleCount: 16384,
@@ -18,7 +19,7 @@ const measurements = {
   ),
 };
 
-describe("versioned color measurement contract", () => {
+describe("versioned color measurement contract", contractDetailTests, () => {
   it("accepts the complete descriptor layout", () => {
     expect(ColorMeasurementsSchema.safeParse(measurements).success).toBe(true);
     expect(COLOR_ANCHORS).toHaveLength(256);

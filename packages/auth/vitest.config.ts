@@ -14,7 +14,7 @@ export default defineNativeConfig({
       provider: "v8",
       include: ["dist/src/**/*.js"],
       exclude: ["dist/src/**/*.test.js", "dist/test/**/*.js"],
-      reportsDirectory: "./coverage/unit",
+      reportsDirectory: "./coverage/all",
     },
   },
 });

@@ -23,7 +23,7 @@
     "lint": "biome lint --error-on-warnings .",
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
-    "test:unit": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
     "test:watch": "turbo watch test --filter=@wallpaperdb/auth",
     "check-types": "tsc --noEmit"
   },

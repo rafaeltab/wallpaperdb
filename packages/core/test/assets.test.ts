@@ -4,8 +4,9 @@ import {
   resolveProfilePictureAsset,
   resolveVariantAsset,
 } from "../src/assets/index.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("deterministic immutable asset addresses", () => {
+describe("deterministic immutable asset addresses", functionalDetailTests, () => {
   it.each([
     ["image/jpeg", "jpg"],
     ["image/png", "png"],

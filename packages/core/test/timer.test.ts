@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeTimerService, SystemTimerService } from "../src/timer/index.js";
+import { drivenAdapterUnitTests } from "./helpers/tags.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // FakeTimerService
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe("FakeTimerService", () => {
+describe("FakeTimerService", drivenAdapterUnitTests, () => {
   let fake: FakeTimerService;
 
   beforeEach(() => {
@@ -326,7 +327,7 @@ describe("FakeTimerService", () => {
 // SystemTimerService
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe("SystemTimerService", () => {
+describe("SystemTimerService", drivenAdapterUnitTests, () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });

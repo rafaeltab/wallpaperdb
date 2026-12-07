@@ -9,6 +9,7 @@ import {
   type ExtractionInput,
 } from '../src/capabilities/extraction/index.js';
 import { measuredImage } from './fixtures/measurements.js';
+import { capabilityTests } from './helpers/tags.js';
 
 const input: ExtractionInput = {
   wallpaperId: 'wallpaper-1',
@@ -17,7 +18,7 @@ const input: ExtractionInput = {
   occurrence: { source: 'wallpaperdb/ingestor', id: 'upload-1' },
   timestamp: '2026-09-24T00:00:00.000Z',
 };
-describe('color extraction', () => {
+describe('color extraction', capabilityTests, () => {
   it('reads the original and publishes its exact measurements before reporting completion', async () => {
     const image = measuredImage();
     const reads: unknown[] = [];
@@ -52,7 +53,7 @@ describe('color extraction', () => {
   });
 });
 
-it('skips videos without reading or publishing', async () => {
+it('skips videos without reading or publishing', capabilityTests, async () => {
   const layer = extractionLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -68,7 +69,7 @@ it('skips videos without reading or publishing', async () => {
   );
   expect(outcome).toEqual({ _tag: 'Skipped' });
 });
-it('publishes a transparent original measured against black', async () => {
+it('publishes a transparent original measured against black', capabilityTests, async () => {
   const publications: unknown[] = [];
   const image = measuredImage('transparent');
   const layer = extractionLayer.pipe(
@@ -92,7 +93,7 @@ it('publishes a transparent original measured against black', async () => {
   expect(outcome).toEqual({ _tag: 'Extracted' });
   expect(publications).toEqual([{ input, ...image }]);
 });
-it('preserves the typed extraction failure and does not publish', async () => {
+it('preserves the typed extraction failure and does not publish', capabilityTests, async () => {
   const failure = new ExtractionUnavailable({
     operation: 'read',
     cause: new Error('storage unavailable'),
@@ -114,7 +115,7 @@ it('preserves the typed extraction failure and does not publish', async () => {
   );
   expect(outcome).toBe(failure);
 });
-it('reports publication failure instead of completion', async () => {
+it('reports publication failure instead of completion', capabilityTests, async () => {
   const failure = new ExtractionUnavailable({
     operation: 'publish',
     cause: new Error('broker unavailable'),

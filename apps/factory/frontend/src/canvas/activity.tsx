@@ -57,7 +57,7 @@ export function FactoryActivity({
   const view = activityView(facts, failures);
   const open = !dismissed && (pinned || hovered || focused);
   const disconnected = failures >= 3;
-  const warning = disconnected || view.summary === 'Status unknown';
+  const warning = disconnected || ['Status unknown', 'Needs attention'].includes(view.summary);
   const lastSuccess = refresh?.lastSuccess;
   return (
     <fieldset
@@ -121,7 +121,7 @@ function ActivitySummaryContent({
   return (
     <>
       <i
-        className={`fa-dot ${selected ? 'active' : ''} ${view.summary === 'Idle' ? 'idle' : ''}`}
+        className={`fa-dot ${selected || view.summary === 'Coordinating' ? 'active' : ''} ${view.summary === 'Idle' ? 'idle' : ''}`}
         role="img"
         aria-label={paused ? 'Admissions paused' : selected ? 'Active' : view.summary}
       />
@@ -156,6 +156,12 @@ function ActivityDetails({
         <p className="fa-warning">
           {view.coverageIncomplete && 'Activity coverage incomplete. '}
           {facts?.uncertainty.join(' ')}
+        </p>
+      )}
+      {view.unresolved.length > 0 && (
+        <p className="fa-warning">
+          Stopped work awaiting reconciliation or manual recovery:{' '}
+          {view.unresolved.map((issue) => `#${issue}`).join(', ')}
         </p>
       )}
       <div className="fa-rows">

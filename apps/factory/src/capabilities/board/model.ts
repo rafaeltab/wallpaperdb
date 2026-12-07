@@ -490,7 +490,12 @@ export interface FactoryActivity {
     readonly startedAt: Timestamp | null;
     readonly reason: string;
   }[];
+  /** Coverage the factory lacks. Known busy or stopped work is never listed here. */
   readonly uncertainty: readonly string[];
+  /** Coordination is underway outside the instrumented categories. */
+  readonly coordinating: boolean;
+  /** Issues whose stopped managed work awaits reconciliation or manual recovery. */
+  readonly unresolved: readonly number[];
   readonly admissionReasons: readonly Reason[];
 }
 

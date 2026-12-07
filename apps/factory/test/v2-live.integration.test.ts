@@ -4999,9 +4999,8 @@ it.each(['found', 'unverified'] as const)(
     try {
       const activity = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
       expect(activity?.items).toEqual([]);
-      expect(activity?.uncertainty).toEqual([
-        'Managed execution outcome requires reconciliation or manual intervention.',
-      ]);
+      expect(activity?.uncertainty).toEqual([]);
+      expect(activity?.unresolved).toEqual([1]);
       expect(activity?.coverage.every((entry) => entry.state === 'complete')).toBe(true);
     } finally {
       await app.close();
@@ -5147,7 +5146,12 @@ it('reports routine refresh facts without selecting a summary or confusing missi
     ]),
   });
   await board.publish({ ...input, coordinationIdle: false });
-  expect(board.snapshot().meta.activity?.uncertainty.length).toBeGreaterThan(0);
+  expect(board.snapshot().meta.activity).toMatchObject({ coordinating: true, uncertainty: [] });
+  await board.publish({ ...input, coordinationIdle: undefined });
+  expect(board.snapshot().meta.activity).toMatchObject({
+    coordinating: false,
+    uncertainty: ['Coordination activity coverage is incomplete.'],
+  });
   expect(board.snapshot().meta.activity).not.toHaveProperty('summary');
   board.close();
 });
@@ -7241,7 +7245,7 @@ it('gives live restack ownership precedence over job publication and keeps manua
       ],
     });
     expect(board.snapshot().meta.activity?.items).toEqual([]);
-    expect(board.snapshot().meta.activity?.uncertainty.length).toBeGreaterThan(0);
+    expect(board.snapshot().meta.activity?.unresolved.length).toBeGreaterThan(0);
   } finally {
     board.close();
   }
@@ -7384,11 +7388,11 @@ it.each(['manual-recovery', undefined] as const)(
       expect(board.snapshot().meta.activity?.items).toEqual([]);
       const expected =
         phase === 'manual-recovery'
-          ? 'Managed execution outcome requires reconciliation or manual intervention.'
-          : 'Managed execution or wait coverage is incomplete.';
-      expect(board.snapshot().meta.activity?.uncertainty).toEqual([expected]);
+          ? { uncertainty: [], unresolved: [99] }
+          : { uncertainty: ['Managed execution or wait coverage is incomplete.'], unresolved: [] };
+      expect(board.snapshot().meta.activity).toMatchObject(expected);
       await board.publish({ ...input, state: { ...input.state, recovering: [99] } });
-      expect(board.snapshot().meta.activity?.uncertainty).toEqual([expected]);
+      expect(board.snapshot().meta.activity).toMatchObject(expected);
       await board.publish({
         ...input,
         restackActivities: [
@@ -7401,7 +7405,7 @@ it.each(['manual-recovery', undefined] as const)(
           },
         ],
       });
-      expect(board.snapshot().meta.activity?.uncertainty).toEqual([]);
+      expect(board.snapshot().meta.activity).toMatchObject({ uncertainty: [], unresolved: [] });
       expect(board.snapshot().meta.activity?.items).toEqual([]);
     } finally {
       board.close();

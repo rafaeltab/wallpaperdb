@@ -7,6 +7,8 @@ const facts: Facts = {
   observedAt: '2026-11-17T12:00:00Z',
   coverage: [],
   uncertainty: [],
+  coordinating: false,
+  unresolved: [],
   admissionReasons: [],
   items: [],
 };
@@ -73,6 +75,14 @@ it('distinguishes incomplete evidence, idle and disconnected, preserving known a
     'Status unknown'
   );
   expect(activityView(facts, 3).summary).toBe('Disconnected');
+  expect(activityView({ ...facts, coordinating: true }, 0).summary).toBe('Coordinating');
+  expect(activityView({ ...facts, unresolved: [930] }, 0).summary).toBe('Needs attention');
+  expect(activityView({ ...facts, coordinating: true, unresolved: [930] }, 0).summary).toBe(
+    'Coordinating'
+  );
+  expect(
+    activityView({ ...facts, coordinating: true, uncertainty: ['Unknown execution'] }, 0).summary
+  ).toBe('Status unknown');
   expect(activityDuration(null, 0)).toBe('-s');
   expect(activityDuration('2026-11-17T11:58:00Z', Date.parse('2026-11-17T12:00:01Z'))).toBe(
     '2m 1s'

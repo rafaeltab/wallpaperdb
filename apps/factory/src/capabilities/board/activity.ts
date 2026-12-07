@@ -42,13 +42,17 @@ export function activityFacts(input: ScheduleSnapshot, at: string): FactoryActiv
   const items = currentActivities(input);
   const managed = managedCoverage(input, items);
   const uncertainty: string[] = [];
-  if (input.coordinationIdle !== true || input.state.cycle)
+  // An owner that reports coordination or an open cycle is known to be busy.
+  const coordinating = input.coordinationIdle === false || Boolean(input.state.cycle);
+  if (!coordinating && input.coordinationIdle !== true)
     uncertainty.push('Coordination activity coverage is incomplete.');
   uncertainty.push(...managed.uncertainty);
   return {
     observedAt: at,
     items,
     uncertainty,
+    coordinating,
+    unresolved: managed.unresolved,
     admissionReasons: admissionReasons(input, at),
     coverage: activityCoverage(input, managed, uncertainty.length === 0),
   };

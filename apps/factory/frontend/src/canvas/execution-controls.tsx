@@ -17,6 +17,8 @@ const inherited = 'Inherited/default';
 type Provider = NonNullable<Settings['provider']>;
 const providerLabels: Record<Provider, string> = { codex: 'Codex', claudeAgent: 'Claude' };
 const providerLabel = (provider: string) => providerLabels[provider as Provider] ?? provider;
+/** Providers whose models can offer Claude's ultracode option. */
+const hasUltracode = (provider: string) => provider === 'claudeAgent';
 /** Settings captured before provider selection mean Codex. */
 const providerOf = (settings: Pick<Settings, 'provider'>) => settings.provider ?? 'codex';
 /** Compare settings by meaning, so an absent provider or ultracode equals its default. */
@@ -58,7 +60,7 @@ export function ExecutionControls({
       model: next.models[0]?.id ?? '',
       effort: null,
       mode: null,
-      ...(next.id === 'claudeAgent' ? { ultracode: null } : {}),
+      ...(hasUltracode(next.id) ? { ultracode: null } : {}),
       permissionLevel:
         settings.permissionLevel && next.permissionLevels.includes(settings.permissionLevel)
           ? settings.permissionLevel
@@ -135,7 +137,7 @@ export function ExecutionControls({
           })
         }
       />
-      {(providerId === 'claudeAgent' || settings.ultracode != null) && (
+      {(hasUltracode(providerId) || settings.ultracode != null) && (
         <ExecutionSelect
           label="Ultracode"
           disabled={disabled}
@@ -284,7 +286,7 @@ function capturedLabels(settings: Settings | undefined): ExecutionLabels {
     model: settings.model ?? unknown,
     effort: settings.effort ?? inherited,
     mode: settings.mode ?? inherited,
-    ...(provider === 'claudeAgent' ? { ultracode: ultracodeLabel(settings.ultracode) } : {}),
+    ...(hasUltracode(provider) ? { ultracode: ultracodeLabel(settings.ultracode) } : {}),
     permissionLevel: settings.permissionLevel
       ? permissionLabels[settings.permissionLevel]
       : inherited,

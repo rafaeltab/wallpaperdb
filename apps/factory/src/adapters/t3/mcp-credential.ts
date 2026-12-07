@@ -66,6 +66,8 @@ const stored = z.object({
 });
 type Session = z.infer<typeof stored>;
 const renewalWindow = 86400000;
+/** Issuing waits this long after a failure, or before reissuing a session it just issued. */
+const retryAfter = 60000;
 
 /**
  * Factory's own MCP session, stored privately in `directory`. It is reissued a day before
@@ -80,7 +82,6 @@ export function managedMcpAuthorization(config: {
   now?: () => number;
 }): McpAuthorization {
   const now = config.now ?? Date.now;
-  const retryAfter = 60000;
   const tracker = healthTracker(now);
   const file = join(config.directory, 'session');
   const identity = { endpoint: config.endpoint, authBaseDir: config.authBaseDir ?? '' };

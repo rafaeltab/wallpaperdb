@@ -221,3 +221,13 @@ it('prefers the client it registered over a stored client that T3 rejected', asy
   expect(await t3.issuer.issue('forgotten-client')).toMatchObject({ clientId: 'client-1' });
   expect(requests.filter((request) => request.path === '/oauth/mcp/register')).toHaveLength(1);
 });
+
+it('reports a narrower session that T3 does not confirm revoking', async () => {
+  const t3 = await fakeT3();
+  await t3.setRuntimeMode('approval-required');
+  revokeStatus = 500;
+  const failure = await t3.issuer.issue(undefined).catch((error: unknown) => error);
+  expect(failure).toMatchObject({ step: 'verify', detail: 'unrevoked session' });
+  expect((failure as Error).cause).toMatchObject({ step: 'verify' });
+  expect(String(failure)).not.toMatch(/issued-token|PAIRING-SECRET/);
+});

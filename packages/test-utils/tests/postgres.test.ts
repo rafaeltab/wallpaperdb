@@ -6,10 +6,11 @@ import {
   DockerTesterBuilder,
   PostgresTesterBuilder,
 } from '../src/index.js';
+import { drivenAdapterIntegrationTests, functionalDetailTests } from './helpers/tags.js';
 
 const docker = new Docker();
 
-describe('PostgresTesterBuilder', { concurrent: true }, () => {
+describe('PostgresTesterBuilder', { ...drivenAdapterIntegrationTests, concurrent: true }, () => {
   it('should create a container', async () => {
     const Tester = createDefaultTesterBuilder()
       .with(DockerTesterBuilder)
@@ -278,17 +279,6 @@ ORDER BY schemaname, tablename;`);
     }
   });
 
-  it('should have undefined postgres before setup', () => {
-    const Tester = createDefaultTesterBuilder()
-      .with(DockerTesterBuilder)
-      .with(PostgresTesterBuilder)
-      .build();
-
-    const tester = new Tester().withPostgres();
-
-    expect(() => tester.postgres.config).toThrow('PostgreSQL not initialized');
-  });
-
   it('should allow multiple instances with different configs', async () => {
     const Tester = createDefaultTesterBuilder()
       .with(DockerTesterBuilder)
@@ -332,5 +322,18 @@ ORDER BY schemaname, tablename;`);
     } finally {
       await tester1.destroy();
     }
+  });
+});
+
+describe('PostgresTesterBuilder before setup', functionalDetailTests, () => {
+  it('should have undefined postgres before setup', () => {
+    const Tester = createDefaultTesterBuilder()
+      .with(DockerTesterBuilder)
+      .with(PostgresTesterBuilder)
+      .build();
+
+    const tester = new Tester().withPostgres();
+
+    expect(() => tester.postgres.config).toThrow('PostgreSQL not initialized');
   });
 });

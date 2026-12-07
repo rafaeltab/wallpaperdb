@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { coverageForMethods, parseCoverageReport, parseFileMethods } from "../src/index.js";
 import { createTempDir, disposeTempDir, writeProjectFiles } from "./testUtils.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
 const tempDirs: string[] = [];
 
@@ -30,7 +31,7 @@ function location(startLine: number, startColumn: number, endLine: number, endCo
   };
 }
 
-describe("callback coverage ownership", () => {
+describe("callback coverage ownership", functionalDetailTests, () => {
   it("does not reuse an outer arrow's function map for the returned arrow", async () => {
     const { methods, coverage } = await fixture("const make = () => () => 42;\n", {
       all: false,

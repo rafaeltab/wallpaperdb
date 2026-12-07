@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { FunctionMapping } from "@wallpaperdb/istanbul-lib-coverage";
 import { expect, test, type TestContext } from "vitest";
 import { reconcileFunctionRanges } from "../dist/reconcile-functions.mjs";
+import { functionalDetailTests } from "./helpers/tags.mts";
 
 const source = "consume(() => {\n  run();\n}, []);\n";
 const previousLoc = {
@@ -41,6 +42,7 @@ test.for([
 	{ name: "without the declaration", contents: "run();" },
 ])(
 	"preserves reported ranges when source is $name",
+	functionalDetailTests,
 	async ({ contents }, t) => {
 		const { previous, incoming } = await fixture(t, contents);
 
@@ -53,6 +55,7 @@ test.for([
 
 test.for(["previous", "incoming"] as const)(
 	"preserves distinct entries when the %s report already uses the source body range",
+	functionalDetailTests,
 	async (side, t) => {
 		const reports = await fixture(t, source);
 		const occupied = {
@@ -77,19 +80,23 @@ test.for(["previous", "incoming"] as const)(
 	},
 );
 
-test("preserves competing entries with the same declaration", async (t) => {
-	const { previous, incoming } = await fixture(t, source);
-	const competing = {
-		...incoming,
-		fnMap: { ...incoming.fnMap, other: mapping(canonicalLoc) },
-	};
+test(
+	"preserves competing entries with the same declaration",
+	functionalDetailTests,
+	async (t) => {
+		const { previous, incoming } = await fixture(t, source);
+		const competing = {
+			...incoming,
+			fnMap: { ...incoming.fnMap, other: mapping(canonicalLoc) },
+		};
 
-	await reconcileFunctionRanges(previous, competing);
+		await reconcileFunctionRanges(previous, competing);
 
-	expect(previous.fnMap.effect.loc).toEqual(previousLoc);
-	expect(competing.fnMap.effect.loc).toEqual(incomingLoc);
-	expect(competing.fnMap.other.loc).toEqual(canonicalLoc);
-});
+		expect(previous.fnMap.effect.loc).toEqual(previousLoc);
+		expect(competing.fnMap.effect.loc).toEqual(incomingLoc);
+		expect(competing.fnMap.other.loc).toEqual(canonicalLoc);
+	},
+);
 
 test.for([
 	{ start: { line: 1, column: 12 }, end: incomingLoc.end },
@@ -98,18 +105,23 @@ test.for([
 	{ start: incomingLoc.start, end: { line: 2, column: 3 } },
 	{ start: incomingLoc.start, end: { line: 3, column: 0 } },
 	{ start: incomingLoc.start, end: { line: 3, column: 4 } },
-])("preserves an incompatible body range %#", async (shiftedLoc, t) => {
-	const { previous, incoming } = await fixture(t, source);
-	incoming.fnMap.effect.loc = shiftedLoc;
+])(
+	"preserves an incompatible body range %#",
+	functionalDetailTests,
+	async (shiftedLoc, t) => {
+		const { previous, incoming } = await fixture(t, source);
+		incoming.fnMap.effect.loc = shiftedLoc;
 
-	await reconcileFunctionRanges(previous, incoming);
+		await reconcileFunctionRanges(previous, incoming);
 
-	expect(previous.fnMap.effect.loc).toEqual(previousLoc);
-	expect(incoming.fnMap.effect.loc).toEqual(shiftedLoc);
-});
+		expect(previous.fnMap.effect.loc).toEqual(previousLoc);
+		expect(incoming.fnMap.effect.loc).toEqual(shiftedLoc);
+	},
+);
 
 test.for(["previous", "incoming"] as const)(
 	"leaves all-files placeholders on the %s side alone",
+	functionalDetailTests,
 	async (side, t) => {
 		const reports = await fixture(t, source);
 		await reconcileFunctionRanges(

@@ -8,7 +8,7 @@
 		"wallpaperdb-crap": "./bin/crap.mjs"
 	},
 	"scripts": {
-		"coverage": "node dist/coverage.mjs coverage/workspace coverage/unit/coverage-final.json",
+		"coverage": "node dist/coverage.mjs coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
 		"crap": "node dist/crap.mjs report",
 		"check-crap": "node dist/crap.mjs check",
 		"build:tools": "rm -rf dist && tsc --project tsconfig.json",
@@ -18,7 +18,8 @@
 		"lint": "biome lint --error-on-warnings .",
 		"format": "biome format --write .",
 		"format:check": "biome format .",
-		"test:unit": "vitest run",
+		"test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+		"test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
 		"test": "vitest run",
 		"lint:fix": "biome lint --write ."
 	},

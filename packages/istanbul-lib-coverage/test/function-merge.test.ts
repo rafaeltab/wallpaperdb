@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { createFileCoverage, type FunctionMapping, type Range } from "../src/index.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
 function range(startLine: number, startColumn: number, endLine: number, endColumn: number): Range {
   return {
@@ -48,7 +49,7 @@ const browserRegister = {
   line: 344,
 };
 
-it.each(["unit first", "browser first"])("merges the shifted Muuri callbacks with %s", (order) => {
+it.each(["unit first", "browser first"])("merges the shifted Muuri callbacks with %s", functionalDetailTests, (order) => {
   const unit = coverage({ 4: unitInit, 26: unitRegister }, { 4: 86, 26: 137 });
   const browser = coverage({ 5: browserInit, 27: browserRegister }, { 5: 8, 27: 8 });
   const [left, right] = order === "unit first" ? [unit, browser] : [browser, unit];
@@ -59,7 +60,7 @@ it.each(["unit first", "browser first"])("merges the shifted Muuri callbacks wit
   expect(left.f).toEqual({ 0: 94, 1: 145 });
 });
 
-it("keeps overlapping functions with different declaration starts separate", () => {
+it("keeps overlapping functions with different declaration starts separate", functionalDetailTests, () => {
   const otherCallback = {
     ...browserInit,
     decl: range(171, 28, 171, 34),
@@ -72,7 +73,7 @@ it("keeps overlapping functions with different declaration starts separate", () 
   expect(Object.values(unit.fnMap)).toEqual([unitInit, otherCallback]);
 });
 
-it("keeps shifted functions separate when the declaration is ambiguous", () => {
+it("keeps shifted functions separate when the declaration is ambiguous", functionalDetailTests, () => {
   const anotherCandidate = {
     ...unitInit,
     name: "(anonymous_6)",
@@ -86,7 +87,7 @@ it("keeps shifted functions separate when the declaration is ambiguous", () => {
   expect(Object.values(unit.fnMap)).toEqual([unitInit, anotherCandidate, browserInit]);
 });
 
-it("keeps shifted functions separate from entries that already have exact matches", () => {
+it("keeps shifted functions separate from entries that already have exact matches", functionalDetailTests, () => {
   const unit = coverage({ 0: unitInit, 1: browserInit }, { 0: 86, 1: 3 });
   const browser = coverage({ 0: browserInit }, { 0: 8 });
 

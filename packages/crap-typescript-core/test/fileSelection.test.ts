@@ -17,6 +17,7 @@ import {
   runProcess,
   writeProjectFiles,
 } from "./testUtils.js";
+import { drivenAdapterIntegrationTests, functionalDetailTests } from "./helpers/tags.js";
 
 const tempDirs: string[] = [];
 
@@ -25,7 +26,7 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(disposeTempDir));
 });
 
-describe("file selection", () => {
+describe("file selection", functionalDetailTests, () => {
   it("includes maintained JavaScript bodies in the source inventory", async () => {
     const tempDir = await createTempDir("crap-js-files-");
     tempDirs.push(tempDir);
@@ -179,6 +180,70 @@ describe("file selection", () => {
     expect(readdir).not.toHaveBeenCalledWith(mixedCaseIgnored, { withFileTypes: true });
   });
 
+  it("filters declaration, test, and generated-output paths from analyzable files", () => {
+    expect(isAnalyzableFile("C:/repo/src/app.ts")).toBe(true);
+    expect(isAnalyzableFile("C:/repo/src/component.tsx")).toBe(true);
+    expect(isAnalyzableFile("C:/repo/src/types.d.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/src/app.spec.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/src/app.test.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/src/__tests__/app.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/.next/app.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/.nuxt/app.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/.svelte-kit/app.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/.turbo/app.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/.vite/app.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/dist/app.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/coverage/app.ts")).toBe(false);
+    expect(isAnalyzableFile("C:/repo/node_modules/pkg/index.ts")).toBe(false);
+    expect(isAnalyzableFile(".next/app.ts")).toBe(false);
+    expect(isAnalyzableFile(".nuxt/app.ts")).toBe(false);
+    expect(isAnalyzableFile(".svelte-kit/app.ts")).toBe(false);
+    expect(isAnalyzableFile(".turbo/app.ts")).toBe(false);
+    expect(isAnalyzableFile(".vite/app.ts")).toBe(false);
+    expect(isAnalyzableFile("dist/app.ts")).toBe(false);
+    expect(isAnalyzableFile("coverage/app.ts")).toBe(false);
+    expect(isAnalyzableFile("node_modules/pkg/index.ts")).toBe(false);
+
+    const filesystemRoot = path.parse(process.cwd()).root;
+    expect(isAnalyzableFile(path.join(filesystemRoot, "dist", "app.ts"))).toBe(false);
+    expect(isAnalyzableFile(path.join(filesystemRoot, "coverage", "app.ts"))).toBe(false);
+    expect(isAnalyzableFile(path.join(filesystemRoot, "node_modules", "pkg", "index.ts"))).toBe(
+      false,
+    );
+  });
+
+  it("does not expand explicit build-output directories that would only contain generated source roots", async () => {
+    const tempDir = await createTempDir("crap-files-");
+    tempDirs.push(tempDir);
+    await writeProjectFiles(tempDir, {
+      "package.json": '{"name":"fixture","private":true}',
+      "src/build/handwritten.ts": "export const handwritten = 1;",
+      "packages/demo/build/src/generated.ts": "export const generated = 1;",
+      "packages/demo/out/src/generated.ts": "export const generated = 1;",
+    });
+
+    await expect(
+      expandExplicitPaths(tempDir, ["packages/demo/build", "packages/demo/out"]),
+    ).resolves.toEqual([]);
+    await expect(expandExplicitPaths(tempDir, ["src/build"])).resolves.toEqual([
+      path.join(tempDir, "src", "build", "handwritten.ts"),
+    ]);
+  });
+
+  it("requires complete git status output for changed-file parsing", async () => {
+    const runCommand = vi.fn(async () => {
+      throw new Error("Command output exceeded 1 bytes: git status --porcelain -z");
+    });
+    await expect(changedTypeScriptFilesUnderSourceRoots("repo", runCommand)).rejects.toThrow(
+      "Command output exceeded 1 bytes",
+    );
+    expect(runCommand).toHaveBeenCalledWith("git", ["status", "--porcelain", "-z"], "repo", {
+      rejectOnTruncatedOutput: true,
+    });
+  });
+});
+
+describe("file selection from Git status", drivenAdapterIntegrationTests, () => {
   it("finds changed TypeScript files under src trees from git status", async () => {
     const tempDir = await createTempDir("crap-files-");
     tempDirs.push(tempDir);
@@ -244,54 +309,33 @@ describe("file selection", () => {
     ]);
   });
 
-  it("filters declaration, test, and generated-output paths from analyzable files", () => {
-    expect(isAnalyzableFile("C:/repo/src/app.ts")).toBe(true);
-    expect(isAnalyzableFile("C:/repo/src/component.tsx")).toBe(true);
-    expect(isAnalyzableFile("C:/repo/src/types.d.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/src/app.spec.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/src/app.test.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/src/__tests__/app.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/.next/app.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/.nuxt/app.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/.svelte-kit/app.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/.turbo/app.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/.vite/app.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/dist/app.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/coverage/app.ts")).toBe(false);
-    expect(isAnalyzableFile("C:/repo/node_modules/pkg/index.ts")).toBe(false);
-    expect(isAnalyzableFile(".next/app.ts")).toBe(false);
-    expect(isAnalyzableFile(".nuxt/app.ts")).toBe(false);
-    expect(isAnalyzableFile(".svelte-kit/app.ts")).toBe(false);
-    expect(isAnalyzableFile(".turbo/app.ts")).toBe(false);
-    expect(isAnalyzableFile(".vite/app.ts")).toBe(false);
-    expect(isAnalyzableFile("dist/app.ts")).toBe(false);
-    expect(isAnalyzableFile("coverage/app.ts")).toBe(false);
-    expect(isAnalyzableFile("node_modules/pkg/index.ts")).toBe(false);
-
-    const filesystemRoot = path.parse(process.cwd()).root;
-    expect(isAnalyzableFile(path.join(filesystemRoot, "dist", "app.ts"))).toBe(false);
-    expect(isAnalyzableFile(path.join(filesystemRoot, "coverage", "app.ts"))).toBe(false);
-    expect(isAnalyzableFile(path.join(filesystemRoot, "node_modules", "pkg", "index.ts"))).toBe(
-      false,
-    );
-  });
-
-  it("does not expand explicit build-output directories that would only contain generated source roots", async () => {
+  it("ignores deleted and non-source changes and reports git errors clearly", async () => {
     const tempDir = await createTempDir("crap-files-");
     tempDirs.push(tempDir);
+    await initGitRepository(tempDir);
     await writeProjectFiles(tempDir, {
       "package.json": '{"name":"fixture","private":true}',
-      "src/build/handwritten.ts": "export const handwritten = 1;",
-      "packages/demo/build/src/generated.ts": "export const generated = 1;",
-      "packages/demo/out/src/generated.ts": "export const generated = 1;",
+      "src/app.ts": "export const app = 1;\n",
+      "src/remove.ts": "export const removeMe = 1;\n",
+      "docs/readme.ts": "export const docs = 1;\n",
     });
+    await runProcess("git", ["add", "."], tempDir);
+    await runProcess("git", ["commit", "-m", "initial"], tempDir);
 
-    await expect(
-      expandExplicitPaths(tempDir, ["packages/demo/build", "packages/demo/out"]),
-    ).resolves.toEqual([]);
-    await expect(expandExplicitPaths(tempDir, ["src/build"])).resolves.toEqual([
-      path.join(tempDir, "src", "build", "handwritten.ts"),
+    await writeFile(path.join(tempDir, "src/app.ts"), "export const app = 2;\n", "utf8");
+    await writeFile(path.join(tempDir, "docs/readme.ts"), "export const docs = 2;\n", "utf8");
+    await runProcess("git", ["rm", "src/remove.ts"], tempDir);
+
+    const files = await changedTypeScriptFilesUnderSourceRoots(tempDir);
+    expect(files.map((file) => path.relative(tempDir, file).replace(/\\/g, "/"))).toEqual([
+      "src/app.ts",
     ]);
+
+    const nonRepoDir = await createTempDir("crap-files-nonrepo-");
+    tempDirs.push(nonRepoDir);
+    await expect(changedTypeScriptFilesUnderSourceRoots(nonRepoDir)).rejects.toThrow(
+      "not a git repository",
+    );
   });
 
   it("ignores changed files under generated build-output src roots while keeping src/build files", async () => {
@@ -328,47 +372,6 @@ describe("file selection", () => {
       "src/build/handwritten.ts",
       "src/build/src/nested.ts",
     ]);
-  });
-
-  it("ignores deleted and non-source changes and reports git errors clearly", async () => {
-    const tempDir = await createTempDir("crap-files-");
-    tempDirs.push(tempDir);
-    await initGitRepository(tempDir);
-    await writeProjectFiles(tempDir, {
-      "package.json": '{"name":"fixture","private":true}',
-      "src/app.ts": "export const app = 1;\n",
-      "src/remove.ts": "export const removeMe = 1;\n",
-      "docs/readme.ts": "export const docs = 1;\n",
-    });
-    await runProcess("git", ["add", "."], tempDir);
-    await runProcess("git", ["commit", "-m", "initial"], tempDir);
-
-    await writeFile(path.join(tempDir, "src/app.ts"), "export const app = 2;\n", "utf8");
-    await writeFile(path.join(tempDir, "docs/readme.ts"), "export const docs = 2;\n", "utf8");
-    await runProcess("git", ["rm", "src/remove.ts"], tempDir);
-
-    const files = await changedTypeScriptFilesUnderSourceRoots(tempDir);
-    expect(files.map((file) => path.relative(tempDir, file).replace(/\\/g, "/"))).toEqual([
-      "src/app.ts",
-    ]);
-
-    const nonRepoDir = await createTempDir("crap-files-nonrepo-");
-    tempDirs.push(nonRepoDir);
-    await expect(changedTypeScriptFilesUnderSourceRoots(nonRepoDir)).rejects.toThrow(
-      "not a git repository",
-    );
-  });
-
-  it("requires complete git status output for changed-file parsing", async () => {
-    const runCommand = vi.fn(async () => {
-      throw new Error("Command output exceeded 1 bytes: git status --porcelain -z");
-    });
-    await expect(changedTypeScriptFilesUnderSourceRoots("repo", runCommand)).rejects.toThrow(
-      "Command output exceeded 1 bytes",
-    );
-    expect(runCommand).toHaveBeenCalledWith("git", ["status", "--porcelain", "-z"], "repo", {
-      rejectOnTruncatedOutput: true,
-    });
   });
 });
 

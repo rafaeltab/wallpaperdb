@@ -11,7 +11,7 @@ export default defineNativeConfig({
 			enabled: true,
 			autoAttachSubprocess: true,
 			include: ["dist/**/*.{mjs,js}"],
-			reportsDirectory: "coverage/unit",
+			reportsDirectory: "coverage/all",
 		},
 	},
 });

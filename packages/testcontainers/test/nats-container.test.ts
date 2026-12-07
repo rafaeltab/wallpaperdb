@@ -2,6 +2,7 @@ import { connect, type NatsConnection } from 'nats';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createNatsContainer, type StartedNatsContainer } from '../src/containers/nats.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 // Readiness must hold when startup resolves; retries would conceal an early return.
 const connectionOptions = {
@@ -10,7 +11,7 @@ const connectionOptions = {
   waitOnFirstConnect: false,
 };
 
-describe('NATS Container', { timeout: 10000 }, () => {
+describe('NATS Container', { ...drivenAdapterIntegrationTests, timeout: 10000 }, () => {
   let container: StartedNatsContainer;
   let natsClient: NatsConnection;
 
@@ -159,7 +160,7 @@ describe('NATS Container', { timeout: 10000 }, () => {
   });
 });
 
-describe('NATS Container Configuration', () => {
+describe('NATS Container Configuration', drivenAdapterIntegrationTests, () => {
   it('should reject a running server whose health check never becomes ready', async () => {
     let container: StartedNatsContainer | undefined;
     try {

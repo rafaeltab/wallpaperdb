@@ -6,6 +6,7 @@ import type {
 	Options,
 } from "../src/contracts.ts";
 import type { NativeNode } from "../src/native-view.ts";
+import { functionalDetailTests } from "./helpers/tags.ts";
 interface Input {
 	kind: string;
 	text: string;
@@ -105,27 +106,31 @@ const initializedVariable = (
 const registration = (body: Input[]) =>
 	call(identifier("test"), [literal("case"), arrow(block(body))]);
 
-test("retry keys decode escaped spellings without rejecting unrelated keys", () => {
-	for (const [key, expected] of [
-		[String.raw`"re\u0074ry"`, ["retry"]],
-		[String.raw`"re\u{74}\x72y"`, ["retry"]],
-		['"re\\\ntry"', ["retry"]],
-		[String.raw`"re\ttry"`, []],
-	] as const) {
-		expect(
-			diagnose(noRetries, [
-				statement(
-					call(identifier("test"), [
-						literal("case"),
-						object([property(key, literal(3))]),
-						arrow(block([])),
-					]),
-				),
-			]),
-			key,
-		).toStrictEqual(expected);
-	}
-});
+test(
+	"retry keys decode escaped spellings without rejecting unrelated keys",
+	functionalDetailTests,
+	() => {
+		for (const [key, expected] of [
+			[String.raw`"re\u0074ry"`, ["retry"]],
+			[String.raw`"re\u{74}\x72y"`, ["retry"]],
+			['"re\\\ntry"', ["retry"]],
+			[String.raw`"re\ttry"`, []],
+		] as const) {
+			expect(
+				diagnose(noRetries, [
+					statement(
+						call(identifier("test"), [
+							literal("case"),
+							object([property(key, literal(3))]),
+							arrow(block([])),
+						]),
+					),
+				]),
+				key,
+			).toStrictEqual(expected);
+		}
+	},
+);
 
 function diagnose(
 	rule: AdaptedRule,
@@ -169,77 +174,85 @@ function diagnose(
 	return reports;
 }
 
-test("syntax locations retain UTF-16 columns and LF-only line boundaries", () => {
-	const tree = syntaxTree({
-		kind: "JS_MODULE",
-		text: "\ufeff/*😀*/one;\r\n\n  two;\r\u2028one;",
-		items: ["one", "two", "one"].map((name) => statement(identifier(name))),
-	} as unknown as NativeNode);
-	expect(tree.loc).toStrictEqual({
-		start: { line: 1, column: 0 },
-		end: { line: 3, column: 12 },
-	});
-	expect((tree.body as SyntaxNode[]).map((node) => node.loc)).toStrictEqual([
-		{ start: { line: 1, column: 7 }, end: { line: 1, column: 11 } },
-		{ start: { line: 3, column: 2 }, end: { line: 3, column: 6 } },
-		{ start: { line: 3, column: 8 }, end: { line: 3, column: 12 } },
-	]);
-	expect(
-		(tree.body as SyntaxNode[]).map((node) => node.expression.loc),
-	).toStrictEqual([
-		{ start: { line: 1, column: 7 }, end: { line: 1, column: 10 } },
-		{ start: { line: 3, column: 2 }, end: { line: 3, column: 5 } },
-		{ start: { line: 3, column: 8 }, end: { line: 3, column: 11 } },
-	]);
-	for (const [text, end] of [
-		["", { line: 1, column: 0 }],
-		["one;\n", { line: 2, column: 0 }],
-		["one;\r\n\n", { line: 3, column: 0 }],
-	] as const) {
-		expect(
-			syntaxTree({
-				kind: "JS_MODULE",
-				text,
-				items: [],
-			} as unknown as NativeNode).loc,
-		).toStrictEqual({
+test(
+	"syntax locations retain UTF-16 columns and LF-only line boundaries",
+	functionalDetailTests,
+	() => {
+		const tree = syntaxTree({
+			kind: "JS_MODULE",
+			text: "\ufeff/*😀*/one;\r\n\n  two;\r\u2028one;",
+			items: ["one", "two", "one"].map((name) => statement(identifier(name))),
+		} as unknown as NativeNode);
+		expect(tree.loc).toStrictEqual({
 			start: { line: 1, column: 0 },
-			end,
+			end: { line: 3, column: 12 },
 		});
-	}
-});
+		expect((tree.body as SyntaxNode[]).map((node) => node.loc)).toStrictEqual([
+			{ start: { line: 1, column: 7 }, end: { line: 1, column: 11 } },
+			{ start: { line: 3, column: 2 }, end: { line: 3, column: 6 } },
+			{ start: { line: 3, column: 8 }, end: { line: 3, column: 12 } },
+		]);
+		expect(
+			(tree.body as SyntaxNode[]).map((node) => node.expression.loc),
+		).toStrictEqual([
+			{ start: { line: 1, column: 7 }, end: { line: 1, column: 10 } },
+			{ start: { line: 3, column: 2 }, end: { line: 3, column: 5 } },
+			{ start: { line: 3, column: 8 }, end: { line: 3, column: 11 } },
+		]);
+		for (const [text, end] of [
+			["", { line: 1, column: 0 }],
+			["one;\n", { line: 2, column: 0 }],
+			["one;\r\n\n", { line: 3, column: 0 }],
+		] as const) {
+			expect(
+				syntaxTree({
+					kind: "JS_MODULE",
+					text,
+					items: [],
+				} as unknown as NativeNode).loc,
+			).toStrictEqual({
+				start: { line: 1, column: 0 },
+				end,
+			});
+		}
+	},
+);
 
-test("parenthesized sequences retain expression order, locations and parent links", () => {
-	const sequence = (left: Input, right: Input): Input => ({
-		kind: "JS_SEQUENCE_EXPRESSION",
-		text: `${left.text}, ${right.text}`,
-		left,
-		right,
-	});
-	const expression = sequence(
-		sequence(identifier("one"), identifier("two")),
-		identifier("one"),
-	);
-	const tree = syntaxTree({
-		kind: "JS_PARENTHESIZED_EXPRESSION",
-		text: `(${expression.text})`,
-		expression,
-	} as unknown as NativeNode);
+test(
+	"parenthesized sequences retain expression order, locations and parent links",
+	functionalDetailTests,
+	() => {
+		const sequence = (left: Input, right: Input): Input => ({
+			kind: "JS_SEQUENCE_EXPRESSION",
+			text: `${left.text}, ${right.text}`,
+			left,
+			right,
+		});
+		const expression = sequence(
+			sequence(identifier("one"), identifier("two")),
+			identifier("one"),
+		);
+		const tree = syntaxTree({
+			kind: "JS_PARENTHESIZED_EXPRESSION",
+			text: `(${expression.text})`,
+			expression,
+		} as unknown as NativeNode);
 
-	expect(tree.type).toBe("SequenceExpression");
-	expect(tree.parent).toBeUndefined();
-	expect(tree.range).toStrictEqual([1, 14]);
-	expect(tree.children.map((node) => [node.name, node.range])).toStrictEqual([
-		["one", [1, 4]],
-		["two", [6, 9]],
-		["one", [11, 14]],
-	]);
-	expect(tree.expressions).toHaveLength(tree.children.length);
-	for (const [index, child] of tree.children.entries()) {
-		expect(tree.expressions[index]).toBe(child);
-		expect(child.parent).toBe(tree);
-	}
-});
+		expect(tree.type).toBe("SequenceExpression");
+		expect(tree.parent).toBeUndefined();
+		expect(tree.range).toStrictEqual([1, 14]);
+		expect(tree.children.map((node) => [node.name, node.range])).toStrictEqual([
+			["one", [1, 4]],
+			["two", [6, 9]],
+			["one", [11, 14]],
+		]);
+		expect(tree.expressions).toHaveLength(tree.children.length);
+		for (const [index, child] of tree.children.entries()) {
+			expect(tree.expressions[index]).toBe(child);
+			expect(child.parent).toBe(tree);
+		}
+	},
+);
 
 function parseAssertion(
 	expression: Input,
@@ -268,18 +281,22 @@ function parseAssertion(
 const typeAssertion = () =>
 	call(identifier("expectTypeOf"), [identifier("value")]);
 
-test("the parser identifies the modifier and matcher in a type assertion", () => {
-	const expression = call(
-		member(member(typeAssertion(), "not"), "toEqualTypeOf"),
-		[identifier("other")],
-	);
-	expect(parseAssertion(expression)).toMatchObject({
-		type: "expectTypeOf",
-		matcher: { name: "toEqualTypeOf" },
-		modifiers: [{ name: "not" }],
-		args: [{ name: "other" }],
-	});
-});
+test(
+	"the parser identifies the modifier and matcher in a type assertion",
+	functionalDetailTests,
+	() => {
+		const expression = call(
+			member(member(typeAssertion(), "not"), "toEqualTypeOf"),
+			[identifier("other")],
+		);
+		expect(parseAssertion(expression)).toMatchObject({
+			type: "expectTypeOf",
+			matcher: { name: "toEqualTypeOf" },
+			modifiers: [{ name: "not" }],
+			args: [{ name: "other" }],
+		});
+	},
+);
 
 test.each([
 	["missing matcher", typeAssertion(), "matcher-not-found"],
@@ -298,329 +315,392 @@ test.each([
 	["called modifier", call(member(typeAssertion(), "not")), "modifier-unknown"],
 ] as const)(
 	"the type assertion parser handles a %s",
+	functionalDetailTests,
 	(_, expression, reason) => {
 		expect(parseAssertion(expression)).toBe(reason);
 	},
 );
 
-test("assertion algorithm distinguishes missing, uncalled and invalid matchers", () => {
-	expect(
-		diagnose(validExpect, [
-			statement(call(identifier("expect"), [literal(1)])),
-		]),
-	).toStrictEqual(["matcherNotFound"]);
-	expect(
-		diagnose(validExpect, [
-			statement(member(call(identifier("expect"), [literal(1)]), "toBe")),
-		]),
-	).toStrictEqual(["matcherNotCalled"]);
-	expect(
-		diagnose(validExpect, [statement(assertion(["not", "not"]))]),
-	).toStrictEqual(["modifierUnknown"]);
-	expect(diagnose(validExpect, [statement(assertion(["not"]))])).toStrictEqual(
-		[],
-	);
-});
+test(
+	"assertion algorithm distinguishes missing, uncalled and invalid matchers",
+	functionalDetailTests,
+	() => {
+		expect(
+			diagnose(validExpect, [
+				statement(call(identifier("expect"), [literal(1)])),
+			]),
+		).toStrictEqual(["matcherNotFound"]);
+		expect(
+			diagnose(validExpect, [
+				statement(member(call(identifier("expect"), [literal(1)]), "toBe")),
+			]),
+		).toStrictEqual(["matcherNotCalled"]);
+		expect(
+			diagnose(validExpect, [statement(assertion(["not", "not"]))]),
+		).toStrictEqual(["modifierUnknown"]);
+		expect(
+			diagnose(validExpect, [statement(assertion(["not"]))]),
+		).toStrictEqual([]);
+	},
+);
 
-test("assertion argument limits retain the configured two-argument contract", () => {
-	expect(diagnose(validExpect, [statement(assertion([], []))])).toStrictEqual([
-		"notEnoughArgs",
-	]);
-	expect(
-		diagnose(validExpect, [
-			statement(assertion([], [literal(1), literal("reason")])),
-		]),
-	).toStrictEqual([]);
-	expect(
-		diagnose(validExpect, [
-			statement(assertion([], [literal(1), literal(2), literal(3)])),
-		]),
-	).toStrictEqual(["tooManyArgs"]);
-});
-
-test("async assertion algorithm preserves await and return handling", () => {
-	expect(
-		diagnose(validExpect, [statement(assertion(["resolves"]))]),
-	).toStrictEqual(["asyncMustBeAwaited"]);
-	expect(
-		diagnose(validExpect, [statement(awaited(assertion(["resolves"])))]),
-	).toStrictEqual([]);
-	expect(
-		diagnose(validExpect, [
-			statement(registration([returned(assertion(["rejects"]))])),
-		]),
-	).toStrictEqual([]);
-	expect(diagnose(validExpect, [statement(assertion())])).toStrictEqual([]);
-});
-
-test("grouped async assertions report a single floating promise", () => {
-	const expressions = [assertion(["resolves"]), assertion(["rejects"])];
-	const aggregate = call(member(identifier("Promise"), "all"), [
-		{
-			kind: "JS_ARRAY_EXPRESSION",
-			text: `[${expressions.map((node) => node.text).join(",")}]`,
-			elements: expressions,
-		},
-	]);
-	expect(diagnose(validExpect, [statement(aggregate)])).toStrictEqual([
-		"promisesWithAsyncAssertionsMustBeAwaited",
-	]);
-	expect(diagnose(validExpect, [statement(awaited(aggregate))])).toStrictEqual(
-		[],
-	);
-});
-
-test("async assertions must account for promise continuations after the matcher", () => {
-	const chain = call(member(assertion(["resolves"]), "then"), [
-		arrow(literal(1)),
-	]);
-	expect(diagnose(validExpect, [statement(chain)])).toStrictEqual([
-		"asyncMustBeAwaited",
-	]);
-	expect(diagnose(validExpect, [statement(awaited(chain))])).toStrictEqual([]);
-});
-
-test("poll algorithm rejects floating poll and element assertions, accepting await and return", () => {
-	const poll = () =>
-		call(
-			member(
-				call(member(identifier("expect"), "poll"), [arrow(literal(1))]),
-				"toBe",
-			),
-			[literal(1)],
+test(
+	"assertion argument limits retain the configured two-argument contract",
+	functionalDetailTests,
+	() => {
+		expect(diagnose(validExpect, [statement(assertion([], []))])).toStrictEqual(
+			["notEnoughArgs"],
 		);
-	const element = () =>
-		call(
-			member(
-				call(member(identifier("expect"), "element"), [identifier("button")]),
-				"toBeVisible",
-			),
-		);
-	expect(diagnose(requireAwaitedExpectPoll, [statement(poll())])).toStrictEqual(
-		["notAwaited"],
-	);
-	expect(
-		diagnose(requireAwaitedExpectPoll, [statement(element())]),
-	).toStrictEqual(["notAwaited"]);
-	expect(
-		diagnose(requireAwaitedExpectPoll, [statement(awaited(poll()))]),
-	).toStrictEqual([]);
-	expect(
-		diagnose(requireAwaitedExpectPoll, [
-			statement(registration([returned(element())])),
-		]),
-	).toStrictEqual([]);
-	expect(
-		diagnose(requireAwaitedExpectPoll, [statement(assertion())]),
-	).toStrictEqual([]);
-});
+		expect(
+			diagnose(validExpect, [
+				statement(assertion([], [literal(1), literal("reason")])),
+			]),
+		).toStrictEqual([]);
+		expect(
+			diagnose(validExpect, [
+				statement(assertion([], [literal(1), literal(2), literal(3)])),
+			]),
+		).toStrictEqual(["tooManyArgs"]);
+	},
+);
 
-test("promise algorithm reports a floating assertion chain inside a test callback", () => {
-	const chain = () =>
-		call(
+test(
+	"async assertion algorithm preserves await and return handling",
+	functionalDetailTests,
+	() => {
+		expect(
+			diagnose(validExpect, [statement(assertion(["resolves"]))]),
+		).toStrictEqual(["asyncMustBeAwaited"]);
+		expect(
+			diagnose(validExpect, [statement(awaited(assertion(["resolves"])))]),
+		).toStrictEqual([]);
+		expect(
+			diagnose(validExpect, [
+				statement(registration([returned(assertion(["rejects"]))])),
+			]),
+		).toStrictEqual([]);
+		expect(diagnose(validExpect, [statement(assertion())])).toStrictEqual([]);
+	},
+);
+
+test(
+	"grouped async assertions report a single floating promise",
+	functionalDetailTests,
+	() => {
+		const expressions = [assertion(["resolves"]), assertion(["rejects"])];
+		const aggregate = call(member(identifier("Promise"), "all"), [
+			{
+				kind: "JS_ARRAY_EXPRESSION",
+				text: `[${expressions.map((node) => node.text).join(",")}]`,
+				elements: expressions,
+			},
+		]);
+		expect(diagnose(validExpect, [statement(aggregate)])).toStrictEqual([
+			"promisesWithAsyncAssertionsMustBeAwaited",
+		]);
+		expect(
+			diagnose(validExpect, [statement(awaited(aggregate))]),
+		).toStrictEqual([]);
+	},
+);
+
+test(
+	"async assertions must account for promise continuations after the matcher",
+	functionalDetailTests,
+	() => {
+		const chain = call(member(assertion(["resolves"]), "then"), [
+			arrow(literal(1)),
+		]);
+		expect(diagnose(validExpect, [statement(chain)])).toStrictEqual([
+			"asyncMustBeAwaited",
+		]);
+		expect(diagnose(validExpect, [statement(awaited(chain))])).toStrictEqual(
+			[],
+		);
+	},
+);
+
+test(
+	"poll algorithm rejects floating poll and element assertions, accepting await and return",
+	functionalDetailTests,
+	() => {
+		const poll = () =>
+			call(
+				member(
+					call(member(identifier("expect"), "poll"), [arrow(literal(1))]),
+					"toBe",
+				),
+				[literal(1)],
+			);
+		const element = () =>
+			call(
+				member(
+					call(member(identifier("expect"), "element"), [identifier("button")]),
+					"toBeVisible",
+				),
+			);
+		expect(
+			diagnose(requireAwaitedExpectPoll, [statement(poll())]),
+		).toStrictEqual(["notAwaited"]);
+		expect(
+			diagnose(requireAwaitedExpectPoll, [statement(element())]),
+		).toStrictEqual(["notAwaited"]);
+		expect(
+			diagnose(requireAwaitedExpectPoll, [statement(awaited(poll()))]),
+		).toStrictEqual([]);
+		expect(
+			diagnose(requireAwaitedExpectPoll, [
+				statement(registration([returned(element())])),
+			]),
+		).toStrictEqual([]);
+		expect(
+			diagnose(requireAwaitedExpectPoll, [statement(assertion())]),
+		).toStrictEqual([]);
+	},
+);
+
+test(
+	"promise algorithm reports a floating assertion chain inside a test callback",
+	functionalDetailTests,
+	() => {
+		const chain = () =>
+			call(
+				member(
+					call(member(identifier("Promise"), "resolve"), [literal(1)]),
+					"then",
+				),
+				[arrow(assertion())],
+			);
+		expect(
+			diagnose(validExpectInPromise, [
+				statement(registration([statement(chain())])),
+			]),
+		).toStrictEqual(["expectInFloatingPromise"]);
+		expect(
+			diagnose(validExpectInPromise, [
+				statement(registration([statement(awaited(chain()))])),
+			]),
+		).toStrictEqual([]);
+		expect(
+			diagnose(validExpectInPromise, [
+				statement(registration([returned(chain())])),
+			]),
+		).toStrictEqual([]);
+		expect(diagnose(validExpectInPromise, [statement(chain())])).toStrictEqual(
+			[],
+		);
+	},
+);
+
+test(
+	"promise algorithm keeps ordinary promise work and helper contracts valid",
+	functionalDetailTests,
+	() => {
+		const chain = call(
 			member(
 				call(member(identifier("Promise"), "resolve"), [literal(1)]),
 				"then",
 			),
-			[arrow(assertion())],
+			[arrow(literal(2))],
 		);
-	expect(
-		diagnose(validExpectInPromise, [
-			statement(registration([statement(chain())])),
-		]),
-	).toStrictEqual(["expectInFloatingPromise"]);
-	expect(
-		diagnose(validExpectInPromise, [
-			statement(registration([statement(awaited(chain()))])),
-		]),
-	).toStrictEqual([]);
-	expect(
-		diagnose(validExpectInPromise, [
-			statement(registration([returned(chain())])),
-		]),
-	).toStrictEqual([]);
-	expect(diagnose(validExpectInPromise, [statement(chain())])).toStrictEqual(
-		[],
-	);
-});
-
-test("promise algorithm keeps ordinary promise work and helper contracts valid", () => {
-	const chain = call(
-		member(
-			call(member(identifier("Promise"), "resolve"), [literal(1)]),
-			"then",
-		),
-		[arrow(literal(2))],
-	);
-	expect(
-		diagnose(validExpectInPromise, [
-			statement(registration([statement(chain)])),
-		]),
-	).toStrictEqual([]);
-	const helper = arrow(
-		block([
-			statement(call(member(identifier("work"), "then"), [arrow(assertion())])),
-		]),
-	);
-	expect(
-		diagnose(validExpectInPromise, [
-			statement(
-				registration([statement(call(identifier("useHelper"), [helper]))]),
-			),
-		]),
-	).toStrictEqual([]);
-});
-
-test("promise algorithm tracks whether an assigned assertion promise is consumed", () => {
-	const chain = call(member(identifier("work"), "then"), [arrow(assertion())]);
-	const declaration = initializedVariable("pending", chain);
-	for (const [consumption, expected] of [
-		[[], ["expectInFloatingPromise"]],
-		[[statement(awaited(identifier("pending")))], []],
-		[[returned(identifier("pending"))], []],
-		[
-			[
-				returned(
-					call(member(identifier("Promise"), "resolve"), [
-						identifier("pending"),
-					]),
-				),
-			],
-			[],
-		],
-		[[returned(identifier("unrelated"))], ["expectInFloatingPromise"]],
-		...(
-			[
-				["pending", []],
-				["unrelated", ["expectInFloatingPromise"]],
-			] as const
-		).map(
-			([name, expected]) =>
-				[
-					[
-						returned(
-							call(member(identifier("Promise"), "all"), [
-								{
-									kind: "JS_ARRAY_EXPRESSION",
-									text: `[${name}]`,
-									elements: [identifier(name)],
-								},
-							]),
-						),
-					],
-					expected,
-				] as const,
-		),
-	] as const) {
 		expect(
 			diagnose(validExpectInPromise, [
-				statement(registration([declaration, ...consumption])),
+				statement(registration([statement(chain)])),
 			]),
-		).toStrictEqual(expected);
-	}
-});
+		).toStrictEqual([]);
+		const helper = arrow(
+			block([
+				statement(
+					call(member(identifier("work"), "then"), [arrow(assertion())]),
+				),
+			]),
+		);
+		expect(
+			diagnose(validExpectInPromise, [
+				statement(
+					registration([statement(call(identifier("useHelper"), [helper]))]),
+				),
+			]),
+		).toStrictEqual([]);
+	},
+);
 
-test("promise tracking continues after chaining but stops after replacement", () => {
-	const initial = call(member(identifier("work"), "then"), [
-		arrow(assertion()),
-	]);
-	const declaration = initializedVariable("pending", initial, "let");
-	const pending = identifier("pending");
-	const assignment = (right: Input): Input => ({
-		kind: "JS_ASSIGNMENT_EXPRESSION",
-		text: `pending=${right.text}`,
-		left: { kind: "JS_IDENTIFIER_ASSIGNMENT", text: "pending" },
-		right,
-	});
-	const sameChain = call(member(pending, "then"), [arrow(literal(1))]);
-	const followingAwait = statement(awaited(pending));
-	const check = (right: Input) =>
-		diagnose(validExpectInPromise, [
-			statement(
-				registration([
-					declaration,
-					statement(assignment(right)),
-					followingAwait,
-				]),
-			),
+test(
+	"promise algorithm tracks whether an assigned assertion promise is consumed",
+	functionalDetailTests,
+	() => {
+		const chain = call(member(identifier("work"), "then"), [
+			arrow(assertion()),
 		]);
-
-	expect(check(sameChain)).toStrictEqual([]);
-	expect(check(identifier("replacement"))).toStrictEqual([
-		"expectInFloatingPromise",
-	]);
-});
-
-test("an await nested in a call argument array consumes the matching promise", () => {
-	const initial = call(member(identifier("work"), "then"), [
-		arrow(assertion()),
-	]);
-	const declaration = initializedVariable("pending", initial);
-	const array = (element: Input): Input => ({
-		kind: "JS_ARRAY_EXPRESSION",
-		text: `[${element.text}]`,
-		elements: [element],
-	});
-	const check = (name: string) => {
-		const consume = call(identifier("consume"), [
-			array(array(awaited(identifier(name)))),
-		]);
-		return diagnose(validExpectInPromise, [
-			statement(registration([declaration, statement(consume)])),
-		]);
-	};
-
-	expect(check("pending")).toStrictEqual([]);
-	expect(check("unrelated")).toStrictEqual(["expectInFloatingPromise"]);
-});
-
-test("retry algorithm rejects registration overrides while accepting application options", () => {
-	const options = () => object([property("retry", literal(3))]);
-	expect(
-		diagnose(noRetries, [
-			statement(
-				call(identifier("test"), [
-					literal("case"),
-					options(),
-					arrow(block([])),
+		const declaration = initializedVariable("pending", chain);
+		for (const [consumption, expected] of [
+			[[], ["expectInFloatingPromise"]],
+			[[statement(awaited(identifier("pending")))], []],
+			[[returned(identifier("pending"))], []],
+			[
+				[
+					returned(
+						call(member(identifier("Promise"), "resolve"), [
+							identifier("pending"),
+						]),
+					),
+				],
+				[],
+			],
+			[[returned(identifier("unrelated"))], ["expectInFloatingPromise"]],
+			...(
+				[
+					["pending", []],
+					["unrelated", ["expectInFloatingPromise"]],
+				] as const
+			).map(
+				([name, expected]) =>
+					[
+						[
+							returned(
+								call(member(identifier("Promise"), "all"), [
+									{
+										kind: "JS_ARRAY_EXPRESSION",
+										text: `[${name}]`,
+										elements: [identifier(name)],
+									},
+								]),
+							),
+						],
+						expected,
+					] as const,
+			),
+		] as const) {
+			expect(
+				diagnose(validExpectInPromise, [
+					statement(registration([declaration, ...consumption])),
 				]),
-			),
-		]),
-	).toStrictEqual(["retry"]);
-	expect(
-		diagnose(noRetries, [
-			statement(call(identifier("request"), [literal("case"), options()])),
-		]),
-	).toStrictEqual([]);
-	expect(
-		diagnose(noRetries, [
-			statement(
-				call(identifier("test"), [
-					literal("case"),
-					object([property("timeout", literal(3))]),
-					arrow(block([])),
-				]),
-			),
-		]),
-	).toStrictEqual([]);
-});
+			).toStrictEqual(expected);
+		}
+	},
+);
 
-test("retry algorithm follows literal spreads without applying flag-value semantics", () => {
-	const options = object([
-		{
-			kind: "JS_SPREAD",
-			text: "...{retry:0}",
-			argument: object([property("retry", literal(0))]),
-		},
-	]);
-	expect(
-		diagnose(noRetries, [
-			statement(
-				call(identifier("test"), [literal("case"), options, arrow(block([]))]),
-			),
-		]),
-	).toStrictEqual(["retry"]);
-});
+test(
+	"promise tracking continues after chaining but stops after replacement",
+	functionalDetailTests,
+	() => {
+		const initial = call(member(identifier("work"), "then"), [
+			arrow(assertion()),
+		]);
+		const declaration = initializedVariable("pending", initial, "let");
+		const pending = identifier("pending");
+		const assignment = (right: Input): Input => ({
+			kind: "JS_ASSIGNMENT_EXPRESSION",
+			text: `pending=${right.text}`,
+			left: { kind: "JS_IDENTIFIER_ASSIGNMENT", text: "pending" },
+			right,
+		});
+		const sameChain = call(member(pending, "then"), [arrow(literal(1))]);
+		const followingAwait = statement(awaited(pending));
+		const check = (right: Input) =>
+			diagnose(validExpectInPromise, [
+				statement(
+					registration([
+						declaration,
+						statement(assignment(right)),
+						followingAwait,
+					]),
+				),
+			]);
+
+		expect(check(sameChain)).toStrictEqual([]);
+		expect(check(identifier("replacement"))).toStrictEqual([
+			"expectInFloatingPromise",
+		]);
+	},
+);
+
+test(
+	"an await nested in a call argument array consumes the matching promise",
+	functionalDetailTests,
+	() => {
+		const initial = call(member(identifier("work"), "then"), [
+			arrow(assertion()),
+		]);
+		const declaration = initializedVariable("pending", initial);
+		const array = (element: Input): Input => ({
+			kind: "JS_ARRAY_EXPRESSION",
+			text: `[${element.text}]`,
+			elements: [element],
+		});
+		const check = (name: string) => {
+			const consume = call(identifier("consume"), [
+				array(array(awaited(identifier(name)))),
+			]);
+			return diagnose(validExpectInPromise, [
+				statement(registration([declaration, statement(consume)])),
+			]);
+		};
+
+		expect(check("pending")).toStrictEqual([]);
+		expect(check("unrelated")).toStrictEqual(["expectInFloatingPromise"]);
+	},
+);
+
+test(
+	"retry algorithm rejects registration overrides while accepting application options",
+	functionalDetailTests,
+	() => {
+		const options = () => object([property("retry", literal(3))]);
+		expect(
+			diagnose(noRetries, [
+				statement(
+					call(identifier("test"), [
+						literal("case"),
+						options(),
+						arrow(block([])),
+					]),
+				),
+			]),
+		).toStrictEqual(["retry"]);
+		expect(
+			diagnose(noRetries, [
+				statement(call(identifier("request"), [literal("case"), options()])),
+			]),
+		).toStrictEqual([]);
+		expect(
+			diagnose(noRetries, [
+				statement(
+					call(identifier("test"), [
+						literal("case"),
+						object([property("timeout", literal(3))]),
+						arrow(block([])),
+					]),
+				),
+			]),
+		).toStrictEqual([]);
+	},
+);
+
+test(
+	"retry algorithm follows literal spreads without applying flag-value semantics",
+	functionalDetailTests,
+	() => {
+		const options = object([
+			{
+				kind: "JS_SPREAD",
+				text: "...{retry:0}",
+				argument: object([property("retry", literal(0))]),
+			},
+		]);
+		expect(
+			diagnose(noRetries, [
+				statement(
+					call(identifier("test"), [
+						literal("case"),
+						options,
+						arrow(block([])),
+					]),
+				),
+			]),
+		).toStrictEqual(["retry"]);
+	},
+);
 
 function required<T>(value: T): NonNullable<T> {
 	if (value === null || value === undefined)
@@ -652,7 +732,7 @@ test.each([
 		"ArrowFunctionExpression",
 		"(value) => {}",
 	],
-] as const)("projects a %s", (_, kind, type, text) => {
+] as const)("projects a %s", functionalDetailTests, (_, kind, type, text) => {
 	const binding = { kind: "JS_IDENTIFIER_BINDING", text: "value" };
 	const parameters =
 		text === "value => {}"
@@ -695,6 +775,7 @@ test.each([
 	["JS_GETTER_OBJECT_MEMBER", "Property", "getter", "get [key]() {}"],
 ] as const)(
 	"projects a %s with its own function boundary",
+	functionalDetailTests,
 	(kind, type, form, text) => {
 		const binding = { kind: "JS_IDENTIFIER_BINDING", text: "value" };
 		const parameter = { kind: "JS_FORMAL_PARAMETER", text: "value", binding };
@@ -739,6 +820,7 @@ test.each([
 	["JS_BINARY_EXPRESSION", "BinaryExpression", "+"],
 ] as const)(
 	"preserves operands and operator for %s",
+	functionalDetailTests,
 	(kind, type, operator) => {
 		const tree = syntaxTree({
 			kind,
@@ -760,19 +842,24 @@ test.each([
 	["TS_TYPE_ASSERTION_EXPRESSION", "TSTypeAssertion", "<number>value"],
 	["TS_NON_NULL_ASSERTION_EXPRESSION", "TSNonNullExpression", "value!"],
 	["TS_SATISFIES_EXPRESSION", "TSNonNullExpression", "value satisfies number"],
-] as const)("keeps the operand of %s traversable", (kind, type, text) => {
-	const tree = syntaxTree({
-		kind,
-		text,
-		expression: identifier("value"),
-	} as unknown as NativeNode);
-	expect(tree.type).toBe(type);
-	expect(tree.children).toEqual([tree.expression]);
-	expect(tree.expression.name).toBe("value");
-});
+] as const)(
+	"keeps the operand of %s traversable",
+	functionalDetailTests,
+	(kind, type, text) => {
+		const tree = syntaxTree({
+			kind,
+			text,
+			expression: identifier("value"),
+		} as unknown as NativeNode);
+		expect(tree.type).toBe(type);
+		expect(tree.children).toEqual([tree.expression]);
+		expect(tree.expression.name).toBe("value");
+	},
+);
 
 test.each([undefined, identifier("tag")])(
 	"retains raw and empty template chunks with tag %s",
+	functionalDetailTests,
 	(tag) => {
 		const expression = identifier("value");
 		const interpolation = `\${${expression.text}}`;
@@ -802,6 +889,7 @@ test.each([
 	["JS_PROPERTY_OBJECT_MEMBER", "name", "value", true],
 ] as const)(
 	"projects the key and value of %s",
+	functionalDetailTests,
 	(kind, keyField, valueField, computed) => {
 		const key = { kind: "JS_LITERAL_MEMBER_NAME", text: "field" };
 		const name = computed
@@ -832,42 +920,50 @@ test.each([
 test.each([
 	["JS_SHORTHAND_PROPERTY_OBJECT_MEMBER", "name"],
 	["JS_OBJECT_BINDING_PATTERN_SHORTHAND_PROPERTY", "identifier"],
-] as const)("projects shorthand key and value for %s", (kind, field) => {
-	const name = {
-		kind:
-			field === "identifier"
-				? "JS_IDENTIFIER_BINDING"
-				: "JS_REFERENCE_IDENTIFIER",
-		text: "value",
-	};
-	const tree = syntaxTree({
-		kind,
-		text: "value",
-		[field]: name,
-	} as unknown as NativeNode);
-	expect(tree.key.name).toBe("value");
-	expect(tree.value).toMatchObject({ name: "value" });
-	expect(tree.children).toHaveLength(2);
-});
+] as const)(
+	"projects shorthand key and value for %s",
+	functionalDetailTests,
+	(kind, field) => {
+		const name = {
+			kind:
+				field === "identifier"
+					? "JS_IDENTIFIER_BINDING"
+					: "JS_REFERENCE_IDENTIFIER",
+			text: "value",
+		};
+		const tree = syntaxTree({
+			kind,
+			text: "value",
+			[field]: name,
+		} as unknown as NativeNode);
+		expect(tree.key.name).toBe("value");
+		expect(tree.value).toMatchObject({ name: "value" });
+		expect(tree.children).toHaveLength(2);
+	},
+);
 
-test("visits parent entry, children, and parent exit in source order", () => {
-	const tree = syntaxTree({
-		kind: "JS_MODULE",
-		text: "first; second;",
-		items: [statement(identifier("first")), statement(identifier("second"))],
-	} as unknown as NativeNode);
-	const visited: string[] = [];
-	const visitor = {
-		Program() {
-			expect(this).toBe(visitor);
-			visited.push("enter");
-		},
-		Identifier: (node: SyntaxNode) => visited.push(node.name),
-		"Program:exit": () => visited.push("exit"),
-	};
-	visitSyntax(tree, visitor);
-	expect(visited).toEqual(["enter", "first", "second", "exit"]);
-});
+test(
+	"visits parent entry, children, and parent exit in source order",
+	functionalDetailTests,
+	() => {
+		const tree = syntaxTree({
+			kind: "JS_MODULE",
+			text: "first; second;",
+			items: [statement(identifier("first")), statement(identifier("second"))],
+		} as unknown as NativeNode);
+		const visited: string[] = [];
+		const visitor = {
+			Program() {
+				expect(this).toBe(visitor);
+				visited.push("enter");
+			},
+			Identifier: (node: SyntaxNode) => visited.push(node.name),
+			"Program:exit": () => visited.push("exit"),
+		};
+		visitSyntax(tree, visitor);
+		expect(visited).toEqual(["enter", "first", "second", "exit"]);
+	},
+);
 
 test.each([
 	["literal alias", "wrapped-vitest", ["wrapped-vitest"], true],
@@ -875,6 +971,7 @@ test.each([
 	["unmatched import", "elsewhere", [/^wrapped-/, "vitest"], false],
 ] as const)(
 	"parses an imported assertion with %s",
+	functionalDetailTests,
 	(_, source, patterns, accepted) => {
 		const expression = call(
 			member(call(identifier("check"), [literal(1)]), "toBe"),
@@ -924,6 +1021,7 @@ test.each([
 	["numeric argument", literal(2), ["tooManyArgs"]],
 ] as const)(
 	"handles a %s with a one-argument limit",
+	functionalDetailTests,
 	(_, argument, expected) => {
 		expect(
 			diagnose(
@@ -947,20 +1045,24 @@ test.each([
 			elements: [{ kind: "JS_TEMPLATE_CHUNK_ELEMENT", text: "poll" }],
 		},
 	],
-] as const)("recognizes a polling assertion with a %s", (_, key) => {
-	const access: Input = {
-		kind: "JS_COMPUTED_MEMBER_EXPRESSION",
-		text: `expect[${key.text}]`,
-		object: identifier("expect"),
-		member: key,
-	};
-	const matcher = call(member(call(access, [arrow(literal(1))]), "toBe"), [
-		literal(1),
-	]);
-	expect(diagnose(requireAwaitedExpectPoll, [statement(matcher)])).toEqual([
-		"notAwaited",
-	]);
-});
+] as const)(
+	"recognizes a polling assertion with a %s",
+	functionalDetailTests,
+	(_, key) => {
+		const access: Input = {
+			kind: "JS_COMPUTED_MEMBER_EXPRESSION",
+			text: `expect[${key.text}]`,
+			object: identifier("expect"),
+			member: key,
+		};
+		const matcher = call(member(call(access, [arrow(literal(1))]), "toBe"), [
+			literal(1),
+		]);
+		expect(diagnose(requireAwaitedExpectPoll, [statement(matcher)])).toEqual([
+			"notAwaited",
+		]);
+	},
+);
 
 test.each([
 	[
@@ -972,23 +1074,31 @@ test.each([
 		"called matcher",
 		(expression: Input) => call(member(expression, "toBe"), [literal(1)]),
 	],
-] as const)("considers an awaited continuation with an %s", (_, link) => {
-	const expression = link(assertion(["resolves"]));
-	expect(diagnose(validExpect, [statement(awaited(expression))])).toEqual([]);
-	expect(diagnose(validExpect, [statement(expression)])).toEqual([
-		"asyncMustBeAwaited",
-	]);
-});
+] as const)(
+	"considers an awaited continuation with an %s",
+	functionalDetailTests,
+	(_, link) => {
+		const expression = link(assertion(["resolves"]));
+		expect(diagnose(validExpect, [statement(awaited(expression))])).toEqual([]);
+		expect(diagnose(validExpect, [statement(expression)])).toEqual([
+			"asyncMustBeAwaited",
+		]);
+	},
+);
 
-test("reports a missing matcher past multiple member links", () => {
-	const incomplete = member(
-		member(call(identifier("expect"), [literal(1)]), "to"),
-		"not",
-	);
-	expect(diagnose(validExpect, [statement(incomplete)])).toEqual([
-		"matcherNotFound",
-	]);
-});
+test(
+	"reports a missing matcher past multiple member links",
+	functionalDetailTests,
+	() => {
+		const incomplete = member(
+			member(call(identifier("expect"), [literal(1)]), "to"),
+			"not",
+		);
+		expect(diagnose(validExpect, [statement(incomplete)])).toEqual([
+			"matcherNotFound",
+		]);
+	},
+);
 
 function retryBindingModel(
 	statements: Input[],
@@ -1052,6 +1162,7 @@ test.each([
 	["other module", identifier("check"), false, "runner", []],
 ] as const)(
 	"recognizes retry policy for a %s",
+	functionalDetailTests,
 	(_, callee, namespace, source, expected) => {
 		const options = object([property("retry", literal(2))]);
 		const statements = [
@@ -1067,125 +1178,149 @@ test.each([
 	},
 );
 
-test("follows a test alias and reports shared retry options only once", () => {
-	const alias = initializedVariable(
-		"run",
-		call(member(identifier("test"), "each"), [
-			{ kind: "JS_ARRAY_EXPRESSION", text: "[1]", elements: [literal(1)] },
-		]),
-	);
-	const options = initializedVariable(
-		"params",
-		object([property("retry", literal(2))]),
-	);
-	const registration = (title: string) =>
-		statement(
-			call(identifier("run"), [
-				literal(title),
-				identifier("params"),
-				arrow(block([])),
+test(
+	"follows a test alias and reports shared retry options only once",
+	functionalDetailTests,
+	() => {
+		const alias = initializedVariable(
+			"run",
+			call(member(identifier("test"), "each"), [
+				{ kind: "JS_ARRAY_EXPRESSION", text: "[1]", elements: [literal(1)] },
 			]),
 		);
-	const statements = [
-		alias,
-		options,
-		registration("first"),
-		registration("second"),
-	];
-	const register = (parent: Input, name: string) => ({
-		kind: "JS_IDENTIFIER_BINDING",
-		text: name,
-		ancestors: () => [],
-		parent: (parent.declarators as Input[])[0],
-	});
-	expect(
-		diagnose(noRetries, statements, {
-			model: retryBindingModel(statements, {
-				run: register(alias, "run"),
-				params: register(options, "params"),
+		const options = initializedVariable(
+			"params",
+			object([property("retry", literal(2))]),
+		);
+		const registration = (title: string) =>
+			statement(
+				call(identifier("run"), [
+					literal(title),
+					identifier("params"),
+					arrow(block([])),
+				]),
+			);
+		const statements = [
+			alias,
+			options,
+			registration("first"),
+			registration("second"),
+		];
+		const register = (parent: Input, name: string) => ({
+			kind: "JS_IDENTIFIER_BINDING",
+			text: name,
+			ancestors: () => [],
+			parent: (parent.declarators as Input[])[0],
+		});
+		expect(
+			diagnose(noRetries, statements, {
+				model: retryBindingModel(statements, {
+					run: register(alias, "run"),
+					params: register(options, "params"),
+				}),
 			}),
-		}),
-	).toEqual(["retry"]);
-});
+		).toEqual(["retry"]);
+	},
+);
 
 test.each([
 	["ordinary callback", undefined, ["expectInFloatingPromise"]],
 	["done callback", { kind: "JS_IDENTIFIER_BINDING", text: "done" }, []],
-] as const)("tracks assertion promises in an %s", (_, parameters, expected) => {
-	const promise = call(member(identifier("work"), "then"), [
-		arrow(assertion()),
-	]);
-	const body = block([statement(promise)]);
-	const callback = {
-		...arrow(body),
-		text: parameters ? `done=>${body.text}` : `()=>${body.text}`,
-		parameters,
-	};
-	const testCall = call(identifier("test"), [literal("case"), callback]);
-	expect(diagnose(validExpectInPromise, [statement(testCall)])).toEqual(
-		expected,
-	);
-});
+] as const)(
+	"tracks assertion promises in an %s",
+	functionalDetailTests,
+	(_, parameters, expected) => {
+		const promise = call(member(identifier("work"), "then"), [
+			arrow(assertion()),
+		]);
+		const body = block([statement(promise)]);
+		const callback = {
+			...arrow(body),
+			text: parameters ? `done=>${body.text}` : `()=>${body.text}`,
+			parameters,
+		};
+		const testCall = call(identifier("test"), [literal("case"), callback]);
+		expect(diagnose(validExpectInPromise, [statement(testCall)])).toEqual(
+			expected,
+		);
+	},
+);
 
-test("awaiting a tracked promise in a nested block consumes it", () => {
-	const chain = call(member(identifier("work"), "then"), [arrow(assertion())]);
-	const declaration = initializedVariable("pending", chain);
-	const nested = {
-		...block([statement(awaited(identifier("pending")))]),
-		kind: "JS_BLOCK_STATEMENT",
-	};
-	const body = block([declaration, nested]);
-	const callback = { ...arrow(body), text: `async () => ${body.text}` };
-	expect(
-		diagnose(validExpectInPromise, [
-			statement(call(identifier("test"), [literal("case"), callback])),
-		]),
-	).toEqual([]);
-});
+test(
+	"awaiting a tracked promise in a nested block consumes it",
+	functionalDetailTests,
+	() => {
+		const chain = call(member(identifier("work"), "then"), [
+			arrow(assertion()),
+		]);
+		const declaration = initializedVariable("pending", chain);
+		const nested = {
+			...block([statement(awaited(identifier("pending")))]),
+			kind: "JS_BLOCK_STATEMENT",
+		};
+		const body = block([declaration, nested]);
+		const callback = { ...arrow(body), text: `async () => ${body.text}` };
+		expect(
+			diagnose(validExpectInPromise, [
+				statement(call(identifier("test"), [literal("case"), callback])),
+			]),
+		).toEqual([]);
+	},
+);
 
 test.each([
 	["matching promise", "pending", []],
 	["unrelated promise", "other", ["expectInFloatingPromise"]],
-] as const)("tracks an async assertion on the %s", (_, name, expected) => {
-	const chain = call(member(identifier("work"), "then"), [arrow(assertion())]);
-	const declaration = initializedVariable("pending", chain);
-	const assertionCall = assertion(["resolves"], [identifier(name)]);
-	expect(
-		diagnose(validExpectInPromise, [
-			statement(registration([declaration, statement(assertionCall)])),
-		]),
-	).toEqual(expected);
-});
-
-test("terminates retry lookup when initializer aliases form a cycle", () => {
-	const first = initializedVariable("first", identifier("second"));
-	const second = initializedVariable("second", identifier("first"));
-	const statements = [
-		first,
-		second,
-		statement(
-			call(identifier("first"), [
-				literal("case"),
-				object([property("retry", literal(1))]),
-				arrow(block([])),
+] as const)(
+	"tracks an async assertion on the %s",
+	functionalDetailTests,
+	(_, name, expected) => {
+		const chain = call(member(identifier("work"), "then"), [
+			arrow(assertion()),
+		]);
+		const declaration = initializedVariable("pending", chain);
+		const assertionCall = assertion(["resolves"], [identifier(name)]);
+		expect(
+			diagnose(validExpectInPromise, [
+				statement(registration([declaration, statement(assertionCall)])),
 			]),
-		),
-	];
-	const declarations = Object.fromEntries(
-		[first, second].map((node) => {
-			const [declarator] = node.declarators as Input[];
-			const id = declarator.id as Input;
-			return [id.text, { ...id, parent: declarator, ancestors: () => [] }];
-		}),
-	);
-	expect(
-		diagnose(noRetries, statements, {
-			model: retryBindingModel(statements, declarations),
-		}),
-	).toEqual([]);
-});
+		).toEqual(expected);
+	},
+);
 
-test("recognizes a tagged registration chain", () => {
+test(
+	"terminates retry lookup when initializer aliases form a cycle",
+	functionalDetailTests,
+	() => {
+		const first = initializedVariable("first", identifier("second"));
+		const second = initializedVariable("second", identifier("first"));
+		const statements = [
+			first,
+			second,
+			statement(
+				call(identifier("first"), [
+					literal("case"),
+					object([property("retry", literal(1))]),
+					arrow(block([])),
+				]),
+			),
+		];
+		const declarations = Object.fromEntries(
+			[first, second].map((node) => {
+				const [declarator] = node.declarators as Input[];
+				const id = declarator.id as Input;
+				return [id.text, { ...id, parent: declarator, ancestors: () => [] }];
+			}),
+		);
+		expect(
+			diagnose(noRetries, statements, {
+				model: retryBindingModel(statements, declarations),
+			}),
+		).toEqual([]);
+	},
+);
+
+test("recognizes a tagged registration chain", functionalDetailTests, () => {
 	const tag = member(identifier("test"), "each");
 	const row = literal(1);
 	const interpolation = `\${${row.text}}`;

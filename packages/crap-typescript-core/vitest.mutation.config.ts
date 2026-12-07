@@ -1,5 +1,5 @@
 import { defineNativeConfig } from "@wallpaperdb/vitest-config";
-import unit from "./vitest.config.ts";
+import { configuration as unit } from "./vitest.config.ts";
 
 export default defineNativeConfig(
   {

@@ -3,8 +3,9 @@ import { describe, it, expect, assert } from "vitest";
 import { CoverageMap } from "../src/coverage-map.js";
 import { CoverageSummary } from "../src/coverage-summary.js";
 import * as index from "../src/index.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("external interface", () => {
+describe("external interface", functionalDetailTests, () => {
   it("exports the FileCoverage constructor", () => {
     expect(index.classes.FileCoverage).toBeTypeOf("function");
   });

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { runCommand } from "../src/utils.js";
+import { drivenAdapterIntegrationTests } from "./helpers/tags.js";
 
 function runNode() {
   return runCommand(process.execPath, ["-e", 'process.stdout.write("ready")'], process.cwd());
@@ -17,6 +18,7 @@ it.each([
   { configured: "-1", deadline: 300_000 },
 ])(
   "uses a $deadline ms deadline for timeout setting $configured",
+  drivenAdapterIntegrationTests,
   async ({ configured, deadline }) => {
     vi.stubEnv("CRAP_TYPESCRIPT_COMMAND_TIMEOUT_MS", configured);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -33,12 +35,16 @@ it.each([
   },
 );
 
-it("allows a subprocess to finish without a deadline when the timeout is zero", async () => {
-  vi.stubEnv("CRAP_TYPESCRIPT_COMMAND_TIMEOUT_MS", "0");
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+it(
+  "allows a subprocess to finish without a deadline when the timeout is zero",
+  drivenAdapterIntegrationTests,
+  async () => {
+    vi.stubEnv("CRAP_TYPESCRIPT_COMMAND_TIMEOUT_MS", "0");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-  const result = runNode();
-  vi.advanceTimersByTime(300_000);
+    const result = runNode();
+    vi.advanceTimersByTime(300_000);
 
-  await expect(result).resolves.toMatchObject({ exitCode: 0, stdout: "ready" });
-});
+    await expect(result).resolves.toMatchObject({ exitCode: 0, stdout: "ready" });
+  },
+);

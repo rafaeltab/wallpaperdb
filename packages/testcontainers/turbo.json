@@ -11,6 +11,10 @@
       "cache": false,
       "dependsOn": ["build", "^build"],
       "outputs": ["coverage/**", "playwright-report/**", "test-results/**"]
+    },
+    "test:unit": {
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/unit/**"]
     }
   }
 }

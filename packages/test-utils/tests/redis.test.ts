@@ -6,10 +6,11 @@ import {
   DockerTesterBuilder,
   RedisTesterBuilder,
 } from '../src/index.js';
+import { drivenAdapterIntegrationTests, functionalDetailTests } from './helpers/tags.js';
 
 const docker = new Docker();
 
-describe('RedisTesterBuilder', { concurrent: true }, () => {
+describe('RedisTesterBuilder', { ...drivenAdapterIntegrationTests, concurrent: true }, () => {
   it('should create a container', async () => {
     const Tester = createDefaultTesterBuilder()
       .with(DockerTesterBuilder)
@@ -351,17 +352,6 @@ describe('RedisTesterBuilder', { concurrent: true }, () => {
     }
   });
 
-  it('should throw error when accessing config before setup', () => {
-    const Tester = createDefaultTesterBuilder()
-      .with(DockerTesterBuilder)
-      .with(RedisTesterBuilder)
-      .build();
-
-    const tester = new Tester().withRedis();
-
-    expect(() => tester.redis.config).toThrow('Redis not initialized');
-  });
-
   it('should handle connection errors gracefully', async () => {
     const Tester = createDefaultTesterBuilder()
       .with(DockerTesterBuilder)
@@ -390,5 +380,18 @@ describe('RedisTesterBuilder', { concurrent: true }, () => {
     } finally {
       await tester.destroy();
     }
+  });
+});
+
+describe('RedisTesterBuilder before setup', functionalDetailTests, () => {
+  it('should throw error when accessing config before setup', () => {
+    const Tester = createDefaultTesterBuilder()
+      .with(DockerTesterBuilder)
+      .with(RedisTesterBuilder)
+      .build();
+
+    const tester = new Tester().withRedis();
+
+    expect(() => tester.redis.config).toThrow('Redis not initialized');
   });
 });

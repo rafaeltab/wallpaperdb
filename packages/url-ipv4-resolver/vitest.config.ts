@@ -16,7 +16,7 @@ const configuration = {
       include: ['dist/src/**/*.js', 'src/**/*.ts'],
       exclude: ['src/**/*.test.ts', 'src/**/*.d.ts', 'test/**/*.ts'],
       excludeAfterRemap: true,
-      reportsDirectory: './coverage/unit',
+      reportsDirectory: './coverage/all',
     },
   },
 } satisfies ViteUserConfig;

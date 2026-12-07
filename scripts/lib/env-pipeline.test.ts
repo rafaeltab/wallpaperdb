@@ -8,8 +8,9 @@ import {
 	resolveGenerateMarker,
 	syncKnownSecretsToContent,
 } from "./env-pipeline.ts";
+import { functionalDetailTests } from "../test-tags.ts";
 
-describe("Profile picture service credentials", () => {
+describe("Profile picture service credentials", functionalDetailTests, () => {
 	it("adds the service token without changing an existing secret lacking a final newline", () => {
 		const previous = "CLERK_SECRET_KEY=test-existing-clerk-secret";
 		const updated = parseEnvValues(

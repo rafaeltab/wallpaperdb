@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
+import { serviceCompositionTests } from "../helpers/tags.ts";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 const workspace = path.join(repository, "apps/ingestor");
@@ -29,27 +30,33 @@ const instrumentation = {
 	watch: false,
 };
 const outageTest =
-	"dist/compiled/test/instrumentation/telemetry-availability.integration.test.js";
+	"dist/compiled/test/instrumentation/telemetry-availability.test.js";
 
-test("all ten independently containerized outage cases opt into bounded scheduling", async () => {
-	const runner = await createVitest({
-		...instrumentation,
-		root: workspace,
-		reporters: [],
-	});
-	try {
-		const result = await runner.collect([outageTest], { staticParse: false });
-		expect(result.unhandledErrors).toEqual([]);
-		expect(result.testModules.flatMap((module) => module.errors())).toEqual([]);
-		const cases = result.testModules.flatMap((module) => [
-			...module.children.allTests(),
-		]);
-		expect(cases).toHaveLength(10);
-		expect(cases.every((test) => test.options.concurrent)).toBe(true);
-	} finally {
-		await runner.close();
-	}
-});
+test(
+	"all ten independently containerized outage cases opt into bounded scheduling",
+	serviceCompositionTests,
+	async () => {
+		const runner = await createVitest({
+			...instrumentation,
+			root: workspace,
+			reporters: [],
+		});
+		try {
+			const result = await runner.collect([outageTest], { staticParse: false });
+			expect(result.unhandledErrors).toEqual([]);
+			expect(result.testModules.flatMap((module) => module.errors())).toEqual(
+				[],
+			);
+			const cases = result.testModules.flatMap((module) => [
+				...module.children.allTests(),
+			]);
+			expect(cases).toHaveLength(10);
+			expect(cases.every((test) => test.options.concurrent)).toBe(true);
+		} finally {
+			await runner.close();
+		}
+	},
+);
 
 test.each([
 	{ hosted: undefined, peak: 1 },
@@ -57,6 +64,7 @@ test.each([
 	{ hosted: "true", peak: 2 },
 ])(
 	"Ingestor outage scheduling has peak $peak with GITHUB_ACTIONS=$hosted",
+	serviceCompositionTests,
 	async ({ hosted, peak }) => {
 		const root = await mkdtemp(
 			path.join(tmpdir(), "wallpaperdb-outage-scheduling-"),
@@ -83,7 +91,7 @@ test.each([
       let active = 0;
       let peak = 0;
       let completed = 0;
-      it.concurrent.for([1, 2, 3, 4])('owned case %s', async (_case, { expect }) => {
+      it.concurrent.for([1, 2, 3, 4])('owned case %s', { tags: ['scope/service-composition', 'boundary/integration'] }, async (_case, { expect }) => {
         active++;
         peak = Math.max(peak, active);
         try {

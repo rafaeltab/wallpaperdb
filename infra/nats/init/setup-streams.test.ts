@@ -5,6 +5,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
+// TESTING_GLOSSARY.md classification; the script runs in its shell against a controlled nats CLI.
+const functionalDetailTests = {
+	tags: [
+		"scope/detail",
+		"boundary/unit",
+		"type/functional",
+		"technique/example-based",
+	],
+};
+
 const temporaryDirectories: string[] = [];
 afterEach(() => {
 	for (const directory of temporaryDirectories.splice(0)) {
@@ -48,7 +58,7 @@ if (args[0] === 'stream' && args[1] === 'info') {
 		.map((line): string[] => JSON.parse(line));
 }
 
-describe("Profile projection stream setup", () => {
+describe("Profile projection stream setup", functionalDetailTests, () => {
 	it("updates existing streams in place without deleting or recreating retained events", () => {
 		const calls = setupStreams("WALLPAPER,PROFILE");
 		for (const name of ["WALLPAPER", "PROFILE"]) {

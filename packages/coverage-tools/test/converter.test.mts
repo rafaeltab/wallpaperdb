@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
 import { reportSchema } from "../dist/json.mjs";
+import { drivenAdapterIntegrationTests } from "./helpers/tags.mts";
 const require = createRequire(import.meta.url);
 const candidate = pathToFileURL(require.resolve("ast-v8-to-istanbul")).href;
 const acorn = pathToFileURL(require.resolve("acorn")).href;
@@ -78,6 +79,7 @@ for (const { name, source } of variants) {
 		{ calls: [], expected: [0, 0] },
 	])(
 		`${name} counts the following guard exactly for $calls`,
+		drivenAdapterIntegrationTests,
 		async ({ calls, expected }) => {
 			const file = await measuredSource(source, calls);
 			const branch = Object.entries(file.branchMap).find(

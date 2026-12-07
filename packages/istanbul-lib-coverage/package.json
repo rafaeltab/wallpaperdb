@@ -19,7 +19,7 @@
     "format": "biome format --write *.json vitest.config.ts",
     "format:check": "biome format *.json vitest.config.ts",
     "test": "vitest run",
-    "test:unit": "vitest run"
+    "test:unit": "vitest run --tags-filter=boundary/unit"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.2",

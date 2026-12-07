@@ -11,6 +11,7 @@ import {
   profileMarkdownSanitizeSchema,
   remarkProfileMarkdown,
 } from "../src/index.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
 function renderTree(source: string): Root {
   const processor = unified()
@@ -22,7 +23,7 @@ function renderTree(source: string): Root {
   return processor.runSync(processor.parse(source), source);
 }
 
-describe("Profile Markdown rendering policy", () => {
+describe("Profile Markdown rendering policy", functionalDetailTests, () => {
   it.each([
     "[![Forest](wallpaper:wlpr_own)](https://example.com)",
     "[**![Forest][image]**][site]\n\n[image]: wallpaper:wlpr_own\n\n[site]: https://example.com",

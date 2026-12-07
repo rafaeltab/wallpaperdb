@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { filterSourceFiles } from "../src/sourceExclusions.js";
 import { createTempDir, disposeTempDir, writeProjectFiles } from "./testUtils.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
 const tempDirs: string[] = [];
 
@@ -26,7 +27,7 @@ function relativeFiles(projectRoot: string, files: string[]): string[] {
   return files.map((file) => path.relative(projectRoot, file).replace(/\\/g, "/"));
 }
 
-describe("source exclusions", () => {
+describe("source exclusions", functionalDetailTests, () => {
   it("applies conservative generated-code path defaults", async () => {
     const relativePaths = [
       "src/handwritten/app.ts",

@@ -19,6 +19,7 @@ import {
 	parseCoverageReport,
 	parseFileMethods,
 } from "@wallpaperdb/crap-typescript-core";
+import { serviceCompositionTests } from "../helpers/tags.ts";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 const fixtures = path.join(repository, "test/fixtures/crap");
@@ -105,7 +106,7 @@ function functionAt(analysis: Analysis, marker: string) {
 	return methods[0];
 }
 
-describe("Vitest 5 provider coverage", () => {
+describe("Vitest 5 provider coverage", serviceCompositionTests, () => {
 	let temporaryDirectory: string;
 	let analysis: Analysis;
 

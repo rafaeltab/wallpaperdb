@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { expect, test, type TestContext } from "vitest";
 import { fileURLToPath } from "node:url";
+import { serviceCompositionTests } from "./test-tags.ts";
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const portKeys = [
@@ -141,95 +142,115 @@ function assertGenerated(cwd: string, projectName: string, slot: number) {
 	return readFileSync(join(cwd, ".worktree"), "utf8");
 }
 
-test("setup keeps the administrative worktree identity and ports across HEAD changes", (t) => {
-	const { main, addWorktree, git, prepare, run } = fixture(t);
-	const worktree = addWorktree("t3-3e761aad", "feature/original");
-	prepare(worktree);
-	const gitDir = resolve(worktree, git(worktree, "rev-parse", "--git-dir"));
-	expect(basename(gitDir)).toBe("t3-3e761aad");
-	writeFileSync(join(gitDir, "worktree-slot"), "29");
-	run("setup-worktree.ts", worktree);
-	const generated = assertGenerated(worktree, "wallpaperdb-t3-3e761aad", 29);
-	const changes = [
-		[],
-		["switch", "-c", "feature/switched"],
-		["branch", "-m", "feature/renamed"],
-		["switch", "--detach", git(main, "rev-parse", "HEAD")],
-	];
-	for (const args of changes) {
-		if (args.length) git(worktree, ...args);
+test(
+	"setup keeps the administrative worktree identity and ports across HEAD changes",
+	serviceCompositionTests,
+	(t) => {
+		const { main, addWorktree, git, prepare, run } = fixture(t);
+		const worktree = addWorktree("t3-3e761aad", "feature/original");
+		prepare(worktree);
+		const gitDir = resolve(worktree, git(worktree, "rev-parse", "--git-dir"));
+		expect(basename(gitDir)).toBe("t3-3e761aad");
+		writeFileSync(join(gitDir, "worktree-slot"), "29");
 		run("setup-worktree.ts", worktree);
-		expect(assertGenerated(worktree, "wallpaperdb-t3-3e761aad", 29)).toBe(
-			generated,
-		);
-	}
-});
+		const generated = assertGenerated(worktree, "wallpaperdb-t3-3e761aad", 29);
+		const changes = [
+			[],
+			["switch", "-c", "feature/switched"],
+			["branch", "-m", "feature/renamed"],
+			["switch", "--detach", git(main, "rev-parse", "HEAD")],
+		];
+		for (const args of changes) {
+			if (args.length) git(worktree, ...args);
+			run("setup-worktree.ts", worktree);
+			expect(assertGenerated(worktree, "wallpaperdb-t3-3e761aad", 29)).toBe(
+				generated,
+			);
+		}
+	},
+);
 
-test("setup allocates distinct projects and slots to detached worktrees at the same commit", (t) => {
-	const { main, addWorktree, git, prepare, run } = fixture(t);
-	const first = addWorktree("first/shared", "first-branch");
-	const second = addWorktree("second/shared", "second-branch");
-	for (const [index, cwd] of [first, second].entries()) {
-		prepare(cwd);
-		git(cwd, "switch", "--detach", git(main, "rev-parse", "HEAD"));
-		const output = run("setup-worktree.ts", cwd);
+test(
+	"setup allocates distinct projects and slots to detached worktrees at the same commit",
+	serviceCompositionTests,
+	(t) => {
+		const { main, addWorktree, git, prepare, run } = fixture(t);
+		const first = addWorktree("first/shared", "first-branch");
+		const second = addWorktree("second/shared", "second-branch");
+		for (const [index, cwd] of [first, second].entries()) {
+			prepare(cwd);
+			git(cwd, "switch", "--detach", git(main, "rev-parse", "HEAD"));
+			const output = run("setup-worktree.ts", cwd);
+			expect(output).not.toMatch(/Slug collision/);
+			assertGenerated(
+				cwd,
+				index === 0 ? "wallpaperdb-shared" : "wallpaperdb-shared1",
+				index + 1,
+			);
+		}
+		const output = run("setup-worktree.ts", first);
 		expect(output).not.toMatch(/Slug collision/);
-		assertGenerated(
-			cwd,
-			index === 0 ? "wallpaperdb-shared" : "wallpaperdb-shared1",
-			index + 1,
-		);
-	}
-	const output = run("setup-worktree.ts", first);
-	expect(output).not.toMatch(/Slug collision/);
-	assertGenerated(first, "wallpaperdb-shared", 1);
-});
+		assertGenerated(first, "wallpaperdb-shared", 1);
+	},
+);
 
-test("setup preserves the main checkout project, slot zero, and ports across branch changes", (t) => {
-	const { main, git, prepare, run } = fixture(t);
-	prepare(main);
-	run("setup-worktree.ts", main);
-	const generated = assertGenerated(main, "wallpaperdb", 0);
-	git(main, "switch", "-c", "other-branch");
-	run("setup-worktree.ts", main);
-	expect(assertGenerated(main, "wallpaperdb", 0)).toBe(generated);
-});
+test(
+	"setup preserves the main checkout project, slot zero, and ports across branch changes",
+	serviceCompositionTests,
+	(t) => {
+		const { main, git, prepare, run } = fixture(t);
+		prepare(main);
+		run("setup-worktree.ts", main);
+		const generated = assertGenerated(main, "wallpaperdb", 0);
+		git(main, "switch", "-c", "other-branch");
+		run("setup-worktree.ts", main);
+		expect(assertGenerated(main, "wallpaperdb", 0)).toBe(generated);
+	},
+);
 
-test("setup preserves Docker-safe normalization, fallback, and the 63-character limit", (t) => {
-	const { addWorktree, prepare, run } = fixture(t);
-	const cases = [
-		["--MiXeD__Worktree!!--", "wallpaperdb-mixedworktree"],
-		["___", "wallpaperdb-worktree"],
-		["L".repeat(80), `wallpaperdb-${"l".repeat(51)}`],
-	];
-	for (const [index, [name, expected]] of cases.entries()) {
-		const cwd = addWorktree(name, `branch-${index}`);
-		prepare(cwd);
-		run("setup-worktree.ts", cwd);
-		assertGenerated(cwd, expected, index + 1);
-		expect(expected).toMatch(/^[a-z0-9][a-z0-9-]*$/);
-		expect(expected.length <= 63).toBeTruthy();
-	}
-});
+test(
+	"setup preserves Docker-safe normalization, fallback, and the 63-character limit",
+	serviceCompositionTests,
+	(t) => {
+		const { addWorktree, prepare, run } = fixture(t);
+		const cases = [
+			["--MiXeD__Worktree!!--", "wallpaperdb-mixedworktree"],
+			["___", "wallpaperdb-worktree"],
+			["L".repeat(80), `wallpaperdb-${"l".repeat(51)}`],
+		];
+		for (const [index, [name, expected]] of cases.entries()) {
+			const cwd = addWorktree(name, `branch-${index}`);
+			prepare(cwd);
+			run("setup-worktree.ts", cwd);
+			assertGenerated(cwd, expected, index + 1);
+			expect(expected).toMatch(/^[a-z0-9][a-z0-9-]*$/);
+			expect(expected.length <= 63).toBeTruthy();
+		}
+	},
+);
 
-test("collision diagnostics use administrative identities even when HEAD is missing", (t) => {
-	const { addWorktree, git, prepare, run } = fixture(t);
-	const first = addWorktree("Feature_ID", "unrelated-first-branch");
-	const second = addWorktree("FeatureID", "unrelated-second-branch");
-	prepare(first);
-	prepare(second);
-	run("setup-worktree.ts", first);
-	const gitDir = resolve(first, git(first, "rev-parse", "--git-dir"));
-	rmSync(join(gitDir, "HEAD"));
-	const output = run("setup-worktree.ts", second);
-	assertGenerated(second, "wallpaperdb-featureid", 2);
-	expect(output).toMatch(/Slug collision detected/);
-	expect(output).toMatch(/Project name: wallpaperdb-featureid/);
-	expect(output.includes(first)).toBeTruthy();
-	expect(output.includes(second)).toBeTruthy();
-	expect(output).toMatch(/administrative worktree name/);
-	expect(output).not.toMatch(/Rename one branch/);
-});
+test(
+	"collision diagnostics use administrative identities even when HEAD is missing",
+	serviceCompositionTests,
+	(t) => {
+		const { addWorktree, git, prepare, run } = fixture(t);
+		const first = addWorktree("Feature_ID", "unrelated-first-branch");
+		const second = addWorktree("FeatureID", "unrelated-second-branch");
+		prepare(first);
+		prepare(second);
+		run("setup-worktree.ts", first);
+		const gitDir = resolve(first, git(first, "rev-parse", "--git-dir"));
+		rmSync(join(gitDir, "HEAD"));
+		const output = run("setup-worktree.ts", second);
+		assertGenerated(second, "wallpaperdb-featureid", 2);
+		expect(output).toMatch(/Slug collision detected/);
+		expect(output).toMatch(/Project name: wallpaperdb-featureid/);
+		expect(output.includes(first)).toBeTruthy();
+		expect(output.includes(second)).toBeTruthy();
+		expect(output).toMatch(/administrative worktree name/);
+		expect(output).not.toMatch(/Rename one branch/);
+	},
+);
 
 function assertComposeDown(
 	dockerLog: string,
@@ -253,93 +274,111 @@ function assertComposeDown(
 	}
 }
 
-test("normal teardown uses the saved project name and releases the linked-worktree slot", (t) => {
-	const { addWorktree, git, prepare, run, dockerLog } = fixture(t);
-	const cwd = addWorktree("normal-worktree", "original-branch");
-	prepare(cwd);
-	run("setup-worktree.ts", cwd);
-	assertGenerated(cwd, "wallpaperdb-normal-worktree", 1);
-	const gitDir = resolve(cwd, git(cwd, "rev-parse", "--git-dir"));
-	git(cwd, "switch", "-c", "changed-branch");
-	// The generated name is authoritative, including for an older setup.
-	const path = join(cwd, ".worktree");
-	writeFileSync(
-		path,
-		readFileSync(path, "utf8").replace(
-			"wallpaperdb-normal-worktree",
-			"wallpaperdb-saved-project",
-		),
-	);
-	run("teardown-worktree.ts", cwd);
-	assertComposeDown(dockerLog, "wallpaperdb-saved-project", true);
-	expect(existsSync(join(gitDir, "worktree-slot"))).toBe(false);
-});
+test(
+	"normal teardown uses the saved project name and releases the linked-worktree slot",
+	serviceCompositionTests,
+	(t) => {
+		const { addWorktree, git, prepare, run, dockerLog } = fixture(t);
+		const cwd = addWorktree("normal-worktree", "original-branch");
+		prepare(cwd);
+		run("setup-worktree.ts", cwd);
+		assertGenerated(cwd, "wallpaperdb-normal-worktree", 1);
+		const gitDir = resolve(cwd, git(cwd, "rev-parse", "--git-dir"));
+		git(cwd, "switch", "-c", "changed-branch");
+		// The generated name is authoritative, including for an older setup.
+		const path = join(cwd, ".worktree");
+		writeFileSync(
+			path,
+			readFileSync(path, "utf8").replace(
+				"wallpaperdb-normal-worktree",
+				"wallpaperdb-saved-project",
+			),
+		);
+		run("teardown-worktree.ts", cwd);
+		assertComposeDown(dockerLog, "wallpaperdb-saved-project", true);
+		expect(existsSync(join(gitDir, "worktree-slot"))).toBe(false);
+	},
+);
 
-test("normal teardown preserves main-checkout volumes", (t) => {
-	const { main, prepare, run, dockerLog } = fixture(t);
-	prepare(main);
-	run("setup-worktree.ts", main);
-	assertGenerated(main, "wallpaperdb", 0);
-	run("teardown-worktree.ts", main);
-	assertComposeDown(dockerLog, "wallpaperdb", false);
-});
+test(
+	"normal teardown preserves main-checkout volumes",
+	serviceCompositionTests,
+	(t) => {
+		const { main, prepare, run, dockerLog } = fixture(t);
+		prepare(main);
+		run("setup-worktree.ts", main);
+		assertGenerated(main, "wallpaperdb", 0);
+		run("teardown-worktree.ts", main);
+		assertComposeDown(dockerLog, "wallpaperdb", false);
+	},
+);
 
 for (const [headState, name] of [
 	["branch", "--MiXeD__Worktree!!--"],
 	["detached", "L".repeat(80)],
 	["missing", "___"],
 ]) {
-	test(`stale teardown selects setup's project with ${headState} HEAD`, (t) => {
-		const { main, addWorktree, git, prepare, run, dockerLog } = fixture(t);
-		const cwd = addWorktree(name, "original-branch");
-		prepare(main);
-		prepare(cwd);
-		run("setup-worktree.ts", cwd);
-		const projectName = readValues(join(cwd, ".worktree")).COMPOSE_PROJECT_NAME;
-		const gitDir = resolve(cwd, git(cwd, "rev-parse", "--git-dir"));
-		if (headState === "branch") git(cwd, "branch", "-m", "renamed-branch");
-		if (headState === "detached") git(cwd, "switch", "--detach", "HEAD");
-		if (headState === "missing") rmSync(join(gitDir, "HEAD"));
-		rmSync(cwd, { recursive: true });
-		const slotFile = join(gitDir, "worktree-slot");
-		const output = run("teardown-worktree.ts", main, "--slot-file", slotFile);
-		assertComposeDown(dockerLog, projectName, true);
-		expect(existsSync(slotFile)).toBe(false);
-		expect(output.includes(`worktree: ${basename(gitDir)}`)).toBeTruthy();
-		expect(output).not.toMatch(/branch:/);
-	});
+	test(
+		`stale teardown selects setup's project with ${headState} HEAD`,
+		serviceCompositionTests,
+		(t) => {
+			const { main, addWorktree, git, prepare, run, dockerLog } = fixture(t);
+			const cwd = addWorktree(name, "original-branch");
+			prepare(main);
+			prepare(cwd);
+			run("setup-worktree.ts", cwd);
+			const projectName = readValues(
+				join(cwd, ".worktree"),
+			).COMPOSE_PROJECT_NAME;
+			const gitDir = resolve(cwd, git(cwd, "rev-parse", "--git-dir"));
+			if (headState === "branch") git(cwd, "branch", "-m", "renamed-branch");
+			if (headState === "detached") git(cwd, "switch", "--detach", "HEAD");
+			if (headState === "missing") rmSync(join(gitDir, "HEAD"));
+			rmSync(cwd, { recursive: true });
+			const slotFile = join(gitDir, "worktree-slot");
+			const output = run("teardown-worktree.ts", main, "--slot-file", slotFile);
+			assertComposeDown(dockerLog, projectName, true);
+			expect(existsSync(slotFile)).toBe(false);
+			expect(output.includes(`worktree: ${basename(gitDir)}`)).toBeTruthy();
+			expect(output).not.toMatch(/branch:/);
+		},
+	);
 }
 
-test("setup generates Wallpaper connection addresses and the Bruno ingress URL", (t) => {
-	const f = fixture(t);
-	f.prepare(f.main);
-	const service = join(f.main, "apps", "wallpaper");
-	const api = join(f.main, "api", "environments");
-	mkdirSync(service, { recursive: true });
-	mkdirSync(api, { recursive: true });
-	writeFileSync(
-		join(service, ".env.example"),
-		[
-			"DATABASE_URL=postgresql://wallpaperdb:wallpaperdb@localhost:5432/wallpaperdb_wallpaper",
-			"NATS_URL=nats://localhost:4222",
-			"OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318",
-			"OTEL_SERVICE_NAME=wallpaper",
-			"",
-		].join("\n"),
-	);
-	writeFileSync(
-		join(api, "local.bru.example"),
-		"vars {\n  wallpaperBaseUrl: http://localhost:3010\n}\n",
-	);
-	f.run("setup-worktree.ts", f.main);
-	expect(readValues(join(service, ".env"))).toStrictEqual({
-		DATABASE_URL:
-			"postgresql://wallpaperdb:wallpaperdb@postgres:5432/wallpaperdb_wallpaper",
-		NATS_URL: "nats://nats:4222",
-		OTEL_EXPORTER_OTLP_ENDPOINT: "http://lgtm:4318",
-		OTEL_SERVICE_NAME: "wallpaper",
-	});
-	expect(readFileSync(join(api, "local.bru"), "utf8")).toMatch(
-		/wallpaperBaseUrl: http:\/\/localhost:8000\/wallpaper/,
-	);
-});
+test(
+	"setup generates Wallpaper connection addresses and the Bruno ingress URL",
+	serviceCompositionTests,
+	(t) => {
+		const f = fixture(t);
+		f.prepare(f.main);
+		const service = join(f.main, "apps", "wallpaper");
+		const api = join(f.main, "api", "environments");
+		mkdirSync(service, { recursive: true });
+		mkdirSync(api, { recursive: true });
+		writeFileSync(
+			join(service, ".env.example"),
+			[
+				"DATABASE_URL=postgresql://wallpaperdb:wallpaperdb@localhost:5432/wallpaperdb_wallpaper",
+				"NATS_URL=nats://localhost:4222",
+				"OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318",
+				"OTEL_SERVICE_NAME=wallpaper",
+				"",
+			].join("\n"),
+		);
+		writeFileSync(
+			join(api, "local.bru.example"),
+			"vars {\n  wallpaperBaseUrl: http://localhost:3010\n}\n",
+		);
+		f.run("setup-worktree.ts", f.main);
+		expect(readValues(join(service, ".env"))).toStrictEqual({
+			DATABASE_URL:
+				"postgresql://wallpaperdb:wallpaperdb@postgres:5432/wallpaperdb_wallpaper",
+			NATS_URL: "nats://nats:4222",
+			OTEL_EXPORTER_OTLP_ENDPOINT: "http://lgtm:4318",
+			OTEL_SERVICE_NAME: "wallpaper",
+		});
+		expect(readFileSync(join(api, "local.bru"), "utf8")).toMatch(
+			/wallpaperBaseUrl: http:\/\/localhost:8000\/wallpaper/,
+		);
+	},
+);

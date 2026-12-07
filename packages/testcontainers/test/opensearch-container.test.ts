@@ -1,6 +1,7 @@
 import { Client } from '@opensearch-project/opensearch';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { OpenSearchContainer, type StartedOpenSearchContainer } from '../src/index.js';
+import { drivenAdapterIntegrationTests, functionalDetailTests } from './helpers/tags.js';
 
 const image = 'opensearchproject/opensearch:2.19.2';
 
@@ -27,7 +28,7 @@ function createClient(container: StartedOpenSearchContainer, index: string) {
   });
 }
 
-describe('OpenSearchContainer', { timeout: 180_000 }, () => {
+describe('OpenSearchContainer', { ...drivenAdapterIntegrationTests, timeout: 180_000 }, () => {
   describe('default configuration', () => {
     let container: StartedOpenSearchContainer;
 
@@ -83,12 +84,6 @@ describe('OpenSearchContainer', { timeout: 180_000 }, () => {
     expect(existsResponse.body).toBe(true);
   });
 
-  it('should throw when given an invalid password', () => {
-    expect(() => new OpenSearchContainer(image).withPassword('weakpwd')).toThrowError(
-      /Password "weakpwd" is too weak/
-    );
-  });
-
   it('should set custom password', async () => {
     // opensearchCustomPassword {
     await using container = await new OpenSearchContainer(image)
@@ -103,5 +98,13 @@ describe('OpenSearchContainer', { timeout: 180_000 }, () => {
 
     const { body } = await client.indices.exists({ index });
     expect(body).toBe(true);
+  });
+});
+
+describe('OpenSearchContainer configuration', functionalDetailTests, () => {
+  it('should throw when given an invalid password', () => {
+    expect(() => new OpenSearchContainer(image).withPassword('weakpwd')).toThrowError(
+      /Password "weakpwd" is too weak/
+    );
   });
 });

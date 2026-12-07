@@ -9,8 +9,9 @@ import {
   addNearestContainerHits,
 } from "../src/file-coverage.js";
 import type { FileCoverageData, Range } from "../src/file-coverage.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("coverage summary", () => {
+describe("coverage summary", functionalDetailTests, () => {
   it("allows a noop constructor", () => {
     const cs = new CoverageSummary();
     expect(cs.statements).toBeTruthy();
@@ -113,7 +114,7 @@ describe("coverage summary", () => {
   });
 });
 
-describe("base coverage", () => {
+describe("base coverage", functionalDetailTests, () => {
   it("does not allow a noop/ invalid constructor", () => {
     expect(() => {
       new FileCoverage();
@@ -1167,13 +1168,13 @@ describe("base coverage", () => {
   });
 });
 
-describe("addHits unit coverage", () => {
+describe("addHits unit coverage", functionalDetailTests, () => {
   it("adds numbers", () => expect(addHits(1, 2)).toBe(3));
   it("adds arrays", () => expect(addHits([1, 2], [2, 3])).toEqual([3, 5]));
   it("nulls invalid input", () => expect(addHits(1, [2])).toBeNull());
 });
 
-describe("findNearestContainer unit coverage", () => {
+describe("findNearestContainer unit coverage", functionalDetailTests, () => {
   it("finds the nearest containing range", () => {
     const loc = (sl: number, sc: number, el: number, ec: number) => ({
       loc: {
@@ -1199,7 +1200,7 @@ describe("findNearestContainer unit coverage", () => {
   });
 });
 
-describe("addNearestContainerHits unit coverage", () => {
+describe("addNearestContainerHits unit coverage", functionalDetailTests, () => {
   it("adds hits from the nearest container", () => {
     const loc = (sl: number, sc: number, el: number, ec: number) => ({
       loc: {
@@ -1230,7 +1231,7 @@ describe("addNearestContainerHits unit coverage", () => {
   });
 });
 
-describe("findNearestContainer missing loc defense", () => {
+describe("findNearestContainer missing loc defense", functionalDetailTests, () => {
   it("does not throw if loc is missing", () => {
     const loc = (sl: number, sc: number, el: number, ec: number) => ({
       start: { line: sl, column: sc },
@@ -1250,7 +1251,7 @@ describe("findNearestContainer missing loc defense", () => {
   });
 });
 
-describe("merging ranges with unknown end columns", () => {
+describe("merging ranges with unknown end columns", functionalDetailTests, () => {
   // Source maps may leave end columns unresolved as `null`
   const loc = (sl: number, sc: number, el: number, ec: number | null): Range => ({
     start: { line: sl, column: sc },

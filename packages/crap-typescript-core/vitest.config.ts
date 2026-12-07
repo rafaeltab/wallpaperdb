@@ -1,6 +1,7 @@
 import { defineNativeConfig } from "@wallpaperdb/vitest-config";
+import type { ViteUserConfig } from "vitest/config";
 
-export default defineNativeConfig({
+export const configuration = {
   test: {
     name: "crap-typescript-core",
     environment: "node",
@@ -11,7 +12,9 @@ export default defineNativeConfig({
       enabled: true,
       provider: "v8",
       include: ["dist/compiled/src/**/*.js"],
-      reportsDirectory: "./coverage/unit",
+      reportsDirectory: "./coverage/all",
     },
   },
-});
+} satisfies ViteUserConfig;
+
+export default defineNativeConfig(configuration);

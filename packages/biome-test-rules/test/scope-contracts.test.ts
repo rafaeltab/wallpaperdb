@@ -1,6 +1,7 @@
 import type { Scope } from "@biomejs/runtime/plugin";
 import { expect, test } from "vitest";
 import { resolveScope } from "../src/scope.ts";
+import { functionalDetailTests } from "./helpers/tags.ts";
 
 function scope(declaration?: object, parent?: Scope) {
 	return {
@@ -24,23 +25,31 @@ const imported = {
 	ancestors: () => [importClause],
 };
 
-test("an empty inner scope resolves the aliased import from its parent", () => {
-	expect(
-		resolveScope(scope(undefined, scope(imported)), "check"),
-	).toStrictEqual({
-		source: "vitest",
-		imported: "expect",
-		local: "check",
-	});
-});
+test(
+	"an empty inner scope resolves the aliased import from its parent",
+	functionalDetailTests,
+	() => {
+		expect(
+			resolveScope(scope(undefined, scope(imported)), "check"),
+		).toStrictEqual({
+			source: "vitest",
+			imported: "expect",
+			local: "check",
+		});
+	},
+);
 
-test("a local binding shadows an imported assertion with the same name", () => {
-	const local = {
-		parent: { kind: "JS_VARIABLE_DECLARATOR" },
-		ancestors: () => [],
-	};
-	expect(resolveScope(scope(local, scope(imported)), "check")).toBe("local");
-});
+test(
+	"a local binding shadows an imported assertion with the same name",
+	functionalDetailTests,
+	() => {
+		const local = {
+			parent: { kind: "JS_VARIABLE_DECLARATOR" },
+			ancestors: () => [],
+		};
+		expect(resolveScope(scope(local, scope(imported)), "check")).toBe("local");
+	},
+);
 
 function bindings(declarations: Record<string, object>) {
 	return {
@@ -93,11 +102,15 @@ test.each([
 		{ ...importClause, kind: "JS_IMPORT_COMBINED_CLAUSE" },
 		"local",
 	],
-] as const)("classifies a %s import binding", (_, parent, clause, expected) => {
-	expect(
-		resolveScope(scope(declaration(parent, clause)), "check"),
-	).toStrictEqual(expected);
-});
+] as const)(
+	"classifies a %s import binding",
+	functionalDetailTests,
+	(_, parent, clause, expected) => {
+		expect(
+			resolveScope(scope(declaration(parent, clause)), "check"),
+		).toStrictEqual(expected);
+	},
+);
 
 const bindingIdentifier = { kind: "JS_IDENTIFIER_BINDING", text: "check" };
 const parameter = { kind: "JS_FORMAL_PARAMETER", binding: bindingIdentifier };
@@ -126,18 +139,24 @@ test.each([
 	["application callback", bindingIdentifier, plainCall("publish"), "local"],
 	["member invocation", bindingIdentifier, memberCall, "local"],
 	["no enclosing call", bindingIdentifier, undefined, "local"],
-] as const)("resolves the context of a %s", (_, parameters, call, expected) => {
-	const fn = {
-		kind: "JS_ARROW_FUNCTION_EXPRESSION",
-		parameters,
-		parent: call ? { kind: "JS_CALL_ARGUMENT_LIST", parent: call } : undefined,
-	};
-	const decl =
-		parameters === bindingIdentifier
-			? declaration(fn, fn)
-			: declaration(parameter, parameter, fn);
-	expect(resolveScope(scope(decl), "check")).toBe(expected);
-});
+] as const)(
+	"resolves the context of a %s",
+	functionalDetailTests,
+	(_, parameters, call, expected) => {
+		const fn = {
+			kind: "JS_ARROW_FUNCTION_EXPRESSION",
+			parameters,
+			parent: call
+				? { kind: "JS_CALL_ARGUMENT_LIST", parent: call }
+				: undefined,
+		};
+		const decl =
+			parameters === bindingIdentifier
+				? declaration(fn, fn)
+				: declaration(parameter, parameter, fn);
+		expect(resolveScope(scope(decl), "check")).toBe(expected);
+	},
+);
 
 test.each([
 	[
@@ -163,6 +182,7 @@ test.each([
 	],
 ] as const)(
 	"looks up the %s of a destructured callback",
+	functionalDetailTests,
 	(_, property, expected) => {
 		const formal = {
 			kind: "JS_FORMAL_PARAMETER",
@@ -194,6 +214,7 @@ test.each([
 	["self reference", "extend", "check", "test", "local"],
 ] as const)(
 	"classifies an extension of a %s",
+	functionalDetailTests,
 	(_, key, name, importedName, expected) => {
 		const initializer = {
 			expression: {
@@ -270,6 +291,7 @@ test.each([
 	],
 ] as const)(
 	"classifies destructuring from %s",
+	functionalDetailTests,
 	(_, expression, computed, expected) => {
 		const name = { kind: "JS_NAME", text: "expect" };
 		const member = computed

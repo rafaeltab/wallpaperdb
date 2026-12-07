@@ -1,7 +1,8 @@
 import { z } from 'zod';
+const executionProviderSchema = z.enum(['codex', 'claudeAgent']);
 export const executionSettingsSchema = z
   .object({
-    provider: z.enum(['codex', 'claudeAgent']).optional(),
+    provider: executionProviderSchema.optional(),
     model: z.string().trim().min(1).max(200),
     effort: z.string().min(1).max(100).nullable(),
     mode: z.enum(['standard', 'fast']).nullable(),
@@ -14,7 +15,7 @@ export const executionSettingsSchema = z
 
 export const observedExecutionSchema = z
   .object({
-    provider: z.enum(['codex', 'claudeAgent']).optional(),
+    provider: executionProviderSchema.optional(),
     model: z.string(),
     effort: z.string().nullable(),
     serviceTier: z.string().nullable(),

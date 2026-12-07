@@ -133,13 +133,13 @@ const providerOptions = {
   codex: {
     label: 'Codex',
     effort: 'reasoningEffort',
-    mode: { id: 'serviceTier', standard: 'default', fast: 'priority' },
+    mode: { id: 'serviceTier', standard: 'default', fast: 'priority', observed: 'serviceTier' },
     reportsUltracode: false,
   },
   claudeAgent: {
     label: 'Claude',
     effort: 'effort',
-    mode: { id: 'fastMode', standard: false, fast: true },
+    mode: { id: 'fastMode', standard: false, fast: true, observed: 'fastMode' },
     reportsUltracode: true,
   },
 } as const satisfies Record<
@@ -147,8 +147,13 @@ const providerOptions = {
   {
     label: string;
     effort: string;
-    /** Observed as `serviceTier` when string-valued, `fastMode` when boolean. */
-    mode: { id: string; standard: string | boolean; fast: string | boolean };
+    /** `observed` names the reported field: a service tier string or a fast-mode switch. */
+    mode: {
+      id: string;
+      standard: string | boolean;
+      fast: string | boolean;
+      observed: 'serviceTier' | 'fastMode';
+    };
     reportsUltracode: boolean;
   }
 >;
@@ -327,13 +332,13 @@ export async function observeExecutionSettings(
     return typeof value === 'boolean' ? value : null;
   };
   const optionNames = providerOptions[provider];
-  const booleanMode = typeof optionNames.mode.fast === 'boolean';
+  const fastMode = optionNames.mode.observed === 'fastMode';
   return {
     provider,
     model: result.modelSelection.model,
     effort: text(optionNames.effort),
-    serviceTier: booleanMode ? null : text(optionNames.mode.id),
-    ...(booleanMode ? { fastMode: flag(optionNames.mode.id) } : {}),
+    serviceTier: fastMode ? null : text(optionNames.mode.id),
+    ...(fastMode ? { fastMode: flag(optionNames.mode.id) } : {}),
     ...(optionNames.reportsUltracode ? { ultracode: flag('ultracode') } : {}),
     permissionLevel: result.runtimeMode,
   };

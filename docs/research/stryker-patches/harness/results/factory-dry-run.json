@@ -1,0 +1,50 @@
+[
+  {
+    "rep": 1,
+    "variant": "u1011",
+    "mutants": 15709,
+    "tests": 733,
+    "netMs": 3737,
+    "overheadMs": 5395
+  },
+  {
+    "rep": 1,
+    "variant": "i1011",
+    "mutants": 15709,
+    "tests": 733,
+    "netMs": 3559,
+    "overheadMs": 5605
+  },
+  {
+    "rep": 2,
+    "variant": "u1011",
+    "mutants": 15709,
+    "tests": 733,
+    "netMs": 3826,
+    "overheadMs": 6091
+  },
+  {
+    "rep": 2,
+    "variant": "i1011",
+    "mutants": 15709,
+    "tests": 733,
+    "netMs": 4538,
+    "overheadMs": 7824
+  },
+  {
+    "rep": 3,
+    "variant": "u1011",
+    "mutants": 15709,
+    "tests": 733,
+    "netMs": 4011,
+    "overheadMs": 6685
+  },
+  {
+    "rep": 3,
+    "variant": "i1011",
+    "mutants": 15709,
+    "tests": 733,
+    "netMs": 3988,
+    "overheadMs": 6896
+  }
+]

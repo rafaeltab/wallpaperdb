@@ -1,0 +1,830 @@
+
+### slice run 1
+  p100: exit 0 134.953s 
+  u100: exit 0 127.199s 
+  u1011: exit 0 135.894s 
+  * implementation.ts:79:3 R BlockStatement: {}                  Killed(5)/c7     Survived/c7      Killed(5)/c7    
+  * implementation.ts:82:7 R ConditionalExpression: false        Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:82:7 R ConditionalExpression: true         Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:82:7 R EqualityOperator: maximumLength !== Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:83:7 R ConditionalExpression: false        Killed(1)/c6     Survived/c6      Killed(1)/c6    
+  * implementation.ts:83:7 R ConditionalExpression: true         Killed(1)/c6     Survived/c6      Killed(1)/c6    
+  * implementation.ts:83:7 R EqualityOperator: maximumLength !== Killed(2)/c6     Survived/c6      Killed(2)/c6    
+  * implementation.ts:100:7 R ConditionalExpression: true        Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:100:7 R EqualityOperator: authorization.ty Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:119:5 R BooleanLiteral: asset              Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:119:5 R ConditionalExpression: false       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:119:5 R ConditionalExpression: true        Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:119:5 R LogicalOperator: (!asset || asset. Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:120:5 R EqualityOperator: asset.profileId  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:121:5 R EqualityOperator: asset.state ===  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:122:5 R BooleanLiteral: asset.expiresAt    Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:123:5 R ConditionalExpression: false       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:123:5 R EqualityOperator: asset.expiresAt  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:123:5 R EqualityOperator: asset.expiresAt  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:131:7 R ConditionalExpression: false       Killed(2)/c16    Survived/c16     Killed(2)/c16   
+  * implementation.ts:131:7 R ConditionalExpression: true        Killed(3)/c16    Survived/c16     Killed(3)/c16   
+  * implementation.ts:131:7 R EqualityOperator: displayName ===  Killed(5)/c16    Survived/c16     Killed(5)/c16   
+  * implementation.ts:132:9 R BooleanLiteral: displayName        Killed(14)/c14   Survived/c14     Killed(14)/c14  
+  * implementation.ts:132:9 R ConditionalExpression: false       Killed(2)/c14    Survived/c14     Killed(2)/c14   
+  * implementation.ts:132:9 R ConditionalExpression: true        Killed(13)/c14   Survived/c14     Killed(13)/c14  
+  * implementation.ts:133:9 R ArrayDeclaration: []               Killed(1)/c13    Survived/c13     Killed(1)/c13   
+  * implementation.ts:133:9 R ConditionalExpression: false       Killed(1)/c13    Survived/c13     Killed(1)/c13   
+  * implementation.ts:133:9 R ConditionalExpression: true        Killed(13)/c13   Survived/c13     Killed(13)/c13  
+  * implementation.ts:133:9 R EqualityOperator: [...displayName] Killed(13)/c13   Survived/c13     Killed(13)/c13  
+  * implementation.ts:143:3 R BlockStatement: {}                 Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:169:9 R BlockStatement: {}                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:207:9 R BlockStatement: {}                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:229:9 R BlockStatement: {}                 Killed(11)/c11   Survived/c11     Killed(11)/c11  
+  * implementation.ts:294:9 R BlockStatement: {}                 Killed(16)/c16   Survived/c16     Killed(16)/c16  
+  * implementation.ts:453:7 R ConditionalExpression: true        Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:453:7 R EqualityOperator: profile.handle ! Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:455:7 R BooleanLiteral: eligibleHandles.in Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:455:7 R ConditionalExpression: true        Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:457:7 R ConditionalExpression: false       Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:457:7 R ConditionalExpression: true        Killed(3)/c4     Survived/c4      Killed(3)/c4    
+  * implementation.ts:457:7 R LogicalOperator: targetClaim || !i Killed(3)/c4     Survived/c4      Killed(3)/c4    
+  * implementation.ts:459:7 R ConditionalExpression: false       Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:459:7 R ConditionalExpression: true        Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:459:7 R LogicalOperator: targetClaim || !t Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:461:5 R ConditionalExpression: false       Killed(2)/c3     Survived/c3      Killed(2)/c3    
+  * implementation.ts:461:5 R ConditionalExpression: true        Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:461:5 R EqualityOperator: profile.aliases. Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:461:5 R EqualityOperator: profile.aliases. Killed(2)/c3     Survived/c3      Killed(2)/c3    
+  * implementation.ts:47:84 R BlockStatement: {}                 Killed(23)/c23   Survived/c23     Killed(23)/c23  
+  * implementation.ts:48:10 R ObjectLiteral: {}                  Killed(23)/c23   Survived/c23     Killed(23)/c23  
+  * implementation.ts:48:18 R StringLiteral: ""                  Killed(23)/c23   Survived/c23     Killed(23)/c23  
+  * implementation.ts:482:7 R ConditionalExpression: false       Killed(4)/c7     Survived/c7      Killed(4)/c7    
+  * implementation.ts:482:7 R ConditionalExpression: true        Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:482:7 R EqualityOperator: operation !== 'r Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:484:7 R BooleanLiteral: targetClaim        Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:484:7 R ConditionalExpression: false       Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:484:7 R ConditionalExpression: true        Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:484:7 R LogicalOperator: !targetClaim && ! Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:486:7 R ConditionalExpression: false       Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:486:7 R ConditionalExpression: true        Killed(5)/c7     Survived/c7      Killed(5)/c7    
+  * implementation.ts:486:7 R EqualityOperator: operation !== 's Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:487:9 R ConditionalExpression: false       Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:487:9 R ConditionalExpression: true        Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:493:7 R BooleanLiteral: targetClaim.expire Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:493:7 R ConditionalExpression: false       Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:493:7 R ConditionalExpression: true        Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:495:7 R StringLiteral: ""                  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:51:35 R BlockStatement: {}                 Killed(6)/c6     Survived/c6      Killed(6)/c6    
+  * implementation.ts:52:17 R StringLiteral: ""                  Killed(6)/c6     Survived/c6      Killed(6)/c6    
+  * implementation.ts:520:5 R MethodExpression: aliases          Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:523:5 R MethodExpression: claims           Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:55:39 R BlockStatement: {}                 Killed(10)/c39   Survived/c39     Killed(10)/c39  
+  * implementation.ts:56:10 R MethodExpression: value.replace(/\ Killed(4)/c39    Survived/c39     Killed(4)/c39   
+  * implementation.ts:56:24 R Regex: /\s/gu                      Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:56:24 R Regex: /\S+/gu                     Killed(19)/c39   Survived/c39     Killed(19)/c39  
+  * implementation.ts:56:33 R StringLiteral: ""                  Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:59:33 R BlockStatement: {}                 Killed(17)/c39   Survived/c39     Killed(17)/c39  
+  * implementation.ts:60:10 R MethodExpression: value.normalize( Killed(16)/c39   Survived/c39     Killed(16)/c39  
+  * implementation.ts:61:16 R StringLiteral: ""                  Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:62:14 R Regex: /[^\u0300-\u036f]/g         Killed(16)/c39   Survived/c39     Killed(16)/c39  
+  * implementation.ts:62:34 R StringLiteral: "Stryker was here!" Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:64:14 R Regex: /[^a-z0-9]/g                Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:64:14 R Regex: /[a-z0-9]+/g                Killed(17)/c39   Survived/c39     Killed(17)/c39  
+  * implementation.ts:64:29 R StringLiteral: ""                  Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:65:14 R Regex: /-+|-+$/g                   Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:65:14 R Regex: /^-+|-+/g                   Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:65:26 R StringLiteral: "Stryker was here!" Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:68:30 R BlockStatement: {}                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:80:18 R MethodExpression: Math.max(6, Math Killed(3)/c7     Survived/c7      Killed(3)/c7    
+  * implementation.ts:80:30 R MethodExpression: Math.min(1, maxi Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:80:42 R ArithmeticOperator: maximumLength  Killed(3)/c7     Survived/c7      Killed(3)/c7    
+  * implementation.ts:81:18 R MethodExpression: entropy.toString Killed(3)/c7     Survived/c7      Killed(3)/c7    
+  * implementation.ts:81:62 R UnaryOperator: +length             Killed(4)/c7     Survived/c7      Killed(4)/c7    
+  * implementation.ts:83:35 R StringLiteral: ``                  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:83:38 R MethodExpression: base             Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:84:16 R MethodExpression: base             Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:85:15 R ArithmeticOperator: maximumLength  Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:85:15 R ArithmeticOperator: maximumLength  Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:86:22 R StringLiteral: "Stryker was here!" Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:87:13 R MethodExpression: Math.min(1, mini Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:87:25 R ArithmeticOperator: minimumLength  Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:87:25 R ArithmeticOperator: minimumLength  Killed(2)/c5     Survived/c5      Killed(2)/c5    
+  * implementation.ts:87:61 R StringLiteral: ""                  Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:88:10 R StringLiteral: ``                  Killed(2)/c5     Survived/c5      Killed(2)/c5    
+  * implementation.ts:99:32 R BlockStatement: {}                 Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:109:14 R ConditionalExpression: false      Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:109:14 R ConditionalExpression: true       Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:109:14 R EqualityOperator: profile.version Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:117:12 R BlockStatement: {}                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:121:21 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:130:33 R BlockStatement: {}                Killed(2)/c16    Survived/c16     Killed(2)/c16   
+  * implementation.ts:131:34 R BlockStatement: {}                Killed(2)/c14    Survived/c14     Killed(2)/c14   
+  * implementation.ts:132:37 R StringLiteral: ""                 Killed(2)/c2     Survived/c2      Killed(2)/c2    
+  * implementation.ts:132:61 R StringLiteral: ""                 Killed(1)/c2     Survived/c2      Killed(1)/c2    
+  * implementation.ts:134:21 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:144:34 R ArrayDeclaration: []              Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:144:95 R StringLiteral: ""                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:115 R ArithmeticOperator: Math.floor(s Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:20 R StringLiteral: ``                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:23 R ArrayDeclaration: []              Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:43 R StringLiteral: ""                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:61 R ArithmeticOperator: seed * 4      Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:74 R ArrayDeclaration: []              Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:75 R StringLiteral: ""                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:147:23 R ArrayDeclaration: []              Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:147:23 R MethodExpression: [...(normalizeN Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:147:28 R ConditionalExpression: false      Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:147:28 R ConditionalExpression: false #2   Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:147:28 R ConditionalExpression: true       Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:147:28 R LogicalOperator: (normalizeName(i Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:147:28 R LogicalOperator: normalizeName(id Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:147:42 R LogicalOperator: identity.display Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:147:66 R StringLiteral: "Stryker was here! Killed(2)/c2     Survived/c2      Killed(2)/c2    
+  * implementation.ts:149:11 R StringLiteral: "Stryker was here! Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:151:17 R ConditionalExpression: false      Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:151:17 R ConditionalExpression: true       Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:151:17 R LogicalOperator: slugify(displayN Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:155:37 R StringLiteral: ``                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:156:10 R ObjectLiteral: {}                 Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:162:29 R BlockStatement: {}                Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:170:13 R BooleanLiteral: principal.profile Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:170:13 R ConditionalExpression: false      Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:170:13 R ConditionalExpression: true       Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:170:49 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:173:11 R ObjectLiteral: {}                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:174:82 R BlockStatement: {}                Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:180:17 R ConditionalExpression: false      Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:180:17 R ConditionalExpression: true       Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:182:15 R ConditionalExpression: false      Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:182:15 R ConditionalExpression: true       Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:182:15 R ConditionalExpression: true #2    Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:182:15 R ConditionalExpression: true #3    Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:182:15 R EqualityOperator: profile.picture Killed(4)/c5     Survived/c5      Killed(4)/c5    
+  * implementation.ts:182:15 R LogicalOperator: profile.pictureA Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:182:15 R LogicalOperator: profile.pictureA Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:183:15 R BooleanLiteral: assetId === null  Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:183:17 R ConditionalExpression: false      Killed(2)/c4     Survived/c4      Killed(2)/c4    
+  * implementation.ts:183:17 R ConditionalExpression: true       Killed(3)/c4     Survived/c4      Killed(3)/c4    
+  * implementation.ts:183:17 R EqualityOperator: assetId !== nul Killed(2)/c4     Survived/c4      Killed(2)/c4    
+  * implementation.ts:183:17 R LogicalOperator: assetId === null Killed(3)/c4     Survived/c4      Killed(3)/c4    
+  * implementation.ts:184:16 R BooleanLiteral: importJob         Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:184:16 R LogicalOperator: !importJob && im Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:187:17 R ConditionalExpression: false      Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:187:17 R ConditionalExpression: true       Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:187:17 R LogicalOperator: assetId || isUna Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:188:29 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:189:20 R ObjectLiteral: {}                 Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:190:21 R StringLiteral: ""                 Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:191:25 R ObjectLiteral: {}                 Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:192:23 R StringLiteral: ""                 Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:195:19 R ConditionalExpression: true       Killed(2)/c3     Survived/c3      Killed(2)/c3    
+  * implementation.ts:195:19 R EqualityOperator: authorization.t Killed(2)/c3     Survived/c3      Killed(2)/c3    
+  * implementation.ts:195:91 R StringLiteral: ""                 Killed(2)/c2     Survived/c2      Killed(2)/c2    
+  * implementation.ts:208:13 R BooleanLiteral: principal.profile Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:208:13 R ConditionalExpression: true       Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:209:13 R BooleanLiteral: Number.isInteger( Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:209:13 R ConditionalExpression: true       Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:209:51 R EqualityOperator: expectedVersion Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:209:51 R EqualityOperator: expectedVersion Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:214:24 R MethodExpression: requestedHandle Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:217:11 R ObjectLiteral: {}                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:218:25 R BlockStatement: {}                Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:219:17 R ConditionalExpression: false      Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:219:17 R ConditionalExpression: true       Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:219:17 R EqualityOperator: snapshot.profil Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:230:13 R BooleanLiteral: principal.profile Killed(11)/c11   Survived/c11     Killed(11)/c11  
+  * implementation.ts:230:13 R ConditionalExpression: true       Killed(11)/c11   Survived/c11     Killed(11)/c11  
+  * implementation.ts:231:13 R BooleanLiteral: Number.isInteger( Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:231:13 R ConditionalExpression: true       Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:231:51 R EqualityOperator: expectedVersion Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:231:51 R EqualityOperator: expectedVersion Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:235:11 R ConditionalExpression: false      Killed(1)/c11    Survived/c11     Killed(1)/c11   
+  * implementation.ts:235:11 R ConditionalExpression: false #2   Killed(1)/c11    Survived/c11     Killed(1)/c11   
+  * implementation.ts:235:11 R ConditionalExpression: true       Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:235:11 R EqualityOperator: handle.length > Killed(11)/c11   Survived/c11     Killed(11)/c11  
+  * implementation.ts:235:11 R LogicalOperator: handle.length <  Killed(1)/c11    Survived/c11     Killed(1)/c11   
+  * implementation.ts:236:11 R ConditionalExpression: false      Killed(1)/c11    Survived/c11     Killed(1)/c11   
+  * implementation.ts:236:11 R EqualityOperator: handle.length < Killed(11)/c11   Survived/c11     Killed(11)/c11  
+  * implementation.ts:239:13 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:242:13 R ConditionalExpression: false      Killed(1)/c11    Survived/c11     Killed(1)/c11   
+  * implementation.ts:242:13 R ConditionalExpression: true       Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:243:25 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:246:11 R ObjectLiteral: {}                 Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:247:58 R BlockStatement: {}                Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:248:17 R ConditionalExpression: false      Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:248:17 R ConditionalExpression: true       Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:248:17 R EqualityOperator: profile.version Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:249:17 R ConditionalExpression: false      Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:249:17 R ConditionalExpression: true       Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:249:17 R EqualityOperator: profile.handle  Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:250:17 R ConditionalExpression: false      Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:250:17 R ConditionalExpression: true       Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:250:46 R BlockStatement: {}                Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:252:17 R ArithmeticOperator: profile.lastH Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:252:57 R ArithmeticOperator: 7 / 86400000  Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:254:19 R ConditionalExpression: false      Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:254:19 R ConditionalExpression: true       Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:254:19 R EqualityOperator: now <= nextHand Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:254:19 R EqualityOperator: now >= nextHand Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:255:24 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:256:29 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:260:17 R ConditionalExpression: true       Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:260:17 R LogicalOperator: targetClaim || t Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:262:17 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:265:30 R MethodExpression: profile.aliases Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:266:15 R ArrowFunction: () => undefined    Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:266:26 R ConditionalExpression: false      Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:266:26 R ConditionalExpression: true       Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:266:26 R ConditionalExpression: true #2    Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:266:26 R EqualityOperator: alias.expiresAt Killed(2)/c4     Survived/c4      Killed(2)/c4    
+  * implementation.ts:266:26 R LogicalOperator: alias.expiresAt  Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:266:54 R EqualityOperator: alias.handle == Killed(1)/c2     Survived/c2      Killed(1)/c2    
+  * implementation.ts:268:27 R ObjectLiteral: {}                 Killed(2)/c10    Survived/c10     Killed(2)/c10   
+  * implementation.ts:279:38 R MethodExpression: retained        Killed(7)/c10    Survived/c10     Killed(7)/c10   
+  * implementation.ts:280:25 R MethodExpression: Math.min(0, ret Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:280:37 R ArithmeticOperator: retained.leng Killed(7)/c10    Survived/c10     Killed(7)/c10   
+  * implementation.ts:281:20 R ArrowFunction: () => undefined    Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:281:32 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:283:37 R ArithmeticOperator: now.getTime() Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:285:20 R ObjectLiteral: {}                 Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:285:28 R StringLiteral: ""                 Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:285:48 R ObjectLiteral: {}                 Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:285:56 R StringLiteral: ""                 Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:295:13 R BooleanLiteral: principal.profile Killed(16)/c16   Survived/c16     Killed(16)/c16  
+  * implementation.ts:295:13 R ConditionalExpression: true       Killed(16)/c16   Survived/c16     Killed(16)/c16  
+  * implementation.ts:297:11 R ConditionalExpression: false      Killed(3)/c16    Survived/c16     Killed(3)/c16   
+  * implementation.ts:297:11 R ConditionalExpression: true       Killed(4)/c16    Survived/c16     Killed(4)/c16   
+  * implementation.ts:297:11 R EqualityOperator: changes.display Killed(7)/c16    Survived/c16     Killed(7)/c16   
+  * implementation.ts:299:13 R ConditionalExpression: false      Killed(2)/c16    Survived/c16     Killed(2)/c16   
+  * implementation.ts:299:13 R ConditionalExpression: true       Killed(15)/c16   Survived/c16     Killed(15)/c16  
+  * implementation.ts:301:38 R ArrayDeclaration: ["Stryker was h Killed(4)/c15    Survived/c15     Killed(4)/c15   
+  * implementation.ts:302:13 R ConditionalExpression: false      Killed(9)/c15    Survived/c15     Killed(9)/c15   
+  * implementation.ts:302:13 R ConditionalExpression: true       Killed(5)/c15    Survived/c15     Killed(5)/c15   
+  * implementation.ts:302:13 R EqualityOperator: biographyMarkdo Killed(14)/c15   Survived/c15     Killed(14)/c15  
+  * implementation.ts:302:46 R BlockStatement: {}                Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:303:73 R ObjectLiteral: {}                 Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:306:15 R BooleanLiteral: validation.valid  Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:306:15 R ConditionalExpression: false      Killed(8)/c10    Survived/c10     Killed(8)/c10   
+  * implementation.ts:306:15 R ConditionalExpression: true       Killed(3)/c10    Survived/c10     Killed(3)/c10   
+  * implementation.ts:308:15 R StringLiteral: ""                 Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:313:13 R BooleanLiteral: Number.isInteger( Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:313:13 R ConditionalExpression: true       Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:313:51 R EqualityOperator: expectedVersion Killed(5)/c8     Survived/c8      Killed(5)/c8    
+  * implementation.ts:313:51 R EqualityOperator: expectedVersion Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:320:11 R ObjectLiteral: {}                 Killed(7)/c8     Survived/c8      Killed(7)/c8    
+  * implementation.ts:321:45 R BlockStatement: {}                Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:322:17 R ConditionalExpression: false      Killed(2)/c8     Survived/c8      Killed(2)/c8    
+  * implementation.ts:322:17 R ConditionalExpression: true       Killed(7)/c8     Survived/c8      Killed(7)/c8    
+  * implementation.ts:322:17 R EqualityOperator: profile.version Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:324:15 R ConditionalExpression: false      Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:324:15 R ConditionalExpression: true       Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:324:15 R LogicalOperator: displayName ===  Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:324:16 R ConditionalExpression: false      Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:324:16 R ConditionalExpression: true       Killed(3)/c7     Survived/c7      Killed(3)/c7    
+  * implementation.ts:324:16 R EqualityOperator: displayName !== Killed(4)/c7     Survived/c7      Killed(4)/c7    
+  * implementation.ts:324:16 R LogicalOperator: displayName ===  Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:324:45 R ConditionalExpression: false      Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:324:45 R EqualityOperator: profile.display Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:325:16 R ConditionalExpression: false      Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:325:16 R ConditionalExpression: true       Killed(3)/c4     Survived/c4      Killed(3)/c4    
+  * implementation.ts:325:16 R EqualityOperator: biographyMarkdo Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:325:16 R LogicalOperator: biographyMarkdow Killed(2)/c4     Survived/c4      Killed(2)/c4    
+  * implementation.ts:325:51 R ConditionalExpression: false      Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:325:51 R EqualityOperator: profile.biograp Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:328:17 R ConditionalExpression: false      Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:328:17 R EqualityOperator: biographyMarkdo Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:328:68 R EqualityOperator: wallpaperIds.le Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:328:93 R BlockStatement: {}                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:19 R ConditionalExpression: false      Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:19 R ConditionalExpression: true       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:19 R MethodExpression: wallpaperOwners Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:40 R ArrowFunction: () => undefined    Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:55 R ConditionalExpression: false      Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:55 R ConditionalExpression: true       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:55 R EqualityOperator: wallpaper.profi Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:330:24 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:332:21 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:335:30 R BooleanLiteral: true              Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:337:19 R ConditionalExpression: false      Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:337:19 R ConditionalExpression: true       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:337:19 R EqualityOperator: wallpaperOwners Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:338:24 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:340:21 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:343:30 R BooleanLiteral: false             Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:346:20 R ObjectLiteral: {}                 Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:347:21 R StringLiteral: ""                 Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:348:25 R ObjectLiteral: {}                 Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:349:23 R StringLiteral: ""                 Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:350:30 R LogicalOperator: displayName && p Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:351:36 R LogicalOperator: biographyMarkdow Killed(4)/c7     Survived/c7      Killed(4)/c7    
+  * implementation.ts:358:26 R ObjectLiteral: {}                 Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:360:23 R ArrowFunction: () => undefined    Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:361:37 R ObjectLiteral: {}                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:365:26 R ArrowFunction: () => undefined    Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:366:51 R StringLiteral: ""                 Killed(4)/c5     Survived/c5      Killed(4)/c5    
+  * implementation.ts:367:30 R ArrowFunction: () => undefined    Killed(7)/c39    Survived/c39     Killed(7)/c39   
+  * implementation.ts:368:51 R StringLiteral: ""                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:369:33 R ArrowFunction: () => undefined    Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:371:25 R ArrowFunction: () => undefined    Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:375:45 R BlockStatement: {}                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:377:19 R ConditionalExpression: false      Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:377:19 R ConditionalExpression: false #2   Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:377:19 R LogicalOperator: (!targetClaim || Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:377:19 R LogicalOperator: (!targetClaim || Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:381:19 R BooleanLiteral: targetClaim.expir Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:397:30 R ArrowFunction: () => undefined    Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:398:86 R BlockStatement: {}                Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:399:15 R BooleanLiteral: principal.profile Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:399:15 R ConditionalExpression: true       Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:402:15 R ConditionalExpression: false      Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:402:15 R ConditionalExpression: true       Killed(37)/c39   Survived/c39     Killed(37)/c39  
+  * implementation.ts:405:33 R ConditionalExpression: false      Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:405:33 R EqualityOperator: attempt >= 100  Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:405:59 R BlockStatement: {}                Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:407:15 R ConditionalExpression: false      Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:407:15 R ConditionalExpression: true       Killed(7)/c39    Survived/c39     Killed(7)/c39   
+  * implementation.ts:407:15 R EqualityOperator: attempt !== 0   Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:408:19 R MethodExpression: base            Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:410:30 R Regex: /-+/g                      Killed(4)/c39    Survived/c39     Killed(4)/c39   
+  * implementation.ts:410:38 R StringLiteral: "Stryker was here! Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:411:60 R StringLiteral: ""                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:418:17 R ConditionalExpression: false      Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:418:17 R ConditionalExpression: true       Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:419:49 R ObjectLiteral: {}                 Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:426:17 R ConditionalExpression: true       Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:428:17 R ConditionalExpression: true       Killed(6)/c6     Survived/c6      Killed(6)/c6    
+  * implementation.ts:444:12 R BlockStatement: {}                Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:445:10 R ConditionalExpression: false      Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:445:10 R ConditionalExpression: true       Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:445:10 R ConditionalExpression: true #2    Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:445:10 R EqualityOperator: claim.profileId Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:445:10 R LogicalOperator: claim.profileId  Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:445:43 R ConditionalExpression: true       Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:445:43 R EqualityOperator: claim.kind !==  Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:445:58 R StringLiteral: ""                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:452:20 R BlockStatement: {}                Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:457:22 R BooleanLiteral: isOwnedAlias(targ Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:458:19 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:459:22 R BooleanLiteral: targetClaim.expir Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:461:28 R ArrowFunction: () => undefined    Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:461:39 R ConditionalExpression: false      Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:461:39 R EqualityOperator: alias.expiresAt Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:464:19 R StringLiteral: ""                 Killed(2)/c2     Survived/c2      Killed(2)/c2    
+  * implementation.ts:465:10 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:466:11 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:467:15 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:468:13 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:470:15 R OptionalChaining: targetClaim.exp Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:481:20 R BlockStatement: {}                Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:482:21 R StringLiteral: ""                 Killed(4)/c7     Survived/c7      Killed(4)/c7    
+  * implementation.ts:484:23 R BooleanLiteral: isOwnedAlias(targ Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:485:19 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:486:21 R StringLiteral: ""                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:486:33 R BlockStatement: {}                Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:488:12 R ObjectLiteral: {}                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:489:13 R StringLiteral: ""                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:490:17 R ObjectLiteral: {}                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:490:25 R StringLiteral: ""                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:490:65 R ArithmeticOperator: now.getTime() Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:498:10 R ObjectLiteral: {}                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:499:11 R StringLiteral: ""                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:500:15 R ObjectLiteral: {}                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:501:13 R StringLiteral: ""                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:518:17 R BlockStatement: {}                Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:520:20 R ArrowFunction: () => undefined    Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:520:31 R ConditionalExpression: false      Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:520:31 R ConditionalExpression: true       Killed(2)/c10    Survived/c10     Killed(2)/c10   
+  * implementation.ts:520:31 R EqualityOperator: alias.expiresAt Killed(2)/c10    Survived/c10     Killed(2)/c10   
+  * implementation.ts:523:19 R ArrowFunction: () => undefined    Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:523:30 R ConditionalExpression: false      Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:523:30 R ConditionalExpression: true       Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:523:30 R EqualityOperator: claim.profileId Killed(3)/c39    Survived/c39     Killed(3)/c39   
+  * implementation.ts:523:66 R ArrowFunction: () => undefined    Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:525:10 R ObjectLiteral: {}                 Killed(28)/c39   Survived/c39     Killed(28)/c39  
+  * implementation.ts:536:24 R MethodExpression: history         Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:537:15 R ArrowFunction: () => undefined    Killed(3)/c39    Survived/c39     Killed(3)/c39   
+  * implementation.ts:537:26 R ConditionalExpression: false      Killed(3)/c39    Survived/c39     Killed(3)/c39   
+  * implementation.ts:537:26 R ConditionalExpression: true       Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:537:26 R ConditionalExpression: true #2    Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:537:26 R EqualityOperator: entry.handle == Killed(3)/c39    Survived/c39     Killed(3)/c39   
+  * implementation.ts:537:26 R LogicalOperator: entry.handle !== Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:537:61 R BooleanLiteral: retained.has(entr Killed(3)/c10    Survived/c10     Killed(3)/c10   
+  * implementation.ts:538:12 R ArrowFunction: () => undefined    Killed(3)/c39    Survived/c39     Killed(3)/c39   
+  * implementation.ts:538:24 R ObjectLiteral: {}                 Killed(3)/c8     Survived/c8      Killed(3)/c8    
+  * implementation.ts:541:13 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:542:13 R ConditionalExpression: false      Killed(2)/c8     Survived/c8      Killed(2)/c8    
+  * implementation.ts:542:13 R EqualityOperator: retained.size < Killed(2)/c8     Survived/c8      Killed(2)/c8    
+  * implementation.ts:542:13 R EqualityOperator: retained.size > Killed(2)/c8     Survived/c8      Killed(2)/c8    
+  * implementation.ts:543:15 R StringLiteral: ""                 Killed(2)/c4     Survived/c4      Killed(2)/c4    
+  totals: {"p100":{"Survived":155,"Killed":418,"NoCoverage":67},"u100":{"Survived":564,"Killed":9,"NoCoverage":67},"u1011":{"Survived":155,"Killed":418,"NoCoverage":67}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 409/640
+
+### slice run 2
+  p100: exit 0 5.857s 	Result:		640 of 640 mutant result(s) are reused.
+  u100: exit 0 7.237s 	Result:		640 of 640 mutant result(s) are reused.
+  u1011: exit 0 5.788s 	Result:		640 of 640 mutant result(s) are reused.
+  * implementation.ts:79:3 R BlockStatement: {}                  Killed(5)/c7     Survived/c7      Killed(5)/c7    
+  * implementation.ts:82:7 R ConditionalExpression: false        Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:82:7 R ConditionalExpression: true         Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:82:7 R EqualityOperator: maximumLength !== Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:83:7 R ConditionalExpression: false        Killed(1)/c6     Survived/c6      Killed(1)/c6    
+  * implementation.ts:83:7 R ConditionalExpression: true         Killed(1)/c6     Survived/c6      Killed(1)/c6    
+  * implementation.ts:83:7 R EqualityOperator: maximumLength !== Killed(2)/c6     Survived/c6      Killed(2)/c6    
+  * implementation.ts:100:7 R ConditionalExpression: true        Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:100:7 R EqualityOperator: authorization.ty Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:119:5 R BooleanLiteral: asset              Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:119:5 R ConditionalExpression: false       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:119:5 R ConditionalExpression: true        Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:119:5 R LogicalOperator: (!asset || asset. Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:120:5 R EqualityOperator: asset.profileId  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:121:5 R EqualityOperator: asset.state ===  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:122:5 R BooleanLiteral: asset.expiresAt    Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:123:5 R ConditionalExpression: false       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:123:5 R EqualityOperator: asset.expiresAt  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:123:5 R EqualityOperator: asset.expiresAt  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:131:7 R ConditionalExpression: false       Killed(2)/c16    Survived/c16     Killed(2)/c16   
+  * implementation.ts:131:7 R ConditionalExpression: true        Killed(3)/c16    Survived/c16     Killed(3)/c16   
+  * implementation.ts:131:7 R EqualityOperator: displayName ===  Killed(5)/c16    Survived/c16     Killed(5)/c16   
+  * implementation.ts:132:9 R BooleanLiteral: displayName        Killed(14)/c14   Survived/c14     Killed(14)/c14  
+  * implementation.ts:132:9 R ConditionalExpression: false       Killed(2)/c14    Survived/c14     Killed(2)/c14   
+  * implementation.ts:132:9 R ConditionalExpression: true        Killed(13)/c14   Survived/c14     Killed(13)/c14  
+  * implementation.ts:133:9 R ArrayDeclaration: []               Killed(1)/c13    Survived/c13     Killed(1)/c13   
+  * implementation.ts:133:9 R ConditionalExpression: false       Killed(1)/c13    Survived/c13     Killed(1)/c13   
+  * implementation.ts:133:9 R ConditionalExpression: true        Killed(13)/c13   Survived/c13     Killed(13)/c13  
+  * implementation.ts:133:9 R EqualityOperator: [...displayName] Killed(13)/c13   Survived/c13     Killed(13)/c13  
+  * implementation.ts:143:3 R BlockStatement: {}                 Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:169:9 R BlockStatement: {}                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:207:9 R BlockStatement: {}                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:229:9 R BlockStatement: {}                 Killed(11)/c11   Survived/c11     Killed(11)/c11  
+  * implementation.ts:294:9 R BlockStatement: {}                 Killed(16)/c16   Survived/c16     Killed(16)/c16  
+  * implementation.ts:453:7 R ConditionalExpression: true        Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:453:7 R EqualityOperator: profile.handle ! Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:455:7 R BooleanLiteral: eligibleHandles.in Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:455:7 R ConditionalExpression: true        Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:457:7 R ConditionalExpression: false       Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:457:7 R ConditionalExpression: true        Killed(3)/c4     Survived/c4      Killed(3)/c4    
+  * implementation.ts:457:7 R LogicalOperator: targetClaim || !i Killed(3)/c4     Survived/c4      Killed(3)/c4    
+  * implementation.ts:459:7 R ConditionalExpression: false       Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:459:7 R ConditionalExpression: true        Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:459:7 R LogicalOperator: targetClaim || !t Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:461:5 R ConditionalExpression: false       Killed(2)/c3     Survived/c3      Killed(2)/c3    
+  * implementation.ts:461:5 R ConditionalExpression: true        Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:461:5 R EqualityOperator: profile.aliases. Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:461:5 R EqualityOperator: profile.aliases. Killed(2)/c3     Survived/c3      Killed(2)/c3    
+  * implementation.ts:47:84 R BlockStatement: {}                 Killed(23)/c23   Survived/c23     Killed(23)/c23  
+  * implementation.ts:48:10 R ObjectLiteral: {}                  Killed(23)/c23   Survived/c23     Killed(23)/c23  
+  * implementation.ts:48:18 R StringLiteral: ""                  Killed(23)/c23   Survived/c23     Killed(23)/c23  
+  * implementation.ts:482:7 R ConditionalExpression: false       Killed(4)/c7     Survived/c7      Killed(4)/c7    
+  * implementation.ts:482:7 R ConditionalExpression: true        Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:482:7 R EqualityOperator: operation !== 'r Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:484:7 R BooleanLiteral: targetClaim        Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:484:7 R ConditionalExpression: false       Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:484:7 R ConditionalExpression: true        Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:484:7 R LogicalOperator: !targetClaim && ! Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:486:7 R ConditionalExpression: false       Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:486:7 R ConditionalExpression: true        Killed(5)/c7     Survived/c7      Killed(5)/c7    
+  * implementation.ts:486:7 R EqualityOperator: operation !== 's Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:487:9 R ConditionalExpression: false       Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:487:9 R ConditionalExpression: true        Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:493:7 R BooleanLiteral: targetClaim.expire Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:493:7 R ConditionalExpression: false       Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:493:7 R ConditionalExpression: true        Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:495:7 R StringLiteral: ""                  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:51:35 R BlockStatement: {}                 Killed(6)/c6     Survived/c6      Killed(6)/c6    
+  * implementation.ts:52:17 R StringLiteral: ""                  Killed(6)/c6     Survived/c6      Killed(6)/c6    
+  * implementation.ts:520:5 R MethodExpression: aliases          Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:523:5 R MethodExpression: claims           Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:55:39 R BlockStatement: {}                 Killed(10)/c39   Survived/c39     Killed(10)/c39  
+  * implementation.ts:56:10 R MethodExpression: value.replace(/\ Killed(4)/c39    Survived/c39     Killed(4)/c39   
+  * implementation.ts:56:24 R Regex: /\s/gu                      Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:56:24 R Regex: /\S+/gu                     Killed(19)/c39   Survived/c39     Killed(19)/c39  
+  * implementation.ts:56:33 R StringLiteral: ""                  Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:59:33 R BlockStatement: {}                 Killed(17)/c39   Survived/c39     Killed(17)/c39  
+  * implementation.ts:60:10 R MethodExpression: value.normalize( Killed(16)/c39   Survived/c39     Killed(16)/c39  
+  * implementation.ts:61:16 R StringLiteral: ""                  Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:62:14 R Regex: /[^\u0300-\u036f]/g         Killed(16)/c39   Survived/c39     Killed(16)/c39  
+  * implementation.ts:62:34 R StringLiteral: "Stryker was here!" Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:64:14 R Regex: /[^a-z0-9]/g                Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:64:14 R Regex: /[a-z0-9]+/g                Killed(17)/c39   Survived/c39     Killed(17)/c39  
+  * implementation.ts:64:29 R StringLiteral: ""                  Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:65:14 R Regex: /-+|-+$/g                   Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:65:14 R Regex: /^-+|-+/g                   Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:65:26 R StringLiteral: "Stryker was here!" Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:68:30 R BlockStatement: {}                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:80:18 R MethodExpression: Math.max(6, Math Killed(3)/c7     Survived/c7      Killed(3)/c7    
+  * implementation.ts:80:30 R MethodExpression: Math.min(1, maxi Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:80:42 R ArithmeticOperator: maximumLength  Killed(3)/c7     Survived/c7      Killed(3)/c7    
+  * implementation.ts:81:18 R MethodExpression: entropy.toString Killed(3)/c7     Survived/c7      Killed(3)/c7    
+  * implementation.ts:81:62 R UnaryOperator: +length             Killed(4)/c7     Survived/c7      Killed(4)/c7    
+  * implementation.ts:83:35 R StringLiteral: ``                  Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:83:38 R MethodExpression: base             Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:84:16 R MethodExpression: base             Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:85:15 R ArithmeticOperator: maximumLength  Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:85:15 R ArithmeticOperator: maximumLength  Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:86:22 R StringLiteral: "Stryker was here!" Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:87:13 R MethodExpression: Math.min(1, mini Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:87:25 R ArithmeticOperator: minimumLength  Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:87:25 R ArithmeticOperator: minimumLength  Killed(2)/c5     Survived/c5      Killed(2)/c5    
+  * implementation.ts:87:61 R StringLiteral: ""                  Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:88:10 R StringLiteral: ``                  Killed(2)/c5     Survived/c5      Killed(2)/c5    
+  * implementation.ts:99:32 R BlockStatement: {}                 Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:109:14 R ConditionalExpression: false      Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:109:14 R ConditionalExpression: true       Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:109:14 R EqualityOperator: profile.version Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:117:12 R BlockStatement: {}                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:121:21 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:130:33 R BlockStatement: {}                Killed(2)/c16    Survived/c16     Killed(2)/c16   
+  * implementation.ts:131:34 R BlockStatement: {}                Killed(2)/c14    Survived/c14     Killed(2)/c14   
+  * implementation.ts:132:37 R StringLiteral: ""                 Killed(2)/c2     Survived/c2      Killed(2)/c2    
+  * implementation.ts:132:61 R StringLiteral: ""                 Killed(1)/c2     Survived/c2      Killed(1)/c2    
+  * implementation.ts:134:21 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:144:34 R ArrayDeclaration: []              Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:144:95 R StringLiteral: ""                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:115 R ArithmeticOperator: Math.floor(s Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:20 R StringLiteral: ``                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:23 R ArrayDeclaration: []              Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:43 R StringLiteral: ""                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:61 R ArithmeticOperator: seed * 4      Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:74 R ArrayDeclaration: []              Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:146:75 R StringLiteral: ""                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:147:23 R ArrayDeclaration: []              Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:147:23 R MethodExpression: [...(normalizeN Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:147:28 R ConditionalExpression: false      Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:147:28 R ConditionalExpression: false #2   Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:147:28 R ConditionalExpression: true       Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:147:28 R LogicalOperator: (normalizeName(i Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:147:28 R LogicalOperator: normalizeName(id Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:147:42 R LogicalOperator: identity.display Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:147:66 R StringLiteral: "Stryker was here! Killed(2)/c2     Survived/c2      Killed(2)/c2    
+  * implementation.ts:149:11 R StringLiteral: "Stryker was here! Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:151:17 R ConditionalExpression: false      Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:151:17 R ConditionalExpression: true       Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:151:17 R LogicalOperator: slugify(displayN Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:155:37 R StringLiteral: ``                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:156:10 R ObjectLiteral: {}                 Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:162:29 R BlockStatement: {}                Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:170:13 R BooleanLiteral: principal.profile Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:170:13 R ConditionalExpression: false      Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:170:13 R ConditionalExpression: true       Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:170:49 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:173:11 R ObjectLiteral: {}                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:174:82 R BlockStatement: {}                Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:180:17 R ConditionalExpression: false      Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:180:17 R ConditionalExpression: true       Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:182:15 R ConditionalExpression: false      Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:182:15 R ConditionalExpression: true       Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:182:15 R ConditionalExpression: true #2    Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:182:15 R ConditionalExpression: true #3    Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:182:15 R EqualityOperator: profile.picture Killed(4)/c5     Survived/c5      Killed(4)/c5    
+  * implementation.ts:182:15 R LogicalOperator: profile.pictureA Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:182:15 R LogicalOperator: profile.pictureA Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:183:15 R BooleanLiteral: assetId === null  Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:183:17 R ConditionalExpression: false      Killed(2)/c4     Survived/c4      Killed(2)/c4    
+  * implementation.ts:183:17 R ConditionalExpression: true       Killed(3)/c4     Survived/c4      Killed(3)/c4    
+  * implementation.ts:183:17 R EqualityOperator: assetId !== nul Killed(2)/c4     Survived/c4      Killed(2)/c4    
+  * implementation.ts:183:17 R LogicalOperator: assetId === null Killed(3)/c4     Survived/c4      Killed(3)/c4    
+  * implementation.ts:184:16 R BooleanLiteral: importJob         Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:184:16 R LogicalOperator: !importJob && im Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:187:17 R ConditionalExpression: false      Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:187:17 R ConditionalExpression: true       Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:187:17 R LogicalOperator: assetId || isUna Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:188:29 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:189:20 R ObjectLiteral: {}                 Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:190:21 R StringLiteral: ""                 Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:191:25 R ObjectLiteral: {}                 Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:192:23 R StringLiteral: ""                 Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:195:19 R ConditionalExpression: true       Killed(2)/c3     Survived/c3      Killed(2)/c3    
+  * implementation.ts:195:19 R EqualityOperator: authorization.t Killed(2)/c3     Survived/c3      Killed(2)/c3    
+  * implementation.ts:195:91 R StringLiteral: ""                 Killed(2)/c2     Survived/c2      Killed(2)/c2    
+  * implementation.ts:208:13 R BooleanLiteral: principal.profile Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:208:13 R ConditionalExpression: true       Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:209:13 R BooleanLiteral: Number.isInteger( Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:209:13 R ConditionalExpression: true       Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:209:51 R EqualityOperator: expectedVersion Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:209:51 R EqualityOperator: expectedVersion Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:214:24 R MethodExpression: requestedHandle Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:217:11 R ObjectLiteral: {}                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:218:25 R BlockStatement: {}                Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:219:17 R ConditionalExpression: false      Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:219:17 R ConditionalExpression: true       Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:219:17 R EqualityOperator: snapshot.profil Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:230:13 R BooleanLiteral: principal.profile Killed(11)/c11   Survived/c11     Killed(11)/c11  
+  * implementation.ts:230:13 R ConditionalExpression: true       Killed(11)/c11   Survived/c11     Killed(11)/c11  
+  * implementation.ts:231:13 R BooleanLiteral: Number.isInteger( Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:231:13 R ConditionalExpression: true       Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:231:51 R EqualityOperator: expectedVersion Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:231:51 R EqualityOperator: expectedVersion Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:235:11 R ConditionalExpression: false      Killed(1)/c11    Survived/c11     Killed(1)/c11   
+  * implementation.ts:235:11 R ConditionalExpression: false #2   Killed(1)/c11    Survived/c11     Killed(1)/c11   
+  * implementation.ts:235:11 R ConditionalExpression: true       Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:235:11 R EqualityOperator: handle.length > Killed(11)/c11   Survived/c11     Killed(11)/c11  
+  * implementation.ts:235:11 R LogicalOperator: handle.length <  Killed(1)/c11    Survived/c11     Killed(1)/c11   
+  * implementation.ts:236:11 R ConditionalExpression: false      Killed(1)/c11    Survived/c11     Killed(1)/c11   
+  * implementation.ts:236:11 R EqualityOperator: handle.length < Killed(11)/c11   Survived/c11     Killed(11)/c11  
+  * implementation.ts:239:13 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:242:13 R ConditionalExpression: false      Killed(1)/c11    Survived/c11     Killed(1)/c11   
+  * implementation.ts:242:13 R ConditionalExpression: true       Killed(10)/c11   Survived/c11     Killed(10)/c11  
+  * implementation.ts:243:25 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:246:11 R ObjectLiteral: {}                 Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:247:58 R BlockStatement: {}                Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:248:17 R ConditionalExpression: false      Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:248:17 R ConditionalExpression: true       Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:248:17 R EqualityOperator: profile.version Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:249:17 R ConditionalExpression: false      Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:249:17 R ConditionalExpression: true       Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:249:17 R EqualityOperator: profile.handle  Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:250:17 R ConditionalExpression: false      Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:250:17 R ConditionalExpression: true       Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:250:46 R BlockStatement: {}                Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:252:17 R ArithmeticOperator: profile.lastH Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:252:57 R ArithmeticOperator: 7 / 86400000  Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:254:19 R ConditionalExpression: false      Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:254:19 R ConditionalExpression: true       Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:254:19 R EqualityOperator: now <= nextHand Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:254:19 R EqualityOperator: now >= nextHand Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:255:24 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:256:29 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:260:17 R ConditionalExpression: true       Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:260:17 R LogicalOperator: targetClaim || t Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:262:17 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:265:30 R MethodExpression: profile.aliases Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:266:15 R ArrowFunction: () => undefined    Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:266:26 R ConditionalExpression: false      Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:266:26 R ConditionalExpression: true       Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:266:26 R ConditionalExpression: true #2    Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:266:26 R EqualityOperator: alias.expiresAt Killed(2)/c4     Survived/c4      Killed(2)/c4    
+  * implementation.ts:266:26 R LogicalOperator: alias.expiresAt  Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:266:54 R EqualityOperator: alias.handle == Killed(1)/c2     Survived/c2      Killed(1)/c2    
+  * implementation.ts:268:27 R ObjectLiteral: {}                 Killed(2)/c10    Survived/c10     Killed(2)/c10   
+  * implementation.ts:279:38 R MethodExpression: retained        Killed(7)/c10    Survived/c10     Killed(7)/c10   
+  * implementation.ts:280:25 R MethodExpression: Math.min(0, ret Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:280:37 R ArithmeticOperator: retained.leng Killed(7)/c10    Survived/c10     Killed(7)/c10   
+  * implementation.ts:281:20 R ArrowFunction: () => undefined    Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:281:32 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:283:37 R ArithmeticOperator: now.getTime() Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:285:20 R ObjectLiteral: {}                 Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:285:28 R StringLiteral: ""                 Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:285:48 R ObjectLiteral: {}                 Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:285:56 R StringLiteral: ""                 Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:295:13 R BooleanLiteral: principal.profile Killed(16)/c16   Survived/c16     Killed(16)/c16  
+  * implementation.ts:295:13 R ConditionalExpression: true       Killed(16)/c16   Survived/c16     Killed(16)/c16  
+  * implementation.ts:297:11 R ConditionalExpression: false      Killed(3)/c16    Survived/c16     Killed(3)/c16   
+  * implementation.ts:297:11 R ConditionalExpression: true       Killed(4)/c16    Survived/c16     Killed(4)/c16   
+  * implementation.ts:297:11 R EqualityOperator: changes.display Killed(7)/c16    Survived/c16     Killed(7)/c16   
+  * implementation.ts:299:13 R ConditionalExpression: false      Killed(2)/c16    Survived/c16     Killed(2)/c16   
+  * implementation.ts:299:13 R ConditionalExpression: true       Killed(15)/c16   Survived/c16     Killed(15)/c16  
+  * implementation.ts:301:38 R ArrayDeclaration: ["Stryker was h Killed(4)/c15    Survived/c15     Killed(4)/c15   
+  * implementation.ts:302:13 R ConditionalExpression: false      Killed(9)/c15    Survived/c15     Killed(9)/c15   
+  * implementation.ts:302:13 R ConditionalExpression: true       Killed(5)/c15    Survived/c15     Killed(5)/c15   
+  * implementation.ts:302:13 R EqualityOperator: biographyMarkdo Killed(14)/c15   Survived/c15     Killed(14)/c15  
+  * implementation.ts:302:46 R BlockStatement: {}                Killed(9)/c10    Survived/c10     Killed(9)/c10   
+  * implementation.ts:303:73 R ObjectLiteral: {}                 Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:306:15 R BooleanLiteral: validation.valid  Killed(10)/c10   Survived/c10     Killed(10)/c10  
+  * implementation.ts:306:15 R ConditionalExpression: false      Killed(8)/c10    Survived/c10     Killed(8)/c10   
+  * implementation.ts:306:15 R ConditionalExpression: true       Killed(3)/c10    Survived/c10     Killed(3)/c10   
+  * implementation.ts:308:15 R StringLiteral: ""                 Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:313:13 R BooleanLiteral: Number.isInteger( Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:313:13 R ConditionalExpression: true       Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:313:51 R EqualityOperator: expectedVersion Killed(5)/c8     Survived/c8      Killed(5)/c8    
+  * implementation.ts:313:51 R EqualityOperator: expectedVersion Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:320:11 R ObjectLiteral: {}                 Killed(7)/c8     Survived/c8      Killed(7)/c8    
+  * implementation.ts:321:45 R BlockStatement: {}                Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:322:17 R ConditionalExpression: false      Killed(2)/c8     Survived/c8      Killed(2)/c8    
+  * implementation.ts:322:17 R ConditionalExpression: true       Killed(7)/c8     Survived/c8      Killed(7)/c8    
+  * implementation.ts:322:17 R EqualityOperator: profile.version Killed(8)/c8     Survived/c8      Killed(8)/c8    
+  * implementation.ts:324:15 R ConditionalExpression: false      Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:324:15 R ConditionalExpression: true       Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:324:15 R LogicalOperator: displayName ===  Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:324:16 R ConditionalExpression: false      Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:324:16 R ConditionalExpression: true       Killed(3)/c7     Survived/c7      Killed(3)/c7    
+  * implementation.ts:324:16 R EqualityOperator: displayName !== Killed(4)/c7     Survived/c7      Killed(4)/c7    
+  * implementation.ts:324:16 R LogicalOperator: displayName ===  Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:324:45 R ConditionalExpression: false      Killed(1)/c5     Survived/c5      Killed(1)/c5    
+  * implementation.ts:324:45 R EqualityOperator: profile.display Killed(3)/c5     Survived/c5      Killed(3)/c5    
+  * implementation.ts:325:16 R ConditionalExpression: false      Killed(1)/c4     Survived/c4      Killed(1)/c4    
+  * implementation.ts:325:16 R ConditionalExpression: true       Killed(3)/c4     Survived/c4      Killed(3)/c4    
+  * implementation.ts:325:16 R EqualityOperator: biographyMarkdo Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:325:16 R LogicalOperator: biographyMarkdow Killed(2)/c4     Survived/c4      Killed(2)/c4    
+  * implementation.ts:325:51 R ConditionalExpression: false      Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:325:51 R EqualityOperator: profile.biograp Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:328:17 R ConditionalExpression: false      Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:328:17 R EqualityOperator: biographyMarkdo Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:328:68 R EqualityOperator: wallpaperIds.le Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:328:93 R BlockStatement: {}                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:19 R ConditionalExpression: false      Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:19 R ConditionalExpression: true       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:19 R MethodExpression: wallpaperOwners Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:40 R ArrowFunction: () => undefined    Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:55 R ConditionalExpression: false      Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:55 R ConditionalExpression: true       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:329:55 R EqualityOperator: wallpaper.profi Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:330:24 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:332:21 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:335:30 R BooleanLiteral: true              Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:337:19 R ConditionalExpression: false      Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:337:19 R ConditionalExpression: true       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:337:19 R EqualityOperator: wallpaperOwners Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:338:24 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:340:21 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:343:30 R BooleanLiteral: false             Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:346:20 R ObjectLiteral: {}                 Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:347:21 R StringLiteral: ""                 Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:348:25 R ObjectLiteral: {}                 Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:349:23 R StringLiteral: ""                 Killed(6)/c7     Survived/c7      Killed(6)/c7    
+  * implementation.ts:350:30 R LogicalOperator: displayName && p Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:351:36 R LogicalOperator: biographyMarkdow Killed(4)/c7     Survived/c7      Killed(4)/c7    
+  * implementation.ts:358:26 R ObjectLiteral: {}                 Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:360:23 R ArrowFunction: () => undefined    Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:361:37 R ObjectLiteral: {}                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:365:26 R ArrowFunction: () => undefined    Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:366:51 R StringLiteral: ""                 Killed(4)/c5     Survived/c5      Killed(4)/c5    
+  * implementation.ts:367:30 R ArrowFunction: () => undefined    Killed(7)/c39    Survived/c39     Killed(7)/c39   
+  * implementation.ts:368:51 R StringLiteral: ""                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:369:33 R ArrowFunction: () => undefined    Killed(5)/c39    Survived/c39     Killed(5)/c39   
+  * implementation.ts:371:25 R ArrowFunction: () => undefined    Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:375:45 R BlockStatement: {}                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:377:19 R ConditionalExpression: false      Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:377:19 R ConditionalExpression: false #2   Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:377:19 R LogicalOperator: (!targetClaim || Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:377:19 R LogicalOperator: (!targetClaim || Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:381:19 R BooleanLiteral: targetClaim.expir Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:397:30 R ArrowFunction: () => undefined    Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:398:86 R BlockStatement: {}                Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:399:15 R BooleanLiteral: principal.profile Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:399:15 R ConditionalExpression: true       Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:402:15 R ConditionalExpression: false      Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:402:15 R ConditionalExpression: true       Killed(37)/c39   Survived/c39     Killed(37)/c39  
+  * implementation.ts:405:33 R ConditionalExpression: false      Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:405:33 R EqualityOperator: attempt >= 100  Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:405:59 R BlockStatement: {}                Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:407:15 R ConditionalExpression: false      Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:407:15 R ConditionalExpression: true       Killed(7)/c39    Survived/c39     Killed(7)/c39   
+  * implementation.ts:407:15 R EqualityOperator: attempt !== 0   Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:408:19 R MethodExpression: base            Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:410:30 R Regex: /-+/g                      Killed(4)/c39    Survived/c39     Killed(4)/c39   
+  * implementation.ts:410:38 R StringLiteral: "Stryker was here! Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:411:60 R StringLiteral: ""                 Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:418:17 R ConditionalExpression: false      Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:418:17 R ConditionalExpression: true       Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:419:49 R ObjectLiteral: {}                 Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:426:17 R ConditionalExpression: true       Killed(6)/c39    Survived/c39     Killed(6)/c39   
+  * implementation.ts:428:17 R ConditionalExpression: true       Killed(6)/c6     Survived/c6      Killed(6)/c6    
+  * implementation.ts:444:12 R BlockStatement: {}                Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:445:10 R ConditionalExpression: false      Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:445:10 R ConditionalExpression: true       Killed(2)/c7     Survived/c7      Killed(2)/c7    
+  * implementation.ts:445:10 R ConditionalExpression: true #2    Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:445:10 R EqualityOperator: claim.profileId Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:445:10 R LogicalOperator: claim.profileId  Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:445:43 R ConditionalExpression: true       Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:445:43 R EqualityOperator: claim.kind !==  Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:445:58 R StringLiteral: ""                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:452:20 R BlockStatement: {}                Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:457:22 R BooleanLiteral: isOwnedAlias(targ Killed(4)/c4     Survived/c4      Killed(4)/c4    
+  * implementation.ts:458:19 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:459:22 R BooleanLiteral: targetClaim.expir Killed(3)/c3     Survived/c3      Killed(3)/c3    
+  * implementation.ts:461:28 R ArrowFunction: () => undefined    Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:461:39 R ConditionalExpression: false      Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:461:39 R EqualityOperator: alias.expiresAt Killed(1)/c3     Survived/c3      Killed(1)/c3    
+  * implementation.ts:464:19 R StringLiteral: ""                 Killed(2)/c2     Survived/c2      Killed(2)/c2    
+  * implementation.ts:465:10 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:466:11 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:467:15 R ObjectLiteral: {}                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:468:13 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:470:15 R OptionalChaining: targetClaim.exp Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:481:20 R BlockStatement: {}                Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:482:21 R StringLiteral: ""                 Killed(4)/c7     Survived/c7      Killed(4)/c7    
+  * implementation.ts:484:23 R BooleanLiteral: isOwnedAlias(targ Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:485:19 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:486:21 R StringLiteral: ""                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:486:33 R BlockStatement: {}                Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:488:12 R ObjectLiteral: {}                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:489:13 R StringLiteral: ""                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:490:17 R ObjectLiteral: {}                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:490:25 R StringLiteral: ""                 Killed(7)/c7     Survived/c7      Killed(7)/c7    
+  * implementation.ts:490:65 R ArithmeticOperator: now.getTime() Killed(1)/c7     Survived/c7      Killed(1)/c7    
+  * implementation.ts:498:10 R ObjectLiteral: {}                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:499:11 R StringLiteral: ""                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:500:15 R ObjectLiteral: {}                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:501:13 R StringLiteral: ""                 Killed(5)/c5     Survived/c5      Killed(5)/c5    
+  * implementation.ts:518:17 R BlockStatement: {}                Killed(39)/c39   Survived/c39     Killed(39)/c39  
+  * implementation.ts:520:20 R ArrowFunction: () => undefined    Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:520:31 R ConditionalExpression: false      Killed(1)/c10    Survived/c10     Killed(1)/c10   
+  * implementation.ts:520:31 R ConditionalExpression: true       Killed(2)/c10    Survived/c10     Killed(2)/c10   
+  * implementation.ts:520:31 R EqualityOperator: alias.expiresAt Killed(2)/c10    Survived/c10     Killed(2)/c10   
+  * implementation.ts:523:19 R ArrowFunction: () => undefined    Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:523:30 R ConditionalExpression: false      Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:523:30 R ConditionalExpression: true       Killed(2)/c39    Survived/c39     Killed(2)/c39   
+  * implementation.ts:523:30 R EqualityOperator: claim.profileId Killed(3)/c39    Survived/c39     Killed(3)/c39   
+  * implementation.ts:523:66 R ArrowFunction: () => undefined    Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:525:10 R ObjectLiteral: {}                 Killed(28)/c39   Survived/c39     Killed(28)/c39  
+  * implementation.ts:536:24 R MethodExpression: history         Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:537:15 R ArrowFunction: () => undefined    Killed(3)/c39    Survived/c39     Killed(3)/c39   
+  * implementation.ts:537:26 R ConditionalExpression: false      Killed(3)/c39    Survived/c39     Killed(3)/c39   
+  * implementation.ts:537:26 R ConditionalExpression: true       Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:537:26 R ConditionalExpression: true #2    Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:537:26 R EqualityOperator: entry.handle == Killed(3)/c39    Survived/c39     Killed(3)/c39   
+  * implementation.ts:537:26 R LogicalOperator: entry.handle !== Killed(1)/c39    Survived/c39     Killed(1)/c39   
+  * implementation.ts:537:61 R BooleanLiteral: retained.has(entr Killed(3)/c10    Survived/c10     Killed(3)/c10   
+  * implementation.ts:538:12 R ArrowFunction: () => undefined    Killed(3)/c39    Survived/c39     Killed(3)/c39   
+  * implementation.ts:538:24 R ObjectLiteral: {}                 Killed(3)/c8     Survived/c8      Killed(3)/c8    
+  * implementation.ts:541:13 R StringLiteral: ""                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * implementation.ts:542:13 R ConditionalExpression: false      Killed(2)/c8     Survived/c8      Killed(2)/c8    
+  * implementation.ts:542:13 R EqualityOperator: retained.size < Killed(2)/c8     Survived/c8      Killed(2)/c8    
+  * implementation.ts:542:13 R EqualityOperator: retained.size > Killed(2)/c8     Survived/c8      Killed(2)/c8    
+  * implementation.ts:543:15 R StringLiteral: ""                 Killed(2)/c4     Survived/c4      Killed(2)/c4    
+  totals: {"p100":{"Survived":155,"Killed":418,"NoCoverage":67},"u100":{"Survived":564,"Killed":9,"NoCoverage":67},"u1011":{"Survived":155,"Killed":418,"NoCoverage":67}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 409/640

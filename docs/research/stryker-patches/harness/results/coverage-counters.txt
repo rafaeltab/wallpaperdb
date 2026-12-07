@@ -1,0 +1,7 @@
+numeric from 0                  705 ms  (8.8 ns per counter update)
+prefixed from m0                728 ms  (9.1 ns per counter update)
+numeric from 1000               688 ms  (8.6 ns per counter update)
+prefixed from m1000             692 ms  (8.7 ns per counter update)
+numeric from 9000              4157 ms  (52.0 ns per counter update)
+prefixed from m9000             728 ms  (9.1 ns per counter update)
+{"node":"v22.22.3","results":{"numeric from 0":704.533962,"prefixed m0":727.526656,"numeric from 1000":688.478334,"prefixed m1000":692.349832,"numeric from 9000":4157.341402,"prefixed m9000":727.514985}}

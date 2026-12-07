@@ -1,0 +1,187 @@
+
+### capability run 1
+  p100: exit 0 4.574s 
+  u100: exit 0 4.339s 
+  u1011: exit 0 4.608s 
+  * format.ts:3:39 S StringLiteral: ""                           Killed(0)/c0     Survived/c0      RuntimeError/c0 
+    format.ts:3:48 S ObjectLiteral: {}                           Killed(1)/c0     Killed(1)/c0     Killed(1)/c0    
+  * format.ts:3:57 S StringLiteral: ""                           Killed(0)/c0     Survived/c0      RuntimeError/c0 
+  * format.ts:3:79 S StringLiteral: ""                           Killed(0)/c0     Survived/c0      RuntimeError/c0 
+  * format.ts:5:55 R BlockStatement: {}                          Killed(1)/c1     Survived/c1      Killed(1)/c1    
+    limits.ts:2:25 S ArithmeticOperator: 2 - 1                   Killed(5)/c0     Killed(5)/c0     Killed(5)/c0    
+  * limits.ts:5:51 R BlockStatement: {}                          Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: false                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: true                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count <= MAX_TAGS         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count >= MAX_TAGS         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:10:50 R BlockStatement: {}                         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:11:10 R ArithmeticOperator: MAX_TAGS + count       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+    limits.ts:15:48 R BlockStatement: {}                         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R ConditionalExpression: false               Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R ConditionalExpression: true                Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R EqualityOperator: count < MAX_TAGS         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R EqualityOperator: count > MAX_TAGS         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    uncovered.ts:2:47 R BlockStatement: {}                       NoCoverage/c0    NoCoverage/c0    NoCoverage/c0   
+    uncovered.ts:3:10 R ArithmeticOperator: value / 2            NoCoverage/c0    NoCoverage/c0    NoCoverage/c0   
+  totals: {"p100":{"Killed":18,"NoCoverage":2},"u100":{"Survived":11,"Killed":7,"NoCoverage":2},"u1011":{"RuntimeError":3,"Killed":15,"NoCoverage":2}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 11/20
+
+### only-uncovered run 1
+  p100: exit 0 1.476s 
+  u100: exit 0 2.177s 
+  u1011: exit 0 2.418s 
+  * uncovered.ts:2:47 R BlockStatement: {}                       NoCoverage/c0    Survived/c0      Survived/c0     
+  * uncovered.ts:3:10 R ArithmeticOperator: value / 2            NoCoverage/c0    Survived/c0      Survived/c0     
+  totals: {"p100":{"NoCoverage":2},"u100":{"Survived":2},"u1011":{"Survived":2}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 2/2
+
+### noisy run 1
+  p100: exit 0 1.924s 
+  u100: exit 0 2.563s 
+  u1011: exit 0 2.672s 
+    noisy.ts:3:7 R ConditionalExpression: false                  Survived/c1      Survived/c1      Survived/c1     
+    noisy.ts:3:7 R ConditionalExpression: true                   RuntimeError/c1  RuntimeError/c1  RuntimeError/c1 
+    noisy.ts:2:49 R BlockStatement: {}                           Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    noisy.ts:3:13 R BlockStatement: {}                           NoCoverage/c0    NoCoverage/c0    NoCoverage/c0   
+    noisy.ts:4:22 R BlockStatement: {}                           NoCoverage/c0    NoCoverage/c0    NoCoverage/c0   
+    noisy.ts:5:23 R StringLiteral: ""                            NoCoverage/c0    NoCoverage/c0    NoCoverage/c0   
+  totals: {"p100":{"Survived":1,"RuntimeError":1,"Killed":1,"NoCoverage":3},"u100":{"Survived":1,"RuntimeError":1,"Killed":1,"NoCoverage":3},"u1011":{"Survived":1,"RuntimeError":1,"Killed":1,"NoCoverage":3}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 0/6
+
+### no-isolate run 1
+  p100: exit 0 3.019s 
+  u100: exit 0 2.127s 
+  u1011: exit 0 2.455s 
+    limits.ts:2:25 S ArithmeticOperator: 2 - 1                   Killed(5)/c0     Killed(5)/c0     Killed(5)/c0    
+  * limits.ts:5:51 R BlockStatement: {}                          Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: false                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: true                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count <= MAX_TAGS         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count >= MAX_TAGS         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:10:50 R BlockStatement: {}                         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:11:10 R ArithmeticOperator: MAX_TAGS + count       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+    limits.ts:15:48 R BlockStatement: {}                         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R ConditionalExpression: false               Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R ConditionalExpression: true                Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R EqualityOperator: count < MAX_TAGS         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R EqualityOperator: count > MAX_TAGS         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+  totals: {"p100":{"Killed":13},"u100":{"Killed":6,"Survived":7},"u1011":{"Killed":13}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 7/13
+
+### isolate-config run 1
+  p100: exit 0 3.068s 
+  u100: exit 0 2.695s 
+  u1011: exit 0 3.042s 
+    limits.ts:2:25 S ArithmeticOperator: 2 - 1                   Killed(5)/c0     Killed(5)/c0     Killed(5)/c0    
+  * limits.ts:5:51 R BlockStatement: {}                          Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: false                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: true                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count <= MAX_TAGS         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count >= MAX_TAGS         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:10:50 R BlockStatement: {}                         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:11:10 R ArithmeticOperator: MAX_TAGS + count       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+    limits.ts:15:48 R BlockStatement: {}                         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R ConditionalExpression: false               Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R ConditionalExpression: true                Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R EqualityOperator: count < MAX_TAGS         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R EqualityOperator: count > MAX_TAGS         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+  totals: {"p100":{"Killed":13},"u100":{"Killed":6,"Survived":7},"u1011":{"Killed":13}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 7/13
+
+### collection run 1
+  p100: exit 0 2.118s 
+  u100: exit 0 1.928s 
+  u1011: exit 0 2.022s 
+  * separator.ts:2:26 S ArithmeticOperator: 1 - 1                Killed(0)/c0     Survived/c0      RuntimeError/c0 
+  totals: {"p100":{"Killed":1},"u100":{"Survived":1},"u1011":{"RuntimeError":1}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 1/1
+
+### incremental run 1
+  p100: exit 0 4.485s 
+  u100: exit 0 4.204s 
+  u1011: exit 0 4.53s 
+  * format.ts:3:39 S StringLiteral: ""                           Killed(0)/c0     Survived/c0      RuntimeError/c0 
+    format.ts:3:48 S ObjectLiteral: {}                           Killed(1)/c0     Killed(1)/c0     Killed(1)/c0    
+  * format.ts:3:57 S StringLiteral: ""                           Killed(0)/c0     Survived/c0      RuntimeError/c0 
+  * format.ts:3:79 S StringLiteral: ""                           Killed(0)/c0     Survived/c0      RuntimeError/c0 
+  * format.ts:5:55 R BlockStatement: {}                          Killed(1)/c1     Survived/c1      Killed(1)/c1    
+    limits.ts:2:25 S ArithmeticOperator: 2 - 1                   Killed(5)/c0     Killed(5)/c0     Killed(5)/c0    
+  * limits.ts:5:51 R BlockStatement: {}                          Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: false                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: true                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count <= MAX_TAGS         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count >= MAX_TAGS         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:10:50 R BlockStatement: {}                         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:11:10 R ArithmeticOperator: MAX_TAGS + count       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+    limits.ts:15:48 R BlockStatement: {}                         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R ConditionalExpression: false               Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R ConditionalExpression: true                Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R EqualityOperator: count < MAX_TAGS         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R EqualityOperator: count > MAX_TAGS         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+  totals: {"p100":{"Killed":18},"u100":{"Survived":11,"Killed":7},"u1011":{"RuntimeError":3,"Killed":15}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 11/18
+
+### incremental run 2
+  p100: exit 0 2.579s 	Result:		15 of 18 mutant result(s) are reused.
+  u100: exit 0 1.407s 	Result:		18 of 18 mutant result(s) are reused.
+  u1011: exit 0 1.435s 	Result:		18 of 18 mutant result(s) are reused.
+  * format.ts:3:39 S StringLiteral: ""                           Killed(0)/c0     Survived/c0      RuntimeError/c0 
+    format.ts:3:48 S ObjectLiteral: {}                           Killed(1)/c0     Killed(1)/c0     Killed(1)/c0    
+  * format.ts:3:57 S StringLiteral: ""                           Killed(0)/c0     Survived/c0      RuntimeError/c0 
+  * format.ts:3:79 S StringLiteral: ""                           Killed(0)/c0     Survived/c0      RuntimeError/c0 
+  * format.ts:5:55 R BlockStatement: {}                          Killed(1)/c1     Survived/c1      Killed(1)/c1    
+    limits.ts:2:25 S ArithmeticOperator: 2 - 1                   Killed(5)/c0     Killed(5)/c0     Killed(5)/c0    
+  * limits.ts:5:51 R BlockStatement: {}                          Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: false                Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: true                 Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count <= MAX_TAGS         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count >= MAX_TAGS         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:10:50 R BlockStatement: {}                         Killed(1)/c1     Survived/c1      Killed(1)/c1    
+  * limits.ts:11:10 R ArithmeticOperator: MAX_TAGS + count       Killed(1)/c1     Survived/c1      Killed(1)/c1    
+    limits.ts:15:48 R BlockStatement: {}                         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R ConditionalExpression: false               Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R ConditionalExpression: true                Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R EqualityOperator: count < MAX_TAGS         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+    limits.ts:16:10 R EqualityOperator: count > MAX_TAGS         Killed(1)/c1     Killed(1)/c1     Killed(1)/c1    
+  totals: {"p100":{"Killed":18},"u100":{"Survived":11,"Killed":7},"u1011":{"RuntimeError":3,"Killed":15}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 11/18
+
+### incremental-from-p100 run 1
+  p100: exit undefined undefineds 
+  u100: exit 0 3.787s 	Result:		6 of 18 mutant result(s) are reused.
+  u1011: exit 0 4.399s 	Result:		0 of 18 mutant result(s) are reused.
+  * format.ts:3:39 S StringLiteral: ""                           -                Survived/c0      RuntimeError/c0 
+  * format.ts:3:48 S ObjectLiteral: {}                           -                Killed(1)/c0     Killed(1)/c0    
+  * format.ts:3:57 S StringLiteral: ""                           -                Survived/c0      RuntimeError/c0 
+  * format.ts:3:79 S StringLiteral: ""                           -                Survived/c0      RuntimeError/c0 
+  * format.ts:5:55 R BlockStatement: {}                          -                Survived/c1      Killed(1)/c1    
+  * limits.ts:2:25 S ArithmeticOperator: 2 - 1                   -                Killed(5)/c0     Killed(5)/c0    
+  * limits.ts:5:51 R BlockStatement: {}                          -                Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: false                -                Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: true                 -                Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count <= MAX_TAGS         -                Survived/c1      Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count >= MAX_TAGS         -                Survived/c1      Killed(1)/c1    
+  * limits.ts:10:50 R BlockStatement: {}                         -                Survived/c1      Killed(1)/c1    
+  * limits.ts:11:10 R ArithmeticOperator: MAX_TAGS + count       -                Survived/c1      Killed(1)/c1    
+  * limits.ts:15:48 R BlockStatement: {}                         -                Killed(1)/c1     Killed(1)/c1    
+  * limits.ts:16:10 R ConditionalExpression: false               -                Killed(1)/c1     Killed(1)/c1    
+  * limits.ts:16:10 R ConditionalExpression: true                -                Killed(1)/c1     Killed(1)/c1    
+  * limits.ts:16:10 R EqualityOperator: count < MAX_TAGS         -                Killed(1)/c1     Killed(1)/c1    
+  * limits.ts:16:10 R EqualityOperator: count > MAX_TAGS         -                Killed(1)/c1     Killed(1)/c1    
+  totals: {"u100":{"Survived":11,"Killed":7},"u1011":{"RuntimeError":3,"Killed":15}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 18/18
+
+### incremental-renamed-ids run 1
+  p100: exit undefined undefineds 
+  u100: exit undefined undefineds 
+  u1011: exit 0 1.404s 	Result:		18 of 18 mutant result(s) are reused.
+  * format.ts:3:39 S StringLiteral: ""                           -                -                RuntimeError/c0 
+  * format.ts:3:48 S ObjectLiteral: {}                           -                -                Killed(1)/c0    
+  * format.ts:3:57 S StringLiteral: ""                           -                -                RuntimeError/c0 
+  * format.ts:3:79 S StringLiteral: ""                           -                -                RuntimeError/c0 
+  * format.ts:5:55 R BlockStatement: {}                          -                -                Killed(1)/c1    
+  * limits.ts:2:25 S ArithmeticOperator: 2 - 1                   -                -                Killed(5)/c0    
+  * limits.ts:5:51 R BlockStatement: {}                          -                -                Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: false                -                -                Killed(1)/c1    
+  * limits.ts:6:10 R ConditionalExpression: true                 -                -                Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count <= MAX_TAGS         -                -                Killed(1)/c1    
+  * limits.ts:6:10 R EqualityOperator: count >= MAX_TAGS         -                -                Killed(1)/c1    
+  * limits.ts:10:50 R BlockStatement: {}                         -                -                Killed(1)/c1    
+  * limits.ts:11:10 R ArithmeticOperator: MAX_TAGS + count       -                -                Killed(1)/c1    
+  * limits.ts:15:48 R BlockStatement: {}                         -                -                Killed(1)/c1    
+  * limits.ts:16:10 R ConditionalExpression: false               -                -                Killed(1)/c1    
+  * limits.ts:16:10 R ConditionalExpression: true                -                -                Killed(1)/c1    
+  * limits.ts:16:10 R EqualityOperator: count < MAX_TAGS         -                -                Killed(1)/c1    
+  * limits.ts:16:10 R EqualityOperator: count > MAX_TAGS         -                -                Killed(1)/c1    
+  totals: {"u1011":{"RuntimeError":3,"Killed":15}}; mutants differing from p100 (status, or killing/covering test names ignoring the separator): 18/18

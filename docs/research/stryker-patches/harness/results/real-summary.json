@@ -1,0 +1,134 @@
+{
+ "i1011": [
+  {
+   "run": 1,
+   "seconds": 101.053,
+   "notable": [
+    "INFO DryRunExecutor Initial test run succeeded. Ran 39 tests in 3 seconds (net 64.4035689999995 ms, overhead 3768.5964310000004 ms)."
+   ],
+   "counts": {
+    "Survived": 155,
+    "Killed": 418,
+    "NoCoverage": 67
+   },
+   "sampleTestName": "Profiles capability > keeps the generated avatar unchanged when there is no custom picture or pending attachment"
+  },
+  {
+   "run": 2,
+   "seconds": 6.406,
+   "notable": [
+    "INFO DryRunExecutor Initial test run succeeded. Ran 39 tests in 4 seconds (net 84.60259900000028 ms, overhead 4587.397401 ms).",
+    "Result:\t\t640 of 640 mutant result(s) are reused."
+   ],
+   "counts": {
+    "Survived": 155,
+    "Killed": 418,
+    "NoCoverage": 67
+   },
+   "sampleTestName": "Profiles capability > keeps the generated avatar unchanged when there is no custom picture or pending attachment"
+  }
+ ],
+ "p100": [
+  {
+   "run": 1,
+   "seconds": 134.953,
+   "notable": [
+    "INFO DryRunExecutor Initial test run succeeded. Ran 39 tests in 4 seconds (net 90.9868799999997 ms, overhead 4404.0131200000005 ms)."
+   ],
+   "counts": {
+    "Survived": 155,
+    "Killed": 418,
+    "NoCoverage": 67
+   },
+   "sampleTestName": "Profiles capability > keeps the generated avatar unchanged when there is no custom picture or pending attachment"
+  },
+  {
+   "run": 2,
+   "seconds": 5.857,
+   "notable": [
+    "INFO DryRunExecutor Initial test run succeeded. Ran 39 tests in 4 seconds (net 74.55058199999985 ms, overhead 4099.449418 ms).",
+    "Result:\t\t640 of 640 mutant result(s) are reused."
+   ],
+   "counts": {
+    "Survived": 155,
+    "Killed": 418,
+    "NoCoverage": 67
+   },
+   "sampleTestName": "Profiles capability > keeps the generated avatar unchanged when there is no custom picture or pending attachment"
+  }
+ ],
+ "u100": [
+  {
+   "run": 1,
+   "seconds": 127.199,
+   "notable": [
+    "INFO DryRunExecutor Initial test run succeeded. Ran 39 tests in 4 seconds (net 79.33965899999998 ms, overhead 4391.660341 ms)."
+   ],
+   "counts": {
+    "Survived": 564,
+    "Killed": 9,
+    "NoCoverage": 67
+   },
+   "sampleTestName": "Profiles capability keeps the generated avatar unchanged when there is no custom picture or pending attachment"
+  },
+  {
+   "run": 2,
+   "seconds": 7.237,
+   "notable": [
+    "INFO DryRunExecutor Initial test run succeeded. Ran 39 tests in 4 seconds (net 106.65552500000024 ms, overhead 4825.344475 ms).",
+    "Result:\t\t640 of 640 mutant result(s) are reused."
+   ],
+   "counts": {
+    "Survived": 564,
+    "Killed": 9,
+    "NoCoverage": 67
+   },
+   "sampleTestName": "Profiles capability keeps the generated avatar unchanged when there is no custom picture or pending attachment"
+  }
+ ],
+ "u1011-seeded-p100": [
+  {
+   "run": 1,
+   "seconds": 69.489,
+   "notable": [
+    "INFO DryRunExecutor Initial test run succeeded. Ran 39 tests in 3 seconds (net 62.48103499999985 ms, overhead 3733.518965 ms).",
+    "Result:\t\t92 of 640 mutant result(s) are reused."
+   ],
+   "counts": {
+    "Survived": 155,
+    "Killed": 418,
+    "NoCoverage": 67
+   },
+   "sampleTestName": "Profiles capability > keeps the generated avatar unchanged when there is no custom picture or pending attachment"
+  }
+ ],
+ "u1011": [
+  {
+   "run": 1,
+   "seconds": 135.894,
+   "notable": [
+    "INFO DryRunExecutor Initial test run succeeded. Ran 39 tests in 4 seconds (net 94.09351400000003 ms, overhead 4399.906486 ms)."
+   ],
+   "counts": {
+    "Survived": 155,
+    "Killed": 418,
+    "NoCoverage": 67
+   },
+   "sampleTestName": "Profiles capability > keeps the generated avatar unchanged when there is no custom picture or pending attachment"
+  },
+  {
+   "run": 2,
+   "seconds": 5.788,
+   "notable": [
+    "INFO DryRunExecutor Initial test run succeeded. Ran 39 tests in 4 seconds (net 70.22602300000028 ms, overhead 4048.773977 ms).",
+    "Result:\t\t640 of 640 mutant result(s) are reused."
+   ],
+   "counts": {
+    "Survived": 155,
+    "Killed": 418,
+    "NoCoverage": 67
+   },
+   "sampleTestName": "Profiles capability > keeps the generated avatar unchanged when there is no custom picture or pending attachment"
+  }
+ ]
+}

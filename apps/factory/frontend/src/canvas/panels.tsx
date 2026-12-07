@@ -11,7 +11,12 @@ import type { FactoryClient } from './client.js';
 import type { Factory } from './use-factory.js';
 import { CommandFeedback } from './feedback.js';
 import { planningResumeBlocked } from './planning-notice.js';
-import { ExecutionControls, ExecutionSummary, inheritedExecution } from './execution-controls.js';
+import {
+  ExecutionControls,
+  ExecutionSummary,
+  inheritedExecution,
+  sameExecution,
+} from './execution-controls.js';
 import {
   type Board,
   type Issue,
@@ -199,8 +204,7 @@ export function Controls({
                   concurrency: limit(concurrency),
                   admissionAllowance: limit(allowance),
                   ignoredCiChecks,
-                  ...(JSON.stringify(execution) ===
-                  JSON.stringify(base.execution ?? inheritedExecution)
+                  ...(sameExecution(execution, base.execution ?? inheritedExecution)
                     ? {}
                     : { execution }),
                 },

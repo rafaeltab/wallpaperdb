@@ -214,15 +214,6 @@
                 "^build"
             ]
         },
-        "test:mutation": {
-            "cache": false,
-            "dependsOn": [
-                "^build"
-            ],
-            "outputs": [
-                "reports/mutation/**"
-            ]
-        },
         "test:integration": {
             "cache": true,
             "inputs": [
@@ -303,14 +294,6 @@
                 "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/vitest*.config.ts",
                 "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/src/**",
                 "$TURBO_ROOT$/apps/{asset,color-extractor,gateway,ingestor,tags,user,variant-generator,wallpaper}/test/**",
-                "$TURBO_ROOT$/apps/*/mutation.config.json",
-                "$TURBO_ROOT$/apps/*/vitest.mutation*.config.ts",
-                "$TURBO_ROOT$/apps/factory/test/**",
-                "$TURBO_ROOT$/apps/factory/vitest.config.ts",
-                "$TURBO_ROOT$/packages/crap-typescript-core/vitest.config.ts",
-                "$TURBO_ROOT$/packages/*/mutation.config.json",
-                "$TURBO_ROOT$/packages/*/vitest.mutation*.config.ts",
-                "$TURBO_ROOT$/packages/{auth,crap-typescript-core,events,profile-markdown}/test/**",
                 "$TURBO_ROOT$/packages/crap-typescript-core/src/**",
                 "$TURBO_ROOT$/packages/crap-typescript-core/package.json"
             ],

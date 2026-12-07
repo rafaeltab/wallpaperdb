@@ -31,8 +31,7 @@
       "**/vitest*.config*.{ts,mts,cts,js,mjs,cjs}",
       "src/**/*.ts",
       "test/**/*.ts",
-      "*.json",
-      "!!**/.stryker-tmp"
+      "*.json"
     ]
   },
   "root": false,

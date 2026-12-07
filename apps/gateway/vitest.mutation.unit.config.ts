@@ -16,11 +16,12 @@ export default defineNativeConfig(
           extends: true,
           test: {
             name: 'mutation-unit',
-            include: ['test/**/*.unit.test.ts', 'src/**/*.unit.test.ts'],
+            include: ['test/**/*.test.ts', 'src/**/*.test.ts'],
+            tagsFilter: ['boundary/unit'],
           },
         },
       ],
     },
   },
-  { source: true }
+  { source: true, testTags: true }
 );

@@ -4,30 +4,60 @@ import {
 	type ViteUserConfig,
 } from "vitest/config";
 import { defaults } from "./defaults.js";
+import { TestTagPolicy, testingGlossaryTags } from "./test-tags.js";
 import { VitestTestExecutions } from "./vitest-test-executions.js";
 
-function withTestExecutions<T extends ViteUserConfig>(config: T): T {
-	const directory = process.env.CI_PERFORMANCE_TEST_CAPTURE_DIR;
-	if (!directory) return config;
+type ConfiguredReporter = NonNullable<
+	NonNullable<ViteUserConfig["test"]>["reporters"]
+>;
+
+function withReporter<T extends ViteUserConfig>(
+	config: T,
+	type: new (...args: never[]) => object,
+	create: () => ConfiguredReporter,
+): T {
 	const configured = config.test?.reporters;
 	const reporters = Array.isArray(configured)
 		? configured
 		: configured
 			? [configured]
 			: configDefaults.reporters;
-	if (reporters.some((reporter) => reporter instanceof VitestTestExecutions))
-		return config;
+	if (reporters.some((reporter) => reporter instanceof type)) return config;
 	return {
 		...config,
-		test: {
-			...config.test,
-			reporters: [...reporters, new VitestTestExecutions(directory)],
-		},
+		test: { ...config.test, reporters: [...reporters, create()] },
 	};
+}
+
+function withTestExecutions<T extends ViteUserConfig>(config: T): T {
+	const directory = process.env.CI_PERFORMANCE_TEST_CAPTURE_DIR;
+	if (!directory) return config;
+	return withReporter(
+		config,
+		VitestTestExecutions,
+		() => new VitestTestExecutions(directory),
+	);
+}
+
+/** Defines TESTING_GLOSSARY.md tags and fails runs containing misclassified tests. */
+function withTestTags<T extends ViteUserConfig>(config: T): T {
+	return withReporter(
+		{
+			...config,
+			test: {
+				...config.test,
+				tags: [...(config.test?.tags ?? []), ...testingGlossaryTags],
+			},
+		},
+		TestTagPolicy,
+		() => new TestTagPolicy(),
+	);
 }
 
 interface NativeConfigOptions {
 	source?: boolean;
+	/** Requires every test to carry a valid TESTING_GLOSSARY.md classification. */
+	testTags?: boolean;
 }
 
 interface NativeTestConfig {
@@ -44,7 +74,7 @@ export function defineNativeConfig<T extends object>(
 ): T;
 export function defineNativeConfig(
 	config: NativeTestConfig,
-	{ source = false }: NativeConfigOptions = {},
+	{ source = false, testTags = false }: NativeConfigOptions = {},
 ) {
 	for (const project of config.test?.projects ?? []) {
 		if (
@@ -56,14 +86,13 @@ export function defineNativeConfig(
 			throw new Error("Native Vitest projects must use extends: true");
 		}
 	}
-	return withTestExecutions(
-		mergeConfig(mergeConfig(defaults, config), {
-			test: {
-				experimental: { viteModuleRunner: false, nodeLoader: false },
-				...(source && { execArgv: ["--import", import.meta.resolve("tsx")] }),
-			},
-		}),
-	);
+	const native = mergeConfig(mergeConfig(defaults, config), {
+		test: {
+			experimental: { viteModuleRunner: false, nodeLoader: false },
+			...(source && { execArgv: ["--import", import.meta.resolve("tsx")] }),
+		},
+	});
+	return withTestExecutions(testTags ? withTestTags(native) : native);
 }
 
 interface BrowserTestConfig {

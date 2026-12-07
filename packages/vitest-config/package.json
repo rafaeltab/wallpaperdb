@@ -15,6 +15,10 @@
 		"./test-executions": {
 			"types": "./src/test-executions.ts",
 			"import": "./dist/test-executions.js"
+		},
+		"./test-tags": {
+			"types": "./src/test-tags.ts",
+			"import": "./dist/test-tags.js"
 		}
 	},
 	"scripts": {

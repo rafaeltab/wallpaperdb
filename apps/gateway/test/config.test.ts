@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest';
+import { ConfigProvider, Effect } from 'effect';
+import { gatewayConfig, loadConfig } from '../src/config.js';
+import { functionalDetailTests } from './helpers/tags.js';
+const environment = {
+  OPENSEARCH_URL: 'http://127.0.0.1:9200',
+  NATS_URL: 'nats://127.0.0.1:4222',
+  ASSET_SERVICE_URL: 'http://127.0.0.1:3003',
+  CURSOR_SECRET: 'test-secret-000000000000000000000000',
+  REDIS_ENABLED: 'false',
+};
+describe('startup configuration', functionalDetailTests, () => {
+  it('allows direct development access and parses explicit proxy addresses', () => {
+    expect(loadConfig(environment).trustedProxies).toEqual([]);
+    expect(
+      loadConfig({
+        ...environment,
+        TRUSTED_PROXIES: ' 10.0.0.1, 192.0.2.0/24, ::1, 2001:db8::/32 ',
+      }).trustedProxies
+    ).toEqual(['10.0.0.1', '192.0.2.0/24', '::1', '2001:db8::/32']);
+  });
+  it.each([
+    undefined,
+    '',
+    '   ',
+    'true',
+    '*',
+    'loopback',
+    '0.0.0.0/0',
+    '::/0',
+    '10.0.0.1/33',
+    '::1/129',
+    'proxy.example',
+    '10.0.0.1,',
+  ])('rejects unsafe or missing production proxy configuration: %s', async (proxies) => {
+    const error = await Effect.runPromise(
+      gatewayConfig.pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown(
+            { ...environment, NODE_ENV: 'production', TRUSTED_PROXIES: proxies },
+            { preserveEmptyStrings: true }
+          )
+        ),
+        Effect.flip
+      )
+    );
+    expect(error.fields).toContain('TRUSTED_PROXIES');
+  });
+  it('identifies invalid configuration fields without retaining supplied secrets', async () => {
+    const secret = 'private';
+    const error = await Effect.runPromise(
+      gatewayConfig.pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ ...environment, CURSOR_SECRET: secret })
+        ),
+        Effect.flip
+      )
+    );
+    expect(error.fields).toContain('CURSOR_SECRET');
+    expect(JSON.stringify(error)).not.toContain(secret);
+  });
+  it('reports provider failures without retaining connection details', async () => {
+    const provider = ConfigProvider.make(() =>
+      Effect.fail(new ConfigProvider.SourceError({ message: 'private connection details' }))
+    );
+    const error = await Effect.runPromise(
+      gatewayConfig.pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, provider),
+        Effect.flip
+      )
+    );
+    expect(error).toMatchObject({ _tag: 'GatewayConfigurationError', fields: [] });
+    expect(JSON.stringify(error)).not.toContain('private connection details');
+  });
+  it('parses defaults once without reading ambient configuration', () => {
+    expect(loadConfig(environment)).toMatchObject({
+      assetServiceUrl: 'http://127.0.0.1:3003',
+      assetPublicPath: '/asset',
+      port: 3004,
+      opensearchProfileIndex: undefined,
+      redisEnabled: false,
+      graphqlIntrospectionEnabled: true,
+      graphqlMaxComplexity: 2000,
+      graphqlMaxActive: 32,
+      graphqlDeadlineMs: 5000,
+      quotaCapacity: 1000000,
+      quotaRefillMs: 60000,
+      quotaFallbackCapacity: 100000,
+      quotaFallbackRefillMs: 60000,
+      quotaFallbackMaxVisitors: 10000,
+      cursorExpirationMs: 604800000,
+    });
+  });
+  it('redacts successfully loaded credentials when configuration is inspected', () => {
+    const config = loadConfig({
+      ...environment,
+      OPENSEARCH_PASSWORD: 'search-private',
+      REDIS_PASSWORD: 'quota-private',
+    });
+    const serialized = JSON.stringify(config);
+    expect(serialized).not.toContain('search-private');
+    expect(serialized).not.toContain('quota-private');
+    expect(serialized).not.toContain(environment.CURSOR_SECRET);
+  });
+  it('parses explicit values and production introspection defaults', () => {
+    expect(
+      loadConfig({
+        ...environment,
+        NODE_ENV: 'production',
+        TRUSTED_PROXIES: '10.0.0.1',
+        PORT: '7000',
+        OPENSEARCH_PROFILE_INDEX: 'custom_profiles',
+        RATE_LIMIT_ENABLED: 'true',
+        GRAPHQL_INTROSPECTION_ENABLED: 'true',
+        GRAPHQL_MAX_COMPLEXITY: '1505',
+        REDIS_ENABLED: 'true',
+        REDIS_HOST: '127.0.0.1',
+        REDIS_PORT: '6379',
+        ASSET_PUBLIC_BASE_URL: 'https://cdn.example.com',
+      })
+    ).toMatchObject({
+      port: 7000,
+      opensearchProfileIndex: 'custom_profiles',
+      rateLimitEnabled: true,
+      graphqlIntrospectionEnabled: true,
+      graphqlMaxComplexity: 1505,
+      redisEnabled: true,
+    });
+    expect(
+      loadConfig({
+        ...environment,
+        NODE_ENV: 'production',
+        TRUSTED_PROXIES: '10.0.0.1',
+        REDIS_ENABLED: 'true',
+      }).graphqlIntrospectionEnabled
+    ).toBe(false);
+  });
+  it.each([
+    { QUOTA_CAPACITY: '99', GRAPHQL_MAX_COMPLEXITY: '10' },
+    { QUOTA_CAPACITY: '100', GRAPHQL_MAX_COMPLEXITY: '101' },
+    { QUOTA_REFILL_MS: '0' },
+    { QUOTA_FALLBACK_CAPACITY: '99', GRAPHQL_MAX_COMPLEXITY: '10' },
+    { QUOTA_FALLBACK_CAPACITY: '100', GRAPHQL_MAX_COMPLEXITY: '101' },
+    { QUOTA_FALLBACK_REFILL_MS: '0' },
+    { QUOTA_FALLBACK_MAX_VISITORS: '0' },
+    { GRAPHQL_MAX_ACTIVE: '0' },
+    { GRAPHQL_DEADLINE_MS: '0' },
+    { GRAPHQL_MAX_ACTIVE: '1.5' },
+    { PORT: '10garbage' },
+    { OPENSEARCH_PROFILE_INDEX: '' },
+    { CURSOR_SECRET: 'short' },
+    { RATE_LIMIT_ENABLED: 'yes' },
+    { GRAPHQL_MAX_DEPTH: '0' },
+    { ASSET_PUBLIC_BASE_URL: 'invalid' },
+    { PORT: '65536' },
+  ])('fails invalid startup configuration without exposing supplied values %j', (invalid) => {
+    expect(() => loadConfig({ ...environment, ...invalid })).toThrow(
+      'Invalid gateway configuration'
+    );
+  });
+});
+
+it.each(['RATE_LIMIT_ENABLED', 'REDIS_ENABLED'])(
+  'rejects disabled production protection %s but permits explicit development disabling',
+  functionalDetailTests,
+  async (field) => {
+    const overrides = {
+      ...environment,
+      NODE_ENV: 'production',
+      TRUSTED_PROXIES: '10.0.0.1',
+      REDIS_ENABLED: 'true',
+      [field]: 'false',
+    };
+    const error = await Effect.runPromise(
+      gatewayConfig.pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(overrides)),
+        Effect.flip
+      )
+    );
+    expect(error.fields).toContain(field);
+    expect(() => loadConfig({ ...overrides, NODE_ENV: 'development' })).not.toThrow();
+  }
+);

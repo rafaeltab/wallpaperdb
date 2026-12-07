@@ -4,8 +4,8 @@ import type { ViteUserConfig } from 'vitest/config';
 
 const require = createRequire(import.meta.url);
 const output = 'dist/compiled/';
-const searchTests = [`${output}test/search/**/*.integration.test.js`];
-const instrumentationTests = [`${output}test/instrumentation/**/*.integration.test.js`];
+// Projects differ only in execution configuration; tags select tests (TESTING_GLOSSARY.md).
+const instrumentationTests = [`${output}test/instrumentation/**/*.test.js`];
 
 export const configuration = {
   resolve: {
@@ -33,26 +33,10 @@ export const configuration = {
       {
         extends: true,
         test: {
-          name: 'gateway-unit',
-          include: [`${output}test/**/*.unit.test.js`, `${output}src/**/*.unit.test.js`],
-        },
-      },
-      {
-        extends: true,
-        test: {
-          name: 'gateway-integration',
-          include: [
-            `${output}test/**/*.integration.test.js`,
-            `${output}src/**/*.integration.test.js`,
-          ],
-          exclude: [...searchTests, ...instrumentationTests],
-        },
-      },
-      {
-        extends: true,
-        test: {
-          name: 'gateway-search',
-          include: searchTests,
+          name: 'gateway-node',
+          include: [`${output}test/**/*.test.js`, `${output}src/**/*.test.js`],
+          exclude: instrumentationTests,
+          // Starts OpenSearch only when a selected test first requests it.
           globalSetup: [`./${output}test/search-global-setup.js`],
         },
       },
@@ -79,4 +63,4 @@ export const configuration = {
   },
 } satisfies ViteUserConfig;
 
-export default defineNativeConfig(configuration);
+export default defineNativeConfig(configuration, { testTags: true });

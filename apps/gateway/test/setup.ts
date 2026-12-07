@@ -27,7 +27,7 @@ export function createGatewayTester(
     search,
     nats: broker.nats,
     async setup() {
-      await broker.setup();
+      await Promise.all([broker.setup(), search.connect()]);
       config = {
         ...loadConfig({
           NODE_ENV: 'test',

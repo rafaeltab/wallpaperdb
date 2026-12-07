@@ -512,7 +512,7 @@ test("focused tests select one workspace and serialize builds and tests", () => 
 	expect(make("test-focused").status).not.toBe(0);
 	for (const [workspace, file] of [
 		["web", "test/components/profile/public-profile-page.dom.test"],
-		["gateway", "test/catalogue.unit.test"],
+		["gateway", "test/catalogue.test"],
 	]) {
 		const focused = output(
 			"test-focused",

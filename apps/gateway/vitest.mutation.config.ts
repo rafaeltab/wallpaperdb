@@ -18,11 +18,11 @@ export default defineNativeConfig(
           extends: true,
           test: {
             name: 'gateway-mutation-redis',
-            include: ['test/redis.integration.test.ts'],
+            include: ['test/redis.test.ts'],
           },
         },
       ],
     },
   },
-  { source: true }
+  { source: true, testTags: true }
 );

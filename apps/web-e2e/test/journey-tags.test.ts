@@ -57,7 +57,9 @@ describe("Playwright journey classification", serviceCompositionTests, () => {
       readFileSync(new URL("../package.json", import.meta.url), "utf8"),
     ) as { scripts: Record<string, string> };
     const selected = /--grep @(\S+)/.exec(manifest.scripts["test:e2e"])?.[1];
-    expect(selected, "test:e2e selects journeys by tag").toBeDefined();
+    expect(selected, "test:e2e selects journeys by boundary tag").toBe(
+      "boundary/e2e",
+    );
 
     const specs = specsOf(report.suites);
     expect(specs.length).toBeGreaterThan(0);

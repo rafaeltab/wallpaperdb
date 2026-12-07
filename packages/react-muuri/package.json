@@ -29,7 +29,7 @@
     "lint:fix": "biome lint --write .",
     "check-types": "tsc --noEmit",
     "test": "vitest run && vitest run --config vitest.browser.config.ts",
-    "test:unit": "vitest run --tags-filter=boundary/unit && vitest run --config vitest.browser.config.ts --tags-filter=boundary/unit",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit/node && vitest run --config vitest.browser.config.ts --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit/browser",
     "test:browser:install": "playwright install --with-deps chromium",
     "test:watch": "turbo watch test --filter=@wallpaperdb/react-muuri",
     "storybook": "storybook dev -p 6006",

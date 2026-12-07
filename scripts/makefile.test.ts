@@ -231,6 +231,8 @@ test.each([
 	["web", "coverage/all/**"],
 	["profile-markdown", "coverage/all/**"],
 	["testcontainers", "coverage/all/**"],
+	["test-utils", "coverage/all/**"],
+	["react-muuri", "coverage/all/**"],
 ])(
 	"%s ordinary tests build the workspace and cache the right report",
 	serviceCompositionTests,

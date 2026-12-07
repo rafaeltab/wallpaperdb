@@ -1,4 +1,4 @@
-import type { Delivery, Stage, Status } from '../job/index.js';
+import { type Delivery, executionInProgress, type Stage, type Status } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import type { ActivityCategory, FactoryActivity } from './model.js';
 
@@ -53,6 +53,7 @@ function repairExecuting(execution: Job['execution']) {
   return (
     execution.kind === 'found' &&
     !execution.question &&
-    ['running', 'preparing', 'starting'].includes(execution.status)
+    (['running', 'preparing', 'starting'].includes(execution.status) ||
+      executionInProgress(execution))
   );
 }

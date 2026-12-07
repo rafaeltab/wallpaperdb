@@ -1,4 +1,4 @@
-import type { Control, Delivery, Status } from '../job/index.js';
+import { type Control, type Delivery, executionInProgress, type Status } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import type { FactoryActivity } from './model.js';
 import { timestamp } from './values.js';
@@ -62,7 +62,8 @@ function implementing(job: Status): job is RunningJob {
   )
     return false;
   return (
-    ['running', 'preparing', 'queued', 'starting'].includes(job.execution.status) &&
+    (['running', 'preparing', 'queued', 'starting'].includes(job.execution.status) ||
+      executionInProgress(job.execution)) &&
     implementingStage(delivery)
   );
 }
@@ -139,7 +140,8 @@ function publishingDelivery(
 
 function publishingExecution(job: Job) {
   const execution = job.execution;
-  if (execution.kind === 'found') return ['running', 'waiting'].includes(execution.status);
+  if (execution.kind === 'found')
+    return ['running', 'waiting'].includes(execution.status) || executionInProgress(execution);
   return (
     execution.kind === 'ambiguous' &&
     job.acknowledgement?.stage === 'publication' &&

@@ -44,6 +44,7 @@ function repeatsReconciledLifecycle(
     before.kind === after.kind &&
     before.run?.id === after.run?.id &&
     before.status === after.status &&
+    backgroundTasks(before) === backgroundTasks(after) &&
     JSON.stringify(questionLifecycle(before)) === JSON.stringify(questionLifecycle(after))
   );
 }
@@ -61,6 +62,10 @@ function regressesStoppedRun(before: ThreadExecution, after: ThreadExecution) {
 
 function regressesRunOrdinal(before: ThreadExecution, after: ThreadExecution) {
   return !!before.run && !!after.run && before.run.ordinal > after.run.ordinal;
+}
+
+function backgroundTasks(execution: ThreadExecution) {
+  return execution.kind === 'found' ? (execution.backgroundTasks ?? 0) : 0;
 }
 
 function questionLifecycle(execution: ThreadExecution) {

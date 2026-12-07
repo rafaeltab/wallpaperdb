@@ -1,5 +1,5 @@
 import { holdsSlot } from '../plan/index.js';
-import type { Control, Status } from '../job/index.js';
+import { type Control, executionInProgress, type Status } from '../job/index.js';
 import { type ProjectionContext, gh, local, t3 } from './context.js';
 import { entity, jobId, known, pullId, threadId, timestamp, unknown } from './values.js';
 
@@ -168,7 +168,7 @@ function executionUnavailable(
   control: Control | undefined,
   observation: JobItemObservation | undefined
 ) {
-  const state = execution && executionStates.get(execution.status);
+  const state = execution && executionState(execution);
   if (state === 'finished' || state === 'interrupted') return false;
   const observationFailed =
     observation?.failedAt !== undefined && observation.failedAt >= (observation.observedAt ?? 0);
@@ -177,6 +177,11 @@ function executionUnavailable(
     execution?.kind === 'unverified' ||
     (!execution && Boolean(control?.ownership))
   );
+}
+
+function executionState(execution: Execution) {
+  if (execution.kind === 'found' && executionInProgress(execution)) return 'running';
+  return executionStates.get(execution.status);
 }
 
 function jobActivity(current: Job | undefined, control: Control | undefined, unavailable: boolean) {
@@ -200,7 +205,7 @@ function executionFact(
 ): BoardJob['execution'] {
   if (!execution || unavailable)
     return unknown(local, 'Owning execution not observed. Do not relaunch.');
-  const state = executionStates.get(execution.status) ?? 'unknown';
+  const state = executionState(execution) ?? 'unknown';
   return known(
     {
       runId: execution.run?.id ?? null,

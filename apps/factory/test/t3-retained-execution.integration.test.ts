@@ -192,7 +192,8 @@ async function retainedWorkerDuringOutage(
     intent: Intent;
     request: StageRequest;
     worktree: string;
-  }) => Promise<void>
+  }) => Promise<void>,
+  pendingBackgroundTasks: readonly unknown[] = []
 ) {
   const git = await protocol();
   const directory = await mkdtemp(join(tmpdir(), 'factory-retained-execution-'));
@@ -217,7 +218,7 @@ async function retainedWorkerDuringOutage(
     latestRunId: 'run',
     activeRunId: null,
     blockedOnThreadWait: false,
-    pendingBackgroundTasks: [],
+    pendingBackgroundTasks,
     pullRequests: [],
   };
   const host = await websocketProtocol((raw, send) => {
@@ -328,6 +329,26 @@ it('observes a retained owning execution during an outage without invoking a T3 
       threadId: 'owner',
     });
     expect(await Effect.runPromise(execution.inspectStage(intent, request))).toBeNull();
+  }));
+
+it('reports the background work a settled worker still owns without accepting its stage', () =>
+  retainedWorkerDuringOutage(
+    async ({ execution, intent, request }) => {
+      expect(await Effect.runPromise(execution.observe(intent))).toMatchObject({
+        kind: 'found',
+        status: 'completed',
+        backgroundTasks: 1,
+      });
+      expect(await Effect.runPromise(execution.inspectStage(intent, request))).toBeNull();
+    },
+    [{ taskId: 'e2e', kind: 'command', awaited: true }]
+  ));
+
+it('reports no background work for a settled worker that owns none', () =>
+  retainedWorkerDuringOutage(async ({ execution, intent }) => {
+    expect(await Effect.runPromise(execution.observe(intent))).not.toHaveProperty(
+      'backgroundTasks'
+    );
   }));
 
 it('preserves the journal-owned lifecycle when execution settings are unavailable', () =>

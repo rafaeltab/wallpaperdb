@@ -43,6 +43,7 @@ const detail = z.object({
       'rolled_back',
     ]),
     pendingRequestCount: z.number().int().nonnegative(),
+    pendingBackgroundTasks: z.array(z.unknown()).optional(),
     ...latestRunFields,
   }),
 });
@@ -350,6 +351,9 @@ async function observeVerifiedThread(
     kind: 'found',
     threadId: thread.threadId,
     status: thread.pendingRequestCount > 0 ? 'waiting-for-input' : thread.status,
+    ...(thread.pendingBackgroundTasks?.length
+      ? { backgroundTasks: thread.pendingBackgroundTasks.length }
+      : {}),
     ...checkout,
     model: thread.model,
     observedExecution: intent.execution

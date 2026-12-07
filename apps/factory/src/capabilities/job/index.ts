@@ -58,6 +58,7 @@ export type {
   ObservedExecution,
 } from './contract.js';
 export { executionProvider, supportsExecutionSettings } from './settings.js';
+export { executionInProgress } from './execution.js';
 
 export { answerRunCurrent } from './stages.js';
 

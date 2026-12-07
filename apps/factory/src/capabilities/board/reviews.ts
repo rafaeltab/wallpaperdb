@@ -1,4 +1,4 @@
-import type { Delivery, Status } from '../job/index.js';
+import { type Delivery, executionInProgress, type Status } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import { jobObservationFailed, stageActivityBlocked } from './job-activity.js';
 import type { FactoryActivity } from './model.js';
@@ -43,7 +43,7 @@ function reviewDelivery(delivery: Delivery | undefined): delivery is Delivery {
 function reviewExecution(execution: Job['execution']): execution is ReviewExecution {
   return (
     execution.kind === 'found' &&
-    ['running', 'waiting'].includes(execution.status) &&
+    (['running', 'waiting'].includes(execution.status) || executionInProgress(execution)) &&
     !execution.question
   );
 }

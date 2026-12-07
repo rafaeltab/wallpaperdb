@@ -239,6 +239,73 @@ it.each([
   }
 );
 
+it.each(['implementation', 'review', 'publication'] as const)(
+  'reports a settled %s worker that still owns background work as in progress',
+  async (stage) => {
+    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+    const input = { ...parkedSnapshot(pullObservation(2), false) };
+    const source = input.jobs[0];
+    if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
+    input.jobs = [
+      {
+        ...source,
+        resume: undefined,
+        execution: {
+          ...source.execution,
+          status: 'completed',
+          backgroundTasks: 1,
+          run: { id: 'run-3', ordinal: 3 },
+        },
+        delivery: { stage, commit: source.intent.base, ready: false, landed: false },
+      },
+    ];
+    input.localWork = [];
+    input.coordinationIdle = true;
+    const board = await liveBoard({ scopeId: 'background-work', initial: input });
+    const snapshot = board.snapshot();
+    const expected = {
+      implementation: 'implementing',
+      review: 'reviewing-code',
+      publication: 'publishing',
+    };
+    expect(snapshot.entities.items['item:issue:rafaeltab/wallpaperdb/1']).toMatchObject({
+      status: { code: expected[stage], active: true },
+      attention: { state: 'none' },
+    });
+    expect(snapshot.entities.jobs['job:rafaeltab/wallpaperdb/1'].execution).toMatchObject({
+      state: 'known',
+      value: { state: 'running' },
+    });
+    expect(snapshot.meta.activity?.uncertainty).toEqual([]);
+    expect(snapshot.meta.activity?.items.map((item) => item.issue)).toEqual([1]);
+  }
+);
+
+it('keeps a settled worker without background work unverified', async () => {
+  const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+  const input = { ...parkedSnapshot(pullObservation(2), false) };
+  const source = input.jobs[0];
+  if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
+  input.jobs = [
+    {
+      ...source,
+      resume: undefined,
+      execution: { ...source.execution, status: 'completed', backgroundTasks: 0 },
+      delivery: {
+        stage: 'implementation',
+        commit: source.intent.base,
+        ready: false,
+        landed: false,
+      },
+    },
+  ];
+  input.localWork = [];
+  const board = await liveBoard({ scopeId: 'no-background-work', initial: input });
+  expect(
+    board.snapshot().entities.items['item:issue:rafaeltab/wallpaperdb/1'].status
+  ).toMatchObject({ code: 'completion-unverified', active: false });
+});
+
 it('reports a worker waiting for a maintainer answer as a known waiting execution', async () => {
   const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
   const input = { ...parkedSnapshot(pullObservation(2), false) };

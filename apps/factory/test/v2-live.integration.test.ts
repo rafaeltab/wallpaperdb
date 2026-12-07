@@ -239,6 +239,19 @@ it.each([
   }
 );
 
+it('reports a worker waiting for a maintainer answer as a known waiting execution', async () => {
+  const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+  const input = { ...parkedSnapshot(pullObservation(2), false) };
+  const source = input.jobs[0];
+  if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
+  input.jobs = [{ ...source, execution: { ...source.execution, status: 'waiting-for-input' } }];
+  const board = await liveBoard({ scopeId: 'waiting-for-input', initial: input });
+  expect(board.snapshot().entities.jobs['job:rafaeltab/wallpaperdb/1'].execution).toMatchObject({
+    state: 'known',
+    value: { state: 'waiting' },
+  });
+});
+
 it.each(
   (['implementation', 'review', 'publication', 'babysitting', 'ci'] as const).flatMap((stage) =>
     ['completed', 'idle', 'failed', 'interrupted', 'cancelled', 'rolled_back'].map((status) => ({

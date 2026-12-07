@@ -1,5 +1,5 @@
 import { Cause, Effect, Exit } from 'effect';
-import { expect, it } from 'vitest';
+import { expect, it, type TestOptions } from 'vitest';
 import type { SourceStorePort, SourceState } from '../../src/capabilities/sources/index.js';
 export const contractSourceState: SourceState = {
   asset: {
@@ -17,63 +17,68 @@ export const contractSourceState: SourceState = {
   initialAnalysisSourceId: null,
 };
 export function sourceStoreContract(
+  classification: TestOptions,
   open: () => Promise<{
     port: SourceStorePort;
     activate: (revision: string) => Promise<unknown>;
     close: () => Promise<unknown>;
   }>
 ) {
-  it('looks up by Asset, detaches state, rolls back callback defects and fences policy changes', async () => {
-    const f = await open();
-    const read = () =>
-      Effect.runPromise(
-        f.port.transact('asset_contract', null, (state) => ({ state, result: state }))
-      );
-    try {
-      expect(
-        await Effect.runPromise(
-          f.port.transact('asset_unknown', null, (state) => ({ state, result: state }))
-        )
-      ).toBeNull();
-      const before = await read();
-      const rollback = new Error('rollback proof');
-      const failed = await Effect.runPromiseExit(
-        f.port.transact('asset_contract', 'revision-1', (state) => {
-          if (!state) throw new Error('Missing Asset');
-          state.sourceSetRevision = '99';
-          throw rollback;
-        })
-      );
-      expect(Exit.isFailure(failed)).toBe(true);
-      if (!Exit.isFailure(failed)) throw new Error('Expected rollback failure');
-      expect(Cause.squash(failed.cause)).toBe(rollback);
-      expect(await read()).toEqual(before);
-      const detached = await read();
-      if (!detached) throw new Error('Missing Asset');
-      detached.sourceSetRevision = '123';
-      expect((await read())?.sourceSetRevision).toBe('0');
-      await f.activate('revision-2');
-      let called = false;
-      await expect(
+  it(
+    'looks up by Asset, detaches state, rolls back callback defects and fences policy changes',
+    classification,
+    async () => {
+      const f = await open();
+      const read = () =>
         Effect.runPromise(
+          f.port.transact('asset_contract', null, (state) => ({ state, result: state }))
+        );
+      try {
+        expect(
+          await Effect.runPromise(
+            f.port.transact('asset_unknown', null, (state) => ({ state, result: state }))
+          )
+        ).toBeNull();
+        const before = await read();
+        const rollback = new Error('rollback proof');
+        const failed = await Effect.runPromiseExit(
           f.port.transact('asset_contract', 'revision-1', (state) => {
-            called = true;
+            if (!state) throw new Error('Missing Asset');
+            state.sourceSetRevision = '99';
+            throw rollback;
+          })
+        );
+        expect(Exit.isFailure(failed)).toBe(true);
+        if (!Exit.isFailure(failed)) throw new Error('Expected rollback failure');
+        expect(Cause.squash(failed.cause)).toBe(rollback);
+        expect(await read()).toEqual(before);
+        const detached = await read();
+        if (!detached) throw new Error('Missing Asset');
+        detached.sourceSetRevision = '123';
+        expect((await read())?.sourceSetRevision).toBe('0');
+        await f.activate('revision-2');
+        let called = false;
+        await expect(
+          Effect.runPromise(
+            f.port.transact('asset_contract', 'revision-1', (state) => {
+              called = true;
+              return { state, result: null };
+            })
+          )
+        ).rejects.toThrow();
+        expect(called).toBe(false);
+        expect(await read()).toEqual(before);
+        await Effect.runPromise(
+          f.port.transact('asset_contract', 'revision-2', (state) => {
+            if (!state) throw new Error('Missing Asset');
+            state.sourceSetRevision = '1';
             return { state, result: null };
           })
-        )
-      ).rejects.toThrow();
-      expect(called).toBe(false);
-      expect(await read()).toEqual(before);
-      await Effect.runPromise(
-        f.port.transact('asset_contract', 'revision-2', (state) => {
-          if (!state) throw new Error('Missing Asset');
-          state.sourceSetRevision = '1';
-          return { state, result: null };
-        })
-      );
-      expect((await read())?.sourceSetRevision).toBe('1');
-    } finally {
-      await f.close();
+        );
+        expect((await read())?.sourceSetRevision).toBe('1');
+      } finally {
+        await f.close();
+      }
     }
-  });
+  );
 }

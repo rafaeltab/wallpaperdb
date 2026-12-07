@@ -4,6 +4,7 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import { expect, it } from 'vitest';
 import { assetWorkflowLayer } from '../src/adapters/asset-workflow/index.js';
 import { WorkflowDelivery, WorkflowHealth, Creation } from '../src/capabilities/creation/index.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const unexpected = () => Effect.die('No workflow work may run before broker acquisition');
 const dependencies = Layer.merge(
@@ -30,6 +31,7 @@ const dependencies = Layer.merge(
 
 it.each(['timeout', 'cancel', 'dispose'] as const)(
   'closes Wallpaper native broker sockets after acquisition %s before INFO',
+  drivenAdapterIntegrationTests,
   async (scenario) => {
     const sockets = new Set<Socket>();
     const server = createServer((socket) => {

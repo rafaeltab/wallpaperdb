@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
+import { functionalDetailTests } from './helpers/tags.js';
 
 const requiredEnvironment = {
   DATABASE_URL: 'postgresql://wallpaper:password@127.0.0.1:5432/wallpaper',
   NATS_URL: 'nats://127.0.0.1:4222',
 };
 
-describe('wallpaper configuration', () => {
+describe('wallpaper configuration', functionalDetailTests, () => {
   it('uses the service defaults when only required configuration is supplied', () => {
     expect(loadConfig(requiredEnvironment)).toEqual({
       databaseUrl: 'postgresql://wallpaper:password@127.0.0.1:5432/wallpaper',

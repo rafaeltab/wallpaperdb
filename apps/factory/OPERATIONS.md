@@ -8,6 +8,16 @@ Retain the active release's pinned Node installation, private configuration and 
 
 Completion verification requires the structured T3 MCP connection configured in the [composition root](src/composition/implementation.ts). CLI transcript output alone cannot establish descendant inactivity or registered waits. Missing connection or activity evidence leaves completion unverified.
 
+## T3 MCP credential
+
+Factory calls the T3 MCP endpoint at `FACTORY_T3_MCP_ENDPOINT` with its own MCP client session. The [credential adapter](src/adapters/t3/mcp-credential.ts) stores it at `mcp/session` below `FACTORY_STATE`, in a mode 0700 directory with a mode 0600 file. Include it in stopped-state backups and never publish it. Factory issues the session at startup when none is valid, reissues it a day before its 30-day expiry and revokes the replaced session. After the endpoint returns 401, Factory reissues once and retries the call. Issuing failures back off for a minute instead of retrying on every call.
+
+T3's `auth session issue` command cannot grant the full-access runtime ceiling that full-access workers need. The [session issuer](src/adapters/t3/mcp-session.ts) therefore completes T3's MCP OAuth approval itself: it registers a client once and keeps its id, mints a one-minute pairing code with `t3 auth pairing create`, approves full access with it, and exchanges the code with PKCE. It then checks that `orchestrator_capabilities` reports `full-access` and revokes any session that does not. A failed approval revokes its unused pairing code. Credentials, codes and CLI output never enter logs, errors or telemetry. When T3 adds a CLI command for a full-access MCP session, replace this issuer.
+
+Persistent authentication failure makes `/health` return 503 with `status: degraded` and a `t3Mcp` entry. It clears after the next authenticated call.
+
+Set `FACTORY_T3_MCP_AUTHORIZATION_FILE` only as an explicit operator override, for example when T3 changes its OAuth flow. The file holds a complete `Bearer ...` header, Factory never renews it, and a 401 fails without a reissue.
+
 ## Background T3 observation
 
 The [composition configuration](src/composition/implementation.ts) derives the WebSocket origin from `FACTORY_T3_MCP_ENDPOINT`. Set `FACTORY_T3_OBSERVER_ORIGIN` when it differs. `FACTORY_T3_AUTH_BASE_DIR` selects the configured CLI's authentication directory when its default is unsuitable. Keep the MCP-only credential separate from the normal read-only bearer session used by WebSocket observation.

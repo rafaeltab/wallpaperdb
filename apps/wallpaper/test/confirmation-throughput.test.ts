@@ -8,11 +8,13 @@ import {
   WorkflowHealth,
   type WorkflowPublication,
 } from '../src/capabilities/creation/index.js';
+import { drivingAdapterUnitTests } from './helpers/tags.js';
 
 afterEach(() => vi.useRealTimers());
 
 it.each(['confirmation-success', 'confirmation-retry', 'outbox-success', 'outbox-retry'] as const)(
   'drains ready workflow work immediately after success and preserves idle/retry backoff (%s)',
+  drivingAdapterUnitTests,
   async (scenario) => {
     vi.useFakeTimers();
     vi.setSystemTime(0);

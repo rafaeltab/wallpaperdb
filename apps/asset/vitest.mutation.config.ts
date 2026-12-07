@@ -6,8 +6,9 @@ export default defineNativeConfig(
     ...configuration,
     test: {
       ...configuration.test,
-      name: 'asset-unit',
-      include: ['test/**/*.unit.test.ts'],
+      name: 'asset-mutation-unit',
+      include: ['test/**/*.test.ts'],
+      tagsFilter: ['boundary/unit'],
       coverage: { enabled: false },
     },
   },

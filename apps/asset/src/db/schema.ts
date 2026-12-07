@@ -324,3 +324,32 @@ export const sourceReads = pgTable(
     index('source_reads_expiry').on(table.expiresAt),
   ]
 );
+
+/** Supplementary Inspection responsibility and the latest usable facts for one immutable
+ * Source. Acceptance inserts it with membership; completion compares the claim lease and
+ * current membership under the Asset lock. Reinspection keeps facts until invalidated. */
+export const sourceInspections = pgTable(
+  'source_inspections',
+  {
+    sourceId: text('source_id').primaryKey(),
+    assetId: text('asset_id').notNull(),
+    applicationId: text('application_id').notNull(),
+    context: jsonb('context').$type<import('../capabilities/lifecycle/index.js').CommandContext>(),
+    status: text('status').notNull().default('pending'),
+    facts: jsonb('facts').$type<import('../capabilities/inspection/index.js').SupplementaryFacts>(),
+    attempts: integer('attempts').notNull().default(0),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+    leaseId: text('lease_id'),
+    notifiedAt: timestamp('notified_at', { withTimezone: true }),
+    notificationId: text('notification_id').notNull().default(sql`gen_random_uuid()::text`),
+  },
+  (table) => [
+    index('source_inspections_ready').on(table.status, table.availableAt),
+    index('source_inspections_asset').on(table.assetId),
+    check(
+      'source_inspections_status',
+      sql`${table.status} IN ('pending', 'inspecting', 'inspected', 'uninspectable', 'quarantined', 'obsolete')`
+    ),
+    check('source_inspections_attempts', sql`${table.attempts} >= 0`),
+  ]
+);

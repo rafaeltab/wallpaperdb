@@ -25,6 +25,7 @@ import {
   sourceAcceptanceOutbox,
   sourceCleanup,
   sourceReads,
+  sourceInspections,
 } from '../../db/schema.js';
 interface Options {
   readonly databaseUrl: string;
@@ -310,7 +311,12 @@ async function scheduleSourceCleanup(
     });
 }
 
-async function ensureImmutableSources(tx: SourceTransaction, state: SourceState, assetId: string) {
+async function ensureImmutableSources(
+  tx: SourceTransaction,
+  state: SourceState,
+  { assetId, applicationId }: CleanupIdentity,
+  context: SourceChange['cleanupContext']
+) {
   for (const source of state.sources) {
     const [fence] = await tx
       .select({ status: sourceCleanup.status })
@@ -330,13 +336,19 @@ async function ensureImmutableSources(tx: SourceTransaction, state: SourceState,
         existing.layout !== source.layout)
     )
       throw new Error('Immutable Source conflict');
-    if (!existing)
+    if (!existing) {
       await tx.insert(immutableSources).values({
         id: source.sourceId,
         assetId,
         facts: source.facts,
         layout: source.layout,
       });
+      // Supplementary Inspection becomes durable responsibility with membership.
+      await tx
+        .insert(sourceInspections)
+        .values({ sourceId: source.sourceId, assetId, applicationId, context })
+        .onConflictDoNothing();
+    }
   }
 }
 
@@ -503,7 +515,12 @@ export function sourcePostgresLayer(options: Options) {
                   priorCandidates,
                   changed.cleanupContext
                 );
-                await ensureImmutableSources(tx, changed.state, assetId);
+                await ensureImmutableSources(
+                  tx,
+                  changed.state,
+                  cleanupIdentity,
+                  changed.cleanupContext
+                );
                 await persistRetirements(tx, changed.state, cleanupIdentity, priorSources, changed);
                 const { candidatePage: _page, ...aggregate } = changed.state;
                 const state = { ...aggregate, candidates: [] };

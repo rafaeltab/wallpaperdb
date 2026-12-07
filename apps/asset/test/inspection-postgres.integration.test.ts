@@ -1,0 +1,316 @@
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { inspectionPostgresLayer } from '../src/adapters/inspection/index.js';
+import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
+import { InspectionStore, type SupplementaryFacts } from '../src/capabilities/inspection/index.js';
+import { SourceStore, type SourceFacts } from '../src/capabilities/sources/index.js';
+
+let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
+let pool: Pool;
+let runtime: ManagedRuntime.ManagedRuntime<InspectionStore | SourceStore, unknown>;
+beforeAll(async () => {
+  container = await new PostgreSqlContainer('postgres:16-alpine').start();
+  pool = new Pool({ connectionString: container.getConnectionUri() });
+  await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  const options = {
+    databaseUrl: container.getConnectionUri(),
+    maxAttempts: 2,
+    retryDelayMs: 1,
+    leaseMs: 60000,
+  };
+  runtime = ManagedRuntime.make(
+    Layer.merge(inspectionPostgresLayer(options), sourcePostgresLayer(options))
+  );
+});
+afterAll(async () => {
+  await runtime?.dispose();
+  await pool?.end();
+  await container?.stop();
+});
+
+const facts = (width: number, height: number): SourceFacts => ({
+  model: 'sdr-jpeg',
+  mimeType: 'image/jpeg',
+  width,
+  height,
+  byteLength: 10,
+  digest: 'b'.repeat(64),
+  hasAlpha: false,
+  orientation: 1,
+});
+const complete: SupplementaryFacts = {
+  range: 'sdr',
+  gamut: 'srgb',
+  depth: { kind: 'single', bits: 8 },
+  alpha: 'opaque',
+};
+const run = <A, E>(effect: Effect.Effect<A, E, InspectionStore | SourceStore>) =>
+  runtime.runPromise(effect);
+const inspection = <A, E>(f: (port: InspectionStore['Service']) => Effect.Effect<A, E>) =>
+  run(
+    Effect.gen(function* () {
+      return yield* f(yield* InspectionStore);
+    })
+  );
+async function createAsset(assetId: string) {
+  await pool.query(
+    `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject)
+     VALUES ($1, 'wallpaper', 'wallpaper', 'clerk', 'owner')`,
+    [assetId]
+  );
+}
+/** Accepts Sources through the production Source store, as candidate acceptance does. */
+const accept = (assetId: string, ...sources: { sourceId: string; facts: SourceFacts }[]) =>
+  run(
+    Effect.gen(function* () {
+      const port = yield* SourceStore;
+      return yield* port.transact(assetId, null, (state) => {
+        if (!state) throw new Error('Missing Asset');
+        for (const source of sources) state.sources.push({ ...source, layout: 'asset-layout-1' });
+        state.defaultSourceId ??= sources[0]?.sourceId ?? null;
+        state.sourceSetRevision = (BigInt(state.sourceSetRevision) + 1n).toString();
+        state.deliveryRevision = (BigInt(state.deliveryRevision) + 1n).toString();
+        return { state, result: state.deliveryRevision };
+      });
+    })
+  );
+const withdraw = (assetId: string, sourceId: string) =>
+  run(
+    Effect.gen(function* () {
+      const port = yield* SourceStore;
+      return yield* port.transact(assetId, null, (state) => {
+        if (!state) throw new Error('Missing Asset');
+        state.sources = state.sources.filter((source) => source.sourceId !== sourceId);
+        state.sourceSetRevision = (BigInt(state.sourceSetRevision) + 1n).toString();
+        state.deliveryRevision = (BigInt(state.deliveryRevision) + 1n).toString();
+        return {
+          state,
+          result: null,
+          retirement: { sourceId, evidenceExpiresAt: new Date(Date.now() + 60000).toISOString() },
+        };
+      });
+    })
+  );
+async function claimFor(sourceId: string) {
+  const claimed = await inspection((port) => port.claim(100));
+  const work = claimed.find((item) => item.sourceId === sourceId);
+  if (!work) throw new Error(`Expected claim for ${sourceId}`);
+  return work;
+}
+
+describe('durable supplementary inspection persistence', () => {
+  it('starts with a revision 0 empty Asset and records pending inspection atomically with first acceptance', async () => {
+    await createAsset('asset_first');
+    expect(await inspection((port) => port.describe('asset_first'))).toEqual({
+      assetId: 'asset_first',
+      deliveryRevision: '0',
+      defaultSourceId: null,
+      sources: [],
+    });
+    expect(await accept('asset_first', { sourceId: 'source_first', facts: facts(400, 300) })).toBe(
+      '1'
+    );
+    const described = await inspection((port) => port.describe('asset_first'));
+    expect(described).toMatchObject({
+      deliveryRevision: '1',
+      defaultSourceId: 'source_first',
+      sources: [
+        {
+          sourceId: 'source_first',
+          facts: facts(400, 300),
+          inspection: { status: 'pending', facts: null },
+        },
+      ],
+    });
+    expect(await inspection((port) => port.describe('asset_unknown'))).toBeNull();
+  });
+
+  it('persists facts under current membership, advances the delivery revision and ignores stale leases', async () => {
+    await createAsset('asset_inspected');
+    await accept('asset_inspected', { sourceId: 'source_inspected', facts: facts(400, 300) });
+    const work = await claimFor('source_inspected');
+    expect(work).toMatchObject({ assetId: 'asset_inspected', attempts: 1, facts: facts(400, 300) });
+    const pending = await inspection((port) => port.describe('asset_inspected'));
+    expect(Date.parse(pending?.sources[0]?.inspection.retryAt ?? '')).toBeGreaterThan(Date.now());
+    await inspection((port) =>
+      port.completed({ ...work, leaseId: 'stale' }, { kind: 'inspected', facts: complete })
+    );
+    expect((await inspection((port) => port.describe('asset_inspected')))?.deliveryRevision).toBe(
+      '1'
+    );
+    await inspection((port) => port.completed(work, { kind: 'inspected', facts: complete }));
+    expect(await inspection((port) => port.describe('asset_inspected'))).toMatchObject({
+      deliveryRevision: '2',
+      sources: [{ inspection: { status: 'inspected', facts: complete } }],
+    });
+    // A replayed completion for the finished lease cannot change state again.
+    await inspection((port) => port.completed(work, { kind: 'uninspectable' }));
+    expect(await inspection((port) => port.describe('asset_inspected'))).toMatchObject({
+      deliveryRevision: '2',
+      sources: [{ inspection: { status: 'inspected' } }],
+    });
+  });
+
+  it('records terminal uninspectable Sources without changing the revision', async () => {
+    await createAsset('asset_terminal');
+    await accept('asset_terminal', { sourceId: 'source_terminal', facts: facts(40, 30) });
+    const work = await claimFor('source_terminal');
+    await inspection((port) => port.completed(work, { kind: 'uninspectable' }));
+    expect(await inspection((port) => port.describe('asset_terminal'))).toMatchObject({
+      deliveryRevision: '1',
+      sources: [{ inspection: { status: 'uninspectable', facts: null } }],
+    });
+  });
+
+  it('discards late results for withdrawn Sources and never claims them again', async () => {
+    await createAsset('asset_withdrawn');
+    await accept(
+      'asset_withdrawn',
+      { sourceId: 'source_kept', facts: facts(400, 300) },
+      { sourceId: 'source_withdrawn', facts: facts(800, 600) }
+    );
+    const work = await claimFor('source_withdrawn');
+    await withdraw('asset_withdrawn', 'source_withdrawn');
+    await inspection((port) => port.completed(work, { kind: 'inspected', facts: complete }));
+    const described = await inspection((port) => port.describe('asset_withdrawn'));
+    expect(described?.sources.map((source) => source.sourceId)).toEqual(['source_kept']);
+    expect(described?.deliveryRevision).toBe('2');
+    const { rows } = await pool.query(
+      `SELECT status, facts FROM source_inspections WHERE source_id = 'source_withdrawn'`
+    );
+    expect(rows).toEqual([{ status: 'obsolete', facts: null }]);
+    expect(await inspection((port) => port.recover('source_withdrawn'))).toBe(false);
+  });
+
+  it('skips pending work for deleted Assets and hides them from byte-free reads', async () => {
+    await createAsset('asset_deleted');
+    await accept('asset_deleted', { sourceId: 'source_deleted', facts: facts(400, 300) });
+    await pool.query(`UPDATE owned_assets SET deleted_at = now() WHERE id = 'asset_deleted'`);
+    const claimed = await inspection((port) => port.claim(100));
+    expect(claimed.some((work) => work.sourceId === 'source_deleted')).toBe(false);
+    expect(await inspection((port) => port.describe('asset_deleted'))).toBeNull();
+    const { rows } = await pool.query(
+      `SELECT status FROM source_inspections WHERE source_id = 'source_deleted'`
+    );
+    expect(rows).toEqual([{ status: 'obsolete' }]);
+  });
+
+  it('retries technical failures, quarantines exhausted inspection once and supports deliberate recovery', async () => {
+    await createAsset('asset_failing');
+    await accept('asset_failing', { sourceId: 'source_failing', facts: facts(400, 300) });
+    const first = await claimFor('source_failing');
+    await inspection((port) => port.failed(first));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = await claimFor('source_failing');
+    expect(second.attempts).toBe(2);
+    await inspection((port) => port.failed(second));
+    expect(await inspection((port) => port.describe('asset_failing'))).toMatchObject({
+      sources: [{ inspection: { status: 'failed', facts: null } }],
+    });
+    const alerts = await inspection((port) => port.pendingAlerts());
+    const alert = alerts.find((item) => item.sourceId === 'source_failing');
+    expect(alert).toMatchObject({ assetId: 'asset_failing', applicationId: 'wallpaper' });
+    if (!alert) throw new Error('Expected alert');
+    await inspection((port) => port.alerted(alert));
+    expect(
+      (await inspection((port) => port.pendingAlerts())).some(
+        (item) => item.sourceId === 'source_failing'
+      )
+    ).toBe(false);
+    expect(await inspection((port) => port.recover('source_failing'))).toBe(true);
+    expect(await inspection((port) => port.recover('source_failing'))).toBe(false);
+    const recovered = await claimFor('source_failing');
+    expect(recovered.attempts).toBe(1);
+    await inspection((port) => port.completed(recovered, { kind: 'inspected', facts: complete }));
+    expect(await inspection((port) => port.describe('asset_failing'))).toMatchObject({
+      sources: [{ inspection: { status: 'inspected', facts: complete } }],
+    });
+  });
+
+  it('keeps usable facts through reinspection until explicitly invalidated', async () => {
+    await createAsset('asset_reinspected');
+    await accept('asset_reinspected', { sourceId: 'source_reinspected', facts: facts(400, 300) });
+    await inspection((port) =>
+      Effect.flatMap(port.claim(100), (claimed) => {
+        const work = claimed.find((item) => item.sourceId === 'source_reinspected');
+        if (!work) throw new Error('Expected claim');
+        return port.completed(work, { kind: 'inspected', facts: complete });
+      })
+    );
+    expect(await inspection((port) => port.recover('source_reinspected'))).toBe(true);
+    expect(await inspection((port) => port.describe('asset_reinspected'))).toMatchObject({
+      deliveryRevision: '2',
+      sources: [{ inspection: { status: 'pending', facts: complete } }],
+    });
+    const work = await claimFor('source_reinspected');
+    await inspection((port) => port.failed(work));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const retry = await claimFor('source_reinspected');
+    await inspection((port) => port.failed(retry));
+    expect(await inspection((port) => port.describe('asset_reinspected'))).toMatchObject({
+      deliveryRevision: '2',
+      sources: [{ inspection: { status: 'failed', facts: complete } }],
+    });
+    expect(
+      await inspection((port) => port.recover('source_reinspected', { invalidate: true }))
+    ).toBe(true);
+    expect(await inspection((port) => port.describe('asset_reinspected'))).toMatchObject({
+      deliveryRevision: '3',
+      sources: [{ inspection: { status: 'pending', facts: null } }],
+    });
+  });
+});
+
+it('starts pending inspection for Sources that were already active before the upgrade', async () => {
+  await pool.query('CREATE DATABASE inspection_upgrade');
+  const url = new URL(container.getConnectionUri());
+  url.pathname = '/inspection_upgrade';
+  const upgrade = new Pool({ connectionString: url.toString() });
+  const directory = await mkdtemp(join(tmpdir(), 'inspection-upgrade-'));
+  try {
+    await cp('./drizzle', directory, { recursive: true });
+    const journalPath = join(directory, 'meta/_journal.json');
+    const journal = JSON.parse(await readFile(journalPath, 'utf8'));
+    journal.entries = journal.entries.filter(
+      (entry: { tag: string }) => entry.tag !== '0021_inspect-existing-sources'
+    );
+    await writeFile(journalPath, JSON.stringify(journal));
+    await migrate(drizzle(upgrade), { migrationsFolder: directory });
+    await upgrade.query(`INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject)
+      VALUES ('asset_live', 'wallpaper', 'wallpaper', 'clerk', 'owner'),
+             ('asset_gone', 'wallpaper', 'wallpaper', 'clerk', 'owner')`);
+    await upgrade.query(`UPDATE owned_assets SET deleted_at = now() WHERE id = 'asset_gone'`);
+    for (const [assetId, sourceId] of [
+      ['asset_live', 'source_live'],
+      ['asset_gone', 'source_gone'],
+    ])
+      await upgrade.query(`INSERT INTO asset_source_state (asset_id, state) VALUES ($1, $2)`, [
+        assetId,
+        JSON.stringify({ sources: [{ sourceId, facts: facts(10, 10), layout: 'asset-layout-1' }] }),
+      ]);
+    await migrate(drizzle(upgrade), { migrationsFolder: './drizzle' });
+    const { rows } = await upgrade.query(
+      'SELECT source_id, asset_id, application_id, status, attempts, facts FROM source_inspections'
+    );
+    expect(rows).toEqual([
+      {
+        source_id: 'source_live',
+        asset_id: 'asset_live',
+        application_id: 'wallpaper',
+        status: 'pending',
+        attempts: 0,
+        facts: null,
+      },
+    ]);
+  } finally {
+    await upgrade.end();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -294,6 +294,8 @@ export type Attention =
           | 'needs-review'
           | 'awaiting-answer'
           | 'manual-recovery'
+          | 'conflict'
+          | 'ci-failed'
           | 'reconcile-uncertain-operation';
         readonly message: string;
         readonly actionIds: readonly ActionId[];
@@ -321,6 +323,8 @@ export type StatusCode =
   | 'launching'
   | 'cancelled'
   | 'landed'
+  | 'draft'
+  | 'open'
   | 'unknown';
 export interface WorkItem extends Entity<WorkItemId> {
   readonly subject:

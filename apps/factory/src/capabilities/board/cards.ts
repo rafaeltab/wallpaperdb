@@ -103,7 +103,7 @@ function writeCard(
 ) {
   const pid = subject.kind === 'pull-request' ? subject.pullRequestId : null;
   const pr = pid ? context.tables.pullRequests[pid] : undefined;
-  const code = cardStatus(context, subject, jobs, maintenance, pr);
+  const { code, managed } = cardStatus(context, subject, jobs, maintenance, pr);
   const id =
     `item:${subject.kind === 'pull-request' ? subject.pullRequestId : subject.issueId}` as const;
   const item = entity({
@@ -116,7 +116,7 @@ function writeCard(
       active: cardActive(code, jobs, maintenance),
       since: null,
     },
-    attention: attention(code),
+    attention: attention(code, managed || jobs.length > 0 || maintenance.length > 0),
     jobIds: jobs.map((job) => job.id),
     maintenanceIds: maintenance.map((work) => work.id),
     threadIds: cardThreadIds(context, subject, pid, jobs, maintenance),
@@ -132,7 +132,7 @@ function cardStatus(
   jobs: readonly Job[],
   maintenance: readonly Maintenance[],
   pr: PullRequest | undefined
-): StatusCode {
+): { code: StatusCode; managed: boolean } {
   const comparison = currentPublication(context, pr);
   const { mergeability, head } = comparison ?? {};
   const managed = managesCurrentComparison(context, pr, head);
@@ -150,8 +150,8 @@ function cardStatus(
     (preferProviderReadiness(provider, automatic, jobs, maintenance) ||
       preferCurrentCi(provider, automatic, managed))
   )
-    return provider;
-  return automatic ?? provider ?? issueCardStatus(context, subject);
+    return { code: provider, managed };
+  return { code: automatic ?? provider ?? unmanagedStatus(context, subject, pr), managed };
 }
 
 function hasRecoveryQuestion(context: ProjectionContext, pr: PullRequest | undefined) {
@@ -208,11 +208,21 @@ function preferCurrentCi(
   );
 }
 
-function issueCardStatus(context: ProjectionContext, subject: WorkItem['subject']): StatusCode {
-  if (subject.kind !== 'issue') return 'unknown';
+function unmanagedStatus(
+  context: ProjectionContext,
+  subject: WorkItem['subject'],
+  pr: PullRequest | undefined
+): StatusCode {
+  if (subject.kind !== 'issue') return openPullStatus(pr);
   return context.tables.issues[subject.issueId].eligibility.state === 'allowed'
     ? 'ready'
     : 'blocked';
+}
+
+/** An open pull request with nothing outstanding is simply open or a draft. */
+function openPullStatus(pr: PullRequest | undefined): StatusCode {
+  if (pr?.metadata.state !== 'known' || pr.metadata.value.state !== 'open') return 'unknown';
+  return pr.metadata.value.draft ? 'draft' : 'open';
 }
 
 function cardActive(code: StatusCode, jobs: readonly Job[], maintenance: readonly Maintenance[]) {

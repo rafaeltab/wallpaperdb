@@ -132,6 +132,9 @@ export type Observation =
       readonly answeredQuestions?: readonly string[];
       /** Resolved or cancelled request identities, for activity reporting only. */
       readonly closedQuestions?: readonly string[];
+      /** Background work the worker still owns after its run settled. Reporting only:
+       * completion and delivery keep their own inactivity verification. */
+      readonly backgroundTasks?: number;
       readonly run?: ObservedRun;
       readonly question?: {
         readonly id: string;

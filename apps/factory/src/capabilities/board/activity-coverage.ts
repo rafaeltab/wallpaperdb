@@ -1,4 +1,4 @@
-import type { RecoveryStatus } from '../job/index.js';
+import { executionInProgress, type RecoveryStatus } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import { jobObservationFailed } from './job-activity.js';
 import type { ActivityCategory, FactoryActivity } from './model.js';
@@ -52,7 +52,7 @@ function admissionCoverage(input: ScheduleSnapshot, items: FactoryActivity['item
     }
     if (job.delivery.activity === 'manual-recovery') unresolved = true;
     if (items.some((item) => item.issue === issue)) continue;
-    if (executionStopped(job.execution.status)) {
+    if (executionStopped(job.execution)) {
       if (!job.delivery.ready && !job.delivery.landed) unresolved = true;
     } else {
       complete = false;
@@ -82,9 +82,12 @@ function observedJob(input: ScheduleSnapshot, issue: number) {
     : undefined;
 }
 
-function executionStopped(status: string) {
-  return ['completed', 'idle', 'cancelled', 'rolled_back', 'failed', 'interrupted'].includes(
-    status
+function executionStopped(execution: { status: string; backgroundTasks?: number }) {
+  return (
+    !executionInProgress(execution) &&
+    ['completed', 'idle', 'cancelled', 'rolled_back', 'failed', 'interrupted'].includes(
+      execution.status
+    )
   );
 }
 

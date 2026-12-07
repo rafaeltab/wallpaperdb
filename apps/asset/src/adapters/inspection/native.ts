@@ -1,0 +1,117 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { Effect, Layer } from 'effect';
+import { z } from 'zod';
+import {
+  InspectionFailure,
+  SupplementaryInspector,
+  type InspectionOutcome,
+} from '../../capabilities/inspection/index.js';
+import { SourceBytes } from '../../capabilities/sources/index.js';
+import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
+
+const outcomeSchema = z.union([
+  z.object({ uninspectable: z.literal(true) }).strict(),
+  z
+    .object({
+      facts: z
+        .object({
+          range: z.enum(['sdr', 'hdr']).nullable(),
+          gamut: z.enum(['srgb', 'p3', 'rec2020']).nullable(),
+          depth: z
+            .object({ kind: z.literal('single'), bits: z.number().int().min(1).max(32) })
+            .strict()
+            .nullable(),
+          alpha: z.enum(['opaque', 'binary', 'fractional']),
+        })
+        .strict(),
+    })
+    .strict(),
+]);
+const formats: Readonly<Record<string, 'jpg' | 'png' | 'webp'>> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+const maxOutputBytes = 4096;
+interface Options {
+  /** Complete per-file deadline, including reading the immutable bytes. */
+  readonly timeoutMs: number;
+}
+const failure = (operation: string) => (cause: unknown) =>
+  new InspectionFailure({ operation, cause });
+
+/** Runs one Source per isolated child in the background native lane. Interruption,
+ * deadline expiry and shutdown kill the child and wait for it to exit before the
+ * native slot is released. Shutdown interrupts in-flight work through the runtime. */
+export function supplementaryInspectorLayer(options: Options) {
+  return Layer.effect(
+    SupplementaryInspector,
+    Effect.gen(function* () {
+      const native = yield* NativeWork;
+      const storage = yield* SourceBytes;
+      const path = nativeWorkerPath('supplementary-worker', import.meta.url);
+      const execute = (input: AsyncIterable<Uint8Array>, argument: string) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const child = yield* nativeChild(path, argument);
+            return yield* Effect.tryPromise({
+              try: async (signal) => {
+                const deadline = AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs)]);
+                deadline.addEventListener('abort', child.kill, { once: true });
+                if (deadline.aborted) child.kill();
+                const output: Buffer[] = [];
+                let size = 0;
+                child.process.stdout.on('data', (chunk: Buffer) => {
+                  size += chunk.length;
+                  if (size > maxOutputBytes) child.kill();
+                  else output.push(chunk);
+                });
+                try {
+                  const [, code] = await Promise.all([
+                    pipeline(Readable.from(input), child.process.stdin).catch((cause) => {
+                      child.kill();
+                      throw cause;
+                    }),
+                    child.exited,
+                  ]);
+                  if (code !== 0 || deadline.aborted || size > maxOutputBytes)
+                    throw new Error('Supplementary inspection did not finish');
+                  return outcomeSchema.parse(JSON.parse(Buffer.concat(output).toString('utf8')));
+                } finally {
+                  deadline.removeEventListener('abort', child.kill);
+                }
+              },
+              catch: failure('inspect-supplementary'),
+            });
+          })
+        );
+      return SupplementaryInspector.of({
+        inspect: (work) =>
+          native.run(
+            'background',
+            Effect.gen(function* () {
+              const format = formats[work.facts.mimeType];
+              if (!format) return { kind: 'uninspectable' } as const;
+              const opened = yield* storage
+                .read(work.sourceId, work.assetId, options.timeoutMs)
+                .pipe(Effect.mapError((error) => failure('read-source')(error.cause)));
+              const result = yield* execute(
+                opened.bytes,
+                JSON.stringify({
+                  format,
+                  byteLength: work.facts.byteLength,
+                  digest: work.facts.digest,
+                  pixels:
+                    work.facts.width * work.facts.height * (work.facts.animation?.frames ?? 1),
+                })
+              ).pipe(Effect.ensuring(opened.close()));
+              return 'uninspectable' in result
+                ? ({ kind: 'uninspectable' } as const)
+                : ({ kind: 'inspected', facts: result.facts } satisfies InspectionOutcome);
+            }).pipe(Effect.withSpan('asset.inspection.inspect-supplementary'))
+          ),
+      });
+    })
+  );
+}

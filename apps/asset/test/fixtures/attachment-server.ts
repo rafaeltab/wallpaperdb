@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline';
+import { limitedSourceStorage } from './native.js';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -18,7 +19,6 @@ import {
 } from '../../src/adapters/commands/index.js';
 import {
   sourcePostgresLayer,
-  sourceStorageLayer,
   sourceConfirmationsLayer,
   SourceConfirmationHealth,
 } from '../../src/adapters/sources/index.js';
@@ -151,7 +151,7 @@ try {
             await connection.close();
           }
         }
-        const bytes = sourceStorageLayer({ ...options.storage, region: 'us-east-1' });
+        const bytes = limitedSourceStorage({ ...options.storage, region: 'us-east-1' });
         const sources = sourcesLayer({
           revision: authority.identity,
           types: authority.assetTypes,

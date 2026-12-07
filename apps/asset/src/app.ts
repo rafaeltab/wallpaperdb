@@ -40,6 +40,7 @@ import {
   CleanupHealth,
 } from './adapters/cleanup/index.js';
 import { sourcesLayer } from './capabilities/sources/index.js';
+import { nativeWorkLayer } from './adapters/native/index.js';
 import {
   sourcePostgresLayer,
   sourceStorageLayer,
@@ -95,6 +96,8 @@ function authorityComposition(config: Config) {
     ...authority.delivery,
     leaseMs: 30000,
   });
+  // One limiter instance spans intake and supplementary native work in this deployment.
+  const native = nativeWorkLayer(authority.nativeProcessing);
   const sourceStorage = sourceStorageLayer({
     endpoint: config.s3Endpoint,
     region: config.s3Region,
@@ -102,7 +105,7 @@ function authorityComposition(config: Config) {
     secretAccessKey: config.s3SecretAccessKey,
     bucket: config.s3Bucket,
     reclamationTimeoutMs: authority.sourceOperations.reclamationTimeoutMs,
-  });
+  }).pipe(Layer.provide(native));
   const sources = sourcesLayer({
     revision: authority.identity,
     types: authority.assetTypes,

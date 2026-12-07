@@ -817,7 +817,8 @@ it.each(['request cancellation', 'runtime shutdown'] as const)(
       if (mode === 'request cancellation') controller.abort();
       else await runtime.dispose();
       await expect(pending).rejects.toBeDefined();
-      await expect.poll(() => alive(pid)).toBe(false);
+      // Cancellation completes only after the child is reaped, before its native slot returns.
+      expect(alive(pid)).toBe(false);
     } finally {
       controller.abort();
       release();

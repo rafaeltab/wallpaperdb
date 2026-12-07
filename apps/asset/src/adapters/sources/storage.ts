@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
@@ -13,7 +11,7 @@ import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { CleanupBytes, CleanupFailure } from '../../capabilities/cleanup/index.js';
 import { observeCleanup } from '../cleanup/index.js';
-import { NativeWork } from '../native/index.js';
+import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
 import {
   SourceBytes,
   MandatoryInspection,
@@ -72,12 +70,10 @@ export function sourceStorageLayer(options: Options) {
       );
       const native = yield* NativeWork;
       const streams = new Set<Readable>();
-      const workers = new Set<{ readonly kill: () => void; readonly closed: Promise<void> }>();
+      // Inspection children are scoped to their interrupted requests during shutdown.
       yield* Effect.addFinalizer(() =>
-        Effect.promise(async () => {
+        Effect.sync(() => {
           for (const stream of streams) stream.destroy();
-          for (const worker of workers) worker.kill();
-          await Promise.all([...workers].map((w) => w.closed));
         })
       );
       const run = <A>(operation: string, work: (signal: AbortSignal) => Promise<A>) =>
@@ -187,93 +183,69 @@ export function sourceStorageLayer(options: Options) {
             };
           }),
       };
+      const inspectionWorker = nativeWorkerPath('inspect-worker', import.meta.url);
       const inspection: MandatoryInspectionPort = {
         inspect: (id, policy) =>
           native.run(
             'foreground',
-            run('inspect-mandatory', async (signal) => {
-              const { admission } = policy;
-              // A WebP frame uses at least 24 encoded bytes (ANMF chunk and frame headers).
-              // Its 24-bit delay uses at most eight JSON digits plus a separator.
-              const timingBytes =
-                admission.squareSize === undefined ? 0 : Math.floor(admission.maxBytes / 24) * 9;
-              const maxFactsBytes = 1024 + timingBytes;
-              // This admission-only worker is killed and reaped on cancellation/shutdown.
-              const body = await get(candidateKey(id), signal);
-              const path = fileURLToPath(
-                new URL(
-                  import.meta.url.endsWith('.ts') ? './inspect-worker.mts' : './inspect-worker.mjs',
-                  import.meta.url
-                )
-              );
-              const child = spawn(
-                process.execPath,
-                [
-                  ...(path.endsWith('.mts') ? ['--import', 'tsx'] : []),
-                  path,
-                  JSON.stringify(admission),
-                ],
-                { stdio: ['pipe', 'pipe', 'pipe'] }
-              );
-              let resolveClosed!: () => void;
-              const closed = new Promise<void>((resolve) => {
-                resolveClosed = resolve;
-              });
-              const worker = {
-                kill: () => {
-                  body.destroy();
-                  child.kill('SIGKILL');
-                },
-                closed,
-              };
-              workers.add(worker);
-              const abort = () => worker.kill();
-              signal.addEventListener('abort', abort, { once: true });
-              if (signal.aborted) abort();
-              const output: Buffer[] = [];
-              let size = 0;
-              child.stdout.on('data', (chunk) => {
-                size += chunk.length;
-                if (size > maxFactsBytes) worker.kill();
-                else output.push(chunk);
-              });
-              // Diagnostics never include arbitrary input bytes.
-              child.stderr.resume();
-              const exited = new Promise<number | null>((resolve, reject) => {
-                child.once('error', reject);
-                child.once('close', (code) => {
-                  workers.delete(worker);
-                  resolveClosed();
-                  resolve(code);
+            Effect.scoped(
+              Effect.gen(function* () {
+                const { admission } = policy;
+                // A WebP frame uses at least 24 encoded bytes (ANMF chunk and frame headers).
+                // Its 24-bit delay uses at most eight JSON digits plus a separator.
+                const timingBytes =
+                  admission.squareSize === undefined ? 0 : Math.floor(admission.maxBytes / 24) * 9;
+                const maxFactsBytes = 1024 + timingBytes;
+                const body = yield* Effect.acquireRelease(
+                  run('open-candidate', (signal) => get(candidateKey(id), signal)),
+                  (body) => Effect.sync(() => body.destroy())
+                );
+                // This admission-only worker is killed and reaped on cancellation/shutdown.
+                const child = yield* nativeChild(inspectionWorker, JSON.stringify(admission));
+                return yield* run('inspect-mandatory', async (signal) => {
+                  const abort = () => {
+                    body.destroy();
+                    child.kill();
+                  };
+                  signal.addEventListener('abort', abort, { once: true });
+                  if (signal.aborted) abort();
+                  const output: Buffer[] = [];
+                  let size = 0;
+                  child.process.stdout.on('data', (chunk: Buffer) => {
+                    size += chunk.length;
+                    if (size > maxFactsBytes) child.kill();
+                    else output.push(chunk);
+                  });
+                  try {
+                    const [, code] = await Promise.all([
+                      pipeline(body, child.process.stdin),
+                      child.exited,
+                    ]);
+                    if (size > maxFactsBytes)
+                      throw new Error('Inspection facts exceeded output budget');
+                    if (code !== 0 || signal.aborted) throw new Error('Inspection interrupted');
+                    const parsed: unknown = JSON.parse(Buffer.concat(output).toString('utf8'));
+                    const rejected = z
+                      .object({
+                        rejected: z.enum([
+                          'unsupported-source-model',
+                          'encoded-size-limit',
+                          'noncanonical-picture',
+                          'geometry-limit',
+                          'invalid-image',
+                        ]),
+                      })
+                      .safeParse(parsed);
+                    if (rejected.success)
+                      return { kind: 'rejected' as const, reason: rejected.data.rejected };
+                    const facts: SourceFacts = factsSchema.parse(parsed);
+                    return { kind: 'verified' as const, facts };
+                  } finally {
+                    signal.removeEventListener('abort', abort);
+                  }
                 });
-              });
-              try {
-                const [, code] = await Promise.all([pipeline(body, child.stdin), exited]);
-                if (size > maxFactsBytes)
-                  throw new Error('Inspection facts exceeded output budget');
-                if (code !== 0 || signal.aborted) throw new Error('Inspection interrupted');
-                const parsed: unknown = JSON.parse(Buffer.concat(output).toString('utf8'));
-                const rejected = z
-                  .object({
-                    rejected: z.enum([
-                      'unsupported-source-model',
-                      'encoded-size-limit',
-                      'noncanonical-picture',
-                      'geometry-limit',
-                      'invalid-image',
-                    ]),
-                  })
-                  .safeParse(parsed);
-                if (rejected.success)
-                  return { kind: 'rejected' as const, reason: rejected.data.rejected };
-                const facts: SourceFacts = factsSchema.parse(parsed);
-                return { kind: 'verified' as const, facts };
-              } finally {
-                signal.removeEventListener('abort', abort);
-                worker.kill();
-                await closed;
-              }
-            })
+              })
+            )
           ),
       };
       return Context.make(SourceBytes, storage).pipe(

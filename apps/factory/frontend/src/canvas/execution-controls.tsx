@@ -148,8 +148,8 @@ export function ExecutionControls({
         }
       />
       <p>
-        Fast requests Codex priority service or Claude fast mode, independently of reasoning
-        effort. Ultracode is a Claude option. Inherited values use T3 defaults.
+        Fast requests Codex priority service or Claude fast mode, independently of reasoning effort.
+        Ultracode is a Claude option. Inherited values use T3 defaults.
       </p>
       <p>
         Permissions control file and command access and approval prompts. T3 restrictions still

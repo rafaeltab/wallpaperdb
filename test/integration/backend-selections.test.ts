@@ -23,11 +23,6 @@ function emitted(file: string) {
 
 test.each([
 	{
-		service: "gateway",
-		unit: "test/catalogue.unit.test.ts",
-		integration: "test/search/opensearch.integration.test.ts",
-	},
-	{
 		service: "asset",
 		unit: "test/delivery.unit.test.ts",
 		integration: "test/health.integration.test.ts",
@@ -222,7 +217,7 @@ test.each(["asset", "user"])(
 	},
 );
 
-test.each(["gateway", "asset", "user", "ingestor"])(
+test.each(["asset", "user", "ingestor"])(
 	"%s selects new tests by type without a config edit",
 	async (service) => {
 		const root = await mkdtemp(
@@ -269,3 +264,49 @@ test.each(["gateway", "asset", "user", "ingestor"])(
 		}
 	},
 );
+
+test("gateway selects every test file and filters unit and integration tests by glossary boundary tag", async () => {
+	const root = path.join(repository, "apps/gateway");
+	const manifest = JSON.parse(
+		await readFile(path.join(root, "package.json"), "utf8"),
+	);
+	const files = (
+		await Promise.all(
+			["src", "test"].map(async (directory) =>
+				(
+					await readdir(path.join(root, directory), { recursive: true })
+				)
+					.filter((file) => file.endsWith(".test.ts"))
+					.map((file) => emitted(path.join(directory, file))),
+			),
+		)
+	)
+		.flat()
+		.sort();
+	for (const [script, tagsFilter, reports] of [
+		["test", undefined, "coverage/all"],
+		["test:unit", ["boundary/unit"], "coverage/unit"],
+		["test:integration", ["boundary/integration"], "coverage/integration"],
+	] as const) {
+		const runner = await createVitest({
+			...parseCLI(manifest.scripts[script]).options,
+			root,
+			watch: false,
+		});
+		try {
+			expect(runner.config.tagsFilter).toEqual(tagsFilter);
+			expect(runner.config.coverage.enabled).toBe(true);
+			expect(path.resolve(root, runner.config.coverage.reportsDirectory)).toBe(
+				path.join(root, reports),
+			);
+			const specifications = await runner.globTestSpecifications();
+			expect(
+				specifications
+					.map((specification) => path.relative(root, specification.moduleId))
+					.sort(),
+			).toEqual(files);
+		} finally {
+			await runner.close();
+		}
+	}
+});

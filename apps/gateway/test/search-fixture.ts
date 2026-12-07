@@ -11,24 +11,59 @@ import { ProjectCatalogue, projectionLayer } from '../src/capabilities/projectio
 
 declare module 'vitest' {
   export interface ProvidedContext {
-    gatewaySearch: { url: string; username: string; password: string };
+    gatewaySearchServer: string;
   }
 }
 
-/** Unique persistence per fixture, including concurrent fixtures within one test file. */
+interface SearchConnection {
+  url: string;
+  username: string;
+  password: string;
+}
+
+let connecting: Promise<SearchConnection> | undefined;
+let connected: SearchConnection | undefined;
+
+/** Requests the invocation's shared server; the first request in a run starts it. */
+function connect() {
+  connecting ??= fetch(inject('gatewaySearchServer')).then(async (response) => {
+    const body = await response.text();
+    if (!response.ok) throw new Error(`OpenSearch server unavailable: ${body}`);
+    connected = JSON.parse(body) as SearchConnection;
+    return connected;
+  });
+  connecting.catch(() => {
+    connecting = undefined;
+  });
+  return connecting;
+}
+
+/**
+ * Unique persistence per fixture, including concurrent fixtures within one test file.
+ * Await `connect()` from a hook or test before reading `options`.
+ */
 export function createSearchFixture() {
-  const connection = inject('gatewaySearch');
   const prefix = `gateway_${randomUUID()}_`;
   const index = (name: string) => `${prefix}${name}`;
+  const connection = () => {
+    if (!connected) throw new Error('Await connect() before using the search fixture.');
+    return connected;
+  };
   return {
-    options: {
-      ...connection,
-      wallpaperIndex: index('wallpapers'),
-      profileIndex: index('profiles'),
+    async connect() {
+      await connect();
+    },
+    get options() {
+      return {
+        ...connection(),
+        wallpaperIndex: index('wallpapers'),
+        profileIndex: index('profiles'),
+      };
     },
     index,
     async destroy() {
-      const client = new Client({ node: connection.url });
+      if (!connected) return;
+      const client = new Client({ node: connected.url });
       try {
         await client.indices.delete({
           index: `${prefix}*`,

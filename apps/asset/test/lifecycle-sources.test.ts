@@ -46,6 +46,7 @@ it(
               accept: () => Effect.die('unused'),
               cancel: () => Effect.die('unused'),
               original: () => Effect.die('unused'),
+              deliver: () => Effect.die('unused'),
             })
           )
         )

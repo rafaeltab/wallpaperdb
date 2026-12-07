@@ -125,6 +125,7 @@ it(
                 return { kind: 'rejected' as const, reason: 'source-set-conflict' };
               }),
             original: () => Effect.succeed({ kind: 'unavailable' }),
+            deliver: () => Effect.die('unused'),
           })
         ),
       }
@@ -381,6 +382,7 @@ it(
             status: () => Effect.die('unused'),
             cancel: () => Effect.die('unused'),
             upload: () => Effect.die('unused'),
+            deliver: () => Effect.die('unused'),
             accept: () => Effect.die('unused'),
             original: () =>
               Effect.succeed({

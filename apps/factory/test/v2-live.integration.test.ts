@@ -3604,7 +3604,7 @@ it('keeps attention unknown for historical recovery without structured progress'
   }
 });
 
-it('distinguishes failed CI without an actor from an owned automatic repair', async () => {
+it('distinguishes failed CI that needs a person from an owned automatic repair', async () => {
   const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
   const pull = pullObservation(42, { ci: 'FAILURE' });
   const input: ScheduleSnapshot = {
@@ -3625,7 +3625,7 @@ it('distinguishes failed CI without an actor from an owned automatic repair', as
       ]
     ).toMatchObject({
       status: { code: 'ci-failed' },
-      attention: { state: 'unknown' },
+      attention: { state: 'required', reasons: [{ code: 'ci-failed' }] },
     });
     const owned = parkedSnapshot(pull, true);
     await board.publish({
@@ -7445,6 +7445,128 @@ it('keeps live restack retirement authoritative while launch reconciliation is a
   } finally {
     board.close();
   }
+});
+
+it('leaves failed CI on a factory-managed comparison to the factory', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const pr = pullObservation(42, { ci: 'FAILURE' });
+  const old = 'c'.repeat(40);
+  const board = await liveBoard({
+    scopeId: 'managed-ci-failure',
+    initial: {
+      ...initial,
+      state: {
+        ...initial.state,
+        actions: [
+          {
+            state: 'published',
+            action: {
+              id: 'rebase-42',
+              kind: 'rebase',
+              reason: 'Move to main',
+              dependsOn: [],
+              topic: { kind: 'pr', pr: 42, head: old },
+              destination: { kind: 'branch', branch: pr.baseBranch },
+            },
+            result: {
+              kind: 'published-pr',
+              pr: 42,
+              url: pr.url,
+              head: pr.head,
+              rebase: {
+                branch: pr.headBranch,
+                previousHead: old,
+                previousTarget: 'old-base',
+                target: pr.baseBranch,
+                onto: pr.base,
+                previousChecks: [],
+              },
+            },
+          },
+        ],
+      },
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: { issues: [], pullRequests: [pr] },
+      },
+    },
+  });
+  expect(board.snapshot().entities.items['item:pr:rafaeltab/wallpaperdb/42']).toMatchObject({
+    status: { code: 'ci-failed' },
+    attention: { state: 'none' },
+  });
+});
+
+it.each([
+  { scenario: 'a draft', overrides: { draft: true, ci: 'SUCCESS' as const }, code: 'draft' },
+  { scenario: 'an open', overrides: { ci: 'SUCCESS' as const }, code: 'open' },
+  { scenario: 'an open unchecked', overrides: {}, code: 'open' },
+])(
+  'reports $scenario pull request without outstanding work by its GitHub state',
+  async ({ overrides, code }) => {
+    const { pullObservation } = await import('./fixtures/v2.js');
+    const board = await liveBoard({
+      scopeId: 'open-pull-status',
+      initial: {
+        ...initial,
+        observations: {
+          state: 'current',
+          stale: false,
+          observedAt: 2000,
+          facts: { issues: [], pullRequests: [pullObservation(42, overrides)] },
+        },
+      },
+    });
+    expect(board.snapshot().entities.items['item:pr:rafaeltab/wallpaperdb/42']).toMatchObject({
+      status: { code, label: code, active: false },
+      attention: { state: 'none' },
+    });
+  }
+);
+
+it('keeps a pull request without collected metadata unknown', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const board = await liveBoard({
+    scopeId: 'pull-without-metadata',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: { issues: [], pullRequests: [pullObservation(42, { title: undefined })] },
+      },
+    },
+  });
+  expect(board.snapshot().entities.items['item:pr:rafaeltab/wallpaperdb/42']).toMatchObject({
+    status: { code: 'unknown' },
+    attention: { state: 'unknown' },
+  });
+});
+
+it('asks a person to resolve a conflicted pull request nobody is working on', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const board = await liveBoard({
+    scopeId: 'conflict-attention',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [],
+          pullRequests: [pullObservation(42, { mergeability: 'CONFLICTING' })],
+        },
+      },
+    },
+  });
+  expect(board.snapshot().entities.items['item:pr:rafaeltab/wallpaperdb/42']).toMatchObject({
+    status: { code: 'conflict' },
+    attention: { state: 'required', reasons: [{ code: 'conflict' }] },
+  });
 });
 
 it('distinguishes empty current checks from old-head runs after a clean rebase', async () => {

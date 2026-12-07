@@ -133,8 +133,35 @@ function currentReviewRequired(pr: PullRequest, head: string | undefined) {
   );
 }
 
-export function attention(code: StatusCode): Attention {
+/** Managed work is the factory's to continue; anything else waits for a person. */
+export function attention(code: StatusCode, managed = false): Attention {
   switch (code) {
+    case 'conflict':
+      return {
+        state: 'required',
+        sourceIds: ['source:github'],
+        reasons: [
+          {
+            code: 'conflict',
+            message: 'Resolve the merge conflict or plan a rebase; no worker is resolving it.',
+            actionIds: [],
+          },
+        ],
+      };
+    case 'ci-failed':
+      return managed
+        ? { state: 'none', sourceIds: ['source:factory', 'source:github'] }
+        : {
+            state: 'required',
+            sourceIds: ['source:github'],
+            reasons: [
+              {
+                code: 'ci-failed',
+                message: 'CI failed on a pull request the factory does not manage.',
+                actionIds: [],
+              },
+            ],
+          };
     case 'manual-recovery':
       return {
         state: 'required',
@@ -164,8 +191,6 @@ export function attention(code: StatusCode): Attention {
     case 'unknown':
     case 'completion-unverified':
     case 'awaiting-verification':
-    case 'ci-failed':
-    case 'conflict':
     case 'launching':
       return {
         state: 'unknown',

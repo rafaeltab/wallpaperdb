@@ -1,3 +1,4 @@
+import type { McpAuthorization } from './mcp-credential.js';
 import { readFile } from 'node:fs/promises';
 import {
   prepareExecution,
@@ -79,7 +80,7 @@ export function t3Restacker(
     project: string;
     projectId: string;
     mcpEndpoint?: string;
-    mcpAuthorizationFile?: string;
+    mcpAuthorization?: McpAuthorization;
     observations?: T3Observations;
   },
   operation: RestackOperation,
@@ -234,7 +235,7 @@ export function t3Restacker(
     return true;
   };
   const idle = async (observed: z.infer<typeof detail>, signal?: AbortSignal) => {
-    if (!config.observations && (!config.mcpEndpoint || !config.mcpAuthorizationFile)) return false;
+    if (!config.observations && (!config.mcpEndpoint || !config.mcpAuthorization)) return false;
     if (config.observations) {
       const current = cancellationState.safeParse(
         config.observations.activity(observed.thread.threadId)

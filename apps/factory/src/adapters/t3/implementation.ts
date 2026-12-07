@@ -1,3 +1,4 @@
+import type { McpAuthorization } from './mcp-credential.js';
 import { prepareExecution, observeExecutionSettings } from './execution-settings.js';
 import { inactiveLineage } from './inactivity.js';
 import { mcpCall, pendingQuestion } from './questions.js';
@@ -60,7 +61,7 @@ export function t3Execution(config: {
   ignoredCiChecks?: Effect.Effect<readonly string[], Unavailable>;
   ciPolicyUrl?: () => string | undefined;
   mcpEndpoint?: string;
-  mcpAuthorizationFile?: string;
+  mcpAuthorization?: McpAuthorization;
   observations?: T3Observations;
 }): Execution {
   const call = (args: string[], signal?: AbortSignal): Promise<unknown> => {
@@ -248,7 +249,7 @@ ${receiptInstructions(intent, 'implementation')}`,
       (signal) => command(config.binary, ['thread', 'send', '--help'], config.project, signal),
       inactive,
       latestRun,
-      config.mcpEndpoint && config.mcpAuthorizationFile
+      config.mcpEndpoint && config.mcpAuthorization
         ? (intent, request, prompt, signal) =>
             mcpCall(
               config,
@@ -327,7 +328,7 @@ async function observeVerifiedThread(
   if (
     thread.latestRunId &&
     !run &&
-    (config.observations || (config.mcpEndpoint && config.mcpAuthorizationFile))
+    (config.observations || (config.mcpEndpoint && config.mcpAuthorization))
   )
     return {
       kind: 'unverified',
@@ -362,7 +363,7 @@ async function questionObservation(
   signal?: AbortSignal,
   jobId?: string
 ) {
-  if (config.observations || (config.mcpEndpoint && config.mcpAuthorizationFile))
+  if (config.observations || (config.mcpEndpoint && config.mcpAuthorization))
     return pendingQuestion(config, thread.threadId, thread.latestRunId, signal, jobId);
   if (thread.pendingRequestCount > 0)
     throw new Error('Structured T3 MCP observation requires endpoint and authorization file');

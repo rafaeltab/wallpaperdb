@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { t3Metadata } from '../src/adapters/t3/index.js';
+import { fileMcpAuthorization, t3Metadata } from '../src/adapters/t3/index.js';
 import { sqliteThreads } from '../src/adapters/store/index.js';
 import { initializeState } from '../src/platform/index.js';
 it.each(['running', 'hibernating'])(
@@ -33,7 +33,7 @@ console.log(JSON.stringify({structuredContent:value}));
         project: directory,
         projectId: 'project',
         mcpEndpoint: 'http://127.0.0.1:1/mcp',
-        mcpAuthorizationFile: join(directory, 'auth'),
+        mcpAuthorization: fileMcpAuthorization(join(directory, 'auth')),
       });
       const facts = await Effect.runPromise(source.read());
       expect(facts).toEqual({

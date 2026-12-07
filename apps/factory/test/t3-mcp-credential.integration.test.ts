@@ -1,0 +1,165 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { Effect } from 'effect';
+import {
+  managedMcpAuthorization,
+  t3PermissionObservations,
+  type McpAuthorization,
+  type McpSessionIssuer,
+} from '../src/adapters/t3/index.js';
+import { factoryServer } from '../src/http/index.js';
+
+const day = 86400000;
+let directory: string;
+let now: number;
+let issued: { clientId: string | undefined }[];
+let revoked: string[];
+let failIssue: boolean;
+let reports: unknown[];
+
+const issuer: McpSessionIssuer = {
+  async issue(clientId) {
+    issued.push({ clientId });
+    if (failIssue) throw new Error('controlled issue failure');
+    return {
+      clientId: clientId ?? 'client-1',
+      token: `token-${issued.length}`,
+      expiresAt: now + 30 * day,
+    };
+  },
+  async revoke(token) {
+    revoked.push(token);
+  },
+};
+const credential = () =>
+  managedMcpAuthorization({
+    directory: join(directory, 'mcp'),
+    endpoint: 'http://127.0.0.1:3773/mcp',
+    issuer,
+    report: (error) => reports.push(error),
+    now: () => now,
+  });
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'factory-mcp-credential-'));
+  now = Date.now();
+  issued = [];
+  revoked = [];
+  failIssue = false;
+  reports = [];
+});
+afterEach(() => rm(directory, { recursive: true, force: true }));
+
+it('issues one private session on first use and reuses it after restart', async () => {
+  const first = credential();
+  const headers = await Promise.all([first.current(), first.current()]);
+  expect(headers).toEqual(['Bearer token-1', 'Bearer token-1']);
+  expect((await stat(join(directory, 'mcp'))).mode & 0o777).toBe(0o700);
+  expect((await stat(join(directory, 'mcp', 'session'))).mode & 0o777).toBe(0o600);
+  expect(await credential().current()).toBe('Bearer token-1');
+  expect(issued).toEqual([{ clientId: undefined }]);
+});
+
+it('renews a day before expiry with the retained client and revokes the replaced session', async () => {
+  const running = credential();
+  await running.current();
+  now += 29.5 * day;
+  expect(await running.current()).toBe('Bearer token-2');
+  expect(issued).toEqual([{ clientId: undefined }, { clientId: 'client-1' }]);
+  expect(revoked).toEqual(['token-1']);
+  expect(await credential().current()).toBe('Bearer token-2');
+});
+
+it('replaces a rejected session once, sharing the replacement between concurrent rejections', async () => {
+  const running = credential();
+  await running.current();
+  now += 60000;
+  const replacements = await Promise.all([
+    running.rejected('Bearer token-1'),
+    running.rejected('Bearer token-1'),
+  ]);
+  expect(replacements).toEqual(['Bearer token-2', 'Bearer token-2']);
+  expect(await running.rejected('Bearer token-1')).toBe('Bearer token-2');
+  expect(issued).toHaveLength(2);
+  expect(revoked).toEqual(['token-1']);
+});
+
+it('backs off after an issue failure and reports it without the cause reaching callers', async () => {
+  failIssue = true;
+  const running = credential();
+  await expect(running.current()).rejects.toThrow('Unable to provision a T3 MCP session');
+  await expect(running.current()).rejects.toThrow('backing off');
+  expect(issued).toHaveLength(1);
+  expect(running.health()).toEqual({ state: 'failing', since: now });
+  expect(reports).toHaveLength(1);
+  failIssue = false;
+  now += 60000;
+  expect(await running.current()).toBe('Bearer token-2');
+  running.observed(true);
+  expect(running.health()).toEqual({ state: 'ok' });
+});
+
+it('ignores a stored session for another endpoint', async () => {
+  await credential().current();
+  const file = join(directory, 'mcp', 'session');
+  const stored = JSON.parse(await readFile(file, 'utf8'));
+  await writeFile(file, JSON.stringify({ ...stored, endpoint: 'http://127.0.0.1:1/mcp' }));
+  expect(await credential().current()).toBe('Bearer token-2');
+});
+
+it('recovers an MCP call rejected with 401 through one reissue', async () => {
+  const binary = join(directory, 't3');
+  await writeFile(
+    binary,
+    `#!/usr/bin/env node
+if (process.env.T3_ACP_MCP_AUTHORIZATION === 'Bearer token-2') {
+  console.log(JSON.stringify({ structuredContent: { runtimeMode: 'full-access', providers: [] } }));
+} else {
+  console.error('AcpMcpBridgeError: T3 Code MCP endpoint responded with HTTP 401.');
+  process.exit(1);
+}
+`,
+    { mode: 0o700 }
+  );
+  const authorization = credential();
+  const config = {
+    binary,
+    project: directory,
+    mcpEndpoint: 'http://127.0.0.1:3773/mcp',
+    mcpAuthorization: authorization,
+  };
+  await authorization.current();
+  now += 60000;
+  const probe = () => Effect.runPromise(t3PermissionObservations(config));
+  expect(await probe()).toEqual({ 't3-orchestration': 'unverified' });
+  expect(revoked).toEqual(['token-1']);
+  expect(authorization.health()).toEqual({ state: 'ok' });
+
+  // A replacement that is rejected too fails the call without another reissue.
+  now += 60000;
+  await authorization.rejected('Bearer token-2');
+  expect(await probe()).toEqual({ 't3-orchestration': 'missing' });
+  expect(issued).toHaveLength(3);
+  expect(authorization.health()).toMatchObject({ state: 'failing' });
+});
+
+it('reports persistent MCP authentication failure in health', async () => {
+  let state: ReturnType<McpAuthorization['health']> = { state: 'ok' };
+  const app = factoryServer({ close: async () => undefined } as never, undefined, () => ({
+    t3Mcp: state,
+  }));
+  try {
+    expect((await app.inject('/health')).json()).toEqual({ status: 'ok' });
+    state = { state: 'failing', since: Date.parse('2026-12-07T00:00:00.000Z') };
+    const response = await app.inject('/health');
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({
+      status: 'degraded',
+      t3Mcp: { state: 'authentication-failing', since: '2026-12-07T00:00:00.000Z' },
+    });
+  } finally {
+    await app.close();
+  }
+});

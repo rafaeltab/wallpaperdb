@@ -108,6 +108,9 @@ import {
   t3PermissionObservations,
   t3Observations,
   t3ObserverCredential,
+  fileMcpAuthorization,
+  managedMcpAuthorization,
+  t3McpSessionIssuer,
   t3RebaseResolver,
   t3CiRepair,
   type T3Observations,
@@ -252,6 +255,28 @@ export async function startFactory(
     if (!help.includes('--worktree') || !help.includes('--model'))
       throw new Error('T3 installation lacks required headless thread interface');
     const observerEndpoint = requireObserverEndpoint(configuration);
+    const mcpAuthorization = configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE
+      ? fileMcpAuthorization(configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE)
+      : configuration.FACTORY_T3_MCP_ENDPOINT
+        ? managedMcpAuthorization({
+            directory: resolve(configuration.FACTORY_STATE, 'mcp'),
+            endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
+            authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
+            issuer: t3McpSessionIssuer({
+              binary: configuration.FACTORY_T3_BINARY,
+              project,
+              endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
+              authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
+            }),
+            report: (cause) => {
+              void observerRuntime.runPromise(
+                Effect.logError(new Unavailable({ operation: 't3-mcp-credential', cause }))
+              );
+            },
+          })
+        : undefined;
+    // Issue or renew the managed session before the startup permission probe reads it.
+    await mcpAuthorization?.current(AbortSignal.timeout(15000)).catch(() => undefined);
     const { hosting, sourceControl, orchestration } = await observerRuntime.runPromise(
       Effect.all(
         {
@@ -265,7 +290,7 @@ export async function startFactory(
             project,
             binary: configuration.FACTORY_T3_BINARY,
             mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-            mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+            mcpAuthorization,
           }),
         },
         { concurrency: 'unbounded' }
@@ -365,7 +390,7 @@ export async function startFactory(
         binary: configuration.FACTORY_T3_BINARY,
         projectId: configuration.FACTORY_T3_PROJECT_ID,
         mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-        mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+        mcpAuthorization,
       },
     });
     const observationStore = sqliteObservations(configuration.FACTORY_STATE);
@@ -399,7 +424,7 @@ export async function startFactory(
             prBase: configuration.FACTORY_PR_BASE,
             projectId: configuration.FACTORY_T3_PROJECT_ID,
             mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-            mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+            mcpAuthorization,
             binary: configuration.FACTORY_T3_BINARY,
           })
         )
@@ -480,7 +505,7 @@ export async function startFactory(
       binary: configuration.FACTORY_T3_BINARY,
       projectId: configuration.FACTORY_T3_PROJECT_ID,
       mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-      mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+      mcpAuthorization,
     });
     let executionCatalog: import('../capabilities/job/index.js').ExecutionCatalog | undefined;
     const refreshExecutionCatalog = Effect.flatMap(scheduleStore.read(), (state) =>
@@ -518,7 +543,7 @@ export async function startFactory(
                 binary: configuration.FACTORY_T3_BINARY,
                 projectId: configuration.FACTORY_T3_PROJECT_ID,
                 mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-                mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+                mcpAuthorization,
                 observations: executionObservations,
                 readExecution: async () =>
                   (await Effect.runPromise(scheduleStore.read())).execution,
@@ -542,7 +567,7 @@ export async function startFactory(
                 binary: configuration.FACTORY_T3_BINARY,
                 projectId: configuration.FACTORY_T3_PROJECT_ID,
                 mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-                mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+                mcpAuthorization,
                 observations: executionObservations,
                 readExecution: async () =>
                   (await Effect.runPromise(scheduleStore.read())).execution,
@@ -583,7 +608,7 @@ export async function startFactory(
           runtime.runPromise(Effect.flatMap(PlanningSafety, (safety) => safety.failed(failure))),
       },
       mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-      mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+      mcpAuthorization,
       stateDirectory: resolve(configuration.FACTORY_STATE, 'planner'),
       project,
       binary: configuration.FACTORY_T3_BINARY,
@@ -702,7 +727,7 @@ export async function startFactory(
               project,
               projectId: configuration.FACTORY_T3_PROJECT_ID,
               mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-              mcpAuthorizationFile: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE,
+              mcpAuthorization,
             })
           )
         )
@@ -867,7 +892,8 @@ export async function startFactory(
         ciPolicy: { ignoredCiChecks, run },
         reconciliationReset: { ...recovery, run },
       },
-      refreshes.client
+      refreshes.client,
+      mcpAuthorization && (() => ({ t3Mcp: mcpAuthorization.health() }))
     );
     startupCleanup.push(() => app.close());
     const origin = await runtime.runPromise(

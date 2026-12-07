@@ -1,3 +1,4 @@
+import type { McpAuthorization } from './mcp-credential.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import {
@@ -9,7 +10,7 @@ import {
 } from '../../capabilities/job/index.js';
 import { command, executionSettingsSchema } from '../../platform/index.js';
 import type { PermissionObservations } from '../../capabilities/plan/index.js';
-import { mcpCall, MissingMcpAuthorization } from './questions.js';
+import { mcpCall, mcpHttpStatus, MissingMcpAuthorization } from './questions.js';
 import type { T3Observations } from './observations.js';
 
 interface Configuration {
@@ -17,7 +18,7 @@ interface Configuration {
   project: string;
   projectId: string;
   mcpEndpoint?: string;
-  mcpAuthorizationFile?: string;
+  mcpAuthorization?: McpAuthorization;
   observations?: T3Observations;
 }
 const permissionLevels = ['approval-required', 'auto-accept-edits', 'auto', 'full-access'] as const;
@@ -47,7 +48,7 @@ export function t3PermissionObservations(
 ) {
   return Effect.gen(function* () {
     // Older CLI-only configurations cannot establish MCP access at startup.
-    if (!config.mcpEndpoint && !config.mcpAuthorizationFile)
+    if (!config.mcpEndpoint && !config.mcpAuthorization)
       return { 't3-orchestration': 'unverified' } satisfies PermissionObservations;
     const result = yield* Effect.promise<{
       state: 'missing' | 'unverified';
@@ -93,12 +94,7 @@ function classifyPermissionProbeFailure(error: unknown, probe: AbortSignal) {
 function permissionProbeDiagnostics(error: unknown) {
   if (!(error instanceof Error)) return { code: undefined, status: undefined };
   const code = 'code' in error ? error.code : undefined;
-  const stderr = 'stderr' in error ? error.stderr : undefined;
-  const status =
-    typeof stderr === 'string'
-      ? /T3 Code MCP endpoint responded with HTTP (\d{3})\./.exec(stderr)?.[1]
-      : undefined;
-  return { code, status };
+  return { code, status: mcpHttpStatus(error) };
 }
 
 function permissionProbeWarningReason(

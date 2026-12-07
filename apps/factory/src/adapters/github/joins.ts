@@ -1,3 +1,4 @@
+import type { McpAuthorization } from '../t3/index.js';
 import { createHash } from 'node:crypto';
 import { access, mkdtemp, readFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -80,7 +81,7 @@ export interface JoinConfiguration {
   readonly binary: string;
   readonly projectId: string;
   readonly mcpEndpoint?: string;
-  readonly mcpAuthorizationFile?: string;
+  readonly mcpAuthorization?: McpAuthorization;
   readonly observations?: import('../t3/index.js').T3Observations;
 }
 type Gh = (args: string[], signal?: AbortSignal) => Promise<unknown>;

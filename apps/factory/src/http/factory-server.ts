@@ -2,7 +2,13 @@ import Fastify from 'fastify';
 import { serveAssets } from './assets.js';
 import { registerV2Routes, type V2Data } from './v2/server.js';
 
-export function factoryServer(data: V2Data, clientActivity?: () => () => void) {
+export type FactoryHealth = () => { t3Mcp: { state: 'ok' } | { state: 'failing'; since: number } };
+
+export function factoryServer(
+  data: V2Data,
+  clientActivity?: () => () => void,
+  health?: FactoryHealth
+) {
   const app = Fastify({ bodyLimit: 20000 });
   app.addHook('onRequest', async (request, reply) => {
     if (!request.url.startsWith('/api/v2/')) return;
@@ -19,7 +25,15 @@ export function factoryServer(data: V2Data, clientActivity?: () => () => void) {
   app.register(async (instance) => {
     registerV2Routes(instance, data);
   });
-  app.get('/health', () => ({ status: 'ok' }));
+  app.get('/health', (_request, reply) => {
+    const checks = health?.();
+    if (!checks || checks.t3Mcp.state === 'ok') return { status: 'ok' };
+    // Persistent T3 MCP authentication failure stops launches and completion checks.
+    return reply.code(503).send({
+      status: 'degraded',
+      t3Mcp: { state: 'authentication-failing', since: new Date(checks.t3Mcp.since).toISOString() },
+    });
+  });
   serveAssets(app);
   return app;
 }

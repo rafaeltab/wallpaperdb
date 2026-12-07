@@ -1,13 +1,14 @@
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
 import { z } from 'zod';
 import { command } from '../../platform/index.js';
 import type { T3Observations } from './observations.js';
+import { MissingMcpAuthorization, type McpAuthorization } from './mcp-credential.js';
+
+export { MissingMcpAuthorization };
 interface Configuration {
   binary: string;
   project: string;
   mcpEndpoint?: string;
-  mcpAuthorizationFile?: string;
+  mcpAuthorization?: McpAuthorization;
   observations?: T3Observations;
 }
 export async function mcpCall(
@@ -25,38 +26,42 @@ export async function mcpCall(
     if (tool === 't3_thread_configure') return config.observations.configuration(threadId);
     return config.observations.links(threadId);
   }
-  const { endpoint, authorization } = await mcpAuthorization(config, signal);
-  const raw = await command(
-    config.binary,
-    ['acp-mcp-call', tool, JSON.stringify(args)],
-    config.project,
-    signal,
-    {
-      T3_ACP_MCP_ENDPOINT: endpoint,
+  if (!config.mcpEndpoint || !config.mcpAuthorization)
+    throw new MissingMcpAuthorization('Structured T3 MCP requires an endpoint and authorization');
+  const credential = config.mcpAuthorization;
+  const call = (authorization: string) =>
+    command(config.binary, ['acp-mcp-call', tool, JSON.stringify(args)], config.project, signal, {
+      T3_ACP_MCP_ENDPOINT: config.mcpEndpoint,
       T3_ACP_MCP_AUTHORIZATION: authorization,
+    });
+  const authorization = await credential.current(signal);
+  let raw: string;
+  try {
+    raw = await call(authorization);
+  } catch (error) {
+    if (mcpHttpStatus(error) !== '401') throw error;
+    // A revoked or expired session recovers through one reissue before the call fails.
+    const replacement = await credential.rejected(authorization, signal).catch(() => undefined);
+    if (!replacement) {
+      credential.observed(false);
+      throw error;
     }
-  );
+    try {
+      raw = await call(replacement);
+    } catch (retry) {
+      if (mcpHttpStatus(retry) === '401') credential.observed(false);
+      throw retry;
+    }
+  }
+  credential.observed(true);
   return mcpResult(raw);
 }
-export class MissingMcpAuthorization extends Error {}
 
-async function mcpAuthorization(config: Configuration, signal?: AbortSignal) {
-  if (!config.mcpEndpoint || !config.mcpAuthorizationFile)
-    throw new MissingMcpAuthorization(
-      'Structured T3 MCP requires an endpoint and authorization file'
-    );
-  signal?.throwIfAborted();
-  // Check the opened handle. A pipe at this path must not wait for a writer.
-  const file = await open(config.mcpAuthorizationFile, constants.O_RDONLY | constants.O_NONBLOCK);
-  try {
-    if (!(await file.stat()).isFile())
-      throw new MissingMcpAuthorization('T3 MCP authorization must be a regular file');
-    const authorization = (await file.readFile({ encoding: 'utf8', signal })).trim();
-    if (!authorization) throw new MissingMcpAuthorization('T3 MCP authorization file is empty');
-    return { endpoint: config.mcpEndpoint, authorization };
-  } finally {
-    await file.close();
-  }
+export function mcpHttpStatus(error: unknown) {
+  const stderr = error instanceof Error && 'stderr' in error ? error.stderr : undefined;
+  return typeof stderr === 'string'
+    ? /T3 Code MCP endpoint responded with HTTP (\d{3})\./.exec(stderr)?.[1]
+    : undefined;
 }
 function mcpResult(raw: string) {
   const envelope = z

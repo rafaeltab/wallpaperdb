@@ -5,7 +5,13 @@ import { execFileSync } from 'node:child_process';
 import { Effect, Layer } from 'effect';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { t3CiRepair, t3Execution, t3Observations, t3Restacker } from '../src/adapters/t3/index.js';
+import {
+  fileMcpAuthorization,
+  t3CiRepair,
+  t3Execution,
+  t3Observations,
+  t3Restacker,
+} from '../src/adapters/t3/index.js';
 import { fileStore, sqliteObservationCheckpoints } from '../src/adapters/store/index.js';
 import {
   Execution,
@@ -274,7 +280,7 @@ async function retainedWorkerDuringOutage(
     project: git.repository,
     projectId: 'project',
     mcpEndpoint: 'http://must-not-call.invalid/mcp',
-    mcpAuthorizationFile: '/must-not-read-mcp-credential',
+    mcpAuthorization: fileMcpAuthorization('/must-not-read-mcp-credential'),
   });
   const intent: Intent = {
     id: 'retained',

@@ -25,7 +25,7 @@ class ColdIntegrationSequencer extends BaseSequencer {
   }
 }
 
-function coldRunEligible(config: ResolvedConfig, resultsPath: string | undefined, files: number) {
+function coldRunEligible(config: ResolvedConfig, resultsPath: string | null, files: number) {
   return coldWorkerProfile(config) && uncachedQueueHasTail(resultsPath, files, config.maxWorkers);
 }
 
@@ -45,7 +45,7 @@ function hasEntries(selection: { readonly length: number } | undefined) {
   return Boolean(selection?.length);
 }
 
-function uncachedQueueHasTail(resultsPath: string | undefined, files: number, workers: number) {
+function uncachedQueueHasTail(resultsPath: string | null, files: number, workers: number) {
   return !(resultsPath && existsSync(resultsPath)) && files > workers;
 }
 

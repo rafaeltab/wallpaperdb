@@ -1,6 +1,6 @@
 import { retryAction, retryStage } from './retry.js';
 import { retireLandedExecution } from './landing.js';
-import { attemptIntent, matchesRestart, restartAction } from './restart.js';
+import { attemptIndex, attemptIntent, matchesRestart, restartAction } from './restart.js';
 import { Effect, Layer, Random, Option } from 'effect';
 import {
   reconcileStages,
@@ -296,14 +296,14 @@ export const JobLive = Layer.effect(
                 status.controlRevision = retirement.revision;
               }
             }
-            return undefined;
+            return status;
           });
         const observeExecution = (before: Control) =>
           Effect.gen(function* () {
-            const restart = before.restart?.index ?? 0;
-            const activeIntent = attemptIntent(intent, restart);
+            const attempt = attemptIndex(before);
+            const activeIntent = attemptIntent(intent, attempt);
             const latestStage = yield* currentStage(store);
-            const owningStage = latestStage && latestStage.index >= restart ? latestStage : null;
+            const owningStage = latestStage && latestStage.index >= attempt ? latestStage : null;
             const observation = yield* execution.observe(activeIntent, owningStage ?? undefined);
             executionKnown = observation.kind === 'found';
             yield* retainQuestionClosure(store, observation);
@@ -346,8 +346,7 @@ export const JobLive = Layer.effect(
         ) =>
           Effect.gen(function* () {
             const control = yield* store.readControl();
-            if ((control.restart?.index ?? 0) !== (before.restart?.index ?? 0))
-              return 'reobserve' as const;
+            if (attemptIndex(control) !== attemptIndex(before)) return 'reobserve' as const;
             if (control.released) return releasedStatus(intent, control, yield* time.now());
             const stage = yield* currentStage(store);
             if (control.retirement)
@@ -364,7 +363,7 @@ export const JobLive = Layer.effect(
               observation,
               delivery
             );
-            const landing = yield* applyObservedLanding(
+            return yield* applyObservedLanding(
               status,
               activeIntent,
               stage,
@@ -373,7 +372,6 @@ export const JobLive = Layer.effect(
               before,
               control
             );
-            return landing === 'reobserve' ? landing : status;
           });
         return yield* Effect.gen(function* () {
           const before = yield* store.readControl();

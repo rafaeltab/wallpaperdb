@@ -1,8 +1,13 @@
 import { Deferred, Effect } from 'effect';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { completionFixture as fixture } from './fixtures/completion.js';
 import { controlledStore } from './fixtures/store.js';
-import { type JobStore, type StageRequest, Unavailable } from '../src/capabilities/job/index.js';
+import {
+  type Control,
+  type JobStore,
+  type StageRequest,
+  Unavailable,
+} from '../src/capabilities/job/index.js';
 import { requireFixture } from './fixtures/required.js';
 
 it('claims and sends the retained winner after competing publication stage saves', async () => {
@@ -1050,4 +1055,101 @@ it('retains canonical job identity and the retry branch across retired status po
   } finally {
     await f.close();
   }
+});
+
+describe('control committed concurrently with an observation', () => {
+  const concurrently = (store: JobStore, change: (control: Control) => Partial<Control>) =>
+    Effect.flatMap(store.readControl(), (control) =>
+      store.saveControl({ ...control, ...change(control), revision: control.revision + 1 })
+    );
+
+  it('observes the new attempt when a restart commits during observation', async () => {
+    const f = await fixture();
+    try {
+      const original = await f.status();
+      if (original.kind !== 'job') throw new Error('Missing job');
+      f.state({
+        idle: true,
+        afterInspection: concurrently(f.store, () => ({ restart: { index: 1 } })),
+      });
+      expect(await f.status()).toMatchObject({
+        intent: { branch: `${original.intent.branch}-retry-1` },
+      });
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('reports the released attempt when a handback commits during observation', async () => {
+    const f = await fixture();
+    try {
+      f.state({ idle: true, afterInspection: concurrently(f.store, () => ({ released: true })) });
+      expect(await f.status()).toMatchObject({
+        execution: { kind: 'absent' },
+        delivery: {
+          activity: 'dependency-handback',
+          active: false,
+          progress: 'Attempt released; retained for history only.',
+        },
+      });
+      expect(f.releases).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('reports the retry attempt retired by another observer without releasing again', async () => {
+    const f = await fixture();
+    try {
+      const original = await f.status();
+      if (original.kind !== 'job') throw new Error('Missing job');
+      await Effect.runPromise(concurrently(f.store, () => ({ restart: { index: 1 } })));
+      f.state({
+        idle: true,
+        afterInspection: concurrently(f.store, () => ({
+          retirement: {
+            publication: {
+              url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
+              commit: 'b'.repeat(40),
+              base: 'a'.repeat(40),
+            },
+            execution: { threadId: 'owner', status: 'completed' },
+          },
+        })),
+      });
+      expect(await f.status()).toMatchObject({
+        intent: { id: original.intent.id, branch: `${original.intent.branch}-retry-1` },
+        delivery: { landed: true, active: false },
+      });
+      expect(f.releases).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('observes again when its landing retirement loses to a concurrent writer', async () => {
+    const store = controlledStore();
+    let lost = false;
+    const f = await fixture(3, {
+      ...store,
+      saveControl: (control, stage) =>
+        control.retirement && !lost
+          ? store.saveControl(control, stage).pipe(
+              Effect.map(() => {
+                // The retirement commits, but as another writer's: this save reports a loss.
+                lost = true;
+                return false;
+              })
+            )
+          : store.saveControl(control, stage),
+    });
+    try {
+      f.state({ observationStatus: 'completed', landed: true, inspectFailed: true });
+      expect(await f.status()).toMatchObject({ delivery: { landed: true, active: false } });
+      expect(lost).toBe(true);
+      expect(f.releases).toEqual([757]);
+    } finally {
+      await f.close();
+    }
+  });
 });

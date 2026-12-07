@@ -13,6 +13,11 @@ import type {
   StageRequest,
 } from './contract.js';
 
+/** Index of the attempt that currently holds authority; the initial attempt is 0. */
+export function attemptIndex(control: Pick<Control, 'restart'>): number {
+  return control.restart?.index ?? 0;
+}
+
 export function attemptIntent(intent: Intent, index: number): Intent {
   return index === 0
     ? intent
@@ -39,7 +44,7 @@ export function restartAction(
     if (!(yield* associateStage(store, evidence, stage))) return undefined;
     return {
       index: stage.index,
-      attempt: control.restart?.index ?? 0,
+      attempt: attemptIndex(control),
       revision: control.revision,
       threadId: observed.threadId,
       runId: observed.run.id,

@@ -17,7 +17,7 @@ Run repository tasks through [Make](Makefile).
 
 ## Agent skills
 
-For skill installation, updates, or moves, follow the [skill layout](.agents/skills/README.md).
+For skill installation, updates, or moves, follow the [skill layout](.agents/skills/README.md) and update the [Claude Code links](docs/agents/claude-code.md).
 
 ### Task scope
 

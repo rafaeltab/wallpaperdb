@@ -17,3 +17,12 @@ export const drivenAdapterIntegrationTests = {
 export const functionalDetailTests = {
   tags: ["scope/detail", "boundary/unit", "type/functional", examples],
 };
+
+export const serviceCompositionTests = {
+  tags: [
+    "scope/service-composition",
+    "boundary/integration",
+    "type/functional",
+    examples,
+  ],
+};

@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { OpenSearchContainer, type StartedOpenSearchContainer } from '@wallpaperdb/testcontainers';
@@ -24,9 +25,16 @@ export default async function setup(project: TestProject) {
     }
     return started;
   };
+  const pending = Symbol('pending');
   const server = createServer((_request, response) => {
-    start().then(
+    // Answer within seconds so a slow pull never meets a client response timeout.
+    Promise.race([start(), delay(5_000, pending)]).then(
       (container) => {
+        if (container === pending) {
+          response.statusCode = 202;
+          response.end();
+          return;
+        }
         response.setHeader('content-type', 'application/json');
         response.end(
           JSON.stringify({

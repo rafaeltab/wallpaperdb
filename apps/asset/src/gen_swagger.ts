@@ -2,7 +2,9 @@ import { writeFile } from 'node:fs/promises';
 import { Effect, Layer } from 'effect';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import { AssetDelivery } from './capabilities/delivery/index.js';
+import { Inspection } from './capabilities/inspection/index.js';
 import { createHttpApp } from './http/index.js';
+
 const services = Layer.merge(
   availabilityLayer.pipe(
     Layer.provide(
@@ -17,8 +19,10 @@ const services = Layer.merge(
     picture: () => Effect.succeed({ _tag: 'NotFound' }),
   })
 );
-import { Sources } from './capabilities/sources/index.js';
+
 import { AuthorAuthentication } from './adapters/authors/index.js';
+import { Sources } from './capabilities/sources/index.js';
+
 const sourceServices = Layer.merge(
   Layer.succeed(AuthorAuthentication, { verify: () => Effect.succeed(null) }),
   Layer.succeed(Sources, {
@@ -34,8 +38,14 @@ const sourceServices = Layer.merge(
     original: () => Effect.die('Documentation only'),
   })
 );
+const inspectionServices = Layer.succeed(Inspection, {
+  metadata: () => Effect.die('Documentation only'),
+  capabilities: () => Effect.die('Documentation only'),
+  run: () => Effect.die('Documentation only'),
+});
 const app = await createHttpApp({ nodeEnv: 'development', port: 3003 }, services, {
   sourceServices,
+  inspectionServices,
 });
 try {
   await writeFile('swagger.json', JSON.stringify(app.swagger(), null, 2));

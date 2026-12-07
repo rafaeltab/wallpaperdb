@@ -303,6 +303,615 @@
         }
       }
     },
+    "/assets/{assetId}/capabilities": {
+      "get": {
+        "summary": "Read the complete Asset capability snapshot without reading image bytes",
+        "tags": ["Delivery"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "assetId",
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Complete joint capabilities and native coverage; never Source inventory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "assetId": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$",
+                      "description": "Delivery revision; 0 only for an Asset that has never accepted a Source."
+                    },
+                    "terminal": {
+                      "type": "boolean"
+                    },
+                    "nativeCoverage": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "width": {
+                            "type": "integer"
+                          },
+                          "height": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": ["width", "height"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "limits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "maxWidth": {
+                            "type": "integer"
+                          },
+                          "maxHeight": {
+                            "type": "integer"
+                          },
+                          "maxPixels": {
+                            "type": "integer"
+                          },
+                          "fits": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": ["inside", "contain", "cover", "fill"]
+                            }
+                          }
+                        },
+                        "required": ["maxWidth", "maxHeight", "maxPixels", "fits"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "capabilities": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": ["qualified", "original-only"],
+                            "description": "Original-only rows offer exact Source bytes at their native size."
+                          },
+                          "format": {
+                            "type": "string",
+                            "enum": ["jpg", "png", "webp", "avif", "gif"]
+                          },
+                          "range": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["sdr", "hdr"]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Null is an explicit unknown."
+                          },
+                          "gamut": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["srgb", "p3", "rec2020"]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Primaries only, not a transfer encoding. Null is unknown."
+                          },
+                          "depth": {
+                            "anyOf": [
+                              {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["single"]
+                                      },
+                                      "bits": {
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": ["kind", "bits"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["gain-map"]
+                                      },
+                                      "baseBits": {
+                                        "type": "integer"
+                                      },
+                                      "mapBits": {
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": ["kind", "baseBits", "mapBits"],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Coded sample depth. Null is unknown."
+                          },
+                          "alpha": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["opaque", "binary", "fractional"]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Null is unknown."
+                          },
+                          "motion": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["static", "animated"]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "coverage": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "nativeIndex": {
+                                  "type": "integer"
+                                },
+                                "limitsIndex": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": ["nativeIndex", "limitsIndex"],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "format",
+                          "range",
+                          "gamut",
+                          "depth",
+                          "alpha",
+                          "motion",
+                          "coverage"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "assetId",
+                    "revision",
+                    "terminal",
+                    "nativeCoverage",
+                    "limits",
+                    "capabilities"
+                  ],
+                  "additionalProperties": false,
+                  "description": "Complete joint capabilities and native coverage; never Source inventory."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Processing unavailable (with Retry-After)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "schema": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/assets/{assetId}/metadata": {
+      "get": {
+        "summary": "Read Default Source reference facts and current capabilities without bytes",
+        "tags": ["Delivery"],
+        "description": "Readiness concerns only the Default Source. Other ready Sources may still satisfy delivery while this read is pending or failed.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "assetId",
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "assetId": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "readiness": {
+                      "type": "string",
+                      "enum": ["ready", "original-only"],
+                      "description": "Original-only: an unknown fact prevents transformations of the Default Source."
+                    },
+                    "width": {
+                      "type": "integer",
+                      "description": "Displayed width of the Default Source."
+                    },
+                    "height": {
+                      "type": "integer",
+                      "description": "Displayed height of the Default Source."
+                    },
+                    "format": {
+                      "type": "string",
+                      "enum": ["jpg", "png", "webp", "avif", "gif"]
+                    },
+                    "range": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["sdr", "hdr"]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Null is an explicit unknown."
+                    },
+                    "gamut": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["srgb", "p3", "rec2020"]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Primaries only, not a transfer encoding. Null is unknown."
+                    },
+                    "depth": {
+                      "anyOf": [
+                        {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["single"]
+                                },
+                                "bits": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": ["kind", "bits"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["gain-map"]
+                                },
+                                "baseBits": {
+                                  "type": "integer"
+                                },
+                                "mapBits": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": ["kind", "baseBits", "mapBits"],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Coded sample depth. Null is unknown."
+                    },
+                    "alpha": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": ["opaque", "binary", "fractional"]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Null is unknown."
+                    },
+                    "motion": {
+                      "type": "string",
+                      "enum": ["static", "animated"]
+                    },
+                    "capabilities": {
+                      "type": "object",
+                      "properties": {
+                        "assetId": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]*)$",
+                          "description": "Delivery revision; 0 only for an Asset that has never accepted a Source."
+                        },
+                        "terminal": {
+                          "type": "boolean"
+                        },
+                        "nativeCoverage": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "width": {
+                                "type": "integer"
+                              },
+                              "height": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": ["width", "height"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "limits": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "maxWidth": {
+                                "type": "integer"
+                              },
+                              "maxHeight": {
+                                "type": "integer"
+                              },
+                              "maxPixels": {
+                                "type": "integer"
+                              },
+                              "fits": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": ["inside", "contain", "cover", "fill"]
+                                }
+                              }
+                            },
+                            "required": ["maxWidth", "maxHeight", "maxPixels", "fits"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "capabilities": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": ["qualified", "original-only"],
+                                "description": "Original-only rows offer exact Source bytes at their native size."
+                              },
+                              "format": {
+                                "$ref": "#/properties/format"
+                              },
+                              "range": {
+                                "$ref": "#/properties/range"
+                              },
+                              "gamut": {
+                                "$ref": "#/properties/gamut"
+                              },
+                              "depth": {
+                                "$ref": "#/properties/depth"
+                              },
+                              "alpha": {
+                                "$ref": "#/properties/alpha"
+                              },
+                              "motion": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": ["static", "animated"]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "coverage": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "nativeIndex": {
+                                      "type": "integer"
+                                    },
+                                    "limitsIndex": {
+                                      "anyOf": [
+                                        {
+                                          "type": "integer"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": ["nativeIndex", "limitsIndex"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "format",
+                              "range",
+                              "gamut",
+                              "depth",
+                              "alpha",
+                              "motion",
+                              "coverage"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "assetId",
+                        "revision",
+                        "terminal",
+                        "nativeCoverage",
+                        "limits",
+                        "capabilities"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Complete joint capabilities and native coverage; never Source inventory."
+                    }
+                  },
+                  "required": [
+                    "assetId",
+                    "revision",
+                    "readiness",
+                    "width",
+                    "height",
+                    "format",
+                    "range",
+                    "gamut",
+                    "depth",
+                    "alpha",
+                    "motion",
+                    "capabilities"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Source uninspectable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Inspection failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Source inspection is pending (metadata-pending), or a dependency is temporarily unavailable (processing-unavailable)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "schema": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/asset-types/{type}/policy": {
       "get": {
         "tags": ["Sources"],

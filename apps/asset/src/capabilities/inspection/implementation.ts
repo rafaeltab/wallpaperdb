@@ -1,0 +1,78 @@
+import { Clock, Effect, Layer } from 'effect';
+import {
+  Inspection,
+  InspectionStore,
+  SupplementaryInspector,
+  type MetadataOutcome,
+} from './contract.js';
+import { capabilitySnapshot, completelyKnown, sourceCharacteristics } from './snapshot.js';
+
+/** Retry hints stay within one short polling interval and never claim a terminal outcome. */
+const maxRetryAfterSeconds = 30;
+
+export const inspectionLayer = Layer.effect(
+  Inspection,
+  Effect.gen(function* () {
+    const store = yield* InspectionStore;
+    const inspector = yield* SupplementaryInspector;
+    return Inspection.of({
+      capabilities: Effect.fn('asset.inspection.capabilities')(function* (assetId) {
+        const asset = yield* store.describe(assetId);
+        return asset
+          ? ({ kind: 'capabilities', snapshot: capabilitySnapshot(asset) } as const)
+          : ({ kind: 'unavailable' } as const);
+      }),
+      metadata: Effect.fn('asset.inspection.metadata')(function* (assetId) {
+        const asset = yield* store.describe(assetId);
+        const source = asset?.sources.find((s) => s.sourceId === asset.defaultSourceId);
+        if (!asset || !source) return { kind: 'unavailable' } as const;
+        const { inspection } = source;
+        if (!inspection.facts) {
+          if (inspection.status === 'uninspectable') return { kind: 'uninspectable' } as const;
+          if (inspection.status === 'failed') return { kind: 'failed' } as const;
+          const now = yield* Clock.currentTimeMillis;
+          const remaining = inspection.retryAt ? Date.parse(inspection.retryAt) - now : 0;
+          return {
+            kind: 'pending',
+            retryAfterSeconds: Math.min(
+              maxRetryAfterSeconds,
+              Math.max(1, Math.ceil(remaining / 1000))
+            ),
+          } satisfies MetadataOutcome;
+        }
+        const characteristics = sourceCharacteristics(source.facts, inspection.facts);
+        return {
+          kind: 'metadata',
+          metadata: {
+            assetId,
+            revision: asset.deliveryRevision,
+            readiness: completelyKnown(characteristics) ? 'ready' : 'original-only',
+            width: source.facts.width,
+            height: source.facts.height,
+            ...characteristics,
+            motion: source.facts.animation ? 'animated' : 'static',
+            capabilities: capabilitySnapshot(asset),
+          },
+        } satisfies MetadataOutcome;
+      }),
+      run: Effect.fn('asset.inspection.run')(function* (limit) {
+        let completed = 0,
+          failed = 0;
+        for (const work of yield* store.claim(Math.max(1, Math.min(100, Math.floor(limit))))) {
+          const outcome = yield* inspector.inspect(work).pipe(
+            Effect.map((outcome) => ({ outcome })),
+            Effect.catch(() => Effect.succeed(undefined))
+          );
+          if (outcome) {
+            yield* store.completed(work, outcome.outcome);
+            completed++;
+          } else {
+            yield* store.failed(work);
+            failed++;
+          }
+        }
+        return { completed, failed };
+      }),
+    });
+  })
+);

@@ -1,0 +1,22 @@
+export {
+  Inspection,
+  InspectionFailure,
+  InspectionStore,
+  SupplementaryInspector,
+  type CapabilitiesOutcome,
+  type CapabilityFormat,
+  type CapabilitySnapshot,
+  type DefaultMetadata,
+  type InspectedAsset,
+  type InspectionAlert,
+  type InspectionOutcome,
+  type InspectionPort,
+  type InspectionStorePort,
+  type InspectionWork,
+  type MetadataOutcome,
+  type SourceDepth,
+  type SourceInspection,
+  type SupplementaryFacts,
+  type SupplementaryInspectorPort,
+} from './contract.js';
+export { inspectionLayer } from './implementation.js';

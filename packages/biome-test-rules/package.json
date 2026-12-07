@@ -7,13 +7,14 @@
 		"./config": "./test-correctness.json"
 	},
 	"scripts": {
-		"coverage": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:coverage --workspace \"$PWD\" coverage/workspace coverage/unit/coverage-final.json",
+		"coverage": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:coverage --workspace \"$PWD\" coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
 		"crap": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:crap --workspace \"$PWD\" report",
 		"check-crap": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:crap --workspace \"$PWD\" check",
 		"format": "biome format --write .",
 		"format:check": "biome format .",
 		"lint": "biome lint --error-on-warnings .",
-		"test:unit": "vitest run",
+		"test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+		"test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
 		"check-types": "tsc --noEmit"
 	},
 	"devDependencies": {

@@ -13,14 +13,15 @@
 		"wallpaperdb-check-architecture": "./check-architecture.ts"
 	},
 	"scripts": {
-		"coverage": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:coverage --workspace \"$PWD\" coverage/workspace coverage/unit/coverage-final.json",
+		"coverage": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:coverage --workspace \"$PWD\" coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
 		"format": "biome format --write .",
 		"format:check": "biome format .",
 		"lint": "biome lint --error-on-warnings .",
 		"test:docker-queue": "cd .. && scripts/node_modules/.bin/vitest run scripts/docker-validation.test.ts",
 		"ci:readme-links": "pnpm install --filter @wallpaperdb/scripts --frozen-lockfile --ignore-scripts && node check-readme-links.ts",
 		"test:toolchain": "cd .. && scripts/node_modules/.bin/vitest run scripts/toolchain.test.ts",
-		"test:unit": "cd .. && scripts/node_modules/.bin/vitest run",
+		"test:unit": "cd .. && scripts/node_modules/.bin/vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=scripts/coverage/unit",
+		"test:integration": "cd .. && scripts/node_modules/.bin/vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=scripts/coverage/integration",
 		"test:mutation": "node mutation.ts",
 		"check-types": "tsc --project tsconfig.json && tsc --project tsconfig.external.json",
 		"format:files": "biome format --write",

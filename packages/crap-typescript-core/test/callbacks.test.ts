@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { parseFileMethods } from "../src/index.js";
 import { createTempDir, disposeTempDir } from "./testUtils.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
 const tempDirs: string[] = [];
 
@@ -21,7 +22,7 @@ async function parseSource(source: string) {
   return parseFileMethods(filePath);
 }
 
-describe("callback discovery", () => {
+describe("callback discovery", functionalDetailTests, () => {
   it("measures an ordinary callback with its own name and source ranges", async () => {
     const methods = await parseSource(`values.map((value: number) => value > 0 ? value * 2 : 0);`);
 

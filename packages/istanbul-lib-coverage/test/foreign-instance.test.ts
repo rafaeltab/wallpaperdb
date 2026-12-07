@@ -4,6 +4,7 @@ import { CoverageMap } from "../src/coverage-map.js";
 import { CoverageSummary } from "../src/coverage-summary.js";
 import { FileCoverage } from "../src/file-coverage.js";
 import * as index from "../src/index.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
 // Load second, independent copies of the modules. This simulates a duplicate
 // install of `@vitest/istanbul-lib-coverage`, where objects created by one copy
@@ -22,7 +23,7 @@ const foreign = {
     .FileCoverage,
 };
 
-describe("instances from a duplicate copy of the package", () => {
+describe("instances from a duplicate copy of the package", functionalDetailTests, () => {
   it("test setup produces distinct classes", () => {
     expect(foreign.CoverageMap).not.toBe(CoverageMap);
     expect(foreign.CoverageSummary).not.toBe(CoverageSummary);

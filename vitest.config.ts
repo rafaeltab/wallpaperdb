@@ -13,7 +13,7 @@ export default defineNativeConfig({
 			enabled: true,
 			include: ["scripts/*.{ts,mts}", "scripts/lib/**/*.{ts,mts}"],
 			exclude: ["scripts/**/*.test.ts"],
-			reportsDirectory: "scripts/coverage/unit",
+			reportsDirectory: "scripts/coverage/all",
 			autoAttachSubprocess: true,
 		},
 	},

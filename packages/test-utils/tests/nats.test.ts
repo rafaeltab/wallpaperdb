@@ -6,10 +6,11 @@ import {
   DockerTesterBuilder,
   NatsTesterBuilder,
 } from '../src/index.js';
+import { drivenAdapterIntegrationTests, functionalDetailTests } from './helpers/tags.js';
 
 const docker = new Docker();
 
-describe('NatsTesterBuilder', { concurrent: true }, () => {
+describe('NatsTesterBuilder', { ...drivenAdapterIntegrationTests, concurrent: true }, () => {
   it('should create a container', async () => {
     const Tester = createDefaultTesterBuilder()
       .with(DockerTesterBuilder)
@@ -349,7 +350,9 @@ describe('NatsTesterBuilder', { concurrent: true }, () => {
       if (!destroyed) await tester.destroy();
     }
   });
+});
 
+describe('NatsTesterBuilder before setup', functionalDetailTests, () => {
   it('should have undefined config before setup', () => {
     const Tester = createDefaultTesterBuilder()
       .with(DockerTesterBuilder)

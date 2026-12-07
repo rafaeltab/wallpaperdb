@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { serviceCompositionTests, functionalDetailTests } from "./test-tags.ts";
 
 const capture = fileURLToPath(
 	new URL("ci-performance/capture.ts", import.meta.url),
@@ -71,7 +72,10 @@ function runVitestFixture(directory: string, tests: string) {
 	mkdirSync(testDirectory, { recursive: true });
 	writeFileSync(
 		join(testDirectory, "example.test.ts"),
-		`import { expect, test } from ${JSON.stringify(import.meta.resolve("vitest"))};
+		// Module tags classify fixture tests for the shared glossary tag policy.
+		// Split the marker so Vitest does not apply these tags to this file.
+		`${["scope/detail", "boundary/unit"].map((tag) => `// @${"module-tag"} ${tag}`).join("\n")}
+import { expect, test } from ${JSON.stringify(import.meta.resolve("vitest"))};
 ${tests}`,
 	);
 	return spawnSync(
@@ -99,45 +103,49 @@ ${tests}`,
 	);
 }
 
-it("keeps normal Vitest output and records the tests that actually ran", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
-	try {
-		const started = Date.now();
-		const result = runVitestFixture(
-			directory,
-			`
+it(
+	"keeps normal Vitest output and records the tests that actually ran",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
+		try {
+			const started = Date.now();
+			const result = runVitestFixture(
+				directory,
+				`
 test("passes", () => expect(true).toBe(true));
 let attempts = 0;
 test("retries", { retry: 1 }, () => expect(++attempts).toBe(2));
 test("fails", () => expect(false).toBe(true));
 test.skip("never ran", () => {});
 `,
-		);
-		expect(result.status, result.stderr).toBe(1);
-		expect(result.stdout).toMatch(/1 failed/);
-		const { files } = await finishTestFixture(directory);
-		expect(files["manifest.json"].sources["vitest-tests.jsonl"]).toBe(
-			"available",
-		);
-		const events = files["vitest-tests.jsonl"];
-		expect(events).toMatchObject([
-			{ title: "passes", outcome: "passed", retry_count: 0 },
-			{ title: "retries", outcome: "passed", retry_count: 1 },
-			{ title: "fails", outcome: "failed", retry_count: 0 },
-		]);
-		for (const event of events) {
-			expect(event.file).toBe("scripts/example.test.ts");
-			expect(event.worker).toBeGreaterThan(0);
-			expect(event.duration_ms).toBeGreaterThan(0);
-			expect(event.start_ms).toBeGreaterThanOrEqual(started);
-			expect(event.start_ms + event.duration_ms).toBeLessThanOrEqual(
-				Date.now(),
 			);
+			expect(result.status, result.stderr).toBe(1);
+			expect(result.stdout).toMatch(/1 failed/);
+			const { files } = await finishTestFixture(directory);
+			expect(files["manifest.json"].sources["vitest-tests.jsonl"]).toBe(
+				"available",
+			);
+			const events = files["vitest-tests.jsonl"];
+			expect(events).toMatchObject([
+				{ title: "passes", outcome: "passed", retry_count: 0 },
+				{ title: "retries", outcome: "passed", retry_count: 1 },
+				{ title: "fails", outcome: "failed", retry_count: 0 },
+			]);
+			for (const event of events) {
+				expect(event.file).toBe("scripts/example.test.ts");
+				expect(event.worker).toBeGreaterThan(0);
+				expect(event.duration_ms).toBeGreaterThan(0);
+				expect(event.start_ms).toBeGreaterThanOrEqual(started);
+				expect(event.start_ms + event.duration_ms).toBeLessThanOrEqual(
+					Date.now(),
+				);
+			}
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
 		}
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
+	},
+);
 
 it.each([
 	{
@@ -153,6 +161,7 @@ it.each([
 	},
 ])(
 	"keeps earlier Vitest rows when $scenario in a later invocation",
+	serviceCompositionTests,
 	async ({ fixture, error }) => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
 		try {
@@ -250,89 +259,92 @@ async function finishWithJobApi(
 	}
 }
 
-it("archives Docker build and layer timings even when a build fails", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	const started = "2026-12-03T17:00:04.100Z";
-	const completed = "2026-12-03T17:00:04.300Z";
-	const old = {
-		ref: "default/default/old-build",
-		created_at: "2026-12-03T16:59:59Z",
-		status: "Completed",
-	};
-	const success = {
-		ref: "default/default/asset-build",
-		name: "apps/asset/Dockerfile.dev (testing)",
-		created_at: "2026-12-03T17:00:04Z",
-		completed_at: "2026-12-03T17:00:05Z",
-		status: "Completed",
-		total_steps: 2,
-		completed_steps: 2,
-		cached_steps: 1,
-	};
-	const failure = {
-		ref: "default/default/web-build",
-		name: "apps/web/Dockerfile.dev (testing)",
-		created_at: "2026-12-03T17:00:05Z",
-		completed_at: "2026-12-03T17:00:06Z",
-		status: "Error",
-		total_steps: 2,
-		completed_steps: 1,
-		cached_steps: 0,
-	};
-	try {
-		writeFileSync(
-			join(directory, ".start.json"),
-			JSON.stringify({
-				clock: { timestamp: "2026-12-03T17:00:00.001Z", monotonic_us: 123 },
-				profile: "full",
-			}),
-		);
-		writeFileSync(join(directory, ".sampler-stopped"), "");
-		writeFileSync(
-			join(directory, "history"),
-			[old, success, failure]
-				.map((record) => JSON.stringify(record))
-				.join("\n"),
-		);
-		writeFileSync(
-			join(directory, "asset-build"),
-			[
-				{
+it(
+	"archives Docker build and layer timings even when a build fails",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		const started = "2026-12-03T17:00:04.100Z";
+		const completed = "2026-12-03T17:00:04.300Z";
+		const old = {
+			ref: "default/default/old-build",
+			created_at: "2026-12-03T16:59:59Z",
+			status: "Completed",
+		};
+		const success = {
+			ref: "default/default/asset-build",
+			name: "apps/asset/Dockerfile.dev (testing)",
+			created_at: "2026-12-03T17:00:04Z",
+			completed_at: "2026-12-03T17:00:05Z",
+			status: "Completed",
+			total_steps: 2,
+			completed_steps: 2,
+			cached_steps: 1,
+		};
+		const failure = {
+			ref: "default/default/web-build",
+			name: "apps/web/Dockerfile.dev (testing)",
+			created_at: "2026-12-03T17:00:05Z",
+			completed_at: "2026-12-03T17:00:06Z",
+			status: "Error",
+			total_steps: 2,
+			completed_steps: 1,
+			cached_steps: 0,
+		};
+		try {
+			writeFileSync(
+				join(directory, ".start.json"),
+				JSON.stringify({
+					clock: { timestamp: "2026-12-03T17:00:00.001Z", monotonic_us: 123 },
+					profile: "full",
+				}),
+			);
+			writeFileSync(join(directory, ".sampler-stopped"), "");
+			writeFileSync(
+				join(directory, "history"),
+				[old, success, failure]
+					.map((record) => JSON.stringify(record))
+					.join("\n"),
+			);
+			writeFileSync(
+				join(directory, "asset-build"),
+				[
+					{
+						vertexes: [
+							{ digest: "sha256:cached", name: "COPY package.json .", started },
+							{
+								digest: "sha256:executed",
+								name: "RUN pnpm install",
+								started,
+								completed,
+							},
+						],
+					},
+					{
+						vertexes: [{ digest: "sha256:cached", completed, cached: true }],
+						logs: [{ data: "build output should not be archived" }],
+					},
+				]
+					.map((event) => JSON.stringify(event))
+					.join("\n"),
+			);
+			writeFileSync(
+				join(directory, "web-build"),
+				JSON.stringify({
 					vertexes: [
-						{ digest: "sha256:cached", name: "COPY package.json .", started },
 						{
-							digest: "sha256:executed",
-							name: "RUN pnpm install",
-							started,
-							completed,
+							digest: "sha256:failed",
+							name: "RUN exit 9",
+							started: "2026-12-03T17:00:05.001Z",
+							completed: "2026-12-03T17:00:05.005Z",
+							error: "process failed with secret-bearing error details",
 						},
 					],
-				},
-				{
-					vertexes: [{ digest: "sha256:cached", completed, cached: true }],
-					logs: [{ data: "build output should not be archived" }],
-				},
-			]
-				.map((event) => JSON.stringify(event))
-				.join("\n"),
-		);
-		writeFileSync(
-			join(directory, "web-build"),
-			JSON.stringify({
-				vertexes: [
-					{
-						digest: "sha256:failed",
-						name: "RUN exit 9",
-						started: "2026-12-03T17:00:05.001Z",
-						completed: "2026-12-03T17:00:05.005Z",
-						error: "process failed with secret-bearing error details",
-					},
-				],
-			}),
-		);
-		writeFileSync(
-			join(directory, "docker"),
-			`#!/bin/sh
+				}),
+			);
+			writeFileSync(
+				join(directory, "docker"),
+				`#!/bin/sh
 case "$3" in
   ls) cat "$DOCKER_FIXTURE/history" ;;
   logs)
@@ -343,478 +355,526 @@ case "$3" in
   *) exit 2 ;;
 esac
 `,
-			{ mode: 0o755 },
-		);
-		const { files } = await finishWithJobApi(
-			directory,
-			(response) => response.writeHead(404).end(),
-			{
-				CI_PERFORMANCE_CAPTURE_DIR: directory,
-				CAPTURE_DOCKER_BUILDS: "true",
-				CAPTURE_WORKLOAD_STATUS: "failure",
-				DOCKER_FIXTURE: directory,
-				PATH: `${directory}:${process.env.PATH}`,
-			},
-		);
-		expect(files["manifest.json"]).toMatchObject({
-			workload_status: "failure",
-			sources: { "docker-builds.json": "partial" },
-		});
-		expect(files["docker-builds.json"].builds).toEqual([
-			{
-				...success,
-				vertices: [
-					{
-						digest: "sha256:cached",
-						name: "COPY package.json .",
-						started_at: started,
-						completed_at: completed,
-						cached: true,
-						failed: false,
-					},
-					{
-						digest: "sha256:executed",
-						name: "RUN pnpm install",
-						started_at: started,
-						completed_at: completed,
-						cached: false,
-						failed: false,
-					},
-				],
-				vertices_status: "available",
-			},
-			{
-				...failure,
-				vertices: [
-					{
-						digest: "sha256:failed",
-						name: "RUN exit 9",
-						started_at: "2026-12-03T17:00:05.001Z",
-						completed_at: "2026-12-03T17:00:05.005Z",
-						cached: null,
-						failed: true,
-					},
-				],
-				vertices_status: "partial",
-			},
-		]);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-it("keeps runner data when the Docker builder has no available history", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	const metadata = { visible_vcpus: 4 };
-	try {
-		writeFileSync(
-			join(directory, ".start.json"),
-			JSON.stringify({
-				clock: { timestamp: "2026-12-03T17:00:00Z", monotonic_us: 123 },
-				profile: "full",
-			}),
-		);
-		writeFileSync(join(directory, ".sampler-stopped"), "");
-		writeFileSync(
-			join(directory, "runner-metadata.json"),
-			JSON.stringify(metadata),
-		);
-		writeFileSync(join(directory, "docker"), "#!/bin/sh\nexit 1\n", {
-			mode: 0o755,
-		});
-		const { files, stdout } = await finishWithJobApi(
-			directory,
-			(response) => response.writeHead(404).end(),
-			{
-				CI_PERFORMANCE_CAPTURE_DIR: directory,
-				CAPTURE_DOCKER_BUILDS: "true",
-				PATH: `${directory}:${process.env.PATH}`,
-			},
-		);
-		expect(stdout).toContain("No Docker build history was available");
-		expect(files["manifest.json"].sources["docker-builds.json"]).toBe(
-			"missing",
-		);
-		expect(files["docker-builds.json"]).toBeUndefined();
-		expect(files["runner-metadata.json"]).toEqual(metadata);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-it("keeps complete Turbo summaries and reports an interrupted summary after a failed workload", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	const summary = {
-		id: "turbo-run",
-		execution: {
-			startTime: 1796317203000,
-			endTime: 1796317206000,
-			exitCode: 1,
-		},
-		tasks: [
-			{
-				taskId: "@wallpaperdb/asset#build",
-				cache: { status: "HIT", source: "LOCAL", timeSaved: 400 },
-				execution: { startTime: 1796317203100, endTime: 1796317203101 },
-			},
-			{
-				taskId: "@wallpaperdb/asset#test:unit",
-				cache: { status: "MISS" },
-				execution: {
-					startTime: 1796317203200,
-					endTime: 1796317206000,
-					exitCode: 1,
+				{ mode: 0o755 },
+			);
+			const { files } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{
+					CI_PERFORMANCE_CAPTURE_DIR: directory,
+					CAPTURE_DOCKER_BUILDS: "true",
+					CAPTURE_WORKLOAD_STATUS: "failure",
+					DOCKER_FIXTURE: directory,
+					PATH: `${directory}:${process.env.PATH}`,
 				},
-			},
-		],
-	};
-	try {
-		const runs = join(directory, ".turbo", "runs");
-		mkdirSync(runs, { recursive: true });
-		writeFileSync(join(runs, "turbo-run.json"), JSON.stringify(summary));
-		writeFileSync(join(runs, "interrupted.json"), '{"tasks": [');
-		writeFileSync(
-			join(runs, "non-finite.json"),
-			'{"id":"non-finite","tasks":[],"execution":{"startTime":NaN}}',
-		);
-		writeFileSync(
-			join(runs, "too-deep.json"),
-			`{"tasks":${"[".repeat(10_000)}0${"]".repeat(10_000)}}`,
-		);
-		const { files, stdout } = await finishWithJobApi(
-			directory,
-			(response) => response.writeHead(404).end(),
-			{
-				GITHUB_WORKSPACE: directory,
-				CAPTURE_TURBO_SUMMARIES: "true",
-				CAPTURE_WORKLOAD_STATUS: "failure",
-			},
-		);
-		expect(stdout).toContain("Could not read a Turbo run summary");
-		expect(files["manifest.json"]).toMatchObject({
-			workload_status: "failure",
-			sources: { "turbo-runs.json": "partial" },
-		});
-		expect(files["turbo-runs.json"]).toEqual({ runs: [summary] });
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
+			);
+			expect(files["manifest.json"]).toMatchObject({
+				workload_status: "failure",
+				sources: { "docker-builds.json": "partial" },
+			});
+			expect(files["docker-builds.json"].builds).toEqual([
+				{
+					...success,
+					vertices: [
+						{
+							digest: "sha256:cached",
+							name: "COPY package.json .",
+							started_at: started,
+							completed_at: completed,
+							cached: true,
+							failed: false,
+						},
+						{
+							digest: "sha256:executed",
+							name: "RUN pnpm install",
+							started_at: started,
+							completed_at: completed,
+							cached: false,
+							failed: false,
+						},
+					],
+					vertices_status: "available",
+				},
+				{
+					...failure,
+					vertices: [
+						{
+							digest: "sha256:failed",
+							name: "RUN exit 9",
+							started_at: "2026-12-03T17:00:05.001Z",
+							completed_at: "2026-12-03T17:00:05.005Z",
+							cached: null,
+							failed: true,
+						},
+					],
+					vertices_status: "partial",
+				},
+			]);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
 
-it("records local-only E2E test cache settings even when remote caching is configured for the job", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	const token = "test-token-must-stay-out-of-the-archive";
-	const team = "test-team-must-stay-out-of-the-archive";
-	const cacheEnv = {
-		TURBO_CACHE: "local:rw,remote:r",
-		TURBO_FORCE: undefined,
-		TURBO_REMOTE_ONLY: undefined,
-		TURBO_REMOTE_CACHE_READ_ONLY: undefined,
-		TURBO_TEAMID: undefined,
-	};
-	try {
-		const result = spawnSync(
-			process.execPath,
-			[capture, "turbo-cache", "Run E2E tests"],
-			{
+it(
+	"keeps runner data when the Docker builder has no available history",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		const metadata = { visible_vcpus: 4 };
+		try {
+			writeFileSync(
+				join(directory, ".start.json"),
+				JSON.stringify({
+					clock: { timestamp: "2026-12-03T17:00:00Z", monotonic_us: 123 },
+					profile: "full",
+				}),
+			);
+			writeFileSync(join(directory, ".sampler-stopped"), "");
+			writeFileSync(
+				join(directory, "runner-metadata.json"),
+				JSON.stringify(metadata),
+			);
+			writeFileSync(join(directory, "docker"), "#!/bin/sh\nexit 1\n", {
+				mode: 0o755,
+			});
+			const { files, stdout } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{
+					CI_PERFORMANCE_CAPTURE_DIR: directory,
+					CAPTURE_DOCKER_BUILDS: "true",
+					PATH: `${directory}:${process.env.PATH}`,
+				},
+			);
+			expect(stdout).toContain("No Docker build history was available");
+			expect(files["manifest.json"].sources["docker-builds.json"]).toBe(
+				"missing",
+			);
+			expect(files["docker-builds.json"]).toBeUndefined();
+			expect(files["runner-metadata.json"]).toEqual(metadata);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+it(
+	"keeps complete Turbo summaries and reports an interrupted summary after a failed workload",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		const summary = {
+			id: "turbo-run",
+			execution: {
+				startTime: 1796317203000,
+				endTime: 1796317206000,
+				exitCode: 1,
+			},
+			tasks: [
+				{
+					taskId: "@wallpaperdb/asset#build",
+					cache: { status: "HIT", source: "LOCAL", timeSaved: 400 },
+					execution: { startTime: 1796317203100, endTime: 1796317203101 },
+				},
+				{
+					taskId: "@wallpaperdb/asset#test:unit",
+					cache: { status: "MISS" },
+					execution: {
+						startTime: 1796317203200,
+						endTime: 1796317206000,
+						exitCode: 1,
+					},
+				},
+			],
+		};
+		try {
+			const runs = join(directory, ".turbo", "runs");
+			mkdirSync(runs, { recursive: true });
+			writeFileSync(join(runs, "turbo-run.json"), JSON.stringify(summary));
+			writeFileSync(join(runs, "interrupted.json"), '{"tasks": [');
+			writeFileSync(
+				join(runs, "non-finite.json"),
+				'{"id":"non-finite","tasks":[],"execution":{"startTime":NaN}}',
+			);
+			writeFileSync(
+				join(runs, "too-deep.json"),
+				`{"tasks":${"[".repeat(10_000)}0${"]".repeat(10_000)}}`,
+			);
+			const { files, stdout } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{
+					GITHUB_WORKSPACE: directory,
+					CAPTURE_TURBO_SUMMARIES: "true",
+					CAPTURE_WORKLOAD_STATUS: "failure",
+				},
+			);
+			expect(stdout).toContain("Could not read a Turbo run summary");
+			expect(files["manifest.json"]).toMatchObject({
+				workload_status: "failure",
+				sources: { "turbo-runs.json": "partial" },
+			});
+			expect(files["turbo-runs.json"]).toEqual({ runs: [summary] });
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+it(
+	"records local-only E2E test cache settings even when remote caching is configured for the job",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		const token = "test-token-must-stay-out-of-the-archive";
+		const team = "test-team-must-stay-out-of-the-archive";
+		const cacheEnv = {
+			TURBO_CACHE: "local:rw,remote:r",
+			TURBO_FORCE: undefined,
+			TURBO_REMOTE_ONLY: undefined,
+			TURBO_REMOTE_CACHE_READ_ONLY: undefined,
+			TURBO_TEAMID: undefined,
+		};
+		try {
+			const result = spawnSync(
+				process.execPath,
+				[capture, "turbo-cache", "Run E2E tests"],
+				{
+					encoding: "utf8",
+					timeout: 5000,
+					env: {
+						...process.env,
+						...cacheEnv,
+						CI_PERFORMANCE_CAPTURE_DIR: directory,
+						TURBO_TOKEN: "",
+						TURBO_TEAM: "",
+					},
+				},
+			);
+			expect(result.status, result.stderr).toBe(0);
+			const { files } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{
+					...cacheEnv,
+					CI_PERFORMANCE_CAPTURE_DIR: directory,
+					CAPTURE_TURBO_SUMMARIES: "true",
+					CAPTURE_TURBO_CACHE_OVERRIDE_STEP: "Run E2E tests",
+					CAPTURE_TURBO_CACHE_ELIGIBLE: "true",
+					CAPTURE_TURBO_CACHE_SETUP_OUTCOME: "success",
+					TURBO_TOKEN: token,
+					TURBO_TEAM: team,
+				},
+			);
+			expect(files["manifest.json"]).toMatchObject({
+				sources: {
+					"turbo-cache.json": "available",
+					"turbo-runs.json": "missing",
+				},
+				turbo_remote_cache: { eligible: true, setup_outcome: "success" },
+			});
+			expect(files["turbo-cache.json"]).toMatchObject({
+				job: {
+					local: "rw",
+					remote: "r",
+					credentials_configured: true,
+				},
+				step_overrides: [
+					{
+						step: "Run E2E tests",
+						clock: { timestamp: expect.stringMatching(/Z$/) },
+						local: "rw",
+						remote: "",
+						credentials_configured: false,
+					},
+				],
+			});
+			expect(JSON.stringify(files)).not.toContain(token);
+			expect(JSON.stringify(files)).not.toContain(team);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+it(
+	"marks Turbo cache data partial when the E2E test step has no recorded snapshot",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		try {
+			const { files, stdout } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{
+					CI_PERFORMANCE_CAPTURE_DIR: directory,
+					CAPTURE_TURBO_SUMMARIES: "true",
+					CAPTURE_TURBO_CACHE_OVERRIDE_STEP: "Run E2E tests",
+				},
+			);
+			expect(stdout).toContain("The Turbo cache step snapshot is unavailable");
+			expect(files["manifest.json"].sources["turbo-cache.json"]).toBe(
+				"partial",
+			);
+			expect(files["turbo-cache.json"]).toMatchObject({
+				job: expect.any(Object),
+				step_overrides: [],
+				missing_step_overrides: ["Run E2E tests"],
+			});
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+it(
+	"reports unknown cache modes for overlapping Turbo cache settings",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		try {
+			const { files } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{
+					CAPTURE_TURBO_SUMMARIES: "true",
+					TURBO_CACHE: "local:rw,remote:rw",
+					TURBO_REMOTE_CACHE_READ_ONLY: "true",
+				},
+			);
+			expect(files["turbo-cache.json"].job).toMatchObject({
+				local: null,
+				remote: null,
+			});
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+it(
+	"packages a failed job's available sources and reports those that never started",
+	serviceCompositionTests,
+	() => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		const producerData = { events: [{ name: "workload started" }] };
+		try {
+			const output = join(directory, "outputs");
+			writeFileSync(
+				join(directory, "start.json"),
+				JSON.stringify(producerData),
+			);
+			const result = spawnSync(process.execPath, [capture, "finish"], {
 				encoding: "utf8",
 				timeout: 5000,
 				env: {
 					...process.env,
-					...cacheEnv,
+					RUNNER_TEMP: directory,
+					GITHUB_OUTPUT: output,
+					GITHUB_RUN_ID: "12345",
+					GITHUB_RUN_ATTEMPT: "2",
+					GITHUB_JOB: "ci",
+					GITHUB_SHA: "94e2614fa706b26666be0ee917a0318c586fe6b6",
+					CAPTURE_CHECKOUT_SHA: "",
+					CAPTURE_WORKLOAD_STATUS: "failure",
 					CI_PERFORMANCE_CAPTURE_DIR: directory,
-					TURBO_TOKEN: "",
-					TURBO_TEAM: "",
+					CAPTURE_GITHUB_TOKEN: undefined,
+					CAPTURE_SOURCE_FILES: "start.json omitted.json",
+					CAPTURE_TURBO_SUMMARIES: undefined,
+					CAPTURE_DOCKER_BUILDS: undefined,
+					CAPTURE_DOCKER_RUNTIME: undefined,
 				},
-			},
-		);
-		expect(result.status, result.stderr).toBe(0);
-		const { files } = await finishWithJobApi(
-			directory,
-			(response) => response.writeHead(404).end(),
-			{
-				...cacheEnv,
-				CI_PERFORMANCE_CAPTURE_DIR: directory,
-				CAPTURE_TURBO_SUMMARIES: "true",
-				CAPTURE_TURBO_CACHE_OVERRIDE_STEP: "Run E2E tests",
-				CAPTURE_TURBO_CACHE_ELIGIBLE: "true",
-				CAPTURE_TURBO_CACHE_SETUP_OUTCOME: "success",
-				TURBO_TOKEN: token,
-				TURBO_TEAM: team,
-			},
-		);
-		expect(files["manifest.json"]).toMatchObject({
-			sources: {
-				"turbo-cache.json": "available",
-				"turbo-runs.json": "missing",
-			},
-			turbo_remote_cache: { eligible: true, setup_outcome: "success" },
-		});
-		expect(files["turbo-cache.json"]).toMatchObject({
-			job: {
-				local: "rw",
-				remote: "r",
-				credentials_configured: true,
-			},
-			step_overrides: [
-				{
-					step: "Run E2E tests",
-					clock: { timestamp: expect.stringMatching(/Z$/) },
-					local: "rw",
-					remote: "",
-					credentials_configured: false,
-				},
-			],
-		});
-		expect(JSON.stringify(files)).not.toContain(token);
-		expect(JSON.stringify(files)).not.toContain(team);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-it("marks Turbo cache data partial when the E2E test step has no recorded snapshot", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	try {
-		const { files, stdout } = await finishWithJobApi(
-			directory,
-			(response) => response.writeHead(404).end(),
-			{
-				CI_PERFORMANCE_CAPTURE_DIR: directory,
-				CAPTURE_TURBO_SUMMARIES: "true",
-				CAPTURE_TURBO_CACHE_OVERRIDE_STEP: "Run E2E tests",
-			},
-		);
-		expect(stdout).toContain("The Turbo cache step snapshot is unavailable");
-		expect(files["manifest.json"].sources["turbo-cache.json"]).toBe("partial");
-		expect(files["turbo-cache.json"]).toMatchObject({
-			job: expect.any(Object),
-			step_overrides: [],
-			missing_step_overrides: ["Run E2E tests"],
-		});
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-it("reports unknown cache modes for overlapping Turbo cache settings", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	try {
-		const { files } = await finishWithJobApi(
-			directory,
-			(response) => response.writeHead(404).end(),
-			{
-				CAPTURE_TURBO_SUMMARIES: "true",
-				TURBO_CACHE: "local:rw,remote:rw",
-				TURBO_REMOTE_CACHE_READ_ONLY: "true",
-			},
-		);
-		expect(files["turbo-cache.json"].job).toMatchObject({
-			local: null,
-			remote: null,
-		});
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-it("packages a failed job's available sources and reports those that never started", () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	const producerData = { events: [{ name: "workload started" }] };
-	try {
-		const output = join(directory, "outputs");
-		writeFileSync(join(directory, "start.json"), JSON.stringify(producerData));
-		const result = spawnSync(process.execPath, [capture, "finish"], {
-			encoding: "utf8",
-			timeout: 5000,
-			env: {
-				...process.env,
-				RUNNER_TEMP: directory,
-				GITHUB_OUTPUT: output,
-				GITHUB_RUN_ID: "12345",
-				GITHUB_RUN_ATTEMPT: "2",
-				GITHUB_JOB: "ci",
-				GITHUB_SHA: "94e2614fa706b26666be0ee917a0318c586fe6b6",
-				CAPTURE_CHECKOUT_SHA: "",
-				CAPTURE_WORKLOAD_STATUS: "failure",
-				CI_PERFORMANCE_CAPTURE_DIR: directory,
-				CAPTURE_GITHUB_TOKEN: undefined,
-				CAPTURE_SOURCE_FILES: "start.json omitted.json",
-				CAPTURE_TURBO_SUMMARIES: undefined,
-				CAPTURE_DOCKER_BUILDS: undefined,
-				CAPTURE_DOCKER_RUNTIME: undefined,
-			},
-		});
-		expect(result.status, result.stderr).toBe(0);
-		expect(result.stdout).toContain("::warning");
-		const archive = readCommandFile(output, "archive");
-		expect(readArchive(archive)).toEqual({
-			"manifest.json": expect.objectContaining({
-				run_id: "12345",
-				run_attempt: "2",
-				job: "ci",
-				commit_sha: "94e2614fa706b26666be0ee917a0318c586fe6b6",
-				workload_status: "failure",
-				clock_reference: expect.objectContaining({
-					timestamp: expect.stringMatching(/Z$/),
-					monotonic_us: expect.any(Number),
+			});
+			expect(result.status, result.stderr).toBe(0);
+			expect(result.stdout).toContain("::warning");
+			const archive = readCommandFile(output, "archive");
+			expect(readArchive(archive)).toEqual({
+				"manifest.json": expect.objectContaining({
+					run_id: "12345",
+					run_attempt: "2",
+					job: "ci",
+					commit_sha: "94e2614fa706b26666be0ee917a0318c586fe6b6",
+					workload_status: "failure",
+					clock_reference: expect.objectContaining({
+						timestamp: expect.stringMatching(/Z$/),
+						monotonic_us: expect.any(Number),
+					}),
+					sources: {
+						"github-job.json": "missing",
+						"runner-metadata.json": "missing",
+						"runner-samples.jsonl": "missing",
+						"start.json": "available",
+						"omitted.json": "missing",
+					},
 				}),
+				"start.json": producerData,
+			});
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+it(
+	"keeps complete test executions when a reporter is interrupted",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
+		const event = {
+			run_id: "fixture",
+			title: "completed before interruption",
+			start_ms: 1780000000000,
+			duration_ms: 12,
+			outcome: "passed",
+		};
+		try {
+			writeFileSync(
+				join(directory, "vitest-tests.jsonl"),
+				`${JSON.stringify(event)}\n{"run_id":`,
+			);
+			writeFileSync(join(directory, ".vitest-tests.jsonl.fixture.running"), "");
+			const laterRun = runVitestFixture(
+				directory,
+				'test("runs after the interrupted reporter", () => expect(true).toBe(true));',
+			);
+			expect(laterRun.status, laterRun.stderr).toBe(0);
+			const { files } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{
+					CI_PERFORMANCE_CAPTURE_DIR: directory,
+					CAPTURE_SOURCE_FILES: "vitest-tests.jsonl playwright-tests.jsonl",
+					CAPTURE_WORKLOAD_STATUS: "failure",
+				},
+			);
+			expect(files["manifest.json"]).toMatchObject({
+				workload_status: "failure",
+				sources: {
+					"vitest-tests.jsonl": "partial",
+					"playwright-tests.jsonl": "missing",
+				},
+			});
+			expect(files["vitest-tests.jsonl"]).toMatchObject([
+				event,
+				{ title: "runs after the interrupted reporter", outcome: "passed" },
+			]);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+it(
+	"identifies the tested checkout when it differs from the event commit",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		const checkoutSha = "8d88c59b17ab1d9e3cfed1ef2db3786f1803d71c";
+		try {
+			const { files } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{
+					GITHUB_SHA: "94e2614fa706b26666be0ee917a0318c586fe6b6",
+					CAPTURE_CHECKOUT_SHA: checkoutSha,
+				},
+			);
+			expect(files["manifest.json"].commit_sha).toBe(checkoutSha);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+it(
+	"preserves GitHub step timestamps and marks an in-progress job snapshot partial",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		const step = {
+			name: "Build and test",
+			number: 3,
+			status: "completed",
+			conclusion: "failure",
+			started_at: "2026-12-03T17:00:03Z",
+			completed_at: "2026-12-03T17:00:06Z",
+		};
+		try {
+			const { files } = await finishWithJobApi(
+				directory,
+				(response) =>
+					response.end(
+						JSON.stringify({
+							total_count: 2,
+							jobs: [
+								{ id: 100, name: "Other job", status: "completed" },
+								{
+									id: 422,
+									name: "CI job",
+									status: "in_progress",
+									conclusion: null,
+									started_at: "2026-12-03T17:00:00Z",
+									completed_at: null,
+									steps: [step],
+								},
+							],
+						}),
+					),
+				{
+					CAPTURE_TURBO_CACHE_ELIGIBLE: "false",
+					CAPTURE_TURBO_CACHE_SETUP_OUTCOME: "skipped",
+				},
+			);
+			expect(files["manifest.json"]).toMatchObject({
+				job_id: 422,
+				sources: { "github-job.json": "partial" },
+				turbo_remote_cache: { eligible: false, setup_outcome: "skipped" },
+			});
+			expect(files["github-job.json"]).toMatchObject({
+				id: 422,
+				started_at: "2026-12-03T17:00:00Z",
+				completed_at: null,
+				steps: [step],
+			});
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+it(
+	"keeps collected runner data when the GitHub job response is truncated",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		const metadata = { visible_vcpus: 4, total_memory_kib: 16_000_000 };
+		try {
+			writeFileSync(
+				join(directory, "runner-metadata.json"),
+				JSON.stringify(metadata),
+			);
+			const { files, stdout } = await finishWithJobApi(
+				directory,
+				(response) =>
+					response
+						.writeHead(200, { "Content-Length": 200 })
+						.end('{"jobs": []}'),
+				{ CI_PERFORMANCE_CAPTURE_DIR: directory },
+			);
+			expect(stdout).toContain("GitHub job and step timings are unavailable.");
+			expect(files["manifest.json"]).toMatchObject({
 				sources: {
 					"github-job.json": "missing",
-					"runner-metadata.json": "missing",
-					"runner-samples.jsonl": "missing",
-					"start.json": "available",
-					"omitted.json": "missing",
+					"runner-metadata.json": "available",
 				},
-			}),
-			"start.json": producerData,
-		});
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-it("keeps complete test executions when a reporter is interrupted", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-test-executions-"));
-	const event = {
-		run_id: "fixture",
-		title: "completed before interruption",
-		start_ms: 1780000000000,
-		duration_ms: 12,
-		outcome: "passed",
-	};
-	try {
-		writeFileSync(
-			join(directory, "vitest-tests.jsonl"),
-			`${JSON.stringify(event)}\n{"run_id":`,
-		);
-		writeFileSync(join(directory, ".vitest-tests.jsonl.fixture.running"), "");
-		const laterRun = runVitestFixture(
-			directory,
-			'test("runs after the interrupted reporter", () => expect(true).toBe(true));',
-		);
-		expect(laterRun.status, laterRun.stderr).toBe(0);
-		const { files } = await finishWithJobApi(
-			directory,
-			(response) => response.writeHead(404).end(),
-			{
-				CI_PERFORMANCE_CAPTURE_DIR: directory,
-				CAPTURE_SOURCE_FILES: "vitest-tests.jsonl playwright-tests.jsonl",
-				CAPTURE_WORKLOAD_STATUS: "failure",
-			},
-		);
-		expect(files["manifest.json"]).toMatchObject({
-			workload_status: "failure",
-			sources: {
-				"vitest-tests.jsonl": "partial",
-				"playwright-tests.jsonl": "missing",
-			},
-		});
-		expect(files["vitest-tests.jsonl"]).toMatchObject([
-			event,
-			{ title: "runs after the interrupted reporter", outcome: "passed" },
-		]);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-it("identifies the tested checkout when it differs from the event commit", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	const checkoutSha = "8d88c59b17ab1d9e3cfed1ef2db3786f1803d71c";
-	try {
-		const { files } = await finishWithJobApi(
-			directory,
-			(response) => response.writeHead(404).end(),
-			{
-				GITHUB_SHA: "94e2614fa706b26666be0ee917a0318c586fe6b6",
-				CAPTURE_CHECKOUT_SHA: checkoutSha,
-			},
-		);
-		expect(files["manifest.json"].commit_sha).toBe(checkoutSha);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-it("preserves GitHub step timestamps and marks an in-progress job snapshot partial", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	const step = {
-		name: "Build and test",
-		number: 3,
-		status: "completed",
-		conclusion: "failure",
-		started_at: "2026-12-03T17:00:03Z",
-		completed_at: "2026-12-03T17:00:06Z",
-	};
-	try {
-		const { files } = await finishWithJobApi(
-			directory,
-			(response) =>
-				response.end(
-					JSON.stringify({
-						total_count: 2,
-						jobs: [
-							{ id: 100, name: "Other job", status: "completed" },
-							{
-								id: 422,
-								name: "CI job",
-								status: "in_progress",
-								conclusion: null,
-								started_at: "2026-12-03T17:00:00Z",
-								completed_at: null,
-								steps: [step],
-							},
-						],
-					}),
-				),
-			{
-				CAPTURE_TURBO_CACHE_ELIGIBLE: "false",
-				CAPTURE_TURBO_CACHE_SETUP_OUTCOME: "skipped",
-			},
-		);
-		expect(files["manifest.json"]).toMatchObject({
-			job_id: 422,
-			sources: { "github-job.json": "partial" },
-			turbo_remote_cache: { eligible: false, setup_outcome: "skipped" },
-		});
-		expect(files["github-job.json"]).toMatchObject({
-			id: 422,
-			started_at: "2026-12-03T17:00:00Z",
-			completed_at: null,
-			steps: [step],
-		});
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-it("keeps collected runner data when the GitHub job response is truncated", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	const metadata = { visible_vcpus: 4, total_memory_kib: 16_000_000 };
-	try {
-		writeFileSync(
-			join(directory, "runner-metadata.json"),
-			JSON.stringify(metadata),
-		);
-		const { files, stdout } = await finishWithJobApi(
-			directory,
-			(response) =>
-				response.writeHead(200, { "Content-Length": 200 }).end('{"jobs": []}'),
-			{ CI_PERFORMANCE_CAPTURE_DIR: directory },
-		);
-		expect(stdout).toContain("GitHub job and step timings are unavailable.");
-		expect(files["manifest.json"]).toMatchObject({
-			sources: {
-				"github-job.json": "missing",
-				"runner-metadata.json": "available",
-			},
-		});
-		expect(files["runner-metadata.json"]).toEqual(metadata);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
+			});
+			expect(files["runner-metadata.json"]).toEqual(metadata);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
 
 async function startDockerFixture(directory: string, socket: string) {
 	const envFile = join(directory, "env");
@@ -840,6 +900,7 @@ it.each([
 	{ daemon: "unavailable", reachable: false },
 ])(
 	"distinguishes an $daemon Docker Engine without losing runner data",
+	serviceCompositionTests,
 	async ({ reachable }) => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-docker-runtime-"));
 		const socket = join(directory, "engine.sock");
@@ -921,6 +982,7 @@ it.each([
 	{ stream: "after an interruption", interrupted: true },
 ])(
 	"packages Docker lifecycle events and resource samples $stream",
+	serviceCompositionTests,
 	async ({ interrupted }) => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-docker-runtime-"));
 		const socket = join(directory, "engine.sock");
@@ -1057,159 +1119,171 @@ it.each([
 	},
 );
 
-it("saves live CPU and memory samples with the actual sampling bounds", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	try {
-		const env = {
-			...process.env,
-			RUNNER_TEMP: directory,
-			GITHUB_ENV: join(directory, "env"),
-			GITHUB_OUTPUT: join(directory, "outputs"),
-			CAPTURE_GITHUB_TOKEN: undefined,
-			CAPTURE_SOURCE_FILES: undefined,
-			CAPTURE_TURBO_SUMMARIES: undefined,
-			CAPTURE_DOCKER_BUILDS: undefined,
-			CAPTURE_DOCKER_RUNTIME: undefined,
-		};
-		const start = spawnSync(process.execPath, [capture, "start", "full"], {
-			encoding: "utf8",
-			timeout: 5000,
-			env,
-		});
-		expect(start.status, start.stderr).toBe(0);
-		const captureDir = readCommandFile(
-			env.GITHUB_ENV,
-			"CI_PERFORMANCE_CAPTURE_DIR",
-		);
-		const samplePath = join(captureDir, "runner-samples.jsonl");
-		await expect
-			.poll(
-				() =>
-					existsSync(samplePath) &&
-					readFileSync(samplePath, "utf8").split("\n").length >= 3,
-				{ timeout: 3500 },
-			)
-			.toBe(true);
-		const finish = spawnSync(process.execPath, [capture, "finish"], {
-			encoding: "utf8",
-			timeout: 5000,
-			env: { ...env, CI_PERFORMANCE_CAPTURE_DIR: captureDir },
-		});
-		expect(finish.status, finish.stderr).toBe(0);
-		const files = readArchive(readCommandFile(env.GITHUB_OUTPUT, "archive"));
-		const samples = files["runner-samples.jsonl"];
-		expect(files["manifest.json"]).toMatchObject({
-			sources: {
-				"runner-metadata.json": "available",
-				"runner-samples.jsonl": "available",
-			},
-			sampling: {
-				interval_ms: 1000,
-				count: samples.length,
-				first_sample: samples[0].clock,
-				last_sample: samples.at(-1).clock,
-			},
-		});
-		expect(files["runner-metadata.json"]).toMatchObject({
-			visible_vcpus: expect.any(Number),
-			total_memory_kib: expect.any(Number),
-			clock_ticks_per_second: expect.any(Number),
-		});
-		expect(samples[0]).toMatchObject({
-			cpu_ticks: {
-				cpu: { idle: expect.any(Number), steal: expect.any(Number) },
-			},
-			memory_kib: {
-				MemAvailable: expect.any(Number),
-				SwapTotal: expect.any(Number),
-			},
-			processes: expect.arrayContaining([
-				expect.objectContaining({
-					pid: process.pid,
-					start_ticks: expect.any(Number),
-					user_ticks: expect.any(Number),
-					rss_bytes: expect.any(Number),
-				}),
-			]),
-			runnable_processes: expect.any(Number),
-			disk: expect.any(Array),
-		});
-		expect(
-			samples[1].clock.monotonic_us - samples[0].clock.monotonic_us,
-		).toBeGreaterThanOrEqual(900_000);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
-
-it("starts capture with the pinned Node runtime before installing dependencies", () => {
-	for (const [workflow, expectedJobs] of [
-		["ci", 1],
-		["e2e", 2],
-		["mutation", 1],
-	] as const) {
-		const source = readFileSync(
-			new URL(`../.github/workflows/${workflow}.yml`, import.meta.url),
-			"utf8",
-		);
-		const jobs = source
-			.split(/^ {2}(?=[\w-]+:\n)/m)
-			.filter((job) =>
-				job.includes("uses: ./.github/actions/start-ci-performance"),
-			);
-		expect(jobs).toHaveLength(expectedJobs);
-		for (const job of jobs) {
-			expect(job).toMatch(/uses: jdx\/mise-action@/);
-			expect(job).toMatch(/run: make install/);
-			expect(job.indexOf("uses: jdx/mise-action@")).toBeLessThan(
-				job.indexOf("uses: ./.github/actions/start-ci-performance"),
-			);
-			expect(
-				job.indexOf("uses: ./.github/actions/start-ci-performance"),
-			).toBeLessThan(job.indexOf("run: make install"));
-		}
-	}
-});
-
-it("keeps the Mutation profile to CPU and memory", async () => {
-	const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
-	try {
-		const envFile = join(directory, "env");
-		const result = spawnSync(
-			process.execPath,
-			[capture, "start", "cpu-memory"],
-			{
+it(
+	"saves live CPU and memory samples with the actual sampling bounds",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		try {
+			const env = {
+				...process.env,
+				RUNNER_TEMP: directory,
+				GITHUB_ENV: join(directory, "env"),
+				GITHUB_OUTPUT: join(directory, "outputs"),
+				CAPTURE_GITHUB_TOKEN: undefined,
+				CAPTURE_SOURCE_FILES: undefined,
+				CAPTURE_TURBO_SUMMARIES: undefined,
+				CAPTURE_DOCKER_BUILDS: undefined,
+				CAPTURE_DOCKER_RUNTIME: undefined,
+			};
+			const start = spawnSync(process.execPath, [capture, "start", "full"], {
 				encoding: "utf8",
 				timeout: 5000,
-				env: { ...process.env, RUNNER_TEMP: directory, GITHUB_ENV: envFile },
-			},
-		);
-		expect(result.status, result.stderr).toBe(0);
-		const captureDir = readCommandFile(envFile, "CI_PERFORMANCE_CAPTURE_DIR");
-		const samples = join(captureDir, "runner-samples.jsonl");
-		await expect
-			.poll(
-				() =>
-					existsSync(samples) && readFileSync(samples, "utf8").endsWith("\n"),
-				{ timeout: 3500 },
-			)
-			.toBe(true);
-		const { files } = await finishWithJobApi(
-			directory,
-			(response) => response.writeHead(404).end(),
-			{ CI_PERFORMANCE_CAPTURE_DIR: captureDir },
-		);
-		expect(files["manifest.json"]).toMatchObject({
-			runner_profile: "cpu-memory",
-			sources: { "runner-samples.jsonl": "available" },
-		});
-		expect(Object.keys(files["runner-samples.jsonl"][0]).sort()).toEqual([
-			"clock",
-			"cpu_ticks",
-			"memory_kib",
-			"runnable_processes",
-		]);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-});
+				env,
+			});
+			expect(start.status, start.stderr).toBe(0);
+			const captureDir = readCommandFile(
+				env.GITHUB_ENV,
+				"CI_PERFORMANCE_CAPTURE_DIR",
+			);
+			const samplePath = join(captureDir, "runner-samples.jsonl");
+			await expect
+				.poll(
+					() =>
+						existsSync(samplePath) &&
+						readFileSync(samplePath, "utf8").split("\n").length >= 3,
+					{ timeout: 3500 },
+				)
+				.toBe(true);
+			const finish = spawnSync(process.execPath, [capture, "finish"], {
+				encoding: "utf8",
+				timeout: 5000,
+				env: { ...env, CI_PERFORMANCE_CAPTURE_DIR: captureDir },
+			});
+			expect(finish.status, finish.stderr).toBe(0);
+			const files = readArchive(readCommandFile(env.GITHUB_OUTPUT, "archive"));
+			const samples = files["runner-samples.jsonl"];
+			expect(files["manifest.json"]).toMatchObject({
+				sources: {
+					"runner-metadata.json": "available",
+					"runner-samples.jsonl": "available",
+				},
+				sampling: {
+					interval_ms: 1000,
+					count: samples.length,
+					first_sample: samples[0].clock,
+					last_sample: samples.at(-1).clock,
+				},
+			});
+			expect(files["runner-metadata.json"]).toMatchObject({
+				visible_vcpus: expect.any(Number),
+				total_memory_kib: expect.any(Number),
+				clock_ticks_per_second: expect.any(Number),
+			});
+			expect(samples[0]).toMatchObject({
+				cpu_ticks: {
+					cpu: { idle: expect.any(Number), steal: expect.any(Number) },
+				},
+				memory_kib: {
+					MemAvailable: expect.any(Number),
+					SwapTotal: expect.any(Number),
+				},
+				processes: expect.arrayContaining([
+					expect.objectContaining({
+						pid: process.pid,
+						start_ticks: expect.any(Number),
+						user_ticks: expect.any(Number),
+						rss_bytes: expect.any(Number),
+					}),
+				]),
+				runnable_processes: expect.any(Number),
+				disk: expect.any(Array),
+			});
+			expect(
+				samples[1].clock.monotonic_us - samples[0].clock.monotonic_us,
+			).toBeGreaterThanOrEqual(900_000);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+it(
+	"starts capture with the pinned Node runtime before installing dependencies",
+	functionalDetailTests,
+	() => {
+		for (const [workflow, expectedJobs] of [
+			["ci", 1],
+			["e2e", 2],
+			["mutation", 1],
+		] as const) {
+			const source = readFileSync(
+				new URL(`../.github/workflows/${workflow}.yml`, import.meta.url),
+				"utf8",
+			);
+			const jobs = source
+				.split(/^ {2}(?=[\w-]+:\n)/m)
+				.filter((job) =>
+					job.includes("uses: ./.github/actions/start-ci-performance"),
+				);
+			expect(jobs).toHaveLength(expectedJobs);
+			for (const job of jobs) {
+				expect(job).toMatch(/uses: jdx\/mise-action@/);
+				expect(job).toMatch(/run: make install/);
+				expect(job.indexOf("uses: jdx/mise-action@")).toBeLessThan(
+					job.indexOf("uses: ./.github/actions/start-ci-performance"),
+				);
+				expect(
+					job.indexOf("uses: ./.github/actions/start-ci-performance"),
+				).toBeLessThan(job.indexOf("run: make install"));
+			}
+		}
+	},
+);
+
+it(
+	"keeps the Mutation profile to CPU and memory",
+	serviceCompositionTests,
+	async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));
+		try {
+			const envFile = join(directory, "env");
+			const result = spawnSync(
+				process.execPath,
+				[capture, "start", "cpu-memory"],
+				{
+					encoding: "utf8",
+					timeout: 5000,
+					env: { ...process.env, RUNNER_TEMP: directory, GITHUB_ENV: envFile },
+				},
+			);
+			expect(result.status, result.stderr).toBe(0);
+			const captureDir = readCommandFile(envFile, "CI_PERFORMANCE_CAPTURE_DIR");
+			const samples = join(captureDir, "runner-samples.jsonl");
+			await expect
+				.poll(
+					() =>
+						existsSync(samples) && readFileSync(samples, "utf8").endsWith("\n"),
+					{ timeout: 3500 },
+				)
+				.toBe(true);
+			const { files } = await finishWithJobApi(
+				directory,
+				(response) => response.writeHead(404).end(),
+				{ CI_PERFORMANCE_CAPTURE_DIR: captureDir },
+			);
+			expect(files["manifest.json"]).toMatchObject({
+				runner_profile: "cpu-memory",
+				sources: { "runner-samples.jsonl": "available" },
+			});
+			expect(Object.keys(files["runner-samples.jsonl"][0]).sort()).toEqual([
+				"clock",
+				"cpu_ticks",
+				"memory_kib",
+				"runnable_processes",
+			]);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);

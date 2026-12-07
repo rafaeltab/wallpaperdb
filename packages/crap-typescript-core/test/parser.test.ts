@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ParseError, parseFileMethods } from "../src/parser.js";
 import { createTempDir, disposeTempDir } from "./testUtils.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
 const tempDirs: string[] = [];
 
@@ -12,7 +13,7 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(disposeTempDir));
 });
 
-describe("parseFileMethods", () => {
+describe("parseFileMethods", functionalDetailTests, () => {
   it("extracts named function-like bodies and counts complexity from the TypeScript AST", async () => {
     const tempDir = await createTempDir("crap-parser-");
     tempDirs.push(tempDir);

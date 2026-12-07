@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expect, test, type TestContext } from "vitest";
+import { serviceCompositionTests } from "./test-tags.ts";
 
 function services(
 	t: TestContext & object,
@@ -69,63 +70,81 @@ const required = [
 ];
 
 for (const ambientProfiles of ["", "admin", "*"]) {
-	test(`make infra-start retains dependencies and telemetry without admins under COMPOSE_PROFILES=${ambientProfiles}`, (t) => {
-		expect(services(t, "infra-start", ambientProfiles)).toStrictEqual(required);
-	});
+	test(
+		`make infra-start retains dependencies and telemetry without admins under COMPOSE_PROFILES=${ambientProfiles}`,
+		serviceCompositionTests,
+		(t) => {
+			expect(services(t, "infra-start", ambientProfiles)).toStrictEqual(
+				required,
+			);
+		},
+	);
 
-	test(`make infra-start-admin enables both admin services under COMPOSE_PROFILES=${ambientProfiles}`, (t) => {
-		expect(services(t, "infra-start-admin", ambientProfiles)).toStrictEqual(
-			[...required, "opensearch-dashboards", "pgadmin"].sort(),
-		);
-	});
+	test(
+		`make infra-start-admin enables both admin services under COMPOSE_PROFILES=${ambientProfiles}`,
+		serviceCompositionTests,
+		(t) => {
+			expect(services(t, "infra-start-admin", ambientProfiles)).toStrictEqual(
+				[...required, "opensearch-dashboards", "pgadmin"].sort(),
+			);
+		},
+	);
 }
 
-test("default application selection omits unused Tags without blocking ingress", () => {
-	const result = spawnSync(
-		"docker",
-		[
-			"compose",
-			"-f",
-			"infra/docker-compose.apps.yml",
-			"config",
-			"--format",
-			"json",
-		],
-		{ encoding: "utf8", env: { ...process.env, COMPOSE_PROFILES: "" } },
-	);
-	expect(result.status, result.stderr).toBe(0);
-	const { services } = JSON.parse(result.stdout);
-	expect(Object.keys(services).sort()).toStrictEqual([
-		"asset",
-		"caddy",
-		"color-extractor",
-		"gateway",
-		"ingestor",
-		"user",
-		"variant-generator",
-		"wallpaper",
-		"web",
-	]);
-	expect(Object.hasOwn(services.caddy.depends_on, "tags")).toBe(false);
-});
+test(
+	"default application selection omits unused Tags without blocking ingress",
+	serviceCompositionTests,
+	() => {
+		const result = spawnSync(
+			"docker",
+			[
+				"compose",
+				"-f",
+				"infra/docker-compose.apps.yml",
+				"config",
+				"--format",
+				"json",
+			],
+			{ encoding: "utf8", env: { ...process.env, COMPOSE_PROFILES: "" } },
+		);
+		expect(result.status, result.stderr).toBe(0);
+		const { services } = JSON.parse(result.stdout);
+		expect(Object.keys(services).sort()).toStrictEqual([
+			"asset",
+			"caddy",
+			"color-extractor",
+			"gateway",
+			"ingestor",
+			"user",
+			"variant-generator",
+			"wallpaper",
+			"web",
+		]);
+		expect(Object.hasOwn(services.caddy.depends_on, "tags")).toBe(false);
+	},
+);
 
-test("opting into Tags retains the service without making ingress wait for it", () => {
-	const result = spawnSync(
-		"docker",
-		[
-			"compose",
-			"-f",
-			"infra/docker-compose.apps.yml",
-			"--profile",
-			"tags",
-			"config",
-			"--format",
-			"json",
-		],
-		{ encoding: "utf8", env: { ...process.env, COMPOSE_PROFILES: "" } },
-	);
-	expect(result.status, result.stderr).toBe(0);
-	const { services } = JSON.parse(result.stdout);
-	expect(services.tags).toBeTruthy();
-	expect(Object.hasOwn(services.caddy.depends_on, "tags")).toBe(false);
-});
+test(
+	"opting into Tags retains the service without making ingress wait for it",
+	serviceCompositionTests,
+	() => {
+		const result = spawnSync(
+			"docker",
+			[
+				"compose",
+				"-f",
+				"infra/docker-compose.apps.yml",
+				"--profile",
+				"tags",
+				"config",
+				"--format",
+				"json",
+			],
+			{ encoding: "utf8", env: { ...process.env, COMPOSE_PROFILES: "" } },
+		);
+		expect(result.status, result.stderr).toBe(0);
+		const { services } = JSON.parse(result.stdout);
+		expect(services.tags).toBeTruthy();
+		expect(Object.hasOwn(services.caddy.depends_on, "tags")).toBe(false);
+	},
+);

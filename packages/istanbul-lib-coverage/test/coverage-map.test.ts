@@ -2,8 +2,9 @@ import { describe, it, expect, assert } from "vitest";
 
 import { CoverageMap } from "../src/coverage-map.js";
 import { FileCoverage } from "../src/file-coverage.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("coverage map", () => {
+describe("coverage map", functionalDetailTests, () => {
   it("allows a noop constructor", () => {
     expect(() => new CoverageMap()).not.toThrow();
   });

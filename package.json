@@ -14,7 +14,7 @@
         "test:ui": "vitest --ui",
         "coverage": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:coverage --workspace \"$PWD\" coverage --workspaces",
         "crap:validate": "pnpm --filter @wallpaperdb/coverage-tools --fail-if-no-match run cli:crap --workspace \"$PWD\" validate",
-        "test:integration": "vitest run --config vitest.integration.config.ts",
+        "test:integration": "vitest run --config vitest.integration.config.ts --tags-filter=boundary/integration",
         "check-types": "tsc --project tsconfig.tooling.json",
         "lint": "biome lint --error-on-warnings test vitest*.config* turbo.json*",
         "format": "biome format --write test/integration/*.ts vitest*.ts tsconfig.tooling.json",

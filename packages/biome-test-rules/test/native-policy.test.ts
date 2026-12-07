@@ -1,6 +1,7 @@
 import type { RuleContext } from "@biomejs/runtime/plugin";
 import { beforeEach, expect, test } from "vitest";
 import { diagnostics, loadRules } from "./biome-boundary.ts";
+import { functionalDetailTests } from "./helpers/tags.ts";
 
 const rules = await loadRules();
 
@@ -116,6 +117,7 @@ test.each([
 	],
 ] as const)(
 	"checks the default config export with %s",
+	functionalDetailTests,
 	(_, filePath, clause, expression, accepted) => {
 		const module = {
 			kind: "JS_MODULE",
@@ -181,18 +183,24 @@ test.each([
 		false,
 	],
 	["missing property name", "JS_PROPERTY_OBJECT_MEMBER", undefined, false],
-] as const)("checks runner overrides in a %s", (_, kind, name, rejected) => {
-	const member = { kind, name };
-	rules.noVitestRunnerOverride.run(
-		member as unknown as Parameters<typeof rules.noVitestRunnerOverride.run>[0],
-		context("vitest.config.ts"),
-	);
-	expect(diagnostics).toHaveLength(Number(rejected));
-	if (rejected) {
-		expect(diagnostics[0].node).toBe(member);
-		expect(diagnostics[0].severity).toBe("error");
-	}
-});
+] as const)(
+	"checks runner overrides in a %s",
+	functionalDetailTests,
+	(_, kind, name, rejected) => {
+		const member = { kind, name };
+		rules.noVitestRunnerOverride.run(
+			member as unknown as Parameters<
+				typeof rules.noVitestRunnerOverride.run
+			>[0],
+			context("vitest.config.ts"),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(member);
+			expect(diagnostics[0].severity).toBe("error");
+		}
+	},
+);
 
 const sync = { kind: "JS_IDENTIFIER_EXPRESSION" };
 const awaited = { kind: "JS_AWAIT_EXPRESSION" };
@@ -222,23 +230,27 @@ test.each([
 	["one arm is synchronous", conditional(sync, awaited), false],
 	["absent initializer", undefined, false],
 	["not a conditional", sync, false],
-] as const)("checks split suspension with %s", (_, expression, rejected) => {
-	const input = {
-		kind: "JS_VARIABLE_DECLARATOR",
-		initializer: expression ? { expression } : undefined,
-	};
-	rules.noSplitSuspensionInInitializer.run(
-		input as unknown as Parameters<
-			typeof rules.noSplitSuspensionInInitializer.run
-		>[0],
-		context("src/example.ts"),
-	);
-	expect(diagnostics).toHaveLength(Number(rejected));
-	if (rejected) {
-		expect(diagnostics[0].node).toBe(expression);
-		expect(diagnostics[0].severity).toBe("warning");
-	}
-});
+] as const)(
+	"checks split suspension with %s",
+	functionalDetailTests,
+	(_, expression, rejected) => {
+		const input = {
+			kind: "JS_VARIABLE_DECLARATOR",
+			initializer: expression ? { expression } : undefined,
+		};
+		rules.noSplitSuspensionInInitializer.run(
+			input as unknown as Parameters<
+				typeof rules.noSplitSuspensionInInitializer.run
+			>[0],
+			context("src/example.ts"),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(expression);
+			expect(diagnostics[0].severity).toBe("warning");
+		}
+	},
+);
 
 test.each([
 	[
@@ -273,6 +285,7 @@ test.each([
 	],
 ] as const)(
 	"checks the adjacent guard with %s",
+	functionalDetailTests,
 	(_, expression, guard, rejected) => {
 		const previous = {
 			kind: "JS_VARIABLE_STATEMENT",

@@ -4,8 +4,9 @@ import {
   normalizeProfileLink,
   validateProfileMarkdown,
 } from "../src/index.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("Profile Markdown policy", () => {
+describe("Profile Markdown policy", functionalDetailTests, () => {
   it("reports all violations in an invalid link with an image label in document order", () => {
     const result = validateProfileMarkdown("[![cover](photo:one)](http://example.com)");
 

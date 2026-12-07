@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 
 import percent from "../src/percent.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
-describe("percent calculation", () => {
+describe("percent calculation", functionalDetailTests, () => {
   it("calculates percentage covered and total", () => {
     const p = percent(1, 1);
 

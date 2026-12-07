@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, test, type TestContext } from "vitest";
 import { fileURLToPath } from "node:url";
+import { serviceCompositionTests } from "./helpers/tags.mts";
 
 // Coverage payloads can omit positions or carry null columns before normalization.
 type FixturePosition = { line?: number; column?: number | null };
@@ -106,7 +107,10 @@ function fixture(t: TestContext & object, extension: "ts" | "mts" = "ts") {
 	return { coverage, merge, report, run, workspace };
 }
 
-test("the merger reads only the given reports and requires every input", (t) => {
+test(
+	"the merger reads only the given reports and requires every input",
+	serviceCompositionTests,
+	(t) => {
 	const { merge, report, workspace } = fixture(t);
 	const integration = path.join(
 		workspace,
@@ -130,9 +134,13 @@ test("the merger reads only the given reports and requires every input", (t) => 
 	const missing = merge(report, integration);
 	expect(missing.status).toBe(1);
 	expect(missing.stderr).toContain(integration);
-});
+	},
+);
 
-test("the merger combines shifted ranges for the same source callback", (t) => {
+test(
+	"the merger combines shifted ranges for the same source callback",
+	serviceCompositionTests,
+	(t) => {
 	const { coverage, merge, report, workspace } = fixture(t);
 	const integration = path.join(
 		workspace,
@@ -229,9 +237,13 @@ test("the merger combines shifted ranges for the same source callback", (t) => {
 	expect(hitsOnLine(1)).toEqual([382]);
 	expect(hitsOnLine(4)).toEqual([0]);
 	expect(hitsOnLine(2)).toEqual([145]);
-});
+	},
+);
 
-test("workspace CRAP scores owned code while coverage preserves dependency hits", (t) => {
+test(
+	"workspace CRAP scores owned code while coverage preserves dependency hits",
+	serviceCompositionTests,
+	(t) => {
 	const project = fixture(t);
 	const result = project.run();
 	expect(result.status, result.stderr).toBe(0);
@@ -244,9 +256,13 @@ test("workspace CRAP scores owned code while coverage preserves dependency hits"
 		),
 	);
 	expect(merged["packages/dependency/src/index.ts"].s).toEqual({ 0: 1 });
-});
+	},
+);
 
-test("Vitest 5 line-end columns and implicit else locations preserve uncovered decisions", (t) => {
+test(
+	"Vitest 5 line-end columns and implicit else locations preserve uncovered decisions",
+	serviceCompositionTests,
+	(t) => {
 	const project = fixture(t);
 	const line = (start: number, end = start) => ({
 		start: { line: start, column: 0 },
@@ -304,9 +320,13 @@ test("Vitest 5 line-end columns and implicit else locations preserve uncovered d
 	const result = project.run();
 	expect(result.status, result.stderr).toBe(0);
 	expect(result.stdout).toMatch(/56\.000\t7\t0\.00%\t.*\tchoose/);
-});
+	},
+);
 
-test("an uncovered implicit else still reduces otherwise complete function coverage", (t) => {
+test(
+	"an uncovered implicit else still reduces otherwise complete function coverage",
+	serviceCompositionTests,
+	(t) => {
 	const project = fixture(t);
 	const line = (number: number) => ({
 		start: { line: number, column: 0 },
@@ -337,9 +357,13 @@ test("an uncovered implicit else still reduces otherwise complete function cover
 	const result = project.run();
 	expect(result.status, result.stderr).toBe(0);
 	expect(result.stdout).toMatch(/2\.500\t2\t50\.00%\t.*\tidentity/);
-});
+	},
+);
 
-test("an uncalled wrapped callback fails threshold 30 and passes equality at 56", (t) => {
+test(
+	"an uncalled wrapped callback fails threshold 30 and passes equality at 56",
+	serviceCompositionTests,
+	(t) => {
 	const project = fixture(t);
 	const line = (start: number, end = start) => ({
 		start: { line: start, column: 0 },
@@ -389,7 +413,12 @@ test("an uncalled wrapped callback fails threshold 30 and passes equality at 56"
 			branchMap,
 			b,
 			fnMap: {
-				0: { name: "(anonymous_0)", decl: line(1), loc: declaration, line: 1 },
+					0: {
+						name: "(anonymous_0)",
+						decl: line(1),
+						loc: declaration,
+						line: 1,
+					},
 			},
 			f: { 0: 0 },
 		},
@@ -406,7 +435,8 @@ test("an uncalled wrapped callback fails threshold 30 and passes equality at 56"
 	expect(equality.status, equality.stderr).toBe(0);
 	expect(equality.stdout).toBe("");
 	expect(equality.stderr).toMatch(/0 of 1 functions exceed 56/);
-});
+	},
+);
 
 test("a failed check guides only near misses toward lowering CRAP further", (t) => {
 	const project = fixture(t);
@@ -501,7 +531,10 @@ for (const [name, corrupt] of [
 		},
 	],
 ] as const) {
-	test(`Vitest normalization still rejects ${name}`, (t) => {
+	test(
+		`Vitest normalization still rejects ${name}`,
+		serviceCompositionTests,
+		(t) => {
 		const project = fixture(t);
 		const span = () => ({
 			start: { line: 1, column: 0 },
@@ -520,10 +553,14 @@ for (const [name, corrupt] of [
 		const result = project.run();
 		expect(result.status).toBe(1);
 		expect(result.stderr).toMatch(/Invalid raw coverage file/);
-	});
+		},
+	);
 }
 
-test("scoped CRAP includes maintained .mts source functions", (t) => {
+test(
+	"scoped CRAP includes maintained .mts source functions",
+	serviceCompositionTests,
+	(t) => {
 	const project = fixture(t, "mts");
 	project.coverage("export function identity() { return 1; }\n", {
 		statementMap: {
@@ -536,7 +573,10 @@ test("scoped CRAP includes maintained .mts source functions", (t) => {
 			0: {
 				name: "identity",
 				line: 1,
-				decl: { start: { line: 1, column: 16 }, end: { line: 1, column: 24 } },
+					decl: {
+						start: { line: 1, column: 16 },
+						end: { line: 1, column: 24 },
+					},
 				loc: { start: { line: 1, column: 27 }, end: { line: 1, column: 40 } },
 			},
 		},
@@ -546,4 +586,5 @@ test("scoped CRAP includes maintained .mts source functions", (t) => {
 	expect(result.status, result.stderr).toBe(0);
 	expect(result.stdout).toMatch(/apps\/ingestor\/src\/index\.mts:1/);
 	expect(result.stdout).toMatch(/100\.00%/);
-});
+	},
+);

@@ -15,6 +15,11 @@
 			"dependsOn": ["^build", "build"],
 			"cache": false
 		},
+		"test:integration": {
+			"extends": false,
+			"dependsOn": ["^build", "build"],
+			"cache": false
+		},
 		"check-types": {
 			"dependsOn": ["^build"],
 			"inputs": [

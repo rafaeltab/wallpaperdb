@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { coverageForMethods, parseCoverageReport, parseFileMethods } from "../src/index.js";
 import { CoverageReportParseError } from "../src/istanbul.js";
 import { createTempDir, disposeTempDir, writeProjectFiles } from "./testUtils.js";
+import { functionalDetailTests } from "./helpers/tags.js";
 
 const tempDirs: string[] = [];
 
@@ -13,7 +14,7 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(disposeTempDir));
 });
 
-describe("coverage helpers", () => {
+describe("coverage helpers", functionalDetailTests, () => {
   it("throws a path-aware error for malformed coverage JSON", async () => {
     const projectRoot = await createTempDir("crap-coverage-");
     tempDirs.push(projectRoot);

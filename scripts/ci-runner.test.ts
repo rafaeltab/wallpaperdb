@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { serviceCompositionTests } from "./test-tags.ts";
 
 const makefile = readFileSync(new URL("../Makefile", import.meta.url), "utf8");
 
@@ -82,49 +83,57 @@ test "$stage" != "$CI_TEST_FAILURE"
 	}
 }
 
-describe.each(["", "1"])("ci FORCE=%s failure propagation", (force) => {
-	it.each([
-		{ stage: "workspace", calls: ["workspace"] },
-		{ stage: "coverage", calls: ["workspace", "coverage"] },
-	])(
-		"stops after $stage fails and does not report success",
-		({ stage, calls }) => {
-			const result = runCi(force, stage);
-			expect(result.status).not.toBe(0);
-			expect(result.calls.map(({ stage }) => stage)).toEqual(calls);
-			expect(result.output).not.toContain("All local CI checks passed");
-			expect(result.output).not.toContain("Coverage report:");
-		},
-	);
+describe.each(["", "1"])(
+	"ci FORCE=%s failure propagation",
+	serviceCompositionTests,
+	(force) => {
+		it.each([
+			{ stage: "workspace", calls: ["workspace"] },
+			{ stage: "coverage", calls: ["workspace", "coverage"] },
+		])(
+			"stops after $stage fails and does not report success",
+			({ stage, calls }) => {
+				const result = runCi(force, stage);
+				expect(result.status).not.toBe(0);
+				expect(result.calls.map(({ stage }) => stage)).toEqual(calls);
+				expect(result.output).not.toContain("All local CI checks passed");
+				expect(result.output).not.toContain("Coverage report:");
+			},
+		);
 
-	it("reports success only after every stage succeeds", () => {
-		const result = runCi(force, "none");
-		expect(result.status).toBe(0);
-		expect(result.calls.map(({ stage }) => stage)).toEqual([
-			"workspace",
-			"coverage",
-		]);
-		expect(result.output).toMatch(/All local CI checks passed in \d+s/);
-		expect(result.output).toContain("Coverage report: coverage/lcov.info");
-		expect(result.output).toContain("E2E excluded");
-		expect(result.output).toContain("make test-e2e");
-	});
-});
+		it("reports success only after every stage succeeds", () => {
+			const result = runCi(force, "none");
+			expect(result.status).toBe(0);
+			expect(result.calls.map(({ stage }) => stage)).toEqual([
+				"workspace",
+				"coverage",
+			]);
+			expect(result.output).toMatch(/All local CI checks passed in \d+s/);
+			expect(result.output).toContain("Coverage report: coverage/lcov.info");
+			expect(result.output).toContain("E2E excluded");
+			expect(result.output).toContain("make test-e2e");
+		});
+	},
+);
 
 it.each([
 	{ overrides: [], mode: "errors-only" },
 	{ overrides: ["CI_OUTPUT_LOGS=full"], mode: "full" },
-])("sets $mode output for both CI stages", ({ overrides, mode }) => {
-	const result = runCi("", "none", ...overrides);
-	expect(result.status).toBe(0);
-	expect(result.calls).toEqual([
-		{
-			stage: "workspace",
-			args: `run build lint check-types format:check --concurrency=4 --output-logs=${mode}`,
-		},
-		{
-			stage: "coverage",
-			args: `run coverage --filter=// --concurrency=1 --output-logs=${mode}`,
-		},
-	]);
-});
+])(
+	"sets $mode output for both CI stages",
+	serviceCompositionTests,
+	({ overrides, mode }) => {
+		const result = runCi("", "none", ...overrides);
+		expect(result.status).toBe(0);
+		expect(result.calls).toEqual([
+			{
+				stage: "workspace",
+				args: `run build lint check-types format:check --concurrency=4 --output-logs=${mode}`,
+			},
+			{
+				stage: "coverage",
+				args: `run coverage --filter=// --concurrency=1 --output-logs=${mode}`,
+			},
+		]);
+	},
+);

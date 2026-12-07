@@ -40,6 +40,11 @@
 			"cache": false,
 			"outputs": ["coverage/unit/**"]
 		},
+		"test:integration": {
+			"dependsOn": ["build:tools", "@wallpaperdb/scripts#build"],
+			"cache": false,
+			"outputs": ["coverage/integration/**"]
+		},
 		"check-types": {
 			"dependsOn": ["build:tools", "^build"],
 			"inputs": ["$TURBO_DEFAULT$"]

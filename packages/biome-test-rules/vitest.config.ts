@@ -10,7 +10,7 @@ export default defineNativeConfig({
 			enabled: true,
 			provider: "v8",
 			include: ["src/**/*.ts"],
-			reportsDirectory: "coverage/unit",
+			reportsDirectory: "coverage/all",
 		},
 	},
 });

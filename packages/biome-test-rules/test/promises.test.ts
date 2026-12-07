@@ -1,20 +1,25 @@
 import { expect, test } from "vitest";
 import { lint } from "./lint.ts";
+import { functionalDetailTests } from "./helpers/tags.ts";
 
-test("Biome rejects unhandled directly imported helper promises", () => {
-	const files = {
-		"helper.ts":
-			"export function load(): Promise<string> { return Promise.resolve('done'); }",
-	};
-	expect(
-		lint("import { load } from './helper'; load();", files).some((d) =>
-			d.category.endsWith("noFloatingPromises"),
-		),
-	).toBeTruthy();
-	expect(
-		lint("import { load } from './helper'; await load();", files),
-	).toStrictEqual([]);
-	expect(
-		lint("import { load } from './helper'; load().catch(() => {});", files),
-	).toStrictEqual([]);
-});
+test(
+	"Biome rejects unhandled directly imported helper promises",
+	functionalDetailTests,
+	() => {
+		const files = {
+			"helper.ts":
+				"export function load(): Promise<string> { return Promise.resolve('done'); }",
+		};
+		expect(
+			lint("import { load } from './helper'; load();", files).some((d) =>
+				d.category.endsWith("noFloatingPromises"),
+			),
+		).toBeTruthy();
+		expect(
+			lint("import { load } from './helper'; await load();", files),
+		).toStrictEqual([]);
+		expect(
+			lint("import { load } from './helper'; load().catch(() => {});", files),
+		).toStrictEqual([]);
+	},
+);

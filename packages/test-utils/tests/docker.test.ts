@@ -1,10 +1,11 @@
 import Docker from 'dockerode';
 import { describe, expect, it } from 'vitest';
 import { createDefaultTesterBuilder, DockerTesterBuilder } from '../src/index.js';
+import { drivenAdapterIntegrationTests, functionalDetailTests } from './helpers/tags.js';
 
 const docker = new Docker();
 
-describe('DockerTesterBuilder', { concurrent: true }, () => {
+describe('DockerTesterBuilder', { ...drivenAdapterIntegrationTests, concurrent: true }, () => {
   it('should start a network when needed', async () => {
     const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).build();
 
@@ -46,13 +47,6 @@ describe('DockerTesterBuilder', { concurrent: true }, () => {
     } finally {
       if (!destroyed) await tester.destroy();
     }
-  });
-
-  it('should have undefined network before setup', () => {
-    const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).build();
-    const tester = new Tester().withNetwork();
-
-    expect(tester.docker.network).toBeUndefined();
   });
 
   it('should create isolated networks for multiple testers', async () => {
@@ -127,4 +121,13 @@ describe('DockerTesterBuilder', { concurrent: true }, () => {
       expect((await docker.listNetworks()).map((network) => network.Id)).not.toContain(networkId);
     }
   );
+});
+
+describe('DockerTesterBuilder before setup', functionalDetailTests, () => {
+  it('should have undefined network before setup', () => {
+    const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).build();
+    const tester = new Tester().withNetwork();
+
+    expect(tester.docker.network).toBeUndefined();
+  });
 });

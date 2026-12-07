@@ -10,6 +10,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { createDefaultTesterBuilder, DockerTesterBuilder, S3TesterBuilder } from '../src/index.js';
+import { drivenAdapterIntegrationTests, functionalDetailTests } from './helpers/tags.js';
 
 function createTester() {
   const Tester = createDefaultTesterBuilder()
@@ -23,7 +24,7 @@ function createTester() {
   return tester;
 }
 
-describe('S3TesterBuilder (SeaweedFS S3 compatibility)', () => {
+describe('S3TesterBuilder (SeaweedFS S3 compatibility)', drivenAdapterIntegrationTests, () => {
   it('creates requested buckets and is ready for writes immediately after setup', async () => {
     const tester = await createTester()
       .withS3()
@@ -120,12 +121,6 @@ describe('S3TesterBuilder (SeaweedFS S3 compatibility)', () => {
     await expect(container.exec(['true'])).rejects.toThrow();
   });
 
-  it('reports uninitialized storage before setup', () => {
-    const tester = createTester().withS3();
-
-    expect(() => tester.s3.config).toThrow('S3 not initialized');
-  });
-
   it('supports object uploads, metadata, downloads, prefix listing, and deletion', async () => {
     const tester = await createTester().withS3().withS3Bucket('objects').setup();
     const client = tester.s3.getS3Client();
@@ -216,5 +211,13 @@ describe('S3TesterBuilder (SeaweedFS S3 compatibility)', () => {
       .setup();
 
     expect(await tester.s3.listObjects('repeated-bucket')).toEqual([]);
+  });
+});
+
+describe('S3TesterBuilder before setup', functionalDetailTests, () => {
+  it('reports uninitialized storage before setup', () => {
+    const tester = createTester().withS3();
+
+    expect(() => tester.s3.config).toThrow('S3 not initialized');
   });
 });

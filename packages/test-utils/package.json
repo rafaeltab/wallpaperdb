@@ -28,6 +28,8 @@
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
     "test:e2e": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+    "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
     "test:watch": "turbo watch test --filter=@wallpaperdb/test-utils",
     "check-types": "tsc --noEmit"
   },

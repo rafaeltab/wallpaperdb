@@ -13,7 +13,7 @@
     }
   },
   "scripts": {
-    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
     "crap": "wallpaperdb-crap report",
     "check-crap": "wallpaperdb-crap check",
     "build": "tsc --build tsconfig.build.json",
@@ -23,7 +23,8 @@
     "lint": "biome lint --error-on-warnings .",
     "lint:fix": "biome lint --write .",
     "test": "vitest run",
-    "test:unit": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+    "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
     "test:watch": "turbo watch test --filter=@wallpaperdb/url-ipv4-resolver",
     "check-types": "tsc --noEmit"
   },

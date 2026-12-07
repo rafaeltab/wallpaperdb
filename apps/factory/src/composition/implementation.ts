@@ -23,7 +23,8 @@ import {
   LocalSnapshot,
   type LocalWork,
 } from '../capabilities/observe/index.js';
-import { resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Scope } from 'effect';
 import { z } from 'zod';
 import {
@@ -114,6 +115,8 @@ import {
   type McpSessionIssuer,
   t3RebaseResolver,
   t3CiRepair,
+  t3Runtime,
+  T3RuntimeUnavailable,
   type T3Observations,
 } from '../adapters/t3/index.js';
 import { ReconciliationReset, ReconciliationResetLive } from '../capabilities/board/index.js';
@@ -180,7 +183,9 @@ export async function startFactory(
         .regex(/^[A-Za-z0-9][A-Za-z0-9/_.-]*$/)
         .default('main'),
       FACTORY_BASE: z.string().regex(/^[a-f0-9]{40}$/),
-      FACTORY_T3_BINARY: z.string().startsWith('/'),
+      // An operator override. Otherwise Factory follows T3's active runtime.
+      FACTORY_T3_BINARY: z.string().startsWith('/').optional(),
+      FACTORY_T3_HOME: z.string().startsWith('/').default(join(homedir(), '.t3')),
       FACTORY_STATE: z.string().startsWith('/'),
       FACTORY_HOST: z
         .string()
@@ -248,13 +253,33 @@ export async function startFactory(
       Effect.runPromise(Scope.close(stackRegistrationScope, Exit.void));
     startupCleanup.push(closeStackRegistrations);
     await command('git', ['cat-file', '-e', `${configuration.FACTORY_BASE}^{commit}`], project);
-    const help = await command(
-      configuration.FACTORY_T3_BINARY,
-      ['thread', 'start', '--help'],
-      project
-    );
-    if (!help.includes('--worktree') || !help.includes('--model'))
-      throw new Error('T3 installation lacks required headless thread interface');
+    const t3 = t3Runtime({
+      home: configuration.FACTORY_T3_HOME,
+      override: configuration.FACTORY_T3_BINARY,
+      compatible: async (binary) => {
+        const help = await command(binary, ['thread', 'start', '--help'], project);
+        return help.includes('--worktree') && help.includes('--model');
+      },
+    });
+    if (t3.pinsVersion)
+      await Effect.runPromise(
+        Effect.logWarning('FACTORY_T3_BINARY pins one T3 version; T3 updates will not apply', {
+          path: configuration.FACTORY_T3_BINARY,
+        })
+      );
+    try {
+      await t3.binary();
+    } catch (error) {
+      // Factory starts without a usable T3 runtime and reports it through /health, so an
+      // operator or a T3 update can repair it without a crash loop.
+      if (!(error instanceof T3RuntimeUnavailable)) throw error;
+      await Effect.runPromise(
+        Effect.logError('T3 runtime unavailable at startup', {
+          reason: error.reason,
+          path: error.path,
+        })
+      );
+    }
     const observerEndpoint = requireObserverEndpoint(configuration);
     const mcpAuthorization = configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE
       ? fileMcpAuthorization(configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE)
@@ -265,7 +290,7 @@ export async function startFactory(
             authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
             issuer: tracedMcpSessionIssuer(
               t3McpSessionIssuer({
-                binary: configuration.FACTORY_T3_BINARY,
+                binary: t3.binary,
                 project,
                 endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
                 authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
@@ -292,7 +317,7 @@ export async function startFactory(
           }),
           orchestration: t3PermissionObservations({
             project,
-            binary: configuration.FACTORY_T3_BINARY,
+            binary: t3.binary,
             mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
             mcpAuthorization,
             // A managed session may need a reissue after a 401 before the probe can answer.
@@ -319,7 +344,7 @@ export async function startFactory(
       origin: observerOrigin,
       checkpoints: await observerRuntime.runPromise(ObservationCheckpoints),
       credential: t3ObserverCredential({
-        binary: configuration.FACTORY_T3_BINARY,
+        binary: t3.binary,
         project,
         directory: resolve(configuration.FACTORY_STATE, 'observer'),
         origin: observerOrigin,
@@ -393,7 +418,7 @@ export async function startFactory(
         readExecution: async () => (await runtime.runPromise(scheduleStore.read())).execution,
         reconciliationLimit: configuration.FACTORY_AGENT_RECONCILIATION_LIMIT,
         directory: resolve(configuration.FACTORY_STATE, 'joins'),
-        binary: configuration.FACTORY_T3_BINARY,
+        binary: t3.binary,
         projectId: configuration.FACTORY_T3_PROJECT_ID,
         mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
         mcpAuthorization,
@@ -431,7 +456,7 @@ export async function startFactory(
             projectId: configuration.FACTORY_T3_PROJECT_ID,
             mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
             mcpAuthorization,
-            binary: configuration.FACTORY_T3_BINARY,
+            binary: t3.binary,
           })
         )
       );
@@ -508,7 +533,7 @@ export async function startFactory(
 
     const executionConfiguration = t3ExecutionConfiguration({
       project,
-      binary: configuration.FACTORY_T3_BINARY,
+      binary: t3.binary,
       projectId: configuration.FACTORY_T3_PROJECT_ID,
       mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
       mcpAuthorization,
@@ -546,7 +571,7 @@ export async function startFactory(
                 project,
                 directory: resolve(configuration.FACTORY_STATE, 'managed-ci-repairs'),
                 trustedBase: configuration.FACTORY_BASE,
-                binary: configuration.FACTORY_T3_BINARY,
+                binary: t3.binary,
                 projectId: configuration.FACTORY_T3_PROJECT_ID,
                 mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
                 mcpAuthorization,
@@ -570,7 +595,7 @@ export async function startFactory(
               t3RebaseResolver({
                 project,
                 directory: resolve(configuration.FACTORY_STATE, 'managed-conflicts'),
-                binary: configuration.FACTORY_T3_BINARY,
+                binary: t3.binary,
                 projectId: configuration.FACTORY_T3_PROJECT_ID,
                 mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
                 mcpAuthorization,
@@ -617,7 +642,7 @@ export async function startFactory(
       mcpAuthorization,
       stateDirectory: resolve(configuration.FACTORY_STATE, 'planner'),
       project,
-      binary: configuration.FACTORY_T3_BINARY,
+      binary: t3.binary,
       projectId: configuration.FACTORY_T3_PROJECT_ID,
     });
     const planningDeps = Layer.mergeAll(
@@ -729,7 +754,7 @@ export async function startFactory(
           Layer.succeed(
             ThreadSource,
             t3Metadata({
-              binary: configuration.FACTORY_T3_BINARY,
+              binary: t3.binary,
               project,
               projectId: configuration.FACTORY_T3_PROJECT_ID,
               mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
@@ -899,7 +924,8 @@ export async function startFactory(
         reconciliationReset: { ...recovery, run },
       },
       refreshes.client,
-      mcpAuthorization && (() => ({ t3Mcp: mcpAuthorization.health() }))
+      mcpAuthorization && (() => ({ t3Mcp: mcpAuthorization.health() })),
+      t3.status
     );
     startupCleanup.push(() => app.close());
     const origin = await runtime.runPromise(

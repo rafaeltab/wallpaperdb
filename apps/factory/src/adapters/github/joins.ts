@@ -24,6 +24,7 @@ import {
   records,
   stateConnection,
   initializeNamespace,
+  type Executable,
 } from '../../platform/index.js';
 import { t3Restacker } from '../t3/index.js';
 import { passingChecks } from '../../capabilities/rebase/index.js';
@@ -78,7 +79,7 @@ export interface JoinConfiguration {
   >;
   readonly reconciliationLimit?: number;
   readonly directory: string;
-  readonly binary: string;
+  readonly binary: Executable;
   readonly projectId: string;
   readonly mcpEndpoint?: string;
   readonly mcpAuthorization?: McpAuthorization;

@@ -30,7 +30,7 @@ import {
   recoveryResponse,
   responseValue,
 } from './response.js';
-import { command } from '../../platform/index.js';
+import { command, type Executable } from '../../platform/index.js';
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 type RestackOperation = {
   id: string;
@@ -80,7 +80,7 @@ export function t3Restacker(
   config: {
     reconciliationLimit?: number;
     readExecution?: () => Promise<ExecutionSettings | undefined>;
-    binary: string;
+    binary: Executable;
     project: string;
     projectId: string;
     mcpEndpoint?: string;

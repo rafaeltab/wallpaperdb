@@ -12,7 +12,7 @@ import {
   Unavailable,
   executionProvider,
 } from '../../capabilities/job/index.js';
-import { command } from '../../platform/index.js';
+import { command, type Executable } from '../../platform/index.js';
 import { factoryCiInstructions, receiptInstructions, stageExecution } from './stages.js';
 import { ObservationUnknown, type T3Observations } from './observations.js';
 import { latestRunFields, type ObservedRun, readLatestRun } from './runs.js';
@@ -55,7 +55,7 @@ const title = (intent: Intent) =>
 const matchesTitle = (value: string, intent: Intent) =>
   value === `Factory ${intent.id}` || value.endsWith(` ${identity(intent)}`);
 export function t3Execution(config: {
-  binary: string;
+  binary: Executable;
   project: string;
   projectId: string;
   prBase?: string;

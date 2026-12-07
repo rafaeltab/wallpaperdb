@@ -1,11 +1,11 @@
 import { z } from 'zod';
-import { command } from '../../platform/index.js';
+import { command, type Executable } from '../../platform/index.js';
 import type { T3Observations } from './observations.js';
 import { MissingMcpAuthorization, type McpAuthorization } from './mcp-credential.js';
 
 export { MissingMcpAuthorization };
 interface Configuration {
-  binary: string;
+  binary: Executable;
   project: string;
   mcpEndpoint?: string;
   mcpAuthorization?: McpAuthorization;

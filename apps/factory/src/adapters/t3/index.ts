@@ -27,3 +27,5 @@ export {
   McpSessionIssueFailed,
   type McpSessionIssuer,
 } from './mcp-session.js';
+export { t3Runtime, T3RuntimeUnavailable } from './runtime.js';
+export type { T3Runtime, T3RuntimeStatus } from './runtime.js';

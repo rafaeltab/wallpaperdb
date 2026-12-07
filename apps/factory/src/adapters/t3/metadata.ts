@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { Unavailable } from '../../capabilities/job/index.js';
 import type { ThreadSource, ThreadMetadata } from '../../capabilities/observe/index.js';
 import { mcpCall } from './questions.js';
+import type { Executable } from '../../platform/index.js';
 const pull = z.object({
   repository: z.string().min(1),
   number: z.number().int().positive(),
@@ -26,7 +27,7 @@ const page = z.object({
 });
 /** Only metadata-only MCP operations. thread show/read fetches conversation content. */
 export function t3Metadata(config: {
-  binary: string;
+  binary: Executable;
   project: string;
   projectId: string;
   mcpEndpoint?: string;

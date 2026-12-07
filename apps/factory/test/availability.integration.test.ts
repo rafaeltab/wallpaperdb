@@ -102,7 +102,10 @@ it('exports actual scheduler failure while liveness succeeds, then recovers thro
         },
         { timeout: 15000, interval: 50 }
       );
-      expect((await running.app.inject('/health')).json()).toEqual({ status: 'ok' });
+      expect((await running.app.inject('/health')).json()).toEqual({
+        status: 'ok',
+        t3Runtime: { state: 'available', binary: host.binary },
+      });
       expect(failure).toMatchObject({ healthyUnit: '1', observedUnit: 's' });
       await host.save({
         activity: [

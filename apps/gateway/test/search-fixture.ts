@@ -21,6 +21,12 @@ interface SearchConnection {
   password: string;
 }
 
+/**
+ * Hook budget for suites that connect first: the first connection in a run pulls and
+ * starts the server, which globalSetup previously did without a hook timeout.
+ */
+export const searchSetupTimeout = 600_000;
+
 let connecting: Promise<SearchConnection> | undefined;
 let connected: SearchConnection | undefined;
 

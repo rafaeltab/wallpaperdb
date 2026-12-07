@@ -1,5 +1,31 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { testingGlossaryTags, testTagViolations } from "../src/test-tags.ts";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const glossary = readFileSync(
+	new URL("../../../TESTING_GLOSSARY.md", import.meta.url),
+	"utf8",
+);
+
+/** Runs the policy fixture workspace the way a package script would. */
+function runFixtures(...args: string[]) {
+	return spawnSync(
+		process.execPath,
+		[
+			fileURLToPath(
+				new URL("vitest.mjs", import.meta.resolve("vitest/package.json")),
+			),
+			"run",
+			"--config",
+			"test/fixtures/policy/vitest.config.mjs",
+			...args,
+		],
+		{ cwd: root, encoding: "utf8", env: { ...process.env, CI: "true" } },
+	);
+}
 
 const detail = {
 	tags: [
@@ -11,20 +37,28 @@ const detail = {
 };
 
 describe("glossary test tag policy", detail, () => {
-	it("defines every tag dimension named by the glossary", () => {
-		const names = testingGlossaryTags.map((tag) => tag.name);
-		expect(names).toEqual(
-			expect.arrayContaining([
-				"scope/capability",
-				"scope/journey",
-				"type/contract",
-				"boundary/e2e",
-				"purpose/regression",
-				"technique/property-based",
-				"status/quarantined",
-			]),
+	it("defines exactly the tags named by the glossary", () => {
+		const documented = [...glossary.matchAll(/^Tag: `([^`]+)`$/gm)].map(
+			([, name]) => name,
 		);
-		expect(new Set(names).size).toBe(names.length);
+		expect(testingGlossaryTags.map((tag) => tag.name).sort()).toEqual(
+			documented.sort(),
+		);
+	});
+
+	it("fails a run containing an unclassified test that the tag filter excludes", () => {
+		const run = runFixtures("--tags-filter=boundary/unit");
+		expect(run.status).toBe(1);
+		expect(run.stderr).toContain(
+			"test/fixtures/policy/unclassified.spec.mjs > integration > lacks a boundary: missing a boundary/* tag",
+		);
+		expect(run.stderr).not.toContain("classified.spec.mjs > classified");
+	});
+
+	it("passes a run whose tests all carry a valid classification", () => {
+		const run = runFixtures("policy/classified");
+		expect(run.stderr).not.toContain("TESTING_GLOSSARY.md");
+		expect(run.status).toBe(0);
 	});
 
 	it.each([
@@ -59,6 +93,7 @@ describe("glossary test tag policy", detail, () => {
 			["scope/driving-adapter", "boundary/unit", "type/functional"],
 			["scope/driving-adapter does not permit type/functional"],
 		],
+		[["scope/typo", "boundary/unit"], ["scope/typo is not a glossary scope"]],
 	])("rejects %j", (tags, violations) => {
 		expect(testTagViolations(tags)).toEqual(violations);
 	});

@@ -21,7 +21,11 @@ import {
   COLOR_UTILITY_VERSION,
 } from '../../src/capabilities/catalogue/index.js';
 import { measuredColors, colorFixture } from '../helpers/colors.js';
-import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import {
+  acquireSearchFixture,
+  createSearchFixture,
+  searchSetupTimeout,
+} from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
@@ -52,7 +56,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     adapter = fixture.adapter;
     project = fixture.project;
     client = new Client({ node: searchFixture.options.url });
-  }, 120_000);
+  }, searchSetupTimeout);
   afterAll(async () => {
     await client?.close();
     await fixture?.dispose();

@@ -12,9 +12,16 @@ import type { TestProject } from 'vitest/node';
 export default async function setup(project: TestProject) {
   let started: Promise<StartedOpenSearchContainer> | undefined;
   const start = () => {
-    started ??= new OpenSearchContainer('opensearchproject/opensearch:2')
-      .withSecurityEnabled(false)
-      .start();
+    if (!started) {
+      const attempt = new OpenSearchContainer('opensearchproject/opensearch:2')
+        .withSecurityEnabled(false)
+        .start();
+      started = attempt;
+      // A failed start does not stay cached; the next request from a worker retries.
+      attempt.catch(() => {
+        if (started === attempt) started = undefined;
+      });
+    }
     return started;
   };
   const server = createServer((_request, response) => {
@@ -40,7 +47,8 @@ export default async function setup(project: TestProject) {
   const { port } = server.address() as AddressInfo;
   project.provide('gatewaySearchServer', `http://127.0.0.1:${port}`);
   return async () => {
-    server.close();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
     const container = await started?.catch(() => undefined);
     await container?.stop();
   };

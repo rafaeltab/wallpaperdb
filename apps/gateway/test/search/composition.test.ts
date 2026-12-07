@@ -5,7 +5,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { OpenSearchGateway } from '../../src/adapters/opensearch/index.js';
 import { createGatewayTester } from '../setup.js';
 import { createApp } from '../../src/app.js';
-import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import {
+  acquireSearchFixture,
+  createSearchFixture,
+  searchSetupTimeout,
+} from '../search-fixture.js';
 import { measuredColors } from '../helpers/colors.js';
 import { drivenAdapterIntegrationTests, serviceCompositionTests } from '../helpers/tags.js';
 
@@ -16,7 +20,7 @@ describe('Gateway composition with real adapters', () => {
   const adapters: Array<Awaited<ReturnType<typeof acquireSearchFixture>>> = [];
   beforeAll(async () => {
     await tester.setup();
-  });
+  }, searchSetupTimeout);
   afterEach(async () => {
     await Promise.all(adapters.splice(0).map((adapter) => adapter.dispose()));
   });
@@ -375,6 +379,7 @@ describe('Gateway composition with real adapters', () => {
     async () => {
       const firstFixture = createSearchFixture();
       const secondFixture = createSearchFixture();
+      await Promise.all([firstFixture.connect(), secondFixture.connect()]);
       const [firstResource, secondResource] = await Promise.all([
         acquireSearchFixture(firstFixture.options),
         acquireSearchFixture(secondFixture.options),

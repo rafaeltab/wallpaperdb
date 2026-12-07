@@ -13,6 +13,7 @@ import { loadConfig } from '../../src/config.js';
 import { startGateway } from '../../src/server.js';
 import { gatewayProgram } from '../../src/bootstrap.js';
 import { createGatewayTester } from '../setup.js';
+import { searchSetupTimeout } from '../search-fixture.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 
 async function availablePort(): Promise<number> {
@@ -33,7 +34,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
   const tester = createGatewayTester({ app: false });
   beforeAll(async () => {
     await tester.setup();
-  });
+  }, searchSetupTimeout);
   afterAll(async () => {
     await tester.destroy();
   });

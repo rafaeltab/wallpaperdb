@@ -6,7 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { OpenSearchGateway } from '../../src/adapters/opensearch/index.js';
 import type { Profile, ProfileSearchSelection } from '../../src/capabilities/catalogue/index.js';
 import type { ProjectCatalogue } from '../../src/capabilities/projection/index.js';
-import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import {
+  acquireSearchFixture,
+  createSearchFixture,
+  searchSetupTimeout,
+} from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
@@ -23,7 +27,7 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
     adapter = fixture.adapter;
     project = fixture.project;
     client = new Client({ node: searchFixture.options.url });
-  }, 120_000);
+  }, searchSetupTimeout);
   afterAll(async () => {
     await client?.close();
     await fixture?.dispose();

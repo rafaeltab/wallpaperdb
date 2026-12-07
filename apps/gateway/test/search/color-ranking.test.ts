@@ -7,7 +7,11 @@ import {
   COLOR_UTILITY_VERSION,
   type SearchSelection,
 } from '../../src/capabilities/catalogue/index.js';
-import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import {
+  acquireSearchFixture,
+  createSearchFixture,
+  searchSetupTimeout,
+} from '../search-fixture.js';
 import utilitiesReference from '../helpers/color-reference.js';
 import { rankingCases as references } from '../helpers/color-ranking.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
@@ -103,7 +107,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       ],
     });
     await client.indices.refresh({ index: fixture.options.wallpaperIndex });
-  });
+  }, searchSetupTimeout);
   afterAll(async () => {
     try {
       await client?.close();

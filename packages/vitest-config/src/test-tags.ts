@@ -103,6 +103,7 @@ export function testTagViolations(tags: readonly string[]): string[] {
 	if (extraBoundaries.length)
 		violations.push("has more than one boundary/* tag");
 	const rule = scope ? scopes[scope] : undefined;
+	if (scope && !rule) violations.push(`scope/${scope} is not a glossary scope`);
 	if (!rule || extraScopes.length) return violations;
 	if (boundary && !extraBoundaries.length) {
 		if (!rule.boundaries.includes(boundary as Boundary))
@@ -121,7 +122,11 @@ export function testTagViolations(tags: readonly string[]): string[] {
  * silently omit an unclassified test from every selection.
  */
 export class TestTagPolicy implements Reporter {
-	private readonly violations: string[] = [];
+	private violations: string[] = [];
+
+	onTestRunStart() {
+		this.violations = [];
+	}
 
 	onTestModuleCollected(module: TestModule) {
 		for (const test of module.children.allTests()) {

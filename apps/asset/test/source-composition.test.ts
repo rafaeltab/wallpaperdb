@@ -28,6 +28,15 @@ import { AuthorAuthentication } from '../src/adapters/authors/index.js';
 import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { createHttpApp } from '../src/http/index.js';
+import { nativeWorkLayer } from '../src/adapters/native/index.js';
+import { sourceStorageLayer } from '../src/adapters/sources/index.js';
+import {
+  inspectionPostgresLayer,
+  inspectionWorkerLayer,
+  supplementaryInspectorLayer,
+  InspectionHealth,
+} from '../src/adapters/inspection/index.js';
+import { inspectionLayer } from '../src/capabilities/inspection/index.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 const authority = parseAuthority(authorityFixture());
 const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3TesterBuilder).build();
@@ -957,6 +966,225 @@ it(
     } finally {
       release();
       await sources.dispose();
+      await lifecycle.dispose();
+    }
+  }
+);
+
+it(
+  'serves byte-free reads across first acceptance and background inspection of real bytes',
+  serviceCompositionTests,
+  async () => {
+    const lifecycle = ManagedRuntime.make(
+      lifecyclePostgresLayer({
+        databaseUrl: postgres.getConnectionUri(),
+        revision: authority.identity,
+        ...authority.delivery,
+        leaseMs: 1000,
+      })
+    );
+    const s3 = tester.getS3();
+    // As in production composition, one limiter spans intake and supplementary inspection.
+    const native = nativeWorkLayer(authority.nativeProcessing);
+    const bytes = sourceStorageLayer({
+      endpoint: s3.endpoints.fromHost,
+      region: 'us-east-1',
+      accessKeyId: s3.options.accessKey,
+      secretAccessKey: s3.options.secretKey,
+      bucket: 'composition-private',
+    }).pipe(Layer.provide(native));
+    const persistence = sourcePostgresLayer({
+      databaseUrl: postgres.getConnectionUri(),
+      ...authority.delivery,
+      leaseMs: 1000,
+    });
+    const inspectionPersistence = inspectionPostgresLayer({
+      databaseUrl: postgres.getConnectionUri(),
+      ...authority.delivery,
+      leaseMs: authority.inspection.timeoutMs + 30000,
+    });
+    const inspection = inspectionLayer.pipe(
+      Layer.provide(
+        Layer.merge(
+          inspectionPersistence,
+          supplementaryInspectorLayer(authority.inspection).pipe(
+            Layer.provide(Layer.merge(native, bytes))
+          )
+        )
+      )
+    );
+    const app = await createHttpApp(
+      { nodeEnv: 'test', port: 3003 },
+      Layer.merge(
+        Layer.succeed(Availability, {
+          health: () => Effect.die('unused'),
+          ready: () => Effect.die('unused'),
+        }),
+        Layer.succeed(AssetDelivery, {
+          wallpaper: () => Effect.die('unused'),
+          picture: () => Effect.die('unused'),
+        })
+      ),
+      {
+        sourceServices: Layer.merge(
+          composedSources(persistence, bytes),
+          Layer.succeed(AuthorAuthentication, {
+            verify: (token) =>
+              Effect.succeed(
+                token === 'Bearer owner' ? { namespace: 'clerk-test', subject: 'owner' } : null
+              ),
+          })
+        ),
+        inspectionServices: inspection,
+      }
+    );
+    let worker: ManagedRuntime.ManagedRuntime<InspectionHealth, unknown> | undefined;
+    try {
+      const created = await lifecycle.runPromise(
+        LifecycleStore.use((s) =>
+          s.accept({
+            revision: authority.identity,
+            applicationId: 'wallpaper',
+            canonical: 'inspection-reads',
+            correlation: { commandId: 'inspection-reads', applicationReference: '' },
+            decision: {
+              kind: 'create',
+              assetType: 'wallpaper',
+              owner: { namespace: 'clerk-test', subject: 'owner' },
+            },
+            context: { occurrence: { source: 'https://test/wallpaper', id: 'inspection-reads' } },
+          })
+        )
+      );
+      if (created.outcome !== 'created') throw new Error('Expected Asset');
+      const read = (kind: 'metadata' | 'capabilities') =>
+        app.inject({ url: `/assets/${created.assetId}/${kind}` });
+      expect((await read('capabilities')).json()).toEqual({
+        assetId: created.assetId,
+        revision: '0',
+        terminal: false,
+        nativeCoverage: [],
+        limits: [],
+        capabilities: [],
+      });
+      expect((await read('metadata')).statusCode).toBe(404);
+
+      const headers = { authorization: 'Bearer owner', 'idempotency-key': 'inspection-reads' };
+      const intent = { operation: 'add', expectedSourceSetRevision: '0' };
+      const candidate = await app.inject({
+        method: 'POST',
+        url: `/assets/${created.assetId}/source-candidates`,
+        headers,
+        payload: intent,
+      });
+      const id = candidate.json<{ candidateId: string }>().candidateId;
+      // Display P3 primaries, 16-bit samples and fractional alpha are all supplementary facts.
+      const raw = Buffer.alloc(6 * 4 * 4, 200);
+      for (let pixel = 0; pixel < 24; pixel++) raw[pixel * 4 + 3] = pixel * 10;
+      const png = await sharp(raw, { raw: { width: 6, height: 4, channels: 4 } })
+        .toColourspace('rgb16')
+        .withIccProfile('p3')
+        .png()
+        .toBuffer();
+      expect(
+        (
+          await app.inject({
+            method: 'PUT',
+            url: `/assets/${created.assetId}/source-candidates/${id}/bytes`,
+            headers: { ...headers, 'content-type': 'application/octet-stream' },
+            payload: png,
+          })
+        ).json()
+      ).toMatchObject({ status: 'ready' });
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: `/assets/${created.assetId}/source-candidates/${id}/accept`,
+            headers,
+            payload: intent,
+          })
+        ).statusCode
+      ).toBe(200);
+
+      const pending = await read('metadata');
+      expect(pending.statusCode).toBe(503);
+      expect(Number(pending.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+      expect(pending.json().type).toContain('/docs/problems/metadata-pending.md');
+      expect((await read('capabilities')).json()).toEqual({
+        assetId: created.assetId,
+        revision: '1',
+        terminal: false,
+        nativeCoverage: [{ width: 6, height: 4 }],
+        limits: [],
+        capabilities: [
+          {
+            kind: 'original-only',
+            format: 'png',
+            motion: 'static',
+            range: null,
+            gamut: null,
+            depth: null,
+            alpha: null,
+            coverage: [{ nativeIndex: 0, limitsIndex: null }],
+          },
+        ],
+      });
+
+      worker = ManagedRuntime.make(
+        inspectionWorkerLayer({
+          url,
+          credential: authority.broker.service,
+          applications: authority.applications,
+          ...authority.delivery,
+        }).pipe(Layer.provide(Layer.merge(inspection, inspectionPersistence)))
+      );
+      await worker.runPromise(InspectionHealth);
+      await expect
+        .poll(async () => (await read('metadata')).statusCode, { timeout: 15000 })
+        .toBe(200);
+      const facts = {
+        range: 'sdr',
+        gamut: 'p3',
+        depth: { kind: 'single', bits: 16 },
+        alpha: 'fractional',
+      };
+      expect((await read('metadata')).json()).toEqual({
+        assetId: created.assetId,
+        revision: '2',
+        readiness: 'ready',
+        width: 6,
+        height: 4,
+        format: 'png',
+        motion: 'static',
+        ...facts,
+        capabilities: {
+          assetId: created.assetId,
+          revision: '2',
+          terminal: false,
+          nativeCoverage: [{ width: 6, height: 4 }],
+          limits: [],
+          capabilities: [
+            {
+              kind: 'original-only',
+              format: 'png',
+              motion: 'static',
+              ...facts,
+              coverage: [{ nativeIndex: 0, limitsIndex: null }],
+            },
+          ],
+        },
+      });
+      expect(
+        (await app.inject({ url: `/assets/${created.assetId}/sources`, headers })).json()
+      ).toMatchObject({ sourceSetRevision: '1', deliveryRevision: '2' });
+      // Byte-free reads stay independent of the inspection runtime.
+      await worker.dispose();
+      worker = undefined;
+      expect((await read('metadata')).statusCode).toBe(200);
+    } finally {
+      await worker?.dispose();
+      await app.close();
       await lifecycle.dispose();
     }
   }

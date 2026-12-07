@@ -36,6 +36,15 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
     ])
       expect(() => parseAuthority({ ...raw, nativeProcessing })).toThrow();
   });
+  it('defaults the measured supplementary inspection deadline within finite bounds', () => {
+    const raw = authorityFixture();
+    expect(parseAuthority(raw).inspection).toEqual({ timeoutMs: 30000 });
+    expect(parseAuthority({ ...raw, inspection: { timeoutMs: 5000 } }).inspection).toEqual({
+      timeoutMs: 5000,
+    });
+    for (const inspection of [{ timeoutMs: 999 }, { timeoutMs: 600001 }, {}])
+      expect(() => parseAuthority({ ...raw, inspection })).toThrow();
+  });
   it('computes order-independent non-secret configuration identity and rejects unsafe routing', () => {
     const raw = authorityFixture();
     const parsed = parseAuthority(raw);

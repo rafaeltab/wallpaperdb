@@ -14,6 +14,11 @@ import { Lifecycle } from '../capabilities/lifecycle/index.js';
 import { tracingLayer } from '../runtime.js';
 import { Sources } from '../capabilities/sources/index.js';
 import { registerSourceRoutes, type SourceExecution as SourceExecutionPort } from './sources.js';
+import { Inspection } from '../capabilities/inspection/index.js';
+import {
+  registerInspectionRoutes,
+  type InspectionExecution as InspectionExecutionPort,
+} from './inspection.js';
 
 export interface ConnectionsState {
   isShuttingDown: boolean;
@@ -113,7 +118,28 @@ const sourceExecutionLayer = Layer.effect(
     };
   })
 );
-export async function createHttpApp<E, EAuthor = never, ESource = never>(
+const InspectionExecution = Context.Service<InspectionExecutionPort>(
+  'asset/http/InspectionExecution'
+);
+const inspectionExecutionLayer = Layer.effect(
+  InspectionExecution,
+  Effect.gen(function* () {
+    yield* Inspection;
+    const fibers = yield* FiberSet.make();
+    const run = yield* FiberSet.runtimePromise(fibers)<Inspection>();
+    return {
+      run: <A, E>(
+        effect: Effect.Effect<A, E, Inspection>,
+        headers: IncomingHttpHeaders,
+        signal?: AbortSignal
+      ) => {
+        const parent = trace.getSpan(propagation.extract(context.active(), headers))?.spanContext();
+        return run(parent ? OtelTracer.withSpanContext(effect, parent) : effect, { signal });
+      },
+    };
+  })
+);
+export async function createHttpApp<E, EAuthor = never, ESource = never, EInspection = never>(
   config: HttpConfig,
   services: Layer.Layer<Availability | AssetDelivery, E>,
   options: {
@@ -122,6 +148,7 @@ export async function createHttpApp<E, EAuthor = never, ESource = never>(
     readonly shutdownTimeoutMs?: number;
     readonly authorServices?: Layer.Layer<AuthorAuthentication | Lifecycle, EAuthor>;
     readonly sourceServices?: Layer.Layer<AuthorAuthentication | Sources, ESource>;
+    readonly inspectionServices?: Layer.Layer<Inspection, EInspection>;
   } = {}
 ): Promise<FastifyInstance> {
   const authorExecution = options.authorServices
@@ -134,10 +161,16 @@ export async function createHttpApp<E, EAuthor = never, ESource = never>(
     : Layer.succeed(SourceExecution, {
         run: () => Promise.reject(new Error('Sources are not configured')),
       });
+  const inspectionExecution = options.inspectionServices
+    ? inspectionExecutionLayer.pipe(Layer.provide(options.inspectionServices))
+    : Layer.succeed(InspectionExecution, {
+        run: () => Promise.reject(new Error('Inspection is not configured')),
+      });
   const graph = Layer.mergeAll(
     executionLayer.pipe(Layer.provide(services)),
     authorExecution,
-    sourceExecution
+    sourceExecution,
+    inspectionExecution
   ).pipe(Layer.provide(tracingLayer));
   const runtime = ManagedRuntime.make(graph);
   const app = Fastify({
@@ -316,6 +349,8 @@ export async function createHttpApp<E, EAuthor = never, ESource = never>(
       }
     );
     registerDeliveryRoutes(app, run);
+    if (options.inspectionServices)
+      registerInspectionRoutes(app, await runtime.runPromise(InspectionExecution));
     if (options.sourceServices)
       registerSourceRoutes(app, await runtime.runPromise(SourceExecution));
     else

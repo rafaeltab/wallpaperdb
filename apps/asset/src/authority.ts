@@ -116,6 +116,13 @@ const schema = z
       .refine((limits) => limits.maxBackgroundFiles <= limits.maxFiles, {
         message: 'Background native files cannot exceed the total native file limit',
       }),
+    inspection: z
+      .object({
+        // Measured worst admitted wallpaper path: 0.75 s and 340 MiB child RSS (README).
+        timeoutMs: z.number().int().min(1000).max(600000),
+      })
+      .strict()
+      .default({ timeoutMs: 30000 }),
     delivery: z
       .object({
         maxAttempts: z.number().int().min(1).max(100),

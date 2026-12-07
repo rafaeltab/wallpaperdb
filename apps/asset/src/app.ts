@@ -41,6 +41,13 @@ import {
 } from './adapters/cleanup/index.js';
 import { sourcesLayer } from './capabilities/sources/index.js';
 import { nativeWorkLayer } from './adapters/native/index.js';
+import { inspectionLayer } from './capabilities/inspection/index.js';
+import {
+  inspectionPostgresLayer,
+  inspectionWorkerLayer,
+  supplementaryInspectorLayer,
+  InspectionHealth,
+} from './adapters/inspection/index.js';
 import {
   sourcePostgresLayer,
   sourceStorageLayer,
@@ -62,6 +69,7 @@ function authorityComposition(config: Config) {
       }),
       authors: undefined,
       sourceAuthors: undefined,
+      inspection: undefined,
     };
   const persistence = lifecyclePostgresLayer({
     databaseUrl: config.databaseUrl,
@@ -123,6 +131,25 @@ function authorityComposition(config: Config) {
   const reclamation = cleanupWorkerLayer(commandOptions).pipe(
     Layer.provide(Layer.merge(cleanup, cleanupPersistence))
   );
+  const inspectionPersistence = inspectionPostgresLayer({
+    databaseUrl: config.databaseUrl,
+    ...authority.delivery,
+    // A claim outlives one complete per-file inspection deadline.
+    leaseMs: authority.inspection.timeoutMs + 30000,
+  });
+  const inspection = inspectionLayer.pipe(
+    Layer.provide(
+      Layer.merge(
+        inspectionPersistence,
+        supplementaryInspectorLayer(authority.inspection).pipe(
+          Layer.provide(Layer.merge(native, sourceStorage))
+        )
+      )
+    )
+  );
+  const inspectionWorker = inspectionWorkerLayer(commandOptions).pipe(
+    Layer.provide(Layer.merge(inspection, inspectionPersistence))
+  );
   const notifications = operatorWebhookLayer({
     ...commandOptions,
     target: authority.operatorNotification,
@@ -136,6 +163,7 @@ function authorityComposition(config: Config) {
       const identity = yield* AuthorAuthenticationHealth;
       const sourceConfirmation = yield* SourceConfirmationHealth;
       const cleanupHealth = yield* CleanupHealth;
+      const inspectionHealth = yield* InspectionHealth;
       return {
         identity: identity.check,
         check: () =>
@@ -144,12 +172,20 @@ function authorityComposition(config: Config) {
             notification.check(),
             sourceConfirmation.check(),
             cleanupHealth.check(),
+            inspectionHealth.check(),
           ]).pipe(Effect.map((values) => values.every(Boolean))),
       };
     })
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(commands, notifications, authentication, sourcePublisher, reclamation)
+      Layer.mergeAll(
+        commands,
+        notifications,
+        authentication,
+        sourcePublisher,
+        reclamation,
+        inspectionWorker
+      )
     )
   );
   const inspectedLifecycle = lifecycleSourceInspectionLayer.pipe(
@@ -157,7 +193,7 @@ function authorityComposition(config: Config) {
   );
   const authors = Layer.merge(inspectedLifecycle, authentication);
   const sourceAuthors = Layer.merge(sources, authentication);
-  return { operations, authors, sourceAuthors };
+  return { operations, authors, sourceAuthors, inspection };
 }
 
 interface AppOptions {
@@ -258,6 +294,11 @@ export function createApp(config: Config, options: AppOptions = {}): Promise<Fas
   return createHttpApp(
     { nodeEnv: config.nodeEnv, port: config.port },
     assetLayer(config, options, authority),
-    { ...options, authorServices: authority.authors, sourceServices: authority.sourceAuthors }
+    {
+      ...options,
+      authorServices: authority.authors,
+      sourceServices: authority.sourceAuthors,
+      inspectionServices: authority.inspection,
+    }
   );
 }

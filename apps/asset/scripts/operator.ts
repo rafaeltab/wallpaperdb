@@ -19,6 +19,8 @@ import { SourceAcceptanceOutbox } from '../src/capabilities/sources/index.js';
 import { ResultOutbox } from '../src/capabilities/lifecycle/index.js';
 import { CleanupStore } from '../src/capabilities/cleanup/index.js';
 import { cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
+import { InspectionStore } from '../src/capabilities/inspection/index.js';
+import { inspectionPostgresLayer } from '../src/adapters/inspection/index.js';
 
 async function usingConnection<A>(
   url: string,
@@ -55,6 +57,7 @@ export async function runOperator(args: readonly string[]) {
       reference: { type: 'string' },
       'asset-type': { type: 'string' },
       'authority-file': { type: 'string' },
+      invalidate: { type: 'boolean' },
     },
   });
   const mode = positionals[0];
@@ -70,10 +73,11 @@ export async function runOperator(args: readonly string[]) {
       'recover-result',
       'recover-source-confirmation',
       'recover-cleanup',
+      'recover-inspection',
     ].includes(mode ?? '')
   )
     throw new Error(
-      'Select bootstrap, provision, activate, create, quarantine, recover, recover-result, recover-source-confirmation or recover-cleanup'
+      'Select bootstrap, provision, activate, create, quarantine, recover, recover-result, recover-source-confirmation, recover-cleanup or recover-inspection'
     );
   const authority = readAuthority(
     values['authority-file'] ?? process.env.ASSET_AUTHORITY_FILE ?? './.authority.json'
@@ -90,6 +94,24 @@ export async function runOperator(args: readonly string[]) {
     try {
       return {
         recovered: await runtime.runPromise(CleanupStore.use((store) => store.recover(id))),
+      };
+    } finally {
+      await runtime.dispose();
+    }
+  }
+  if (mode === 'recover-inspection') {
+    if (!databaseUrl || !values.id || !/^[A-Za-z0-9_-]{1,128}$/.test(values.id))
+      throw new Error('DATABASE_URL and exact Source ID required');
+    const id = values.id;
+    const invalidate = values.invalidate === true;
+    const runtime = ManagedRuntime.make(
+      inspectionPostgresLayer({ databaseUrl, ...authority.delivery, leaseMs: 30000 })
+    );
+    try {
+      return {
+        recovered: await runtime.runPromise(
+          InspectionStore.use((store) => store.recover(id, { invalidate }))
+        ),
       };
     } finally {
       await runtime.dispose();

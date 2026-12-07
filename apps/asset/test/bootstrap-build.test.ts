@@ -60,5 +60,8 @@ it(
     for (const client of instrumentedClients) expect(deferredClients.has(client)).toBe(true);
     // The resize worker remains a sibling artifact after chunking.
     expect(await readFile('dist/resize-worker.mjs', 'utf8')).toContain('sharp');
+    // Native Inspection workers are sibling artifacts resolved beside their bundled callers.
+    for (const worker of ['inspect-worker', 'supplementary-worker'])
+      expect(await readFile(`dist/${worker}.mjs`, 'utf8')).toContain('sharp');
   }
 );

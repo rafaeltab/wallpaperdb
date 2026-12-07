@@ -7,6 +7,7 @@ import {
   type AttachmentResult,
   type AttachmentTransition,
   type SourceConfirmation,
+  type SourceIntent,
   type PictureAttachment,
 } from './contract.js';
 const terminal = (i: PictureAttachment) =>
@@ -83,6 +84,24 @@ function applyCreationResult(
   return { intent, result: 'applied' };
 }
 
+function registerSourceIntent(
+  intent: PictureAttachment,
+  profile: AttachmentProfile | null,
+  source: SourceIntent
+): AttachmentTransition<AttachmentOutcome> {
+  if (
+    !bounded(source.candidateId) ||
+    !bounded(source.intentId) ||
+    !['awaiting-source', 'accepting-source'].includes(intent.state)
+  )
+    return { result: { kind: 'conflict' } };
+  if (!hasCurrentPictureIntent(profile, intent))
+    return { intent: orphan(intent, 'conflicted'), result: { kind: 'conflict' } };
+  intent.sourceIntent = source;
+  intent.state = 'accepting-source';
+  return { intent, registration: source, result: { kind: 'attachment', attachment: intent } };
+}
+
 export const pictureAttachmentsLayer = Layer.effect(
   PictureAttachments,
   Effect.gen(function* () {
@@ -153,26 +172,7 @@ export const pictureAttachmentsLayer = Layer.effect(
         store
           .change<AttachmentOutcome>({ kind: 'intent', id }, ({ intent, profile }) => {
             if (!access(p.profileId, intent)) return { result: { kind: 'unavailable' } };
-            if (
-              !bounded(source.candidateId) ||
-              !bounded(source.intentId) ||
-              !['awaiting-source', 'accepting-source'].includes(intent.state)
-            )
-              return { result: { kind: 'conflict' } };
-            if (
-              !profile ||
-              profile.pictureIntentId !== intent.id ||
-              profile.version !== intent.expectedVersion ||
-              profile.pictureAssetId !== null
-            )
-              return { intent: orphan(intent, 'conflicted'), result: { kind: 'conflict' } };
-            intent.sourceIntent = source;
-            intent.state = 'accepting-source';
-            return {
-              intent,
-              registration: source,
-              result: { kind: 'attachment', attachment: intent },
-            };
+            return registerSourceIntent(intent, profile, source);
           })
           .pipe(Effect.withSpan('pictures.attachment.expect-source')),
       cancel: (p, id) =>

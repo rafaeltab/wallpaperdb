@@ -413,3 +413,83 @@ describe('Initial picture attachment', () => {
     expect(c.profile().pictureAssetId).toBeNull();
   });
 });
+describe('Source expectation', () => {
+  const expectSource = (
+    c: ReturnType<typeof controlled>,
+    id: string,
+    { candidateId = 'candidate-A', intentId = 'edit-A', profileId = 'owner' } = {}
+  ) => c.run((s) => s.expectSource({ profileId }, id, { candidateId, intentId }));
+
+  it('hides the attachment from another User', async () => {
+    const c = controlled();
+    const i = await c.begin();
+    await c.created(i);
+    expect(await expectSource(c, i.id, { profileId: 'stranger' })).toEqual({
+      kind: 'unavailable',
+    });
+    expect(c.intents.get(i.id)?.state).toBe('awaiting-source');
+    expect(c.obligations.get(i.deletionEventId)).toBeUndefined();
+    expect(await c.source()).toBe('ignored');
+  });
+  it('accepts a Source identity at the 256-byte limit', async () => {
+    const c = controlled();
+    const i = await c.begin();
+    await c.created(i);
+    const candidateId = 'é'.repeat(128);
+    expect(await expectSource(c, i.id, { candidateId })).toMatchObject({ kind: 'attachment' });
+    expect(await c.source('asset-A', candidateId)).toBe('applied');
+  });
+  it.each([
+    { candidateId: '' },
+    { intentId: '' },
+    // 129 two-byte characters exceed the 256-byte identity limit.
+    { candidateId: 'é'.repeat(129) },
+    { intentId: 'x'.repeat(257) },
+  ])('rejects a malformed Source identity %j without registering it', async (identity) => {
+    const c = controlled();
+    const i = await c.begin();
+    await c.created(i);
+    expect(await expectSource(c, i.id, identity)).toEqual({ kind: 'conflict' });
+    expect(c.intents.get(i.id)?.state).toBe('awaiting-source');
+    expect(c.intents.get(i.id)?.sourceIntent).toBeNull();
+  });
+  it('rejects a Source before the Asset exists', async () => {
+    const c = controlled();
+    const i = await c.begin();
+    expect(await expectSource(c, i.id)).toEqual({ kind: 'conflict' });
+    expect(c.intents.get(i.id)?.state).toBe('creating-asset');
+  });
+  it('rejects a Source after cancellation', async () => {
+    const c = controlled();
+    const i = await c.begin();
+    await c.created(i);
+    await c.run((s) => s.cancel({ profileId: 'owner' }, i.id));
+    expect(await expectSource(c, i.id)).toEqual({ kind: 'conflict' });
+    expect(c.intents.get(i.id)?.state).toBe('cancelled');
+    expect(await c.source()).toBe('ignored');
+  });
+  it('orphans the Asset when the Profile changed before the Source is expected', async () => {
+    const c = controlled();
+    const i = await c.begin();
+    await c.created(i);
+    c.editProfile();
+    expect(await expectSource(c, i.id)).toEqual({ kind: 'conflict' });
+    expect(c.intents.get(i.id)?.state).toBe('conflicted');
+    expect(c.intents.get(i.id)?.sourceIntent).toBeNull();
+    expect(c.obligations.get(i.deletionEventId)).toEqual({
+      operation: 'delete',
+      assetId: 'asset-A',
+    });
+    expect(await c.source()).toBe('ignored');
+    expect(c.profile().pictureAssetId).toBeNull();
+  });
+  it('rejects a malformed Source identity before checking the Profile', async () => {
+    const c = controlled();
+    const i = await c.begin();
+    await c.created(i);
+    c.editProfile();
+    expect(await expectSource(c, i.id, { candidateId: '' })).toEqual({ kind: 'conflict' });
+    expect(c.intents.get(i.id)?.state).toBe('awaiting-source');
+    expect(c.obligations.get(i.deletionEventId)).toBeUndefined();
+  });
+});

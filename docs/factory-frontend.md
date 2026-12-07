@@ -46,7 +46,7 @@ make test-unit PACKAGE=factory
 make test-integration PACKAGE=factory
 ```
 
-The [browser integration journey](../apps/factory/frontend/test/canvas.integration.test.ts) exercises the actual Vite proxy and fake HTTP server. Set `FACTORY_DEMO_DIRECTORY` to an outside-repository directory when running it to retain a recording and screenshot.
+The [browser integration journey](../apps/factory/frontend/test/canvas.test.ts) exercises the actual Vite proxy and fake HTTP server. Set `FACTORY_DEMO_DIRECTORY` to an outside-repository directory when running it to retain a recording and screenshot.
 
 The [factory build script](../apps/factory/package.json) places Vite output in `apps/factory/dist/frontend`. [Installation](../apps/factory/scripts/install.ts) includes it in the pinned release alongside the backend. The backend serves `/` and hashed `/assets` paths from that release, without GitHub/T3 calls or a Vite server. Production activation remains an explicit host operation using the existing installation contract.
 
@@ -54,7 +54,7 @@ The [factory build script](../apps/factory/package.json) places Vite output in `
 
 The [activity display](../apps/factory/frontend/src/canvas/activity.tsx) replaces the admissions indicator. Hover or keyboard focus opens its details; click pins them, and Escape or an outside click dismisses them. Admission controls and needs attention remain separate. [Frontend calculations](../apps/factory/frontend/src/canvas/activity-model.ts) own category order, summary priority, distinct current-item counts and newest-current-item durations. Unknown lifecycle coverage cannot establish Idle. Paused admissions change the summary dot without changing the activity label.
 
-The [request lifetime](../apps/factory/frontend/src/canvas/use-factory.ts) polls local board facts independently of external discovery, bounds attempts, retains the display for two failures and reports Disconnected after three. Successful responses reset the failure count and date the last successful refresh. The display advances elapsed time locally and releases its timers and listeners on unmount. The [browser integration journey](../apps/factory/frontend/test/activity.integration.test.ts) covers live switching, focus, hover, narrow layouts and reduced motion. Set `FACTORY_ACTIVITY_EVIDENCE` to retain its recording and screenshots outside the repository.
+The [request lifetime](../apps/factory/frontend/src/canvas/use-factory.ts) polls local board facts independently of external discovery, bounds attempts, retains the display for two failures and reports Disconnected after three. Successful responses reset the failure count and date the last successful refresh. The display advances elapsed time locally and releases its timers and listeners on unmount. The [browser integration journey](../apps/factory/frontend/test/activity-browser.test.ts) covers live switching, focus, hover, narrow layouts and reduced motion. Set `FACTORY_ACTIVITY_EVIDENCE` to retain its recording and screenshots outside the repository.
 
 ## Project item and dependency link publication
 
@@ -66,7 +66,7 @@ The [routing session](../apps/factory/frontend/src/canvas/routing.ts) retains th
 
 The [React integration](../apps/factory/frontend/src/canvas/use-item-dependency-links.ts) retains an old visible path during replacement only when its endpoints and terminal fan remain unchanged and newly placed obstacles do not cross it. This temporary visibility check does not certify the final route. The worker still validates or recomputes it. Equal results retain their object and SVG identity, so adding other links does not rewrite an unchanged path. Obsolete progress and completions cannot publish into a newer scene. If routing fails, the current Project items remain available and the canvas reports the error.
 
-The [held-worker browser check](../apps/factory/frontend/test/project-canvas-generation.integration.test.ts) covers immediate item placement, partial links, obsolete results, deletion and SVG retention. The [executor suite](../apps/factory/frontend/test/item-dependency-link-executor.unit.test.ts) checks bounded work, progress, failure and disposal.
+The [held-worker browser check](../apps/factory/frontend/test/project-canvas-generation.test.ts) covers immediate item placement, partial links, obsolete results, deletion and SVG retention. The [executor suite](../apps/factory/frontend/test/item-dependency-link-executor.test.ts) checks bounded work, progress, failure and disposal.
 
 ## Measure canvas expansion
 
@@ -84,7 +84,7 @@ The check builds the production frontend and runs Chromium and Firefox against c
 
 The output also retains observed link publication counts over time. The default 100 ms budget still applies to full completion, not the earlier item milestone. Every measured current completion sample must be below that budget; a failure exits nonzero. Individual samples and observed ranges remain available rather than hiding slow runs.
 
-The [saved expectations](../apps/factory/frontend/test/fixtures/canvas/expansion100.json) preserve original placement and link geometry. Keep these expectations fixed when optimizing. The existing [routing suite](../apps/factory/frontend/test/item-dependency-links.unit.test.ts) checks additional title modes, collapsed scenes, and routing failures.
+The [saved expectations](../apps/factory/frontend/test/fixtures/canvas/expansion100.json) preserve original placement and link geometry. Keep these expectations fixed when optimizing. The existing [routing suite](../apps/factory/frontend/test/item-dependency-links.test.ts) checks additional title modes, collapsed scenes, and routing failures.
 
 Use `--report-only` to capture a failing performance baseline while still enforcing output correctness. Use `--compare-source /path/to/frozen/frontend` to alternate the current and reference production builds within each round; the timing budget applies to the current build and correctness applies to both. These measurements describe the selected host, browsers, workload, and build mode, rather than a hardware-independent latency guarantee.
 

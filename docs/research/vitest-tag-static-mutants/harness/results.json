@@ -1,0 +1,1051 @@
+{
+  "baseline-no-filter": {
+    "warnings": [
+      "WARN MutantTestPlanner Detected 2 static mutants (22% of total) that are estimated to take 68% of the time running the tests!"
+    ],
+    "mutants": [
+      {
+        "line": 2,
+        "mutant": "ArithmeticOperator: 2 - 1",
+        "static": true,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: allows three tags",
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "untagged-detail: constants",
+          "untagged-detail: functions",
+          "test-tagged: max tags is three"
+        ],
+        "coveredBy": []
+      },
+      {
+        "line": 4,
+        "mutant": "ArithmeticOperator: 1 - 1",
+        "static": true,
+        "status": "Killed",
+        "killedBy": [
+          "untagged-detail: constants",
+          "untagged-detail: functions",
+          "untagged-in-mixed: separator and join width"
+        ],
+        "coveredBy": []
+      },
+      {
+        "line": 7,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "untagged-detail: functions"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "untagged-detail: functions"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: true",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "untagged-detail: functions",
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "untagged-detail: functions"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: false",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "untagged-detail: functions"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "untagged-detail: functions"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count <= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "untagged-detail: functions"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "untagged-detail: functions"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count >= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "untagged-detail: functions"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "untagged-detail: functions"
+        ]
+      },
+      {
+        "line": 11,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "untagged-detail: functions",
+          "untagged-in-mixed: separator and join width"
+        ],
+        "coveredBy": [
+          "untagged-in-mixed: separator and join width",
+          "untagged-detail: functions"
+        ]
+      },
+      {
+        "line": 12,
+        "mutant": "ArithmeticOperator: parts / SEPARATOR",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "untagged-in-mixed: separator and join width",
+          "untagged-detail: functions"
+        ],
+        "coveredBy": [
+          "untagged-in-mixed: separator and join width",
+          "untagged-detail: functions"
+        ]
+      }
+    ]
+  },
+  "control-stryker-testFiles": {
+    "warnings": [
+      "WARN MutantTestPlanner Detected 2 static mutants (22% of total) that are estimated to take 66% of the time running the tests!"
+    ],
+    "mutants": [
+      {
+        "line": 2,
+        "mutant": "ArithmeticOperator: 2 - 1",
+        "static": true,
+        "status": "Survived",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 4,
+        "mutant": "ArithmeticOperator: 1 - 1",
+        "static": true,
+        "status": "Survived",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 7,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: true",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: false",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count <= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count >= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 11,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 12,
+        "mutant": "ArithmeticOperator: parts / SEPARATOR",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      }
+    ]
+  },
+  "control-vitest-include": {
+    "warnings": [
+      "WARN MutantTestPlanner Detected 2 static mutants (22% of total) that are estimated to take 65% of the time running the tests!"
+    ],
+    "mutants": [
+      {
+        "line": 2,
+        "mutant": "ArithmeticOperator: 2 - 1",
+        "static": true,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: allows three tags",
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": []
+      },
+      {
+        "line": 4,
+        "mutant": "ArithmeticOperator: 1 - 1",
+        "static": true,
+        "status": "Survived",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 7,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: true",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: false",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count <= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count >= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 11,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 12,
+        "mutant": "ArithmeticOperator: parts / SEPARATOR",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      }
+    ]
+  },
+  "root-config-tagsFilter": {
+    "warnings": [
+      "WARN MutantTestPlanner Detected 2 static mutants (22% of total) that are estimated to take 73% of the time running the tests!"
+    ],
+    "mutants": [
+      {
+        "line": 2,
+        "mutant": "ArithmeticOperator: 2 - 1",
+        "static": true,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: allows three tags",
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "test-tagged: max tags is three"
+        ],
+        "coveredBy": []
+      },
+      {
+        "line": 4,
+        "mutant": "ArithmeticOperator: 1 - 1",
+        "static": true,
+        "status": "Survived",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 7,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: true",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: false",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count <= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count >= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 11,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 12,
+        "mutant": "ArithmeticOperator: parts / SEPARATOR",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      }
+    ]
+  },
+  "project-config-tagsFilter": {
+    "warnings": [
+      "WARN MutantTestPlanner Detected 2 static mutants (22% of total) that are estimated to take 75% of the time running the tests!"
+    ],
+    "mutants": [
+      {
+        "line": 2,
+        "mutant": "ArithmeticOperator: 2 - 1",
+        "static": true,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: allows three tags",
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "test-tagged: max tags is three"
+        ],
+        "coveredBy": []
+      },
+      {
+        "line": 4,
+        "mutant": "ArithmeticOperator: 1 - 1",
+        "static": true,
+        "status": "Survived",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 7,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: true",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: false",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count <= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count >= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 11,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 12,
+        "mutant": "ArithmeticOperator: parts / SEPARATOR",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      }
+    ]
+  },
+  "root-tagsFilter-with-projects": {
+    "warnings": [
+      "WARN MutantTestPlanner Detected 2 static mutants (22% of total) that are estimated to take 76% of the time running the tests!"
+    ],
+    "mutants": [
+      {
+        "line": 2,
+        "mutant": "ArithmeticOperator: 2 - 1",
+        "static": true,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: allows three tags",
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "test-tagged: max tags is three"
+        ],
+        "coveredBy": []
+      },
+      {
+        "line": 4,
+        "mutant": "ArithmeticOperator: 1 - 1",
+        "static": true,
+        "status": "Survived",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 7,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: true",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: false",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count <= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count >= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 11,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 12,
+        "mutant": "ArithmeticOperator: parts / SEPARATOR",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      }
+    ]
+  },
+  "plugin-configureVitest-tagsFilter": {
+    "warnings": [
+      "WARN MutantTestPlanner Detected 2 static mutants (22% of total) that are estimated to take 77% of the time running the tests!"
+    ],
+    "mutants": [
+      {
+        "line": 2,
+        "mutant": "ArithmeticOperator: 2 - 1",
+        "static": true,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: allows three tags",
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "test-tagged: max tags is three"
+        ],
+        "coveredBy": []
+      },
+      {
+        "line": 4,
+        "mutant": "ArithmeticOperator: 1 - 1",
+        "static": true,
+        "status": "Survived",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 7,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: true",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: false",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count <= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count >= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 11,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 12,
+        "mutant": "ArithmeticOperator: parts / SEPARATOR",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      }
+    ]
+  },
+  "stryker-vitest-option-tagsFilter": {
+    "error": [
+      "21:55:59 (2435580) ERROR OptionsValidator Config option \"vitest\" must NOT have additional properties",
+      "21:55:59 (2435580) ERROR Stryker Please correct this configuration error and try again."
+    ]
+  },
+  "root-config-tagsFilter+testFiles": {
+    "warnings": [
+      "WARN MutantTestPlanner Detected 2 static mutants (22% of total) that are estimated to take 76% of the time running the tests!"
+    ],
+    "mutants": [
+      {
+        "line": 2,
+        "mutant": "ArithmeticOperator: 2 - 1",
+        "static": true,
+        "status": "Survived",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 4,
+        "mutant": "ArithmeticOperator: 1 - 1",
+        "static": true,
+        "status": "Survived",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 7,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: true",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: false",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count <= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count >= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 11,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 12,
+        "mutant": "ArithmeticOperator: parts / SEPARATOR",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      }
+    ]
+  },
+  "root-config-tagsFilter+ignoreStatic": {
+    "warnings": [],
+    "mutants": [
+      {
+        "line": 2,
+        "mutant": "ArithmeticOperator: 2 - 1",
+        "static": true,
+        "status": "Ignored",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 4,
+        "mutant": "ArithmeticOperator: 1 - 1",
+        "static": true,
+        "status": "Ignored",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 7,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: true",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: false",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count <= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count >= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 11,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 12,
+        "mutant": "ArithmeticOperator: parts / SEPARATOR",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      }
+    ]
+  },
+  "root-config-tagsFilter+untagged-collection-code": {
+    "warnings": [
+      "WARN MutantTestPlanner Detected 2 static mutants (22% of total) that are estimated to take 71% of the time running the tests!"
+    ],
+    "mutants": [
+      {
+        "line": 2,
+        "mutant": "ArithmeticOperator: 2 - 1",
+        "static": true,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: allows three tags",
+          "capability (suite tag) > suite-tagged: rejects a fourth tag",
+          "test-tagged: max tags is three"
+        ],
+        "coveredBy": []
+      },
+      {
+        "line": 4,
+        "mutant": "ArithmeticOperator: 1 - 1",
+        "static": true,
+        "status": "Killed",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 7,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: true",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "ConditionalExpression: false",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count <= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 8,
+        "mutant": "EqualityOperator: count >= MAX_TAGS",
+        "static": false,
+        "status": "Killed",
+        "killedBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ],
+        "coveredBy": [
+          "capability (suite tag) > suite-tagged: rejects a fourth tag"
+        ]
+      },
+      {
+        "line": 11,
+        "mutant": "BlockStatement: {}",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      },
+      {
+        "line": 12,
+        "mutant": "ArithmeticOperator: parts / SEPARATOR",
+        "static": false,
+        "status": "NoCoverage",
+        "killedBy": [],
+        "coveredBy": []
+      }
+    ]
+  }
+}

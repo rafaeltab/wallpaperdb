@@ -189,6 +189,8 @@ export function managedMcpAuthorization(config: {
   };
   // Callers stop waiting on abort; issuing continues so a minted session is stored or revoked.
   const wait = async (operation: Promise<Session>, signal?: AbortSignal) => {
+    // An abandoned operation still settles; its failure must not become an unhandled rejection.
+    operation.catch(() => undefined);
     signal?.throwIfAborted();
     if (!signal) return operation;
     let abort: (() => void) | undefined;

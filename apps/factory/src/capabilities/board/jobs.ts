@@ -15,6 +15,8 @@ const executionStates = new Map<string, 'running' | 'waiting' | 'finished' | 'in
   ['queued', 'running'],
   ['starting', 'running'],
   ['waiting', 'waiting'],
+  // The adapter reports a pending maintainer request under its own status.
+  ['waiting-for-input', 'waiting'],
   ['completed', 'finished'],
   ['idle', 'finished'],
   ['interrupted', 'interrupted'],

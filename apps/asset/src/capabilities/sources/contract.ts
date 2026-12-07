@@ -20,6 +20,24 @@ export interface SourceFacts {
   readonly hasAlpha?: boolean;
   readonly orientation?: number;
 }
+type RenditionColor = `#${string}`;
+/** A normalized Rendition request. Omitted fit selects no automatic mode; omitted depth
+ * (`auto`) differs from explicit depth preservation. Padding is present only for contain. */
+export interface RenditionRequest {
+  readonly width: number | 'preserve' | 'inherit';
+  readonly height: number | 'preserve' | 'inherit';
+  readonly format: 'jpg' | 'png' | 'webp' | 'avif' | 'gif' | 'preserve' | 'inherit';
+  readonly fit?: 'inside' | 'contain' | 'cover' | 'fill';
+  readonly padding?: RenditionColor | 'transparent';
+  readonly motion: 'preserve' | 'inherit' | 'static' | 'animated';
+  readonly range: 'preserve' | 'inherit' | 'sdr' | 'hdr';
+  readonly gamut: 'preserve' | 'inherit' | 'srgb' | 'p3' | 'rec2020';
+  readonly depth: 'auto' | 'preserve' | 'inherit' | 8 | 10 | 12 | 16;
+  readonly transparency: 'preserve' | 'inherit' | 'coerce' | RenditionColor;
+}
+export type RenditionRequestNormalization =
+  | { readonly kind: 'valid'; readonly request: RenditionRequest }
+  | { readonly kind: 'invalid'; readonly reason: string };
 export type SourceOperation = 'add' | 'replace-one' | 'replace-set';
 export interface CandidateIntent {
   readonly operation: SourceOperation;

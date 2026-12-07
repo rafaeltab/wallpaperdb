@@ -8,6 +8,8 @@ export {
   SourceAcceptanceOutbox,
   type SourceFacts,
   type SourceOperation,
+  type RenditionRequest,
+  type RenditionRequestNormalization,
   type CandidateIntent,
   type Candidate,
   type AcceptedSource,
@@ -25,6 +27,7 @@ export {
   type SourceAcceptanceOutboxPort,
 } from './contract.js';
 export { sourcesLayer } from './implementation.js';
+export { normalizeRenditionRequest } from './rendition-request.js';
 export {
   initialSourcePolicies,
   resolveSourceOperations,

@@ -19,6 +19,7 @@ import {
   registerInspectionRoutes,
   type InspectionExecution as InspectionExecutionPort,
 } from './inspection.js';
+import { registerRenditionRoutes } from './renditions.js';
 
 export interface ConnectionsState {
   isShuttingDown: boolean;
@@ -235,6 +236,7 @@ export async function createHttpApp<E, EAuthor = never, ESource = never, EInspec
           : false,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Correlation-ID'],
+      exposedHeaders: ['ETag', 'Content-Disposition'],
       credentials: true,
     });
     await registerOpenAPI(app, {
@@ -351,9 +353,11 @@ export async function createHttpApp<E, EAuthor = never, ESource = never, EInspec
     registerDeliveryRoutes(app, run);
     if (options.inspectionServices)
       registerInspectionRoutes(app, await runtime.runPromise(InspectionExecution));
-    if (options.sourceServices)
-      registerSourceRoutes(app, await runtime.runPromise(SourceExecution));
-    else
+    if (options.sourceServices) {
+      const execution = await runtime.runPromise(SourceExecution);
+      registerSourceRoutes(app, execution);
+      registerRenditionRoutes(app, execution);
+    } else
       registerAuthorRoutes(
         app,
         options.authorServices ? await runtime.runPromise(AuthorExecution) : undefined

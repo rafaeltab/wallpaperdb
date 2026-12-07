@@ -1,0 +1,270 @@
+import { get } from 'node:http';
+import { Effect, Layer } from 'effect';
+import { afterEach, describe, expect, it } from 'vitest';
+import { AuthorAuthentication } from '../src/adapters/authors/index.js';
+import { Availability } from '../src/capabilities/availability/index.js';
+import { AssetDelivery } from '../src/capabilities/delivery/index.js';
+import {
+  SourceFailure,
+  Sources,
+  type RenditionOutcome,
+  type RenditionRead,
+  type RenditionRequest,
+  type SourcesPort,
+} from '../src/capabilities/sources/index.js';
+import { createHttpApp } from '../src/http/index.js';
+
+const representation = {
+  sourceId: 'source_1',
+  etag: '"7.source_1.abc"',
+  mimeType: 'image/webp',
+  extension: 'webp',
+  byteLength: 4,
+};
+interface Call {
+  readonly assetId: string;
+  readonly request: RenditionRequest;
+  readonly read: RenditionRead;
+}
+const unused = () => Effect.die('unused');
+async function service(
+  deliver: (call: Call) => Effect.Effect<RenditionOutcome, SourceFailure>,
+  nodeEnv: 'development' | 'test' = 'test'
+) {
+  const calls: Call[] = [];
+  const sources: SourcesPort = {
+    selectDefault: unused,
+    withdraw: unused,
+    policy: unused,
+    list: unused,
+    create: unused,
+    status: unused,
+    cancel: unused,
+    upload: unused,
+    accept: unused,
+    original: unused,
+    deliver: (assetId, request, read) => {
+      calls.push({ assetId, request, read });
+      return deliver({ assetId, request, read });
+    },
+  };
+  const app = await createHttpApp(
+    { nodeEnv, port: 3003 },
+    Layer.merge(
+      Layer.succeed(Availability, { health: unused, ready: unused }),
+      Layer.succeed(AssetDelivery, { wallpaper: unused, picture: unused })
+    ),
+    {
+      sourceServices: Layer.merge(
+        Layer.succeed(AuthorAuthentication, { verify: () => Effect.succeed(null) }),
+        Layer.succeed(Sources, sources)
+      ),
+    }
+  );
+  apps.push(app);
+  return { app, calls };
+}
+const apps: Awaited<ReturnType<typeof createHttpApp>>[] = [];
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+const bytes = (close: () => void = () => {}) => ({
+  bytes: (async function* () {
+    yield new Uint8Array([1, 2, 3, 4]);
+  })(),
+  close: () => Effect.sync(close),
+});
+
+describe('GET /assets/:assetId', () => {
+  it('streams an exact representation without owner credentials', async () => {
+    let closed = false;
+    const { app, calls } = await service(() =>
+      Effect.succeed({
+        kind: 'representation',
+        representation,
+        body: bytes(() => {
+          closed = true;
+        }),
+      })
+    );
+    const response = await app.inject({ url: '/assets/asset_1?w=512&format=webp' });
+    expect(response.statusCode).toBe(200);
+    expect(response.rawPayload).toEqual(Buffer.from([1, 2, 3, 4]));
+    expect(response.headers).toMatchObject({
+      'content-type': 'image/webp',
+      'content-length': '4',
+      'content-disposition': 'inline; filename="asset_1.webp"',
+      'cache-control': 'no-cache',
+      etag: '"7.source_1.abc"',
+    });
+    expect(calls).toEqual([
+      {
+        assetId: 'asset_1',
+        request: expect.objectContaining({ width: 512, height: 'inherit', format: 'webp' }),
+        read: { bytes: true },
+      },
+    ]);
+    await expect.poll(() => closed).toBe(true);
+  });
+
+  it('describes HEAD without requesting bytes', async () => {
+    const { app, calls } = await service(() =>
+      Effect.succeed({ kind: 'representation', representation })
+    );
+    const response = await app.inject({ method: 'HEAD', url: '/assets/asset_1' });
+    expect(response.statusCode).toBe(200);
+    expect(response.rawPayload).toHaveLength(0);
+    expect(response.headers).toMatchObject({
+      'content-type': 'image/webp',
+      'content-length': '4',
+      'content-disposition': 'inline; filename="asset_1.webp"',
+      'cache-control': 'no-cache',
+      etag: '"7.source_1.abc"',
+    });
+    expect(calls[0]?.read).toEqual({ bytes: false });
+  });
+
+  it.each([
+    ['W/"a", "7.source_1.abc"', ['"a"', '"7.source_1.abc"']],
+    [' * ', '*'],
+  ])('passes If-None-Match %s for weak comparison and answers 304', async (header, expected) => {
+    const { app, calls } = await service(() =>
+      Effect.succeed({ kind: 'not-modified', representation })
+    );
+    const response = await app.inject({
+      url: '/assets/asset_1',
+      headers: { 'if-none-match': header },
+    });
+    expect(response.statusCode).toBe(304);
+    expect(response.rawPayload).toHaveLength(0);
+    expect(response.headers).toMatchObject({
+      'cache-control': 'no-cache',
+      etag: '"7.source_1.abc"',
+    });
+    expect(calls[0]?.read).toEqual({ bytes: true, ifNoneMatch: expected });
+  });
+
+  it.each([
+    ['a duplicate selector', '/assets/asset_1?w=1&w=1'],
+    ['an unknown selector', '/assets/asset_1?quality=80'],
+    ['both aliases', '/assets/asset_1?w=1&width=1'],
+    ['padding outside contain', '/assets/asset_1?padding=%23000000'],
+  ])('rejects %s before delivery', async (_name, url) => {
+    const { app, calls } = await service(unused);
+    const response = await app.inject({ url });
+    expect(response.statusCode).toBe(400);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['content-type']).toContain('application/problem+json');
+    expect(response.json()).toMatchObject({
+      type: 'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/invalid-rendition-request.md',
+      status: 400,
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    [
+      'unavailable',
+      Effect.succeed({ kind: 'unavailable' } as const),
+      404,
+      'asset-not-found',
+      undefined,
+    ],
+    [
+      'unsupported',
+      Effect.succeed({ kind: 'unsupported' } as const),
+      422,
+      'unsupported-rendition',
+      undefined,
+    ],
+    [
+      'failed',
+      Effect.fail(new SourceFailure({ operation: 'read', cause: 'private storage detail' })),
+      503,
+      'processing-unavailable',
+      '5',
+    ],
+  ])('maps %s delivery to a safe problem', async (_name, outcome, status, problem, retry) => {
+    const { app } = await service(() => outcome);
+    const response = await app.inject({ url: '/assets/asset_1' });
+    expect(response.statusCode).toBe(status);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['retry-after']).toBe(retry);
+    expect(response.headers.etag).toBeUndefined();
+    expect(response.body).not.toContain('private');
+    expect(response.json()).toMatchObject({
+      type: `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/${problem}.md`,
+      status,
+    });
+  });
+
+  it('treats a malformed Asset ID as not found without delivery', async () => {
+    const { app, calls } = await service(unused);
+    const response = await app.inject({ url: `/assets/${'a'.repeat(65)}` });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ status: 404 });
+    expect(calls).toEqual([]);
+  });
+
+  it('exposes validator and filename headers to cross-origin callers', async () => {
+    const { app } = await service(
+      () => Effect.succeed({ kind: 'representation', representation }),
+      'development'
+    );
+    const response = await app.inject({
+      method: 'HEAD',
+      url: '/assets/asset_1',
+      headers: { origin: 'http://localhost:5173' },
+    });
+    const exposed = String(response.headers['access-control-expose-headers'])
+      .split(',')
+      .map((name) => name.trim().toLowerCase());
+    expect(exposed).toEqual(expect.arrayContaining(['etag', 'content-disposition']));
+  });
+
+  it('closes the selected stream when the client cancels the response', async () => {
+    let closed = false,
+      returned = false;
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { app } = await service(() =>
+      Effect.succeed({
+        kind: 'representation',
+        representation: { ...representation, byteLength: 1048576 },
+        body: {
+          bytes: (async function* () {
+            try {
+              yield new Uint8Array([1, 2, 3, 4]);
+              await stalled;
+            } finally {
+              returned = true;
+            }
+          })(),
+          close: () =>
+            Effect.sync(() => {
+              closed = true;
+              release();
+            }),
+        },
+      })
+    );
+    try {
+      const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      await new Promise<void>((resolve, reject) => {
+        const request = get(`${address}/assets/asset_1`, (response) => {
+          response.once('data', () => {
+            response.destroy();
+            resolve();
+          });
+          response.once('error', () => {});
+        });
+        request.once('error', reject);
+      });
+      await expect.poll(() => closed && returned).toBe(true);
+    } finally {
+      release();
+    }
+  });
+});

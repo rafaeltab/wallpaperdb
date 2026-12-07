@@ -1312,6 +1312,376 @@
           }
         }
       }
+    },
+    "/assets/{assetId}": {
+      "get": {
+        "summary": "Deliver an Asset Rendition",
+        "tags": ["Renditions"],
+        "description": "Serves exact Source bytes, including their metadata, when the complete request is proven by recorded facts. Omitted dimensions, format, motion, range, gamut and transparency select inherit/preserve defaults; omitted fit selects no automatic mode and omitted depth a suitable depth. Responses use no-cache with strong representation-specific ETags.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "w",
+            "required": false,
+            "description": "Width alias: positive integer, preserve or inherit."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "description": "Positive integer, preserve or inherit (default)."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "h",
+            "required": false,
+            "description": "Height alias: positive integer, preserve or inherit."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "height",
+            "required": false,
+            "description": "Positive integer, preserve or inherit (default)."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["jpg", "png", "webp", "avif", "gif", "preserve", "inherit"]
+            },
+            "in": "query",
+            "name": "format",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["inside", "contain", "cover", "fill"]
+            },
+            "in": "query",
+            "name": "fit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "padding",
+            "required": false,
+            "description": "Contain only: #rrggbb (encode # as %23), rgb(r,g,b) or transparent."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["preserve", "inherit", "static", "animated"]
+            },
+            "in": "query",
+            "name": "motion",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["preserve", "inherit", "sdr", "hdr"]
+            },
+            "in": "query",
+            "name": "range",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["preserve", "inherit", "srgb", "p3", "rec2020"]
+            },
+            "in": "query",
+            "name": "gamut",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["preserve", "inherit", "8", "10", "12", "16"]
+            },
+            "in": "query",
+            "name": "depth",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "transparency",
+            "required": false,
+            "description": "preserve (default), inherit, coerce, #rrggbb or rgb(r,g,b)."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "assetId",
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Exact Source bytes",
+            "content": {
+              "image/*": {
+                "schema": {}
+              }
+            }
+          },
+          "304": {
+            "description": "The current representation matches If-None-Match",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The current representation matches If-None-Match"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed, duplicate, conflicting or unknown selectors",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The Asset is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No exact Source proves the complete request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Delivery is temporarily unavailable; retry after Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "summary": "Deliver an Asset Rendition",
+        "tags": ["Renditions"],
+        "description": "Serves exact Source bytes, including their metadata, when the complete request is proven by recorded facts. Omitted dimensions, format, motion, range, gamut and transparency select inherit/preserve defaults; omitted fit selects no automatic mode and omitted depth a suitable depth. Responses use no-cache with strong representation-specific ETags.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "w",
+            "required": false,
+            "description": "Width alias: positive integer, preserve or inherit."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "description": "Positive integer, preserve or inherit (default)."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "h",
+            "required": false,
+            "description": "Height alias: positive integer, preserve or inherit."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "height",
+            "required": false,
+            "description": "Positive integer, preserve or inherit (default)."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["jpg", "png", "webp", "avif", "gif", "preserve", "inherit"]
+            },
+            "in": "query",
+            "name": "format",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["inside", "contain", "cover", "fill"]
+            },
+            "in": "query",
+            "name": "fit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "padding",
+            "required": false,
+            "description": "Contain only: #rrggbb (encode # as %23), rgb(r,g,b) or transparent."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["preserve", "inherit", "static", "animated"]
+            },
+            "in": "query",
+            "name": "motion",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["preserve", "inherit", "sdr", "hdr"]
+            },
+            "in": "query",
+            "name": "range",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["preserve", "inherit", "srgb", "p3", "rec2020"]
+            },
+            "in": "query",
+            "name": "gamut",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["preserve", "inherit", "8", "10", "12", "16"]
+            },
+            "in": "query",
+            "name": "depth",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "transparency",
+            "required": false,
+            "description": "preserve (default), inherit, coerce, #rrggbb or rgb(r,g,b)."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "assetId",
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Exact Source bytes",
+            "content": {
+              "image/*": {
+                "schema": {}
+              }
+            }
+          },
+          "304": {
+            "description": "The current representation matches If-None-Match",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The current representation matches If-None-Match"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed, duplicate, conflicting or unknown selectors",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The Asset is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No exact Source proves the complete request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Delivery is temporarily unavailable; retry after Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "servers": [

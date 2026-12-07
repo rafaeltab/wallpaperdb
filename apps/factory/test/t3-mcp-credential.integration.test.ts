@@ -164,6 +164,47 @@ it('reports persistent MCP authentication failure in health', async () => {
   }
 });
 
+it('reports MCP authentication and the T3 runtime together in health', async () => {
+  let mcp: ReturnType<McpAuthorization['health']> = { state: 'ok' };
+  let runtime:
+    | { state: 'available'; binary: string }
+    | { state: 'unavailable'; reason: string; path: string } = {
+    state: 'available',
+    binary: '/t3/runtime/versions/1.2.3/t3',
+  };
+  const app = factoryServer(
+    { close: async () => undefined } as never,
+    undefined,
+    () => ({ t3Mcp: mcp }),
+    async () => runtime
+  );
+  try {
+    expect((await app.inject('/health')).json()).toEqual({ status: 'ok', t3Runtime: runtime });
+
+    mcp = { state: 'failing', since: Date.parse('2026-12-07T00:00:00.000Z') };
+    runtime = {
+      state: 'unavailable',
+      reason: 'state-missing',
+      path: '/t3/runtime/service-state.json',
+    };
+    const both = await app.inject('/health');
+    expect(both.statusCode).toBe(503);
+    expect(both.json()).toEqual({
+      status: 'degraded',
+      t3Mcp: { state: 'authentication-failing', since: '2026-12-07T00:00:00.000Z' },
+      t3Runtime: runtime,
+    });
+
+    mcp = { state: 'ok' };
+    expect((await app.inject('/health')).json()).toEqual({
+      status: 'degraded',
+      t3Runtime: runtime,
+    });
+  } finally {
+    await app.close();
+  }
+});
+
 it('keeps using the unexpired session when renewal fails', async () => {
   const running = credential();
   await running.current();

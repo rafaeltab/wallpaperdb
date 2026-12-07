@@ -43,7 +43,10 @@ export function factoryServer(
     return reply.code(503).send({
       status: 'degraded',
       ...(checks?.t3Mcp.state === 'failing' && {
-        t3Mcp: { state: 'authentication-failing', since: new Date(checks.t3Mcp.since).toISOString() },
+        t3Mcp: {
+          state: 'authentication-failing',
+          since: new Date(checks.t3Mcp.since).toISOString(),
+        },
       }),
       ...t3Runtime,
     });

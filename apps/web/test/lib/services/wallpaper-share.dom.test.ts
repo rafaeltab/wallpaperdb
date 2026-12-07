@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shareWallpaper } from '@/features/wallpaper-details/adapters/share';
 import { toast } from 'sonner';
+import { drivenAdapterUnitTests } from '../../helpers/tags';
 
 // Mock sonner
 vi.mock('sonner', () => ({
@@ -15,7 +16,7 @@ function buildExpectedUrl(origin: string, wallpaperId: string): string {
   return `${origin}${basePath}/wallpapers/${wallpaperId}`;
 }
 
-describe('wallpaper-share service', () => {
+describe('wallpaper-share service', drivenAdapterUnitTests, () => {
   const mockWallpaperId = 'wlpr_test123';
   const mockOrigin = 'https://example.com';
   const expectedUrl = buildExpectedUrl(mockOrigin, mockWallpaperId);

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { profileQueryKey } from '@/components/profile-bootstrap';
 import { ProfileSettingsPage } from '@/components/profile/profile-settings-page';
 import { userApi, UserApiError, type Profile } from '@/lib/api/user';
+import { componentTests } from '../../helpers/tags';
 
 vi.mock('@clerk/react', () => ({ useAuth: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -75,7 +76,7 @@ function renderPage(initialProfile: Profile = profile) {
   };
 }
 
-describe('ProfileSettingsPage', () => {
+describe('ProfileSettingsPage', componentTests, () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(useAuth, { partial: true }).mockReturnValue({

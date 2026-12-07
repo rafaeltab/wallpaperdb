@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { initialPictureCrop, type PictureEncodingPolicy } from '../index';
 import { staticPictureJob } from './static';
+import { drivenAdapterUnitTests } from '../../../../test/helpers/tags';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -13,6 +14,7 @@ it.each([
   { source: { width: 4096, height: 1 }, output: [1024, 1] },
 ])(
   'previews $source at $output and reports oriented source dimensions',
+  drivenAdapterUnitTests,
   async ({ source, output }) => {
     const preview = new Blob(['preview'], { type: 'image/png' });
     const context = { imageSmoothingQuality: 'low' };
@@ -47,6 +49,7 @@ it.each([
 
 it.each(['dom', 'offscreen'])(
   'processes the selected crop with effective policy and strips metadata on %s canvas',
+  drivenAdapterUnitTests,
   async (mode) => {
     const pixels = await readFile(
       new URL('../../../../test/fixtures/profile-canonical.webp', import.meta.url)

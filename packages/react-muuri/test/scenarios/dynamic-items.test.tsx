@@ -3,8 +3,9 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { MuuriGrid } from '../../src/MuuriGrid.js';
 import { MuuriItem } from '../../src/MuuriItem.js';
+import { componentTests } from '../helpers/tags.js';
 
-describe('Dynamic Items Integration', () => {
+describe('Dynamic Items Integration', componentTests, () => {
   describe('adding items', () => {
     it('should add new items to the grid', async () => {
       function DynamicGrid() {

@@ -9,6 +9,7 @@ import { ProfilePictureSettings } from '@/components/profile/profile-picture-set
 import { ProfileSettingsPage } from '@/components/profile/profile-settings-page';
 import { userApi, UserApiError, type Profile } from '@/lib/api/user';
 import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import { componentTests } from '../../helpers/tags';
 
 vi.mock('@/features/picture-editor/adapters/browser', () => ({ openPictureSource: vi.fn() }));
 
@@ -72,7 +73,7 @@ async function renderPage(initial = profile, openPicture = true) {
   return view;
 }
 
-describe('Profile picture settings', () => {
+describe('Profile picture settings', componentTests, () => {
   it('warns below Zoom when a crop needs enlargement, clears on reset, and still permits Apply', async () => {
     vi.mocked(openPictureSource).mockResolvedValue({
       width: 1024,

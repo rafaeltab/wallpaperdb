@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfileBootstrap, profileQueryKey } from '@/components/profile-bootstrap';
 import { ProfilePicture } from '@/components/profile/profile-picture';
 import { userApi, type Profile } from '@/lib/api/user';
+import { componentTests } from '../helpers/tags';
 
 vi.mock('@clerk/react', () => ({ useAuth: vi.fn() }));
 vi.mock('@/lib/api/user', async (importOriginal) => {
@@ -64,7 +65,7 @@ function renderBootstrap() {
   };
 }
 
-describe('ProfileBootstrap', () => {
+describe('ProfileBootstrap', componentTests, () => {
   afterEach(() => vi.useRealTimers());
   beforeEach(() => {
     vi.mocked(userApi.ensureProfile).mockReset();

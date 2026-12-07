@@ -6,8 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { MuuriGrid } from '../../src/MuuriGrid.js';
 import { MuuriItem } from '../../src/MuuriItem.js';
 import { useGrid } from '../../src/hooks/useGrid.js';
+import { functionalDetailTests } from '../helpers/tags.js';
 
-describe('useGrid', () => {
+describe('useGrid', functionalDetailTests, () => {
   describe('outside MuuriGrid context', () => {
     it('should return null grid when used outside MuuriGrid', () => {
       const { result } = renderHook(() => useGrid());

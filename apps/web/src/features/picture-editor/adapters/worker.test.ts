@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { PictureJob, PictureJobResult } from './protocol';
+import { drivenAdapterUnitTests } from '../../../../test/helpers/tags';
 
 let reply: (result: PictureJobResult) => void;
 const postMessage = vi.fn((result: PictureJobResult) => reply(result));
@@ -54,7 +55,7 @@ function preview() {
   });
 }
 
-it('replies with a preview and closes the decoded bitmap', async () => {
+it('replies with a preview and closes the decoded bitmap', drivenAdapterUnitTests, async () => {
   const result = await preview();
   expect(result).toMatchObject({ ok: true, width: 120, height: 80 });
   if (!result.ok) throw new Error(result.message);
@@ -64,19 +65,27 @@ it('replies with a preview and closes the decoded bitmap', async () => {
   expect(close).toHaveBeenCalledTimes(1);
 });
 
-it('reports a native encode failure and still closes the decoded bitmap', async () => {
-  encode.mockRejectedValueOnce(new Error('Preview encoding failed.'));
-  await expect(preview()).resolves.toEqual({ ok: false, message: 'Preview encoding failed.' });
-  expect(postMessage).toHaveBeenCalledTimes(1);
-  expect(close).toHaveBeenCalledTimes(1);
-});
+it(
+  'reports a native encode failure and still closes the decoded bitmap',
+  drivenAdapterUnitTests,
+  async () => {
+    encode.mockRejectedValueOnce(new Error('Preview encoding failed.'));
+    await expect(preview()).resolves.toEqual({ ok: false, message: 'Preview encoding failed.' });
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  }
+);
 
-it('signals that processing is unsupported when OffscreenCanvas is missing', async () => {
-  vi.stubGlobal('OffscreenCanvas', undefined);
-  await expect(preview()).resolves.toEqual({
-    ok: false,
-    message: 'Worker image processing is unavailable.',
-    unsupported: true,
-  });
-  expect(decode).not.toHaveBeenCalled();
-});
+it(
+  'signals that processing is unsupported when OffscreenCanvas is missing',
+  drivenAdapterUnitTests,
+  async () => {
+    vi.stubGlobal('OffscreenCanvas', undefined);
+    await expect(preview()).resolves.toEqual({
+      ok: false,
+      message: 'Worker image processing is unavailable.',
+      unsupported: true,
+    });
+    expect(decode).not.toHaveBeenCalled();
+  }
+);

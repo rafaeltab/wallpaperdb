@@ -4,6 +4,7 @@ import {
   createDragEventBridge,
   createVisibilityEventBridge,
 } from '../../src/utils/event-bridge.js';
+import { functionalDetailTests } from '../helpers/tags.js';
 
 type EmitFunction = (event: keyof MuuriEvents, ...args: unknown[]) => void;
 
@@ -75,7 +76,7 @@ function createMockItem(id: string): MuuriItem {
 
 let mockGrid: ReturnType<typeof createMockGrid>;
 
-describe('event-bridge', () => {
+describe('event-bridge', functionalDetailTests, () => {
   beforeEach(() => {
     mockGrid = createMockGrid();
   });

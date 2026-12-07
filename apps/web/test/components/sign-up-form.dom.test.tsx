@@ -17,8 +17,9 @@ vi.mock('@tanstack/react-router', () => ({
 
 import { useSignUp } from '@clerk/react';
 import { SignUpForm } from '@/components/sign-up-form';
+import { componentTests } from '../helpers/tags';
 
-describe('SignUpForm', () => {
+describe('SignUpForm', componentTests, () => {
   const mockPassword = vi.fn();
   const mockFinalize = vi.fn();
   const mockSso = vi.fn();

@@ -22,7 +22,7 @@ export default defineBrowserConfig({
     ],
   },
   test: {
-    name: 'picture-browser-contracts',
+    name: 'web-browser',
     include: ['test/browser/*.spec.{ts,tsx}'],
     testTimeout: 10000,
     coverage: {

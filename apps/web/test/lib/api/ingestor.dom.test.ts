@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearTokenProvider, setTokenProvider } from '@/lib/auth/token-provider';
 import { uploadWallpaper, uploadWallpaperWithDetails } from '@/lib/api/ingestor';
+import { drivenAdapterUnitTests } from '../../helpers/tags';
 
 // Mock fetch globally
 const mockFetch = vi.fn();
@@ -26,7 +27,7 @@ function createSuccessResponse(status: 'processing' | 'already_uploaded' = 'proc
   };
 }
 
-describe('uploadWallpaperWithDetails', () => {
+describe('uploadWallpaperWithDetails', drivenAdapterUnitTests, () => {
   beforeEach(() => {
     mockFetch.mockReset();
   });
@@ -297,7 +298,7 @@ describe('uploadWallpaperWithDetails', () => {
   });
 });
 
-describe('uploadWallpaper', () => {
+describe('uploadWallpaper', drivenAdapterUnitTests, () => {
   beforeEach(() => {
     mockFetch.mockReset();
   });

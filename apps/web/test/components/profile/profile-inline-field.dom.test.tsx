@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { profileQueryKey } from '@/components/profile-bootstrap';
 import { ProfileInlineField } from '@/components/profile/profile-inline-field';
 import { userApi, UserApiError, type Profile } from '@/lib/api/user';
+import { componentTests } from '../../helpers/tags';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/lib/api/user', async (importOriginal) => {
@@ -62,7 +63,7 @@ async function flush() {
     await vi.advanceTimersByTimeAsync(1);
   });
 }
-describe('production inline profile fields', () => {
+describe('production inline profile fields', componentTests, () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { UploadDropZone } from '@/components/upload/upload-drop-zone';
+import { componentTests } from '../../helpers/tags';
 
 function createMockFile(name = 'test.jpg', type = 'image/jpeg'): File {
   return new File(['test'], name, { type });
@@ -14,7 +15,7 @@ function createDataTransfer(files: File[]): DataTransfer {
   return dataTransfer;
 }
 
-describe('UploadDropZone', () => {
+describe('UploadDropZone', componentTests, () => {
   it('renders drop zone UI', () => {
     render(<UploadDropZone maxBytes={50 * 1024 * 1024} onFilesSelected={vi.fn()} />);
 

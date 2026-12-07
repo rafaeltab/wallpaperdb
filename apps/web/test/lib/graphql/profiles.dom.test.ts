@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchProfileByHandle, fetchProfileById } from '@/lib/graphql/profiles';
+import { drivenAdapterUnitTests } from '../../helpers/tags';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -14,7 +15,7 @@ function createGraphQLResponse(data: unknown) {
   };
 }
 
-describe('Profile GraphQL client', () => {
+describe('Profile GraphQL client', drivenAdapterUnitTests, () => {
   beforeEach(() => {
     mockFetch.mockReset();
   });

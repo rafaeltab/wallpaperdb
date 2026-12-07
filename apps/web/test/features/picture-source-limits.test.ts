@@ -1,6 +1,7 @@
 import { Blob as NativeBlob } from 'node:buffer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import { drivenAdapterUnitTests } from '../helpers/tags';
 
 beforeEach(() => vi.stubGlobal('Blob', NativeBlob));
 afterEach(() => vi.unstubAllGlobals());
@@ -95,6 +96,7 @@ const formats = [
 
 it.each(formats)(
   'rejects $name over Ingestor’s 100MP limit before decoding',
+  drivenAdapterUnitTests,
   async ({ source }) => {
     const decode = vi.fn(() => {
       throw new Error('Source reached the decoder.');
@@ -115,78 +117,95 @@ it.each([
   { name: 'JPEG height', source: jpeg(1, 20001) },
   { name: 'WebP canvas width', source: webp(20001, 1, 'VP8X') },
   { name: 'WebP canvas height', source: webp(1, 20001, 'VP8X') },
-])('rejects $name over Ingestor’s axis limit before starting a worker', async ({ source }) => {
-  const worker = vi.fn(
-    class {
-      constructor() {
-        throw new Error('Source reached the worker.');
+])(
+  'rejects $name over Ingestor’s axis limit before starting a worker',
+  drivenAdapterUnitTests,
+  async ({ source }) => {
+    const worker = vi.fn(
+      class {
+        constructor() {
+          throw new Error('Source reached the worker.');
+        }
       }
-    }
-  );
-  vi.stubGlobal('Worker', worker);
-  vi.stubGlobal('OffscreenCanvas', vi.fn());
-  await expect(openPictureSource(source, new AbortController().signal)).rejects.toThrow(
-    '20,000 pixels per side'
-  );
-  expect(worker).not.toHaveBeenCalled();
-});
+    );
+    vi.stubGlobal('Worker', worker);
+    vi.stubGlobal('OffscreenCanvas', vi.fn());
+    await expect(openPictureSource(source, new AbortController().signal)).rejects.toThrow(
+      '20,000 pixels per side'
+    );
+    expect(worker).not.toHaveBeenCalled();
+  }
+);
 
-it.each(formats)('accepts $name at Ingestor’s 100MP boundary', async ({ source }) => {
-  vi.stubGlobal('OffscreenCanvas', vi.fn());
-  vi.stubGlobal(
-    'Worker',
-    class {
-      onmessage: ((event: MessageEvent) => void) | null = null;
-      terminate() {}
-      postMessage() {
-        queueMicrotask(() =>
-          this.onmessage?.(
-            new MessageEvent('message', {
-              data: { ok: true, blob: new Blob(['preview']), width: 10000, height: 10000 },
-            })
-          )
-        );
+it.each(formats)(
+  'accepts $name at Ingestor’s 100MP boundary',
+  drivenAdapterUnitTests,
+  async ({ source }) => {
+    vi.stubGlobal('OffscreenCanvas', vi.fn());
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        terminate() {}
+        postMessage() {
+          queueMicrotask(() =>
+            this.onmessage?.(
+              new MessageEvent('message', {
+                data: { ok: true, blob: new Blob(['preview']), width: 10000, height: 10000 },
+              })
+            )
+          );
+        }
       }
-    }
-  );
-  const result = await openPictureSource(source(10000, 10000), new AbortController().signal);
-  expect(result).toMatchObject({ width: 10000, height: 10000 });
-  result.dispose();
-});
+    );
+    const result = await openPictureSource(source(10000, 10000), new AbortController().signal);
+    expect(result).toMatchObject({ width: 10000, height: 10000 });
+    result.dispose();
+  }
+);
 
-it.each([png, jpeg])('accepts Ingestor’s exact 20,000-pixel axis boundary', async (source) => {
-  vi.stubGlobal('OffscreenCanvas', vi.fn());
-  vi.stubGlobal(
-    'Worker',
-    class {
-      onmessage: ((event: MessageEvent) => void) | null = null;
-      terminate() {}
-      postMessage() {
-        queueMicrotask(() =>
-          this.onmessage?.(
-            new MessageEvent('message', {
-              data: { ok: true, blob: new Blob(['preview']), width: 20000, height: 1 },
-            })
-          )
-        );
+it.each([png, jpeg])(
+  'accepts Ingestor’s exact 20,000-pixel axis boundary',
+  drivenAdapterUnitTests,
+  async (source) => {
+    vi.stubGlobal('OffscreenCanvas', vi.fn());
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        terminate() {}
+        postMessage() {
+          queueMicrotask(() =>
+            this.onmessage?.(
+              new MessageEvent('message', {
+                data: { ok: true, blob: new Blob(['preview']), width: 20000, height: 1 },
+              })
+            )
+          );
+        }
       }
-    }
-  );
-  const result = await openPictureSource(source(20000, 1), new AbortController().signal);
-  expect(result).toMatchObject({ width: 20000, height: 1 });
-  result.dispose();
-});
+    );
+    const result = await openPictureSource(source(20000, 1), new AbortController().signal);
+    expect(result).toMatchObject({ width: 20000, height: 1 });
+    result.dispose();
+  }
+);
 
-it('checks the WebP bitstream dimensions even when the extended canvas declares a small image', async () => {
-  const bytes = new Uint8Array(await webp(10001, 10000, 'VP8X').arrayBuffer());
-  bytes.fill(0, 24, 30);
-  await expect(openPictureSource(new Blob([bytes]), new AbortController().signal)).rejects.toThrow(
-    '100 million pixels'
-  );
-});
+it(
+  'checks the WebP bitstream dimensions even when the extended canvas declares a small image',
+  drivenAdapterUnitTests,
+  async () => {
+    const bytes = new Uint8Array(await webp(10001, 10000, 'VP8X').arrayBuffer());
+    bytes.fill(0, 24, 30);
+    await expect(
+      openPictureSource(new Blob([bytes]), new AbortController().signal)
+    ).rejects.toThrow('100 million pixels');
+  }
+);
 
 it.each([new Blob([new Uint8Array([255, 216, 255, 192, 0, 30])]), png(0, 10)])(
   'rejects missing or invalid dimensions before decoding',
+  drivenAdapterUnitTests,
   async (source) => {
     const decode = vi.fn();
     vi.stubGlobal('createImageBitmap', decode);

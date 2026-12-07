@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { WallpaperMetadata } from '@/components/wallpaper-detail/WallpaperMetadata';
 import type { Wallpaper } from '@/lib/graphql/types';
+import { componentTests } from '../../helpers/tags';
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, params }: { children: React.ReactNode; params: { handle: string } }) => (
@@ -35,7 +36,7 @@ const wallpaper: Wallpaper = {
   updatedAt: '2026-03-01T00:00:00.000Z',
 };
 
-describe('WallpaperMetadata contributor', () => {
+describe('WallpaperMetadata contributor', componentTests, () => {
   it('links a resolved contributor Profile with its picture and public identity', () => {
     render(
       <WallpaperMetadata wallpaper={wallpaper} selectedVariantIndex={0} onVariantSelect={vi.fn()} />

@@ -30,8 +30,9 @@ vi.mock('@tanstack/react-router', () => ({
 
 import { useAuth } from '@clerk/react';
 import { UploadAuthGate } from '@/components/upload-auth-gate';
+import { componentTests } from '../helpers/tags';
 
-describe('UploadAuthGate', () => {
+describe('UploadAuthGate', componentTests, () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });

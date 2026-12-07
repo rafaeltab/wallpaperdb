@@ -5,6 +5,7 @@ import {
   zoomPictureCrop,
 } from '../../src/features/picture-editor';
 import { openPictureSource } from '../../src/features/picture-editor/adapters/browser';
+import { drivenAdapterIntegrationTests } from '../helpers/tags';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -25,43 +26,47 @@ async function fixture(name = 'profile-disposal.gif') {
   return response.blob();
 }
 
-it('keeps an already fitting animation equivalent at the exact canonical byte limit', async () => {
-  const controller = new AbortController();
-  const source = await openPictureSource(await fixture(), controller.signal, resolvedLimits);
-  try {
-    const crop = initialPictureCrop(source);
-    const original = await source.process(crop, policy, controller.signal);
-    const exact = await source.process(
-      crop,
-      { ...policy, maxOutputBytes: original.size },
-      controller.signal
-    );
-    expect(new Uint8Array(await exact.arrayBuffer())).toEqual(
-      new Uint8Array(await original.arrayBuffer())
-    );
-    const decoder = new ImageDecoder({
-      data: new Uint8Array(await exact.arrayBuffer()),
-      type: 'image/webp',
-    });
+it(
+  'keeps an already fitting animation equivalent at the exact canonical byte limit',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const controller = new AbortController();
+    const source = await openPictureSource(await fixture(), controller.signal, resolvedLimits);
     try {
-      await decoder.tracks.ready;
-      expect(decoder.tracks.selectedTrack?.frameCount).toBe(4);
-      expect(decoder.tracks.selectedTrack?.repetitionCount).toBe(2);
-      const durations = [];
-      for (let frameIndex = 0; frameIndex < 4; frameIndex++) {
-        const { image } = await decoder.decode({ frameIndex });
-        durations.push(image.duration);
-        expect([image.displayWidth, image.displayHeight]).toEqual([512, 512]);
-        image.close();
+      const crop = initialPictureCrop(source);
+      const original = await source.process(crop, policy, controller.signal);
+      const exact = await source.process(
+        crop,
+        { ...policy, maxOutputBytes: original.size },
+        controller.signal
+      );
+      expect(new Uint8Array(await exact.arrayBuffer())).toEqual(
+        new Uint8Array(await original.arrayBuffer())
+      );
+      const decoder = new ImageDecoder({
+        data: new Uint8Array(await exact.arrayBuffer()),
+        type: 'image/webp',
+      });
+      try {
+        await decoder.tracks.ready;
+        expect(decoder.tracks.selectedTrack?.frameCount).toBe(4);
+        expect(decoder.tracks.selectedTrack?.repetitionCount).toBe(2);
+        const durations = [];
+        for (let frameIndex = 0; frameIndex < 4; frameIndex++) {
+          const { image } = await decoder.decode({ frameIndex });
+          durations.push(image.duration);
+          expect([image.displayWidth, image.displayHeight]).toEqual([512, 512]);
+          image.close();
+        }
+        expect(durations).toEqual([100000, 200000, 300000, 400000]);
+      } finally {
+        decoder.close();
       }
-      expect(durations).toEqual([100000, 200000, 300000, 400000]);
     } finally {
-      decoder.close();
+      source.dispose();
     }
-  } finally {
-    source.dispose();
   }
-});
+);
 
 async function decodedAnimation(
   blob: Blob,
@@ -108,6 +113,7 @@ async function decodedAnimation(
 
 it.each(['worker', 'fallback'])(
   'previews every GIF interval within the decoded bounds with the real %s codec',
+  drivenAdapterIntegrationTests,
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const file = await fixture();
@@ -150,6 +156,7 @@ function manyFrameGif(delay: number, count = 80) {
 
 it.each(['worker', 'fallback'])(
   'coalesces source-admitted short frames before exceeding the output budget with the real %s codec',
+  drivenAdapterIntegrationTests,
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const controller = new AbortController();
@@ -179,85 +186,102 @@ it.each(['worker', 'fallback'])(
   }
 );
 
-it('keeps normal-rate source frames subject to the output budget', async () => {
-  const controller = new AbortController();
-  const source = await openPictureSource(manyFrameGif(10), controller.signal, {
-    maxPixels: 16_000_000,
-    maxDecodedBytes: 64 * 1024 * 1024,
-  });
-  try {
-    await expect(
-      source.process(initialPictureCrop(source), policy, controller.signal)
-    ).rejects.toThrow('decoded byte limit');
-  } finally {
-    source.dispose();
+it(
+  'keeps normal-rate source frames subject to the output budget',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const controller = new AbortController();
+    const source = await openPictureSource(manyFrameGif(10), controller.signal, {
+      maxPixels: 16_000_000,
+      maxDecodedBytes: 64 * 1024 * 1024,
+    });
+    try {
+      await expect(
+        source.process(initialPictureCrop(source), policy, controller.signal)
+      ).rejects.toThrow('decoded byte limit');
+    } finally {
+      source.dispose();
+    }
   }
-});
+);
 
-it('reports an impossible byte limit after coalescing and keeps the source retryable', async () => {
-  const controller = new AbortController();
-  const source = await openPictureSource(manyFrameGif(2), controller.signal, {
-    maxPixels: 16_000_000,
-    maxDecodedBytes: 64 * 1024 * 1024,
-  });
-  try {
-    const crop = initialPictureCrop(source);
-    await expect(
-      source.process(crop, { ...policy, maxOutputBytes: 1 }, controller.signal)
-    ).rejects.toThrow('animation cannot fit the 1 byte limit');
-    const recovered = await source.process(crop, policy, controller.signal);
-    expect((await decodedAnimation(recovered)).frames).toHaveLength(40);
-  } finally {
-    source.dispose();
+it(
+  'reports an impossible byte limit after coalescing and keeps the source retryable',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const controller = new AbortController();
+    const source = await openPictureSource(manyFrameGif(2), controller.signal, {
+      maxPixels: 16_000_000,
+      maxDecodedBytes: 64 * 1024 * 1024,
+    });
+    try {
+      const crop = initialPictureCrop(source);
+      await expect(
+        source.process(crop, { ...policy, maxOutputBytes: 1 }, controller.signal)
+      ).rejects.toThrow('animation cannot fit the 1 byte limit');
+      const recovered = await source.process(crop, policy, controller.signal);
+      expect((await decodedAnimation(recovered)).frames).toHaveLength(40);
+    } finally {
+      source.dispose();
+    }
   }
-});
+);
 
-it('accepts the largest short-frame run fitting the 50 ms plan, including its merged tail', async () => {
-  const controller = new AbortController();
-  const source = await openPictureSource(manyFrameGif(2, 194), controller.signal, {
-    maxPixels: 16_000_000,
-    maxDecodedBytes: 64 * 1024 * 1024,
-  });
-  try {
-    const fitted = await source.process(initialPictureCrop(source), policy, controller.signal);
-    const result = await decodedAnimation(fitted, [[256, 256]]);
-    expect(result.frames).toHaveLength(64);
-    expect(
-      required(required(result.frames.at(-1)).timestamp) +
-        required(required(result.frames.at(-1)).duration)
-    ).toBe(3880000);
-  } finally {
-    source.dispose();
+it(
+  'accepts the largest short-frame run fitting the 50 ms plan, including its merged tail',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const controller = new AbortController();
+    const source = await openPictureSource(manyFrameGif(2, 194), controller.signal, {
+      maxPixels: 16_000_000,
+      maxDecodedBytes: 64 * 1024 * 1024,
+    });
+    try {
+      const fitted = await source.process(initialPictureCrop(source), policy, controller.signal);
+      const result = await decodedAnimation(fitted, [[256, 256]]);
+      expect(result.frames).toHaveLength(64);
+      expect(
+        required(required(result.frames.at(-1)).timestamp) +
+          required(required(result.frames.at(-1)).duration)
+      ).toBe(3880000);
+    } finally {
+      source.dispose();
+    }
   }
-});
+);
 
-it('rejects an unencodable frame count with a large valid source tail', async () => {
-  const initial = new Uint8Array(await manyFrameGif(2, 195).arrayBuffer());
-  const tail = new Uint8Array(4 * 1024 * 1024);
-  for (let index = 0; index < tail.length; index += 2) {
-    tail[index] = 1;
-    tail[index + 1] = 65;
+it(
+  'rejects an unencodable frame count with a large valid source tail',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const initial = new Uint8Array(await manyFrameGif(2, 195).arrayBuffer());
+    const tail = new Uint8Array(4 * 1024 * 1024);
+    for (let index = 0; index < tail.length; index += 2) {
+      tail[index] = 1;
+      tail[index + 1] = 65;
+    }
+    const file = new Blob(
+      [initial.subarray(0, -1), new Uint8Array([0x21, 0xfe]), tail, new Uint8Array([0, 0x3b])],
+      { type: 'image/gif' }
+    );
+    const controller = new AbortController();
+    const source = await openPictureSource(file, controller.signal, {
+      maxPixels: 16_000_000,
+      maxDecodedBytes: 64 * 1024 * 1024,
+    });
+    try {
+      await expect(
+        source.process(initialPictureCrop(source), policy, controller.signal)
+      ).rejects.toThrow('decoded byte limit');
+    } finally {
+      source.dispose();
+    }
   }
-  const file = new Blob(
-    [initial.subarray(0, -1), new Uint8Array([0x21, 0xfe]), tail, new Uint8Array([0, 0x3b])],
-    { type: 'image/gif' }
-  );
-  const controller = new AbortController();
-  const source = await openPictureSource(file, controller.signal, {
-    maxPixels: 16_000_000,
-    maxDecodedBytes: 64 * 1024 * 1024,
-  });
-  try {
-    await expect(
-      source.process(initialPictureCrop(source), policy, controller.signal)
-    ).rejects.toThrow('decoded byte limit');
-  } finally {
-    source.dispose();
-  }
-});
+);
 
 it.each(['worker', 'fallback'])(
   'fits a normal-rate animation while preserving every interval and alpha with the real %s codec',
+  drivenAdapterIntegrationTests,
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const controller = new AbortController();
@@ -315,6 +339,7 @@ it.each(['worker', 'fallback'])(
 
 it.each(['worker', 'fallback'])(
   'fits excessive frame rates without trimming elapsed time with the real %s codec',
+  drivenAdapterIntegrationTests,
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const controller = new AbortController();
@@ -361,6 +386,7 @@ it.each(['worker', 'fallback'])(
 
 it.each(['worker', 'fallback'])(
   'reports impossible fitting and keeps the source retryable with the real %s codec',
+  drivenAdapterIntegrationTests,
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const controller = new AbortController();
@@ -390,6 +416,7 @@ it.each(['worker', 'fallback'])(
 
 it.each(['worker', 'fallback'])(
   'cancels an observed pending fitting job and releases the real %s codec',
+  drivenAdapterIntegrationTests,
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     const controller = new AbortController();
@@ -467,6 +494,7 @@ it.each(['worker', 'fallback'])(
 
 it.each(['worker', 'fallback'])(
   'normalizes small and transparent static sources with the real %s codec',
+  drivenAdapterIntegrationTests,
   async (mode) => {
     if (mode === 'fallback') vi.stubGlobal('Worker', undefined);
     for (const name of ['profile-small.png', 'profile-transparent-p3.png']) {

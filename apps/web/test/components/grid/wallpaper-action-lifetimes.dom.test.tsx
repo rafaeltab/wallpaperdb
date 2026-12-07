@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { WallpaperCard } from '@/components/grid/WallpaperCard';
 import type { Wallpaper } from '@/lib/graphql/types';
+import { componentTests } from '../../helpers/tags';
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
@@ -60,7 +61,7 @@ function card(id = 'a') {
   );
 }
 
-describe('Wallpaper action feedback lifetime', () => {
+describe('Wallpaper action feedback lifetime', componentTests, () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal('navigator', {

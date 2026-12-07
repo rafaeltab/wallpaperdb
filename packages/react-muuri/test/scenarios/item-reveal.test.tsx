@@ -1,10 +1,11 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type LayoutFunction, MuuriGrid, MuuriItem } from '../../src/index.js';
+import { componentTests } from '../helpers/tags.js';
 
 afterEach(cleanup);
 
-describe('item reveal', () => {
+describe('item reveal', componentTests, () => {
   it('reveals appended items only after their layout finishes and keeps existing items visible', async () => {
     let finishLayout: (() => void) | undefined;
     const layout: LayoutFunction = (_grid, id, items, _width, _height, callback) => {

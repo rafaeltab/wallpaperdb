@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { useContext } from 'react';
 import { MuuriContext, MuuriProvider } from '../../src/context/MuuriContext.js';
 import type { MuuriContextValue } from '../../src/types/index.js';
+import { functionalDetailTests } from '../helpers/tags.js';
 
 // Test component to access context
 function TestConsumer({ onContext }: { onContext: (ctx: MuuriContextValue | null) => void }) {
@@ -11,7 +12,7 @@ function TestConsumer({ onContext }: { onContext: (ctx: MuuriContextValue | null
   return <div data-testid="consumer">Consumer</div>;
 }
 
-describe('MuuriContext', () => {
+describe('MuuriContext', functionalDetailTests, () => {
   describe('default context', () => {
     it('should have null as default value when no provider', () => {
       let capturedContext: MuuriContextValue | null = null;

@@ -118,3 +118,4 @@ export function defineWebConfig(config: object) {
 }
 
 export { compiledDependencySources } from "./defaults.js";
+export { testTagViolations } from "./test-tags.js";

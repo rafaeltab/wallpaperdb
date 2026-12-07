@@ -39,8 +39,9 @@ vi.mock('@/contexts/upload-queue-context', () => ({
 import { useQueryClient } from '@tanstack/react-query';
 import { useUploadQueue } from '@/contexts/upload-queue-context';
 import { UploadPage } from '@/routes/upload';
+import { componentTests } from '../helpers/tags';
 
-describe('UploadPage', () => {
+describe('UploadPage', componentTests, () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (useQueryClient as Mock).mockReturnValue({

@@ -5,6 +5,7 @@ import type { Profile } from '@/lib/api/user';
 import { GET_PROFILE, GET_PROFILE_BY_HANDLE, GET_WALLPAPER } from '@/lib/graphql/queries';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfilePicture } from '@/components/profile/profile-picture';
+import { componentTests } from '../../helpers/tags';
 
 const profile = {
   id: 'user_123',
@@ -12,7 +13,7 @@ const profile = {
   picture: { id: 'picture_1', url: '/asset/profile-pictures/picture_1' },
 };
 
-describe('ProfilePicture', () => {
+describe('ProfilePicture', componentTests, () => {
   const originalDecode = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'decode');
   beforeEach(() => {
     // jsdom does not decode images. Individual tests control deferred browser decoding.

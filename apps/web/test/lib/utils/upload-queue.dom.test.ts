@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { formatTimeRemaining, getQueueStatusText } from '@/features/upload-queue';
+import { capabilityTests } from '../../helpers/tags';
 
-describe('formatTimeRemaining', () => {
+describe('formatTimeRemaining', capabilityTests, () => {
   it('formats seconds less than 60', () => {
     expect(formatTimeRemaining(45000)).toBe('45s');
   });
@@ -27,7 +28,7 @@ describe('formatTimeRemaining', () => {
   });
 });
 
-describe('getQueueStatusText', () => {
+describe('getQueueStatusText', capabilityTests, () => {
   it('returns "Stopped" when queue is stopped', () => {
     expect(
       getQueueStatusText({

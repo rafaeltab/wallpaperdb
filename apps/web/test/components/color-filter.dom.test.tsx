@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ColorFilter } from '@/components/color-filter';
 import { COLOR_TARGETS, type ColorPreference } from '@/features/browse';
+import { componentTests } from '../helpers/tags';
 
 function Harness({
   initial = [],
@@ -23,7 +24,7 @@ function Harness({
     />
   );
 }
-describe('Color filter editor', () => {
+describe('Color filter editor', componentTests, () => {
   it('saves one optional-amount color, edits its match, and discards canceled changes', async () => {
     const user = userEvent.setup();
     const changed = vi.fn();
@@ -62,7 +63,7 @@ describe('Color filter editor', () => {
   );
 });
 
-describe('Color preference constraints', () => {
+describe('Color preference constraints', componentTests, () => {
   it('caps an optional percentage at the remaining budget and clears it back to vibe', async () => {
     const user = userEvent.setup();
     const changed = vi.fn();

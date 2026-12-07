@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMuuriLayout, type GridLayoutState } from '@/features/grid-layout/adapters/muuri';
+import { drivenAdapterUnitTests } from '../helpers/tags';
 
 function item(id: string, width: number, height: number) {
   const root = document.createElement('div');
@@ -9,7 +10,7 @@ function item(id: string, width: number, height: number) {
   return { getElement: () => root, getWidth: () => width, getHeight: () => height };
 }
 
-describe('Muuri layout adapter', () => {
+describe('Muuri layout adapter', drivenAdapterUnitTests, () => {
   it('translates measured DOM items and rereads expansion state with the same layout callback', () => {
     const items = [item('a', 50, 20), item('b', 50, 30)];
     let state: GridLayoutState = { expandedItemKey: null, viewportCenter: null, marginOffset: 8 };

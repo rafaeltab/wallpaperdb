@@ -4,8 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { MuuriGrid } from '../../src/MuuriGrid.js';
 import { MuuriItem } from '../../src/MuuriItem.js';
 import { useSort } from '../../src/hooks/useSort.js';
+import { functionalDetailTests } from '../helpers/tags.js';
 
-describe('useSort', () => {
+describe('useSort', functionalDetailTests, () => {
   describe('outside MuuriGrid context', () => {
     it('should return a no-op sort function when used outside context', () => {
       const { result } = renderHook(() => useSort());

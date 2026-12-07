@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import type { Wallpaper } from '@/lib/graphql/types';
 import { WallpaperDetailPage } from '@/routes/wallpapers.$wallpaperId';
+import { uiCompositionTests } from '../helpers/tags';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -33,7 +34,7 @@ const wallpaper: Wallpaper = {
   updatedAt: '2026-03-01T00:00:00.000Z',
 };
 
-describe('Wallpaper detail action feedback', () => {
+describe('Wallpaper detail action feedback', uiCompositionTests, () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -106,7 +107,7 @@ describe('Wallpaper detail action feedback', () => {
   );
 });
 
-describe('Wallpaper detail dialog', () => {
+describe('Wallpaper detail dialog', uiCompositionTests, () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -319,7 +320,7 @@ describe('Wallpaper detail dialog', () => {
   });
 });
 
-describe('Wallpaper detail admission errors', () => {
+describe('Wallpaper detail admission errors', uiCompositionTests, () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();

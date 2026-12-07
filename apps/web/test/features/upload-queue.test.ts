@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createUploadQueue, MAX_FILES_PER_BATCH, type UploadResult } from '@/features/upload-queue';
+import { capabilityTests } from '../helpers/tags';
 
 const response = {
   wallpaperId: 'wallpaper-1',
@@ -79,23 +80,27 @@ const failed: UploadResult = {
   error: { type: 'validation', message: 'Invalid image' },
 };
 
-it('resumes a pending confirmation with the retained file instead of starting another creation', async () => {
-  const { queue, uploads } = setup();
-  queue.addFiles(['retained-image']);
-  await complete(uploads[0], {
-    success: false,
-    pending: true,
-    isDuplicate: false,
-    response: { wallpaperId: 'original-wallpaper', uploadState: 'creating-asset' },
-  });
-  expect(queue.getSnapshot().counts).toMatchObject({ confirming: 1, success: 0, failed: 0 });
-  queue.resumeConfirming();
-  expect(uploads.map((u) => u.file)).toEqual(['retained-image', 'retained-image']);
-  await complete(uploads[1]);
-  expect(queue.getSnapshot().counts.success).toBe(1);
-});
+it(
+  'resumes a pending confirmation with the retained file instead of starting another creation',
+  capabilityTests,
+  async () => {
+    const { queue, uploads } = setup();
+    queue.addFiles(['retained-image']);
+    await complete(uploads[0], {
+      success: false,
+      pending: true,
+      isDuplicate: false,
+      response: { wallpaperId: 'original-wallpaper', uploadState: 'creating-asset' },
+    });
+    expect(queue.getSnapshot().counts).toMatchObject({ confirming: 1, success: 0, failed: 0 });
+    queue.resumeConfirming();
+    expect(uploads.map((u) => u.file)).toEqual(['retained-image', 'retained-image']);
+    await complete(uploads[1]);
+    expect(queue.getSnapshot().counts.success).toBe(1);
+  }
+);
 
-describe('upload queue workflow', () => {
+describe('upload queue workflow', capabilityTests, () => {
   it('uploads in selection order with one active request and reports completion', async () => {
     const { queue, uploads } = setup();
     queue.addFiles(['a.jpg', 'b.jpg']);
@@ -111,7 +116,7 @@ describe('upload queue workflow', () => {
   });
 });
 
-describe('upload queue controls', () => {
+describe('upload queue controls', capabilityTests, () => {
   it('limits the batch including existing files and assigns unique ids', () => {
     const { queue } = setup();
     queue.addFiles(['first']);

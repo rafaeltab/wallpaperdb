@@ -5,8 +5,9 @@ import { MuuriGrid } from '../../src/MuuriGrid.js';
 import { MuuriItem } from '../../src/MuuriItem.js';
 import { useFilter } from '../../src/hooks/useFilter.js';
 import { useGrid } from '../../src/hooks/useGrid.js';
+import { functionalDetailTests } from '../helpers/tags.js';
 
-describe('useFilter', () => {
+describe('useFilter', functionalDetailTests, () => {
   describe('outside MuuriGrid context', () => {
     it('should return a no-op filter function when used outside context', () => {
       const { result } = renderHook(() => useFilter());

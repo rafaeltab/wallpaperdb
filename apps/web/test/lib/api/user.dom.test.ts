@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createUserApiClient, UserApiError } from '@/lib/api/user';
+import { drivenAdapterUnitTests } from '../../helpers/tags';
 
 const profile = {
   id: 'user_123',
@@ -21,7 +22,7 @@ const policy = {
   encoding: { staticQuality: 85, animationQuality: 85 },
 };
 
-describe('User API client', () => {
+describe('User API client', drivenAdapterUnitTests, () => {
   it.each([
     undefined,
     null,

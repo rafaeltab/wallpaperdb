@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { useContext } from 'react';
 import { ItemContext, ItemProvider } from '../../src/context/ItemContext.js';
 import type { ItemContextValue } from '../../src/types/index.js';
+import { functionalDetailTests } from '../helpers/tags.js';
 
 // Test component to access context
 function TestConsumer({ onContext }: { onContext: (ctx: ItemContextValue | null) => void }) {
@@ -11,7 +12,7 @@ function TestConsumer({ onContext }: { onContext: (ctx: ItemContextValue | null)
   return <div data-testid="consumer">Consumer</div>;
 }
 
-describe('ItemContext', () => {
+describe('ItemContext', functionalDetailTests, () => {
   describe('default context', () => {
     it('should have null as default value when no provider', () => {
       let capturedContext: ItemContextValue | null = null;

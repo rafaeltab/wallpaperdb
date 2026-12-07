@@ -1,12 +1,17 @@
 import { expect, it } from 'vitest';
 import { pictureAnimationFramePlan } from '../../src/features/picture-editor';
+import { capabilityTests } from '../helpers/tags';
 
-it('combines excessive frame intervals without rounding or dropping elapsed time', () => {
-  expect(pictureAnimationFramePlan([20, 20, 20, 20, 20], 40)).toEqual([
-    { index: 0, duration: 40 },
-    { index: 2, duration: 60 },
-  ]);
-});
+it(
+  'combines excessive frame intervals without rounding or dropping elapsed time',
+  capabilityTests,
+  () => {
+    expect(pictureAnimationFramePlan([20, 20, 20, 20, 20], 40)).toEqual([
+      { index: 0, duration: 40 },
+      { index: 2, duration: 60 },
+    ]);
+  }
+);
 
 it.each([
   [
@@ -61,10 +66,18 @@ it.each([
       { index: 1, duration: 20 },
     ],
   ],
-] as const)('preserves intervals %j at minimum %i', (durations, minimum, expected) => {
-  expect(pictureAnimationFramePlan(durations, minimum)).toEqual(expected);
-});
+] as const)(
+  'preserves intervals %j at minimum %i',
+  capabilityTests,
+  (durations, minimum, expected) => {
+    expect(pictureAnimationFramePlan(durations, minimum)).toEqual(expected);
+  }
+);
 
-it.each([0, -1, 1.5, 16777216])('rejects unrepresentable source timing %s', (duration) => {
-  expect(() => pictureAnimationFramePlan([duration], 40)).toThrow(/timing/);
-});
+it.each([0, -1, 1.5, 16777216])(
+  'rejects unrepresentable source timing %s',
+  capabilityTests,
+  (duration) => {
+    expect(() => pictureAnimationFramePlan([duration], 40)).toThrow(/timing/);
+  }
+);

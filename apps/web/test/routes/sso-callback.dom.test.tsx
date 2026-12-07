@@ -27,8 +27,9 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 import { SSOCallbackPage } from '@/routes/sso-callback';
+import { componentTests } from '../helpers/tags';
 
-describe('SSOCallbackPage', () => {
+describe('SSOCallbackPage', componentTests, () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUseSearch.mockReturnValue({});

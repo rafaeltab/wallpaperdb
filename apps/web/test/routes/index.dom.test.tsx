@@ -68,8 +68,9 @@ vi.mock('@/components/grid', () => ({
 import { useBrowseFilterPanel } from '@/components/browse-filter-panel-context';
 import { useWallpaperInfiniteQuery } from '@/hooks/useWallpaperInfiniteQuery';
 import { HomePage } from '@/routes/index';
+import { componentTests } from '../helpers/tags';
 
-describe('HomePage browse filters', () => {
+describe('HomePage browse filters', componentTests, () => {
   afterEach(() => vi.useRealTimers());
 
   beforeEach(() => {
@@ -510,7 +511,7 @@ describe('HomePage browse filters', () => {
   );
 });
 
-describe('HomePage admission failures', () => {
+describe('HomePage admission failures', componentTests, () => {
   it.each([429, 503] as const)(
     'keeps the grid before an HTTP %s error and pauses automatic loading until manual retry',
     (status) => {
@@ -559,15 +560,19 @@ describe('HomePage admission failures', () => {
   });
 });
 
-it('shows the new quota denial while retrying a previously overloaded cached page', () => {
-  vi.mocked(useWallpaperInfiniteQuery).mockReturnValue({
-    data: { pages: [{ edges: [{ node: { wallpaperId: 'loaded' } }] }] },
-    error: new GatewayAdmissionError(503, 1000),
-    failureReason: new GatewayAdmissionError(429, 2000),
-    isFetching: true,
-    isFetchingNextPage: true,
-  } as unknown as ReturnType<typeof useWallpaperInfiniteQuery>);
-  render(<HomePage />);
-  expect(screen.getByRole('alert')).toHaveTextContent('network');
-  expect(screen.getByRole('alert')).toHaveTextContent('automatically');
-});
+it(
+  'shows the new quota denial while retrying a previously overloaded cached page',
+  componentTests,
+  () => {
+    vi.mocked(useWallpaperInfiniteQuery).mockReturnValue({
+      data: { pages: [{ edges: [{ node: { wallpaperId: 'loaded' } }] }] },
+      error: new GatewayAdmissionError(503, 1000),
+      failureReason: new GatewayAdmissionError(429, 2000),
+      isFetching: true,
+      isFetchingNextPage: true,
+    } as unknown as ReturnType<typeof useWallpaperInfiniteQuery>);
+    render(<HomePage />);
+    expect(screen.getByRole('alert')).toHaveTextContent('network');
+    expect(screen.getByRole('alert')).toHaveTextContent('automatically');
+  }
+);

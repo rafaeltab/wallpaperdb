@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ColorComposition } from '@/components/color-filter/color-composition';
+import { componentTests } from '../helpers/tags';
 
 const value = [
   { name: 'BLUE' as const, quality: 'FAVORITE' as const, percent: 30 },
@@ -30,7 +31,7 @@ function setup() {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('Color boundary pointer adapter', () => {
+describe('Color boundary pointer adapter', componentTests, () => {
   it('previews a measured drag and commits only on release', () => {
     const { slider, pointer, onChange, capture } = setup();
     pointer('pointermove', 100);

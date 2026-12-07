@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UploadQueueProvider } from '@/contexts/upload-queue-context';
 import { UploadPage } from '@/routes/upload';
 import { uploadWallpaperWithDetails, type UploadResult } from '@/lib/api/wallpaper';
+import { componentTests } from '../helpers/tags';
 vi.mock('@/lib/api/wallpaper', () => ({ uploadWallpaperWithDetails: vi.fn() }));
 
 vi.mock('@/components/upload/upload-admission', () => ({
@@ -73,7 +74,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('upload queue React connection', () => {
+describe('upload queue React connection', componentTests, () => {
   it('connects selection, stop/resume, progress and clear controls to the real workflow', async () => {
     const { user, requests } = setup();
     await user.upload(screen.getByTestId('file-input'), [
@@ -134,7 +135,7 @@ describe('upload queue React connection', () => {
   });
 });
 
-describe('upload queue browser clock connection', () => {
+describe('upload queue browser clock connection', componentTests, () => {
   it('shows a cooldown and uses the remaining delay after stop and resume', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);

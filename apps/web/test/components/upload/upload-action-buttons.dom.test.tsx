@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { UploadActionButtons } from '@/components/upload/upload-action-buttons';
+import { componentTests } from '../../helpers/tags';
 
 function renderActionButtons(overrides: Partial<Parameters<typeof UploadActionButtons>[0]> = {}) {
   const defaultProps = {
@@ -18,7 +19,7 @@ function renderActionButtons(overrides: Partial<Parameters<typeof UploadActionBu
   return render(<UploadActionButtons {...defaultProps} {...overrides} />);
 }
 
-describe('UploadActionButtons', () => {
+describe('UploadActionButtons', componentTests, () => {
   describe('when queue is running', () => {
     it('shows Stop uploading button', () => {
       renderActionButtons({ isRunning: true });

@@ -1,6 +1,7 @@
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WallpaperGridSkeleton } from '@/components/grid/WallpaperGridSkeleton';
+import { componentTests } from '../../helpers/tags';
 
 let viewportWidth = 2560;
 
@@ -34,7 +35,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('WallpaperGridSkeleton', () => {
+describe('WallpaperGridSkeleton', componentTests, () => {
   it.each([390, 768])('keeps every placeholder inside a %ipx container', async (width) => {
     viewportWidth = width;
     vi.stubGlobal('innerWidth', width);

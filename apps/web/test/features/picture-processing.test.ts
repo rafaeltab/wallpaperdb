@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initialPictureCrop, type PictureEncodingPolicy } from '@/features/picture-editor';
 import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import { drivenAdapterUnitTests } from '../helpers/tags';
 
 const policy: PictureEncodingPolicy = {
   output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
@@ -50,6 +51,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it.each(['png', 'gif'])(
   'serializes %s fallback jobs until a canceled native encode settles',
+  drivenAdapterUnitTests,
   async (format) => {
     const file =
       format === 'gif'
@@ -123,114 +125,144 @@ it.each(['png', 'gif'])(
   }
 );
 
-it('returns metadata-free WebP through the yielding fallback and releases decoded bitmaps', async () => {
-  const picture = await openPictureSource(source, new AbortController().signal);
-  expect(picture).toMatchObject({ width: 32, height: 48 });
-  const result = await picture.process(
-    initialPictureCrop(picture),
-    policy,
-    new AbortController().signal
-  );
-  expect(result.type).toBe('image/webp');
-  const bytes = Buffer.from(await result.arrayBuffer());
-  expect(bytes.includes(Buffer.from('PRIVATE_CAMERA'))).toBe(false);
-  expect(bytes.includes(Buffer.from('XMP '))).toBe(false);
-  expect(bytes[20] & 4).toBe(0);
-  expect(bytes.readUInt32LE(4) + 8).toBe(bytes.length);
-  expect(closed).toHaveBeenCalledTimes(2);
-  picture.dispose();
-});
-
-it('rejects an encoded result exceeding the effective output byte limit', async () => {
-  const picture = await openPictureSource(source, new AbortController().signal);
-  await expect(
-    picture.process(
+it(
+  'returns metadata-free WebP through the yielding fallback and releases decoded bitmaps',
+  drivenAdapterUnitTests,
+  async () => {
+    const picture = await openPictureSource(source, new AbortController().signal);
+    expect(picture).toMatchObject({ width: 32, height: 48 });
+    const result = await picture.process(
       initialPictureCrop(picture),
-      { ...policy, maxOutputBytes: 1 },
+      policy,
       new AbortController().signal
-    )
-  ).rejects.toThrow('Processed picture exceeds');
-  expect(closed).toHaveBeenCalledTimes(2);
-  picture.dispose();
-});
+    );
+    expect(result.type).toBe('image/webp');
+    const bytes = Buffer.from(await result.arrayBuffer());
+    expect(bytes.includes(Buffer.from('PRIVATE_CAMERA'))).toBe(false);
+    expect(bytes.includes(Buffer.from('XMP '))).toBe(false);
+    expect(bytes[20] & 4).toBe(0);
+    expect(bytes.readUInt32LE(4) + 8).toBe(bytes.length);
+    expect(closed).toHaveBeenCalledTimes(2);
+    picture.dispose();
+  }
+);
 
-it('reports unsupported browser WebP encoding instead of returning another format', async () => {
-  encoded = new Blob(['jpeg'], { type: 'image/jpeg' });
-  const picture = await openPictureSource(source, new AbortController().signal);
-  await expect(
-    picture.process(initialPictureCrop(picture), policy, new AbortController().signal)
-  ).rejects.toThrow('cannot encode WebP');
-  expect(closed).toHaveBeenCalledTimes(2);
-  picture.dispose();
-});
+it(
+  'rejects an encoded result exceeding the effective output byte limit',
+  drivenAdapterUnitTests,
+  async () => {
+    const picture = await openPictureSource(source, new AbortController().signal);
+    await expect(
+      picture.process(
+        initialPictureCrop(picture),
+        { ...policy, maxOutputBytes: 1 },
+        new AbortController().signal
+      )
+    ).rejects.toThrow('Processed picture exceeds');
+    expect(closed).toHaveBeenCalledTimes(2);
+    picture.dispose();
+  }
+);
 
-it('cancels fallback drawing without returning partially processed bytes', async () => {
-  const picture = await openPictureSource(source, new AbortController().signal);
-  const controller = new AbortController();
-  draw.mockImplementation(() => controller.abort());
-  await expect(
-    picture.process(initialPictureCrop(picture), policy, controller.signal)
-  ).rejects.toMatchObject({ name: 'AbortError' });
-  expect(closed).toHaveBeenCalledTimes(2);
-  picture.dispose();
-});
+it(
+  'reports unsupported browser WebP encoding instead of returning another format',
+  drivenAdapterUnitTests,
+  async () => {
+    encoded = new Blob(['jpeg'], { type: 'image/jpeg' });
+    const picture = await openPictureSource(source, new AbortController().signal);
+    await expect(
+      picture.process(initialPictureCrop(picture), policy, new AbortController().signal)
+    ).rejects.toThrow('cannot encode WebP');
+    expect(closed).toHaveBeenCalledTimes(2);
+    picture.dispose();
+  }
+);
 
-it('disposes outstanding processing and refuses further work from an abandoned source', async () => {
-  const picture = await openPictureSource(source, new AbortController().signal);
-  const crop = initialPictureCrop(picture);
-  const processing = picture.process(crop, policy, new AbortController().signal);
-  picture.dispose();
-  await expect(processing).rejects.toMatchObject({ name: 'AbortError' });
-  await expect(picture.process(crop, policy, new AbortController().signal)).rejects.toMatchObject({
-    name: 'AbortError',
-  });
-});
+it(
+  'cancels fallback drawing without returning partially processed bytes',
+  drivenAdapterUnitTests,
+  async () => {
+    const picture = await openPictureSource(source, new AbortController().signal);
+    const controller = new AbortController();
+    draw.mockImplementation(() => controller.abort());
+    await expect(
+      picture.process(initialPictureCrop(picture), policy, controller.signal)
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(closed).toHaveBeenCalledTimes(2);
+    picture.dispose();
+  }
+);
 
-it('falls back for preview and processing when the worker module fails after construction', async () => {
-  const terminated = vi.fn();
-  vi.stubGlobal('OffscreenCanvas', class {});
-  vi.stubGlobal(
-    'Worker',
-    class {
-      onerror: ((event: Event) => void) | null = null;
-      postMessage() {
-        queueMicrotask(() => this.onerror?.(new Event('error')));
+it(
+  'disposes outstanding processing and refuses further work from an abandoned source',
+  drivenAdapterUnitTests,
+  async () => {
+    const picture = await openPictureSource(source, new AbortController().signal);
+    const crop = initialPictureCrop(picture);
+    const processing = picture.process(crop, policy, new AbortController().signal);
+    picture.dispose();
+    await expect(processing).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(picture.process(crop, policy, new AbortController().signal)).rejects.toMatchObject(
+      {
+        name: 'AbortError',
       }
-      terminate() {
-        terminated();
-      }
-    }
-  );
-  const picture = await openPictureSource(source, new AbortController().signal);
-  const result = await picture.process(
-    initialPictureCrop(picture),
-    policy,
-    new AbortController().signal
-  );
-  expect(result.type).toBe('image/webp');
-  expect(terminated).toHaveBeenCalledTimes(2);
-  expect(closed).toHaveBeenCalledTimes(2);
-  picture.dispose();
-});
+    );
+  }
+);
 
-it('retains explicit worker decode failures without retrying unsupported image data', async () => {
-  vi.stubGlobal('OffscreenCanvas', class {});
-  vi.stubGlobal(
-    'Worker',
-    class {
-      onmessage: ((event: MessageEvent) => void) | null = null;
-      postMessage() {
-        queueMicrotask(() =>
-          this.onmessage?.(
-            new MessageEvent('message', { data: { ok: false, message: 'Invalid image data.' } })
-          )
-        );
+it(
+  'falls back for preview and processing when the worker module fails after construction',
+  drivenAdapterUnitTests,
+  async () => {
+    const terminated = vi.fn();
+    vi.stubGlobal('OffscreenCanvas', class {});
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onerror: ((event: Event) => void) | null = null;
+        postMessage() {
+          queueMicrotask(() => this.onerror?.(new Event('error')));
+        }
+        terminate() {
+          terminated();
+        }
       }
-      terminate() {}
-    }
-  );
-  await expect(openPictureSource(source, new AbortController().signal)).rejects.toThrow(
-    'Invalid image data.'
-  );
-  expect(closed).not.toHaveBeenCalled();
-});
+    );
+    const picture = await openPictureSource(source, new AbortController().signal);
+    const result = await picture.process(
+      initialPictureCrop(picture),
+      policy,
+      new AbortController().signal
+    );
+    expect(result.type).toBe('image/webp');
+    expect(terminated).toHaveBeenCalledTimes(2);
+    expect(closed).toHaveBeenCalledTimes(2);
+    picture.dispose();
+  }
+);
+
+it(
+  'retains explicit worker decode failures without retrying unsupported image data',
+  drivenAdapterUnitTests,
+  async () => {
+    vi.stubGlobal('OffscreenCanvas', class {});
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        postMessage() {
+          queueMicrotask(() =>
+            this.onmessage?.(
+              new MessageEvent('message', { data: { ok: false, message: 'Invalid image data.' } })
+            )
+          );
+        }
+        terminate() {}
+      }
+    );
+    await expect(openPictureSource(source, new AbortController().signal)).rejects.toThrow(
+      'Invalid image data.'
+    );
+    expect(closed).not.toHaveBeenCalled();
+  }
+);

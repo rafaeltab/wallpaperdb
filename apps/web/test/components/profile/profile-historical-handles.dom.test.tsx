@@ -1,8 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProfileHistoricalHandles } from '@/components/profile/profile-historical-handles';
+import { componentTests } from '../../helpers/tags';
 
-describe('Configured Handle history', () => {
+describe('Configured Handle history', componentTests, () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('explains expiry using the server deadline without promising a fixed history window', () => {

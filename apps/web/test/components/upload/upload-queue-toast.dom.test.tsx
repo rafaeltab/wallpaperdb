@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { UploadQueueToast } from '@/components/upload/upload-queue-toast';
 import type { QueuedFile } from '@/contexts/upload-queue-context';
+import { componentTests } from '../../helpers/tags';
 
 function createMockFile(name = 'test.jpg'): File {
   return new File(['test'], name, { type: 'image/jpeg' });
@@ -15,7 +16,7 @@ function createQueuedFile(id: string, status: QueuedFile['status'], name = 'test
   };
 }
 
-describe('UploadQueueToast', () => {
+describe('UploadQueueToast', componentTests, () => {
   it('reports expansion so the notification stack can measure its new size', () => {
     const onExpandedChange = vi.fn();
     render(

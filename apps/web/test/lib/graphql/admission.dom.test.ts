@@ -5,6 +5,7 @@ import {
   GatewayAdmissionError,
   graphqlQueryOptions,
 } from '@/features/request-admission/adapters/graphql';
+import { drivenAdapterUnitTests } from '../../helpers/tags';
 
 function denied(status: number, retryAfter = '2') {
   return new Response(JSON.stringify({ errors: [{ message: 'private infrastructure details' }] }), {
@@ -21,7 +22,7 @@ afterEach(() => {
   onlineManager.setOnline(true);
 });
 
-describe('GraphQL admission errors', () => {
+describe('GraphQL admission errors', drivenAdapterUnitTests, () => {
   it.each([429, 503])('normalizes HTTP %s without exposing response details', async (status) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(denied(status)));
     const error = await graphqlClient.request('{ hello }').catch((error: unknown) => error);

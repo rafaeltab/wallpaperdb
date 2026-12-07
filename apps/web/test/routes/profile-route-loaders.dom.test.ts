@@ -6,6 +6,7 @@ import {
   redirectHandleToCanonical,
   redirectProfileIdToCanonical,
 } from '@/features/public-profile/adapters/routes';
+import { functionalDetailTests } from '../helpers/tags';
 
 const profile = {
   id: 'user_ada',
@@ -47,7 +48,7 @@ async function expectCanonicalRedirect(promise: Promise<unknown>) {
   }
 }
 
-describe('Profile route loaders', () => {
+describe('Profile route loaders', functionalDetailTests, () => {
   it('redirects an active Handle alias to the canonical Handle in its resolution', async () => {
     await expectCanonicalRedirect(
       loadCanonicalProfile(

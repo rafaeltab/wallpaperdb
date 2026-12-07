@@ -13,7 +13,7 @@ export default defineNativeConfig({
       enabled: true,
       provider: 'v8',
       include: ['dist/src/**/*.js'],
-      reportsDirectory: './coverage/unit/node',
+      reportsDirectory: './coverage/all/node',
     },
   },
 });

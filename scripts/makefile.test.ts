@@ -225,7 +225,7 @@ test(
 );
 
 test.each([
-	["variant-generator", "coverage/unit/**"],
+	["variant-generator", "coverage/all/**"],
 	["ingestor", "coverage/all/**"],
 	["factory", "coverage/all/**"],
 ])(

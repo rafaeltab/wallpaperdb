@@ -188,7 +188,7 @@
         },
         "test": {
             "cache": true,
-            "outputs": ["coverage/**"],
+            "outputs": ["coverage/all/**"],
             "inputs": [
                 "src/**",
                 "test/**",

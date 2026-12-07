@@ -1,6 +1,9 @@
 {
   "extends": ["//"],
   "tasks": {
+    "test": {
+      "outputs": ["coverage/unit/**"]
+    },
     "test:unit": {
       "dependsOn": ["build", "^build"],
       "outputs": ["coverage/unit/**"]

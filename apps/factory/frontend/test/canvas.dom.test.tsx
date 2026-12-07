@@ -560,6 +560,62 @@ it('switches to Claude choices and saves the Claude provider with ultracode', as
   ]);
 });
 
+const bothProviders: NonNullable<FactoryV2Snapshot['meta']['factory']['executionCatalog']> = {
+  providers: [
+    {
+      id: 'codex',
+      models: [{ id: 'gpt-6.1-sol', efforts: ['high'], modes: ['standard', 'fast'] }],
+      permissionLevels: ['auto', 'full-access'],
+    },
+    {
+      id: 'claudeAgent',
+      models: [{ id: 'claude-opus-5-5', efforts: ['max'], modes: ['fast'], ultracode: true }],
+      permissionLevels: ['auto'],
+    },
+  ],
+};
+
+it('switches from Claude back to Codex without carrying Claude-only choices', async () => {
+  const { user, commands } = await openExecutionSettings({
+    execution: {
+      provider: 'claudeAgent',
+      model: 'claude-opus-5-5',
+      effort: 'max',
+      mode: 'fast',
+      ultracode: true,
+      permissionLevel: 'auto',
+    },
+    executionCatalog: bothProviders,
+  });
+  const execution = within(screen.getByRole('group', { name: 'Execution settings' }));
+  await user.selectOptions(execution.getByRole('combobox', { name: 'Provider' }), 'Codex');
+  expect(execution.queryByRole('combobox', { name: 'Ultracode' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+  await screen.findByText('Command succeeded');
+  expect(commands[0].kind === 'configure' && commands[0].payload.execution).toEqual({
+    provider: 'codex',
+    model: 'gpt-6.1-sol',
+    effort: null,
+    mode: null,
+    permissionLevel: 'auto',
+  });
+});
+
+it('sends no execution change after switching the default provider away and back', async () => {
+  const { user, commands } = await openExecutionSettings({
+    execution: { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: null },
+    executionCatalog: bothProviders,
+  });
+  const execution = within(screen.getByRole('group', { name: 'Execution settings' }));
+  const provider = execution.getByRole('combobox', { name: 'Provider' });
+  await user.selectOptions(provider, 'Claude');
+  await user.selectOptions(provider, 'Codex');
+  await user.click(screen.getByRole('button', { name: 'Apply controls' }));
+  await screen.findByText('Command succeeded');
+  expect(commands).toHaveLength(1);
+  expect(commands[0].payload).not.toHaveProperty('execution');
+});
+
 it('marks a saved provider that T3 no longer offers as unavailable', async () => {
   await openExecutionSettings({
     execution: {

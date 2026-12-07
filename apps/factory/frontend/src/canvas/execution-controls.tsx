@@ -17,6 +17,21 @@ const inherited = 'Inherited/default';
 type Provider = NonNullable<Settings['provider']>;
 const providerLabels: Record<Provider, string> = { codex: 'Codex', claudeAgent: 'Claude' };
 const providerLabel = (provider: string) => providerLabels[provider as Provider] ?? provider;
+/** Settings captured before provider selection mean Codex. */
+const providerOf = (settings: Pick<Settings, 'provider'>) => settings.provider ?? 'codex';
+/** Compare settings by meaning, so an absent provider or ultracode equals its default. */
+export function sameExecution(left: Settings, right: Settings) {
+  const normalized = (settings: Settings) =>
+    JSON.stringify([
+      providerOf(settings),
+      settings.model,
+      settings.effort,
+      settings.mode,
+      settings.ultracode ?? null,
+      settings.permissionLevel,
+    ]);
+  return normalized(left) === normalized(right);
+}
 const ultracodeLabel = (value: boolean | null | undefined) =>
   value == null ? inherited : value ? 'On' : 'Off';
 
@@ -30,7 +45,7 @@ export function ExecutionControls({
   change: (settings: Settings) => void;
 }) {
   const modelChoicesId = useId();
-  const providerId = settings.provider ?? 'codex';
+  const providerId = providerOf(settings);
   const provider = catalog?.providers.find((p) => p.id === providerId);
   const model = provider?.models.find((m) => m.id === settings.model);
   const disabled = !catalog;
@@ -263,7 +278,7 @@ function ExecutionSummaryRow({ label, labels }: { label: string; labels: Executi
 
 function capturedLabels(settings: Settings | undefined): ExecutionLabels {
   if (!settings) return unknownExecution;
-  const provider = settings.provider ?? 'codex';
+  const provider = providerOf(settings);
   return {
     provider: providerLabel(provider),
     model: settings.model ?? unknown,

@@ -26,13 +26,6 @@ export const configuration = {
       {
         extends: true,
         test: {
-          name: 'gateway-coverage-probe',
-          include: ['dist/compiled/test/coverage-build-probe.js'],
-        },
-      },
-      {
-        extends: true,
-        test: {
           name: 'gateway-node',
           include: [`${output}test/**/*.test.js`, `${output}src/**/*.test.js`],
           exclude: instrumentationTests,

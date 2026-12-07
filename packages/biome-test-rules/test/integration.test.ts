@@ -53,9 +53,6 @@ function isolatedRepository() {
 		"packages/coverage-tools/src/crap.config.mts",
 		"packages/coverage-tools/src/crap.mts",
 		"packages/biome-test-rules/turbo.json",
-		"mutation.inventory.json",
-		"scripts/mutation.ts",
-		"scripts/lib/mutation-catalog.ts",
 	]) {
 		if (!existsSync(join(repository, name))) continue;
 		mkdirSync(dirname(join(directory, name)), { recursive: true });
@@ -68,7 +65,7 @@ function isolatedRepository() {
 	for (const workspace of workspaces) {
 		const target = join(directory, workspace);
 		mkdirSync(target, { recursive: true });
-		for (const file of ["package.json", "biome.json", "mutation.config.json"])
+		for (const file of ["package.json", "biome.json"])
 			if (existsSync(join(repository, workspace, file)))
 				copyFileSync(join(repository, workspace, file), join(target, file));
 		if (existsSync(join(repository, workspace, "node_modules")))
@@ -620,10 +617,6 @@ describe(
 			".gitignore",
 			"packages/coverage-tools/src/crap.config.mts",
 			"packages/coverage-tools/src/crap.mts",
-			"mutation.inventory.json",
-			"scripts/mutation.ts",
-			"scripts/lib/mutation-catalog.ts",
-			"packages/profile-markdown/mutation.config.json",
 			// Present after the independent locked-toolchain change lands.
 			...[
 				"mise.toml",
@@ -651,10 +644,7 @@ describe(
 									(path === "packages/coverage-tools/src/crap.mts"
 										? "\nthrow new Error('Collector changed after caching');\n"
 										: "\n// Collector policy changed.\n")
-							: path === "mutation.inventory.json" ||
-									path.endsWith("/mutation.config.json")
-								? `${readFileSync(config, "utf8")}\n`
-								: [
+							: [
 											"mise.toml",
 											"mise.lock",
 											".npmrc",
@@ -677,27 +667,5 @@ describe(
 					rmSync(directory, { recursive: true, force: true });
 				}
 			});
-	},
-);
-
-test(
-	"mutation inventory records the isolated Biome plugin limitation",
-	serviceCompositionTests,
-	() => {
-		const result = spawnSync("make", ["test-mutation", "ARGS=--inventory"], {
-			cwd: repository,
-			env: makeEnvironment(repository),
-			encoding: "utf8",
-			timeout: 30_000,
-		});
-		expect(result.status, result.stdout + result.stderr).toBe(0);
-		const entry = JSON.parse(result.stdout).workspaces[
-			"packages/biome-test-rules"
-		];
-		expect(entry.decision).toBe("excluded");
-		expect(entry.reason).toMatch(/Biome/);
-		expect(entry.followUp).toBe(
-			"https://github.com/rafaeltab/wallpaperdb/issues/445",
-		);
 	},
 );

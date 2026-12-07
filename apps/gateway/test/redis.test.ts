@@ -12,7 +12,6 @@ import { Redis } from 'ioredis';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestHttpApp, EmptyCatalogue, httpConfig } from './helpers/http-fixture.js';
-import { mutationRedisEndpoint } from './mutation-redis-endpoint.js';
 import { admissionTelemetryLayer } from '../src/adapters/admission-telemetry/index.js';
 import { redisQuotaLayer } from '../src/adapters/redis/index.js';
 import {
@@ -28,12 +27,8 @@ import { drivenAdapterIntegrationTests, serviceCompositionTests } from './helper
 let container: StartedTestContainer | undefined;
 let redisPort: number;
 beforeAll(async () => {
-  if (mutationRedisEndpoint.port !== undefined) {
-    redisPort = mutationRedisEndpoint.port;
-  } else {
-    container = await new GenericContainer('redis:7-alpine').withExposedPorts(6379).start();
-    redisPort = container.getMappedPort(6379);
-  }
+  container = await new GenericContainer('redis:7-alpine').withExposedPorts(6379).start();
+  redisPort = container.getMappedPort(6379);
 });
 afterAll(async () => {
   await container?.stop();

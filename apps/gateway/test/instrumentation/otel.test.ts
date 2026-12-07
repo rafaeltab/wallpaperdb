@@ -7,18 +7,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { initializeOtel } from '../../src/otel-init.js';
 import { functionalDetailTests, serviceCompositionTests } from '../helpers/tags.js';
 
-describe('Gateway telemetry bootstrap', () => {
-  it(
-    'keeps telemetry disabled when no collector is configured',
-    functionalDetailTests,
-    async () => {
-      expect(
-        await Effect.runPromise(initializeOtel({ otelServiceName: 'gateway' }).pipe(Effect.scoped))
-      ).toEqual({ _tag: 'Disabled' });
-    }
-  );
+describe('Gateway telemetry configuration', functionalDetailTests, () => {
+  it('keeps telemetry disabled when no collector is configured', async () => {
+    expect(
+      await Effect.runPromise(initializeOtel({ otelServiceName: 'gateway' }).pipe(Effect.scoped))
+    ).toEqual({ _tag: 'Disabled' });
+  });
 
-  it('reports invalid exporter configuration as unavailable', functionalDetailTests, async () => {
+  it('reports invalid exporter configuration as unavailable', async () => {
     expect(
       await Effect.runPromise(
         initializeOtel({ otelServiceName: 'gateway', otelEndpoint: 'not a URL' }).pipe(
@@ -27,63 +23,60 @@ describe('Gateway telemetry bootstrap', () => {
       )
     ).toEqual({ _tag: 'Unavailable' });
   });
+});
 
-  it(
-    'owns log export through the configured collector instead of an implicit SDK transport',
-    serviceCompositionTests,
-    async () => {
-      const requests: string[] = [];
-      const payloads: Buffer[] = [];
-      const collector = createServer((request, response) => {
-        requests.push(request.url ?? '');
-        request.on('data', (chunk: Buffer) => payloads.push(chunk));
-        request.on('end', () => {
-          response.writeHead(200);
-          response.end();
-        });
+describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
+  it('owns log export through the configured collector instead of an implicit SDK transport', async () => {
+    const requests: string[] = [];
+    const payloads: Buffer[] = [];
+    const collector = createServer((request, response) => {
+      requests.push(request.url ?? '');
+      request.on('data', (chunk: Buffer) => payloads.push(chunk));
+      request.on('end', () => {
+        response.writeHead(200);
+        response.end();
       });
-      await new Promise<void>((resolve, reject) => {
-        collector.once('error', reject);
-        collector.listen(0, '127.0.0.1', resolve);
-      });
-      vi.stubEnv('OTEL_LOGS_EXPORTER', 'otlp');
-      vi.stubEnv('OTEL_EXPORTER_OTLP_LOGS_PROTOCOL', 'grpc');
-      vi.stubEnv('OTEL_EXPORTER_OTLP_LOGS_ENDPOINT', 'not a URL');
-      try {
-        const address = collector.address();
-        if (!address || typeof address === 'string')
-          throw new Error('Expected a TCP collector address');
-        expect(
-          await Effect.runPromise(
-            Effect.gen(function* () {
-              const status = yield* initializeOtel({
-                otelServiceName: 'gateway-contract',
-                otelEndpoint: `http://127.0.0.1:${address.port}`,
-              });
-              logs.getLogger('gateway-contract').emit({ body: 'collector ownership contract' });
-              return status;
-            }).pipe(Effect.scoped)
-          )
-        ).toEqual({ _tag: 'Started' });
-        expect(requests).toContain('/v1/logs');
-        expect(Buffer.concat(payloads).toString()).toContain('service.instance.id');
-      } finally {
-        vi.unstubAllEnvs();
-        logs.disable();
-        trace.disable();
-        metrics.disable();
-        context.disable();
-        propagation.disable();
-        await new Promise<void>((resolve, reject) =>
-          collector.close((error) => (error ? reject(error) : resolve()))
-        );
-      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      collector.once('error', reject);
+      collector.listen(0, '127.0.0.1', resolve);
+    });
+    vi.stubEnv('OTEL_LOGS_EXPORTER', 'otlp');
+    vi.stubEnv('OTEL_EXPORTER_OTLP_LOGS_PROTOCOL', 'grpc');
+    vi.stubEnv('OTEL_EXPORTER_OTLP_LOGS_ENDPOINT', 'not a URL');
+    try {
+      const address = collector.address();
+      if (!address || typeof address === 'string')
+        throw new Error('Expected a TCP collector address');
+      expect(
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const status = yield* initializeOtel({
+              otelServiceName: 'gateway-contract',
+              otelEndpoint: `http://127.0.0.1:${address.port}`,
+            });
+            logs.getLogger('gateway-contract').emit({ body: 'collector ownership contract' });
+            return status;
+          }).pipe(Effect.scoped)
+        )
+      ).toEqual({ _tag: 'Started' });
+      expect(requests).toContain('/v1/logs');
+      expect(Buffer.concat(payloads).toString()).toContain('service.instance.id');
+    } finally {
+      vi.unstubAllEnvs();
+      logs.disable();
+      trace.disable();
+      metrics.disable();
+      context.disable();
+      propagation.disable();
+      await new Promise<void>((resolve, reject) =>
+        collector.close((error) => (error ? reject(error) : resolve()))
+      );
     }
-  );
+  });
 
   it.each(['success', 'startup-failure', 'streaming-response'])(
     'releases stalled collector transports before finishing scope cleanup: %s',
-    serviceCompositionTests,
     async (outcome) => {
       const sockets = new Set<Socket>();
       const requests = new Set<string>();
@@ -147,7 +140,6 @@ describe('Gateway telemetry bootstrap', () => {
 
   it.each(['success', 'import-failure', 'cleanup-failure', 'collector-unavailable'])(
     'finishes telemetry cleanup when the bootstrap scope exits: %s',
-    serviceCompositionTests,
     async (outcome) => {
       const requests: string[] = [];
       const collector = createServer((request, response) => {

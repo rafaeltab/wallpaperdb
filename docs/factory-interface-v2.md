@@ -40,10 +40,10 @@ All sample state, receipts and history disappear on restart. Each startup uses a
 
 The server defaults to 64 retained change batches, returns at most 32 batches per polling page, and permits at most 64 simultaneous SSE/long-poll connections. SSE uses 15-second heartbeat comments and a 64 KiB frame limit. An oversized batch or write backpressure signals `resync-required` and closes the stream. Long polls wait at most 25 seconds. JSON bodies are limited to 128 KiB, with the contract's separate 16000-character context limit. Constructor options can lower replay retention or frame size for recovery tests.
 
-[The HTTP contract tests](../apps/factory/test/v2-http.unit.test.ts) cover validators, version preconditions, commands, receipts, search and replay. [The loopback HTTP tests](../apps/factory/test/v2-http.integration.test.ts) cover actual SSE framing/replay, live updates, long polls and stream cleanup. Run them with:
+[The HTTP contract tests](../apps/factory/test/v2-http.test.ts) cover validators, version preconditions, commands, receipts, search and replay. [The loopback HTTP tests](../apps/factory/test/v2-http-loopback.test.ts) cover actual SSE framing/replay, live updates, long polls and stream cleanup. Run them with:
 
 ```sh
-make test-focused PACKAGE=factory ARGS='test/v2-http.unit.test test/v2-http.integration.test'
+make test-focused PACKAGE=factory ARGS='test/v2-http.test test/v2-http-loopback.test'
 ```
 
 ## What the UI needs and what exists
@@ -216,4 +216,4 @@ Both producers advertise polling and SSE. Missing evidence produces unknown/part
 - Conflicting commands, expired action tokens and duplicate command IDs cannot start or resume work twice. An uncertain response remains observable without creating another admission. A GET cannot advance execution.
 - Benchmark initial compressed snapshot size, single-PR delta size, publication-to-client delay, provider refresh lag and graph recomputation separately for 100/300-item boards. No unmeasured latency claim is part of this proposal.
 
-The fake transports exercise simulated state changes. [Live HTTP tests](../apps/factory/test/v2-live.integration.test.ts), [composition tests](../apps/factory/test/composition.integration.test.ts) and [GitHub adapter tests](../apps/factory/test/observations-github.integration.test.ts) cover the live producer, durable command handling and provider translation. Existing factory policy and T3 adapter suites retain their owning verification responsibilities.
+The fake transports exercise simulated state changes. [Live HTTP tests](../apps/factory/test/v2-live.test.ts), [composition tests](../apps/factory/test/composition.test.ts) and [GitHub adapter tests](../apps/factory/test/observations-github.test.ts) cover the live producer, durable command handling and provider translation. Existing factory policy and T3 adapter suites retain their owning verification responsibilities.

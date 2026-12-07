@@ -254,8 +254,9 @@ async function exercise(
       expect(starts).toHaveLength(3);
       return;
     }
+    // Downstream work after a complex rebase or a CI repair waits for fresh passing checks.
     const postRestartOptions =
-      classification === 'complex' ? { ...options, timeout: 50000 } : options;
+      classification === 'complex' || repairing ? { ...options, timeout: 50000 } : options;
     const rewritten = await vi.waitFor(async () => {
       const record = await action('stack');
       if (record?.state !== 'published') throw new Error(JSON.stringify(record));

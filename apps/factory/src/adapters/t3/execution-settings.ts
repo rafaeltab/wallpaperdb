@@ -53,15 +53,19 @@ export function t3PermissionObservations(
     if (!config.mcpEndpoint && !config.mcpAuthorization)
       return { 't3-orchestration': 'unverified' } satisfies PermissionObservations;
     const result = yield* Effect.promise<{
-      state: 'missing' | 'unverified';
+      state: 'granted' | 'missing' | 'unverified';
       reason?: string;
       status?: string;
     }>(async (signal) => {
       const probe = AbortSignal.any([signal, AbortSignal.timeout(config.timeoutMs ?? 3000)]);
       try {
-        capabilities.parse(await mcpCall(config, 'orchestrator_capabilities', {}, probe));
-        // Reading the catalog provides no authority to launch or manage a thread.
-        return { state: 'unverified' };
+        const { runtimeMode } = capabilities.parse(
+          await mcpCall(config, 'orchestrator_capabilities', {}, probe)
+        );
+        // T3 derives a ceiling above approval-required only for a session holding
+        // orchestration:operate, the authority to launch and control threads. A
+        // read-only session also reads approval-required, so that proves nothing.
+        return { state: runtimeMode === 'approval-required' ? 'unverified' : 'granted' };
       } catch (error) {
         return classifyPermissionProbeFailure(error, probe);
       }

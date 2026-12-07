@@ -148,7 +148,7 @@ if (process.env.T3_ACP_MCP_AUTHORIZATION === 'Bearer token-2') {
   await authorization.current();
   now += 60000;
   const probe = () => Effect.runPromise(t3PermissionObservations(config));
-  expect(await probe()).toEqual({ 't3-orchestration': 'unverified' });
+  expect(await probe()).toEqual({ 't3-orchestration': 'granted' });
   expect(revoked).toEqual(['token-1']);
   expect(authorization.health()).toEqual({ state: 'ok' });
 

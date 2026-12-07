@@ -212,3 +212,12 @@ it('fails a revocation that T3 does not confirm', async () => {
     detail: 'HTTP 500',
   });
 });
+
+it('prefers the client it registered over a stored client that T3 rejected', async () => {
+  const t3 = await fakeT3();
+  tokenStatus = 503;
+  await expect(t3.issuer.issue('forgotten-client')).rejects.toMatchObject({ step: 'token' });
+  tokenStatus = 200;
+  expect(await t3.issuer.issue('forgotten-client')).toMatchObject({ clientId: 'client-1' });
+  expect(requests.filter((request) => request.path === '/oauth/mcp/register')).toHaveLength(1);
+});

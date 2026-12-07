@@ -24,7 +24,7 @@ import {
   type LocalWork,
 } from '../capabilities/observe/index.js';
 import { resolve } from 'node:path';
-import { Effect, Exit, Layer, ManagedRuntime, Scope } from 'effect';
+import { Cause, Effect, Exit, Layer, ManagedRuntime, Scope } from 'effect';
 import { z } from 'zod';
 import {
   AgentReconciliationPolicy,
@@ -270,7 +270,7 @@ export async function startFactory(
                 endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
                 authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
               }),
-              (operation) => observerRuntime.runPromise(operation)
+              (operation) => observerRuntime.runPromiseExit(operation)
             ),
             report: (cause) => {
               void observerRuntime.runPromise(
@@ -1033,24 +1033,15 @@ export async function startFactory(
 /** Traces session issuing and revocation; their errors carry no credentials. */
 function tracedMcpSessionIssuer(
   issuer: McpSessionIssuer,
-  run: <A>(operation: Effect.Effect<A>) => Promise<A>
+  run: <A, E>(operation: Effect.Effect<A, E>) => Promise<Exit.Exit<A, E>>
 ): McpSessionIssuer {
+  // A failed operation fails its span; its errors carry no credentials.
   const traced = async <A>(name: string, operation: () => Promise<A>) => {
-    const result = await run(
-      Effect.promise(() =>
-        operation().then(
-          (value) => ({ ok: true as const, value }),
-          (error: unknown) => ({ ok: false as const, error })
-        )
-      ).pipe(
-        Effect.tap((outcome) =>
-          outcome.ok ? Effect.void : Effect.annotateCurrentSpan('error', String(outcome.error))
-        ),
-        Effect.withSpan(name)
-      )
+    const exit = await run(
+      Effect.tryPromise({ try: operation, catch: (error) => error }).pipe(Effect.withSpan(name))
     );
-    if (!result.ok) throw result.error;
-    return result.value;
+    if (Exit.isSuccess(exit)) return exit.value;
+    throw Cause.squash(exit.cause);
   };
   return {
     issue: (clientId) => traced('factory.t3.mcp-session.issue', () => issuer.issue(clientId)),

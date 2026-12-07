@@ -222,26 +222,48 @@ it('renews a short-lived session halfway through instead of on every call', asyn
 
 it('does not mark health failing when a caller stops waiting for a reissue', async () => {
   let release: () => void = () => undefined;
+  let settled: Promise<unknown> = Promise.resolve();
   const slow: McpSessionIssuer = {
     ...issuer,
-    async issue(clientId) {
-      if (issued.length) await new Promise<void>((resolve) => (release = resolve));
-      return issuer.issue(clientId);
+    issue(clientId) {
+      if (!issued.length) return issuer.issue(clientId);
+      settled = new Promise<void>((resolve) => (release = resolve)).then(() =>
+        issuer.issue(clientId)
+      );
+      return settled as ReturnType<McpSessionIssuer['issue']>;
     },
   };
-  const running = managedMcpAuthorization({
+  const binary = join(directory, 't3');
+  await writeFile(
+    binary,
+    `#!/usr/bin/env node
+console.error('AcpMcpBridgeError: T3 Code MCP endpoint responded with HTTP 401.');
+process.exit(1);
+`,
+    { mode: 0o700 }
+  );
+  const authorization = managedMcpAuthorization({
     directory: join(directory, 'slow'),
     endpoint: 'http://127.0.0.1:3773/mcp',
     issuer: slow,
     report: () => undefined,
     now: () => now,
   });
-  await running.current();
+  await authorization.current();
   now += 60000;
-  const controller = new AbortController();
-  const waiting = running.rejected('Bearer token-1', controller.signal);
-  controller.abort();
-  await expect(waiting).rejects.toThrow();
+  // The probe gives up while the reissue after its 401 is still running.
+  const observed = await Effect.runPromise(
+    t3PermissionObservations({
+      binary,
+      project: directory,
+      mcpEndpoint: 'http://127.0.0.1:3773/mcp',
+      mcpAuthorization: authorization,
+      timeoutMs: 1500,
+    })
+  );
+  expect(observed).toEqual({ 't3-orchestration': 'unverified' });
   release();
-  expect(running.health()).toEqual({ state: 'ok' });
+  await settled;
+  expect(await authorization.current()).toBe('Bearer token-2');
+  expect(authorization.health()).toEqual({ state: 'ok' });
 });

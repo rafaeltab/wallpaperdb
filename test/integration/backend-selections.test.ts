@@ -295,6 +295,12 @@ test("gateway selects every test file and filters unit and integration tests by 
 		});
 		try {
 			expect(runner.config.tagsFilter).toEqual(tagsFilter);
+			expect(
+				runner.config.reporters.some(
+					(reporter) => reporter?.constructor?.name === "TestTagPolicy",
+				),
+				"the policy keeps unclassified tests from leaving every selection",
+			).toBe(true);
 			expect(runner.config.coverage.enabled).toBe(true);
 			expect(path.resolve(root, runner.config.coverage.reportsDirectory)).toBe(
 				path.join(root, reports),

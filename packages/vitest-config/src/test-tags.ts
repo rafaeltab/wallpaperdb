@@ -102,7 +102,8 @@ export function testTagViolations(tags: readonly string[]): string[] {
 	if (!boundary) violations.push("missing a boundary/* tag");
 	if (extraBoundaries.length)
 		violations.push("has more than one boundary/* tag");
-	const rule = scope ? scopes[scope] : undefined;
+	const rule =
+		scope && Object.hasOwn(scopes, scope) ? scopes[scope] : undefined;
 	if (scope && !rule) violations.push(`scope/${scope} is not a glossary scope`);
 	if (!rule || extraScopes.length) return violations;
 	if (boundary && !extraBoundaries.length) {

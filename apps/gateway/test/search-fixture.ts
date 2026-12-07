@@ -30,13 +30,21 @@ export const searchSetupTimeout = 600_000;
 let connecting: Promise<SearchConnection> | undefined;
 let connected: SearchConnection | undefined;
 
-/** Requests the invocation's shared server; the first request in a run starts it. */
-function connect() {
-  connecting ??= fetch(inject('gatewaySearchServer')).then(async (response) => {
+/** Polls the invocation's shared server until it is ready; the first request starts it. */
+async function request(): Promise<SearchConnection> {
+  for (;;) {
+    const response = await fetch(inject('gatewaySearchServer'));
     const body = await response.text();
+    if (response.status === 202) continue;
     if (!response.ok) throw new Error(`OpenSearch server unavailable: ${body}`);
-    connected = JSON.parse(body) as SearchConnection;
-    return connected;
+    return JSON.parse(body) as SearchConnection;
+  }
+}
+
+function connect() {
+  connecting ??= request().then((connection) => {
+    connected = connection;
+    return connection;
   });
   connecting.catch(() => {
     connecting = undefined;

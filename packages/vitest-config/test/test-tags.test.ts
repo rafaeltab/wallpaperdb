@@ -10,6 +10,10 @@ const glossary = readFileSync(
 	"utf8",
 );
 
+// Fixture runs are not repository test executions; keep them out of CI capture.
+const { CI_PERFORMANCE_TEST_CAPTURE_DIR: _capture, ...inherited } = process.env;
+const fixtureEnvironment = { ...inherited, CI: "true" };
+
 /** Runs the policy fixture workspace the way a package script would. */
 function runFixtures(...args: string[]) {
 	return spawnSync(
@@ -23,7 +27,7 @@ function runFixtures(...args: string[]) {
 			"test/fixtures/policy/vitest.config.mjs",
 			...args,
 		],
-		{ cwd: root, encoding: "utf8", env: { ...process.env, CI: "true" } },
+		{ cwd: root, encoding: "utf8", env: fixtureEnvironment },
 	);
 }
 
@@ -94,6 +98,10 @@ describe("glossary test tag policy", detail, () => {
 			["scope/driving-adapter does not permit type/functional"],
 		],
 		[["scope/typo", "boundary/unit"], ["scope/typo is not a glossary scope"]],
+		[
+			["scope/constructor", "boundary/unit"],
+			["scope/constructor is not a glossary scope"],
+		],
 	])("rejects %j", (tags, violations) => {
 		expect(testTagViolations(tags)).toEqual(violations);
 	});

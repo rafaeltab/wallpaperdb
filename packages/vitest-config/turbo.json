@@ -2,7 +2,8 @@
 	"extends": ["//"],
 	"tasks": {
 		"test:unit": {
-			"dependsOn": ["build", "^build"]
+			"dependsOn": ["build", "^build"],
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/TESTING_GLOSSARY.md"]
 		}
 	}
 }

@@ -28,7 +28,3 @@ export const serviceCompositionTests = {
 export const functionalDetailTests = {
   tags: ['scope/detail', 'boundary/unit', 'type/functional', examples],
 };
-
-export const contractDetailTests = {
-  tags: ['scope/detail', 'boundary/unit', 'type/contract', examples],
-};

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { Unavailable, type ExecutionSettings } from '../../capabilities/job/index.js';
 import type { CiRepairWorker } from '../../capabilities/plan/index.js';
 import { command, publisher, readRecord } from '../../platform/index.js';
-import { T3RuntimeUnavailable } from './runtime.js';
+import { requestNotAccepted } from './request-outcome.js';
 import { executionInstructions, prepareExecution } from './execution-settings.js';
 import type { T3Observations } from './observations.js';
 import { factoryCiInstructions } from './stages.js';
@@ -143,7 +143,6 @@ export function t3CiRepair(
               'Link the selected PR to this thread and monitor its applicable checks using the Factory CI policy. Factory independently verifies the current published head and checks before releasing dependent actions.',
             ].join('\n\n');
             return {
-              local: settings === undefined,
               launch: await prepareExecution(
                 config,
                 {
@@ -184,30 +183,18 @@ export function t3CiRepair(
           try {
             await prepared.launch(signal);
           } catch (cause) {
-            // A spawn error or an unavailable runtime proves the CLI never ran. A CLI exit
-            // or lost reply can still follow successful T3 delivery, so keep its claim.
-            const spawn = z.object({ code: z.string(), syscall: z.string() }).safeParse(cause);
-            const code =
-              cause instanceof T3RuntimeUnavailable
-                ? cause.reason
-                : prepared.local && spawn.success && spawn.data.syscall.startsWith('spawn ')
-                  ? spawn.data.code
-                  : undefined;
-            if (code === undefined) throw cause;
-            await write(spawnFailed, {
-              reason:
-                cause instanceof T3RuntimeUnavailable
-                  ? 'T3 runtime unavailable'
-                  : 'Repair CLI could not start',
-              code,
-            });
-            return { outcome: stopped(checks), code };
+            // Proof that T3 never acted on the request stops the attempt. A CLI exit or
+            // lost reply can still follow successful T3 delivery, so keep its claim.
+            const reason = requestNotAccepted(cause);
+            if (reason === undefined) throw cause;
+            await write(spawnFailed, { reason });
+            return { outcome: stopped(checks), code: reason };
           }
           return 'pending';
         });
         if (typeof launched === 'string') return launched;
-        yield* Effect.logWarning('Repair CLI could not start', {
-          code: launched.code,
+        yield* Effect.logWarning('Repair launch was not accepted', {
+          reason: launched.code,
           actionId: action.id,
         });
         return launched.outcome;

@@ -1,6 +1,6 @@
 import type { McpAuthorization } from './mcp-credential.js';
 import { prepareExecution, observeExecutionSettings } from './execution-settings.js';
-import { T3RuntimeUnavailable } from './runtime.js';
+import { requestNotAccepted } from './request-outcome.js';
 import type { ExecutionSettings } from '../../capabilities/job/index.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -465,20 +465,17 @@ export function t3Planner(config: {
         })
         .parse(await launch());
     } catch (cause) {
-      // Only an unavailable T3 runtime, which prevents the CLI from running, or a structured
-      // explicit invalid-params response proves non-launch.
-      const unavailable = cause instanceof T3RuntimeUnavailable;
-      const rejected = unavailable || confirmedRejection(cause);
+      // Only proof that T3 never acted on the request retires the attempt.
+      const notAccepted = requestNotAccepted(cause);
       await journal.save({
         ...intent,
         revision: intent.revision + 1,
-        retired: rejected,
-        phase: rejected ? 'failed' : 'uncertain',
-        detail: unavailable
-          ? `T3 runtime unavailable (${cause.reason}). No worker started.`
-          : rejected
-            ? 'T3 rejected launch with -32602. No worker started.'
-            : 'Launch response unavailable. Operator reconciliation required.',
+        retired: notAccepted !== undefined,
+        phase: notAccepted === undefined ? 'uncertain' : 'failed',
+        detail:
+          notAccepted === undefined
+            ? 'Launch response unavailable. Operator reconciliation required.'
+            : `${notAccepted}. No worker started.`,
       });
       throw cause;
     }
@@ -626,15 +623,4 @@ function translateProposal(
     deferred: proposal.deferred,
     additions: proposal.additions,
   };
-}
-
-function confirmedRejection(cause: unknown): boolean {
-  const result = z.object({ stderr: z.string() }).safeParse(cause);
-  if (!result.success) return false;
-  try {
-    const response = JSON.parse(result.data.stderr.trim());
-    return z.object({ code: z.literal(-32602), message: z.string() }).safeParse(response).success;
-  } catch {
-    return false;
-  }
 }

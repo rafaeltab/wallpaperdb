@@ -83,6 +83,9 @@ jobs:
       - name: Verify normal CRAP reporting
         run: make crap PACKAGE=user
 
+      - name: Enforce the repository CRAP limit
+        run: make check-crap CRAP_THRESHOLD=12
+
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4
         with:

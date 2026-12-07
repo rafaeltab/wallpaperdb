@@ -163,3 +163,85 @@ it('reports persistent MCP authentication failure in health', async () => {
     await app.close();
   }
 });
+
+it('keeps using the unexpired session when renewal fails', async () => {
+  const running = credential();
+  await running.current();
+  now += 29.2 * day;
+  failIssue = true;
+  expect(await running.current()).toBe('Bearer token-1');
+  expect(await running.current()).toBe('Bearer token-1');
+  expect(issued).toHaveLength(2);
+  expect(running.health()).toEqual({ state: 'ok' });
+  now += day;
+  await expect(running.current()).rejects.toThrow('Unable to provision');
+  expect(running.health()).toMatchObject({ state: 'failing' });
+});
+
+it('reissues a rejected session even while another caller loads the credential', async () => {
+  const running = credential();
+  await running.current();
+  now += 60000;
+  const restarted = credential();
+  const loading = restarted.current();
+  const replacement = restarted.rejected('Bearer token-1');
+  expect(await loading).toBe('Bearer token-1');
+  expect(await replacement).toBe('Bearer token-2');
+});
+
+it('keeps serving a cached session after its file is removed and reissues on the next start', async () => {
+  const running = credential();
+  await running.current();
+  await rm(join(directory, 'mcp'), { recursive: true });
+  expect(await running.current()).toBe('Bearer token-1');
+  expect(await credential().current()).toBe('Bearer token-2');
+});
+
+it('renews a short-lived session halfway through instead of on every call', async () => {
+  const shortIssuer: McpSessionIssuer = {
+    ...issuer,
+    async issue(clientId) {
+      issued.push({ clientId });
+      return { clientId: 'client-1', token: `token-${issued.length}`, expiresAt: now + 3600000 };
+    },
+  };
+  const running = managedMcpAuthorization({
+    directory: join(directory, 'short'),
+    endpoint: 'http://127.0.0.1:3773/mcp',
+    issuer: shortIssuer,
+    report: () => undefined,
+    now: () => now,
+  });
+  await running.current();
+  now += 60000;
+  await running.current();
+  expect(issued).toHaveLength(1);
+  now += 1800000;
+  expect(await running.current()).toBe('Bearer token-2');
+});
+
+it('does not mark health failing when a caller stops waiting for a reissue', async () => {
+  let release: () => void = () => undefined;
+  const slow: McpSessionIssuer = {
+    ...issuer,
+    async issue(clientId) {
+      if (issued.length) await new Promise<void>((resolve) => (release = resolve));
+      return issuer.issue(clientId);
+    },
+  };
+  const running = managedMcpAuthorization({
+    directory: join(directory, 'slow'),
+    endpoint: 'http://127.0.0.1:3773/mcp',
+    issuer: slow,
+    report: () => undefined,
+    now: () => now,
+  });
+  await running.current();
+  now += 60000;
+  const controller = new AbortController();
+  const waiting = running.rejected('Bearer token-1', controller.signal);
+  controller.abort();
+  await expect(waiting).rejects.toThrow();
+  release();
+  expect(running.health()).toEqual({ state: 'ok' });
+});

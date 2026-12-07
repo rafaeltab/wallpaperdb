@@ -111,6 +111,7 @@ import {
   fileMcpAuthorization,
   managedMcpAuthorization,
   t3McpSessionIssuer,
+  type McpSessionIssuer,
   t3RebaseResolver,
   t3CiRepair,
   type T3Observations,
@@ -262,12 +263,15 @@ export async function startFactory(
             directory: resolve(configuration.FACTORY_STATE, 'mcp'),
             endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
             authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
-            issuer: t3McpSessionIssuer({
-              binary: configuration.FACTORY_T3_BINARY,
-              project,
-              endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-              authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
-            }),
+            issuer: tracedMcpSessionIssuer(
+              t3McpSessionIssuer({
+                binary: configuration.FACTORY_T3_BINARY,
+                project,
+                endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
+                authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
+              }),
+              (operation) => observerRuntime.runPromise(operation)
+            ),
             report: (cause) => {
               void observerRuntime.runPromise(
                 Effect.logError(new Unavailable({ operation: 't3-mcp-credential', cause }))
@@ -291,6 +295,8 @@ export async function startFactory(
             binary: configuration.FACTORY_T3_BINARY,
             mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
             mcpAuthorization,
+            // A managed session may need a reissue after a 401 before the probe can answer.
+            timeoutMs: configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE ? 3000 : 15000,
           }),
         },
         { concurrency: 'unbounded' }
@@ -1022,6 +1028,34 @@ export async function startFactory(
       throw new AggregateError([cause, ...failures], 'Factory startup and resource cleanup failed');
     throw cause;
   }
+}
+
+/** Traces session issuing and revocation; their errors carry no credentials. */
+function tracedMcpSessionIssuer(
+  issuer: McpSessionIssuer,
+  run: <A>(operation: Effect.Effect<A>) => Promise<A>
+): McpSessionIssuer {
+  const traced = async <A>(name: string, operation: () => Promise<A>) => {
+    const result = await run(
+      Effect.promise(() =>
+        operation().then(
+          (value) => ({ ok: true as const, value }),
+          (error: unknown) => ({ ok: false as const, error })
+        )
+      ).pipe(
+        Effect.tap((outcome) =>
+          outcome.ok ? Effect.void : Effect.annotateCurrentSpan('error', String(outcome.error))
+        ),
+        Effect.withSpan(name)
+      )
+    );
+    if (!result.ok) throw result.error;
+    return result.value;
+  };
+  return {
+    issue: (clientId) => traced('factory.t3.mcp-session.issue', () => issuer.issue(clientId)),
+    revoke: (token) => traced('factory.t3.mcp-session.revoke', () => issuer.revoke(token)),
+  };
 }
 
 function requireObserverEndpoint(configuration: {

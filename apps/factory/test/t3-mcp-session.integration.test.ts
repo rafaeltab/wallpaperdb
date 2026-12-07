@@ -14,6 +14,9 @@ let requests: Request[];
 let clients: Set<string>;
 let runtimeMode: string;
 let pendingCodes: Map<string, string>;
+let revokeStatus: number;
+let tokenStatus: number;
+let decisionOverride: { status: number; body: unknown } | undefined;
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'factory-mcp-session-'));
@@ -21,6 +24,9 @@ beforeEach(async () => {
   clients = new Set();
   runtimeMode = 'full-access';
   pendingCodes = new Map();
+  revokeStatus = 200;
+  tokenStatus = 200;
+  decisionOverride = undefined;
   server = createServer(async (request, response) => {
     let text = '';
     for await (const chunk of request) text += chunk;
@@ -44,7 +50,11 @@ beforeEach(async () => {
         authorization: Record<string, string>;
         decision: Record<string, string>;
       };
-      if (!clients.has(authorization.client_id)) return reply(400, { message: 'unknown client' });
+      if (!clients.has(authorization.client_id))
+        return reply(400, {
+          message: 'This sign-in link names an unknown app. Start the sign-in again from it.',
+        });
+      if (decisionOverride) return reply(decisionOverride.status, decisionOverride.body);
       if (decision.code !== 'PAIRING-SECRET' || decision.access !== 'full-access')
         return reply(500);
       pendingCodes.set('authorization-code', authorization.code_challenge);
@@ -55,7 +65,8 @@ beforeEach(async () => {
     }
     if (path === '/oauth/mcp/token') {
       const challenge = createHash('sha256').update(String(body.code_verifier)).digest('base64url');
-      if (pendingCodes.get(String(body.code)) !== challenge) return reply(400);
+      if (pendingCodes.get(String(body.code)) !== challenge || tokenStatus !== 200)
+        return reply(tokenStatus === 200 ? 400 : tokenStatus);
       return reply(200, {
         access_token: 'issued-token',
         token_type: 'Bearer',
@@ -63,7 +74,7 @@ beforeEach(async () => {
         scope: 'orchestration:read orchestration:operate settings:write source-control:write',
       });
     }
-    if (path === '/oauth/mcp/revoke') return reply(200);
+    if (path === '/oauth/mcp/revoke') return reply(revokeStatus);
     reply(404);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -159,4 +170,45 @@ it('keeps credentials out of failures and revokes an unused pairing code', async
   expect((failure as Error).cause).toBeUndefined();
   expect(JSON.stringify(failure) + String(failure)).not.toContain('PAIRING-SECRET');
   expect((await t3.calls()).filter((call) => call.args[2] === 'revoke')).toHaveLength(1);
+});
+
+it('reuses a client registered by a failed attempt and reports the failing status', async () => {
+  const t3 = await fakeT3();
+  tokenStatus = 503;
+  const failure = await t3.issuer.issue(undefined).catch((error: unknown) => error);
+  expect(failure).toMatchObject({ step: 'token', detail: 'HTTP 503' });
+  tokenStatus = 200;
+  expect(await t3.issuer.issue(undefined)).toMatchObject({ clientId: 'client-1' });
+  expect(requests.filter((request) => request.path === '/oauth/mcp/register')).toHaveLength(1);
+});
+
+it('does not register again for approval errors about anything but the client', async () => {
+  const t3 = await fakeT3();
+  await t3.issuer.issue(undefined);
+  decisionOverride = { status: 400, body: { message: 'The pairing code is unknown or used.' } };
+  await expect(t3.issuer.issue('client-1')).rejects.toMatchObject({
+    step: 'approval',
+    detail: 'HTTP 400',
+  });
+  expect(requests.filter((request) => request.path === '/oauth/mcp/register')).toHaveLength(1);
+});
+
+it('revokes the pairing code after an error redirect', async () => {
+  const t3 = await fakeT3();
+  await t3.issuer.issue(undefined);
+  decisionOverride = {
+    status: 200,
+    body: { redirectTo: 'http://127.0.0.1/wallpaperdb-factory/mcp-callback?error=access_denied' },
+  };
+  await expect(t3.issuer.issue('client-1')).rejects.toMatchObject({ step: 'approval' });
+  expect((await t3.calls()).filter((call) => call.args[2] === 'revoke')).toHaveLength(1);
+});
+
+it('fails a revocation that T3 does not confirm', async () => {
+  const t3 = await fakeT3();
+  revokeStatus = 500;
+  await expect(t3.issuer.revoke('issued-token')).rejects.toMatchObject({
+    step: 'revoke',
+    detail: 'HTTP 500',
+  });
 });

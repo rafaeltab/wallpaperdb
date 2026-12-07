@@ -44,7 +44,7 @@ const capabilities = z.object({
   ),
 });
 export function t3PermissionObservations(
-  config: Omit<Configuration, 'projectId' | 'observations'>
+  config: Omit<Configuration, 'projectId' | 'observations'> & { timeoutMs?: number }
 ) {
   return Effect.gen(function* () {
     // Older CLI-only configurations cannot establish MCP access at startup.
@@ -55,7 +55,7 @@ export function t3PermissionObservations(
       reason?: string;
       status?: string;
     }>(async (signal) => {
-      const probe = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
+      const probe = AbortSignal.any([signal, AbortSignal.timeout(config.timeoutMs ?? 3000)]);
       try {
         capabilities.parse(await mcpCall(config, 'orchestrator_capabilities', {}, probe));
         // Reading the catalog provides no authority to launch or manage a thread.

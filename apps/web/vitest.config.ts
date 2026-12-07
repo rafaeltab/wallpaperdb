@@ -46,7 +46,7 @@ export const configuration = {
       // Vitest's Vite runner remaps external packages using transformed code.
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['**/*.test.{ts,tsx}', '**/*.d.ts', '**/routeTree.gen.ts'],
-      reportsDirectory: './coverage/unit',
+      reportsDirectory: './coverage/all/node',
     },
   },
 } satisfies ViteUserConfig;

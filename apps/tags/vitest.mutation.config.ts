@@ -1,17 +1,14 @@
 import { defineNativeConfig } from '@wallpaperdb/vitest-config';
+import { configuration } from './vitest.config.ts';
 
 export default defineNativeConfig(
   {
+    ...configuration,
     test: {
-      name: 'tags',
-      globals: true,
-      environment: 'node',
+      ...configuration.test,
       include: ['test/**/*.test.ts'],
-      exclude: ['test/**/*.integration.test.ts'],
-      testTimeout: 30000,
-      hookTimeout: 60000,
-      maxConcurrency: 5,
-      maxWorkers: 5,
+      tagsFilter: ['boundary/unit'],
+      coverage: { enabled: false },
     },
   },
   { source: true }

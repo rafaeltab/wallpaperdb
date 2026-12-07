@@ -39,7 +39,7 @@ function withTestExecutions<T extends ViteUserConfig>(config: T): T {
 	);
 }
 
-/** Defines TESTING_GLOSSARY.md tags and fails runs containing misclassified tests. */
+/** Defines TESTING_GLOSSARY.md tags and fails runs containing misclassified tests; every shared config applies it. */
 function withTestTags<T extends ViteUserConfig>(config: T): T {
 	return withReporter(
 		{
@@ -56,8 +56,6 @@ function withTestTags<T extends ViteUserConfig>(config: T): T {
 
 interface NativeConfigOptions {
 	source?: boolean;
-	/** Requires every test to carry a valid TESTING_GLOSSARY.md classification. */
-	testTags?: boolean;
 }
 
 interface NativeTestConfig {
@@ -74,7 +72,7 @@ export function defineNativeConfig<T extends object>(
 ): T;
 export function defineNativeConfig(
 	config: NativeTestConfig,
-	{ source = false, testTags = false }: NativeConfigOptions = {},
+	{ source = false }: NativeConfigOptions = {},
 ) {
 	for (const project of config.test?.projects ?? []) {
 		if (
@@ -92,7 +90,7 @@ export function defineNativeConfig(
 			...(source && { execArgv: ["--import", import.meta.resolve("tsx")] }),
 		},
 	});
-	return withTestExecutions(testTags ? withTestTags(native) : native);
+	return withTestExecutions(withTestTags(native));
 }
 
 interface BrowserTestConfig {
@@ -103,15 +101,19 @@ export function defineBrowserConfig<T extends BrowserTestConfig>(config: T) {
 	if (!config.test?.browser?.enabled || config.test.projects)
 		throw new Error("defineBrowserConfig requires a single browser project");
 	return withTestExecutions(
-		mergeConfig<typeof defaults, BrowserTestConfig>(defaults, config),
+		withTestTags(
+			mergeConfig<typeof defaults, BrowserTestConfig>(defaults, config),
+		),
 	);
 }
 
 export function defineWebConfig(config: object) {
 	return withTestExecutions(
-		mergeConfig(mergeConfig(defaults, config), {
-			test: { experimental: { viteModuleRunner: true } },
-		}),
+		withTestTags(
+			mergeConfig(mergeConfig(defaults, config), {
+				test: { experimental: { viteModuleRunner: true } },
+			}),
+		),
 	);
 }
 

@@ -134,18 +134,22 @@ const providerOptions = {
     label: 'Codex',
     effort: 'reasoningEffort',
     mode: { id: 'serviceTier', standard: 'default', fast: 'priority' },
+    reportsUltracode: false,
   },
   claudeAgent: {
     label: 'Claude',
     effort: 'effort',
     mode: { id: 'fastMode', standard: false, fast: true },
+    reportsUltracode: true,
   },
 } as const satisfies Record<
   ExecutionProvider,
   {
     label: string;
     effort: string;
+    /** Observed as `serviceTier` when string-valued, `fastMode` when boolean. */
     mode: { id: string; standard: string | boolean; fast: string | boolean };
+    reportsUltracode: boolean;
   }
 >;
 const executionProviders = Object.keys(providerOptions) as ExecutionProvider[];
@@ -191,25 +195,27 @@ async function readCatalog(
 }
 
 function catalogModel(provider: ExecutionProvider, model: CapabilityModel) {
-  const names = providerOptions[provider];
+  const optionNames = providerOptions[provider];
   const values = (id: string) => model.options?.find((o) => o.id === id)?.values ?? [];
-  const modes = values(names.mode.id);
+  const modes = values(optionNames.mode.id);
   return {
     id: model.id,
-    efforts: values(names.effort).filter((v): v is string => typeof v === 'string'),
+    efforts: values(optionNames.effort).filter((v): v is string => typeof v === 'string'),
     modes: [
-      ...(modes.includes(names.mode.standard) ? ['standard' as const] : []),
-      ...(modes.includes(names.mode.fast) ? ['fast' as const] : []),
+      ...(modes.includes(optionNames.mode.standard) ? ['standard' as const] : []),
+      ...(modes.includes(optionNames.mode.fast) ? ['fast' as const] : []),
     ],
     ...(values('ultracode').includes(true) ? { ultracode: true } : {}),
   };
 }
 
 function launchOptions(settings: ExecutionSettings) {
-  const names = providerOptions[executionProvider(settings)];
+  const optionNames = providerOptions[executionProvider(settings)];
   return [
-    ...(settings.effort === null ? [] : [{ id: names.effort, value: settings.effort }]),
-    ...(settings.mode === null ? [] : [{ id: names.mode.id, value: names.mode[settings.mode] }]),
+    ...(settings.effort === null ? [] : [{ id: optionNames.effort, value: settings.effort }]),
+    ...(settings.mode === null
+      ? []
+      : [{ id: optionNames.mode.id, value: optionNames.mode[settings.mode] }]),
     ...(settings.ultracode == null ? [] : [{ id: 'ultracode', value: settings.ultracode }]),
   ];
 }
@@ -320,15 +326,15 @@ export async function observeExecutionSettings(
     const value = selected(id);
     return typeof value === 'boolean' ? value : null;
   };
-  const names = providerOptions[provider];
+  const optionNames = providerOptions[provider];
+  const booleanMode = typeof optionNames.mode.fast === 'boolean';
   return {
     provider,
     model: result.modelSelection.model,
-    effort: text(names.effort),
-    serviceTier: provider === 'codex' ? text(names.mode.id) : null,
-    ...(provider === 'claudeAgent'
-      ? { fastMode: flag(names.mode.id), ultracode: flag('ultracode') }
-      : {}),
+    effort: text(optionNames.effort),
+    serviceTier: booleanMode ? null : text(optionNames.mode.id),
+    ...(booleanMode ? { fastMode: flag(optionNames.mode.id) } : {}),
+    ...(optionNames.reportsUltracode ? { ultracode: flag('ultracode') } : {}),
     permissionLevel: result.runtimeMode,
   };
 }

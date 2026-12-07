@@ -544,6 +544,83 @@ it('saves execution controls through HTTP, reloads them after restart and launch
     { paused: true }
   ));
 
+it('saves Claude execution controls through HTTP and launches the worker on Claude', () =>
+  composed(
+    async ({ running, host, reopen }) => {
+      const execution = {
+        provider: 'claudeAgent',
+        model: 'claude-opus-5-5',
+        effort: 'max',
+        mode: 'fast',
+        ultracode: true,
+        permissionLevel: 'auto',
+      };
+      const command = {
+        ...(await action(running, 'configure')),
+        commandId: '00000000-0000-4000-8000-000000000076',
+        kind: 'configure',
+        payload: {
+          paused: false,
+          concurrency: { kind: 'limited', maximum: 1 },
+          admissionAllowance: { kind: 'limited', maximum: 1 },
+          execution,
+        },
+      };
+      expect(
+        (await running.app.inject({ method: 'POST', url: '/api/v2/commands', payload: command }))
+          .statusCode
+      ).toBe(202);
+      await receipt(running, command.commandId);
+      const restarted = await reopen();
+      await vi.waitFor(
+        async () => {
+          const board = (await restarted.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+          expect(board.meta.factory.execution).toEqual(execution);
+        },
+        { timeout: 10000, interval: 40 }
+      );
+      await start(restarted);
+      const worker = (await host.calls())
+        .filter((c) => c.args[1] === 't3_thread_launch')
+        .map((c) => JSON.parse(c.args[2]))
+        .find((r) => r.workspaceStrategy);
+      expect(worker).toMatchObject({
+        modelSelection: {
+          instanceId: 'claudeAgent',
+          model: 'claude-opus-5-5',
+          options: [
+            { id: 'effort', value: 'max' },
+            { id: 'fastMode', value: true },
+            { id: 'ultracode', value: true },
+          ],
+        },
+        runtimeMode: 'auto',
+      });
+    },
+    {
+      executionCatalog: {
+        runtimeMode: 'full-access',
+        providers: [
+          {
+            providerInstanceId: 'claudeAgent',
+            constraints: [],
+            models: [
+              {
+                id: 'claude-opus-5-5',
+                options: [
+                  { id: 'effort', values: ['max'] },
+                  { id: 'ultracode', values: [false, true] },
+                  { id: 'fastMode', values: [false, true] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+    { paused: true }
+  ));
+
 it.each(['missing receipt', 'dirty checkout', 'mismatched receipt commit'])(
   'requires attention and releases capacity when implementation ends without success: %s',
   (cause) => {

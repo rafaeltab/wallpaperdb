@@ -283,6 +283,14 @@ function fixture(
               ],
               permissionLevels: ['auto', 'full-access'],
             },
+            {
+              id: 'claudeAgent',
+              models: [
+                { id: 'claude-opus-5-5', efforts: ['max'], modes: ['fast'], ultracode: true },
+                { id: 'claude-haiku-5-5', efforts: [], modes: [] },
+              ],
+              permissionLevels: ['full-access'],
+            },
           ],
         }),
     }),
@@ -685,6 +693,29 @@ it.each([
   { model: 'gpt-6.1-sol', effort: 'unsupported', mode: null, permissionLevel: null },
   { model: 'standard-only', effort: null, mode: 'fast' as const, permissionLevel: null },
   { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: 'approval-required' as const },
+  { model: 'claude-opus-5-5', effort: null, mode: null, permissionLevel: null },
+  {
+    provider: 'claudeAgent' as const,
+    model: 'gpt-6.1-sol',
+    effort: null,
+    mode: null,
+    permissionLevel: null,
+  },
+  {
+    provider: 'claudeAgent' as const,
+    model: 'claude-haiku-5-5',
+    effort: null,
+    mode: null,
+    ultracode: true,
+    permissionLevel: null,
+  },
+  {
+    provider: 'claudeAgent' as const,
+    model: 'claude-opus-5-5',
+    effort: null,
+    mode: null,
+    permissionLevel: 'auto' as const,
+  },
 ])('rejects unsupported execution settings without saving controls: %j', async (execution) => {
   const f = fixture();
   try {
@@ -694,6 +725,30 @@ it.each([
       )
     ).toBe('unsupported-execution');
     expect(f.snapshot().revision).toBe(-1);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+it('saves Claude execution settings and captures them at admission', async () => {
+  const f = fixture();
+  const execution = {
+    provider: 'claudeAgent' as const,
+    model: 'claude-opus-5-5',
+    effort: 'max',
+    mode: 'fast' as const,
+    ultracode: true,
+    permissionLevel: 'full-access' as const,
+  };
+  try {
+    expect(
+      await f.run((s) =>
+        s.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false, execution })
+      )
+    ).toBe('saved');
+    await f.reopen();
+    expect(f.snapshot().execution).toEqual(execution);
+    await f.run((s) => s.tick(base));
+    expect(f.snapshot().admissions[0]).toMatchObject({ execution });
   } finally {
     await f.runtime.dispose();
   }

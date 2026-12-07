@@ -393,7 +393,63 @@ it('does not bind a Codex thread to Claude execution settings', async () => {
           execution: { ...execution, provider: 'claudeAgent' },
         })
       )
-    ).not.toMatchObject({ kind: 'found' });
+    ).toEqual({ kind: 'ambiguous' });
+  } finally {
+    if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous;
+    await host.cleanup();
+  }
+});
+it('resolves a requested Claude model through the Claude provider search', async () => {
+  const host = await protocol();
+  const previous = process.env.FACTORY_FIXTURE;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  try {
+    await host.save({
+      executionCatalog: {
+        runtimeMode: 'full-access',
+        providers: [
+          {
+            providerInstanceId: 'codex',
+            constraints: [],
+            models: [{ id: 'claude-legacy', options: [] }],
+          },
+          { providerInstanceId: 'claudeAgent', constraints: [], models: [] },
+        ],
+      },
+      executionSearchCatalog: {
+        runtimeMode: 'full-access',
+        providers: [
+          {
+            providerInstanceId: 'claudeAgent',
+            constraints: [],
+            models: [{ id: 'claude-legacy', options: [{ id: 'effort', values: ['high'] }] }],
+          },
+        ],
+      },
+    });
+    const adapter = t3ExecutionConfiguration({
+      ...host.mcp,
+      binary: host.binary,
+      project: host.repository,
+      projectId: 'project-id',
+    });
+    expect(
+      await Effect.runPromise(adapter.catalog({ provider: 'claudeAgent', model: 'claude-legacy' }))
+    ).toEqual({
+      providers: [
+        {
+          id: 'codex',
+          models: [{ id: 'claude-legacy', efforts: [], modes: [] }],
+          permissionLevels: ['approval-required', 'auto-accept-edits', 'auto', 'full-access'],
+        },
+        {
+          id: 'claudeAgent',
+          models: [{ id: 'claude-legacy', efforts: ['high'], modes: [] }],
+          permissionLevels: ['approval-required', 'auto-accept-edits', 'auto', 'full-access'],
+        },
+      ],
+    });
   } finally {
     if (previous === undefined) delete process.env.FACTORY_FIXTURE;
     else process.env.FACTORY_FIXTURE = previous;

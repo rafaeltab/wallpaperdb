@@ -175,6 +175,53 @@ it('launches and reconciles the planner on Claude when the factory selects it', 
         { id: 'ultracode', value: false },
       ],
     });
+    expect(await Effect.runPromise(adapter.ownership(false))).toMatchObject({
+      execution,
+      observedExecution: {
+        provider: 'claudeAgent',
+        model: 'claude-opus-5-5',
+        effort: 'high',
+        serviceTier: null,
+        fastMode: true,
+        ultracode: false,
+        permissionLevel: 'auto',
+      },
+    });
+  } finally {
+    if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous;
+    await host.cleanup();
+  }
+});
+it('does not accept a planner thread bound to a different provider', async () => {
+  const host = await protocol();
+  const previous = process.env.FACTORY_FIXTURE;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  try {
+    await host.save({
+      planner: { proposal: { selected: [], deferred: [] }, reportedProvider: 'claudeAgent' },
+    });
+    const adapter = t3Planner({
+      binary: host.binary,
+      project: host.repository,
+      projectId: 'project-id',
+      ...host.mcp,
+      stateDirectory: `${host.directory}/planner-state`,
+      readExecution: async () => ({
+        model: 'gpt-6.2-sol',
+        effort: null,
+        mode: null,
+        permissionLevel: null,
+      }),
+    });
+    await expect(
+      Effect.runPromise(
+        adapter.propose(
+          { issues: [], job: { kind: 'empty' }, capacity: { concurrency: 1, admission: 1 } },
+          { requestId: 'wrong-provider' }
+        )
+      )
+    ).rejects.toMatchObject({ _tag: 'Unavailable' });
   } finally {
     if (previous === undefined) delete process.env.FACTORY_FIXTURE;
     else process.env.FACTORY_FIXTURE = previous;

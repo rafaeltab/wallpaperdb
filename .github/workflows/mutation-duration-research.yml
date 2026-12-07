@@ -1,0 +1,108 @@
+name: Mutation duration research
+
+# Throwaway research workflow for issue #1013. Lives only on the
+# research/mutation-run-duration branch, which is never merged.
+on:
+  push:
+    branches: [research/mutation-run-duration]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  measure:
+    name: Measure ${{ matrix.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: factory-c4, services: factory, concurrency: 4 }
+          - { label: asset-c4, services: asset, concurrency: 4 }
+          - { label: gateway-c4, services: gateway, concurrency: 4 }
+          - { label: user-c4, services: user, concurrency: 4 }
+          - { label: user-c2, services: user, concurrency: 2 }
+          - { label: user-c1, services: user, concurrency: 1 }
+          - { label: small-c4, services: 'color-extractor ingestor tags variant-generator wallpaper', concurrency: 4 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          version: '2026.10.17'
+          install_args: --locked
+      - name: Runner hardware
+        run: |
+          nproc; lscpu | grep -E 'Model name|Thread|Core|Socket|MHz'; free -g
+          cat /sys/fs/cgroup/cpu.max 2>/dev/null || true
+      - run: make install
+      - run: make build
+      - name: Run Stryker
+        env:
+          OUT_ROOT: ${{ github.workspace }}/mutation-measure-out
+        run: |
+          docs/research/mutation-run-duration/harness/install-configs.sh
+          for svc in ${{ matrix.services }}; do
+            docs/research/mutation-run-duration/harness/run.sh "$svc" ${{ matrix.concurrency }} "$svc-c${{ matrix.concurrency }}"
+            grep -E 'Instrumented|Initial test run|tests per mutant|Done in' "$OUT_ROOT/$svc-c${{ matrix.concurrency }}/log.txt" || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measure-${{ matrix.label }}
+          path: |
+            mutation-measure-out/*/timing.json
+            mutation-measure-out/*/mutation.json
+            mutation-measure-out/*/log.txt
+
+  remote-cache:
+    name: Turborepo remote cache at the merge base
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          version: '2026.10.17'
+          install_args: --locked
+      - run: make install
+      - name: Set up Vercel Remote Cache
+        uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
+        with:
+          team: ${{ vars.TURBO_TEAM }}
+      - name: Compare hashes and fetch merge-base outputs
+        run: |
+          set -x
+          turbo=node_modules/.bin/turbo
+          head=$(git rev-parse HEAD)
+          base=$(git merge-base origin/main HEAD)
+          echo "head=$head base=$base"
+          tasks='test:unit test:integration'
+          $turbo run $tasks --dry=json > head.json
+          git checkout --quiet "$base"
+          $turbo run $tasks --dry=json > base.json
+          jq -r '.tasks[] | [.taskId, .hash, .cache.status, (.cache.source // "")] | @tsv' head.json | sort > head.tsv
+          jq -r '.tasks[] | [.taskId, .hash, .cache.status, (.cache.source // "")] | @tsv' base.json | sort > base.tsv
+          echo "global hash head: $(jq -r .globalCacheInputs.hashOfExternalDependencies head.json)"
+          diff head.tsv base.tsv && echo 'IDENTICAL task hashes at HEAD and merge base'
+          cat base.tsv
+          # Actually restore outputs produced by another commit's CI run.
+          rm -rf apps/user/coverage
+          $turbo run test:unit --filter=@wallpaperdb/user --summarize
+          ls -la apps/user/coverage/unit | head
+          jq -r '.tasks[] | [.taskId, .cache.status, (.cache.source // ""), .cache.timeSaved] | @tsv' .turbo/runs/*.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remote-cache
+          path: |
+            head.json
+            base.json
+            .turbo/runs/*.json
+          include-hidden-files: true

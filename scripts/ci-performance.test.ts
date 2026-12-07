@@ -1215,7 +1215,6 @@ it(
 		for (const [workflow, expectedJobs] of [
 			["ci", 1],
 			["e2e", 2],
-			["mutation", 1],
 		] as const) {
 			const source = readFileSync(
 				new URL(`../.github/workflows/${workflow}.yml`, import.meta.url),
@@ -1242,7 +1241,7 @@ it(
 );
 
 it(
-	"keeps the Mutation profile to CPU and memory",
+	"keeps the cpu-memory profile to CPU and memory",
 	serviceCompositionTests,
 	async () => {
 		const directory = mkdtempSync(join(tmpdir(), "ci-performance-"));

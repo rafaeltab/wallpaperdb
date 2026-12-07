@@ -11,8 +11,7 @@
       ]
     },
     "test": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png"],
-      "outputs": ["coverage/unit/**", "coverage/integration/**"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png"]
     },
     "test:unit": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web-e2e/fixtures/profile-*.png"],

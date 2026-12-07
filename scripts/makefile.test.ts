@@ -228,6 +228,9 @@ test.each([
 	["variant-generator", "coverage/all/**"],
 	["ingestor", "coverage/all/**"],
 	["factory", "coverage/all/**"],
+	["web", "coverage/all/**"],
+	["profile-markdown", "coverage/all/**"],
+	["testcontainers", "coverage/all/**"],
 ])(
 	"%s ordinary tests build the workspace and cache the right report",
 	serviceCompositionTests,

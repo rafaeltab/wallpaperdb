@@ -37,7 +37,7 @@ export default defineBrowserConfig({
         '**/packages/profile-markdown/{src,dist/src}/**/*.{ts,js}',
       ],
       exclude: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
-      reportsDirectory: './coverage/integration',
+      reportsDirectory: './coverage/all/browser',
     },
     browser: {
       enabled: true,

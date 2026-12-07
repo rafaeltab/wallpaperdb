@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { command, type Executable } from '../../platform/index.js';
+import { T3RuntimeUnavailable } from './runtime.js';
 
 /**
  * T3's CLI cannot issue an MCP client session with a full-access runtime ceiling; only its
@@ -88,7 +89,13 @@ export function t3McpSessionIssuer(config: {
     try {
       return await run();
     } catch (error) {
-      if (error instanceof RejectedClient || error instanceof McpSessionIssueFailed) throw error;
+      // The runtime error names only its reason and path, so it can be reported as is.
+      if (
+        error instanceof RejectedClient ||
+        error instanceof McpSessionIssueFailed ||
+        error instanceof T3RuntimeUnavailable
+      )
+        throw error;
       throw new McpSessionIssueFailed(name, safeDetail(error));
     }
   };

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import {
   fileMcpAuthorization,
   t3CiRepair,
+  T3RuntimeUnavailable,
   t3Execution,
   t3Observations,
   t3Restacker,
@@ -465,7 +466,7 @@ it.each([1, 38])('reuses an unsent recovery attempt at provider ordinal %i', asy
   }
 });
 
-it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
+it.each(['missing', 'unexecutable', 'runtime-unavailable', 'unconfirmed'] as const)(
   'reconciles an exact CI repair launch after restarting the T3 observer (%s)',
   async (kind) => {
     const host = await protocol();
@@ -473,7 +474,14 @@ it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
     process.env.FACTORY_FIXTURE = host.configFile;
     const directory = join(host.directory, 'state');
     initializeState(directory);
-    const binary = kind === 'unconfirmed' ? host.binary : join(host.directory, 'nonrunning-cli');
+    const binary =
+      kind === 'runtime-unavailable'
+        ? async () => {
+            throw new T3RuntimeUnavailable('state-missing', join(host.directory, 'state.json'));
+          }
+        : kind === 'unconfirmed'
+          ? host.binary
+          : join(host.directory, 'nonrunning-cli');
     const audit = 'Optional audit';
     let applyExclusionDuringPreparation = kind === 'unconfirmed';
     let ignored: string[] = [];
@@ -536,7 +544,10 @@ it.each(['missing', 'unexecutable', 'unconfirmed'] as const)(
         authorizeLaunch: () => Effect.succeed(true),
       });
     try {
-      if (kind === 'unexecutable') await writeFile(binary, '#!/bin/sh\nexit 0\n', { mode: 0o600 });
+      if (kind === 'unexecutable')
+        await writeFile(join(host.directory, 'nonrunning-cli'), '#!/bin/sh\nexit 0\n', {
+          mode: 0o600,
+        });
       await host.save({ lost: true, parallel: true, overrides: { status: 'running' } });
       const first = await open();
       if (kind === 'unconfirmed') {

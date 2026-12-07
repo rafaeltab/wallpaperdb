@@ -1,5 +1,6 @@
 import type { McpAuthorization } from './mcp-credential.js';
 import { prepareExecution, observeExecutionSettings } from './execution-settings.js';
+import { T3RuntimeUnavailable } from './runtime.js';
 import type { ExecutionSettings } from '../../capabilities/job/index.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -464,16 +465,20 @@ export function t3Planner(config: {
         })
         .parse(await launch());
     } catch (cause) {
-      // Only a structured explicit invalid-params response proves non-launch.
-      const rejected = confirmedRejection(cause);
+      // Only an unavailable T3 runtime, which prevents the CLI from running, or a structured
+      // explicit invalid-params response proves non-launch.
+      const unavailable = cause instanceof T3RuntimeUnavailable;
+      const rejected = unavailable || confirmedRejection(cause);
       await journal.save({
         ...intent,
         revision: intent.revision + 1,
         retired: rejected,
         phase: rejected ? 'failed' : 'uncertain',
-        detail: rejected
-          ? 'T3 rejected launch with -32602. No worker started.'
-          : 'Launch response unavailable. Operator reconciliation required.',
+        detail: unavailable
+          ? `T3 runtime unavailable (${cause.reason}). No worker started.`
+          : rejected
+            ? 'T3 rejected launch with -32602. No worker started.'
+            : 'Launch response unavailable. Operator reconciliation required.',
       });
       throw cause;
     }

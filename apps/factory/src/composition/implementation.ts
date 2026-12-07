@@ -924,8 +924,7 @@ export async function startFactory(
         reconciliationReset: { ...recovery, run },
       },
       refreshes.client,
-      mcpAuthorization && (() => ({ t3Mcp: mcpAuthorization.health() })),
-      t3.status
+      { t3Mcp: mcpAuthorization && (() => mcpAuthorization.health()), t3Runtime: t3.status }
     );
     startupCleanup.push(() => app.close());
     const origin = await runtime.runPromise(

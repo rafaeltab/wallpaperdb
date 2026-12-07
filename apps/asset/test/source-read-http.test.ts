@@ -7,7 +7,7 @@ import {
 } from '@wallpaperdb/test-utils';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { sourceStorageLayer } from '../src/adapters/sources/index.js';
+import { limitedSourceStorage } from './fixtures/native.js';
 import {
   SourceBytes,
   SourceStore,
@@ -67,7 +67,7 @@ it.each(['hung', 'failed'] as const)(
     await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
     const proxyAddress = proxy.address();
     if (!proxyAddress || typeof proxyAddress === 'string') throw new Error('Missing proxy');
-    const storage = sourceStorageLayer({
+    const storage = limitedSourceStorage({
       endpoint: `http://127.0.0.1:${proxyAddress.port}`,
       region: 'us-east-1',
       accessKeyId: s3.options.accessKey,
@@ -142,7 +142,7 @@ it.each(['hung', 'failed'] as const)(
     try {
       // Seed directly against storage; a blocked GET is installed only for the actual original read.
       const direct = ManagedRuntime.make(
-        sourceStorageLayer({
+        limitedSourceStorage({
           endpoint: s3.endpoints.fromHost,
           region: 'us-east-1',
           accessKeyId: s3.options.accessKey,
@@ -187,7 +187,7 @@ it(
   async () => {
     const s3 = tester.getS3(),
       owner = { namespace: 'test', subject: 'owner' };
-    const storage = sourceStorageLayer({
+    const storage = limitedSourceStorage({
       endpoint: s3.endpoints.fromHost,
       region: 'us-east-1',
       accessKeyId: s3.options.accessKey,

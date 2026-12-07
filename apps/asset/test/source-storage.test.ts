@@ -9,7 +9,7 @@ import {
 import { Effect, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { beforeAll, afterAll, expect, it } from 'vitest';
-import { sourceStorageLayer } from '../src/adapters/sources/index.js';
+import { limitedSourceStorage } from './fixtures/native.js';
 import { SourceBytes, MandatoryInspection } from '../src/capabilities/sources/index.js';
 import { initialSourcePolicies } from '../src/capabilities/sources/index.js';
 import { pictureAnimation } from './fixtures/animation.js';
@@ -25,7 +25,7 @@ it(
   async () => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -71,7 +71,7 @@ it(
   async () => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -121,7 +121,7 @@ it.each(['Frame 21495', 'Frame 21496', 'hdr-gain-map hdrgainmap hdrgm:'])(
   async (description) => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -187,7 +187,7 @@ it.each([
   async (header, namespace, expectedKind, prefix = 'gain') => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -246,7 +246,7 @@ it.each([
   async (split, reverse, separate, expected) => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -291,7 +291,7 @@ it(
   async () => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -388,7 +388,7 @@ it(
   async () => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -461,7 +461,7 @@ it(
     const { readFile } = await import('node:fs/promises');
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -578,7 +578,7 @@ it(
     const address = proxy.address();
     if (!address || typeof address === 'string') throw new Error('Missing proxy address');
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: `http://127.0.0.1:${address.port}`,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -634,7 +634,7 @@ it(
   async () => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -679,7 +679,7 @@ it(
   async () => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -774,7 +774,7 @@ it.each(['request cancellation', 'runtime shutdown'] as const)(
     const address = proxy.address();
     if (!address || typeof address === 'string') throw new Error('Missing address');
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: `http://127.0.0.1:${address.port}`,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -835,7 +835,7 @@ it(
   async () => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -871,7 +871,7 @@ it(
 sourceBytesContract(drivenAdapterIntegrationTests, async () => {
   const s3 = tester.getS3();
   const runtime = ManagedRuntime.make(
-    sourceStorageLayer({
+    limitedSourceStorage({
       endpoint: s3.endpoints.fromHost,
       region: 'us-east-1',
       accessKeyId: s3.options.accessKey,

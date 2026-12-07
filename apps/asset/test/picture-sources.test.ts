@@ -14,7 +14,8 @@ import { beforeAll, afterAll, expect, it } from 'vitest';
 import { parseAuthority } from '../src/authority.js';
 import { authorityFixture } from './fixtures/authority.js';
 import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifecycle/index.js';
-import { sourcePostgresLayer, sourceStorageLayer } from '../src/adapters/sources/index.js';
+import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
+import { limitedSourceStorage } from './fixtures/native.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { SourceBytes, Sources, sourcesLayer } from '../src/capabilities/sources/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
@@ -55,7 +56,7 @@ it(
       })
     );
     const s3 = tester.getS3();
-    const storage = sourceStorageLayer({
+    const storage = limitedSourceStorage({
       endpoint: s3.endpoints.fromHost,
       region: 'us-east-1',
       accessKeyId: s3.options.accessKey,
@@ -163,7 +164,7 @@ it(
       leaseMs: 1000,
     });
     const s3 = tester.getS3();
-    const bytes = sourceStorageLayer({
+    const bytes = limitedSourceStorage({
       endpoint: s3.endpoints.fromHost,
       region: 'us-east-1',
       accessKeyId: s3.options.accessKey,

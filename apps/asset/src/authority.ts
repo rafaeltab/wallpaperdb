@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { AssetIdentifierSchema, OwnerValueSchema } from '@wallpaperdb/events/schemas';
 import { z } from 'zod';
 import { resolveSourceOperations } from './capabilities/sources/index.js';
+import { initialNativeLimits } from './adapters/native/index.js';
 
 const credential = z
   .object({ user: AssetIdentifierSchema, password: z.string().min(1), revision: OwnerValueSchema })
@@ -105,6 +106,16 @@ const schema = z
       .strict()
       .default({})
       .transform(resolveSourceOperations),
+    nativeProcessing: z
+      .object({
+        maxFiles: z.number().int().min(1).max(64),
+        maxBackgroundFiles: z.number().int().min(1).max(64),
+      })
+      .strict()
+      .default(initialNativeLimits)
+      .refine((limits) => limits.maxBackgroundFiles <= limits.maxFiles, {
+        message: 'Background native files cannot exceed the total native file limit',
+      }),
     delivery: z
       .object({
         maxAttempts: z.number().int().min(1).max(100),

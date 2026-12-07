@@ -22,6 +22,20 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
       }).identity
     ).not.toBe(parseAuthority(raw).identity);
   });
+  it('defaults the shared native file budget and keeps background work within it', () => {
+    const raw = authorityFixture();
+    expect(parseAuthority(raw).nativeProcessing).toEqual({ maxFiles: 2, maxBackgroundFiles: 1 });
+    expect(
+      parseAuthority({ ...raw, nativeProcessing: { maxFiles: 3, maxBackgroundFiles: 3 } })
+        .nativeProcessing
+    ).toEqual({ maxFiles: 3, maxBackgroundFiles: 3 });
+    for (const nativeProcessing of [
+      { maxFiles: 1, maxBackgroundFiles: 2 },
+      { maxFiles: 0, maxBackgroundFiles: 0 },
+      { maxFiles: 2, maxBackgroundFiles: 1, unbounded: true },
+    ])
+      expect(() => parseAuthority({ ...raw, nativeProcessing })).toThrow();
+  });
   it('computes order-independent non-secret configuration identity and rejects unsafe routing', () => {
     const raw = authorityFixture();
     const parsed = parseAuthority(raw);

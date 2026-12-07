@@ -18,10 +18,10 @@ import { activateLifecycle, lifecyclePostgresLayer } from '../src/adapters/lifec
 import { renderBrokerConfiguration, provisionAssetBroker } from '../src/adapters/commands/index.js';
 import {
   sourcePostgresLayer,
-  sourceStorageLayer,
   sourceConfirmationsLayer,
   SourceConfirmationHealth,
 } from '../src/adapters/sources/index.js';
+import { limitedSourceStorage } from './fixtures/native.js';
 import { SourceBytes, Sources, sourcesLayer } from '../src/capabilities/sources/index.js';
 import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
@@ -80,7 +80,7 @@ afterAll(async () => {
 });
 function compositionBytes() {
   const s3 = tester.getS3();
-  return sourceStorageLayer({
+  return limitedSourceStorage({
     endpoint: s3.endpoints.fromHost,
     region: 'us-east-1',
     accessKeyId: s3.options.accessKey,
@@ -798,7 +798,7 @@ it(
       leaseMs: 1000,
     });
     const s3 = tester.getS3();
-    const storage = sourceStorageLayer({
+    const storage = limitedSourceStorage({
       endpoint: s3.endpoints.fromHost,
       region: 'us-east-1',
       accessKeyId: s3.options.accessKey,

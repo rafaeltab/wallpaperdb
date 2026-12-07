@@ -8,7 +8,7 @@ import {
 } from '@wallpaperdb/test-utils';
 import { Effect, ManagedRuntime } from 'effect';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { sourceStorageLayer } from '../src/adapters/sources/index.js';
+import { limitedSourceStorage } from './fixtures/native.js';
 import { SourceBytes } from '../src/capabilities/sources/index.js';
 import { CleanupBytes } from '../src/capabilities/cleanup/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -84,7 +84,7 @@ it(
     const address = proxy.address();
     if (!address || typeof address === 'string') throw new Error('Missing proxy');
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: `http://127.0.0.1:${address.port}`,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -200,7 +200,7 @@ it.each(['upload', 'prepare'] as const)(
     const address = proxy.address();
     if (!address || typeof address === 'string') throw new Error('Missing proxy');
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: `http://127.0.0.1:${address.port}`,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -331,7 +331,7 @@ it.each([
     const address = proxy.address();
     if (!address || typeof address === 'string') throw new Error('Missing proxy');
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: `http://127.0.0.1:${address.port}`,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -365,7 +365,7 @@ it(
   async () => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,
@@ -414,7 +414,7 @@ it(
   async () => {
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
+      limitedSourceStorage({
         endpoint: s3.endpoints.fromHost,
         region: 'us-east-1',
         accessKeyId: s3.options.accessKey,

@@ -78,10 +78,9 @@ export function managedMcpAuthorization(config: {
   issuer: McpSessionIssuer;
   report: (error: unknown) => void;
   now?: () => number;
-  retryAfterMs?: number;
 }): McpAuthorization {
   const now = config.now ?? Date.now;
-  const retryAfter = config.retryAfterMs ?? 60000;
+  const retryAfter = 60000;
   const tracker = healthTracker(now);
   const file = join(config.directory, 'session');
   const identity = { endpoint: config.endpoint, authBaseDir: config.authBaseDir ?? '' };
@@ -152,7 +151,7 @@ export function managedMcpAuthorization(config: {
     return issued;
   };
   // Renew a day ahead, or halfway through a shorter lifetime, so renewal cannot run per call.
-  const current = (value: Session) => {
+  const fresh = (value: Session) => {
     const window = value.issuedAt
       ? Math.min(renewalWindow, (value.expiresAt - value.issuedAt) / 2)
       : renewalWindow;
@@ -171,7 +170,7 @@ export function managedMcpAuthorization(config: {
       session && session.expiresAt > now() && (session.token !== rejected || recent)
         ? session
         : null;
-    if (usable && (current(usable) || recent)) return usable;
+    if (usable && (fresh(usable) || recent)) return usable;
     try {
       session = await replace(session);
       return session;
@@ -209,8 +208,7 @@ export function managedMcpAuthorization(config: {
     ...tracker,
     current: async (signal) => {
       signal?.throwIfAborted();
-      const value =
-        !pending && session && current(session) ? session : await wait(shared(), signal);
+      const value = !pending && session && fresh(session) ? session : await wait(shared(), signal);
       return `Bearer ${value.token}`;
     },
     async rejected(header, signal) {

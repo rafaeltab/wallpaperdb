@@ -87,7 +87,7 @@ export function t3McpSessionIssuer(config: {
       throw new McpSessionIssueFailed(name, safeDetail(error));
     }
   };
-  const expect = (name: string, actual: number, expected: number) => {
+  const expectStatus = (name: string, actual: number, expected: number) => {
     if (actual !== expected) throw new McpSessionIssueFailed(name, `HTTP ${actual}`);
   };
   const register = () =>
@@ -97,7 +97,7 @@ export function t3McpSessionIssuer(config: {
         redirect_uris: [callback],
         token_endpoint_auth_method: 'none',
       });
-      expect('register', result.status, 201);
+      expectStatus('register', result.status, 201);
       return registered.parse(result.body).client_id;
     });
   const mintPairing = () =>
@@ -150,7 +150,7 @@ export function t3McpSessionIssuer(config: {
         });
         if (result.status === 400 && unknownClient.safeParse(result.body).success)
           throw new RejectedClient();
-        expect('approval', result.status, 200);
+        expectStatus('approval', result.status, 200);
         const redirect = new URL(decision.parse(result.body).redirectTo);
         const approvedCode = redirect.searchParams.get('code');
         // An error redirect leaves the pairing code unused, so it is still revoked.
@@ -179,7 +179,7 @@ export function t3McpSessionIssuer(config: {
           },
           true
         );
-        expect('token', result.status, 200);
+        expectStatus('token', result.status, 200);
         const issued = token.parse(result.body);
         const granted = issued.scope.split(' ');
         if (!scopes.every((scope) => granted.includes(scope)))
@@ -192,7 +192,7 @@ export function t3McpSessionIssuer(config: {
   };
   const revoke = (value: string) =>
     step('revoke', async () => {
-      expect('revoke', (await post('/oauth/mcp/revoke', { token: value }, true)).status, 200);
+      expectStatus('revoke', (await post('/oauth/mcp/revoke', { token: value }, true)).status, 200);
     });
   const verifyCeiling = (value: string) =>
     step('verify', async () => {
@@ -216,7 +216,8 @@ export function t3McpSessionIssuer(config: {
   return {
     revoke,
     async issue(retained) {
-      const reused = retained ?? registeredClient;
+      // The client this issuer registered last supersedes a stored one that T3 may have rejected.
+      const reused = registeredClient ?? retained;
       let clientId = reused ?? (await registerOnce());
       let issued: z.infer<typeof token>;
       try {
@@ -233,7 +234,10 @@ export function t3McpSessionIssuer(config: {
       try {
         await verifyCeiling(issued.access_token);
       } catch (error) {
-        await revoke(issued.access_token).catch(() => undefined);
+        // A narrower session that cannot be revoked is reported, not dropped.
+        await revoke(issued.access_token).catch(() => {
+          throw new McpSessionIssueFailed('verify', 'unrevoked session');
+        });
         throw error;
       }
       return {

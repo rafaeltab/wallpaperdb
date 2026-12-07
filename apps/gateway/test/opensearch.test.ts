@@ -10,17 +10,16 @@ import {
 } from './helpers/controlled-search.js';
 import { drivenAdapterIntegrationTests, drivenAdapterUnitTests } from './helpers/tags.js';
 
-describe('OpenSearch controlled HTTP contracts', () => {
-  effectIt.live(
-    'reports invalid connection configuration as a startup failure',
-    () =>
-      Effect.gen(function* () {
-        const error = yield* Layer.build(openSearchLayer({ url: 'not-a-url' })).pipe(Effect.flip);
-        expect(error._tag).toBe('OpenSearchStartupError');
-      }),
-    drivenAdapterUnitTests
+describe('OpenSearch startup configuration', drivenAdapterUnitTests, () => {
+  effectIt.live('reports invalid connection configuration as a startup failure', () =>
+    Effect.gen(function* () {
+      const error = yield* Layer.build(openSearchLayer({ url: 'not-a-url' })).pipe(Effect.flip);
+      expect(error._tag).toBe('OpenSearchStartupError');
+    })
   );
+});
 
+describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, () => {
   it.each([
     { label: 'non-nested variants', field: 'variants', replacement: { type: 'object' } },
     { label: 'nested utility fields', field: 'utilities', replacement: { type: 'nested' } },
@@ -84,7 +83,6 @@ describe('OpenSearch controlled HTTP contracts', () => {
     { label: 'incompatible update timestamps', field: 'updatedAt', replacement: { type: 'long' } },
   ])(
     'rejects an existing wallpaper mapping with $label at startup',
-    drivenAdapterIntegrationTests,
     async ({ field, replacement }) => {
       const mapping = wallpaperMapping();
       const supplied = {
@@ -121,232 +119,208 @@ describe('OpenSearch controlled HTTP contracts', () => {
       );
     }
   );
-  it(
-    'treats malformed persisted data as unavailable rather than asserting it is a wallpaper',
-    drivenAdapterIntegrationTests,
-    async () => {
-      let source: Record<string, unknown> = { wallpaperId: 'malformed', userId: 'malformed' };
-      await withControlledSearch(
-        (request, response) =>
-          json(
-            response,
-            request.url?.includes('/_search')
-              ? {
-                  timed_out: false,
-                  _shards: { total: 1, successful: 1, failed: 0 },
-                  hits: {
-                    total: { value: 1, relation: 'eq' },
-                    hits: [
-                      {
-                        _id: 'malformed',
-                        _index: 'wallpapers',
-                        _source: source,
-                        _score: null,
-                        sort: ['malformed'],
-                      },
-                    ],
-                  },
-                }
-              : { _source: source }
-          ),
-        async (adapter) => {
-          expect(
-            await Effect.runPromise(Effect.flip(adapter.read.wallpaper('malformed')))
-          ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } });
-          expect(
-            await Effect.runPromise(
-              Effect.flip(
-                adapter.read.search({ profileId: 'malformed', size: 10, sortOrder: 'asc' })
-              )
-            )
-          ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } });
-          source = {
-            ...source,
+  it('treats malformed persisted data as unavailable rather than asserting it is a wallpaper', async () => {
+    let source: Record<string, unknown> = { wallpaperId: 'malformed', userId: 'malformed' };
+    await withControlledSearch(
+      (request, response) =>
+        json(
+          response,
+          request.url?.includes('/_search')
+            ? {
+                timed_out: false,
+                _shards: { total: 1, successful: 1, failed: 0 },
+                hits: {
+                  total: { value: 1, relation: 'eq' },
+                  hits: [
+                    {
+                      _id: 'malformed',
+                      _index: 'wallpapers',
+                      _source: source,
+                      _score: null,
+                      sort: ['malformed'],
+                    },
+                  ],
+                },
+              }
+            : { _source: source }
+        ),
+      async (adapter) => {
+        expect(
+          await Effect.runPromise(Effect.flip(adapter.read.wallpaper('malformed')))
+        ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } });
+        expect(
+          await Effect.runPromise(
+            Effect.flip(adapter.read.search({ profileId: 'malformed', size: 10, sortOrder: 'asc' }))
+          )
+        ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } });
+        source = {
+          ...source,
+          variants: [],
+          uploadedAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        };
+        expect(
+          await Effect.runPromise(
+            adapter.read.search({ profileId: 'malformed', size: 10, sortOrder: 'asc' })
+          )
+        ).toMatchObject({
+          total: 1,
+          entries: [
+            {
+              wallpaper: { wallpaperId: 'malformed', profileId: 'malformed', variants: [] },
+              cursor: ['malformed'],
+            },
+          ],
+        });
+      }
+    );
+  });
+  it('rejects impossible calendar dates in stored timestamps', async () => {
+    let uploadedAt = '';
+    await withControlledSearch(
+      (_request, response) =>
+        json(response, {
+          _source: {
+            wallpaperId: 'invalid-calendar',
+            userId: 'owner',
             variants: [],
-            uploadedAt: '2026-01-01T00:00:00.000Z',
+            uploadedAt,
             updatedAt: '2026-01-01T00:00:00.000Z',
-          };
+          },
+        }),
+      async (adapter) => {
+        for (uploadedAt of [
+          '2026-02-30T00:00:00.000Z',
+          '1900-02-29T00:00:00Z',
+          '2026-04-31T00:00:00Z',
+        ]) {
           expect(
-            await Effect.runPromise(
-              adapter.read.search({ profileId: 'malformed', size: 10, sortOrder: 'asc' })
+            await Effect.runPromise(Effect.flip(adapter.read.wallpaper('invalid-calendar')))
+          ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } });
+        }
+      }
+    );
+  });
+  it('aborts interrupted requests and closes in-flight transport work with the layer scope', async () => {
+    let stalledRequests = 0;
+    let activeRequests = 0;
+    let unavailable = false;
+    await withControlledSearch(
+      (incoming, outgoing) => {
+        if (unavailable) {
+          outgoing.writeHead(503);
+          outgoing.end();
+        } else if (incoming.url?.includes('/_doc/stalled')) {
+          stalledRequests++;
+          activeRequests++;
+          outgoing.once('close', () => {
+            activeRequests--;
+          });
+        } else {
+          outgoing.writeHead(200);
+          outgoing.end();
+        }
+      },
+      async (adapter, dispose) => {
+        expect(await Effect.runPromise(adapter.check())).toBe(true);
+        unavailable = true;
+        expect(await Effect.runPromise(adapter.check())).toBe(false);
+        unavailable = false;
+        expect(await Effect.runPromise(adapter.check())).toBe(true);
+        const aborted = Effect.runPromise(
+          adapter.read
+            .wallpaper('stalled-timeout')
+            .pipe(Effect.timeout('200 millis'), Effect.result)
+        );
+        await expect.poll(() => stalledRequests).toBe(1);
+        expect((await aborted)._tag).toBe('Failure');
+        await expect.poll(() => activeRequests).toBe(0);
+        const closing = Effect.runPromise(
+          adapter.read.wallpaper('stalled-shutdown').pipe(Effect.result)
+        );
+        await expect.poll(() => stalledRequests).toBe(2);
+        await Effect.runPromise(Effect.tryPromise(dispose).pipe(Effect.timeout('2 seconds')));
+        const result = await closing;
+        expect(result._tag).toBe('Failure');
+        if (result._tag === 'Failure')
+          expect(result.failure).toMatchObject({
+            _tag: 'CatalogueUnavailable',
+            cause: { _tag: 'SearchRequestError', cause: { name: 'RequestAbortedError' } },
+          });
+        await expect.poll(() => activeRequests).toBe(0);
+      }
+    );
+  });
+  it('preserves the response error as the cause of typed read and projection failures', async () => {
+    await withControlledSearch(
+      (_request, response) => json(response, { error: { type: 'unavailable' }, status: 503 }, 503),
+      async (adapter) => {
+        const underlying = {
+          _tag: 'SearchRequestError',
+          cause: {
+            name: 'ResponseError',
+            meta: { statusCode: 503, body: { error: { type: 'unavailable' } } },
+          },
+        };
+        expect(await Effect.runPromise(Effect.flip(adapter.read.wallpaper('retry')))).toMatchObject(
+          { _tag: 'CatalogueUnavailable', cause: underlying }
+        );
+        expect(
+          await Effect.runPromise(
+            Effect.flip(
+              adapter.projectionStore.apply({
+                _tag: 'WallpaperUploaded',
+                wallpaperId: 'retry',
+                profileId: 'profile',
+                uploadedAt: '2026-01-01T00:00:00.000Z',
+                occurrence: {
+                  source: 'wallpaperdb/test',
+                  id: 'retry',
+                  occurredAt: '2026-01-01T00:00:00.000Z',
+                },
+              })
             )
-          ).toMatchObject({
-            total: 1,
-            entries: [
-              {
-                wallpaper: { wallpaperId: 'malformed', profileId: 'malformed', variants: [] },
-                cursor: ['malformed'],
+          )
+        ).toMatchObject({ _tag: 'ProjectionUnavailable', cause: underlying });
+      }
+    );
+  });
+
+  it('distinguishes a supplied unavailable-index error from an absent catalogue record', async () => {
+    let missingIndex = false;
+    await withControlledSearch(
+      (_request, response) =>
+        json(
+          response,
+          missingIndex
+            ? { error: { type: 'index_not_found_exception' }, status: 404 }
+            : { found: false },
+          404
+        ),
+      async (adapter) => {
+        expect(await Effect.runPromise(adapter.read.wallpaper('missing'))).toBeNull();
+        expect(await Effect.runPromise(adapter.read.profile('missing'))).toBeNull();
+        missingIndex = true;
+        const failures = await Promise.all([
+          Effect.runPromise(Effect.flip(adapter.read.wallpaper('missing'))),
+          Effect.runPromise(Effect.flip(adapter.read.profile('missing'))),
+        ]);
+        for (const failure of failures) {
+          expect(failure).toMatchObject({
+            _tag: 'CatalogueUnavailable',
+            cause: {
+              _tag: 'SearchRequestError',
+              cause: {
+                meta: { statusCode: 404, body: { error: { type: 'index_not_found_exception' } } },
               },
-            ],
+            },
           });
         }
-      );
-    }
-  );
-  it(
-    'rejects impossible calendar dates in stored timestamps',
-    drivenAdapterIntegrationTests,
-    async () => {
-      let uploadedAt = '';
-      await withControlledSearch(
-        (_request, response) =>
-          json(response, {
-            _source: {
-              wallpaperId: 'invalid-calendar',
-              userId: 'owner',
-              variants: [],
-              uploadedAt,
-              updatedAt: '2026-01-01T00:00:00.000Z',
-            },
-          }),
-        async (adapter) => {
-          for (uploadedAt of [
-            '2026-02-30T00:00:00.000Z',
-            '1900-02-29T00:00:00Z',
-            '2026-04-31T00:00:00Z',
-          ]) {
-            expect(
-              await Effect.runPromise(Effect.flip(adapter.read.wallpaper('invalid-calendar')))
-            ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } });
-          }
-        }
-      );
-    }
-  );
-  it(
-    'aborts interrupted requests and closes in-flight transport work with the layer scope',
-    drivenAdapterIntegrationTests,
-    async () => {
-      let stalledRequests = 0;
-      let activeRequests = 0;
-      let unavailable = false;
-      await withControlledSearch(
-        (incoming, outgoing) => {
-          if (unavailable) {
-            outgoing.writeHead(503);
-            outgoing.end();
-          } else if (incoming.url?.includes('/_doc/stalled')) {
-            stalledRequests++;
-            activeRequests++;
-            outgoing.once('close', () => {
-              activeRequests--;
-            });
-          } else {
-            outgoing.writeHead(200);
-            outgoing.end();
-          }
-        },
-        async (adapter, dispose) => {
-          expect(await Effect.runPromise(adapter.check())).toBe(true);
-          unavailable = true;
-          expect(await Effect.runPromise(adapter.check())).toBe(false);
-          unavailable = false;
-          expect(await Effect.runPromise(adapter.check())).toBe(true);
-          const aborted = Effect.runPromise(
-            adapter.read
-              .wallpaper('stalled-timeout')
-              .pipe(Effect.timeout('200 millis'), Effect.result)
-          );
-          await expect.poll(() => stalledRequests).toBe(1);
-          expect((await aborted)._tag).toBe('Failure');
-          await expect.poll(() => activeRequests).toBe(0);
-          const closing = Effect.runPromise(
-            adapter.read.wallpaper('stalled-shutdown').pipe(Effect.result)
-          );
-          await expect.poll(() => stalledRequests).toBe(2);
-          await Effect.runPromise(Effect.tryPromise(dispose).pipe(Effect.timeout('2 seconds')));
-          const result = await closing;
-          expect(result._tag).toBe('Failure');
-          if (result._tag === 'Failure')
-            expect(result.failure).toMatchObject({
-              _tag: 'CatalogueUnavailable',
-              cause: { _tag: 'SearchRequestError', cause: { name: 'RequestAbortedError' } },
-            });
-          await expect.poll(() => activeRequests).toBe(0);
-        }
-      );
-    }
-  );
-  it(
-    'preserves the response error as the cause of typed read and projection failures',
-    drivenAdapterIntegrationTests,
-    async () => {
-      await withControlledSearch(
-        (_request, response) =>
-          json(response, { error: { type: 'unavailable' }, status: 503 }, 503),
-        async (adapter) => {
-          const underlying = {
-            _tag: 'SearchRequestError',
-            cause: {
-              name: 'ResponseError',
-              meta: { statusCode: 503, body: { error: { type: 'unavailable' } } },
-            },
-          };
-          expect(
-            await Effect.runPromise(Effect.flip(adapter.read.wallpaper('retry')))
-          ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: underlying });
-          expect(
-            await Effect.runPromise(
-              Effect.flip(
-                adapter.projectionStore.apply({
-                  _tag: 'WallpaperUploaded',
-                  wallpaperId: 'retry',
-                  profileId: 'profile',
-                  uploadedAt: '2026-01-01T00:00:00.000Z',
-                  occurrence: {
-                    source: 'wallpaperdb/test',
-                    id: 'retry',
-                    occurredAt: '2026-01-01T00:00:00.000Z',
-                  },
-                })
-              )
-            )
-          ).toMatchObject({ _tag: 'ProjectionUnavailable', cause: underlying });
-        }
-      );
-    }
-  );
-
-  it(
-    'distinguishes a supplied unavailable-index error from an absent catalogue record',
-    drivenAdapterIntegrationTests,
-    async () => {
-      let missingIndex = false;
-      await withControlledSearch(
-        (_request, response) =>
-          json(
-            response,
-            missingIndex
-              ? { error: { type: 'index_not_found_exception' }, status: 404 }
-              : { found: false },
-            404
-          ),
-        async (adapter) => {
-          expect(await Effect.runPromise(adapter.read.wallpaper('missing'))).toBeNull();
-          expect(await Effect.runPromise(adapter.read.profile('missing'))).toBeNull();
-          missingIndex = true;
-          const failures = await Promise.all([
-            Effect.runPromise(Effect.flip(adapter.read.wallpaper('missing'))),
-            Effect.runPromise(Effect.flip(adapter.read.profile('missing'))),
-          ]);
-          for (const failure of failures) {
-            expect(failure).toMatchObject({
-              _tag: 'CatalogueUnavailable',
-              cause: {
-                _tag: 'SearchRequestError',
-                cause: {
-                  meta: { statusCode: 404, body: { error: { type: 'index_not_found_exception' } } },
-                },
-              },
-            });
-          }
-        }
-      );
-    }
-  );
+      }
+    );
+  });
   it.each(['mapper_parsing_exception', 'strict_dynamic_mapping_exception'])(
     'translates supplied %s responses into permanent projection rejection',
-    drivenAdapterIntegrationTests,
     async (type) => {
       await withControlledSearch(
         (request, response) =>

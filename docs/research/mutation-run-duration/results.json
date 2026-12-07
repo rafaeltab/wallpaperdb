@@ -1,0 +1,478 @@
+[
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 9V45",
+  "service": "asset",
+  "workers": 4,
+  "cpuset": null,
+  "wallSeconds": 607.7,
+  "mutants": 1289,
+  "noCoverage": 49,
+  "static": 58,
+  "status": {
+   "NoCoverage": 49,
+   "Killed": 990,
+   "Survived": 247,
+   "Timeout": 3
+  },
+  "testsPerMutant": 13.22,
+  "label": "asset-c4"
+ },
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 9V74",
+  "service": "factory",
+  "workers": 4,
+  "cpuset": null,
+  "wallSeconds": 2400.1,
+  "mutants": 10105,
+  "noCoverage": 4648,
+  "static": 128,
+  "status": {
+   "NoCoverage": 4648,
+   "Survived": 1571,
+   "Timeout": 238,
+   "Killed": 3648
+  },
+  "testsPerMutant": 14.22,
+  "label": "factory-c4"
+ },
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 9V74",
+  "service": "gateway",
+  "workers": 4,
+  "cpuset": null,
+  "wallSeconds": 449.7,
+  "mutants": 816,
+  "noCoverage": 4,
+  "static": 133,
+  "status": {
+   "NoCoverage": 4,
+   "Killed": 657,
+   "Survived": 151,
+   "Timeout": 4
+  },
+  "testsPerMutant": 25.04,
+  "label": "gateway-c4"
+ },
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 7763",
+  "service": "color-extractor",
+  "workers": 4,
+  "cpuset": null,
+  "wallSeconds": 53.4,
+  "mutants": 548,
+  "noCoverage": 439,
+  "static": 84,
+  "status": {
+   "NoCoverage": 439,
+   "Killed": 22,
+   "Survived": 87
+  },
+  "testsPerMutant": 1.89,
+  "label": "color-extractor-c4"
+ },
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 7763",
+  "service": "ingestor",
+  "workers": 4,
+  "cpuset": null,
+  "wallSeconds": 99.4,
+  "mutants": 224,
+  "noCoverage": 6,
+  "static": 22,
+  "status": {
+   "NoCoverage": 6,
+   "Killed": 117,
+   "Survived": 101
+  },
+  "testsPerMutant": 8.68,
+  "label": "ingestor-c4"
+ },
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 7763",
+  "service": "tags",
+  "workers": 4,
+  "cpuset": null,
+  "wallSeconds": 19.5,
+  "mutants": 25,
+  "noCoverage": 0,
+  "static": 2,
+  "status": {
+   "Killed": 18,
+   "Survived": 5,
+   "Timeout": 2
+  },
+  "testsPerMutant": 7.12,
+  "label": "tags-c4"
+ },
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 7763",
+  "service": "variant-generator",
+  "workers": 4,
+  "cpuset": null,
+  "wallSeconds": 63.7,
+  "mutants": 155,
+  "noCoverage": 3,
+  "static": 41,
+  "status": {
+   "NoCoverage": 3,
+   "Killed": 94,
+   "Survived": 58
+  },
+  "testsPerMutant": 14.64,
+  "label": "variant-generator-c4"
+ },
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 7763",
+  "service": "wallpaper",
+  "workers": 4,
+  "cpuset": null,
+  "wallSeconds": 141.9,
+  "mutants": 214,
+  "noCoverage": 16,
+  "static": 9,
+  "status": {
+   "NoCoverage": 16,
+   "Killed": 149,
+   "Survived": 47,
+   "Timeout": 2
+  },
+  "testsPerMutant": 4.98,
+  "label": "wallpaper-c4"
+ },
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 9V45",
+  "service": "user",
+  "workers": 1,
+  "cpuset": null,
+  "wallSeconds": 1108.0,
+  "mutants": 1298,
+  "noCoverage": 140,
+  "static": 56,
+  "status": {
+   "NoCoverage": 140,
+   "Killed": 853,
+   "Survived": 305
+  },
+  "testsPerMutant": 9.62,
+  "label": "user-c1"
+ },
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 9V74",
+  "service": "user",
+  "workers": 2,
+  "cpuset": null,
+  "wallSeconds": 723.4,
+  "mutants": 1298,
+  "noCoverage": 140,
+  "static": 56,
+  "status": {
+   "NoCoverage": 140,
+   "Survived": 305,
+   "Killed": 853
+  },
+  "testsPerMutant": 9.81,
+  "label": "user-c2"
+ },
+ {
+  "where": "GitHub-hosted ubuntu-latest, 4 vCPU",
+  "cpu": "AMD EPYC 7763",
+  "service": "user",
+  "workers": 4,
+  "cpuset": null,
+  "wallSeconds": 567.1,
+  "mutants": 1298,
+  "noCoverage": 140,
+  "static": 56,
+  "status": {
+   "NoCoverage": 140,
+   "Killed": 853,
+   "Survived": 305
+  },
+  "testsPerMutant": 9.71,
+  "label": "user-c4"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "factory",
+  "workers": 4,
+  "cpuset": "2,3,18,19",
+  "wallSeconds": 1807.5,
+  "mutants": 10105,
+  "noCoverage": 4648,
+  "static": 128,
+  "status": {
+   "NoCoverage": 4648,
+   "Survived": 1618,
+   "Killed": 3620,
+   "Timeout": 219
+  },
+  "testsPerMutant": 16.28,
+  "label": "factory-c4"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "asset",
+  "workers": 4,
+  "cpuset": "4,5,20,21",
+  "wallSeconds": 634.5,
+  "mutants": 1289,
+  "noCoverage": 49,
+  "static": 58,
+  "status": {
+   "NoCoverage": 49,
+   "Killed": 990,
+   "Survived": 247,
+   "Timeout": 3
+  },
+  "testsPerMutant": 13.32,
+  "label": "asset-c4"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "gateway",
+  "workers": 4,
+  "cpuset": "6,7,22,23",
+  "wallSeconds": 408.4,
+  "mutants": 816,
+  "noCoverage": 4,
+  "static": 133,
+  "status": {
+   "NoCoverage": 4,
+   "Killed": 657,
+   "Survived": 144,
+   "Timeout": 11
+  },
+  "testsPerMutant": 20.44,
+  "label": "gateway-c4"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "user",
+  "workers": 4,
+  "cpuset": "2,3,18,19",
+  "wallSeconds": 371.3,
+  "mutants": 1298,
+  "noCoverage": 140,
+  "static": 56,
+  "status": {
+   "NoCoverage": 140,
+   "Killed": 853,
+   "Survived": 305
+  },
+  "testsPerMutant": 9.74,
+  "label": "user-c4"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "user",
+  "workers": 4,
+  "cpuset": "10,11,26,27",
+  "wallSeconds": 430.4,
+  "mutants": 1298,
+  "noCoverage": 140,
+  "static": 56,
+  "status": {
+   "NoCoverage": 140,
+   "Killed": 853,
+   "Survived": 305
+  },
+  "testsPerMutant": 9.74,
+  "label": "user-c4-contended"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "user",
+  "workers": 4,
+  "cpuset": "2,3,18,19",
+  "wallSeconds": 360.1,
+  "mutants": 1298,
+  "noCoverage": 140,
+  "static": 56,
+  "status": {
+   "NoCoverage": 140,
+   "Killed": 853,
+   "Survived": 305
+  },
+  "testsPerMutant": 9.74,
+  "label": "user-c4-rerun"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "color-extractor",
+  "workers": 4,
+  "cpuset": "8,9,24,25",
+  "wallSeconds": 30.3,
+  "mutants": 548,
+  "noCoverage": 439,
+  "static": 84,
+  "status": {
+   "NoCoverage": 439,
+   "Killed": 22,
+   "Survived": 87
+  },
+  "testsPerMutant": 1.89,
+  "label": "color-extractor-c4"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "ingestor",
+  "workers": 4,
+  "cpuset": "8,9,24,25",
+  "wallSeconds": 68.4,
+  "mutants": 224,
+  "noCoverage": 6,
+  "static": 22,
+  "status": {
+   "NoCoverage": 6,
+   "Killed": 117,
+   "Survived": 101
+  },
+  "testsPerMutant": 8.69,
+  "label": "ingestor-c4"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "tags",
+  "workers": 4,
+  "cpuset": "8,9,24,25",
+  "wallSeconds": 16.0,
+  "mutants": 25,
+  "noCoverage": 0,
+  "static": 2,
+  "status": {
+   "Killed": 18,
+   "Survived": 5,
+   "Timeout": 2
+  },
+  "testsPerMutant": 7.12,
+  "label": "tags-c4"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "variant-generator",
+  "workers": 4,
+  "cpuset": "8,9,24,25",
+  "wallSeconds": 42.3,
+  "mutants": 155,
+  "noCoverage": 3,
+  "static": 41,
+  "status": {
+   "NoCoverage": 3,
+   "Killed": 94,
+   "Survived": 58
+  },
+  "testsPerMutant": 14.58,
+  "label": "variant-generator-c4"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "wallpaper",
+  "workers": 4,
+  "cpuset": "8,9,24,25",
+  "wallSeconds": 125.0,
+  "mutants": 214,
+  "noCoverage": 16,
+  "static": 9,
+  "status": {
+   "NoCoverage": 16,
+   "Killed": 149,
+   "Survived": 47,
+   "Timeout": 2
+  },
+  "testsPerMutant": 4.9,
+  "label": "wallpaper-c4"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "user",
+  "workers": 1,
+  "cpuset": "2",
+  "wallSeconds": 1142.7,
+  "mutants": 1298,
+  "noCoverage": 140,
+  "static": 56,
+  "status": {
+   "NoCoverage": 140,
+   "Killed": 853,
+   "Survived": 305
+  },
+  "testsPerMutant": 9.62,
+  "label": "user-c1"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "user",
+  "workers": 2,
+  "cpuset": "2,18",
+  "wallSeconds": 694.7,
+  "mutants": 1298,
+  "noCoverage": 140,
+  "static": 56,
+  "status": {
+   "NoCoverage": 140,
+   "Survived": 305,
+   "Killed": 853
+  },
+  "testsPerMutant": 9.84,
+  "label": "user-c2"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "user",
+  "workers": 8,
+  "cpuset": "2-5,18-21",
+  "wallSeconds": 194.0,
+  "mutants": 1298,
+  "noCoverage": 140,
+  "static": 56,
+  "status": {
+   "NoCoverage": 140,
+   "Killed": 853,
+   "Survived": 305
+  },
+  "testsPerMutant": 9.69,
+  "label": "user-c8"
+ },
+ {
+  "where": "local, taskset-pinned",
+  "cpu": "AMD Ryzen 9 9955HX",
+  "service": "user",
+  "workers": 16,
+  "cpuset": "2-9,18-25",
+  "wallSeconds": 121.0,
+  "mutants": 1298,
+  "noCoverage": 140,
+  "static": 56,
+  "status": {
+   "NoCoverage": 140,
+   "Killed": 853,
+   "Survived": 305
+  },
+  "testsPerMutant": 9.65,
+  "label": "user-c16"
+ }
+]

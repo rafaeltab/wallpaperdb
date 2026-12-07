@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { Effect } from 'effect';
 import { expect, it, vi } from 'vitest';
-import { T3RuntimeUnavailable, t3Planner } from '../src/adapters/t3/index.js';
+import { T3RuntimeUnavailable, plannerState, t3Planner } from '../src/adapters/t3/index.js';
 import { protocol } from './fixtures/setup.js';
 import type { PlanningInput } from '../src/capabilities/plan/index.js';
 import type { Status } from '../src/capabilities/job/index.js';
@@ -638,6 +638,11 @@ it('retires a launch the unavailable T3 runtime prevented and permits a fresh pr
       _tag: 'Unavailable',
     });
     expect(resolutions).toBe(1);
+    expect(await plannerState(config.stateDirectory).read()).toMatchObject({
+      phase: 'failed',
+      retired: true,
+      detail: 'T3 runtime unavailable (state-missing). No worker started.',
+    });
     available = true;
     expect(await Effect.runPromise(t3Planner(config).propose(input))).toEqual({
       selected: [],

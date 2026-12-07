@@ -194,7 +194,13 @@ export function t3CiRepair(
                   ? spawn.data.code
                   : undefined;
             if (code === undefined) throw cause;
-            await write(spawnFailed, { reason: 'Repair CLI could not start', code });
+            await write(spawnFailed, {
+              reason:
+                cause instanceof T3RuntimeUnavailable
+                  ? 'T3 runtime unavailable'
+                  : 'Repair CLI could not start',
+              code,
+            });
             return { outcome: stopped(checks), code };
           }
           return 'pending';

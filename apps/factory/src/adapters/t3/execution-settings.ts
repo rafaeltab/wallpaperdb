@@ -311,8 +311,7 @@ export async function observeExecutionSettings(
       }),
     })
     .parse(await mcpCall(config, 't3_thread_configure', { threadId }, signal));
-  const selected = (id: string) =>
-    result.modelSelection.options?.find((o) => o.id === id)?.value;
+  const selected = (id: string) => result.modelSelection.options?.find((o) => o.id === id)?.value;
   const text = (id: string) => {
     const value = selected(id);
     return typeof value === 'string' ? value : null;

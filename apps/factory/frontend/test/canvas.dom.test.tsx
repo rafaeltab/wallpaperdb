@@ -517,10 +517,7 @@ it('switches to Claude choices and saves the Claude provider with ultracode', as
   });
   const execution = within(screen.getByRole('group', { name: 'Execution settings' }));
   const provider = execution.getByRole<HTMLSelectElement>('combobox', { name: 'Provider' });
-  expect(Array.from(provider.options, (option) => option.textContent)).toEqual([
-    'Codex',
-    'Claude',
-  ]);
+  expect(Array.from(provider.options, (option) => option.textContent)).toEqual(['Codex', 'Claude']);
   expect(execution.queryByRole('combobox', { name: 'Ultracode' })).toBeNull();
   await user.selectOptions(provider, 'Claude');
   const model = execution.getByRole<HTMLInputElement>('combobox', { name: 'Model' });

@@ -10,13 +10,13 @@ import {
   type ExecutionProvider,
   type ExecutionSettings,
 } from '../../capabilities/job/index.js';
-import { command, executionSettingsSchema } from '../../platform/index.js';
+import { command, executionSettingsSchema, type Executable } from '../../platform/index.js';
 import type { PermissionObservations } from '../../capabilities/plan/index.js';
 import { mcpCall, mcpHttpStatus, MissingMcpAuthorization } from './questions.js';
 import type { T3Observations } from './observations.js';
 
 interface Configuration {
-  binary: string;
+  binary: Executable;
   project: string;
   projectId: string;
   mcpEndpoint?: string;

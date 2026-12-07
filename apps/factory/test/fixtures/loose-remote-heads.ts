@@ -1,13 +1,13 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import type { command } from '../../src/platform/index.js';
+import type { commands } from '../../src/platform/index.js';
 import { readLooseHead } from './protocol.js';
 
 export function reuseLooseRemoteHeads(
   repository: string,
   origin: string | undefined,
-  runCommand: typeof command
-): typeof command {
+  runCommand: typeof commands.run
+): typeof commands.run {
   if (!origin) return runCommand;
   const directories = [origin, join(origin, 'refs'), join(origin, 'refs', 'heads')];
   const verified = new Map<string, { head: string; stdout: string }>();

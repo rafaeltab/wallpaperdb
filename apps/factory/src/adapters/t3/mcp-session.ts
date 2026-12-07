@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { command } from '../../platform/index.js';
+import { command, type Executable } from '../../platform/index.js';
 
 /**
  * T3's CLI cannot issue an MCP client session with a full-access runtime ceiling; only its
@@ -63,7 +63,7 @@ const token = z.object({
 const capabilities = z.object({ structuredContent: z.object({ runtimeMode: z.string() }) });
 
 export function t3McpSessionIssuer(config: {
-  binary: string;
+  binary: Executable;
   project: string;
   endpoint: string;
   authBaseDir?: string;

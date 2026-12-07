@@ -15,7 +15,7 @@ import {
 } from '../../capabilities/plan/index.js';
 import { Unavailable, executionProvider } from '../../capabilities/job/index.js';
 import { plannerState } from './planner-state.js';
-import { command, proposedActionSchema } from '../../platform/index.js';
+import { command, proposedActionSchema, type Executable } from '../../platform/index.js';
 import { mcpCall } from './questions.js';
 class ModelDeadline extends Error {}
 type PlannerInput = Parameters<IPlanner['propose']>[0];
@@ -43,7 +43,7 @@ const proposalSchema = z
   })
   .strict();
 export function t3Planner(config: {
-  binary: string;
+  binary: Executable;
   project: string;
   projectId: string;
   stateDirectory: string;

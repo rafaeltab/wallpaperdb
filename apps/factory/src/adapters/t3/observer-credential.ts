@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, open, rename, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { command } from '../../platform/index.js';
+import { command, resolveExecutable, type Executable } from '../../platform/index.js';
 
 const session = z.object({
   sessionId: z.string().min(1),
@@ -11,9 +11,10 @@ const session = z.object({
   scopes: z.tuple([z.literal('orchestration:read')]),
   expiresAt: z.string().datetime(),
 });
-/** Host-side provisioning stays separate from the existing MCP-only credential. */
+/** Host-side provisioning stays separate from the existing MCP-only credential.
+ * A session records the binary that issued it; a T3 runtime change reissues it. */
 export function t3ObserverCredential(config: {
-  binary: string;
+  binary: Executable;
   project: string;
   directory: string;
   origin: string;
@@ -27,14 +28,9 @@ export function t3ObserverCredential(config: {
   let replacement = new AbortController();
   const file = join(config.directory, 'session');
   const location = config.authBaseDir ? ['--base-dir', config.authBaseDir] : [];
-  const revoke = async (id: string, signal?: AbortSignal) => {
+  const revoke = async (binary: string, id: string, signal?: AbortSignal) => {
     try {
-      await command(
-        config.binary,
-        ['auth', 'session', 'revoke', id, ...location],
-        config.project,
-        signal
-      );
+      await command(binary, ['auth', 'session', 'revoke', id, ...location], config.project, signal);
     } catch {
       config.report(new Error('Unable to revoke replaced T3 observer session'));
     }
@@ -43,7 +39,7 @@ export function t3ObserverCredential(config: {
     try {
       return session
         .extend({
-          binary: z.literal(config.binary),
+          binary: z.string(),
           origin: z.literal(config.origin),
           authBaseDir: z.literal(config.authBaseDir ?? ''),
         })
@@ -56,16 +52,29 @@ export function t3ObserverCredential(config: {
     await mkdir(config.directory, { recursive: true, mode: 0o700 });
     await chmod(config.directory, 0o700);
     const previous = await load();
-    if (!replace && previous && Date.parse(previous.expiresAt) - now() > 86400000) {
+    const reusable =
+      !replace && previous && Date.parse(previous.expiresAt) - now() > 86400000
+        ? previous
+        : undefined;
+    const reuse = async (stored: NonNullable<typeof reusable>) => {
       await chmod(file, 0o600);
-      return { token: previous.token, expiresAt: Date.parse(previous.expiresAt) };
+      return { token: stored.token, expiresAt: Date.parse(stored.expiresAt) };
+    };
+    let binary: string;
+    try {
+      binary = await resolveExecutable(config.binary, signal);
+    } catch (error) {
+      // A stored session needs no CLI. Keep observing while T3 restores its runtime.
+      if (reusable) return reuse(reusable);
+      throw error;
     }
+    if (reusable?.binary === binary) return reuse(reusable);
     let issued: z.infer<typeof session>;
     try {
       issued = session.parse(
         JSON.parse(
           await command(
-            config.binary,
+            binary,
             [
               'auth',
               'session',
@@ -95,7 +104,7 @@ export function t3ObserverCredential(config: {
         await descriptor.writeFile(
           JSON.stringify({
             ...issued,
-            binary: config.binary,
+            binary,
             origin: config.origin,
             authBaseDir: config.authBaseDir ?? '',
           })
@@ -113,10 +122,10 @@ export function t3ObserverCredential(config: {
       }
     } catch (error) {
       await rm(temporary, { force: true });
-      await revoke(issued.sessionId, signal);
+      await revoke(binary, issued.sessionId, signal);
       throw error;
     }
-    if (previous) await revoke(previous.sessionId, signal);
+    if (previous) await revoke(binary, previous.sessionId, signal);
     return { token: issued.token, expiresAt: Date.parse(issued.expiresAt) };
   };
   return (replace = false, signal?: AbortSignal) => {

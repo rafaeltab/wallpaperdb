@@ -33,6 +33,21 @@ async function runCommand(
 
 export const commands = { run: runCommand };
 
-export function command(...args: Parameters<typeof runCommand>) {
-  return commands.run(...args);
+/** A fixed executable path, or one resolved again for every invocation. */
+export type Executable = string | ((signal?: AbortSignal) => Promise<string>);
+
+export async function resolveExecutable(executable: Executable, signal?: AbortSignal) {
+  return typeof executable === 'string' ? executable : executable(signal);
+}
+
+export async function command(
+  executable: Executable,
+  args: readonly string[],
+  cwd: string,
+  signal?: AbortSignal,
+  environment?: NodeJS.ProcessEnv,
+  input?: string
+) {
+  const binary = await resolveExecutable(executable, signal);
+  return commands.run(binary, args, cwd, signal, environment, input);
 }

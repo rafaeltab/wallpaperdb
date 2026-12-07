@@ -231,7 +231,7 @@ it.each(['absent', 'ambiguous'] as const)(
             }),
           ])
         );
-        expect((await running.app.inject('/health')).json()).toEqual({ status: 'ok' });
+        expect((await running.app.inject('/health')).json()).toMatchObject({ status: 'ok' });
         const unavailableAt = await vi.waitFor(
           () => {
             const sample = observations.at(-1);

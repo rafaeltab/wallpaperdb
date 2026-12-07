@@ -359,6 +359,29 @@ it('launches recovery on Claude and keeps Claude settings for its fresh independ
   }
 });
 
+it('does not adopt a recovery thread bound to a different provider', async () => {
+  const f = await persistentFixture({
+    inProcess: true,
+    conflict: true,
+    restack: { outcome: 'SIMPLE', review: true, reportedProvider: 'claudeAgent' },
+    readExecution: async () => ({
+      model: 'gpt-6.2-sol',
+      effort: null,
+      mode: null,
+      permissionLevel: null,
+    }),
+  });
+  try {
+    await Effect.runPromise(f.issues.prepare?.(5) ?? Effect.void);
+    await Effect.runPromise(f.reopen().prepare?.(5) ?? Effect.void);
+    const calls = await f.host.calls();
+    expect(calls.filter((c) => c.args[1] === 't3_thread_launch')).toHaveLength(1);
+    expect(calls.some((c) => c.args[1] === 'send')).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
 it('includes the actual shared fenced TypeScript union in initial and review recovery instructions', async () => {
   const f = await persistentFixture({
     inProcess: true,

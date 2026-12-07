@@ -14,7 +14,7 @@ export const executionSettingsSchema = z
 
 export const observedExecutionSchema = z
   .object({
-    provider: z.string().optional(),
+    provider: z.enum(['codex', 'claudeAgent']).optional(),
     model: z.string(),
     effort: z.string().nullable(),
     serviceTier: z.string().nullable(),

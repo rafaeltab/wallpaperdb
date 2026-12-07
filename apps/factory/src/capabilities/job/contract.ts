@@ -49,7 +49,7 @@ export interface ExecutionSettings {
     | null;
 }
 export interface ObservedExecution {
-  readonly provider?: string;
+  readonly provider?: ExecutionProvider;
   readonly model: string;
   readonly effort: string | null;
   readonly serviceTier: string | null;

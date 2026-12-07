@@ -646,7 +646,7 @@ export async function runProtocol(
             projectId: 'project-id',
             title: flag('--title'),
             branch: flag('--branch'),
-            providerInstanceId: flag('--provider') || 'codex',
+            providerInstanceId: config.restack.reportedProvider ?? (flag('--provider') || 'codex'),
             model: flag('--model') || 'gpt-6.1-sol',
             options: args.includes('--execution-options')
               ? JSON.parse(flag('--execution-options'))
@@ -1573,7 +1573,7 @@ export async function runProtocol(
           settled:
             existsSync(join(config.directory, 'planner-settled')) &&
             readFileSync(join(config.directory, 'planner-settled'), 'utf8') === 'true',
-          providerInstanceId: providerInstanceId ?? 'codex',
+          providerInstanceId: config.planner.reportedProvider ?? providerInstanceId ?? 'codex',
           model: model ?? 'gpt-6.1-sol',
         },
         messages: [

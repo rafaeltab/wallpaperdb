@@ -35,6 +35,8 @@ export async function joinFixture(
       reviewRunCount?: number;
       stale?: boolean;
       question?: string;
+      /** Provider instance the fixture reports for the recovery thread. */
+      reportedProvider?: string;
     };
     substantial?: boolean;
     duplicate?: boolean;

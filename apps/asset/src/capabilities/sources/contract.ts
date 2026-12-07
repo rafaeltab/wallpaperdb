@@ -38,6 +38,32 @@ export interface RenditionRequest {
 export type RenditionRequestNormalization =
   | { readonly kind: 'valid'; readonly request: RenditionRequest }
   | { readonly kind: 'invalid'; readonly reason: string };
+/** One immutable deliverable representation. The strong ETag identifies the delivery
+ * revision, the selected Source and its actual bytes. */
+export interface Representation {
+  readonly sourceId: string;
+  readonly etag: string;
+  readonly mimeType: string;
+  readonly extension: string;
+  readonly byteLength: number;
+}
+/** `ifNoneMatch` carries opaque entity tags, already reduced for weak comparison. */
+export interface RenditionRead {
+  readonly bytes: boolean;
+  readonly ifNoneMatch?: '*' | readonly string[];
+}
+export type RenditionOutcome =
+  | { readonly kind: 'unavailable' }
+  | { readonly kind: 'unsupported' }
+  | { readonly kind: 'not-modified'; readonly representation: Representation }
+  | {
+      readonly kind: 'representation';
+      readonly representation: Representation;
+      readonly body?: {
+        readonly bytes: AsyncIterable<Uint8Array>;
+        readonly close: () => Effect.Effect<void>;
+      };
+    };
 export type SourceOperation = 'add' | 'replace-one' | 'replace-set';
 export interface CandidateIntent {
   readonly operation: SourceOperation;
@@ -204,6 +230,12 @@ export interface SourceUpload extends AsyncIterable<Uint8Array> {
   readonly cancel: () => void;
 }
 export interface SourcesPort {
+  /** Public delivery: current lifecycle and membership precede validators and byte reads. */
+  readonly deliver: (
+    assetId: string,
+    request: RenditionRequest,
+    read: RenditionRead
+  ) => Effect.Effect<RenditionOutcome, SourceFailure>;
   readonly selectDefault: (
     owner: Owner,
     assetId: string,

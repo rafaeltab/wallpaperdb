@@ -36,6 +36,7 @@ const sourceServices = Layer.merge(
     cancel: () => Effect.die('Documentation only'),
     accept: () => Effect.die('Documentation only'),
     original: () => Effect.die('Documentation only'),
+    deliver: () => Effect.die('Documentation only'),
   })
 );
 const inspectionServices = Layer.succeed(Inspection, {

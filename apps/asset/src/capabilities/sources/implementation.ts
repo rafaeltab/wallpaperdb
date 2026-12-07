@@ -17,6 +17,7 @@ import {
   type SourceStorePort,
 } from './contract.js';
 import { resolveSourceOperations, type SourcePolicy } from './policy.js';
+import { decideRendition } from './exact-rendition.js';
 const unavailable = { kind: 'unavailable' } as const;
 const nonterminal = (candidate: Candidate) =>
   !['accepted', 'rejected', 'cancelled'].includes(candidate.status);
@@ -243,6 +244,45 @@ export function sourcesLayer(configuration: {
       const storage = yield* SourceBytes;
       const inspection = yield* MandatoryInspection;
       const scope = yield* Effect.scope;
+      const lifetimeMs = operations.readLifetimeMs;
+      const protection = (readId: string, sourceId: string, startedAt: number) => ({
+        readId,
+        sourceId,
+        expiresAt: new Date(startedAt + lifetimeMs).toISOString(),
+      });
+      /** Opens recorded read-protected bytes, or yields undefined once the finite reservation
+       * expired. The reservation is released when the stream closes or opening fails. */
+      const openProtected = Effect.fnUntraced(function* (
+        readId: string,
+        assetId: string,
+        sourceId: string,
+        startedAt: number
+      ) {
+        const release = store.releaseRead(readId).pipe(
+          Effect.catch((error) =>
+            Effect.logError('Read protection release remains bounded by its recorded expiry', {
+              operation: error.operation,
+            })
+          )
+        );
+        const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
+        if (elapsed >= lifetimeMs) {
+          yield* release;
+          return undefined;
+        }
+        const opened = yield* storage
+          .read(sourceId, assetId, lifetimeMs - elapsed)
+          .pipe(Effect.onError(() => release));
+        if ((yield* Clock.currentTimeMillis) >= startedAt + lifetimeMs) {
+          yield* opened.close().pipe(Effect.ensuring(release));
+          return undefined;
+        }
+        yield* opened.closed.pipe(Effect.ensuring(release), Effect.forkIn(scope));
+        return {
+          bytes: opened.bytes,
+          close: () => opened.close().pipe(Effect.ensuring(release)),
+        };
+      });
       const modify = (
         owner: Owner,
         assetId: string,
@@ -633,7 +673,6 @@ export function sourcesLayer(configuration: {
         }),
         original: Effect.fn('asset.sources.original')(function* (owner, assetId, sourceId) {
           const readId = crypto.randomUUID();
-          const lifetimeMs = operations.readLifetimeMs;
           const startedAt = yield* Clock.currentTimeMillis;
           const facts = yield* store.transact(assetId, null, (state) => {
             const facts = owns(owner, state)
@@ -642,44 +681,38 @@ export function sourcesLayer(configuration: {
             return {
               state,
               result: facts,
-              ...(facts
+              ...(facts ? { readProtection: protection(readId, sourceId, startedAt) } : {}),
+            };
+          });
+          if (!facts) return unavailable;
+          const body = yield* openProtected(readId, assetId, sourceId, startedAt);
+          return body ? { kind: 'original' as const, facts, ...body } : unavailable;
+        }),
+        deliver: Effect.fn('asset.sources.deliver')(function* (assetId, request, read) {
+          const readId = crypto.randomUUID();
+          const startedAt = yield* Clock.currentTimeMillis;
+          const decision = yield* store.transact(assetId, null, (state) => {
+            const decision = decideRendition(state, request, read.ifNoneMatch);
+            return {
+              state,
+              result: decision,
+              ...(read.bytes && decision.kind === 'representation'
                 ? {
-                    readProtection: {
-                      readId,
-                      sourceId,
-                      expiresAt: new Date(startedAt + lifetimeMs).toISOString(),
-                    },
+                    readProtection: protection(readId, decision.representation.sourceId, startedAt),
                   }
                 : {}),
             };
           });
-          if (!facts) return unavailable;
-          const release = store.releaseRead(readId).pipe(
-            Effect.catch((error) =>
-              Effect.logError('Read protection release remains bounded by its recorded expiry', {
-                operation: error.operation,
-              })
-            )
+          if (decision.kind !== 'representation' || !read.bytes) return decision;
+          const body = yield* openProtected(
+            readId,
+            assetId,
+            decision.representation.sourceId,
+            startedAt
           );
-          const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
-          if (elapsed >= lifetimeMs) {
-            yield* release;
-            return unavailable;
-          }
-          const opened = yield* storage
-            .read(sourceId, assetId, Math.min(lifetimeMs, lifetimeMs - elapsed))
-            .pipe(Effect.onError(() => release));
-          if ((yield* Clock.currentTimeMillis) >= startedAt + lifetimeMs) {
-            yield* opened.close().pipe(Effect.ensuring(release));
-            return unavailable;
-          }
-          yield* opened.closed.pipe(Effect.ensuring(release), Effect.forkIn(scope));
-          return {
-            kind: 'original' as const,
-            facts,
-            bytes: opened.bytes,
-            close: () => opened.close().pipe(Effect.ensuring(release)),
-          };
+          if (!body)
+            return yield* new SourceFailure({ operation: 'deliver', cause: 'read-expired' });
+          return { ...decision, body };
         }),
       });
     })

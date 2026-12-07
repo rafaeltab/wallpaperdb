@@ -948,7 +948,7 @@ export const SchedulerLive = Layer.effect(
             command.execution &&
             (!executionConfiguration ||
               !supportsExecutionSettings(
-                yield* executionConfiguration.catalog(command.execution.model),
+                yield* executionConfiguration.catalog(command.execution),
                 command.execution
               ))
           )

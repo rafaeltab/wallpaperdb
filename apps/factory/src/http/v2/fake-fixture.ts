@@ -410,11 +410,42 @@ export function fakeFixture(cursor: string, at: string): FactoryV2Snapshot {
         id: 'factory:demo',
         execution: { model: 'gpt-6.1-sol', effort: null, mode: null, permissionLevel: null },
         executionCatalog: {
-          models: [
-            { id: 'gpt-6.1-sol', efforts: ['low', 'medium', 'high'], modes: ['standard', 'fast'] },
-            { id: 'gpt-6.2-sol', efforts: ['low', 'medium', 'high'], modes: ['standard', 'fast'] },
+          providers: [
+            {
+              id: 'codex',
+              models: [
+                {
+                  id: 'gpt-6.1-sol',
+                  efforts: ['low', 'medium', 'high'],
+                  modes: ['standard', 'fast'],
+                },
+                {
+                  id: 'gpt-6.2-sol',
+                  efforts: ['low', 'medium', 'high'],
+                  modes: ['standard', 'fast'],
+                },
+              ],
+              permissionLevels: ['approval-required', 'auto-accept-edits', 'auto', 'full-access'],
+            },
+            {
+              id: 'claudeAgent',
+              models: [
+                {
+                  id: 'claude-opus-5-5',
+                  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+                  modes: ['standard', 'fast'],
+                  ultracode: true,
+                },
+                {
+                  id: 'claude-sonnet-5-5',
+                  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+                  modes: [],
+                  ultracode: true,
+                },
+              ],
+              permissionLevels: ['approval-required', 'auto-accept-edits', 'auto', 'full-access'],
+            },
           ],
-          permissionLevels: ['approval-required', 'auto-accept-edits', 'auto', 'full-access'],
         },
         planning: {
           maximumAttempts: 3,

@@ -50,8 +50,14 @@ export type { AgentResponse } from './contract.js';
 
 export { AgentReconciliationPolicy, defaultAgentReconciliationLimit } from './contract.js';
 export { ExecutionConfiguration, legacyExecutionSettings } from './contract.js';
-export type { ExecutionSettings, ExecutionCatalog, ObservedExecution } from './contract.js';
-export { supportsExecutionSettings } from './settings.js';
+export type {
+  ExecutionSettings,
+  ExecutionCatalog,
+  ExecutionProvider,
+  ExecutionProviderCatalog,
+  ObservedExecution,
+} from './contract.js';
+export { executionProvider, supportsExecutionSettings } from './settings.js';
 
 export { answerRunCurrent } from './stages.js';
 

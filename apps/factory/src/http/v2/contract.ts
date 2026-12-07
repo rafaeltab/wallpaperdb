@@ -241,12 +241,7 @@ export interface Thread extends Entity<ThreadId> {
 export interface Job extends Entity<JobId> {
   readonly observedModel?: string;
   readonly executionSettings?: ExecutionSettings;
-  readonly observedExecution?: {
-    readonly model: string;
-    readonly effort: string | null;
-    readonly serviceTier: string | null;
-    readonly permissionLevel: string;
-  };
+  readonly observedExecution?: ObservedExecution;
   readonly lastAcceptedDelivery?: {
     readonly stage: 'implementation' | 'review' | 'publication' | 'babysitting' | 'ci';
     readonly index: number;
@@ -388,10 +383,14 @@ export interface AutomaticModelDeadlineFailure {
   readonly threadId: ThreadId | null;
   readonly runId: string | null;
 }
+export type ExecutionProvider = 'codex' | 'claudeAgent';
 export interface ExecutionSettings {
+  /** Absent means Codex. */
+  readonly provider?: ExecutionProvider;
   readonly model: string;
   readonly effort: string | null;
   readonly mode: 'standard' | 'fast' | null;
+  readonly ultracode?: boolean | null;
   readonly permissionLevel:
     | 'approval-required'
     | 'auto-accept-edits'
@@ -399,13 +398,27 @@ export interface ExecutionSettings {
     | 'full-access'
     | null;
 }
+export interface ObservedExecution {
+  readonly provider?: string;
+  readonly model: string;
+  readonly effort: string | null;
+  readonly serviceTier: string | null;
+  readonly fastMode?: boolean | null;
+  readonly ultracode?: boolean | null;
+  readonly permissionLevel: string;
+}
+/** Available providers only. */
 export interface ExecutionCatalog {
-  readonly models: readonly {
-    readonly id: string;
-    readonly efforts: readonly string[];
-    readonly modes: readonly ('standard' | 'fast')[];
+  readonly providers: readonly {
+    readonly id: ExecutionProvider;
+    readonly models: readonly {
+      readonly id: string;
+      readonly efforts: readonly string[];
+      readonly modes: readonly ('standard' | 'fast')[];
+      readonly ultracode?: boolean;
+    }[];
+    readonly permissionLevels: readonly Exclude<ExecutionSettings['permissionLevel'], null>[];
   }[];
-  readonly permissionLevels: readonly Exclude<ExecutionSettings['permissionLevel'], null>[];
 }
 interface StartupPermissionReport {
   readonly automationBlocked: boolean;
@@ -457,12 +470,7 @@ export interface Action extends Entity<ActionId> {
 
 export interface PlanAttempt extends Entity<EntityId<'plan'>> {
   readonly executionSettings?: ExecutionSettings;
-  readonly observedExecution?: {
-    readonly model: string;
-    readonly effort: string | null;
-    readonly serviceTier: string | null;
-    readonly permissionLevel: string;
-  };
+  readonly observedExecution?: ObservedExecution;
   readonly startedAt: Timestamp;
   /** Model deadline, null until durable model handoff; not a discovery/freshness deadline. */
   readonly deadline: Timestamp | null;

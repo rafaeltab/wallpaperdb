@@ -4,7 +4,11 @@ import {
   retainedExecution,
   executionInstructions,
 } from './execution-settings.js';
-import type { AgentResponse, ExecutionSettings } from '../../capabilities/job/index.js';
+import {
+  executionProvider,
+  type AgentResponse,
+  type ExecutionSettings,
+} from '../../capabilities/job/index.js';
 import { z } from 'zod';
 import { Effect } from 'effect';
 import type { RecoveryPorts } from '../../capabilities/restack/index.js';
@@ -146,14 +150,15 @@ export function t3Restacker(
       throw cause;
     }
     const observed = detail.parse(value);
+    const execution = await executionSettings();
     const binding = z
       .object({
         threadId: z.literal(matches[0].threadId),
         projectId: z.literal(config.projectId),
         title: z.literal(title),
         branch: z.literal(branch),
-        providerInstanceId: z.literal('codex'),
-        model: z.literal((await executionSettings())?.model ?? 'gpt-6.1-sol'),
+        providerInstanceId: z.literal(executionProvider(execution)),
+        model: z.literal(execution?.model ?? 'gpt-6.1-sol'),
         worktreePath: z
           .string()
           .min(1)

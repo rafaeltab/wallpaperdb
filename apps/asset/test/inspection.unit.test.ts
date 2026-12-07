@@ -1,0 +1,366 @@
+import { Effect, Layer, ManagedRuntime } from 'effect';
+import { describe, expect, it } from 'vitest';
+import {
+  Inspection,
+  InspectionFailure,
+  InspectionStore,
+  SupplementaryInspector,
+  inspectionLayer,
+  type InspectedAsset,
+  type InspectionOutcome,
+  type InspectionStorePort,
+  type InspectionWork,
+  type SupplementaryFacts,
+} from '../src/capabilities/inspection/index.js';
+import type { SourceFacts } from '../src/capabilities/sources/index.js';
+
+const jpeg = (width: number, height: number): SourceFacts => ({
+  model: 'sdr-jpeg',
+  mimeType: 'image/jpeg',
+  width,
+  height,
+  byteLength: 100,
+  digest: 'a'.repeat(64),
+  hasAlpha: false,
+  orientation: 1,
+});
+const complete: SupplementaryFacts = {
+  range: 'sdr',
+  gamut: 'srgb',
+  depth: { kind: 'single', bits: 8 },
+  alpha: 'opaque',
+};
+const unknown: SupplementaryFacts = { range: null, gamut: null, depth: null, alpha: null };
+
+function harness(
+  described: InspectedAsset | null,
+  overrides: Partial<InspectionStorePort> = {},
+  inspect: (work: InspectionWork) => Effect.Effect<InspectionOutcome, InspectionFailure> = () =>
+    Effect.succeed({ kind: 'inspected', facts: complete })
+) {
+  const effects: string[] = [];
+  const store: InspectionStorePort = {
+    describe: () => Effect.succeed(described),
+    claim: () => Effect.succeed([]),
+    completed: (work, outcome) =>
+      Effect.sync(() => {
+        effects.push(`completed:${work.sourceId}:${outcome.kind}`);
+      }),
+    failed: (work) =>
+      Effect.sync(() => {
+        effects.push(`failed:${work.sourceId}`);
+      }),
+    pendingAlerts: () => Effect.succeed([]),
+    alerted: () => Effect.void,
+    recover: () => Effect.succeed(false),
+    ...overrides,
+  };
+  const runtime = ManagedRuntime.make(
+    inspectionLayer.pipe(
+      Layer.provide(
+        Layer.merge(
+          Layer.succeed(InspectionStore, store),
+          Layer.succeed(SupplementaryInspector, { inspect })
+        )
+      )
+    )
+  );
+  return {
+    effects,
+    run: <A>(f: (inspection: Inspection['Service']) => Effect.Effect<A, InspectionFailure>) =>
+      runtime
+        .runPromise(
+          Effect.gen(function* () {
+            return yield* f(yield* Inspection);
+          })
+        )
+        .finally(() => runtime.dispose()),
+  };
+}
+const asset = (
+  sources: InspectedAsset['sources'],
+  deliveryRevision = '1',
+  defaultSourceId: string | null = sources[0]?.sourceId ?? null
+): InspectedAsset => ({ assetId: 'asset_1', deliveryRevision, defaultSourceId, sources });
+
+describe('byte-free capability reads', () => {
+  it('returns the canonical revision 0 snapshot for an empty nonterminal Asset', async () => {
+    const result = await harness(asset([], '0')).run((i) => i.capabilities('asset_1'));
+    expect(result).toEqual({
+      kind: 'capabilities',
+      snapshot: {
+        assetId: 'asset_1',
+        revision: '0',
+        terminal: false,
+        nativeCoverage: [],
+        limits: [],
+        capabilities: [],
+      },
+    });
+  });
+
+  it('describes the first accepted Source at its positive delivery revision before inspection', async () => {
+    const result = await harness(
+      asset([
+        {
+          sourceId: 'source_1',
+          facts: jpeg(3840, 2160),
+          inspection: { status: 'pending', facts: null },
+        },
+      ])
+    ).run((i) => i.capabilities('asset_1'));
+    expect(result).toEqual({
+      kind: 'capabilities',
+      snapshot: {
+        assetId: 'asset_1',
+        revision: '1',
+        terminal: false,
+        nativeCoverage: [{ width: 3840, height: 2160 }],
+        limits: [],
+        capabilities: [
+          {
+            kind: 'original-only',
+            format: 'jpg',
+            motion: 'static',
+            range: null,
+            gamut: null,
+            depth: null,
+            alpha: 'opaque',
+            coverage: [{ nativeIndex: 0, limitsIndex: null }],
+          },
+        ],
+      },
+    });
+  });
+
+  it('groups equal joint facts, deduplicates native sizes and keeps a failed Default from hiding others', async () => {
+    const animated: SourceFacts = {
+      ...jpeg(512, 512),
+      model: 'animated-sdr-webp',
+      mimeType: 'image/webp',
+      hasAlpha: true,
+      animation: { frames: 2, loop: 0, delaysMs: [10, 10] },
+    };
+    const result = await harness(
+      asset([
+        {
+          sourceId: 'source_d',
+          facts: jpeg(1920, 1080),
+          inspection: { status: 'failed', facts: null },
+        },
+        {
+          sourceId: 'source_b',
+          facts: jpeg(3840, 2160),
+          inspection: { status: 'inspected', facts: complete },
+        },
+        {
+          sourceId: 'source_c',
+          facts: jpeg(1920, 1080),
+          inspection: { status: 'inspected', facts: complete },
+        },
+        {
+          sourceId: 'source_a',
+          facts: animated,
+          inspection: { status: 'inspected', facts: { ...complete, alpha: 'binary' } },
+        },
+      ])
+    ).run((i) => i.capabilities('asset_1'));
+    if (result.kind !== 'capabilities') throw new Error('Expected capabilities');
+    expect(result.snapshot.nativeCoverage).toEqual([
+      { width: 512, height: 512 },
+      { width: 1920, height: 1080 },
+      { width: 3840, height: 2160 },
+    ]);
+    expect(result.snapshot.capabilities).toEqual([
+      {
+        kind: 'original-only',
+        format: 'jpg',
+        motion: 'static',
+        range: null,
+        gamut: null,
+        depth: null,
+        alpha: 'opaque',
+        coverage: [{ nativeIndex: 1, limitsIndex: null }],
+      },
+      {
+        kind: 'original-only',
+        format: 'jpg',
+        motion: 'static',
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+        coverage: [
+          { nativeIndex: 1, limitsIndex: null },
+          { nativeIndex: 2, limitsIndex: null },
+        ],
+      },
+      {
+        kind: 'original-only',
+        format: 'webp',
+        motion: 'animated',
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'binary',
+        coverage: [{ nativeIndex: 0, limitsIndex: null }],
+      },
+    ]);
+  });
+
+  it('treats unknown, deleted and unavailable Assets as lifecycle unavailability', async () => {
+    expect(await harness(null).run((i) => i.capabilities('asset_1'))).toEqual({
+      kind: 'unavailable',
+    });
+    expect(await harness(null).run((i) => i.metadata('asset_1'))).toEqual({ kind: 'unavailable' });
+    expect(await harness(asset([], '0')).run((i) => i.metadata('asset_1'))).toEqual({
+      kind: 'unavailable',
+    });
+  });
+});
+
+describe('byte-free Default metadata', () => {
+  const only = (
+    inspection: InspectedAsset['sources'][number]['inspection'],
+    facts = jpeg(4000, 3000)
+  ) => asset([{ sourceId: 'source_1', facts, inspection }], '2');
+
+  it('reports pending inspection with a bounded truthful retry hint', async () => {
+    const soon = new Date(Date.now() + 9_200).toISOString();
+    expect(
+      await harness(only({ status: 'pending', retryAt: soon, facts: null })).run((i) =>
+        i.metadata('asset_1')
+      )
+    ).toEqual({ kind: 'pending', retryAfterSeconds: 10 });
+    const overdue = new Date(Date.now() - 60_000).toISOString();
+    expect(
+      await harness(only({ status: 'pending', retryAt: overdue, facts: null })).run((i) =>
+        i.metadata('asset_1')
+      )
+    ).toEqual({ kind: 'pending', retryAfterSeconds: 1 });
+    const distant = new Date(Date.now() + 3_600_000).toISOString();
+    expect(
+      await harness(only({ status: 'pending', retryAt: distant, facts: null })).run((i) =>
+        i.metadata('asset_1')
+      )
+    ).toEqual({ kind: 'pending', retryAfterSeconds: 30 });
+    expect(
+      await harness(only({ status: 'pending', facts: null })).run((i) => i.metadata('asset_1'))
+    ).toEqual({ kind: 'pending', retryAfterSeconds: 1 });
+  });
+
+  it('distinguishes terminal uninspectable Sources from exhausted technical inspection', async () => {
+    expect(
+      await harness(only({ status: 'uninspectable', facts: null })).run((i) =>
+        i.metadata('asset_1')
+      )
+    ).toEqual({ kind: 'uninspectable' });
+    expect(
+      await harness(only({ status: 'failed', facts: null })).run((i) => i.metadata('asset_1'))
+    ).toEqual({ kind: 'failed' });
+  });
+
+  it('returns ready reference facts and current capabilities after complete inspection', async () => {
+    const result = await harness(only({ status: 'inspected', facts: complete })).run((i) =>
+      i.metadata('asset_1')
+    );
+    if (result.kind !== 'metadata') throw new Error('Expected metadata');
+    expect(result.metadata).toEqual({
+      assetId: 'asset_1',
+      revision: '2',
+      readiness: 'ready',
+      width: 4000,
+      height: 3000,
+      format: 'jpg',
+      motion: 'static',
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'opaque',
+      capabilities: expect.objectContaining({
+        revision: '2',
+        nativeCoverage: [{ width: 4000, height: 3000 }],
+      }),
+    });
+  });
+
+  it('returns explicit unknowns as original-only readiness and keeps verified intake facts', async () => {
+    const result = await harness(
+      only({ status: 'inspected', facts: unknown }, { ...jpeg(4000, 3000), hasAlpha: true })
+    ).run((i) => i.metadata('asset_1'));
+    if (result.kind !== 'metadata') throw new Error('Expected metadata');
+    expect(result.metadata).toMatchObject({
+      readiness: 'original-only',
+      format: 'jpg',
+      motion: 'static',
+      range: null,
+      gamut: null,
+      depth: null,
+      alpha: null,
+    });
+  });
+
+  it('keeps prior usable facts during reinspection and after a later failure', async () => {
+    for (const status of ['pending', 'failed', 'uninspectable'] as const) {
+      const result = await harness(only({ status, facts: complete })).run((i) =>
+        i.metadata('asset_1')
+      );
+      expect(result).toMatchObject({ kind: 'metadata', metadata: { readiness: 'ready' } });
+    }
+  });
+
+  it('uses the Default Source rather than another ready Source', async () => {
+    const result = await harness(
+      asset(
+        [
+          {
+            sourceId: 'source_ready',
+            facts: jpeg(800, 600),
+            inspection: { status: 'inspected', facts: complete },
+          },
+          {
+            sourceId: 'source_default',
+            facts: jpeg(4000, 3000),
+            inspection: { status: 'failed', facts: null },
+          },
+        ],
+        '3',
+        'source_default'
+      )
+    ).run((i) => i.metadata('asset_1'));
+    expect(result).toEqual({ kind: 'failed' });
+  });
+});
+
+describe('asynchronous supplementary inspection', () => {
+  const work = (sourceId: string): InspectionWork => ({
+    id: `inspection:${sourceId}`,
+    assetId: 'asset_1',
+    sourceId,
+    facts: jpeg(100, 100),
+    leaseId: `lease-${sourceId}`,
+    attempts: 1,
+  });
+
+  it('persists facts and terminal outcomes and leaves technical failures durably retryable', async () => {
+    const h = harness(
+      null,
+      {
+        claim: (limit) =>
+          Effect.succeed([work('ready'), work('unsupported'), work('broken')].slice(0, limit)),
+      },
+      (claimed) =>
+        claimed.sourceId === 'ready'
+          ? Effect.succeed({ kind: 'inspected', facts: complete })
+          : claimed.sourceId === 'unsupported'
+            ? Effect.succeed({ kind: 'uninspectable' })
+            : Effect.fail(new InspectionFailure({ operation: 'inspect', cause: null }))
+    );
+    expect(await h.run((i) => i.run(5))).toEqual({ completed: 2, failed: 1 });
+    expect(h.effects).toEqual([
+      'completed:ready:inspected',
+      'completed:unsupported:uninspectable',
+      'failed:broken',
+    ]);
+  });
+});

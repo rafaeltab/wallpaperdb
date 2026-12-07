@@ -45,7 +45,11 @@ try {
     const wide = metadata.depth === 'ushort';
     const coverage = alphaCoverage(wide ? 65535 : 255);
     // Streams every decoded frame's alpha samples without retaining the image.
-    const decoded = sharp(bytes, options)
+    // Raw ushort output alone reduces samples to 8 bits first; keep the stored 16-bit space.
+    const source = sharp(bytes, options);
+    const decoded = (
+      wide ? source.toColourspace(String(metadata.space) === 'grey16' ? 'grey16' : 'rgb16') : source
+    )
       .extractChannel((metadata.channels - 1) as 0 | 1 | 2 | 3)
       .raw(wide ? { depth: 'ushort' } : {});
     for await (const chunk of decoded) coverage.add(chunk);

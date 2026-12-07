@@ -150,6 +150,15 @@ describe('native supplementary inspection', () => {
       expect(await inspect(r, await work('binary-webp', binary, 'image/webp'))).toMatchObject({
         facts: { alpha: 'binary', depth: { kind: 'single', bits: 8 } },
       });
+      for (const [name, alpha, expected] of [
+        ['opaque16', () => 255, 'opaque'],
+        ['binary16', (index: number) => (index % 2 ? 255 : 0), 'binary'],
+      ] as const) {
+        const wide = await rgba(16, 16, alpha).toColourspace('rgb16').png().toBuffer();
+        expect(await inspect(r, await work(name, wide, 'image/png'))).toMatchObject({
+          facts: { alpha: expected, depth: { kind: 'single', bits: 16 } },
+        });
+      }
       const opaqueAlpha = await rgba(16, 16, () => 255)
         .png()
         .toBuffer();

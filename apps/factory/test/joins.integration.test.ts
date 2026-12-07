@@ -1178,7 +1178,7 @@ it('retains generic recovery guidance when a pending question has no bound activ
         question: 'Open recovery thread to answer the pending question',
       }),
     ]);
-    await rename(f.host.mcp.mcpAuthorizationFile, `${f.host.mcp.mcpAuthorizationFile}.offline`);
+    await rename(f.host.authorizationFile, `${f.host.authorizationFile}.offline`);
     await expect(Effect.runPromise(f.reopen().reconcile?.() ?? Effect.void)).rejects.toMatchObject({
       _tag: 'Unavailable',
     });

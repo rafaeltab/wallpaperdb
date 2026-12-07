@@ -15,3 +15,15 @@ export { t3PermissionObservations } from './execution-settings.js';
 export { t3RebaseResolver } from './managed-conflict.js';
 
 export { t3CiRepair } from './ci-repair.js';
+
+export {
+  fileMcpAuthorization,
+  managedMcpAuthorization,
+  type McpAuthorization,
+  type McpAuthenticationHealth,
+} from './mcp-credential.js';
+export {
+  t3McpSessionIssuer,
+  McpSessionIssueFailed,
+  type McpSessionIssuer,
+} from './mcp-session.js';

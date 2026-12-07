@@ -1,3 +1,4 @@
+import { fileMcpAuthorization } from '../../src/adapters/t3/index.js';
 import { mkdtemp, mkdir, writeFile, chmod, readFile, rm, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -114,7 +115,11 @@ export async function protocol(
         throw new Error(`Controlled GitHub protocol exited ${code}: ${errors.join('\n')}`);
       return JSON.parse(output.join('\n'));
     },
-    mcp: { mcpEndpoint: 'http://controlled.invalid/mcp', mcpAuthorizationFile: authorizationFile },
+    authorizationFile,
+    mcp: {
+      mcpEndpoint: 'http://controlled.invalid/mcp',
+      mcpAuthorization: fileMcpAuthorization(authorizationFile),
+    },
     mcpEnvironment: {
       FACTORY_T3_MCP_ENDPOINT: 'http://controlled.invalid/mcp',
       FACTORY_T3_MCP_AUTHORIZATION_FILE: authorizationFile,

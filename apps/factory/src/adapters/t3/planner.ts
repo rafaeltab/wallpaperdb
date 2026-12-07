@@ -1,3 +1,4 @@
+import type { McpAuthorization } from './mcp-credential.js';
 import { prepareExecution, observeExecutionSettings } from './execution-settings.js';
 import type { ExecutionSettings } from '../../capabilities/job/index.js';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -48,7 +49,7 @@ export function t3Planner(config: {
   stateDirectory: string;
   readExecution?: () => Promise<ExecutionSettings | undefined>;
   mcpEndpoint?: string;
-  mcpAuthorizationFile?: string;
+  mcpAuthorization?: McpAuthorization;
   automaticPolicy?: {
     mayLaunch(): Promise<boolean>;
     failed(failure: AutomaticDeadlineFailure): Promise<void>;

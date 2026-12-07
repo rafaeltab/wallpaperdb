@@ -25,7 +25,7 @@ export async function readLatestRun(
   if (!latestRunId) return undefined;
   if (config.observations)
     return latestRunOrdinal == null ? undefined : { id: latestRunId, ordinal: latestRunOrdinal };
-  if (!config.mcpEndpoint || !config.mcpAuthorizationFile) return undefined;
+  if (!config.mcpEndpoint || !config.mcpAuthorization) return undefined;
 
   // The CLI summary carries the thread's run count; MCP carries the per-run ordinal.
   const recent = async (runLimit: number) => {

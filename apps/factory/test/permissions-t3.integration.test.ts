@@ -4,7 +4,7 @@ import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { t3PermissionObservations } from '../src/adapters/t3/index.js';
+import { fileMcpAuthorization, t3PermissionObservations } from '../src/adapters/t3/index.js';
 import { protocol } from './fixtures/setup.js';
 
 it('uses the configured T3 MCP credential and distinguishes auth rejection from an outage', async () => {
@@ -63,7 +63,7 @@ it('reports a missing T3 MCP authorization file as missing permission', async ()
           ...host.mcp,
           project: host.repository,
           binary: host.binary,
-          mcpAuthorizationFile: join(host.directory, 'missing-authorization'),
+          mcpAuthorization: fileMcpAuthorization(join(host.directory, 'missing-authorization')),
         })
       )
     ).toEqual({ 't3-orchestration': 'missing' });
@@ -115,7 +115,7 @@ it('reports an invalid authorization file without waiting on a pipe writer', asy
           project: host.repository,
           binary: host.binary,
           mcpEndpoint: host.mcp.mcpEndpoint,
-          mcpAuthorizationFile: pipe,
+          mcpAuthorization: fileMcpAuthorization(pipe),
         })
       )
     ).toEqual({ 't3-orchestration': 'missing' });

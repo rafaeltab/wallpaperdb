@@ -1,3 +1,4 @@
+import type { McpAuthorization } from './mcp-credential.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { Unavailable } from '../../capabilities/job/index.js';
@@ -29,7 +30,7 @@ export function t3Metadata(config: {
   project: string;
   projectId: string;
   mcpEndpoint?: string;
-  mcpAuthorizationFile?: string;
+  mcpAuthorization?: McpAuthorization;
 }): ThreadSource {
   return {
     read: () =>

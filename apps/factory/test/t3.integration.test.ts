@@ -1,6 +1,10 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { t3Execution, t3ExecutionConfiguration } from '../src/adapters/t3/index.js';
+import {
+  fileMcpAuthorization,
+  t3Execution,
+  t3ExecutionConfiguration,
+} from '../src/adapters/t3/index.js';
 import type { Intent } from '../src/capabilities/job/index.js';
 import { protocol } from './fixtures/setup.js';
 import { requireFixture } from './fixtures/required.js';
@@ -674,7 +678,7 @@ it('reads current structured questions, excluding historical and inherited quest
       project: host.repository,
       projectId: 'project-id',
       mcpEndpoint: 'http://127.0.0.1:1/mcp',
-      mcpAuthorizationFile: authorizationFile,
+      mcpAuthorization: fileMcpAuthorization(authorizationFile),
     });
     const intent: Intent = {
       id: 'questions',
@@ -794,7 +798,7 @@ async function questionProtocol(
       project: host.repository,
       projectId: 'project-id',
       mcpEndpoint: 'http://127.0.0.1:1/mcp',
-      mcpAuthorizationFile: authorization,
+      mcpAuthorization: fileMcpAuthorization(authorization),
     });
     const intent: Intent = {
       id: 'protocol',

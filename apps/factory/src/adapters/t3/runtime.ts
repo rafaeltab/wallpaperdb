@@ -76,7 +76,7 @@ export function t3Runtime(config: {
     try {
       text = await readFile(statePath, 'utf8');
     } catch (cause) {
-      const missing = (cause as NodeJS.ErrnoException).code === 'ENOENT';
+      const missing = z.object({ code: z.literal('ENOENT') }).safeParse(cause).success;
       throw new T3RuntimeUnavailable(missing ? 'state-missing' : 'state-unreadable', statePath, {
         cause,
       });

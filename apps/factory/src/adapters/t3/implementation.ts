@@ -9,6 +9,7 @@ import {
   type Observation,
   type StageRequest,
   Unavailable,
+  executionProvider,
 } from '../../capabilities/job/index.js';
 import { command } from '../../platform/index.js';
 import { factoryCiInstructions, receiptInstructions, stageExecution } from './stages.js';
@@ -287,7 +288,7 @@ async function observeIdentifiedThread(
   const binding = z
     .object({
       title: z.string().refine((value) => matchesTitle(value, intent)),
-      providerInstanceId: z.literal('codex'),
+      providerInstanceId: z.literal(executionProvider(intent.execution)),
       model: z.literal(intent.execution?.model ?? 'gpt-6.1-sol'),
       branch: z.literal(intent.branch),
       worktreePath: z
@@ -351,7 +352,7 @@ async function observeVerifiedThread(
     ...checkout,
     model: thread.model,
     observedExecution: intent.execution
-      ? await observeExecutionSettings(config, thread.threadId, signal)
+      ? await observeExecutionSettings(config, thread.threadId, intent.execution, signal)
       : undefined,
   };
 }

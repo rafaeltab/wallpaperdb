@@ -12,7 +12,7 @@ import {
   type IPlanner,
   type AutomaticDeadlineFailure,
 } from '../../capabilities/plan/index.js';
-import { Unavailable } from '../../capabilities/job/index.js';
+import { Unavailable, executionProvider } from '../../capabilities/job/index.js';
 import { plannerState } from './planner-state.js';
 import { command, proposedActionSchema } from '../../platform/index.js';
 import { mcpCall } from './questions.js';
@@ -113,7 +113,7 @@ export function t3Planner(config: {
           latestRunId: z.string().min(1),
           status: z.string(),
           settled: z.boolean().optional(),
-          providerInstanceId: z.literal('codex'),
+          providerInstanceId: z.literal(executionProvider(execution)),
           model: z.literal(execution?.model ?? 'gpt-6.1-sol'),
         }),
         messages: z.array(
@@ -125,7 +125,7 @@ export function t3Planner(config: {
     return {
       ...detail,
       observedExecution: execution
-        ? await observeExecutionSettings(config, run.threadId, signal)
+        ? await observeExecutionSettings(config, run.threadId, execution, signal)
         : undefined,
     };
   };

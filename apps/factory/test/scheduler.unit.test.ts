@@ -273,12 +273,17 @@ function fixture(
     Layer.succeed(ExecutionConfiguration, {
       catalog: () =>
         Effect.succeed({
-          models: [
-            { id: 'gpt-6.1-sol', efforts: ['high'], modes: ['standard', 'fast'] },
-            { id: 'gpt-6.2-sol', efforts: ['high'], modes: ['standard', 'fast'] },
-            { id: 'standard-only', efforts: ['high'], modes: ['standard'] },
+          providers: [
+            {
+              id: 'codex',
+              models: [
+                { id: 'gpt-6.1-sol', efforts: ['high'], modes: ['standard', 'fast'] },
+                { id: 'gpt-6.2-sol', efforts: ['high'], modes: ['standard', 'fast'] },
+                { id: 'standard-only', efforts: ['high'], modes: ['standard'] },
+              ],
+              permissionLevels: ['auto', 'full-access'],
+            },
           ],
-          permissionLevels: ['auto', 'full-access'],
         }),
     }),
     Layer.succeed(ScheduleObservations, {

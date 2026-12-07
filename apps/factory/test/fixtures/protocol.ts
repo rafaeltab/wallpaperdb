@@ -180,7 +180,7 @@ export async function runProtocol(
           structuredContent: {
             threadId,
             modelSelection: {
-              instanceId: 'codex',
+              instanceId: resource.providerInstanceId ?? 'codex',
               model: resource.model,
               options: resource.options ?? [],
             },
@@ -646,7 +646,7 @@ export async function runProtocol(
             projectId: 'project-id',
             title: flag('--title'),
             branch: flag('--branch'),
-            providerInstanceId: 'codex',
+            providerInstanceId: flag('--provider') || 'codex',
             model: flag('--model') || 'gpt-6.1-sol',
             options: args.includes('--execution-options')
               ? JSON.parse(flag('--execution-options'))
@@ -1548,6 +1548,7 @@ export async function runProtocol(
             ? flag('--permission-level') || 'full-access'
             : 'full-access',
           prompt,
+          providerInstanceId: flag('--provider'),
           model: flag('--model'),
         })
       );
@@ -1557,7 +1558,7 @@ export async function runProtocol(
       reply({ threadId: 'planner-thread', projectId: 'project-id', runId: 'planner-run' });
     } else if (config.planner && args[1] === 'show' && args[2] === 'planner-thread') {
       await hold('planner-observation');
-      const { requestId, model } = JSON.parse(
+      const { requestId, model, providerInstanceId } = JSON.parse(
         readFileSync(join(config.directory, 'planner.json'), 'utf8')
       );
       reply({
@@ -1572,7 +1573,7 @@ export async function runProtocol(
           settled:
             existsSync(join(config.directory, 'planner-settled')) &&
             readFileSync(join(config.directory, 'planner-settled'), 'utf8') === 'true',
-          providerInstanceId: 'codex',
+          providerInstanceId: providerInstanceId ?? 'codex',
           model: model ?? 'gpt-6.1-sol',
         },
         messages: [
@@ -1760,8 +1761,11 @@ export async function runProtocol(
     else if (args[1] === 'start') {
       if (config.unavailableStart) throw new Error('Controlled unavailable launch response');
       if (
-        !['gpt-6.1-sol', 'gpt-6.2-sol'].includes(flag('--model')) ||
-        flag('--provider') !== 'codex' ||
+        !(
+          (flag('--provider') === 'codex' &&
+            ['gpt-6.1-sol', 'gpt-6.2-sol'].includes(flag('--model'))) ||
+          (flag('--provider') === 'claudeAgent' && flag('--model') === 'claude-opus-5-5')
+        ) ||
         args[2] !== 'project-id'
       )
         process.exit(3);
@@ -1790,7 +1794,7 @@ export async function runProtocol(
           threadId: config.parallel ? flag('--branch') : 'thread-live',
           projectId: 'project-id',
           title: flag('--title'),
-          providerInstanceId: 'codex',
+          providerInstanceId: flag('--provider'),
           model: flag('--model') || 'gpt-6.1-sol',
           options: args.includes('--execution-options')
             ? JSON.parse(flag('--execution-options'))

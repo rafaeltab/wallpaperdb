@@ -73,10 +73,12 @@ it('resolves a supported requested model omitted from the default capability lis
       project: host.repository,
       projectId: 'project-id',
     });
-    expect(await Effect.runPromise(adapter.catalog('gpt-6.2-sol'))).toMatchObject({
-      models: [{ id: 'gpt-6.2-sol', efforts: ['high'] }],
+    expect(await Effect.runPromise(adapter.catalog({ model: 'gpt-6.2-sol' }))).toMatchObject({
+      providers: [{ id: 'codex', models: [{ id: 'gpt-6.2-sol', efforts: ['high'] }] }],
     });
-    expect(await Effect.runPromise(adapter.catalog('not-a-model'))).toMatchObject({ models: [] });
+    expect(await Effect.runPromise(adapter.catalog({ model: 'not-a-model' }))).toMatchObject({
+      providers: [{ id: 'codex', models: [] }],
+    });
   } finally {
     if (previous === undefined) delete process.env.FACTORY_FIXTURE;
     else process.env.FACTORY_FIXTURE = previous;
@@ -167,6 +169,237 @@ it.each(['standard', 'fast'] as const)(
     }
   }
 );
+const claudeCatalog = {
+  runtimeMode: 'full-access',
+  providers: [
+    { providerInstanceId: 'codex', constraints: ['Provider instance is disabled.'], models: [] },
+    {
+      providerInstanceId: 'claudeAgent',
+      constraints: [],
+      models: [
+        {
+          id: 'claude-opus-5-5',
+          options: [
+            { id: 'effort', values: ['low', 'high', 'ultrathink'] },
+            { id: 'ultracode', values: [false, true] },
+            { id: 'fastMode', values: [false, true] },
+          ],
+        },
+        { id: 'claude-sonnet-5-5', options: [{ id: 'effort', values: ['high'] }] },
+      ],
+    },
+  ],
+};
+it('lists Claude choices in its own option vocabulary when Codex is unavailable', async () => {
+  const host = await protocol();
+  const previous = process.env.FACTORY_FIXTURE;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  try {
+    await host.save({ executionCatalog: claudeCatalog });
+    const adapter = t3ExecutionConfiguration({
+      ...host.mcp,
+      binary: host.binary,
+      project: host.repository,
+      projectId: 'project-id',
+    });
+    expect(await Effect.runPromise(adapter.catalog())).toEqual({
+      providers: [
+        {
+          id: 'claudeAgent',
+          models: [
+            {
+              id: 'claude-opus-5-5',
+              efforts: ['low', 'high', 'ultrathink'],
+              modes: ['standard', 'fast'],
+              ultracode: true,
+            },
+            { id: 'claude-sonnet-5-5', efforts: ['high'], modes: [] },
+          ],
+          permissionLevels: ['approval-required', 'auto-accept-edits', 'auto', 'full-access'],
+        },
+      ],
+    });
+  } finally {
+    if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous;
+    await host.cleanup();
+  }
+});
+it('rejects saved settings whose provider is unavailable before launching', async () => {
+  const host = await protocol();
+  const previous = process.env.FACTORY_FIXTURE;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  try {
+    await host.save({ lost: false });
+    const adapter = t3Execution({
+      ...host.mcp,
+      binary: host.binary,
+      project: host.repository,
+      projectId: 'project-id',
+    });
+    const result = await Effect.runPromise(
+      adapter.launch({
+        id: 'claude-unavailable',
+        issue: 744,
+        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/744',
+        base: host.base,
+        context: '',
+        branch: 'factory/claude-unavailable',
+        createdAt: 100,
+        expectedStage: 'implementation',
+        execution: {
+          provider: 'claudeAgent',
+          model: 'claude-opus-5-5',
+          effort: null,
+          mode: null,
+          permissionLevel: null,
+        },
+      })
+    );
+    expect(result).toEqual({ kind: 'uncertain' });
+    expect((await host.calls()).some((call) => call.args[1] === 't3_thread_launch')).toBe(false);
+  } finally {
+    if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous;
+    await host.cleanup();
+  }
+});
+it.each(['standard', 'fast'] as const)(
+  'launches and observes %s Claude execution through T3',
+  async (mode) => {
+    const host = await protocol();
+    const previous = process.env.FACTORY_FIXTURE;
+    process.env.FACTORY_FIXTURE = host.configFile;
+    try {
+      await host.save({ lost: false, executionCatalog: claudeCatalog });
+      const adapter = t3Execution({
+        ...host.mcp,
+        binary: host.binary,
+        project: host.repository,
+        projectId: 'project-id',
+      });
+      const intent: Intent = {
+        id: 'claude',
+        issue: 744,
+        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/744',
+        base: host.base,
+        context: '',
+        branch: 'factory/claude',
+        createdAt: 100,
+        expectedStage: 'implementation',
+        execution: {
+          provider: 'claudeAgent',
+          model: 'claude-opus-5-5',
+          effort: 'ultrathink',
+          mode,
+          ultracode: true,
+          permissionLevel: 'auto',
+        },
+      };
+      expect(await Effect.runPromise(adapter.launch(intent))).toEqual({
+        kind: 'submitted',
+        threadId: 'thread-live',
+      });
+      const request = (await host.calls()).find((call) => call.args[1] === 't3_thread_launch');
+      expect(JSON.parse(requireFixture(request, 'request').args[2])).toMatchObject({
+        modelSelection: {
+          instanceId: 'claudeAgent',
+          model: 'claude-opus-5-5',
+          options: [
+            { id: 'effort', value: 'ultrathink' },
+            { id: 'fastMode', value: mode === 'fast' },
+            { id: 'ultracode', value: true },
+          ],
+        },
+        runtimeMode: 'auto',
+      });
+      expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({
+        kind: 'found',
+        model: 'claude-opus-5-5',
+        observedExecution: {
+          provider: 'claudeAgent',
+          model: 'claude-opus-5-5',
+          effort: 'ultrathink',
+          serviceTier: null,
+          fastMode: mode === 'fast',
+          ultracode: true,
+          permissionLevel: 'auto',
+        },
+      });
+      await host.save({
+        lost: false,
+        complete: true,
+        base: host.base,
+        executionCatalog: claudeCatalog,
+        overrides: { status: 'completed' },
+      });
+      await Effect.runPromise(
+        adapter.sendStage(intent, {
+          stage: 'babysitting',
+          index: 1,
+          ordinal: 2,
+          threadId: 'thread-live',
+          commit: host.base,
+          previousRunId: 'run-1',
+        })
+      );
+      const delivery = (await host.calls()).find((call) => call.args[1] === 't3_thread_send');
+      if (!delivery) throw new Error('Missing babysitting delivery');
+      expect(JSON.parse(delivery.args[2]).message).toContain(
+        `Claude model claude-opus-5-5 on T3 provider instance claudeAgent. These factory execution settings override skill model defaults. Preserve them for independent reviews: target.options = {effort: 'ultrathink', fastMode: ${mode === 'fast'}, ultracode: true}.`
+      );
+    } finally {
+      if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+      else process.env.FACTORY_FIXTURE = previous;
+      await host.cleanup();
+    }
+  }
+);
+it('does not bind a Codex thread to Claude execution settings', async () => {
+  const host = await protocol();
+  const previous = process.env.FACTORY_FIXTURE;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  try {
+    await host.save({ lost: false });
+    const adapter = t3Execution({
+      ...host.mcp,
+      binary: host.binary,
+      project: host.repository,
+      projectId: 'project-id',
+    });
+    const execution = {
+      model: 'gpt-6.2-sol',
+      effort: null,
+      mode: null,
+      permissionLevel: null,
+    } as const;
+    const intent: Intent = {
+      id: 'codex-thread',
+      issue: 744,
+      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/744',
+      base: host.base,
+      context: '',
+      branch: 'factory/codex-thread',
+      createdAt: 100,
+      expectedStage: 'implementation',
+      execution,
+    };
+    await Effect.runPromise(adapter.launch(intent));
+    expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({ kind: 'found' });
+    expect(
+      await Effect.runPromise(
+        adapter.observe({
+          ...intent,
+          execution: { ...execution, provider: 'claudeAgent' },
+        })
+      )
+    ).not.toMatchObject({ kind: 'found' });
+  } finally {
+    if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous;
+    await host.cleanup();
+  }
+});
 it('derives effort, speed and permission choices from the configured installation and its permission ceiling', async () => {
   const host = await protocol();
   const previous = process.env.FACTORY_FIXTURE;
@@ -200,8 +433,13 @@ it('derives effort, speed and permission choices from the configured installatio
       projectId: 'project-id',
     });
     expect(await Effect.runPromise(adapter.catalog())).toEqual({
-      models: [{ id: 'custom-model', efforts: ['medium'], modes: ['standard'] }],
-      permissionLevels: ['approval-required', 'auto'],
+      providers: [
+        {
+          id: 'codex',
+          models: [{ id: 'custom-model', efforts: ['medium'], modes: ['standard'] }],
+          permissionLevels: ['approval-required', 'auto'],
+        },
+      ],
     });
   } finally {
     if (previous === undefined) delete process.env.FACTORY_FIXTURE;

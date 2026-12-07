@@ -2,9 +2,11 @@ import { Effect } from 'effect';
 import { z } from 'zod';
 import {
   Unavailable,
+  executionProvider,
   supportsExecutionSettings,
   type ExecutionCatalog,
   type ExecutionConfiguration,
+  type ExecutionProvider,
   type ExecutionSettings,
 } from '../../capabilities/job/index.js';
 import { command, executionSettingsSchema } from '../../platform/index.js';
@@ -115,9 +117,9 @@ function permissionProbeWarningReason(
 
 export function t3ExecutionConfiguration(config: Configuration): ExecutionConfiguration {
   return {
-    catalog: (model) =>
+    catalog: (requested) =>
       Effect.tryPromise({
-        try: (signal) => readCatalog(config, signal, model),
+        try: (signal) => readCatalog(config, signal, requested),
         catch: (cause) => new Unavailable({ operation: 'execution-capabilities', cause }),
       }).pipe(
         Effect.tapError(Effect.logError),
@@ -125,51 +127,91 @@ export function t3ExecutionConfiguration(config: Configuration): ExecutionConfig
       ),
   };
 }
+
+/** How each supported T3 provider names the factory's generic execution controls. */
+const providerOptions = {
+  codex: {
+    label: 'Codex',
+    effort: 'reasoningEffort',
+    mode: { id: 'serviceTier', standard: 'default', fast: 'priority' },
+  },
+  claudeAgent: {
+    label: 'Claude',
+    effort: 'effort',
+    mode: { id: 'fastMode', standard: false, fast: true },
+  },
+} as const satisfies Record<
+  ExecutionProvider,
+  {
+    label: string;
+    effort: string;
+    mode: { id: string; standard: string | boolean; fast: string | boolean };
+  }
+>;
+const executionProviders = Object.keys(providerOptions) as ExecutionProvider[];
+type CapabilityProvider = z.infer<typeof capabilities>['providers'][number];
+type CapabilityModel = CapabilityProvider['models'][number];
+
 async function readCatalog(
   config: Configuration,
   signal?: AbortSignal,
-  requestedModel?: string
+  requested?: Pick<ExecutionSettings, 'provider' | 'model'>
 ): Promise<ExecutionCatalog> {
   const result = capabilities.parse(await mcpCall(config, 'orchestrator_capabilities', {}, signal));
-  const provider = result.providers.find((p) => p.providerInstanceId === 'codex');
-  if (!provider || provider.constraints.length)
-    throw new Error(
-      'The configured Codex provider is unavailable. Check the T3 provider configuration.'
-    );
   const ceiling = permissionLevels.indexOf(result.runtimeMode);
-  const models = [...provider.models];
-  if (requestedModel && !models.some((model) => model.id === requestedModel)) {
-    const searched = capabilities.parse(
-      await mcpCall(config, 'orchestrator_capabilities', { search: requestedModel }, signal)
+  const available = (providers: CapabilityProvider[], id: ExecutionProvider) =>
+    providers.find((p) => p.providerInstanceId === id && !p.constraints.length);
+  const providers = executionProviders.flatMap((id) => {
+    const provider = available(result.providers, id);
+    return provider ? [{ id, provider, models: [...provider.models] }] : [];
+  });
+  if (!providers.length)
+    throw new Error(
+      'No supported T3 provider is available. Enable Codex or Claude in the T3 provider configuration.'
     );
-    const candidate = searched.providers.find((p) => p.providerInstanceId === 'codex');
-    if (!candidate || candidate.constraints.length)
-      throw new Error(
-        'The configured Codex provider is unavailable. Check the T3 provider configuration.'
-      );
-    const selected = candidate.models.find((model) => model.id === requestedModel);
-    if (selected) models.push(selected);
+  const wanted = requested && providers.find((p) => p.id === executionProvider(requested));
+  if (wanted && requested && !wanted.models.some((model) => model.id === requested.model)) {
+    const searched = capabilities.parse(
+      await mcpCall(config, 'orchestrator_capabilities', { search: requested.model }, signal)
+    );
+    const selected = available(searched.providers, wanted.id)?.models.find(
+      (model) => model.id === requested.model
+    );
+    if (selected) wanted.models.push(selected);
   }
   return {
-    models: models.map((model) => {
-      const efforts =
-        model.options
-          ?.find((o) => o.id === 'reasoningEffort')
-          ?.values.filter((v): v is string => typeof v === 'string') ?? [];
-      const tiers = model.options?.find((o) => o.id === 'serviceTier')?.values ?? [];
-      return {
-        id: model.id,
-        efforts,
-        modes: [
-          ...(tiers.includes('default') ? ['standard' as const] : []),
-          ...(tiers.includes('priority') ? ['fast' as const] : []),
-        ],
-      };
-    }),
-    permissionLevels: (provider.runtimeModes ?? permissionLevels).filter(
-      (level) => permissionLevels.indexOf(level) <= ceiling
-    ),
+    providers: providers.map(({ id, provider, models }) => ({
+      id,
+      models: models.map((model) => catalogModel(id, model)),
+      permissionLevels: (provider.runtimeModes ?? permissionLevels).filter(
+        (level) => permissionLevels.indexOf(level) <= ceiling
+      ),
+    })),
   };
+}
+
+function catalogModel(provider: ExecutionProvider, model: CapabilityModel) {
+  const names = providerOptions[provider];
+  const values = (id: string) => model.options?.find((o) => o.id === id)?.values ?? [];
+  const modes = values(names.mode.id);
+  return {
+    id: model.id,
+    efforts: values(names.effort).filter((v): v is string => typeof v === 'string'),
+    modes: [
+      ...(modes.includes(names.mode.standard) ? ['standard' as const] : []),
+      ...(modes.includes(names.mode.fast) ? ['fast' as const] : []),
+    ],
+    ...(values('ultracode').includes(true) ? { ultracode: true } : {}),
+  };
+}
+
+function launchOptions(settings: ExecutionSettings) {
+  const names = providerOptions[executionProvider(settings)];
+  return [
+    ...(settings.effort === null ? [] : [{ id: names.effort, value: settings.effort }]),
+    ...(settings.mode === null ? [] : [{ id: names.mode.id, value: names.mode[settings.mode] }]),
+    ...(settings.ultracode == null ? [] : [{ id: 'ultracode', value: settings.ultracode }]),
+  ];
 }
 export async function prepareExecution(
   config: Configuration,
@@ -203,18 +245,12 @@ export async function prepareExecution(
         )
       );
   }
-  const catalog = await readCatalog(config, signal, settings.model);
+  const catalog = await readCatalog(config, signal, settings);
   if (!supportsExecutionSettings(catalog, settings)) {
     throw new Error(
       'Saved execution settings are unavailable. Refresh Factory settings and select a supported model, effort, mode and permission level.'
     );
   }
-  const options = [
-    ...(settings.effort === null ? [] : [{ id: 'reasoningEffort', value: settings.effort }]),
-    ...(settings.mode === null
-      ? []
-      : [{ id: 'serviceTier', value: settings.mode === 'fast' ? 'priority' : 'default' }]),
-  ];
   return (launchSignal: AbortSignal | undefined = signal) =>
     mcpCall(
       config,
@@ -223,7 +259,11 @@ export async function prepareExecution(
         projectId: config.projectId,
         title: request.title,
         message: request.message,
-        modelSelection: { instanceId: 'codex', model: settings.model, options },
+        modelSelection: {
+          instanceId: executionProvider(settings),
+          model: settings.model,
+          options: launchOptions(settings),
+        },
         ...(settings.permissionLevel === null ? {} : { runtimeMode: settings.permissionLevel }),
         ...(request.base
           ? {
@@ -244,26 +284,26 @@ export function retainedExecution(value: unknown): ExecutionSettings | undefined
 }
 export function executionInstructions(settings?: ExecutionSettings) {
   if (!settings) return 'All agents and fresh independent reviewers use gpt-6.1-sol.';
-  const options = [
-    ...(settings.effort === null ? [] : [`reasoningEffort: '${settings.effort}'`]),
-    ...(settings.mode === null
-      ? []
-      : [`serviceTier: '${settings.mode === 'fast' ? 'priority' : 'default'}'`]),
-  ];
-  return `All agents and fresh independent reviewers use Codex model ${settings.model}. These factory execution settings override skill model defaults. Preserve them for independent reviews: target.options = {${options.join(', ')}}. ${settings.permissionLevel === null ? 'Inherit the owning thread permission level.' : `Use permission level ${settings.permissionLevel}; do not broaden it.`}`;
+  const provider = executionProvider(settings);
+  const options = launchOptions(settings).map(
+    ({ id, value }) => `${id}: ${typeof value === 'string' ? `'${value}'` : value}`
+  );
+  return `All agents and fresh independent reviewers use ${providerOptions[provider].label} model ${settings.model} on T3 provider instance ${provider}. These factory execution settings override skill model defaults. Preserve them for independent reviews: target.options = {${options.join(', ')}}. ${settings.permissionLevel === null ? 'Inherit the owning thread permission level.' : `Use permission level ${settings.permissionLevel}; do not broaden it.`}`;
 }
 
 export async function observeExecutionSettings(
   config: Configuration,
   threadId: string,
+  execution: ExecutionSettings,
   signal?: AbortSignal
 ) {
+  const provider = executionProvider(execution);
   const result = z
     .object({
       threadId: z.literal(threadId),
       runtimeMode: permission,
       modelSelection: z.object({
-        instanceId: z.literal('codex'),
+        instanceId: z.literal(provider),
         model: z.string(),
         options: z
           .array(z.object({ id: z.string(), value: z.union([z.string(), z.boolean()]) }))
@@ -271,14 +311,25 @@ export async function observeExecutionSettings(
       }),
     })
     .parse(await mcpCall(config, 't3_thread_configure', { threadId }, signal));
-  const selected = (id: string) => {
-    const value = result.modelSelection.options?.find((o) => o.id === id)?.value;
+  const selected = (id: string) =>
+    result.modelSelection.options?.find((o) => o.id === id)?.value;
+  const text = (id: string) => {
+    const value = selected(id);
     return typeof value === 'string' ? value : null;
   };
+  const flag = (id: string) => {
+    const value = selected(id);
+    return typeof value === 'boolean' ? value : null;
+  };
+  const names = providerOptions[provider];
   return {
+    provider,
     model: result.modelSelection.model,
-    effort: selected('reasoningEffort'),
-    serviceTier: selected('serviceTier'),
+    effort: text(names.effort),
+    serviceTier: provider === 'codex' ? text(names.mode.id) : null,
+    ...(provider === 'claudeAgent'
+      ? { fastMode: flag(names.mode.id), ultracode: flag('ultracode') }
+      : {}),
     permissionLevel: result.runtimeMode,
   };
 }

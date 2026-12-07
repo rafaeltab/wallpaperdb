@@ -484,7 +484,7 @@ export async function startFactory(
     });
     let executionCatalog: import('../capabilities/job/index.js').ExecutionCatalog | undefined;
     const refreshExecutionCatalog = Effect.flatMap(scheduleStore.read(), (state) =>
-      executionConfiguration.catalog(state.execution?.model)
+      executionConfiguration.catalog(state.execution)
     ).pipe(
       Effect.tap((value) =>
         Effect.sync(() => {

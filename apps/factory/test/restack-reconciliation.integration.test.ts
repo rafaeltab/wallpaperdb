@@ -297,6 +297,68 @@ it('retains configured recovery execution across restart and uses it for fresh i
   }
 });
 
+it('launches recovery on Claude and keeps Claude settings for its fresh independent review', async () => {
+  const execution = {
+    provider: 'claudeAgent' as const,
+    model: 'claude-opus-5-5',
+    effort: 'max',
+    mode: 'standard' as const,
+    ultracode: true,
+    permissionLevel: 'auto' as const,
+  };
+  const f = await persistentFixture({
+    inProcess: true,
+    conflict: true,
+    restack: { outcome: 'SIMPLE', review: true },
+    readExecution: async () => execution,
+  });
+  try {
+    const configuration = JSON.parse(await readFile(f.host.configFile, 'utf8'));
+    await f.host.save({
+      ...configuration,
+      executionCatalog: {
+        runtimeMode: 'full-access',
+        providers: [
+          {
+            providerInstanceId: 'claudeAgent',
+            constraints: [],
+            models: [
+              {
+                id: 'claude-opus-5-5',
+                options: [
+                  { id: 'effort', values: ['max'] },
+                  { id: 'ultracode', values: [false, true] },
+                  { id: 'fastMode', values: [false, true] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await Effect.runPromise(f.issues.prepare?.(5) ?? Effect.void);
+    await Effect.runPromise(f.reopen().prepare?.(5) ?? Effect.void);
+    const calls = await f.host.calls();
+    const launches = calls.filter((c) => c.args[1] === 't3_thread_launch');
+    expect(launches).toHaveLength(1);
+    expect(JSON.parse(launches[0].args[2]).modelSelection).toEqual({
+      instanceId: 'claudeAgent',
+      model: 'claude-opus-5-5',
+      options: [
+        { id: 'effort', value: 'max' },
+        { id: 'fastMode', value: false },
+        { id: 'ultracode', value: true },
+      ],
+    });
+    const review = calls.find((c) => c.args[1] === 'send');
+    expect(review?.args[3]).toContain(
+      'Claude model claude-opus-5-5 on T3 provider instance claudeAgent'
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 it('includes the actual shared fenced TypeScript union in initial and review recovery instructions', async () => {
   const f = await persistentFixture({
     inProcess: true,

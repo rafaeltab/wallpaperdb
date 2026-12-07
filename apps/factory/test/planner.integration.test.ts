@@ -113,6 +113,74 @@ it('captures planner execution settings and reconciles them after the factory co
     await host.cleanup();
   }
 });
+it('launches and reconciles the planner on Claude when the factory selects it', async () => {
+  const host = await protocol();
+  const previous = process.env.FACTORY_FIXTURE;
+  process.env.FACTORY_FIXTURE = host.configFile;
+  const execution = {
+    provider: 'claudeAgent' as const,
+    model: 'claude-opus-5-5',
+    effort: 'high',
+    mode: 'fast' as const,
+    ultracode: false,
+    permissionLevel: 'auto' as const,
+  };
+  try {
+    await host.save({
+      planner: { proposal: { selected: [], deferred: [] } },
+      executionCatalog: {
+        runtimeMode: 'full-access',
+        providers: [
+          {
+            providerInstanceId: 'claudeAgent',
+            constraints: [],
+            models: [
+              {
+                id: 'claude-opus-5-5',
+                options: [
+                  { id: 'effort', values: ['high'] },
+                  { id: 'ultracode', values: [false, true] },
+                  { id: 'fastMode', values: [false, true] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const adapter = t3Planner({
+      binary: host.binary,
+      project: host.repository,
+      projectId: 'project-id',
+      ...host.mcp,
+      stateDirectory: `${host.directory}/planner-state`,
+      readExecution: async () => execution,
+    });
+    expect(
+      await Effect.runPromise(
+        adapter.propose(
+          { issues: [], job: { kind: 'empty' }, capacity: { concurrency: 1, admission: 1 } },
+          { requestId: 'claude-preview' }
+        )
+      )
+    ).toEqual({ selected: [], deferred: [] });
+    const launch = (await host.calls()).find((call) => call.args[1] === 't3_thread_launch');
+    if (!launch) throw new Error('Missing planner launch');
+    expect(JSON.parse(launch.args[2]).modelSelection).toEqual({
+      instanceId: 'claudeAgent',
+      model: 'claude-opus-5-5',
+      options: [
+        { id: 'effort', value: 'high' },
+        { id: 'fastMode', value: true },
+        { id: 'ultracode', value: false },
+      ],
+    });
+  } finally {
+    if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+    else process.env.FACTORY_FIXTURE = previous;
+    await host.cleanup();
+  }
+});
 it('preserves included issues in concrete PR bases from the planner', async () => {
   const host = await protocol();
   const previous = process.env.FACTORY_FIXTURE;

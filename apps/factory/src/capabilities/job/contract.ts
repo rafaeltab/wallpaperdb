@@ -30,11 +30,17 @@ export interface ContinuationAdmission {
 export const ContinuationAdmission = Context.Service<ContinuationAdmission>(
   'wallpaperdb.factory.ContinuationAdmission'
 );
+/** T3 provider instances the factory can launch. */
+export type ExecutionProvider = 'codex' | 'claudeAgent';
 export interface ExecutionSettings {
+  /** Absent in records captured before provider selection; those mean Codex. */
+  readonly provider?: ExecutionProvider;
   readonly model: string;
   /** Null preserves the installation's inherited/default selection. */
   readonly effort: string | null;
   readonly mode: 'standard' | 'fast' | null;
+  /** Claude ultracode. Absent or null preserves the provider default. */
+  readonly ultracode?: boolean | null;
   readonly permissionLevel:
     | 'approval-required'
     | 'auto-accept-edits'
@@ -43,22 +49,34 @@ export interface ExecutionSettings {
     | null;
 }
 export interface ObservedExecution {
+  readonly provider?: string;
   readonly model: string;
   readonly effort: string | null;
   readonly serviceTier: string | null;
+  /** Reported by providers that express mode as a fast-mode switch. */
+  readonly fastMode?: boolean | null;
+  readonly ultracode?: boolean | null;
   readonly permissionLevel: string;
 }
-export interface ExecutionCatalog {
+export interface ExecutionProviderCatalog {
+  readonly id: ExecutionProvider;
   readonly models: readonly {
     readonly id: string;
     readonly efforts: readonly string[];
     readonly modes: readonly ('standard' | 'fast')[];
+    readonly ultracode?: boolean;
   }[];
   readonly permissionLevels: readonly Exclude<ExecutionSettings['permissionLevel'], null>[];
 }
+/** Available providers only. */
+export interface ExecutionCatalog {
+  readonly providers: readonly ExecutionProviderCatalog[];
+}
 export interface ExecutionConfiguration {
   /** Include the requested model when supported, even if omitted from the default listing. */
-  catalog(model?: string): Effect.Effect<ExecutionCatalog, Unavailable>;
+  catalog(
+    requested?: Pick<ExecutionSettings, 'provider' | 'model'>
+  ): Effect.Effect<ExecutionCatalog, Unavailable>;
 }
 export const ExecutionConfiguration = Context.Service<ExecutionConfiguration>(
   'wallpaperdb.factory.ExecutionConfiguration'

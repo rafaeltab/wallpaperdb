@@ -10,7 +10,7 @@ Coverage and CRAP tasks build the CLI through the explicit Turbo dependency on `
 
 Vitest uses [native Node configuration](../packages/vitest-config/src/index.ts) for Node and jsdom projects outside `apps/web`. Coverage tasks use unbundled JavaScript with source maps when the source needs transpilation. Node service tests and their subprocesses run the same build. Browser E2E starts that build for each Node service. Production images may ship bundles with the same entrypoint names. Vitest browser projects use the shared browser config.
 
-The regular Vitest configs enable coverage by default. Unit and integration configs or project filters select tests and write their own reports. Combined suites write under `coverage/all/`. Mutation configs run the source files that Stryker edits.
+The regular Vitest configs enable coverage by default. Unit and integration configs or project filters select tests and write their own reports. Combined suites write under `coverage/all/`.
 
 [Web's Node and jsdom tests](../apps/web/vitest.config.ts) use the Vite module runner and report coverage for Web source. They load shared dependencies from their Node builds. The [runner decision](adr/0014-run-vitest-node-projects-with-native-node.md) explains why these dependency hits stay out of the Web unit report.
 
@@ -32,4 +32,4 @@ The same plugin warns when both arms of a variable initializer use `await` or bo
 
 When the reporter finds a negative count, identify the syntax that reproduces it. Search [WallpaperDB issues](https://github.com/rafaeltab/wallpaperdb/issues) and check the [coverage rules in Biome](../packages/biome-test-rules/src/coverage-branches.ts) for that pattern. If either already covers it, follow the existing guidance. If neither does, [file a WallpaperDB issue](agents/issue-tracker.md) with the smallest reproduction you can find and the observed count. Then try equivalent syntax and rerun coverage to verify that the count is correct and the tests still pass.
 
-V8 information-loss cases, such as the yield range of an unadvanced generator, remain known limits. Crashed or forcibly terminated descendants may fail to flush recordings. Browser E2E and mutation execution use their own collection paths.
+V8 information-loss cases, such as the yield range of an unadvanced generator, remain known limits. Crashed or forcibly terminated descendants may fail to flush recordings. Browser E2E uses its own collection paths.

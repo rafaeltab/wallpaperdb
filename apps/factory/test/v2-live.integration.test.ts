@@ -5298,7 +5298,7 @@ it('reports routine refresh facts without selecting a summary or confusing missi
     ],
     admissionReasons: expect.arrayContaining([
       { code: 'paused', message: 'Admissions paused' },
-      { code: 'eligibility-unknown', message: 'Eligibility unknown' },
+      { code: 'planner-not-assessed', message: 'Planner has not assessed the current issues' },
     ]),
   });
   await board.publish({ ...input, coordinationIdle: false });
@@ -5332,7 +5332,7 @@ it('removes completed or failed refreshes and reports all independent admission 
     'concurrency-full',
     'allowance-exhausted',
     'no-ready-matches',
-    'eligibility-unknown',
+    'planner-not-assessed',
   ]);
   await board.publish({ ...input, observations: { ...input.observations, stale: true } });
   expect(
@@ -5601,15 +5601,15 @@ it('keeps pending planning coverage unknown and uses only a current completed pl
     message: 'No eligible issues found by planner',
   });
   expect(
-    board.snapshot().meta.activity?.admissionReasons.some((r) => r.code === 'eligibility-unknown')
+    board.snapshot().meta.activity?.admissionReasons.some((r) => r.code === 'planner-not-assessed')
   ).toBe(false);
   await board.publish(
     { ...assessed, observations: { ...input.observations, observedAt: 1500 } },
     complete
   );
   expect(board.snapshot().meta.activity?.admissionReasons).toContainEqual({
-    code: 'eligibility-unknown',
-    message: 'Eligibility unknown',
+    code: 'planner-not-assessed',
+    message: 'Planner has not assessed the current issues',
   });
   board.close();
 });
@@ -6022,7 +6022,7 @@ it('translates initial gathering, completion and failure independently of routin
     const complete = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
     expect(complete?.items).toEqual([]);
     expect(complete?.admissionReasons.map((r) => r.code)).toContain('no-ready-matches');
-    expect(complete?.admissionReasons.map((r) => r.code)).toContain('eligibility-unknown');
+    expect(complete?.admissionReasons.map((r) => r.code)).toContain('planner-not-assessed');
     await board.publish({
       ...input,
       planningDiscovery: { current: [], outcome: 'unknown', failedAt: 950 },
@@ -6030,7 +6030,7 @@ it('translates initial gathering, completion and failure independently of routin
     const failed = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
     expect(failed?.items).toEqual([]);
     expect(failed?.admissionReasons.map((r) => r.code)).not.toContain('no-ready-matches');
-    expect(failed?.admissionReasons.map((r) => r.code)).toContain('eligibility-unknown');
+    expect(failed?.admissionReasons.map((r) => r.code)).toContain('planner-not-assessed');
     await board.publish({ ...input, planningDiscovery: { current: [], outcome: 'unknown' } });
     const unattempted = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
     expect(unattempted?.admissionReasons.map((r) => r.code)).toContain('no-ready-matches');
@@ -6130,7 +6130,7 @@ it.each([
       });
       const codes = board.snapshot().meta.activity?.admissionReasons.map((r) => r.code);
       expect(codes?.includes('no-ready-matches')).toBe(scenario.expected);
-      expect(codes).toContain('eligibility-unknown');
+      expect(codes).toContain('planner-not-assessed');
       expect(codes).not.toContain('planner-no-eligible');
     } finally {
       board.close();
@@ -7151,7 +7151,7 @@ it('translates simultaneous planning facts and distinct assessment evidence thro
     const assessed = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
     expect(assessed?.items.some((i) => i.category === 'planning')).toBe(false);
     expect(assessed?.admissionReasons.map((r) => r.code)).toContain('planner-no-eligible');
-    expect(assessed?.admissionReasons.map((r) => r.code)).not.toContain('eligibility-unknown');
+    expect(assessed?.admissionReasons.map((r) => r.code)).not.toContain('planner-not-assessed');
     await board.publish({
       ...input,
       planningActivity: { assessment: { outcome: 'no-eligible', startedAt: 500, observedAt: 900 } },
@@ -7163,7 +7163,7 @@ it('translates simultaneous planning facts and distinct assessment evidence thro
       },
     });
     const stale = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
-    expect(stale?.admissionReasons.map((r) => r.code)).toContain('eligibility-unknown');
+    expect(stale?.admissionReasons.map((r) => r.code)).toContain('planner-not-assessed');
     expect(stale?.admissionReasons.map((r) => r.code)).toContain('no-ready-matches');
     expect(stale?.admissionReasons.map((r) => r.code)).not.toContain('planner-no-eligible');
   } finally {
@@ -7217,7 +7217,7 @@ it.each(['Rejected unsafe selection', 'Included PR unavailable'])(
       const reasons = (await app.inject('/api/v2/board'))
         .json<FactoryV2Snapshot>()
         .meta.activity?.admissionReasons.map((r) => r.code);
-      expect(reasons).toContain('eligibility-unknown');
+      expect(reasons).toContain('planner-not-assessed');
       expect(reasons).not.toContain('planner-no-eligible');
     } finally {
       board.close();
@@ -7251,14 +7251,14 @@ it.each(['eligible', 'no-eligible'] as const)(
     const reasons = () =>
       board.snapshot().meta.activity?.admissionReasons.map((reason) => reason.code);
     try {
-      expect(reasons()).not.toContain('eligibility-unknown');
+      expect(reasons()).not.toContain('planner-not-assessed');
       expect(reasons()?.includes('planner-no-eligible')).toBe(outcome === 'no-eligible');
       const failed: ScheduleSnapshot = {
         ...input,
         planningDiscovery: { current: [], outcome: 'unknown', completedAt: 450, failedAt: 950 },
       };
       await board.publish(failed);
-      expect(reasons()).toContain('eligibility-unknown');
+      expect(reasons()).toContain('planner-not-assessed');
       expect(reasons()).not.toContain('planner-no-eligible');
       now = 1200;
       await board.publish({
@@ -7271,7 +7271,7 @@ it.each(['eligible', 'no-eligible'] as const)(
         },
         planningActivity: { assessment: { outcome, startedAt: 1060, observedAt: 1100 } },
       });
-      expect(reasons()).not.toContain('eligibility-unknown');
+      expect(reasons()).not.toContain('planner-not-assessed');
       expect(reasons()?.includes('planner-no-eligible')).toBe(outcome === 'no-eligible');
     } finally {
       board.close();

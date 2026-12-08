@@ -54,6 +54,8 @@ function admissionCoverage(input: ScheduleSnapshot, items: FactoryActivity['item
     }
     if (job.delivery.activity === 'manual-recovery') unresolved.push(issue);
     if (items.some((item) => item.issue === issue)) continue;
+    // A provider-limited job is held for T3 or a maintainer, not awaiting reconciliation.
+    if (job.delivery.activity === 'provider-limited') continue;
     if (executionStopped(job.execution)) {
       if (!job.delivery.ready && !job.delivery.landed) unresolved.push(issue);
     } else {

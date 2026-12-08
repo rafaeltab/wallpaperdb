@@ -533,6 +533,12 @@ importers:
       '@effect/vitest':
         specifier: 4.0.0-rc.115
         version: 4.0.0-rc.115(effect@4.0.0-rc.115)(vitest@5.0.2)
+      '@stryker-mutator/core':
+        specifier: 10.1.1
+        version: 10.1.1(@types/node@22.19.3)
+      '@stryker-mutator/vitest-runner':
+        specifier: 10.1.1
+        version: 10.1.1(@stryker-mutator/core@10.1.1(@types/node@22.19.3))(vitest@5.0.2)
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
@@ -545,6 +551,9 @@ importers:
       '@wallpaperdb/coverage-tools':
         specifier: workspace:*
         version: link:../../packages/coverage-tools
+      '@wallpaperdb/mutation-testing':
+        specifier: workspace:*
+        version: link:../../packages/mutation-testing
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -11463,12 +11472,12 @@ snapshots:
   '@babel/core@8.0.10':
     dependencies:
       '@babel/code-frame': 8.1.5
-      '@babel/generator': 8.0.10
+      '@babel/generator': 8.1.5
       '@babel/helper-compilation-targets': 8.1.5
       '@babel/helpers': 8.1.5
-      '@babel/parser': 8.0.10
+      '@babel/parser': 8.1.5
       '@babel/template': 8.1.5
-      '@babel/traverse': 8.0.10
+      '@babel/traverse': 8.1.5
       '@babel/types': 8.1.5
       '@types/gensync': 1.0.5
       convert-source-map: 2.0.0
@@ -11489,7 +11498,7 @@ snapshots:
 
   '@babel/generator@8.0.10':
     dependencies:
-      '@babel/parser': 8.0.10
+      '@babel/parser': 8.1.5
       '@babel/types': 8.1.5
       '@jridgewell/gen-mapping': 0.4.0-beta.0
       '@jridgewell/trace-mapping': 0.3.31
@@ -11852,9 +11861,9 @@ snapshots:
   '@babel/traverse@8.0.10':
     dependencies:
       '@babel/code-frame': 8.1.5
-      '@babel/generator': 8.0.10
+      '@babel/generator': 8.1.5
       '@babel/helper-globals': 8.1.5
-      '@babel/parser': 8.0.10
+      '@babel/parser': 8.1.5
       '@babel/template': 8.1.5
       '@babel/types': 8.1.5
       obug: 3.0.0

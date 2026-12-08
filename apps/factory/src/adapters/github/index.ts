@@ -9,3 +9,4 @@ export { githubPermissionObservations } from './permissions.js';
 export { gitPermissionObservations } from './git-permissions.js';
 export { githubRebaseHosting, verifyCiRepairComparison } from './managed-rebase.js';
 export { scheduledStackRegistrations } from './stack-registration.js';
+export { readProjectStatus } from './project-status.js';

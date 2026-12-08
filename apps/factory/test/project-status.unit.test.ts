@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { readProjectStatus } from '../src/adapters/github/project-status.js';
+import { readProjectStatus } from '../src/adapters/github/index.js';
 
 const url = 'https://github.com/rafaeltab/wallpaperdb/issues/576';
 const item = (status: string | null, number = 7, owner = 'rafaeltab') => ({

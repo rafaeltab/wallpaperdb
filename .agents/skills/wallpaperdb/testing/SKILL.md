@@ -20,11 +20,11 @@ Use `make help` to discover commands. To run a focused test, use `make test-focu
 
 ## Surviving mutants
 
-`make test-mutation PACKAGE=<service>` mutates the service's capability code, evaluates it with the capability tests, and writes `reports/mutation/mutation.json` in that workspace. The report follows the [mutation testing report schema](https://github.com/stryker-mutator/mutation-testing-elements/tree/master/packages/report-schema): work from mutants with status `Survived` or `NoCoverage`, using each one's file, location and replacement.
+`make test-mutation PACKAGE=<service>` mutates the service's capability code, evaluates it with the capability tests, and writes `reports/mutation/mutation.json` in that workspace. The report follows the [mutation testing report schema](https://github.com/stryker-mutator/mutation-testing-elements/tree/master/packages/report-schema): work from surviving and uncovered mutants (status `Survived` or `NoCoverage`), using each one's file, location and replacement.
 
-A surviving mutant deserves a test when a realistic scenario through the capability's driving port, with controlled adapters, detects it by asserting logic: an outcome, a decision or a declared driven-port effect. Write that scenario as a [capability test](../../../../docs/coding-standards/application-and-domain.md#testing) that is worth keeping without mutation testing, then rerun to confirm the mutant is killed.
+A mutant deserves a test when a realistic scenario through the capability's driving port, with controlled adapters, detects it by asserting logic: an outcome, a decision or a declared driven-port effect. Write that scenario as a [capability test](../../../../docs/coding-standards/application-and-domain.md#testing) that is worth keeping without mutation testing, then rerun to confirm the mutant is killed. Only the test files listed in the service's `vitest.mutation.config.ts` take part, so list a new capability test file there.
 
-Leave every other surviving mutant as it is, with no test, disable comment or exclusion. That covers mutants only message wording would detect, equivalent mutants, and mutants reachable only through a scenario no caller produces. Report them grouped by the reason they were left; recurring reasons become general rules later.
+Leave every other mutant as it is, with no test, disable comment or exclusion.
 
 ## Verify defect fixes
 

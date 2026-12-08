@@ -183,7 +183,8 @@ export function stageExecution(
         const policy = yield* ciInstructions;
         yield* Effect.tryPromise({
           try: async (signal) => {
-            if ((await inactive(request.threadId, binding.run?.id ?? null, signal)) !== 'idle')
+            const activity = await inactive(request.threadId, binding.run?.id ?? null, signal);
+            if (activity !== 'idle' && !(typeof activity === 'object' && maintainerResume(request)))
               throw new Error('Owning agent or descendant is not verified idle');
             await verifyDeliveryCheckout(binding.worktree, request, signal);
             const prompt = stagePrompt(intent, request, publicationBase(intent, prBase), policy);
@@ -235,6 +236,18 @@ export function stageExecution(
         }).pipe(Effect.tapError((error) => Effect.logError(error)));
       }).pipe(Effect.withSpan('factory.t3.inspect-stage')),
   };
+}
+
+/** Retry and question Resume are explicit maintainer sends; a provider limit only stops
+ * automatic reconciliation, continuations, handback and repair. */
+function maintainerResume(request: StageRequest) {
+  return (
+    request.resume === true &&
+    !request.reconciliation &&
+    !request.handback &&
+    !request.continuation &&
+    !request.ciRepair
+  );
 }
 
 function stalledActivity(activity: Exclude<LineageActivity, 'idle' | 'busy'>) {

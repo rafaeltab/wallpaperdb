@@ -89,7 +89,7 @@ function matchesRestartEvidence(
   if (!evidence) return false;
   return (
     !evidence.accepted &&
-    evidence.idle !== false &&
+    (evidence.idle !== false || evidence.providerLimited !== undefined) &&
     evidence.runId === observed.run.id &&
     evidence.stageIndex === stage.index
   );

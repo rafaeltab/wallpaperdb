@@ -253,57 +253,9 @@ export async function startFactory(
       Effect.runPromise(Scope.close(stackRegistrationScope, Exit.void));
     startupCleanup.push(closeStackRegistrations);
     await command('git', ['cat-file', '-e', `${configuration.FACTORY_BASE}^{commit}`], project);
-    const t3 = t3Runtime({
-      home: configuration.FACTORY_T3_HOME,
-      override: configuration.FACTORY_T3_BINARY,
-      compatible: async (binary) => {
-        const help = await command(binary, ['thread', 'start', '--help'], project);
-        return help.includes('--worktree') && help.includes('--model');
-      },
-    });
-    if (t3.pinsVersion)
-      await Effect.runPromise(
-        Effect.logWarning('FACTORY_T3_BINARY pins one T3 version; T3 updates will not apply', {
-          path: configuration.FACTORY_T3_BINARY,
-        })
-      );
-    try {
-      await t3.binary();
-    } catch (error) {
-      // Factory starts without a usable T3 runtime and reports it through /health, so an
-      // operator or a T3 update can repair it without a crash loop.
-      if (!(error instanceof T3RuntimeUnavailable)) throw error;
-      await Effect.runPromise(
-        Effect.logError('T3 runtime unavailable at startup', {
-          reason: error.reason,
-          path: error.path,
-        })
-      );
-    }
+    const t3 = await startT3Runtime(configuration, project);
     const observerEndpoint = requireObserverEndpoint(configuration);
-    const mcpAuthorization = configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE
-      ? fileMcpAuthorization(configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE)
-      : configuration.FACTORY_T3_MCP_ENDPOINT
-        ? managedMcpAuthorization({
-            directory: resolve(configuration.FACTORY_STATE, 'mcp'),
-            endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-            authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
-            issuer: tracedMcpSessionIssuer(
-              t3McpSessionIssuer({
-                binary: t3.binary,
-                project,
-                endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-                authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
-              }),
-              (operation) => observerRuntime.runPromiseExit(operation)
-            ),
-            report: (cause) => {
-              void observerRuntime.runPromise(
-                Effect.logError(new Unavailable({ operation: 't3-mcp-credential', cause }))
-              );
-            },
-          })
-        : undefined;
+    const mcpAuthorization = startupMcpAuthorization(configuration, project, t3, observerRuntime);
     // Issue or renew the managed session before the startup permission probe reads it.
     await mcpAuthorization?.current(AbortSignal.timeout(15000)).catch(() => undefined);
     const { hosting, sourceControl, orchestration } = await observerRuntime.runPromise(
@@ -1072,6 +1024,79 @@ function tracedMcpSessionIssuer(
     issue: (clientId) => traced('factory.t3.mcp-session.issue', () => issuer.issue(clientId)),
     revoke: (token) => traced('factory.t3.mcp-session.revoke', () => issuer.revoke(token)),
   };
+}
+
+async function startT3Runtime(
+  configuration: { FACTORY_T3_HOME: string; FACTORY_T3_BINARY?: string },
+  project: string
+) {
+  const t3 = t3Runtime({
+    home: configuration.FACTORY_T3_HOME,
+    override: configuration.FACTORY_T3_BINARY,
+    compatible: async (binary) => {
+      const help = await command(binary, ['thread', 'start', '--help'], project);
+      return help.includes('--worktree') && help.includes('--model');
+    },
+  });
+  if (t3.pinsVersion)
+    await Effect.runPromise(
+      Effect.logWarning('FACTORY_T3_BINARY pins one T3 version; T3 updates will not apply', {
+        path: configuration.FACTORY_T3_BINARY,
+      })
+    );
+  try {
+    await t3.binary();
+  } catch (error) {
+    // Factory starts without a usable T3 runtime and reports it through /health, so an
+    // operator or a T3 update can repair it without a crash loop.
+    if (!(error instanceof T3RuntimeUnavailable)) throw error;
+    await Effect.runPromise(
+      Effect.logError('T3 runtime unavailable at startup', {
+        reason: error.reason,
+        path: error.path,
+      })
+    );
+  }
+  return t3;
+}
+
+/** A configured authorization file, else a managed session for a configured MCP endpoint. */
+function startupMcpAuthorization(
+  configuration: {
+    FACTORY_T3_MCP_AUTHORIZATION_FILE?: string;
+    FACTORY_T3_MCP_ENDPOINT?: string;
+    FACTORY_T3_AUTH_BASE_DIR?: string;
+    FACTORY_STATE: string;
+  },
+  project: string,
+  t3: ReturnType<typeof t3Runtime>,
+  observerRuntime: {
+    runPromise: <A, E>(operation: Effect.Effect<A, E>) => Promise<A>;
+    runPromiseExit: <A, E>(operation: Effect.Effect<A, E>) => Promise<Exit.Exit<A, E>>;
+  }
+) {
+  if (configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE)
+    return fileMcpAuthorization(configuration.FACTORY_T3_MCP_AUTHORIZATION_FILE);
+  if (!configuration.FACTORY_T3_MCP_ENDPOINT) return undefined;
+  return managedMcpAuthorization({
+    directory: resolve(configuration.FACTORY_STATE, 'mcp'),
+    endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
+    authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
+    issuer: tracedMcpSessionIssuer(
+      t3McpSessionIssuer({
+        binary: t3.binary,
+        project,
+        endpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
+        authBaseDir: configuration.FACTORY_T3_AUTH_BASE_DIR,
+      }),
+      (operation) => observerRuntime.runPromiseExit(operation)
+    ),
+    report: (cause) => {
+      void observerRuntime.runPromise(
+        Effect.logError(new Unavailable({ operation: 't3-mcp-credential', cause }))
+      );
+    },
+  });
 }
 
 function requireObserverEndpoint(configuration: {

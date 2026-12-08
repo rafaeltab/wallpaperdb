@@ -18,15 +18,8 @@ export async function mcpCall(
   args: object,
   signal?: AbortSignal
 ) {
-  if (
-    config.observations &&
-    ['t3_thread_read', 't3_thread_configure', 'list_thread_pull_requests'].includes(tool)
-  ) {
-    const { threadId } = z.object({ threadId: z.string() }).parse(args);
-    if (tool === 't3_thread_read') return config.observations.activity(threadId);
-    if (tool === 't3_thread_configure') return config.observations.configuration(threadId);
-    return config.observations.links(threadId);
-  }
+  const observed = observedCall(config.observations, tool, args);
+  if (observed) return observed.value;
   if (!config.mcpEndpoint || !config.mcpAuthorization)
     throw new MissingMcpAuthorization('Structured T3 MCP requires an endpoint and authorization');
   const credential = config.mcpAuthorization;
@@ -64,6 +57,21 @@ export async function mcpCall(
   return mcpResult(raw);
 }
 
+/** Reads that the subscription observer answers without an MCP call. */
+function observedCall(observations: T3Observations | undefined, tool: string, args: object) {
+  const read = observations && observedReads[tool];
+  if (!read) return undefined;
+  const { threadId } = z.object({ threadId: z.string() }).parse(args);
+  return { value: read(observations, threadId) };
+}
+const observedReads: Partial<
+  Record<string, (observations: T3Observations, threadId: string) => unknown>
+> = {
+  t3_thread_read: (observations, threadId) => observations.activity(threadId),
+  t3_thread_configure: (observations, threadId) => observations.configuration(threadId),
+  list_thread_pull_requests: (observations, threadId) => observations.links(threadId),
+};
+
 export function mcpHttpStatus(error: unknown) {
   const stderr = error instanceof Error && 'stderr' in error ? error.stderr : undefined;
   return typeof stderr === 'string'
@@ -87,19 +95,20 @@ function mcpResult(raw: string) {
 /** Keep T3's own verdict: its error code and whether it says nothing was created. */
 function toolRejection(content: readonly { type: string; text?: string }[] | undefined) {
   const text = content?.find((item) => item.type === 'text')?.text;
-  let parsed: unknown;
+  const verdict = rejectionVerdict.safeParse(optionalJson(text));
+  const { code, message } = verdict.success ? verdict.data : {};
+  return new McpToolRejected(code, message ?? text);
+}
+const rejectionVerdict = z.object({
+  code: z.string().optional(),
+  message: z.string().optional(),
+});
+function optionalJson(text: string | undefined): unknown {
   try {
-    parsed = JSON.parse(text ?? 'null');
+    return JSON.parse(text ?? 'null');
   } catch {
-    parsed = undefined;
+    return undefined;
   }
-  const verdict = z
-    .object({ code: z.string().optional(), message: z.string().optional() })
-    .safeParse(parsed);
-  return new McpToolRejected(
-    verdict.success ? verdict.data.code : undefined,
-    verdict.success ? (verdict.data.message ?? text) : text
-  );
 }
 const activity = z.object({
   recentRuns: z

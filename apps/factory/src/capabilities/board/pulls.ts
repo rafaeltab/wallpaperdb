@@ -10,6 +10,34 @@ import type {
 import { entity, pullId, unknown } from './values.js';
 type ItemFact = ReturnType<ProjectionContext['itemFact']>;
 type CheckRuns = NonNullable<PullObservation['checkRuns']>;
+type PullFact = NonNullable<ProjectionContext['facts']>['pullRequests'][number];
+
+function managedPull(context: ProjectionContext, p: PullFact) {
+  return (
+    p.state === 'OPEN' &&
+    context.hasManagedComparison({
+      pr: p.number,
+      branch: p.headBranch,
+      head: p.head,
+      target: p.baseBranch,
+    })
+  );
+}
+
+/** Readiness is the factory's own decision; a job that verifies this comparison replaces it. */
+function unverifiedReadiness(state: PullFact['state']): Readiness {
+  return {
+    state: 'not-ready',
+    reasons: [
+      state === 'MERGED'
+        ? reason('merged', 'Merged without factory verification.')
+        : state === 'CLOSED'
+          ? reason('closed', 'Closed without merging.')
+          : reason('unverified', 'Factory has not verified this comparison.'),
+    ],
+    sourceIds: [local, gh],
+  };
+}
 
 export function populatePulls(context: ProjectionContext) {
   const { tables, addUser, addLabel, ensureIssue, facts } = context;
@@ -17,26 +45,8 @@ export function populatePulls(context: ProjectionContext) {
     const id = pullId(p.number);
     const fact = context.itemFact(`pull:${p.number}`);
     const evidence = { headOid: p.evidenceHead, baseOid: null, baseRef: null };
-    const managed =
-      p.state === 'OPEN' &&
-      context.hasManagedComparison({
-        pr: p.number,
-        branch: p.headBranch,
-        head: p.head,
-        target: p.baseBranch,
-      });
-    // Readiness is the factory's own decision; a job that verifies this comparison replaces it.
-    const readiness: Readiness = {
-      state: 'not-ready',
-      reasons: [
-        p.state === 'MERGED'
-          ? reason('merged', 'Merged without factory verification.')
-          : p.state === 'CLOSED'
-            ? reason('closed', 'Closed without merging.')
-            : reason('unverified', 'Factory has not verified this comparison.'),
-      ],
-      sourceIds: [local, gh],
-    };
+    const managed = managedPull(context, p);
+    const readiness = unverifiedReadiness(p.state);
     tables.pullRequests[id] = entity({
       id,
       repositoryId,

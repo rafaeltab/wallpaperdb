@@ -2,7 +2,7 @@
 
 Mutation testing runs compiled tests natively, like ordinary Node tests, with no mutation-only source mode. Before Stryker starts, unbundled esbuild compiles the tests to `dist/mutation`. Stryker instruments the TypeScript source, and its `buildCommand` compiles that instrumented source with the same esbuild step inside its sandbox. Stryker reads its input files before running `buildCommand`, so tests compiled there are missing from its inputs: reports lose their test sources and earlier results cannot be reused. Compiling the tests first avoids that without remapping test identities.
 
-Amendment: the tests were first compiled to `dist/compiled`, where the `build` task writes the output ordinary tests run on. Either task could then replace the other's files, so mutation testing compiles to a directory of its own.
+Mutation testing compiles to `dist/mutation`, not to `dist/compiled` where the `build` task writes the output ordinary tests run on, so neither task replaces the other's files.
 
 Vitest's own configuration selects the tests, not Stryker's `testFiles` option. With `testFiles` set, Stryker 10 activates mutants in `beforeAll`, after modules have been imported, so a mutant in a module-level constant survives even when a test detects it.
 

@@ -1,13 +1,11 @@
 name: Mutation testing
 
+# Markdown is part of Turbo's default inputs, so no path is left out: a push
+# that skipped this job would leave the next pull request to refill the cache.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
   pull_request:
-    paths-ignore:
-      - '**/*.md'
 
 concurrency:
   group: mutation-${{ github.event.pull_request.number || github.sha }}
@@ -20,10 +18,14 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      id-token: write
       pull-requests: write
     env:
       USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     steps:
+      - name: Note when the job started
+        run: echo "MUTATION_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Checkout code
         uses: actions/checkout@v4
         with:
@@ -66,27 +68,40 @@ jobs:
             apps/*/reports/mutation/
           if-no-files-found: ignore
 
-      - name: Summarize undetected mutants in affected services
+      - name: Summarize surviving and uncovered mutants in affected services
         if: github.event_name == 'pull_request'
         env:
           TURBO_SCM_BASE: origin/${{ github.base_ref }}
-          MUTATION_REPORT_TREE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.event.pull_request.head.sha }}
+          MUTATION_SUMMARY_TREE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
+          MUTATION_SUMMARY_COMPLETE: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          make mutation-report AFFECTED=1 > "$RUNNER_TEMP/mutation-comment.md"
-          cat "$RUNNER_TEMP/mutation-comment.md" >> "$GITHUB_STEP_SUMMARY"
+          make mutation-summary AFFECTED=1 >> "$GITHUB_STEP_SUMMARY"
+          # GitHub rejects a comment longer than 65,536 characters.
+          MUTATION_SUMMARY_LIMIT=60000 make mutation-summary AFFECTED=1 > "$RUNNER_TEMP/mutation-comment.md"
 
       # A fork's token cannot comment; its summary is on the workflow run.
       - name: Update the pull request comment
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
-          REPOSITORY: repos/${{ github.repository }}/issues
+          ISSUES: repos/${{ github.repository }}/issues
           PULL_REQUEST: ${{ github.event.pull_request.number }}
         run: |
-          existing=$(gh api "$REPOSITORY/$PULL_REQUEST/comments" --paginate \
-            --jq '.[] | select(.body | startswith("<!-- mutation-testing -->")) | .id' | head -n 1)
+          # The summary starts with this marker (scripts/mutation-summary.ts).
+          existing=$(gh api "$ISSUES/$PULL_REQUEST/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- mutation-testing -->")) | .id')
+          existing=${existing%%$'\n'*}
           if [ -n "$existing" ]; then
-            gh api --method PATCH "$REPOSITORY/comments/$existing" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
+            gh api --method PATCH "$ISSUES/comments/$existing" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
           else
-            gh api --method POST "$REPOSITORY/$PULL_REQUEST/comments" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
+            gh api --method POST "$ISSUES/$PULL_REQUEST/comments" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
+          fi
+
+      # Past the budget, the spec's next step is one job per affected service.
+      - name: Warn when the job outgrows its budget
+        if: always()
+        run: |
+          minutes=$(( ($(date +%s) - MUTATION_STARTED) / 60 ))
+          if [ "$minutes" -ge 45 ]; then
+            echo "::warning::Mutation testing took $minutes minutes; its budget is about 45."
           fi

@@ -56,7 +56,7 @@ PNPM_PACKAGE = $(if $(filter root,$(PACKAGE)),--workspace-root,--filter @wallpap
 FILTER = $(if $(PACKAGE),--filter=$(TURBO_PACKAGE))
 TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
 
-.PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-mutation mutation-report \
+.PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-mutation mutation-summary \
         format lint lint-fix check-types check run docker-status docker-run \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs \
         migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
@@ -111,8 +111,8 @@ test-unit: ## Run unit tests (no containers; optional PACKAGE)
 test-mutation: ## Mutation-test capability code (optional PACKAGE)
 	@$(TURBO) run test:mutation $(TURBO_FLAGS) --concurrency=1
 
-mutation-report: ## List undetected mutants from existing mutation reports (optional PACKAGE; AFFECTED=1 for changed services)
-	@$(TURBO) run test:mutation $(TURBO_FLAGS) $(if $(filter 1,$(AFFECTED)),--affected) --dry=json | node scripts/mutation-report.ts
+mutation-summary: ## List surviving and uncovered mutants from existing mutation reports (optional PACKAGE; AFFECTED=1 for changed services)
+	@$(TURBO) run test:mutation $(TURBO_FLAGS) $(if $(filter 1,$(AFFECTED)),--affected) --dry=json | node scripts/mutation-summary.ts
 
 test-integration: ## Run integration tests (Docker required) (optional PACKAGE)
 	@$(if $(filter --dry%,$(TURBO_FLAGS)),,node scripts/docker-validation.ts --label integration --) $(TURBO) run test:integration $(TURBO_FLAGS) --concurrency=1

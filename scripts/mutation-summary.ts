@@ -1,7 +1,7 @@
-// Summarizes the mutants that capability tests leave undetected, from the
-// Stryker JSON reports of the services Turbo selects:
-//   turbo run test:mutation --dry=json | node scripts/mutation-report.ts
-import { readFileSync } from "node:fs";
+// Summarizes the surviving and uncovered mutants in the Stryker JSON reports
+// of the services Turbo selects:
+//   turbo run test:mutation --dry=json | node scripts/mutation-summary.ts
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 interface Position {
@@ -28,25 +28,36 @@ export interface ServiceReport {
 	report: MutationReport;
 }
 
-export interface CommentOptions {
+export interface SummaryOptions {
 	/** URL of the repository tree at the evaluated commit; file links start here. */
 	tree?: string;
-	/** Most characters the comment may take; GitHub rejects longer comments. */
+	/** Most characters the summary may take, for a GitHub comment. */
 	limit?: number;
+	/** URL of the summary without a limit, for the mutants a limit leaves out. */
+	complete?: string;
 }
 
-/** Identifies the comment so later pushes update it in place. */
-export const commentMarker = "<!-- mutation-testing -->";
+// The workflow finds its earlier comment by this first line
+// (.github/workflows/mutation.yml).
+const marker = "<!-- mutation-testing -->";
 
-const undetectedStatuses: Record<string, string> = {
+// Stryker's statuses by their TESTING_GLOSSARY.md terms, in column order.
+// Invalid evaluations and ignored mutants are left out.
+const columns = {
+	Killed: "Killed",
+	Survived: "Survived",
+	NoCoverage: "Uncovered",
+	Timeout: "Timed out",
+};
+const listed: Record<string, string> = {
 	Survived: "survived",
 	NoCoverage: "uncovered",
 };
-const detectedStatuses = ["Killed", "Timeout"];
+// Links to this skill's "Surviving mutants" heading.
 const guidance = ".agents/skills/wallpaperdb/testing/SKILL.md";
 
-function count(mutants: Mutant[], ...statuses: string[]) {
-	return mutants.filter(({ status }) => statuses.includes(status)).length;
+function count(mutants: Mutant[], status: string) {
+	return mutants.filter((mutant) => mutant.status === status).length;
 }
 
 function code(text: string) {
@@ -65,23 +76,14 @@ function original(lines: string[], { start, end }: Mutant["location"]) {
 	return text.join("\n");
 }
 
-function counts(mutants: Mutant[]) {
-	return Object.entries(undetectedStatuses)
-		.map(([status, label]) => [count(mutants, status), label] as const)
-		.filter(([total]) => total > 0)
-		.map(([total, label]) => `${total} ${label}`)
-		.join(", ");
-}
-
 function totalsRow({ name, report }: ServiceReport) {
 	const mutants = Object.values(report.files).flatMap((file) => file.mutants);
-	const detected = count(mutants, ...detectedStatuses);
-	const survived = count(mutants, "Survived");
-	const uncovered = count(mutants, "NoCoverage");
-	const valid = detected + survived + uncovered;
-	const share =
-		valid === 0 ? "" : ` (${Math.round((100 * detected) / valid)}%)`;
-	return `| ${name} | ${valid} | ${detected}${share} | ${survived} | ${uncovered} |`;
+	const totals = Object.keys(columns).map((status) => count(mutants, status));
+	const evaluated = totals.reduce((sum, total) => sum + total, 0);
+	// Rounded down, so a score of 100% means no mutant was left.
+	const score =
+		evaluated === 0 ? "" : `${Math.floor((100 * totals[0]) / evaluated)}%`;
+	return `| ${[name, score, evaluated, ...totals].join(" | ")} |`;
 }
 
 interface FileSection {
@@ -97,16 +99,20 @@ function fileSections(
 		.sort(([left], [right]) => left.localeCompare(right))
 		.map(([file, { source, mutants }]) => {
 			const lines = source.split("\n");
-			const undetected = mutants
-				.filter(({ status }) => status in undetectedStatuses)
+			const remaining = mutants
+				.filter(({ status }) => status in listed)
 				.sort(
 					(left, right) =>
 						left.location.start.line - right.location.start.line ||
 						left.location.start.column - right.location.start.column,
 				);
+			const totals = Object.entries(listed)
+				.map(([status, label]) => [count(remaining, status), label] as const)
+				.filter(([total]) => total > 0)
+				.map(([total, label]) => `${total} ${label}`);
 			return {
-				summary: `<code>${file}</code>: ${counts(undetected)}`,
-				mutants: undetected.map((mutant) => {
+				summary: `<code>${file}</code>: ${totals.join(", ")}`,
+				mutants: remaining.map((mutant) => {
 					const { line } = mutant.location.start;
 					const position = tree
 						? `[${line}](${tree}/${directory}/${file}#L${line})`
@@ -115,7 +121,7 @@ function fileSections(
 						? code(mutant.replacement)
 						: "nothing";
 					const uncovered =
-						mutant.status === "NoCoverage" ? " (uncovered)" : "";
+						mutant.status === "NoCoverage" ? ` (${listed.NoCoverage})` : "";
 					return `- ${position} ${mutant.mutatorName}: ${code(original(lines, mutant.location))} → ${replacement}${uncovered}`;
 				}),
 			};
@@ -123,49 +129,53 @@ function fileSections(
 		.filter(({ mutants }) => mutants.length > 0);
 }
 
-/** One service's undetected mutants, cut off once they would pass the budget. */
+function omission(omitted: number, complete: string | undefined) {
+	const where = complete
+		? `the [complete summary](${complete})`
+		: "this service's mutation report";
+	return `${omitted} more surviving or uncovered mutants are in ${where}.`;
+}
+
+/** One service's surviving and uncovered mutants, cut off at the budget. */
 function serviceSection(
 	service: ServiceReport,
-	tree: string | undefined,
+	{ tree, complete }: SummaryOptions,
 	budget: number,
 ) {
 	const parts = [`### ${service.name}`, ""];
 	// Leaves room for the line that counts what was cut off.
-	let length = parts[0].length + 2 + 80;
+	let length = parts[0].length + 2 + omission(99_999, complete).length + 2;
 	let omitted = 0;
 	for (const { summary, mutants } of fileSections(service, tree)) {
 		const head = ["<details>", `<summary>${summary}</summary>`, ""];
 		const tail = ["", "</details>", ""];
 		const frame = [...head, ...tail].join("\n").length + 1;
-		const listed: string[] = [];
+		const kept: string[] = [];
 		for (const mutant of mutants) {
 			if (omitted > 0 || length + frame + mutant.length + 1 > budget) omitted++;
 			else {
-				listed.push(mutant);
+				kept.push(mutant);
 				length += mutant.length + 1;
 			}
 		}
-		if (listed.length === 0) continue;
-		parts.push(...head, ...listed, ...tail);
+		if (kept.length === 0) continue;
+		parts.push(...head, ...kept, ...tail);
 		length += frame;
 	}
-	if (omitted > 0)
-		parts.push(
-			`${omitted} more undetected mutants are in this service's mutation report.`,
-			"",
-		);
+	if (omitted > 0) parts.push(omission(omitted, complete), "");
 	return parts.length > 2 ? `${parts.join("\n")}\n` : "";
 }
 
 /**
- * The pull request comment for the services a change affects: totals for each
- * service, then every mutant its capability tests leave undetected.
+ * The summary for the services a change affects: totals for each service, then
+ * every mutant its capability tests leave surviving or uncovered.
  */
-export function mutationComment(
+export function mutationSummary(
 	services: ServiceReport[],
-	{ tree, limit = 60_000 }: CommentOptions = {},
+	options: SummaryOptions = {},
 ): string {
-	const heading = [commentMarker, "## Mutation testing", ""];
+	const { tree, limit = Number.POSITIVE_INFINITY } = options;
+	const heading = [marker, "## Mutation testing", ""];
 	if (services.length === 0)
 		return [
 			...heading,
@@ -175,24 +185,24 @@ export function mutationComment(
 	const ordered = [...services].sort((left, right) =>
 		left.name.localeCompare(right.name),
 	);
-	const rules = tree
+	const skill = tree
 		? `[which of them deserve a test](${tree}/${guidance}#surviving-mutants)`
 		: `which of them deserve a test (${guidance})`;
-	let comment = [
+	let summary = [
 		...heading,
-		`Changes to capability code that no capability test detects. The testing skill says ${rules}.`,
+		`Changes to capability code that no capability test detects. The testing skill says ${skill}.`,
 		"",
-		"| Service | Mutants | Detected | Survived | Uncovered |",
-		"| --- | ---: | ---: | ---: | ---: |",
+		`| Service | Mutation score | Mutants | ${Object.values(columns).join(" | ")} |`,
+		`| --- |${" ---: |".repeat(Object.keys(columns).length + 2)}`,
 		...ordered.map(totalsRow),
 		"",
 		"",
 	].join("\n");
 	ordered.forEach((service, index) => {
-		const budget = (limit - comment.length) / (ordered.length - index);
-		comment += serviceSection(service, tree, budget);
+		const budget = (limit - summary.length) / (ordered.length - index);
+		summary += serviceSection(service, options, budget);
 	});
-	return `${comment.trimEnd()}\n`;
+	return `${summary.trimEnd()}\n`;
 }
 
 interface TurboPlan {
@@ -214,27 +224,29 @@ export function selectedReports(
 			({ task, command }) =>
 				task === "test:mutation" && command !== "<NONEXISTENT>",
 		)
-		.map(({ package: name, directory }) => ({
-			name: name.replace(/^@[^/]+\//, ""),
-			directory,
-			report: JSON.parse(
-				readFileSync(
-					join(root, directory, "reports/mutation/mutation.json"),
-					"utf8",
-				),
-			),
-		}));
+		.map(({ package: scoped, directory }) => {
+			const name = scoped.replace(/^@[^/]+\//, "");
+			const report = join(root, directory, "reports/mutation/mutation.json");
+			if (!existsSync(report))
+				throw new Error(
+					`No mutation report for ${name}. Run make test-mutation PACKAGE=${name} first.`,
+				);
+			return {
+				name,
+				directory,
+				report: JSON.parse(readFileSync(report, "utf8")),
+			};
+		});
 }
 
 if (import.meta.main) {
 	const plan: TurboPlan = JSON.parse(readFileSync(0, "utf8"));
-	const root = resolve(import.meta.dirname, "..");
-	const tree = process.env.MUTATION_REPORT_TREE;
+	const limit = process.env.MUTATION_SUMMARY_LIMIT;
 	process.stdout.write(
-		mutationComment(
-			selectedReports(plan, root),
-			// Only a comment on GitHub has a size limit.
-			tree ? { tree } : { limit: Number.POSITIVE_INFINITY },
-		),
+		mutationSummary(selectedReports(plan, resolve(import.meta.dirname, "..")), {
+			tree: process.env.MUTATION_SUMMARY_TREE,
+			limit: limit ? Number(limit) : undefined,
+			complete: process.env.MUTATION_SUMMARY_COMPLETE,
+		}),
 	);
 }

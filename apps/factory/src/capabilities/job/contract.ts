@@ -586,8 +586,8 @@ export interface StageEvidence {
   /** Actual owning worktree cleanliness when observed by the execution adapter. Absence is no proof. */
   readonly worktreeClean?: boolean;
   readonly waitingForGitHub?: boolean;
-  /** The latest owning-lineage run failed on a provider usage limit. Resumption belongs to
-   * T3 or a maintainer; no idle-triggered send applies. resetAt is display-only. */
+  /** Provider-limited: the latest owning-lineage run failed on a provider usage limit.
+   * Resumption belongs to T3 or a maintainer; no automatic send applies. resetAt is display-only. */
   readonly providerLimited?: { readonly resetAt?: number };
   /** Exact delivery association validated from the latest assistant receipt. */
   readonly stageIndex?: number;

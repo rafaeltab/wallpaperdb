@@ -99,6 +99,10 @@ A summary of current factory coordination and managed job execution, including m
 A job awaiting a maintainer answer whose context and progress are retained. It is neither cancelled nor a satisfied prerequisite for dependent work.
 _Avoid_: Completed job, failed issue
 
+**Provider-limited**:
+A job held because the latest run of its owning thread or a descendant failed on a provider usage limit. The factory sends no automatic instruction and spends no reconciliation attempt; T3's limit resume or a maintainer continues it.
+_Avoid_: Waiting, failed job
+
 **Continuation**:
 Further execution of an existing job or recovery operation without another distinct admission. Active capacity can still be required before it proceeds.
 _Avoid_: New job, new admission

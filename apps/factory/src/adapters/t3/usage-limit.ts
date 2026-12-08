@@ -1,4 +1,4 @@
-/** The owning lineage is stalled on a provider usage limit until T3 or a maintainer resumes it. */
+/** The owning lineage is provider-limited until T3 or a maintainer resumes it. */
 export interface ProviderLimited {
   readonly kind: 'provider-limited';
   /** Display-only reset time read from T3's usage-limit notice, when it parses. */
@@ -11,6 +11,7 @@ interface ActivityItem {
   readonly sourceThreadId: string;
   readonly runId?: string | null;
   readonly type: string;
+  readonly status: string;
   readonly title?: string | null;
 }
 
@@ -21,12 +22,21 @@ export function providerLimit(
   latestRunId: string | null
 ): ProviderLimited | undefined {
   const run = items.filter((item) => item.sourceThreadId === owner && item.runId === latestRunId);
-  if (!latestRunId || !run.some((item) => item.type === 'error' && item.title === usageLimitTitle))
-    return undefined;
+  if (!latestRunId || !run.some(isUsageLimitFailure)) return undefined;
   const resets = run.flatMap((item) => (item.type === 'system_notice' ? noticeReset(item) : []));
   return resets.length
     ? { kind: 'provider-limited', resetAt: Math.max(...resets) }
     : { kind: 'provider-limited' };
+}
+
+/** One settled owner's activity: its provider limit outranks its GitHub wait. */
+export function ownerActivity(
+  items: readonly ActivityItem[],
+  owner: string,
+  latestRunId: string | null,
+  waiting: boolean
+): LineageActivity {
+  return providerLimit(items, owner, latestRunId) ?? (waiting ? 'waiting' : 'idle');
 }
 
 /** Combine settled lineage owners: busy wins, then a provider limit, then a GitHub wait. */
@@ -39,7 +49,9 @@ export function combineActivity(current: LineageActivity, next: LineageActivity)
   return current === 'waiting' || next === 'waiting' ? 'waiting' : 'idle';
 }
 
-const usageLimitTitle = 'Usage limit reached';
+function isUsageLimitFailure(item: ActivityItem) {
+  return item.type === 'error' && item.status === 'failed' && item.title === 'Usage limit reached';
+}
 
 function noticeReset(item: ActivityItem): number[] {
   let id: string;

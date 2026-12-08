@@ -215,7 +215,8 @@ export function stageExecution(
             if (!stageRun) return null;
             const { detail, run } = stageRun;
             const activity = await inactive(request.threadId, run.id, signal);
-            if (activity === 'idle')
+            // A provider limit stops sends; a purpose read of settled history still applies.
+            if (activity === 'idle' || (purpose && typeof activity === 'object'))
               return verifyStageReceipt(
                 stageRun,
                 binding.worktree,

@@ -112,27 +112,23 @@ function selectExactSource(state: SourceState, request: RenditionRequest) {
   )[0];
 }
 
-/** Encoding keeps every component within the entity-tag character set. */
-function entityTag(state: SourceState, source: AcceptedSource) {
-  return `"${[state.deliveryRevision, source.sourceId, source.facts.digest].map(encodeURIComponent).join('.')}"`;
-}
-
 /** Lifecycle and membership come from the supplied current state before any validator. */
 export function decideRendition(
   state: SourceState | null,
   request: RenditionRequest,
-  ifNoneMatch: RenditionRead['ifNoneMatch']
+  knownValidators: RenditionRead['knownValidators']
 ): RenditionOutcome {
   if (!state || state.sources.length === 0) return { kind: 'unavailable' };
   const source = selectExactSource(state, request);
-  if (!source) return { kind: 'unsupported' };
-  const representation = {
+  const extension = source && formats[source.facts.mimeType];
+  if (!source || !extension) return { kind: 'unsupported' };
+  const rendition = {
     sourceId: source.sourceId,
-    etag: entityTag(state, source),
+    validator: [state.deliveryRevision, source.sourceId, source.facts.digest].join('.'),
     mimeType: source.facts.mimeType,
-    extension: formats[source.facts.mimeType] ?? 'bin',
+    extension,
     byteLength: source.facts.byteLength,
   };
-  const matches = ifNoneMatch === '*' || ifNoneMatch?.includes(representation.etag);
-  return { kind: matches ? 'not-modified' : 'representation', representation };
+  const known = knownValidators === 'any' || knownValidators?.includes(rendition.validator);
+  return { kind: known ? 'not-modified' : 'rendition', rendition };
 }

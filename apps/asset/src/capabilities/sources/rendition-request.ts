@@ -1,12 +1,18 @@
-import type { RenditionRequest, RenditionRequestNormalization } from './contract.js';
+import {
+  renditionSelectors,
+  type RenditionColor,
+  type RenditionRequest,
+  type RenditionRequestNormalization,
+} from './contract.js';
 
-type Color = `#${string}`;
-const formats = ['jpg', 'png', 'webp', 'avif', 'gif', 'preserve', 'inherit'] as const;
-const fits = ['inside', 'contain', 'cover', 'fill'] as const;
-const motions = ['preserve', 'inherit', 'static', 'animated'] as const;
-const ranges = ['preserve', 'inherit', 'sdr', 'hdr'] as const;
-const gamuts = ['preserve', 'inherit', 'srgb', 'p3', 'rec2020'] as const;
-const depths = [8, 10, 12, 16] as const;
+const {
+  format: formats,
+  fit: fits,
+  motion: motions,
+  range: ranges,
+  gamut: gamuts,
+} = renditionSelectors;
+const depths = renditionSelectors.depth;
 const selectors = new Set([
   'w',
   'width',
@@ -52,7 +58,7 @@ function positiveInteger(name: string, value: unknown): number {
 function dimension(name: string, value: unknown): RenditionRequest['width'] {
   return value === 'preserve' || value === 'inherit' ? value : positiveInteger(name, value);
 }
-function color(name: string, value: unknown): Color {
+function color(name: string, value: unknown): RenditionColor {
   const input = text(name, value);
   const hex = /^#([0-9a-fA-F]{6})$/.exec(input);
   if (hex) return `#${hex[1]?.toLowerCase()}`;

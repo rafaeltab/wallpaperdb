@@ -692,23 +692,23 @@ export function sourcesLayer(configuration: {
           const readId = crypto.randomUUID();
           const startedAt = yield* Clock.currentTimeMillis;
           const decision = yield* store.transact(assetId, null, (state) => {
-            const decision = decideRendition(state, request, read.ifNoneMatch);
+            const decision = decideRendition(state, request, read.knownValidators);
             // Public delivery only reads; a null state keeps it off the persistence path.
             return {
               state: null,
               result: decision,
-              ...(read.bytes && decision.kind === 'representation'
+              ...(read.bytes && decision.kind === 'rendition'
                 ? {
-                    readProtection: protection(readId, decision.representation.sourceId, startedAt),
+                    readProtection: protection(readId, decision.rendition.sourceId, startedAt),
                   }
                 : {}),
             };
           });
-          if (decision.kind !== 'representation' || !read.bytes) return decision;
+          if (decision.kind !== 'rendition' || !read.bytes) return decision;
           const body = yield* openProtected(
             readId,
             assetId,
-            decision.representation.sourceId,
+            decision.rendition.sourceId,
             startedAt
           );
           if (!body)

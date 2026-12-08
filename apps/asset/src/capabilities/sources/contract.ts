@@ -20,45 +20,55 @@ export interface SourceFacts {
   readonly hasAlpha?: boolean;
   readonly orientation?: number;
 }
-type RenditionColor = `#${string}`;
+/** The one list of selector values shared by the parser, types and published schema. */
+export const renditionSelectors = {
+  format: ['jpg', 'png', 'webp', 'avif', 'gif', 'preserve', 'inherit'],
+  fit: ['inside', 'contain', 'cover', 'fill'],
+  motion: ['preserve', 'inherit', 'static', 'animated'],
+  range: ['preserve', 'inherit', 'sdr', 'hdr'],
+  gamut: ['preserve', 'inherit', 'srgb', 'p3', 'rec2020'],
+  depth: [8, 10, 12, 16],
+} as const;
+type Selector<K extends keyof typeof renditionSelectors> = (typeof renditionSelectors)[K][number];
+export type RenditionColor = `#${string}`;
 /** A normalized Rendition request. Omitted fit selects no automatic mode; omitted depth
  * (`auto`) differs from explicit depth preservation. Padding is present only for contain. */
 export interface RenditionRequest {
   readonly width: number | 'preserve' | 'inherit';
   readonly height: number | 'preserve' | 'inherit';
-  readonly format: 'jpg' | 'png' | 'webp' | 'avif' | 'gif' | 'preserve' | 'inherit';
-  readonly fit?: 'inside' | 'contain' | 'cover' | 'fill';
+  readonly format: Selector<'format'>;
+  readonly fit?: Selector<'fit'>;
   readonly padding?: RenditionColor | 'transparent';
-  readonly motion: 'preserve' | 'inherit' | 'static' | 'animated';
-  readonly range: 'preserve' | 'inherit' | 'sdr' | 'hdr';
-  readonly gamut: 'preserve' | 'inherit' | 'srgb' | 'p3' | 'rec2020';
-  readonly depth: 'auto' | 'preserve' | 'inherit' | 8 | 10 | 12 | 16;
+  readonly motion: Selector<'motion'>;
+  readonly range: Selector<'range'>;
+  readonly gamut: Selector<'gamut'>;
+  readonly depth: 'auto' | 'preserve' | 'inherit' | Selector<'depth'>;
   readonly transparency: 'preserve' | 'inherit' | 'coerce' | RenditionColor;
 }
 export type RenditionRequestNormalization =
   | { readonly kind: 'valid'; readonly request: RenditionRequest }
   | { readonly kind: 'invalid'; readonly reason: string };
-/** One immutable deliverable representation. The strong ETag identifies the delivery
- * revision, the selected Source and its actual bytes. */
-export interface Representation {
+/** One deliverable Rendition. Its opaque validator identifies the delivery revision, the
+ * selected Source and that Source's actual bytes. */
+export interface Rendition {
   readonly sourceId: string;
-  readonly etag: string;
+  readonly validator: string;
   readonly mimeType: string;
   readonly extension: string;
   readonly byteLength: number;
 }
-/** `ifNoneMatch` carries opaque entity tags, already reduced for weak comparison. */
+/** `knownValidators` lists validators a caller already holds; `any` accepts every Rendition. */
 export interface RenditionRead {
   readonly bytes: boolean;
-  readonly ifNoneMatch?: '*' | readonly string[];
+  readonly knownValidators?: 'any' | readonly string[];
 }
 export type RenditionOutcome =
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'unsupported' }
-  | { readonly kind: 'not-modified'; readonly representation: Representation }
+  | { readonly kind: 'not-modified'; readonly rendition: Rendition }
   | {
-      readonly kind: 'representation';
-      readonly representation: Representation;
+      readonly kind: 'rendition';
+      readonly rendition: Rendition;
       readonly body?: {
         readonly bytes: AsyncIterable<Uint8Array>;
         readonly close: () => Effect.Effect<void>;

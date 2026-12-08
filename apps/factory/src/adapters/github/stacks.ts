@@ -57,15 +57,6 @@ function mergedPrefix(stack: z.infer<typeof landingStack>, merge: StackMerge) {
   );
 }
 
-export async function readStacks(gh: Gh, numbers: readonly number[], signal?: AbortSignal) {
-  const result = new Map<number, z.infer<typeof journalGroup>>();
-  for (const number of numbers) {
-    const groups = await readStackMembership(gh, number, signal);
-    for (const group of groups) if (!result.has(group.number)) result.set(group.number, group);
-  }
-  return [...result.values()];
-}
-
 export function writeStack(
   gh: Gh,
   members: readonly number[],

@@ -1,4 +1,4 @@
-import { readFile, writeFile, readdir, rename } from 'node:fs/promises';
+import { readFile, writeFile, readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
@@ -780,6 +780,49 @@ it.each([true, false])(
       expect(reconciliation).toHaveLength(complete ? 0 : 1);
       if (complete) expect(result).toMatchObject({ classification: 'COMPLEX' });
       else expect(result).not.toHaveProperty('commit');
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it.each(['valid', 'unrelated', 'missing-object'] as const)(
+  'accepts a completed resolution only with valid onto ancestry: %s',
+  serviceCompositionTests,
+  async (kind) => {
+    const inProcess = kind !== 'missing-object';
+    const f = await persistentFixture({
+      inProcess,
+      conflict: true,
+      restack: { outcome: 'SIMPLE' },
+    });
+    try {
+      await configure(f, { recoveryStatus: 'running' });
+      const { open } = journaledRestack(f);
+      await resolved(open());
+      const { path, state } = await worker(f);
+      if (kind === 'unrelated') {
+        // The receipt names the unrelated head, so only its missing onto ancestry rejects it.
+        const resolvedHead = f.git('-C', state.thread.worktreePath, 'rev-parse', 'HEAD');
+        f.git('-C', state.thread.worktreePath, 'reset', '--hard', f.c);
+        for (const message of state.messages)
+          message.text = message.text.replaceAll(resolvedHead, f.c);
+      }
+      if (kind === 'missing-object') {
+        // Remove the required onto object only in this isolated fixture repository.
+        const objects = join(f.host.repository, f.git('rev-parse', '--git-common-dir'), 'objects');
+        await unlink(join(objects, f.d.slice(0, 2), f.d.slice(2)));
+      }
+      state.thread.status = 'completed';
+      await writeFile(path, JSON.stringify(state));
+      await configure(f, { recoveryStatus: 'completed' });
+      if (kind === 'missing-object')
+        expect(await Effect.runPromise(Effect.flip(open().resolve()))).toMatchObject({
+          _tag: 'Unavailable',
+          cause: { code: 128 },
+        });
+      else if (kind === 'unrelated') expect(await resolved(open())).not.toHaveProperty('commit');
+      else expect(await resolved(open())).toMatchObject({ classification: 'SIMPLE' });
     } finally {
       await f.close();
     }

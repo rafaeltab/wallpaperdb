@@ -24,6 +24,5 @@
   "disableClaudeAiConnectors": true,
   "disableWorkflows": true,
   "disableBundledSkills": true,
-  "disableArtifact": true,
-  "feedbackDrafts": "off"
+  "disableArtifact": true
 }

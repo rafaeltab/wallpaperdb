@@ -27,6 +27,7 @@ for (const selector of [
 	"SCRIPT",
 	"ARGS",
 	"FORCE",
+	"AFFECTED",
 	"CI_CONCURRENCY",
 	"CRAP_THRESHOLD",
 ]) {

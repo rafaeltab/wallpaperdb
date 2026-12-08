@@ -1,0 +1,542 @@
+{
+	"schemaVersion": "1.0",
+	"thresholds": {
+		"high": 100,
+		"low": 0,
+		"break": null
+	},
+	"files": {
+		"src/capabilities/availability/implementation.ts": {
+			"language": "typescript",
+			"mutants": [
+				{
+					"id": "11",
+					"mutatorName": "StringLiteral",
+					"replacement": "\"\"",
+					"status": "NoCoverage",
+					"static": false,
+					"location": {
+						"end": {
+							"column": 50,
+							"line": 18
+						},
+						"start": {
+							"column": 41,
+							"line": 18
+						}
+					}
+				},
+				{
+					"id": "14",
+					"mutatorName": "StringLiteral",
+					"replacement": "\"\"",
+					"status": "NoCoverage",
+					"static": false,
+					"location": {
+						"end": {
+							"column": 100,
+							"line": 18
+						},
+						"start": {
+							"column": 89,
+							"line": 18
+						}
+					}
+				},
+				{
+					"id": "4",
+					"mutatorName": "BlockStatement",
+					"replacement": "{}",
+					"status": "Killed",
+					"static": false,
+					"duration": 5.281285999999909,
+					"location": {
+						"end": {
+							"column": 6,
+							"line": 23
+						},
+						"start": {
+							"column": 33,
+							"line": 11
+						}
+					}
+				},
+				{
+					"id": "3",
+					"mutatorName": "StringLiteral",
+					"replacement": "\"\"",
+					"status": "Survived",
+					"static": false,
+					"duration": 6.139809000000014,
+					"location": {
+						"end": {
+							"column": 43,
+							"line": 9
+						},
+						"start": {
+							"column": 30,
+							"line": 9
+						}
+					}
+				},
+				{
+					"id": "5",
+					"mutatorName": "ConditionalExpression",
+					"replacement": "true",
+					"status": "Killed",
+					"static": false,
+					"duration": 7.583133000000089,
+					"location": {
+						"end": {
+							"column": 23,
+							"line": 14
+						},
+						"start": {
+							"column": 11,
+							"line": 14
+						}
+					}
+				},
+				{
+					"id": "6",
+					"mutatorName": "ConditionalExpression",
+					"replacement": "false",
+					"status": "Killed",
+					"static": false,
+					"duration": 6.808126000000016,
+					"location": {
+						"end": {
+							"column": 23,
+							"line": 14
+						},
+						"start": {
+							"column": 11,
+							"line": 14
+						}
+					}
+				},
+				{
+					"id": "9",
+					"mutatorName": "ObjectLiteral",
+					"replacement": "{}",
+					"status": "Killed",
+					"static": false,
+					"duration": 7.3668760000000475,
+					"location": {
+						"end": {
+							"column": 8,
+							"line": 22
+						},
+						"start": {
+							"column": 14,
+							"line": 17
+						}
+					}
+				},
+				{
+					"id": "10",
+					"mutatorName": "MethodExpression",
+					"replacement": "values.some(Boolean)",
+					"status": "Killed",
+					"static": false,
+					"duration": 7.566912000000002,
+					"location": {
+						"end": {
+							"column": 38,
+							"line": 18
+						},
+						"start": {
+							"column": 17,
+							"line": 18
+						}
+					}
+				},
+				{
+					"id": "7",
+					"mutatorName": "ObjectLiteral",
+					"replacement": "{}",
+					"status": "Killed",
+					"static": false,
+					"duration": 8.492351999999983,
+					"location": {
+						"end": {
+							"column": 82,
+							"line": 14
+						},
+						"start": {
+							"column": 32,
+							"line": 14
+						}
+					}
+				},
+				{
+					"id": "8",
+					"mutatorName": "StringLiteral",
+					"replacement": "\"\"",
+					"status": "Killed",
+					"static": false,
+					"duration": 9.050491000000079,
+					"location": {
+						"end": {
+							"column": 57,
+							"line": 14
+						},
+						"start": {
+							"column": 42,
+							"line": 14
+						}
+					}
+				},
+				{
+					"id": "2",
+					"mutatorName": "BlockStatement",
+					"replacement": "{}",
+					"status": "Killed",
+					"static": false,
+					"duration": 3.6913079999999354,
+					"location": {
+						"end": {
+							"column": 4,
+							"line": 39
+						},
+						"start": {
+							"column": 27,
+							"line": 7
+						}
+					}
+				},
+				{
+					"id": "13",
+					"mutatorName": "StringLiteral",
+					"replacement": "\"\"",
+					"status": "Killed",
+					"static": false,
+					"duration": 6.858330000000024,
+					"location": {
+						"end": {
+							"column": 86,
+							"line": 18
+						},
+						"start": {
+							"column": 76,
+							"line": 18
+						}
+					}
+				},
+				{
+					"id": "12",
+					"mutatorName": "MethodExpression",
+					"replacement": "values.every(Boolean)",
+					"status": "Killed",
+					"static": false,
+					"duration": 7.91361500000005,
+					"location": {
+						"end": {
+							"column": 73,
+							"line": 18
+						},
+						"start": {
+							"column": 53,
+							"line": 18
+						}
+					}
+				},
+				{
+					"id": "15",
+					"mutatorName": "ArithmeticOperator",
+					"replacement": "(yield* Clock.currentTimeMillis) + started",
+					"status": "Survived",
+					"static": false,
+					"duration": 4.146623999999974,
+					"location": {
+						"end": {
+							"column": 68,
+							"line": 21
+						},
+						"start": {
+							"column": 26,
+							"line": 21
+						}
+					}
+				},
+				{
+					"id": "16",
+					"mutatorName": "StringLiteral",
+					"replacement": "\"\"",
+					"status": "Survived",
+					"static": false,
+					"duration": 5.226404000000002,
+					"location": {
+						"end": {
+							"column": 41,
+							"line": 24
+						},
+						"start": {
+							"column": 29,
+							"line": 24
+						}
+					}
+				},
+				{
+					"id": "17",
+					"mutatorName": "BlockStatement",
+					"replacement": "{}",
+					"status": "Killed",
+					"static": false,
+					"duration": 5.563856999999871,
+					"location": {
+						"end": {
+							"column": 6,
+							"line": 37
+						},
+						"start": {
+							"column": 36,
+							"line": 27
+						}
+					}
+				},
+				{
+					"id": "18",
+					"mutatorName": "ObjectLiteral",
+					"replacement": "{}",
+					"status": "Killed",
+					"static": false,
+					"duration": 6.743905000000041,
+					"location": {
+						"end": {
+							"column": 8,
+							"line": 36
+						},
+						"start": {
+							"column": 14,
+							"line": 28
+						}
+					}
+				},
+				{
+					"id": "22",
+					"mutatorName": "BooleanLiteral",
+					"replacement": "shuttingDown",
+					"status": "Killed",
+					"static": false,
+					"duration": 8.990228000000002,
+					"location": {
+						"end": {
+							"column": 29,
+							"line": 29
+						},
+						"start": {
+							"column": 16,
+							"line": 29
+						}
+					}
+				},
+				{
+					"id": "23",
+					"mutatorName": "ObjectLiteral",
+					"replacement": "{}",
+					"status": "Killed",
+					"static": false,
+					"duration": 7.052164999999832,
+					"location": {
+						"end": {
+							"column": 51,
+							"line": 32
+						},
+						"start": {
+							"column": 13,
+							"line": 32
+						}
+					}
+				},
+				{
+					"id": "20",
+					"mutatorName": "ConditionalExpression",
+					"replacement": "false",
+					"status": "Killed",
+					"static": false,
+					"duration": 6.713228000000072,
+					"location": {
+						"end": {
+							"column": 44,
+							"line": 29
+						},
+						"start": {
+							"column": 16,
+							"line": 29
+						}
+					}
+				},
+				{
+					"id": "19",
+					"mutatorName": "ConditionalExpression",
+					"replacement": "true",
+					"status": "Killed",
+					"static": false,
+					"duration": 7.945083000000068,
+					"location": {
+						"end": {
+							"column": 44,
+							"line": 29
+						},
+						"start": {
+							"column": 16,
+							"line": 29
+						}
+					}
+				},
+				{
+					"id": "21",
+					"mutatorName": "LogicalOperator",
+					"replacement": "!shuttingDown || initialized",
+					"status": "Killed",
+					"static": false,
+					"duration": 9.197456999999986,
+					"location": {
+						"end": {
+							"column": 44,
+							"line": 29
+						},
+						"start": {
+							"column": 16,
+							"line": 29
+						}
+					}
+				},
+				{
+					"id": "25",
+					"mutatorName": "BooleanLiteral",
+					"replacement": "initialized",
+					"status": "Killed",
+					"static": false,
+					"duration": 7.043417999999974,
+					"location": {
+						"end": {
+							"column": 25,
+							"line": 33
+						},
+						"start": {
+							"column": 13,
+							"line": 33
+						}
+					}
+				},
+				{
+					"id": "24",
+					"mutatorName": "StringLiteral",
+					"replacement": "\"\"",
+					"status": "Killed",
+					"static": false,
+					"duration": 7.286454999999933,
+					"location": {
+						"end": {
+							"column": 49,
+							"line": 32
+						},
+						"start": {
+							"column": 23,
+							"line": 32
+						}
+					}
+				},
+				{
+					"id": "26",
+					"mutatorName": "ObjectLiteral",
+					"replacement": "{}",
+					"status": "Killed",
+					"static": false,
+					"duration": 6.704441000000088,
+					"location": {
+						"end": {
+							"column": 59,
+							"line": 34
+						},
+						"start": {
+							"column": 15,
+							"line": 34
+						}
+					}
+				},
+				{
+					"id": "28",
+					"mutatorName": "ObjectLiteral",
+					"replacement": "{}",
+					"status": "Killed",
+					"static": false,
+					"duration": 3.7898129999998673,
+					"location": {
+						"end": {
+							"column": 45,
+							"line": 38
+						},
+						"start": {
+							"column": 28,
+							"line": 38
+						}
+					}
+				},
+				{
+					"id": "27",
+					"mutatorName": "StringLiteral",
+					"replacement": "\"\"",
+					"status": "Killed",
+					"static": false,
+					"duration": 9.68629599999997,
+					"location": {
+						"end": {
+							"column": 57,
+							"line": 34
+						},
+						"start": {
+							"column": 25,
+							"line": 34
+						}
+					}
+				}
+			],
+			"source": "import { Clock, Effect, Layer } from 'effect';\nimport type { Health, Readiness } from './contract.js';\nimport { Availability, AvailabilityProbe } from './contract.js';\n\nexport const availabilityLayer = Layer.effect(\n  Availability,\n  Effect.gen(function* () {\n    const probe = yield* AvailabilityProbe;\n    const health = Effect.fn('user.health')(function* (\n      shuttingDown: boolean\n    ): Effect.fn.Return<Health> {\n      const started = yield* Clock.currentTimeMillis;\n      const timestamp = new Date(started).toISOString();\n      if (shuttingDown) return { status: 'shutting_down', checks: {}, timestamp };\n      const checks = yield* probe.inspect();\n      const values = Object.values(checks);\n      return {\n        status: values.every(Boolean) ? 'healthy' : values.some(Boolean) ? 'degraded' : 'unhealthy',\n        checks,\n        timestamp,\n        totalDurationMs: (yield* Clock.currentTimeMillis) - started,\n      };\n    });\n    const ready = Effect.fn('user.ready')(function* (\n      shuttingDown: boolean,\n      initialized: boolean\n    ): Effect.fn.Return<Readiness> {\n      return {\n        ready: !shuttingDown && initialized,\n        timestamp: new Date(yield* Clock.currentTimeMillis).toISOString(),\n        ...(shuttingDown\n          ? { reason: 'Service is shutting down' }\n          : !initialized\n            ? { reason: 'Service is not yet initialized' }\n            : {}),\n      };\n    });\n    return Availability.of({ health, ready });\n  })\n);\n"
+		},
+		"src/capabilities/availability/contract.ts": {
+			"language": "typescript",
+			"mutants": [
+				{
+					"id": "1",
+					"mutatorName": "StringLiteral",
+					"replacement": "\"\"",
+					"status": "Survived",
+					"static": true,
+					"duration": 368.9882059999982,
+					"location": {
+						"end": {
+							"column": 90,
+							"line": 38
+						},
+						"start": {
+							"column": 59,
+							"line": 38
+						}
+					}
+				},
+				{
+					"id": "0",
+					"mutatorName": "StringLiteral",
+					"replacement": "\"\"",
+					"status": "Survived",
+					"static": true,
+					"duration": 470.9724939999942,
+					"location": {
+						"end": {
+							"column": 39,
+							"line": 17
+						},
+						"start": {
+							"column": 3,
+							"line": 17
+						}
+					}
+				}
+			],
+			"source": "import { Context, type Effect } from 'effect';\n\nexport interface DependencyHealth {\n  readonly database: boolean;\n  readonly nats: boolean;\n  readonly otel: boolean;\n  readonly workers: boolean;\n}\n\n/** Each underlying probe bounds and cancels its work, translating unavailable\n * infrastructure to false. The capability never inspects vendor failures. */\nexport interface AvailabilityProbe {\n  inspect(): Effect.Effect<DependencyHealth>;\n}\n\nexport const AvailabilityProbe = Context.Service<AvailabilityProbe>(\n  'wallpaperdb.user.AvailabilityProbe'\n);\n\nexport interface Health {\n  readonly status: 'healthy' | 'degraded' | 'unhealthy' | 'shutting_down';\n  readonly checks: DependencyHealth | Readonly<Record<string, never>>;\n  readonly timestamp: string;\n  readonly totalDurationMs?: number;\n}\n\nexport interface Readiness {\n  readonly ready: boolean;\n  readonly timestamp: string;\n  readonly reason?: string;\n}\n\nexport interface Availability {\n  health(shuttingDown: boolean): Effect.Effect<Health>;\n  ready(shuttingDown: boolean, initialized: boolean): Effect.Effect<Readiness>;\n}\n\nexport const Availability = Context.Service<Availability>('wallpaperdb.user.Availability');\n"
+		}
+	}
+}

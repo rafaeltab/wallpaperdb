@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { readProjectStatus } from '../src/adapters/github/index.js';
+import { drivenAdapterUnitTests } from './helpers/tags.js';
 
 const url = 'https://github.com/rafaeltab/wallpaperdb/issues/576';
 const item = (status: string | null, number = 7, owner = 'rafaeltab') => ({
@@ -32,7 +33,7 @@ it.each([
     nodes: [item('Planned'), item('Planned')],
     expected: null,
   },
-])('reads $name', async ({ nodes, expected }) => {
+])('reads $name', drivenAdapterUnitTests, async ({ nodes, expected }) => {
   expect(await readProjectStatus(read(response(nodes)), 576, url)).toBe(expected);
 });
 
@@ -67,11 +68,11 @@ it.each([
     },
   },
   { name: 'a malformed response', value: { data: null } },
-])('rejects $name so admission fails closed', async ({ value }) => {
+])('rejects $name so admission fails closed', drivenAdapterUnitTests, async ({ value }) => {
   await expect(readProjectStatus(read(value), 576, url)).rejects.toThrow();
 });
 
-it('queries the issue in the WallpaperDB repository', async () => {
+it('queries the issue in the WallpaperDB repository', drivenAdapterUnitTests, async () => {
   const calls: string[][] = [];
   await readProjectStatus(
     async (args) => {

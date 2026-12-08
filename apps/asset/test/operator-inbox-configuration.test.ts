@@ -11,6 +11,7 @@ import { authorityFixture } from './fixtures/authority.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const exec = promisify(execFile);
+// classification/uncertain: service-composition/integration — runs the real Compose inbox with the configured token across a restart; is driven-adapter/integration of the inbox configuration the better fit?
 it(
   'mounts only the selected notification token into the actual Compose inbox and retains authenticated receipts across restart',
   serviceCompositionTests,

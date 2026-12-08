@@ -10,6 +10,7 @@ import {
 	functionalDetailTests,
 } from "./helpers/tags.mts";
 
+// classification/uncertain: detail/unit — reads and writes temp files on the real filesystem, which the glossary lists as infrastructure; is driven-adapter/integration the better fit?
 test(
 	"only non-root workspaces with a coverage script supply reports",
 	functionalDetailTests,

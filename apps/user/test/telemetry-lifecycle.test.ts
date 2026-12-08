@@ -32,6 +32,7 @@ describe('Telemetry configuration', functionalDetailTests, () => {
   });
 });
 
+// classification/uncertain: service-composition/integration — exercises the telemetry SDK against a local collector socket; is driven-adapter/integration (telemetry adapter) the better fit?
 describe('Telemetry SDK ownership', serviceCompositionTests, () => {
   it('closes stalled collector sockets when later application startup fails', async () => {
     const sockets = new Set<Socket>();

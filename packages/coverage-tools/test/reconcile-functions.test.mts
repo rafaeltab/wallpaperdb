@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { FunctionMapping } from "@wallpaperdb/istanbul-lib-coverage";
 import { expect, test, type TestContext } from "vitest";
 import { reconcileFunctionRanges } from "../dist/reconcile-functions.mjs";
+// classification/uncertain: detail/unit — every test here reads and writes temp files on the real filesystem, which the glossary lists as infrastructure; is driven-adapter/integration the better fit?
 import { functionalDetailTests } from "./helpers/tags.mts";
 
 const source = "consume(() => {\n  run();\n}, []);\n";

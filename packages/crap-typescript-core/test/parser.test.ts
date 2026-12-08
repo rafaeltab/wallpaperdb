@@ -13,6 +13,7 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(disposeTempDir));
 });
 
+// classification/uncertain: detail/unit — reads and writes temp files on the real filesystem, which the glossary lists as infrastructure; is driven-adapter/integration the better fit?
 describe("parseFileMethods", functionalDetailTests, () => {
   it("extracts named function-like bodies and counts complexity from the TypeScript AST", async () => {
     const tempDir = await createTempDir("crap-parser-");

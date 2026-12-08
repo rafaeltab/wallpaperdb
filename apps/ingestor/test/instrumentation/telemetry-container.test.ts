@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { GenericContainer, getContainerRuntimeClient } from 'testcontainers';
 import { expect, it } from 'vitest';
 import { runTelemetryContainer } from './telemetry-container.js';
+// classification/uncertain: driven-adapter/integration — every test here exercises a test helper (runTelemetryContainer) against real Docker; no glossary scope fits test-helper self-tests.
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 
 async function control(builder: GenericContainer, timeoutMs?: number): Promise<string> {

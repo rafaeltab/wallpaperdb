@@ -30,6 +30,7 @@ async function upload(bytes: Uint8Array, filename = 'wallpaper.jpg') {
   return { result, test };
 }
 
+// classification/uncertain: service-composition/integration — real upload-policy capability with the real image inspection adapter; capability cannot be integration, so should this split into capability/unit and driven-adapter/integration?
 describe('wallpaper upload policy', serviceCompositionTests, () => {
   it.each([
     ['portrait', 1080, 2400, 'jpeg'],

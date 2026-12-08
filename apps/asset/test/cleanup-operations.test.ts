@@ -193,6 +193,7 @@ it(
   }
 );
 
+// classification/uncertain: service-composition/integration — tests the cleanup-operations fixture itself and takes its file's classification; no glossary scope fits fixture self-tests.
 it(
   'fixture closes its already listening inbox when PostgreSQL acquisition is interrupted',
   serviceCompositionTests,
@@ -266,6 +267,7 @@ async function compensate(fixture: Fixture) {
     throw new AggregateError(failures, 'Cleanup lifetime proof compensation failed');
 }
 
+// classification/uncertain: service-composition/integration — tests the cleanup-operations fixture itself and takes its file's classification; no glossary scope fits fixture self-tests.
 it(
   'fixture unwinds partial acquisition and preserves setup and teardown failures together',
   serviceCompositionTests,
@@ -317,6 +319,7 @@ it(
   }
 );
 
+// classification/uncertain: service-composition/integration — tests the cleanup-operations fixture itself and takes its file's classification; no glossary scope fits fixture self-tests.
 it(
   'fixture attempts remaining releases after connection teardown fails and preserves the test failure',
   serviceCompositionTests,

@@ -204,6 +204,7 @@ it(
   }
 );
 
+// classification/uncertain: driven-adapter/integration — tests the operator-notification fixture itself and takes its file's classification; no glossary scope fits fixture self-tests.
 it(
   'unwinds the HTTP listener, broker and authenticated connection when provisioning setup fails',
   drivenAdapterIntegrationTests,
@@ -251,6 +252,7 @@ it(
   }
 );
 
+// classification/uncertain: driven-adapter/integration — tests the operator-notification fixture itself and takes its file's classification; no glossary scope fits fixture self-tests.
 it(
   'attempts every release after teardown rejection and retains the original test and cleanup failures',
   drivenAdapterIntegrationTests,

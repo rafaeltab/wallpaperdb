@@ -27,6 +27,7 @@ function relativeFiles(projectRoot: string, files: string[]): string[] {
   return files.map((file) => path.relative(projectRoot, file).replace(/\\/g, "/"));
 }
 
+// classification/uncertain: detail/unit — reads and writes temp files on the real filesystem, which the glossary lists as infrastructure; is driven-adapter/integration the better fit?
 describe("source exclusions", functionalDetailTests, () => {
   it("applies conservative generated-code path defaults", async () => {
     const relativePaths = [

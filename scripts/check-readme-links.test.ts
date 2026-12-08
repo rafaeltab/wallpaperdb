@@ -16,6 +16,7 @@ test(
 	},
 );
 
+// classification/uncertain: detail/unit — reads and writes temp files on the real filesystem, which the glossary lists as infrastructure; is driven-adapter/integration the better fit?
 test(
 	"resolves rendered Markdown file links relative to the README and reports missing targets",
 	functionalDetailTests,

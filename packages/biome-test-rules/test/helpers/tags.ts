@@ -2,6 +2,7 @@
 const examples = "technique/example-based";
 
 // Biome hosts the rules as their runtime; temporary sources are fixture input.
+// classification/uncertain: detail/unit — Biome runs as a real process that merely hosts the lint rules under test; does that process boundary make these integration?
 export const functionalDetailTests = {
 	tags: ["scope/detail", "boundary/unit", "type/functional", examples],
 };

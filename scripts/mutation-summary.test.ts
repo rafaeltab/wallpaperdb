@@ -346,6 +346,21 @@ test(
 	},
 );
 
+test(
+	"leaves a summary whole when it fits the limit exactly",
+	functionalDetailTests,
+	() => {
+		const whole = mutationSummary([user, gateway], { tree });
+
+		expect(
+			mutationSummary([user, gateway], { tree, limit: whole.length }),
+		).toBe(whole);
+		expect(
+			mutationSummary([user, gateway], { tree, limit: whole.length - 1 }),
+		).toContain("Not shown: ");
+	},
+);
+
 test("refuses a limit that is not a number", functionalDetailTests, () => {
 	expect(() => mutationSummary([user], { limit: Number.NaN })).toThrow(
 		"The summary's limit is not a number",

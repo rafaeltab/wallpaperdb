@@ -113,3 +113,101 @@ jobs:
           turbo-summaries: 'true'
           turbo-cache-eligible: ${{ env.USE_VERCEL_CACHE }}
           turbo-cache-setup-outcome: ${{ steps.remote-cache.outcome }}
+
+  mutation:
+    name: Mutation testing
+    runs-on: ubuntu-24.04
+    # A later push to the same pull request replaces a run that is still going.
+    concurrency:
+      group: mutation-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: true
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    env:
+      USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+    steps:
+      - name: Note when the job started
+        run: echo "MUTATION_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # Turbo compares with the base branch to find the affected services.
+          fetch-depth: 0
+
+      - name: Install locked project tools
+        uses: jdx/mise-action@v5
+        with:
+          version: '2026.10.17'
+          install_args: --locked
+
+      - name: Verify effective tools
+        run: make toolchain
+
+      - name: Install dependencies
+        run: make install
+
+      - name: Set up Vercel Remote Cache
+        if: env.USE_VERCEL_CACHE == 'true'
+        uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
+        with:
+          team: ${{ vars.TURBO_TEAM }}
+
+      - name: Report unavailable Turbo cache
+        if: env.USE_VERCEL_CACHE != 'true'
+        run: echo '::warning::Vercel Remote Cache is unavailable for this run; every service is mutation-tested again.'
+
+      # Services the change does not affect are restored from the cache.
+      # Surviving mutants do not fail the job.
+      - name: Mutation-test capability code
+        run: make test-mutation
+
+      - name: Preserve mutation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-reports-${{ github.run_attempt }}
+          path: |
+            apps/*/reports/mutation/
+          if-no-files-found: ignore
+
+      - name: Summarize surviving and uncovered mutants in affected services
+        if: github.event_name == 'pull_request'
+        env:
+          TURBO_SCM_BASE: origin/${{ github.base_ref }}
+          MUTATION_SUMMARY_TREE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
+          MUTATION_SUMMARY_COMPLETE: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          make mutation-summary AFFECTED=1 >> "$GITHUB_STEP_SUMMARY"
+          # GitHub rejects a comment longer than 65,536 characters.
+          MUTATION_SUMMARY_LIMIT=60000 make mutation-summary AFFECTED=1 > "$RUNNER_TEMP/mutation-comment.md"
+
+      # A fork's token cannot comment; its summary is on the workflow run.
+      - name: Update the pull request comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUES: repos/${{ github.repository }}/issues
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          # The summary starts with this marker (scripts/mutation-summary.ts).
+          existing=$(gh api "$ISSUES/$PULL_REQUEST/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- mutation-testing -->")) | .id')
+          existing=${existing%%$'\n'*}
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "$ISSUES/comments/$existing" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
+          else
+            gh api --method POST "$ISSUES/$PULL_REQUEST/comments" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
+          fi
+
+      # Past the budget, issue #1031's next step is one job per affected service.
+      - name: Warn when the job outgrows its budget
+        if: always()
+        run: |
+          minutes=$(( ($(date +%s) - MUTATION_STARTED) / 60 ))
+          if [ "$minutes" -ge 45 ]; then
+            echo "::warning::Mutation testing took $minutes minutes; its budget is about 45."
+          fi

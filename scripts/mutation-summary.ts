@@ -38,7 +38,7 @@ export interface SummaryOptions {
 }
 
 // The workflow finds its earlier comment by this first line
-// (.github/workflows/mutation.yml).
+// (.github/workflows/ci.yml).
 const marker = "<!-- mutation-testing -->";
 
 // Stryker's statuses by their TESTING_GLOSSARY.md terms, in column order.

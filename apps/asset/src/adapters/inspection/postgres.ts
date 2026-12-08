@@ -325,8 +325,8 @@ export function inspectionPostgresLayer(options: Options) {
                 eq(sourceInspections.status, 'quarantined'),
                 isNull(sourceInspections.notifiedAt)
               );
-              const [{ unroutable } = { unroutable: 0 }] = await tx
-                .select({ unroutable: sql<number>`count(*)::int` })
+              const stranded = await tx
+                .select({ sourceId: sourceInspections.sourceId })
                 .from(sourceInspections)
                 .where(
                   applicationIds.length === 0
@@ -335,7 +335,18 @@ export function inspectionPostgresLayer(options: Options) {
                         unnotified,
                         notInArray(sourceInspections.applicationId, [...applicationIds])
                       )
-                );
+                )
+                .for('update', { skipLocked: true });
+              let unroutable = 0;
+              for (const { sourceId } of stranded) {
+                // Withdrawn Sources need no recovery, so they never keep the worker unhealthy.
+                if (await activeSourceFacts(tx, sourceId)) unroutable++;
+                else
+                  await tx
+                    .update(sourceInspections)
+                    .set({ status: 'obsolete' })
+                    .where(eq(sourceInspections.sourceId, sourceId));
+              }
               if (applicationIds.length === 0) return { alerts: [], unroutable };
               const rows = await tx
                 .select()

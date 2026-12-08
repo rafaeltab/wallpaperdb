@@ -9,7 +9,8 @@ export interface NativeLimits {
   readonly maxBackgroundFiles: number;
 }
 /** One deployment-wide budget for native image files. Background work holds a
- * background slot and a shared slot, so foreground work keeps the remaining capacity.
+ * background slot and a shared slot, so foreground work keeps the remaining capacity;
+ * configuring equal limits deliberately lets background work use every slot.
  * Interruption while waiting or running releases every slot it held after the wrapped
  * work's own finalizers, including child-process reaping, have completed. */
 export interface NativeWorkPort {

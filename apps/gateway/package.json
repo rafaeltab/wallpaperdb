@@ -23,7 +23,8 @@
     "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
     "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
     "test:watch": "turbo watch test --filter=@wallpaperdb/gateway",
-    "load:admission": "node scripts/load-admission.ts"
+    "load:admission": "node scripts/load-admission.ts",
+    "test:mutation": "wallpaperdb-mutation-compile test && stryker run"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",
@@ -77,7 +78,10 @@
     "testcontainers": "^11.12.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "5.0.2"
+    "vitest": "5.0.2",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
+    "@wallpaperdb/mutation-testing": "workspace:*"
   },
   "exports": {}
 }

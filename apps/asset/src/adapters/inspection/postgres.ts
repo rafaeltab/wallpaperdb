@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Effect, Layer } from 'effect';
 import { Pool } from 'pg';
-import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import {
+  type InspectedAsset,
   InspectionFailure,
   InspectionStore,
-  type InspectedAsset,
   type InspectionStorePort,
   type InspectionWork,
   type SourceInspection,
@@ -46,6 +46,22 @@ async function lockActiveSource(tx: Transaction, assetId: string, sourceId: stri
     asset.deletedAt === null &&
     !!record?.state.sources.some((source) => source.sourceId === sourceId);
   return { active, record };
+}
+/** Facts of a Source that is still active on a live Asset, without taking the Asset lock. */
+async function activeSourceFacts(tx: Transaction, sourceId: string) {
+  const [current] = await tx
+    .select({ facts: immutableSources.facts })
+    .from(immutableSources)
+    .innerJoin(ownedAssets, eq(ownedAssets.id, immutableSources.assetId))
+    .innerJoin(assetSourceState, eq(assetSourceState.assetId, immutableSources.assetId))
+    .where(
+      and(
+        eq(immutableSources.id, sourceId),
+        isNull(ownedAssets.deletedAt),
+        sql`${assetSourceState.state}->'sources' @> ${JSON.stringify([{ sourceId }])}::jsonb`
+      )
+    );
+  return current?.facts;
 }
 async function advanceDeliveryRevision(
   tx: Transaction,
@@ -185,75 +201,73 @@ export function inspectionPostgresLayer(options: Options) {
           run('claim', (db) =>
             db.transaction(async (tx) => {
               const now = new Date();
-              // An expired final lease is exhausted, not silently retried forever.
-              await tx
-                .update(sourceInspections)
-                .set({ status: 'quarantined', leaseId: null })
+              // An expired final lease is exhausted, not silently retried forever. Withdrawn
+              // Sources become obsolete instead, so operators are never asked to recover them.
+              const exhausted = await tx
+                .select({ sourceId: sourceInspections.sourceId })
+                .from(sourceInspections)
                 .where(
                   and(
                     eq(sourceInspections.status, 'inspecting'),
                     lte(sourceInspections.availableAt, now),
                     sql`${sourceInspections.attempts} >= ${options.maxAttempts}`
                   )
-                );
-              const rows = await tx
-                .select()
-                .from(sourceInspections)
-                .where(
-                  and(
-                    inArray(sourceInspections.status, ['pending', 'inspecting']),
-                    lte(sourceInspections.availableAt, now),
-                    sql`${sourceInspections.attempts} < ${options.maxAttempts}`
-                  )
                 )
-                .orderBy(asc(sourceInspections.availableAt))
-                .limit(Math.max(1, Math.min(100, limit)))
                 .for('update', { skipLocked: true });
-              const claimed: InspectionWork[] = [];
-              for (const row of rows) {
-                const [current] = await tx
-                  .select({ facts: immutableSources.facts })
-                  .from(immutableSources)
-                  .innerJoin(ownedAssets, eq(ownedAssets.id, immutableSources.assetId))
-                  .innerJoin(
-                    assetSourceState,
-                    eq(assetSourceState.assetId, immutableSources.assetId)
-                  )
-                  .where(
-                    and(
-                      eq(immutableSources.id, row.sourceId),
-                      isNull(ownedAssets.deletedAt),
-                      sql`${assetSourceState.state}->'sources' @> ${JSON.stringify([
-                        { sourceId: row.sourceId },
-                      ])}::jsonb`
-                    )
-                  );
-                if (!current) {
-                  await tx
-                    .update(sourceInspections)
-                    .set({ status: 'obsolete', leaseId: null })
-                    .where(eq(sourceInspections.sourceId, row.sourceId));
-                  continue;
-                }
-                const leaseId = randomUUID();
+              for (const { sourceId } of exhausted)
                 await tx
                   .update(sourceInspections)
                   .set({
-                    status: 'inspecting',
+                    status: (await activeSourceFacts(tx, sourceId)) ? 'quarantined' : 'obsolete',
+                    leaseId: null,
+                  })
+                  .where(eq(sourceInspections.sourceId, sourceId));
+              const claimed: InspectionWork[] = [];
+              // Obsolete rows are retired and skipped so they never delay live work.
+              while (claimed.length < limit) {
+                const rows = await tx
+                  .select()
+                  .from(sourceInspections)
+                  .where(
+                    and(
+                      inArray(sourceInspections.status, ['pending', 'inspecting']),
+                      lte(sourceInspections.availableAt, now),
+                      sql`${sourceInspections.attempts} < ${options.maxAttempts}`
+                    )
+                  )
+                  .orderBy(asc(sourceInspections.availableAt))
+                  .limit(limit - claimed.length)
+                  .for('update', { skipLocked: true });
+                if (rows.length === 0) break;
+                for (const row of rows) {
+                  const facts = await activeSourceFacts(tx, row.sourceId);
+                  if (!facts) {
+                    await tx
+                      .update(sourceInspections)
+                      .set({ status: 'obsolete', leaseId: null })
+                      .where(eq(sourceInspections.sourceId, row.sourceId));
+                    continue;
+                  }
+                  const leaseId = randomUUID();
+                  await tx
+                    .update(sourceInspections)
+                    .set({
+                      status: 'inspecting',
+                      leaseId,
+                      attempts: row.attempts + 1,
+                      availableAt: new Date(now.getTime() + options.leaseMs),
+                    })
+                    .where(eq(sourceInspections.sourceId, row.sourceId));
+                  claimed.push({
+                    id: row.sourceId,
+                    assetId: row.assetId,
+                    sourceId: row.sourceId,
+                    facts,
                     leaseId,
                     attempts: row.attempts + 1,
-                    availableAt: new Date(now.getTime() + options.leaseMs),
-                  })
-                  .where(eq(sourceInspections.sourceId, row.sourceId));
-                claimed.push({
-                  id: row.sourceId,
-                  assetId: row.assetId,
-                  sourceId: row.sourceId,
-                  facts: current.facts,
-                  leaseId,
-                  attempts: row.attempts + 1,
-                  ...(row.context ? { context: row.context } : {}),
-                });
+                    ...(row.context ? { context: row.context } : {}),
+                  });
+                }
               }
               return claimed;
             })
@@ -284,18 +298,25 @@ export function inspectionPostgresLayer(options: Options) {
             })
           ),
         failed: (work) =>
-          run('fail', async (db) => {
-            await db
-              .update(sourceInspections)
-              .set({
-                status: work.attempts >= options.maxAttempts ? 'quarantined' : 'pending',
-                leaseId: null,
-                availableAt: new Date(
-                  Date.now() + Math.min(30000, options.retryDelayMs * 2 ** (work.attempts - 1))
-                ),
-              })
-              .where(leased(work));
-          }),
+          run('fail', (db) =>
+            db.transaction(async (tx) => {
+              const { active } = await lockActiveSource(tx, work.assetId, work.sourceId);
+              await tx
+                .update(sourceInspections)
+                .set({
+                  status: !active
+                    ? 'obsolete'
+                    : work.attempts >= options.maxAttempts
+                      ? 'quarantined'
+                      : 'pending',
+                  leaseId: null,
+                  availableAt: new Date(
+                    Date.now() + Math.min(30000, options.retryDelayMs * 2 ** (work.attempts - 1))
+                  ),
+                })
+                .where(leased(work));
+            })
+          ),
         pendingAlerts: () =>
           run('pending-alerts', async (db) =>
             (

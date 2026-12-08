@@ -9,8 +9,12 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inspectionPostgresLayer } from '../src/adapters/inspection/index.js';
 import { sourcePostgresLayer } from '../src/adapters/sources/index.js';
-import { InspectionStore, type SupplementaryFacts } from '../src/capabilities/inspection/index.js';
-import { SourceStore, type SourceFacts } from '../src/capabilities/sources/index.js';
+import {
+  InspectionStore,
+  type InspectionWork,
+  type SupplementaryFacts,
+} from '../src/capabilities/inspection/index.js';
+import { type SourceFacts, SourceStore } from '../src/capabilities/sources/index.js';
 
 let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
 let pool: Pool;
@@ -98,6 +102,23 @@ const withdraw = (assetId: string, sourceId: string) =>
       });
     })
   );
+/** Claims once the retry backoff has elapsed. */
+async function claimWhenDue(sourceId: string) {
+  let work: InspectionWork | undefined;
+  await expect
+    .poll(
+      async () => {
+        work = (await inspection((port) => port.claim(100))).find(
+          (item) => item.sourceId === sourceId
+        );
+        return work !== undefined;
+      },
+      { timeout: 5000 }
+    )
+    .toBe(true);
+  if (!work) throw new Error(`Expected claim for ${sourceId}`);
+  return work;
+}
 async function claimFor(sourceId: string) {
   const claimed = await inspection((port) => port.claim(100));
   const work = claimed.find((item) => item.sourceId === sourceId);
@@ -202,13 +223,102 @@ describe('durable supplementary inspection persistence', () => {
     expect(rows).toEqual([{ status: 'obsolete' }]);
   });
 
+  it('retires obsolete work without delaying live inspection behind it', async () => {
+    await createAsset('asset_gone_first');
+    await accept('asset_gone_first', { sourceId: 'source_gone_first', facts: facts(400, 300) });
+    await createAsset('asset_live_next');
+    await accept('asset_live_next', { sourceId: 'source_live_next', facts: facts(400, 300) });
+    await pool.query(
+      `UPDATE source_inspections SET available_at = now() - interval '1 hour'
+       WHERE source_id = 'source_gone_first'`
+    );
+    await pool.query(`UPDATE owned_assets SET deleted_at = now() WHERE id = 'asset_gone_first'`);
+    const claimed = await inspection((port) => port.claim(1));
+    // The oldest ready row is obsolete; the claim still returns live work after it.
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0]?.sourceId).not.toBe('source_gone_first');
+    const { rows } = await pool.query(
+      `SELECT status FROM source_inspections WHERE source_id = 'source_gone_first'`
+    );
+    expect(rows).toEqual([{ status: 'obsolete' }]);
+  });
+
+  it('never quarantines or alerts for Sources withdrawn during their final attempt', async () => {
+    await createAsset('asset_final');
+    await accept(
+      'asset_final',
+      { sourceId: 'source_final_kept', facts: facts(400, 300) },
+      { sourceId: 'source_final_withdrawn', facts: facts(800, 600) }
+    );
+    const first = await claimFor('source_final_withdrawn');
+    await inspection((port) => port.failed(first));
+    const second = await claimWhenDue('source_final_withdrawn');
+    await withdraw('asset_final', 'source_final_withdrawn');
+    await inspection((port) => port.failed(second));
+    const { rows } = await pool.query(
+      `SELECT status FROM source_inspections WHERE source_id = 'source_final_withdrawn'`
+    );
+    expect(rows).toEqual([{ status: 'obsolete' }]);
+    expect(
+      (await inspection((port) => port.pendingAlerts())).some(
+        (alert) => alert.sourceId === 'source_final_withdrawn'
+      )
+    ).toBe(false);
+  });
+
+  it('quarantines an expired final lease only while its Source is still active', async () => {
+    const expiring = ManagedRuntime.make(
+      inspectionPostgresLayer({
+        databaseUrl: container.getConnectionUri(),
+        maxAttempts: 1,
+        retryDelayMs: 1,
+        leaseMs: 1,
+      })
+    );
+    try {
+      const store = <A, E>(f: (port: InspectionStore['Service']) => Effect.Effect<A, E>) =>
+        expiring.runPromise(
+          Effect.gen(function* () {
+            return yield* f(yield* InspectionStore);
+          })
+        );
+      await createAsset('asset_expiring');
+      await accept(
+        'asset_expiring',
+        { sourceId: 'source_expiring_kept', facts: facts(400, 300) },
+        { sourceId: 'source_expiring_withdrawn', facts: facts(800, 600) }
+      );
+      const claimed = await store((port) => port.claim(100));
+      expect(claimed.map((work) => work.sourceId)).toEqual(
+        expect.arrayContaining(['source_expiring_kept', 'source_expiring_withdrawn'])
+      );
+      await withdraw('asset_expiring', 'source_expiring_withdrawn');
+      const status = async (sourceId: string) =>
+        (await pool.query(`SELECT status FROM source_inspections WHERE source_id = $1`, [sourceId]))
+          .rows[0]?.status;
+      await expect
+        .poll(
+          async () => {
+            await store((port) => port.claim(100));
+            return [
+              await status('source_expiring_kept'),
+              await status('source_expiring_withdrawn'),
+            ];
+          },
+          { timeout: 5000 }
+        )
+        .toEqual(['quarantined', 'obsolete']);
+    } finally {
+      await expiring.dispose();
+    }
+  });
+
   it('retries technical failures, quarantines exhausted inspection once and supports deliberate recovery', async () => {
     await createAsset('asset_failing');
     await accept('asset_failing', { sourceId: 'source_failing', facts: facts(400, 300) });
     const first = await claimFor('source_failing');
     await inspection((port) => port.failed(first));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const second = await claimFor('source_failing');
+    const second = await claimWhenDue('source_failing');
     expect(second.attempts).toBe(2);
     await inspection((port) => port.failed(second));
     expect(await inspection((port) => port.describe('asset_failing'))).toMatchObject({
@@ -251,8 +361,7 @@ describe('durable supplementary inspection persistence', () => {
     });
     const work = await claimFor('source_reinspected');
     await inspection((port) => port.failed(work));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const retry = await claimFor('source_reinspected');
+    const retry = await claimWhenDue('source_reinspected');
     await inspection((port) => port.failed(retry));
     expect(await inspection((port) => port.describe('asset_reinspected'))).toMatchObject({
       deliveryRevision: '2',

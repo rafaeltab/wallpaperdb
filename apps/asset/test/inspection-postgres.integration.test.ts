@@ -297,17 +297,35 @@ describe('durable supplementary inspection persistence', () => {
     await inspection((port) => port.failed(first));
     const second = await claimWhenDue('source_routable');
     await inspection((port) => port.failed(second));
-    // More unroutable quarantines than one notification batch, all older than the routable one.
+    // One active Source whose application is no longer configured...
+    await createAsset('asset_unroutable');
+    await accept('asset_unroutable', { sourceId: 'source_unroutable', facts: facts(400, 300) });
+    await pool.query(
+      `UPDATE source_inspections SET application_id = 'retired', status = 'quarantined',
+         attempts = 2, available_at = now() - interval '1 day'
+       WHERE source_id = 'source_unroutable'`
+    );
+    // ...and more withdrawn unroutable quarantines than one batch, all older than routable work.
     await pool.query(
       `INSERT INTO source_inspections (source_id, asset_id, application_id, status, attempts, available_at)
        SELECT 'source_retired_' || n, 'asset_retired', 'retired', 'quarantined', 2, now() - interval '1 day'
        FROM generate_series(1, 150) AS n`
     );
     const result = await inspection((port) => port.pendingAlerts(['wallpaper']));
-    expect(result.unroutable).toBe(150);
+    expect(result.unroutable).toBe(1);
     expect(result.alerts.map((alert) => alert.sourceId)).toContain('source_routable');
     expect(result.alerts.every((alert) => alert.applicationId === 'wallpaper')).toBe(true);
-    await pool.query(`DELETE FROM source_inspections WHERE application_id = 'retired'`);
+    const { rows } = await pool.query(
+      `SELECT status, count(*)::int AS count FROM source_inspections
+       WHERE application_id = 'retired' GROUP BY status ORDER BY status`
+    );
+    expect(rows).toEqual([
+      { status: 'obsolete', count: 150 },
+      { status: 'quarantined', count: 1 },
+    ]);
+    // Withdrawing the last unroutable Source clears the condition entirely.
+    await withdraw('asset_unroutable', 'source_unroutable');
+    expect((await inspection((port) => port.pendingAlerts(['wallpaper']))).unroutable).toBe(0);
   });
 
   it('quarantines an expired final lease only while its Source is still active', async () => {

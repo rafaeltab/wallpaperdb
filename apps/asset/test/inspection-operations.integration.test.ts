@@ -92,8 +92,8 @@ it('routes exhausted inspection to the authenticated operator inbox and resumes 
           })
         )
       );
-      // A quarantined Source whose application is no longer configured is reported first
-      // and must not hold back routable notices.
+      // An older quarantine for an application that is no longer configured must not hold
+      // back routable notices.
       await pool.query(
         `INSERT INTO source_inspections (source_id, asset_id, application_id, status, attempts, available_at)
          VALUES ('source_unroutable', $1, 'retired', 'quarantined', 2, now() - interval '1 hour')`,

@@ -648,6 +648,7 @@ export interface Delivery {
     | 'awaiting-answer'
     | 'cancelled'
     | 'resume-pending'
+    | 'provider-limited'
     | 'manual-recovery';
   readonly active?: boolean;
   readonly question?: { readonly id: string; readonly text: string; readonly startedAt?: number };

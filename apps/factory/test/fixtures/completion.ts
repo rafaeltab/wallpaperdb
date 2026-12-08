@@ -25,6 +25,7 @@ export async function completionFixture(
   let unexpectedBase = false;
   let accepted = false;
   let idle = false;
+  let providerLimited: StageEvidence['providerLimited'];
   let observationStatus: string | undefined;
   let observationAfterInspection: string | undefined;
   let migrationRequired: boolean | undefined = false;
@@ -160,6 +161,7 @@ export async function completionFixture(
                       commit,
                       accepted,
                       idle,
+                      providerLimited,
                       migrationRequired,
                       rejection,
                       dependencies,
@@ -212,6 +214,7 @@ export async function completionFixture(
       unexpectedBase?: boolean;
       accepted?: boolean;
       idle?: boolean;
+      providerLimited?: StageEvidence['providerLimited'];
       migrationRequired?: boolean;
       dependencies?: readonly string[];
       commit?: string;
@@ -247,6 +250,7 @@ export async function completionFixture(
       handbackVerified = change.handbackVerified ?? handbackVerified;
       accepted = change.accepted ?? accepted;
       idle = change.idle ?? idle;
+      if ('providerLimited' in change) providerLimited = change.providerLimited;
       if ('migrationRequired' in change) migrationRequired = change.migrationRequired;
       if ('rejection' in change) rejection = change.rejection;
       dependencies = change.dependencies ?? dependencies;

@@ -206,7 +206,7 @@ describe('GET /assets/:assetId', () => {
     expect(calls).toEqual([]);
   });
 
-  it('exposes validator and filename headers to cross-origin callers', async () => {
+  it('exposes validator, filename and retry headers and accepts cross-origin validators', async () => {
     const { app } = await service(
       () => Effect.succeed({ kind: 'representation', representation }),
       'development'
@@ -219,7 +219,21 @@ describe('GET /assets/:assetId', () => {
     const exposed = String(response.headers['access-control-expose-headers'])
       .split(',')
       .map((name) => name.trim().toLowerCase());
-    expect(exposed).toEqual(expect.arrayContaining(['etag', 'content-disposition']));
+    expect(exposed).toEqual(expect.arrayContaining(['etag', 'content-disposition', 'retry-after']));
+    const preflight = await app.inject({
+      method: 'OPTIONS',
+      url: '/assets/asset_1',
+      headers: {
+        origin: 'http://localhost:5173',
+        'access-control-request-method': 'GET',
+        'access-control-request-headers': 'if-none-match',
+      },
+    });
+    expect(
+      String(preflight.headers['access-control-allow-headers'])
+        .split(',')
+        .map((name) => name.trim().toLowerCase())
+    ).toContain('if-none-match');
   });
 
   it('closes the selected stream when the client cancels the response', async () => {

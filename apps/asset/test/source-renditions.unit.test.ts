@@ -58,9 +58,11 @@ function harness(
 ) {
   const reads: string[] = [];
   const protections = new Set<string>();
+  const stateWrites: unknown[] = [];
   const store = controlledSources(initial, undefined, (change) =>
     Effect.sync(() => {
       if (change.readProtection) protections.add(change.readProtection.readId);
+      if (change.state) stateWrites.push(change.state);
     })
   );
   const closed: string[] = [];
@@ -116,7 +118,7 @@ function harness(
       Sources.use((sources) => sources.deliver(options.assetId ?? 'asset_1', parsed.request, read))
     );
   };
-  return { deliver, reads, closed, protections, runtime };
+  return { deliver, reads, closed, protections, stateWrites, runtime };
 }
 
 async function selected(
@@ -154,6 +156,22 @@ describe('Sources.deliver', () => {
       await runtime.runPromise(outcome.body.close());
       expect(closed).toEqual(['default']);
       expect(protections.size).toBe(0);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('reads public delivery state without writing it back', async () => {
+    const { deliver, protections, stateWrites, runtime } = harness(asset([source('default')]));
+    try {
+      const first = await deliver({}, { bytes: false });
+      if (first.kind !== 'representation') throw new Error('Expected representation');
+      await deliver({}, { bytes: true, ifNoneMatch: [first.representation.etag] });
+      const streamed = await deliver({}, { bytes: true });
+      expect(protections.size).toBe(1);
+      if (streamed.kind === 'representation')
+        await runtime.runPromise(streamed.body?.close() ?? Effect.void);
+      expect(stateWrites).toEqual([]);
     } finally {
       await runtime.dispose();
     }

@@ -1276,3 +1276,167 @@ describe('control committed concurrently with an observation', capabilityTests, 
     }
   });
 });
+
+const limitReset = Date.parse('2026-12-08T03:00:00.000Z');
+
+it(
+  'holds a provider-limited run without reconciling, then accepts the receipt after T3 resumes (#930)',
+  capabilityTests,
+  async () => {
+    const f = await fixture();
+    try {
+      f.state({ providerLimited: { resetAt: limitReset }, observationStatus: 'failed' });
+      for (let poll = 0; poll < 4; poll++)
+        expect(await f.status()).toMatchObject({
+          delivery: {
+            stage: 'implementation',
+            activity: 'provider-limited',
+            active: true,
+            progress: expect.stringContaining('2026-12-08T03:00:00.000Z'),
+          },
+        });
+      expect(f.sends).toHaveLength(0);
+      expect((await Effect.runPromise(f.store.readControl())).reconciliation).toBeUndefined();
+
+      f.state({
+        run: 2,
+        providerLimited: undefined,
+        idle: true,
+        accepted: true,
+        observationStatus: 'completed',
+      });
+      await f.status();
+      expect(f.sends).toHaveLength(1);
+      expect(f.sends[0]).toMatchObject({ stage: 'review', previousRunId: 'run-2' });
+      expect(f.sends[0]?.reconciliation).toBeUndefined();
+      expect((await Effect.runPromise(f.store.readControl())).reconciliation).toBeUndefined();
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it('omits an unreadable provider reset time from the held activity', capabilityTests, async () => {
+  const f = await fixture();
+  try {
+    f.state({ providerLimited: {}, observationStatus: 'failed' });
+    const status = await f.status();
+    expect(status).toMatchObject({ delivery: { activity: 'provider-limited' } });
+    if (status.kind !== 'job') throw new Error('Missing job');
+    expect(status.delivery?.progress).toBe(
+      'Provider usage limit reached. Held until T3 or a maintainer resumes the owning thread.'
+    );
+    expect(f.sends).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it(
+  'reconciles a newer failed run without a receipt once the limited run is superseded',
+  capabilityTests,
+  async () => {
+    const f = await fixture();
+    try {
+      f.state({ providerLimited: { resetAt: limitReset }, observationStatus: 'failed' });
+      await f.status();
+      f.state({ run: 2, providerLimited: undefined, idle: true });
+      await f.status();
+      await f.status();
+      expect(f.sends).toHaveLength(1);
+      expect(f.sends[0]).toMatchObject({
+        stage: 'implementation',
+        reconciliation: 'state',
+        previousRunId: 'run-2',
+      });
+      expect((await Effect.runPromise(f.store.readControl())).reconciliation?.attempts).toBe(1);
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it(
+  'shows a provider-limited dependency handback as held without sending it again',
+  capabilityTests,
+  async () => {
+    const f = await fixture();
+    try {
+      f.state({ idle: true, run: 2, dependencies: ['758'], handbackVerified: true });
+      await f.status();
+      await f.status();
+      expect(f.sends.filter((request) => request.handback)).toHaveLength(1);
+      const sends = f.sends.length;
+      f.state({ providerLimited: { resetAt: limitReset }, observationStatus: 'failed' });
+      for (let poll = 0; poll < 3; poll++)
+        expect(await f.status()).toMatchObject({
+          delivery: {
+            activity: 'provider-limited',
+            active: true,
+            progress: expect.stringContaining('2026-12-08T03:00:00.000Z'),
+          },
+        });
+      expect(f.sends).toHaveLength(sends);
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it(
+  'never lets a dependency handback inherit the maintainer marker of a retried provider-limited stage',
+  capabilityTests,
+  async () => {
+    const f = await fixture();
+    try {
+      f.state({ providerLimited: { resetAt: limitReset }, observationStatus: 'failed' });
+      const limited = await f.status();
+      if (limited.kind !== 'job' || !limited.resume || !('runId' in limited.resume))
+        throw new Error('Expected a maintainer Resume for the provider-limited run');
+      await f.resume({ jobId: limited.intent.id, ...limited.resume });
+      await f.status();
+      expect(f.sends[0]).toMatchObject({ maintainerResume: true });
+      f.state({
+        providerLimited: undefined,
+        idle: true,
+        observationStatus: 'completed',
+        run: 2,
+        dependencies: ['758'],
+        handbackVerified: true,
+      });
+      await f.status();
+      await f.status();
+      const handback = f.sends.find((request) => request.handback);
+      expect(handback).toBeDefined();
+      expect(handback?.maintainerResume).toBeUndefined();
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it(
+  'never lets a reconciliation inherit the maintainer marker of a retried provider-limited stage',
+  capabilityTests,
+  async () => {
+    const f = await fixture();
+    try {
+      f.state({ providerLimited: { resetAt: limitReset }, observationStatus: 'failed' });
+      const limited = await f.status();
+      if (limited.kind !== 'job' || !limited.resume || !('runId' in limited.resume))
+        throw new Error('Expected a maintainer Resume for the provider-limited run');
+      await f.resume({ jobId: limited.intent.id, ...limited.resume });
+      await f.status();
+      expect(f.sends).toHaveLength(1);
+      expect(f.sends[0]).toMatchObject({ resume: true, maintainerResume: true });
+      f.state({ providerLimited: undefined, idle: true, observationStatus: 'failed' });
+      await f.status();
+      await f.status();
+      expect(f.sends).toHaveLength(2);
+      expect(f.sends[1]).toMatchObject({ reconciliation: 'state' });
+      expect(f.sends[1]?.maintainerResume).toBeUndefined();
+    } finally {
+      await f.close();
+    }
+  }
+);

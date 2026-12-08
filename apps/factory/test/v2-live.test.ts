@@ -8263,3 +8263,40 @@ it(
     }
   }
 );
+
+it.each([
+  'Provider usage limit reached. Resets at 2026-12-08T03:00:00.000Z. Held until T3 or a maintainer resumes the owning thread.',
+  'Provider usage limit reached. Held until T3 or a maintainer resumes the owning thread.',
+])('shows a provider-limited job and card: %s', drivingAdapterUnitTests, async (progress) => {
+  const { stoppedImplementationSnapshot } = await import('./fixtures/v2.js');
+  const input = { ...stoppedImplementationSnapshot(2) };
+  const source = input.jobs[0];
+  if (source.kind !== 'job' || source.execution.kind !== 'found') throw new Error('Missing job');
+  input.jobs = [
+    {
+      ...source,
+      retry: undefined,
+      execution: { ...source.execution, status: 'failed' },
+      delivery: {
+        stage: 'implementation',
+        activity: 'provider-limited',
+        active: true,
+        progress,
+        commit: source.intent.base,
+        ready: false,
+        landed: false,
+      },
+    },
+  ];
+  const board = await liveBoard({ scopeId: 'provider-limited', initial: input });
+  try {
+    const { entities } = board.snapshot();
+    const job = Object.values(entities.jobs)[0];
+    expect(job).toMatchObject({ activity: 'provider-limited', progress, occupiesCapacity: true });
+    expect(
+      Object.values(entities.items).find((item) => item.jobIds.includes(job.id))?.status
+    ).toMatchObject({ code: 'provider-limited', label: 'provider limited', active: true });
+  } finally {
+    board.close();
+  }
+});

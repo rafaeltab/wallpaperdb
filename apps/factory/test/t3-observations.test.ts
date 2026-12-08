@@ -730,3 +730,129 @@ it(
     }
   }
 );
+
+it.each([
+  {
+    title: 'Usage limit reached',
+    watching: true,
+    expected: { kind: 'provider-limited', resetAt: 1796698800000, waiting: true },
+    retires: false,
+  },
+  {
+    title: 'Usage limit reached',
+    watching: false,
+    expected: { kind: 'provider-limited', resetAt: 1796698800000 },
+    retires: true,
+  },
+  { title: 'Provider unavailable', watching: true, expected: 'waiting', retires: false },
+])(
+  'reports a descendant failed with $title (owner watching: $watching)',
+  drivenAdapterIntegrationTests,
+  async ({ title, watching, expected, retires }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'factory-provider-limit-'));
+    initializeState(directory);
+    const row = (id: string) => ({
+      id,
+      projectId: 'project',
+      title: id,
+      lineage: { parentThreadId: id === 'child' ? 'owner' : null },
+      status: id === 'child' ? 'failed' : 'completed',
+      latestRunId: 'run',
+      activeRunId: null,
+      blockedOnThreadWait: false,
+      pendingBackgroundTasks: [],
+      pullRequests: id === 'owner' && watching ? [{ watching: true }] : [],
+    });
+    const item = (id: string, type: string, itemTitle: string, ordinal: number) => ({
+      id,
+      threadId: 'child',
+      runId: 'run',
+      type,
+      ordinal,
+      status: type === 'error' ? 'failed' : 'completed',
+      title: itemTitle,
+    });
+    const host = await websocketProtocol((raw, send) => {
+      const request = z
+        .object({
+          _tag: z.string(),
+          id: z.string().optional(),
+          tag: z.string().optional(),
+          payload: z.object({ threadId: z.string().optional() }).optional(),
+        })
+        .parse(raw);
+      if (request._tag !== 'Request') return;
+      const reply = (values: unknown[]) => send({ _tag: 'Chunk', requestId: request.id, values });
+      if (request.tag === 'orchestration.subscribeShell') {
+        reply([
+          {
+            kind: 'snapshot',
+            snapshot: {
+              snapshotSequence: 10,
+              threads: [row('owner'), row('child')],
+              archivedThreads: [],
+              projects: [],
+            },
+          },
+          { kind: 'synchronized' },
+        ]);
+      } else if (request.tag === 'orchestration.getArchivedShellSnapshot') {
+        send({
+          _tag: 'Exit',
+          requestId: request.id,
+          exit: { _tag: 'Success', value: { snapshotSequence: 10, threads: [] } },
+        });
+      } else {
+        const id = request.payload?.threadId;
+        if (!id) throw new Error('Missing managed thread');
+        reply([
+          {
+            kind: 'snapshot',
+            snapshotSequence: 10,
+            projection: {
+              thread: {
+                ...row(id),
+                modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
+                branch: null,
+                worktreePath: null,
+              },
+              runs: [{ id: 'run', ordinal: 1, status: id === 'child' ? 'failed' : 'completed' }],
+              attempts: [],
+              runtimeRequests: [],
+              providerThreads: [],
+              messages: [],
+              turnItems:
+                id === 'child'
+                  ? [
+                      item(
+                        'turn-item:provider:claudeAgent:native-item:usage-limit%3Aturn%3Afive_hour%3A1796698800',
+                        'system_notice',
+                        'Claude usage limit reached.',
+                        1
+                      ),
+                      item('turn-item:terminal-failure', 'error', title, 2),
+                    ]
+                  : [],
+            },
+          },
+          { kind: 'synchronized' },
+        ]);
+      }
+    });
+    const observer = await t3Observations({
+      origin: host.origin,
+      checkpoints: sqliteObservationCheckpoints(directory),
+      credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
+      report: () => undefined,
+    });
+    try {
+      observer.retainJob(1044, 'limited-job', 'owner');
+      await vi.waitFor(() => expect(observer.inactive('owner', 'run')).toEqual(expected));
+      expect(observer.retireIssue(1044)).toBe(retires);
+    } finally {
+      await observer.close();
+      await host.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);

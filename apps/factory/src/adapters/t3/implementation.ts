@@ -327,11 +327,7 @@ async function observeVerifiedThread(
   run: ObservedRun | undefined,
   signal: AbortSignal
 ): Promise<Observation> {
-  if (
-    thread.latestRunId &&
-    !run &&
-    (config.observations || (config.mcpEndpoint && config.mcpAuthorization))
-  )
+  if (thread.latestRunId && !run && structuredObservation(config))
     return {
       kind: 'unverified',
       ownershipVerified: true,
@@ -362,13 +358,17 @@ async function observeVerifiedThread(
   };
 }
 
+function structuredObservation(config: Parameters<typeof t3Execution>[0]) {
+  return Boolean(config.observations || (config.mcpEndpoint && config.mcpAuthorization));
+}
+
 async function questionObservation(
   config: Parameters<typeof t3Execution>[0],
   thread: Thread,
   signal?: AbortSignal,
   jobId?: string
 ) {
-  if (config.observations || (config.mcpEndpoint && config.mcpAuthorization))
+  if (structuredObservation(config))
     return pendingQuestion(config, thread.threadId, thread.latestRunId, signal, jobId);
   if (thread.pendingRequestCount > 0)
     throw new Error('Structured T3 MCP observation requires endpoint and authorization file');

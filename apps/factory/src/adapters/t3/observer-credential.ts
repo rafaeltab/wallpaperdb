@@ -51,14 +51,16 @@ export function t3ObserverCredential(config: {
       return null;
     }
   };
+  // A stored session with more than a day left is reused instead of reissued.
+  const longLived = <T extends { expiresAt: string }>(stored: T | null) =>
+    stored && Date.parse(stored.expiresAt) - now() > 86400000 ? stored : undefined;
+  const backingOff = (binary: string) =>
+    reissueFailed?.binary === binary && now() - reissueFailed.at < retryAfter;
   const obtain = async (replace: boolean, signal?: AbortSignal) => {
     await mkdir(config.directory, { recursive: true, mode: 0o700 });
     await chmod(config.directory, 0o700);
     const previous = await load();
-    const reusable =
-      !replace && previous && Date.parse(previous.expiresAt) - now() > 86400000
-        ? previous
-        : undefined;
+    const reusable = replace ? undefined : longLived(previous);
     const reuse = async (stored: NonNullable<typeof reusable>) => {
       await chmod(file, 0o600);
       return { token: stored.token, expiresAt: Date.parse(stored.expiresAt) };
@@ -74,8 +76,7 @@ export function t3ObserverCredential(config: {
     if (reusable?.binary === binary) return reuse(reusable);
     // After a runtime change, a failed reissue keeps the valid session and waits before
     // trying the new binary again instead of issuing on every observer call.
-    if (reusable && reissueFailed?.binary === binary && now() - reissueFailed.at < retryAfter)
-      return reuse(reusable);
+    if (reusable && backingOff(binary)) return reuse(reusable);
     let issued: z.infer<typeof session>;
     try {
       issued = session.parse(
@@ -109,6 +110,12 @@ export function t3ObserverCredential(config: {
       return reuse(reusable);
     }
     reissueFailed = undefined;
+    await persist(issued, binary, signal);
+    if (previous) await revoke(binary, previous.sessionId, signal);
+    return { token: issued.token, expiresAt: Date.parse(issued.expiresAt) };
+  };
+  /** Store a new session atomically, revoking it if it cannot be kept. */
+  const persist = async (issued: z.infer<typeof session>, binary: string, signal?: AbortSignal) => {
     const temporary = join(config.directory, `.session-${randomUUID()}`);
     try {
       const descriptor = await open(temporary, 'wx', 0o600);
@@ -137,8 +144,6 @@ export function t3ObserverCredential(config: {
       await revoke(binary, issued.sessionId, signal);
       throw error;
     }
-    if (previous) await revoke(binary, previous.sessionId, signal);
-    return { token: issued.token, expiresAt: Date.parse(issued.expiresAt) };
   };
   return (replace = false, signal?: AbortSignal) => {
     pending ??= obtain(replace, signal)

@@ -296,3 +296,27 @@ it(
     ]);
   }
 );
+
+it(
+  'names only the exit code or error kind of a failed issue step',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const binary = join(directory, 'failing-t3');
+    await writeFile(binary, '#!/bin/sh\necho PAIRING-SECRET >&2\nexit 3\n', { mode: 0o700 });
+    const exited = await t3McpSessionIssuer({ binary, project: directory, endpoint, now: () => 1 })
+      .issue(undefined)
+      .catch((error: unknown) => error);
+    expect(exited).toMatchObject({ step: 'pairing', detail: 'exit code 3' });
+    expect(String(exited)).not.toMatch(/PAIRING-SECRET/);
+
+    const unreachable = await t3McpSessionIssuer({
+      binary,
+      project: directory,
+      endpoint: 'http://127.0.0.1:9/mcp',
+      now: () => 1,
+    })
+      .issue(undefined)
+      .catch((error: unknown) => error);
+    expect(unreachable).toMatchObject({ step: 'register', detail: 'TypeError' });
+  }
+);

@@ -164,22 +164,25 @@ export function managedMcpAuthorization(config: {
       : renewalWindow;
     return value.expiresAt - now() > window;
   };
+  const loadOnce = async (): Promise<Session | null> => {
+    if (session !== undefined) return session;
+    await mkdir(config.directory, { recursive: true, mode: 0o700 });
+    await chmod(config.directory, 0o700);
+    session = await load();
+    if (session) await chmod(file, 0o600);
+    return session;
+  };
+  // An unexpired session the endpoint has not just rejected, unless it was issued moments ago.
+  const usableSession = (current: Session | null, rejected: string | undefined, recent: boolean) =>
+    current && current.expiresAt > now() && (current.token !== rejected || recent) ? current : null;
   const obtain = async (rejected?: string) => {
-    if (session === undefined) {
-      await mkdir(config.directory, { recursive: true, mode: 0o700 });
-      await chmod(config.directory, 0o700);
-      session = await load();
-      if (session) await chmod(file, 0o600);
-    }
+    const current = await loadOnce();
     // A session issued moments ago that is rejected again is not reissued on every call.
     const recent = lastIssuedAt !== undefined && now() - lastIssuedAt < retryAfter;
-    const usable =
-      session && session.expiresAt > now() && (session.token !== rejected || recent)
-        ? session
-        : null;
+    const usable = usableSession(current, rejected, recent);
     if (usable && (fresh(usable) || recent)) return usable;
     try {
-      session = await replace(session);
+      session = await replace(current);
       return session;
     } catch (error) {
       // A failed renewal keeps the unexpired session that the endpoint still accepts.

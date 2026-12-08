@@ -48,33 +48,27 @@ async function lockActiveSource(tx: Transaction, assetId: string, sourceId: stri
     !!record?.state.sources.some((source) => source.sourceId === sourceId);
   return { active, record };
 }
+/** The Source is still a member of a live Asset. */
+const activeSourceOf = (sourceId: SQL) => sql`EXISTS (
+  SELECT 1 FROM ${immutableSources}
+  JOIN ${ownedAssets} ON ${ownedAssets.id} = ${immutableSources.assetId}
+  JOIN ${assetSourceState} ON ${assetSourceState.assetId} = ${immutableSources.assetId}
+  WHERE ${immutableSources.id} = ${sourceId}
+    AND ${ownedAssets.deletedAt} IS NULL
+    AND ${assetSourceState.state}->'sources' @> jsonb_build_array(
+      jsonb_build_object('sourceId', (${sourceId})::text)
+    )
+)`;
+/** The inspected Source is still a member of a live Asset. */
+const activeSource = activeSourceOf(sql`${sourceInspections.sourceId}`);
 /** Facts of a Source that is still active on a live Asset, without taking the Asset lock. */
 async function activeSourceFacts(tx: Transaction, sourceId: string) {
   const [current] = await tx
     .select({ facts: immutableSources.facts })
     .from(immutableSources)
-    .innerJoin(ownedAssets, eq(ownedAssets.id, immutableSources.assetId))
-    .innerJoin(assetSourceState, eq(assetSourceState.assetId, immutableSources.assetId))
-    .where(
-      and(
-        eq(immutableSources.id, sourceId),
-        isNull(ownedAssets.deletedAt),
-        sql`${assetSourceState.state}->'sources' @> ${JSON.stringify([{ sourceId }])}::jsonb`
-      )
-    );
+    .where(sql`${eq(immutableSources.id, sourceId)} AND ${activeSourceOf(sql`${sourceId}`)}`);
   return current?.facts;
 }
-/** The inspected Source is still a member of a live Asset. */
-const activeSource = sql`EXISTS (
-  SELECT 1 FROM ${immutableSources}
-  JOIN ${ownedAssets} ON ${ownedAssets.id} = ${immutableSources.assetId}
-  JOIN ${assetSourceState} ON ${assetSourceState.assetId} = ${immutableSources.assetId}
-  WHERE ${immutableSources.id} = ${sourceInspections.sourceId}
-    AND ${ownedAssets.deletedAt} IS NULL
-    AND ${assetSourceState.state}->'sources' @> jsonb_build_array(
-      jsonb_build_object('sourceId', ${sourceInspections.sourceId})
-    )
-)`;
 /** Retires inspection work that no longer concerns an active Source. */
 async function retire(tx: Transaction, where: SQL) {
   await tx.update(sourceInspections).set({ status: 'obsolete', leaseId: null }).where(where);
@@ -329,16 +323,12 @@ export function inspectionPostgresLayer(options: Options) {
         pendingAlerts: (applicationIds) =>
           run('pending-alerts', (db) =>
             db.transaction(async (tx) => {
-              const unnotified = and(
-                eq(sourceInspections.status, 'quarantined'),
-                isNull(sourceInspections.notifiedAt)
-              );
+              const unnotified = sql`${eq(sourceInspections.status, 'quarantined')} AND ${isNull(
+                sourceInspections.notifiedAt
+              )}`;
               // Withdrawn Sources need no recovery: retire them in one statement so they never
               // reach operators or keep the worker unhealthy.
-              await tx
-                .update(sourceInspections)
-                .set({ status: 'obsolete', leaseId: null })
-                .where(and(unnotified, sql`NOT ${activeSource}`));
+              await retire(tx, sql`${unnotified} AND NOT ${activeSource}`);
               const [{ unroutable } = { unroutable: 0 }] = await tx
                 .select({ unroutable: sql<number>`count(*)::int` })
                 .from(sourceInspections)

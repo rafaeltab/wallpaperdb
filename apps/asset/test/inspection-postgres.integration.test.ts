@@ -290,6 +290,27 @@ describe('durable supplementary inspection persistence', () => {
     expect(rows).toEqual([{ status: 'obsolete' }]);
   });
 
+  it('drops alerts for Sources whose Asset is deleted after quarantine', async () => {
+    await createAsset('asset_deleted_late');
+    await accept('asset_deleted_late', {
+      sourceId: 'source_deleted_late',
+      facts: facts(800, 600),
+    });
+    const first = await claimFor('source_deleted_late');
+    await inspection((port) => port.failed(first));
+    const second = await claimWhenDue('source_deleted_late');
+    await inspection((port) => port.failed(second));
+    expect((await pendingAlerts()).map((alert) => alert.sourceId)).toContain('source_deleted_late');
+    await pool.query(`UPDATE owned_assets SET deleted_at = now() WHERE id = 'asset_deleted_late'`);
+    expect((await pendingAlerts()).map((alert) => alert.sourceId)).not.toContain(
+      'source_deleted_late'
+    );
+    const { rows } = await pool.query(
+      `SELECT status FROM source_inspections WHERE source_id = 'source_deleted_late'`
+    );
+    expect(rows).toEqual([{ status: 'obsolete' }]);
+  });
+
   it('never lets unroutable quarantines hold back routable alerts', async () => {
     await createAsset('asset_routable');
     await accept('asset_routable', { sourceId: 'source_routable', facts: facts(400, 300) });

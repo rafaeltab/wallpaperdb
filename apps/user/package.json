@@ -30,7 +30,8 @@
     "attachment:operator": "tsx scripts/attachment-operator.ts",
     "db:studio": "drizzle-kit studio",
     "format:files": "biome format --write",
-    "check:architecture": "wallpaperdb-check-architecture apps/user"
+    "check:architecture": "wallpaperdb-check-architecture apps/user",
+    "test:mutation": "wallpaperdb-mutation-compile test && stryker run"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",
@@ -87,7 +88,10 @@
     "testcontainers": "^11.12.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "5.0.2"
+    "vitest": "5.0.2",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
+    "@wallpaperdb/mutation-testing": "workspace:*"
   },
   "exports": {}
 }

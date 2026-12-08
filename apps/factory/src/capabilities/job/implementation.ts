@@ -67,9 +67,10 @@ export const JobLive = Layer.effect(
           (cause) => new Unavailable({ operation: 'prepare-launch', cause, launchNotSent: true })
         )
       );
-    const inspectLaunchBase = (command: Start) =>
+    const inspectLaunchBase = (command: Start, continuation = false) =>
       issues.inspect(command.issue, {
         ...(command.actionId ? { explicit: true } : {}),
+        ...(continuation ? { continuation: true as const } : {}),
         base: command.base,
         includeCodeFromIssues: command.includeCodeFromIssues,
         selectionBase: command.selectionBase,
@@ -78,11 +79,12 @@ export const JobLive = Layer.effect(
     const recheckLaunchBase = (
       command: Start,
       initial: LaunchIssue,
-      valid: (issue: LaunchIssue) => boolean
+      valid: (issue: LaunchIssue) => boolean,
+      continuation = false
     ) =>
       initial.prerequisite?.pullRequest === undefined
         ? Effect.succeed(true)
-        : inspectLaunchBase(command).pipe(
+        : inspectLaunchBase(command, continuation).pipe(
             Effect.map(valid),
             Effect.mapError(
               ({ operation, cause }) => new Unavailable({ operation, cause, launchNotSent: true })
@@ -602,7 +604,7 @@ export const JobLive = Layer.effect(
       Effect.gen(function* () {
         const latest = yield* observe(intent);
         if (!matchesRestart(latest.retry, command)) return undefined;
-        const issue = yield* inspectLaunchBase(intent);
+        const issue = yield* inspectLaunchBase(intent, true);
         if (!eligibleRetryBase(intent, issue)) return undefined;
         const activeIntent = attemptIntent(intent, command.attempt);
         if ((yield* issues.pullRequest(activeIntent)).kind !== 'absent') return undefined;
@@ -645,8 +647,11 @@ export const JobLive = Layer.effect(
           const active = attemptIntent(intent, index);
           const prepared = yield* prepareLaunch(active);
           if (
-            !(yield* recheckLaunchBase(intent, issue, (current) =>
-              eligibleRetryBase(intent, current)
+            !(yield* recheckLaunchBase(
+              intent,
+              issue,
+              (current) => eligibleRetryBase(intent, current),
+              true
             ))
           )
             return { kind: 'rejected' as const };

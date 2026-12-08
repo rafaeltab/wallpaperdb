@@ -129,30 +129,34 @@ async function freshRetryWithPreparedLaunch() {
     projectStatus: 'Planned',
   };
   const launches: Intent[] = [];
+  const inspections: unknown[] = [];
   const dependencies = Layer.mergeAll(
     Layer.succeed(JobStore, store),
     Layer.succeed(AgentReconciliationPolicy, { limit: 0 }),
     Layer.succeed(Time, { now: () => Effect.succeed(1000) }),
     Layer.succeed(Issues, {
       pullRequest: () => Effect.succeed({ kind: 'absent' }),
-      inspect: () =>
-        Effect.sync(() => ({
-          open: true,
-          author: 'rafaeltab',
-          labels: ['ready-for-agent'],
-          projectStatus: preparation.projectStatus,
-          blockers: [1],
-          blockersReady: preparation.basePassing,
-          url: intent.issueUrl,
-          ...(preparation.basePassing && {
-            prerequisite: {
-              base: intent.base,
-              prBase: intent.prBase,
-              evidence: '[]',
-              pullRequest: 42,
-            },
-          }),
-        })),
+      inspect: (_issue, candidate) =>
+        Effect.sync(() => {
+          inspections.push(candidate);
+          return {
+            open: true,
+            author: 'rafaeltab',
+            labels: ['ready-for-agent'],
+            projectStatus: preparation.projectStatus,
+            blockers: [1],
+            blockersReady: preparation.basePassing,
+            url: intent.issueUrl,
+            ...(preparation.basePassing && {
+              prerequisite: {
+                base: intent.base,
+                prBase: intent.prBase,
+                evidence: '[]',
+                pullRequest: 42,
+              },
+            }),
+          };
+        }),
     }),
     Layer.succeed(Execution, {
       prepareLaunch: (active) =>
@@ -193,7 +197,7 @@ async function freshRetryWithPreparedLaunch() {
     })
   );
   const runtime = ManagedRuntime.make(JobLive.pipe(Layer.provide(dependencies)));
-  return { runtime, store, intent, preparation, launches };
+  return { runtime, store, intent, preparation, launches, inspections };
 }
 
 it(
@@ -230,7 +234,8 @@ it.each(['In Progress', 'In Review', null])(
   'retries an admitted job fresh after its issue moved to project status %s',
   capabilityTests,
   async (projectStatus) => {
-    const { runtime, store, intent, preparation, launches } = await freshRetryWithPreparedLaunch();
+    const { runtime, store, intent, preparation, launches, inspections } =
+      await freshRetryWithPreparedLaunch();
     preparation.projectStatus = projectStatus;
     try {
       const job = await runtime.runPromise(Job);
@@ -240,6 +245,10 @@ it.each(['In Progress', 'In Review', null])(
       expect(await runtime.runPromise(job.retry(command))).toMatchObject({ kind: 'job' });
       expect(launches).toHaveLength(1);
       expect((await runtime.runPromise(store.readControl())).restart).toEqual({ index: 2 });
+      expect(inspections.length).toBeGreaterThan(0);
+      expect(inspections).toEqual(
+        inspections.map(() => expect.objectContaining({ continuation: true }))
+      );
     } finally {
       await runtime.dispose();
     }

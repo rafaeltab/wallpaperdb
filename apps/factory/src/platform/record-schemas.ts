@@ -218,6 +218,13 @@ const controlSchema = z
       .optional(),
   })
   .strict();
+// A scope recorded for a non-empty selection can equal the empty-selection
+// identity and would clear the cycle without replanning. The empty string never
+// matches an identity, so the scheduler replans instead.
+function keepsRecordedScope(selected: unknown, scope: string | undefined) {
+  if (selected === undefined) return true;
+  return Array.isArray(selected) && selected.length === 0 && scope !== undefined;
+}
 const scheduleSchema = z
   .object({
     actions: z.array(actionRecordSchema).optional(),
@@ -245,16 +252,12 @@ const scheduleSchema = z
         scope: z.string().optional(),
         modelAttemptId: z.string().optional(),
         // Retired cycle selections are discarded; their cycle replans as accepted.
-        // A recorded scope covered the selection, so only an empty selection keeps it.
         selected: z.unknown().optional(),
         bases: z.unknown().optional(),
       })
       .strict()
       .transform(({ selected, bases: _bases, ...cycle }) =>
-        selected === undefined ||
-        (Array.isArray(selected) && !selected.length && cycle.scope !== undefined)
-          ? cycle
-          : { ...cycle, scope: '' }
+        keepsRecordedScope(selected, cycle.scope) ? cycle : { ...cycle, scope: '' }
       )
       .optional(),
     resuming: z

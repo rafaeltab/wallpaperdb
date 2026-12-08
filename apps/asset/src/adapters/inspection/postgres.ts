@@ -308,6 +308,7 @@ export function inspectionPostgresLayer(options: Options) {
                     isNull(sourceInspections.notifiedAt)
                   )
                 )
+                .orderBy(asc(sourceInspections.availableAt), asc(sourceInspections.sourceId))
                 .limit(100)
             ).map((row) => ({
               id: row.sourceId,

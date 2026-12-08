@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Effect, Layer } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import {
   InspectionFailure,
@@ -38,6 +38,10 @@ interface Options {
   /** Complete per-file deadline, including reading the immutable bytes. */
   readonly timeoutMs: number;
 }
+/** Whether the current fiber already holds this inspector's background slot. */
+const Reserved = Context.Reference<boolean>('asset/inspection/NativeSlotReserved', {
+  defaultValue: () => false,
+});
 const failure = (operation: string) => (cause: unknown) =>
   new InspectionFailure({ operation, cause });
 
@@ -85,11 +89,14 @@ export function supplementaryInspectorLayer(options: Options) {
             });
           })
         );
+      const reserve = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+        native.run('background', Effect.provideService(work, Reserved, true));
       return SupplementaryInspector.of({
+        reserve,
         inspect: (work) =>
-          native.run(
-            'background',
-            Effect.gen(function* () {
+          Effect.gen(function* () {
+            const reserved = yield* Reserved;
+            const inspection = Effect.gen(function* () {
               const format = formats[work.facts.mimeType];
               if (!format) return { kind: 'uninspectable' } as const;
               const opened = yield* storage
@@ -117,8 +124,9 @@ export function supplementaryInspectorLayer(options: Options) {
                   Effect.fail(failure('inspect-supplementary')(new Error('Deadline elapsed'))),
               }),
               Effect.withSpan('asset.inspection.inspect-supplementary')
-            )
-          ),
+            );
+            return yield* reserved ? inspection : reserve(inspection);
+          }),
       });
     })
   );

@@ -264,6 +264,38 @@ describe('native supplementary inspection', () => {
     }
   });
 
+  it('inspects within a held reservation without waiting for a second background slot', async () => {
+    const item = await work(
+      'reserved',
+      await rgba(2, 2, () => 255)
+        .png()
+        .toBuffer(),
+      'image/png'
+    );
+    const r = runtime();
+    try {
+      const outcome = await r.runPromise(
+        Effect.gen(function* () {
+          const inspector = yield* SupplementaryInspector;
+          const native = yield* NativeWork;
+          return yield* inspector.reserve(
+            Effect.gen(function* () {
+              // The reservation holds the only background slot.
+              const blocked = yield* native.run('background', Effect.void).pipe(Effect.forkChild);
+              const outcome = yield* inspector.inspect(item);
+              expect(blocked.pollUnsafe()).toBeUndefined();
+              yield* Fiber.interrupt(blocked);
+              return outcome;
+            })
+          );
+        }).pipe(Effect.timeout('20 seconds'))
+      );
+      expect(outcome).toMatchObject({ kind: 'inspected', facts: { alpha: 'opaque' } });
+    } finally {
+      await r.dispose();
+    }
+  });
+
   it('spends one per-file deadline across reading the Source and inspecting it', async () => {
     const small = await rgba(2, 2, () => 255)
       .png()

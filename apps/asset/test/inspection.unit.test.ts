@@ -41,7 +41,11 @@ function harness(
   const effects: string[] = [];
   const store: InspectionStorePort = {
     describe: () => Effect.succeed(described),
-    claim: () => Effect.succeed([]),
+    claim: () =>
+      Effect.sync(() => {
+        effects.push('claim');
+        return [];
+      }),
     completed: (work, outcome) =>
       Effect.sync(() => {
         effects.push(`completed:${work.sourceId}:${outcome.kind}`);
@@ -60,7 +64,14 @@ function harness(
       Layer.provide(
         Layer.merge(
           Layer.succeed(InspectionStore, store),
-          Layer.succeed(SupplementaryInspector, { inspect })
+          Layer.succeed(SupplementaryInspector, {
+            reserve: (work) =>
+              Effect.sync(() => effects.push('reserve')).pipe(
+                Effect.andThen(work),
+                Effect.ensuring(Effect.sync(() => effects.push('release')))
+              ),
+            inspect,
+          })
         )
       )
     )
@@ -226,19 +237,19 @@ describe('byte-free Default metadata', () => {
   ) => asset([{ sourceId: 'source_1', facts, inspection }], '2');
 
   it('reports pending inspection with a bounded truthful retry hint', async () => {
-    const soon = new Date(Date.now() + 9_200).toISOString();
+    const soon = Date.now() + 9_200;
     expect(
       await harness(only({ status: 'pending', retryAt: soon, facts: null })).run((i) =>
         i.metadata('asset_1')
       )
     ).toEqual({ kind: 'pending', retryAfterSeconds: 10 });
-    const overdue = new Date(Date.now() - 60_000).toISOString();
+    const overdue = Date.now() - 60_000;
     expect(
       await harness(only({ status: 'pending', retryAt: overdue, facts: null })).run((i) =>
         i.metadata('asset_1')
       )
     ).toEqual({ kind: 'pending', retryAfterSeconds: 1 });
-    const distant = new Date(Date.now() + 3_600_000).toISOString();
+    const distant = Date.now() + 3_600_000;
     expect(
       await harness(only({ status: 'pending', retryAt: distant, facts: null })).run((i) =>
         i.metadata('asset_1')
@@ -343,11 +354,11 @@ describe('asynchronous supplementary inspection', () => {
   });
 
   it('persists facts and terminal outcomes and leaves technical failures durably retryable', async () => {
+    const ready = [work('ready'), work('unsupported'), work('broken')];
     const h = harness(
       null,
       {
-        claim: (limit) =>
-          Effect.succeed([work('ready'), work('unsupported'), work('broken')].slice(0, limit)),
+        claim: (limit) => Effect.succeed(ready.splice(0, limit)),
       },
       (claimed) =>
         claimed.sourceId === 'ready'
@@ -357,10 +368,31 @@ describe('asynchronous supplementary inspection', () => {
             : Effect.fail(new InspectionFailure({ operation: 'inspect', cause: null }))
     );
     expect(await h.run((i) => i.run(5))).toEqual({ completed: 2, failed: 1 });
-    expect(h.effects).toEqual([
+    expect(h.effects.filter((effect) => !['reserve', 'release'].includes(effect))).toEqual([
       'completed:ready:inspected',
       'completed:unsupported:uninspectable',
       'failed:broken',
+    ]);
+  });
+
+  it('claims each Source only while its inspection slot is held', async () => {
+    const ready = [work('first')];
+    const h = harness(null, {
+      claim: (limit) =>
+        Effect.sync(() => {
+          h.effects.push('claim');
+          return ready.splice(0, limit);
+        }),
+    });
+    expect(await h.run((i) => i.run(3))).toEqual({ completed: 1, failed: 0 });
+    expect(h.effects).toEqual([
+      'reserve',
+      'claim',
+      'completed:first:inspected',
+      'release',
+      'reserve',
+      'claim',
+      'release',
     ]);
   });
 });

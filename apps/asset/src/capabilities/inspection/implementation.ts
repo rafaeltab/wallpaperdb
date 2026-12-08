@@ -31,7 +31,7 @@ export const inspectionLayer = Layer.effect(
           if (inspection.status === 'uninspectable') return { kind: 'uninspectable' } as const;
           if (inspection.status === 'failed') return { kind: 'failed' } as const;
           const now = yield* Clock.currentTimeMillis;
-          const remaining = inspection.retryAt ? Date.parse(inspection.retryAt) - now : 0;
+          const remaining = inspection.retryAt === undefined ? 0 : inspection.retryAt - now;
           return {
             kind: 'pending',
             retryAfterSeconds: Math.min(
@@ -58,18 +58,28 @@ export const inspectionLayer = Layer.effect(
       run: Effect.fn('asset.inspection.run')(function* (limit) {
         let completed = 0,
           failed = 0;
-        for (const work of yield* store.claim(Math.max(1, Math.min(100, Math.floor(limit))))) {
-          const outcome = yield* inspector.inspect(work).pipe(
-            Effect.map((outcome) => ({ outcome })),
-            Effect.catch(() => Effect.succeed(undefined))
+        // Each Source is claimed only once its inspection slot is held, so its lease covers
+        // inspection rather than waiting for shared native capacity.
+        for (let index = 0; index < Math.max(1, Math.min(100, Math.floor(limit))); index++) {
+          const result = yield* inspector.reserve(
+            Effect.gen(function* () {
+              const [work] = yield* store.claim(1);
+              if (!work) return 'idle' as const;
+              const outcome = yield* inspector.inspect(work).pipe(
+                Effect.map((outcome) => ({ outcome })),
+                Effect.catch(() => Effect.succeed(undefined))
+              );
+              if (!outcome) {
+                yield* store.failed(work);
+                return 'failed' as const;
+              }
+              yield* store.completed(work, outcome.outcome);
+              return 'completed' as const;
+            })
           );
-          if (outcome) {
-            yield* store.completed(work, outcome.outcome);
-            completed++;
-          } else {
-            yield* store.failed(work);
-            failed++;
-          }
+          if (result === 'idle') break;
+          if (result === 'completed') completed++;
+          else failed++;
         }
         return { completed, failed };
       }),

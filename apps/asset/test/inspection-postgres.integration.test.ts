@@ -159,7 +159,7 @@ describe('durable supplementary inspection persistence', () => {
     const work = await claimFor('source_inspected');
     expect(work).toMatchObject({ assetId: 'asset_inspected', attempts: 1, facts: facts(400, 300) });
     const pending = await inspection((port) => port.describe('asset_inspected'));
-    expect(Date.parse(pending?.sources[0]?.inspection.retryAt ?? '')).toBeGreaterThan(Date.now());
+    expect(pending?.sources[0]?.inspection.retryAt).toBeGreaterThan(Date.now());
     await inspection((port) =>
       port.completed({ ...work, leaseId: 'stale' }, { kind: 'inspected', facts: complete })
     );

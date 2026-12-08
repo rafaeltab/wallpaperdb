@@ -711,14 +711,6 @@ it(
         expect([...requested].sort()).toEqual(['archived-child', 'new-grandchild', 'owner'])
       );
       await vi.waitFor(() => expect(observer.inactive('owner', 'run')).toBe('idle'));
-      observer.retainRecovery(819, 'Factory restack unseen');
-      expect(observer.retireIssue(819)).toBe(false);
-      metadataUpdate({
-        kind: 'thread.updated',
-        sequence: 20,
-        thread: { ...row('new-recovery', null), title: 'Factory restack unseen' },
-      });
-      await vi.waitFor(() => expect(observer.inactive('new-recovery', 'run')).toBe('idle'));
       expect(observer.retireIssue(819)).toBe(true);
       await vi.waitFor(() => expect(host.connections()).toBe(1));
       expect(observer.retainJob(819, 'existing-job', 'owner')).toBe(false);

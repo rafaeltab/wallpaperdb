@@ -308,7 +308,6 @@ export interface Issues {
       /** Verified that the requested comparison no longer satisfies required code or target. */
       comparisonInvalid?: true;
       selectionBase?: string;
-
       blockedReason?: string;
       url: string;
       title?: string;

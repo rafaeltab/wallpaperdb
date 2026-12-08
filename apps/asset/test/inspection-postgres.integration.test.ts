@@ -323,6 +323,18 @@ describe('durable supplementary inspection persistence', () => {
       { status: 'obsolete', count: 150 },
       { status: 'quarantined', count: 1 },
     ]);
+    // Another replica holding the row does not hide it from the count.
+    const other = await pool.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query(
+        `SELECT 1 FROM source_inspections WHERE source_id = 'source_unroutable' FOR UPDATE`
+      );
+      expect((await inspection((port) => port.pendingAlerts(['wallpaper']))).unroutable).toBe(1);
+    } finally {
+      await other.query('ROLLBACK');
+      other.release();
+    }
     // Withdrawing the last unroutable Source clears the condition entirely.
     await withdraw('asset_unroutable', 'source_unroutable');
     expect((await inspection((port) => port.pendingAlerts(['wallpaper']))).unroutable).toBe(0);

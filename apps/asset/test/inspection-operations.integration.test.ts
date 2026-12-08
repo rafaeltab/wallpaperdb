@@ -86,6 +86,18 @@ it('routes exhausted inspection to the authenticated operator inbox and resumes 
                 digest: 'c'.repeat(64),
               },
             });
+            state.sources.push({
+              sourceId: 'source_unroutable',
+              layout: 'asset-layout-1',
+              facts: {
+                model: 'sdr-png',
+                mimeType: 'image/png',
+                width: 4,
+                height: 3,
+                byteLength: 10,
+                digest: 'd'.repeat(64),
+              },
+            });
             state.defaultSourceId = 'source_notice';
             state.deliveryRevision = '1';
             state.sourceSetRevision = '1';
@@ -93,12 +105,12 @@ it('routes exhausted inspection to the authenticated operator inbox and resumes 
           })
         )
       );
-      // An older quarantine for an application that is no longer configured must not hold
-      // back routable notices.
+      // An older quarantine of an active Source whose application is no longer configured
+      // keeps the worker unhealthy without holding back routable notices.
       await pool.query(
-        `INSERT INTO source_inspections (source_id, asset_id, application_id, status, attempts, available_at)
-         VALUES ('source_unroutable', $1, 'retired', 'quarantined', 2, now() - interval '1 hour')`,
-        [created.assetId]
+        `UPDATE source_inspections SET application_id = 'retired', status = 'quarantined',
+           attempts = 2, available_at = now() - interval '1 hour'
+         WHERE source_id = 'source_unroutable'`
       );
       let failing = true,
         calls = 0;
@@ -210,6 +222,20 @@ it('routes exhausted inspection to the authenticated operator inbox and resumes 
       await expect(
         runOperator(['recover-inspection', '--id', 'not a source', '--authority-file', path])
       ).rejects.toThrow('DATABASE_URL and exact Source ID required');
+      // Only the unroutable quarantine still keeps the worker unhealthy; once its application
+      // routes again it is delivered and health recovers.
+      const healthy = () => runtime.runPromise(InspectionHealth.use((health) => health.check()));
+      expect(await healthy()).toBe(false);
+      expect(received.map((notice) => notice.subject)).not.toContain(
+        'asset.inspection.source_unroutable'
+      );
+      await pool.query(
+        `UPDATE source_inspections SET application_id = 'wallpaper'
+         WHERE source_id = 'source_unroutable'`
+      );
+      await expect.poll(() => received.length, { timeout: 5000 }).toBe(3);
+      expect(received[2]?.subject).toBe('asset.inspection.source_unroutable');
+      await expect.poll(healthy, { timeout: 5000 }).toBe(true);
     }
   );
 });

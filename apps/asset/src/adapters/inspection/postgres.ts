@@ -64,6 +64,17 @@ async function activeSourceFacts(tx: Transaction, sourceId: string) {
     );
   return current?.facts;
 }
+/** The inspected Source is still a member of a live Asset. */
+const activeSource = sql`EXISTS (
+  SELECT 1 FROM ${immutableSources}
+  JOIN ${ownedAssets} ON ${ownedAssets.id} = ${immutableSources.assetId}
+  JOIN ${assetSourceState} ON ${assetSourceState.assetId} = ${immutableSources.assetId}
+  WHERE ${immutableSources.id} = ${sourceInspections.sourceId}
+    AND ${ownedAssets.deletedAt} IS NULL
+    AND ${assetSourceState.state}->'sources' @> jsonb_build_array(
+      jsonb_build_object('sourceId', ${sourceInspections.sourceId})
+    )
+)`;
 /** Retires inspection work that no longer concerns an active Source. */
 async function retire(tx: Transaction, where: SQL | undefined) {
   await tx.update(sourceInspections).set({ status: 'obsolete', leaseId: null }).where(where);
@@ -323,8 +334,14 @@ export function inspectionPostgresLayer(options: Options) {
                 eq(sourceInspections.status, 'quarantined'),
                 isNull(sourceInspections.notifiedAt)
               );
-              const stranded = await tx
-                .select({ sourceId: sourceInspections.sourceId })
+              // Withdrawn Sources need no recovery: retire them in one statement so they never
+              // reach operators or keep the worker unhealthy.
+              await tx
+                .update(sourceInspections)
+                .set({ status: 'obsolete', leaseId: null })
+                .where(and(unnotified, sql`NOT ${activeSource}`));
+              const [{ unroutable } = { unroutable: 0 }] = await tx
+                .select({ unroutable: sql<number>`count(*)::int` })
                 .from(sourceInspections)
                 .where(
                   applicationIds.length === 0
@@ -333,14 +350,7 @@ export function inspectionPostgresLayer(options: Options) {
                         unnotified,
                         notInArray(sourceInspections.applicationId, [...applicationIds])
                       )
-                )
-                .for('update', { skipLocked: true });
-              let unroutable = 0;
-              for (const { sourceId } of stranded) {
-                // Withdrawn Sources need no recovery, so they never keep the worker unhealthy.
-                if (await activeSourceFacts(tx, sourceId)) unroutable++;
-                else await retire(tx, eq(sourceInspections.sourceId, sourceId));
-              }
+                );
               if (applicationIds.length === 0) return { alerts: [], unroutable };
               const rows = await tx
                 .select()
@@ -351,22 +361,14 @@ export function inspectionPostgresLayer(options: Options) {
                 .orderBy(asc(sourceInspections.availableAt), asc(sourceInspections.sourceId))
                 .limit(100)
                 .for('update', { skipLocked: true });
-              const alerts: InspectionAlert[] = [];
-              for (const row of rows) {
-                // A Source withdrawn after quarantine needs no recovery.
-                if (!(await activeSourceFacts(tx, row.sourceId))) {
-                  await retire(tx, eq(sourceInspections.sourceId, row.sourceId));
-                  continue;
-                }
-                alerts.push({
-                  id: row.sourceId,
-                  assetId: row.assetId,
-                  sourceId: row.sourceId,
-                  applicationId: row.applicationId,
-                  notificationId: row.notificationId,
-                  ...(row.context ? { context: row.context } : {}),
-                });
-              }
+              const alerts: InspectionAlert[] = rows.map((row) => ({
+                id: row.sourceId,
+                assetId: row.assetId,
+                sourceId: row.sourceId,
+                applicationId: row.applicationId,
+                notificationId: row.notificationId,
+                ...(row.context ? { context: row.context } : {}),
+              }));
               return { alerts, unroutable };
             })
           ),

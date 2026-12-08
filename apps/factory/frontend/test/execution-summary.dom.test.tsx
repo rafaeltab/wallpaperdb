@@ -2,6 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, expect, it } from 'vitest';
 import { ExecutionSummary } from '../src/canvas/execution-controls.js';
+import { componentTests } from '../../test/helpers/tags.js';
 
 const inheritedSettings = {
   model: 'captured-model',
@@ -16,31 +17,35 @@ const providerExecution = {
 
 afterEach(cleanup);
 
-it('distinguishes missing execution details from a captured request for inherited settings', () => {
-  const view = render(<ExecutionSummary settings={undefined} />);
-  expect(
-    screen.getByText(
-      'Captured provider: Unknown. Model: Unknown. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
-    )
-  ).toBeDefined();
-  expect(
-    screen.getByText(
-      'Observed provider: Unknown. Model: Unknown. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
-    )
-  ).toBeDefined();
+it(
+  'distinguishes missing execution details from a captured request for inherited settings',
+  componentTests,
+  () => {
+    const view = render(<ExecutionSummary settings={undefined} />);
+    expect(
+      screen.getByText(
+        'Captured provider: Unknown. Model: Unknown. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
+      )
+    ).toBeDefined();
+    expect(
+      screen.getByText(
+        'Observed provider: Unknown. Model: Unknown. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
+      )
+    ).toBeDefined();
 
-  view.rerender(<ExecutionSummary settings={inheritedSettings} observedModel="legacy-model" />);
-  expect(
-    screen.getByText(
-      'Captured provider: Codex. Model: captured-model. Effort: Inherited/default. Mode: Inherited/default. Permission level: Inherited/default.'
-    )
-  ).toBeDefined();
-  expect(
-    screen.getByText(
-      'Observed provider: Unknown. Model: legacy-model. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
-    )
-  ).toBeDefined();
-});
+    view.rerender(<ExecutionSummary settings={inheritedSettings} observedModel="legacy-model" />);
+    expect(
+      screen.getByText(
+        'Captured provider: Codex. Model: captured-model. Effort: Inherited/default. Mode: Inherited/default. Permission level: Inherited/default.'
+      )
+    ).toBeDefined();
+    expect(
+      screen.getByText(
+        'Observed provider: Unknown. Model: legacy-model. Effort: Unknown. Mode: Unknown. Permission level: Unknown.'
+      )
+    ).toBeDefined();
+  }
+);
 
 it.each([
   { serviceTier: 'priority', effort: 'high', modeLabel: 'Fast', effortLabel: 'high' },
@@ -62,6 +67,7 @@ it.each([
   },
 ])(
   'shows reported execution settings separately from the captured request ($serviceTier)',
+  componentTests,
   ({ serviceTier, effort, modeLabel, effortLabel, ...switches }) => {
     const settings: ComponentProps<typeof ExecutionSummary>['settings'] = {
       model: 'captured-model',
@@ -89,36 +95,40 @@ it.each([
   }
 );
 
-it('shows Claude fast mode and ultracode for captured and reported execution', () => {
-  render(
-    <ExecutionSummary
-      settings={{
-        provider: 'claudeAgent',
-        model: 'claude-opus-5-5',
-        effort: 'max',
-        mode: 'fast',
-        ultracode: true,
-        permissionLevel: 'auto',
-      }}
-      observed={{
-        provider: 'claudeAgent',
-        model: 'claude-opus-5-5',
-        effort: 'max',
-        serviceTier: null,
-        fastMode: false,
-        ultracode: null,
-        permissionLevel: 'auto',
-      }}
-    />
-  );
-  expect(
-    screen.getByText(
-      'Captured provider: Claude. Model: claude-opus-5-5. Effort: max. Mode: fast. Ultracode: On. Permission level: Automatic within sandbox.'
-    )
-  ).toBeDefined();
-  expect(
-    screen.getByText(
-      'Observed provider: Claude. Model: claude-opus-5-5. Effort: max. Mode: Standard. Ultracode: Inherited/default (effective value unknown). Permission level: auto.'
-    )
-  ).toBeDefined();
-});
+it(
+  'shows Claude fast mode and ultracode for captured and reported execution',
+  componentTests,
+  () => {
+    render(
+      <ExecutionSummary
+        settings={{
+          provider: 'claudeAgent',
+          model: 'claude-opus-5-5',
+          effort: 'max',
+          mode: 'fast',
+          ultracode: true,
+          permissionLevel: 'auto',
+        }}
+        observed={{
+          provider: 'claudeAgent',
+          model: 'claude-opus-5-5',
+          effort: 'max',
+          serviceTier: null,
+          fastMode: false,
+          ultracode: null,
+          permissionLevel: 'auto',
+        }}
+      />
+    );
+    expect(
+      screen.getByText(
+        'Captured provider: Claude. Model: claude-opus-5-5. Effort: max. Mode: fast. Ultracode: On. Permission level: Automatic within sandbox.'
+      )
+    ).toBeDefined();
+    expect(
+      screen.getByText(
+        'Observed provider: Claude. Model: claude-opus-5-5. Effort: max. Mode: Standard. Ultracode: Inherited/default (effective value unknown). Permission level: auto.'
+      )
+    ).toBeDefined();
+  }
+);

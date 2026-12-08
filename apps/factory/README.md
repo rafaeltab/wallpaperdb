@@ -10,7 +10,7 @@ Use the [frontend development guide](../../docs/factory-frontend.md) for the Mak
 
 ## Capabilities
 
-The [planner handoff](src/adapters/t3/planner-message.ts) renders explicit Markdown summaries of owning scope, delivery state and pinned code references. CI run and step histories remain outside that handoff; the [CI watchdog](src/capabilities/job/watchdog.ts) still uses them to observe progress. The [planner adapter tests](test/planner.integration.test.ts) exercise large histories while requiring a compact successful handoff and preserved planning context.
+The [planner handoff](src/adapters/t3/planner-message.ts) renders explicit Markdown summaries of owning scope, delivery state and pinned code references. CI run and step histories remain outside that handoff; the [CI watchdog](src/capabilities/job/watchdog.ts) still uses them to observe progress. The [planner adapter tests](test/planner.test.ts) exercise large histories while requiring a compact successful handoff and preserved planning context.
 
 Maintainers can save a factory-wide provider (Codex or Claude), model, reasoning effort, Standard/Fast mode, Claude ultracode and permission level from Settings. Supported choices come from the providers enabled in the configured T3 installation. New executions capture those settings, while existing jobs and retries retain their original settings. See [execution settings](OPERATIONS.md#execution-settings) for defaults, permissions and recovery behavior.
 

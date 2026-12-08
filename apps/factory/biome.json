@@ -16,7 +16,10 @@
       "complexity": {
         "noForEach": "off"
       },
-      "preset": "recommended"
+      "preset": "recommended",
+      "correctness": {
+        "usePlaywrightValidDescribeCallback": "off"
+      }
     }
   },
   "formatter": {

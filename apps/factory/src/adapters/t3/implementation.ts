@@ -1,6 +1,7 @@
 import type { McpAuthorization } from './mcp-credential.js';
 import { prepareExecution, observeExecutionSettings } from './execution-settings.js';
 import { inactiveLineage } from './inactivity.js';
+import { settled } from './usage-limit.js';
 import { mcpCall, pendingQuestion } from './questions.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
@@ -207,7 +208,8 @@ ${receiptInstructions(intent, 'implementation')}`,
     ...execution,
     isIdle: (threadId, runId) =>
       Effect.tryPromise({
-        try: async (signal) => (await inactive(threadId, runId, signal)) === 'idle',
+        // Landing and retirement only read; a provider limit stops sends, not settlement.
+        try: async (signal) => settled(await inactive(threadId, runId, signal)),
         catch: (cause) => new Unavailable({ operation: 'observe-managed-inactivity', cause }),
       }).pipe(
         Effect.tapError((error) => Effect.logError(error)),

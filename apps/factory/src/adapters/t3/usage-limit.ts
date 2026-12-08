@@ -3,6 +3,8 @@ export interface ProviderLimited {
   readonly kind: 'provider-limited';
   /** Display-only reset time read from T3's usage-limit notice, when it parses. */
   readonly resetAt?: number;
+  /** Some owner also has a registered GitHub wait, so the lineage is not settled. */
+  readonly waiting?: true;
 }
 export type LineageActivity = 'idle' | 'waiting' | 'busy' | ProviderLimited;
 
@@ -36,17 +38,32 @@ export function ownerActivity(
   latestRunId: string | null,
   waiting: boolean
 ): LineageActivity {
-  return providerLimit(items, owner, latestRunId) ?? (waiting ? 'waiting' : 'idle');
+  const limit = providerLimit(items, owner, latestRunId);
+  if (!limit) return waiting ? 'waiting' : 'idle';
+  return waiting ? { ...limit, waiting: true } : limit;
+}
+
+/** Settled for read-only decisions such as landing retirement: idle, or provider-limited
+ * without a registered wait. Automatic sends still require 'idle'. */
+export function settled(activity: LineageActivity) {
+  return activity === 'idle' || (typeof activity === 'object' && !activity.waiting);
 }
 
 /** Combine settled lineage owners: busy wins, then a provider limit, then a GitHub wait. */
 export function combineActivity(current: LineageActivity, next: LineageActivity): LineageActivity {
   if (current === 'busy' || next === 'busy') return 'busy';
-  if (typeof current === 'object' && typeof next === 'object')
-    return (next.resetAt ?? -1) > (current.resetAt ?? -1) ? next : current;
-  if (typeof current === 'object') return current;
-  if (typeof next === 'object') return next;
-  return current === 'waiting' || next === 'waiting' ? 'waiting' : 'idle';
+  const waiting = isWaiting(current) || isWaiting(next);
+  if (typeof current !== 'object' && typeof next !== 'object') return waiting ? 'waiting' : 'idle';
+  const limit =
+    typeof current !== 'object' ||
+    (typeof next === 'object' && (next.resetAt ?? -1) > (current.resetAt ?? -1))
+      ? (next as ProviderLimited)
+      : current;
+  return waiting ? { ...limit, waiting: true } : limit;
+}
+
+function isWaiting(activity: LineageActivity) {
+  return activity === 'waiting' || (typeof activity === 'object' && activity.waiting === true);
 }
 
 function isUsageLimitFailure(item: ActivityItem) {

@@ -15,7 +15,7 @@ import { command } from '../../platform/index.js';
 import { verifiedComparison } from './comparison.js';
 import { receiptSchema, responseShape, latestStructured, responseValue } from './response.js';
 import { latestRunFields, type ObservedRun } from './runs.js';
-import type { LineageActivity } from './usage-limit.js';
+import { settled, type LineageActivity } from './usage-limit.js';
 
 const historyWindow = 1000;
 
@@ -216,7 +216,7 @@ export function stageExecution(
             const { detail, run } = stageRun;
             const activity = await inactive(request.threadId, run.id, signal);
             // A provider limit stops sends; a purpose read of settled history still applies.
-            if (activity === 'idle' || (purpose && typeof activity === 'object'))
+            if (activity === 'idle' || (purpose && settled(activity)))
               return verifyStageReceipt(
                 stageRun,
                 binding.worktree,

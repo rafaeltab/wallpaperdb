@@ -240,7 +240,9 @@ export interface SourceUpload extends AsyncIterable<Uint8Array> {
   readonly cancel: () => void;
 }
 export interface SourcesPort {
-  /** Public delivery: current lifecycle and membership precede validators and byte reads. */
+  /** Public delivery: current lifecycle and membership precede validators and byte reads.
+   * It shares the Asset's Source transaction lock with owner commands, so concurrent public
+   * reads of one Asset serialize briefly; it writes only the read reservation for byte reads. */
   readonly deliver: (
     assetId: string,
     request: RenditionRequest,

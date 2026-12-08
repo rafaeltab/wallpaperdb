@@ -271,7 +271,7 @@ export function sourcesLayer(configuration: {
           return undefined;
         }
         const opened = yield* storage
-          .read(sourceId, assetId, lifetimeMs - elapsed)
+          .read(sourceId, assetId, Math.min(lifetimeMs, lifetimeMs - elapsed))
           .pipe(Effect.onError(() => release));
         if ((yield* Clock.currentTimeMillis) >= startedAt + lifetimeMs) {
           yield* opened.close().pipe(Effect.ensuring(release));

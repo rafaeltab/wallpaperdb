@@ -4,13 +4,13 @@
 //   src   as Stryker's buildCommand, on the instrumented source in its sandbox.
 import { globSync } from "node:fs";
 import { build } from "esbuild";
-import { compiledOutput } from "./paths.ts";
+import { compiledExtensions, compiledOutput } from "./paths.ts";
 
 const part = process.argv[2];
 if (part !== "src" && part !== "test")
 	throw new Error("Usage: wallpaperdb-mutation-compile <src|test>");
 
-async function compile(extension: "ts" | "mts", compiledExtension: string) {
+async function compile(extension: string, compiledExtension: string) {
 	const entryPoints = globSync(`${part}/**/*.${extension}`);
 	if (entryPoints.length === 0) return;
 	await build({
@@ -26,4 +26,8 @@ async function compile(extension: "ts" | "mts", compiledExtension: string) {
 	});
 }
 
-await Promise.all([compile("ts", ".js"), compile("mts", ".mjs")]);
+await Promise.all(
+	Object.entries(compiledExtensions).map(([extension, compiledExtension]) =>
+		compile(extension, compiledExtension),
+	),
+);

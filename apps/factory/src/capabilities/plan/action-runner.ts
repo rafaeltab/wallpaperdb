@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import {
-  eligible,
+  admissible,
   implementationBaseSuperseded,
   type ImplementationPublication,
   type Issues,
@@ -249,7 +249,7 @@ function resolveInspectedBase(
   facts: Effect.Success<ReturnType<Issues['inspect']>>,
   includeCodeFromIssues: readonly number[]
 ): Resolution {
-  if (!eligible({ ...facts, blockersReady: true }))
+  if (!admissible({ ...facts, blockersReady: true }))
     return { kind: 'failed', reason: 'Issue is no longer authorized' };
   const { prerequisite, selectionBase } = facts;
   if (facts.comparisonInvalid)

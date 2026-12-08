@@ -17,7 +17,7 @@ import {
   type Unavailable,
   ExecutionConfiguration,
   supportsExecutionSettings,
-  eligible,
+  admissible,
   type Start,
   type Retry,
   type Job,
@@ -637,7 +637,7 @@ export const SchedulerLive = Layer.effect(
         Effect.gen(function* () {
           if (rejectsManualStart(command)) return { kind: 'rejected' as const };
           const issue = yield* issues.inspect(command.issue);
-          if (!eligible(issue)) return { kind: 'rejected' as const };
+          if (!admissible(issue)) return { kind: 'rejected' as const };
           const snapshot = yield* status();
           if (
             snapshot.state.cycle ||
@@ -856,11 +856,11 @@ function prerequisiteStart(
 }
 
 function dispatchable(
-  issue: Parameters<typeof eligible>[0] & { blockers: readonly number[] },
+  issue: Parameters<typeof admissible>[0] & { blockers: readonly number[] },
   jobs: readonly Status[],
   included: readonly number[] = []
 ) {
-  return eligible(issue) && !locallyBlocked([...issue.blockers, ...included], jobs);
+  return admissible(issue) && !locallyBlocked([...issue.blockers, ...included], jobs);
 }
 
 function prerequisiteJobs(

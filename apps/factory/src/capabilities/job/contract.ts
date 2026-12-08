@@ -296,7 +296,8 @@ export interface Issues {
       open: boolean;
       author: string;
       labels: readonly string[];
-      /** Fresh WallpaperDB Project status. Null when absent, duplicated or unreadable. */
+      /** Fresh WallpaperDB Project status for an issue that otherwise qualifies for admission.
+       * Null when absent, duplicated or not read; an unreadable status fails inspection. */
       projectStatus: string | null;
       /** Complete explicit blocking issue identities, including native and fallback edges. */
       blockers: readonly number[];

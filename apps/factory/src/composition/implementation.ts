@@ -35,7 +35,7 @@ import {
   Issues,
   Job,
   JobLive,
-  eligible,
+  admissible,
   JobStore,
   Time,
   Unavailable,
@@ -649,7 +649,7 @@ export async function startFactory(
                       Effect.gen(function* () {
                         const observed = yield* issues.inspect(number);
                         return {
-                          allowed: eligible(observed),
+                          allowed: admissible(observed),
                           blockersReady: observed.blockersReady,
                           verifiedAt: yield* systemTime.now(),
                           evidence: observed.prerequisite?.evidence,

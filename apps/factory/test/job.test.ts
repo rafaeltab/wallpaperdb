@@ -119,9 +119,14 @@ async function freshRetryWithPreparedLaunch() {
       receiptProtocol: 'delivery-v1',
     })
   );
-  const preparation: { basePassing: boolean; work: Effect.Effect<void> } = {
+  const preparation: {
+    basePassing: boolean;
+    work: Effect.Effect<void>;
+    projectStatus: string | null;
+  } = {
     basePassing: true,
     work: Effect.void,
+    projectStatus: 'Planned',
   };
   const launches: Intent[] = [];
   const dependencies = Layer.mergeAll(
@@ -135,7 +140,7 @@ async function freshRetryWithPreparedLaunch() {
           open: true,
           author: 'rafaeltab',
           labels: ['ready-for-agent'],
-          projectStatus: 'Planned',
+          projectStatus: preparation.projectStatus,
           blockers: [1],
           blockersReady: preparation.basePassing,
           url: intent.issueUrl,
@@ -212,6 +217,26 @@ it(
 
       preparation.basePassing = true;
       preparation.work = Effect.void;
+      expect(await runtime.runPromise(job.retry(command))).toMatchObject({ kind: 'job' });
+      expect(launches).toHaveLength(1);
+      expect((await runtime.runPromise(store.readControl())).restart).toEqual({ index: 2 });
+    } finally {
+      await runtime.dispose();
+    }
+  }
+);
+
+it.each(['In Progress', 'In Review', null])(
+  'retries an admitted job fresh after its issue moved to project status %s',
+  capabilityTests,
+  async (projectStatus) => {
+    const { runtime, store, intent, preparation, launches } = await freshRetryWithPreparedLaunch();
+    preparation.projectStatus = projectStatus;
+    try {
+      const job = await runtime.runPromise(Job);
+      const status = await runtime.runPromise(job.status());
+      if (status.kind !== 'job' || !status.retry) throw new Error('Missing supported fresh retry');
+      const command = { ...status.retry, jobId: intent.id };
       expect(await runtime.runPromise(job.retry(command))).toMatchObject({ kind: 'job' });
       expect(launches).toHaveLength(1);
       expect((await runtime.runPromise(store.readControl())).restart).toEqual({ index: 2 });

@@ -1,7 +1,12 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { comparisonChanged, type PublishedRebase } from '../../capabilities/rebase/index.js';
-import { type Issues, type ObserveAdmission, Unavailable } from '../../capabilities/job/index.js';
+import {
+  eligible,
+  type Issues,
+  type ObserveAdmission,
+  Unavailable,
+} from '../../capabilities/job/index.js';
 import { contextualPromise, runInContext } from './context.js';
 import { command } from '../../platform/index.js';
 import { prerequisiteReadiness, type VerifiedPrerequisite } from './prerequisites.js';
@@ -186,7 +191,15 @@ export function githubIssues(
       issue.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${number}`
     )
       throw new Error('Mismatched issue');
-    const projectStatus = await readProjectStatus(gh, number, issue.url, signal);
+    // Only an otherwise authorized issue can be admitted, so only it pays for the status read.
+    const projectStatus = eligible({
+      open: issue.state === 'OPEN',
+      author: issue.author.login,
+      labels: issue.labels.map((label) => label.name),
+      blockersReady: true,
+    })
+      ? await readProjectStatus(gh, number, issue.url, signal)
+      : null;
     const native = await readNativeBlockers(gh, number, signal);
     const numbers = blockerNumbers(native, issue.body);
     const selection = config.selection;

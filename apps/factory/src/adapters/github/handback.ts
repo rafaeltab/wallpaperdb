@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import { Unavailable, type Issues } from '../../capabilities/job/index.js';
+import { plannedForAdmission, Unavailable, type Issues } from '../../capabilities/job/index.js';
 import { readProjectStatus } from './project-status.js';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
@@ -72,7 +72,7 @@ export function dependencyHandback(
         if (issue.state !== 'OPEN') return false;
         const recorded = await edges(issue, signal);
         if (!dependencies.every((number) => recorded.includes(Number(number)))) return false;
-        if ((await readProjectStatus(gh, intent.issue, issue.url, signal)) !== 'Planned')
+        if (!plannedForAdmission(await readProjectStatus(gh, intent.issue, issue.url, signal)))
           return false;
         const prs = z
           .array(

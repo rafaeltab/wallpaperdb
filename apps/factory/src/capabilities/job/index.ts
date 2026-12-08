@@ -36,7 +36,10 @@ export type {
 } from './contract.js';
 
 export {
+  admissible,
+  admissionProjectStatus,
   eligible,
+  plannedForAdmission,
   trustedAuthor,
   implementationBaseSuperseded,
 } from './implementation.js';

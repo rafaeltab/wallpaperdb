@@ -2,6 +2,7 @@ import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues } from '../src/adapters/github/index.js';
 import { protocol } from './fixtures/setup.js';
+import { projectStatusRequest } from './fixtures/protocol.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 it(
   'translates external issue observations and rejects unverified or malformed dependency evidence',
@@ -34,7 +35,18 @@ it(
       });
       await host.save({ projectStatuses: { 576: null } });
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ projectStatus: null });
-      await host.save({ projectStatuses: {} });
+      await host.save({ projectStatuses: {}, issueStates: { 576: 'CLOSED' } });
+      const statusReads = async () =>
+        (await host.calls()).filter(
+          (call) => call.binary === 'gh' && projectStatusRequest(call.args) !== undefined
+        ).length;
+      const before = await statusReads();
+      expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({
+        open: false,
+        projectStatus: null,
+      });
+      expect(await statusReads()).toBe(before);
+      await host.save({ issueStates: {} });
       await host.save({ blockers: [{ number: 573, state: 'open' }] });
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ blockersReady: false });
       await host.save({

@@ -1969,6 +1969,8 @@ it('cancels the composed owning job without refunding its admission and replays 
         .statusCode
     ).toBe(202);
     const result = await receipt(running, request.commandId);
+    // The recorded cancellation is the outcome; the worker's later state does not decide it.
+    expect(result).toMatchObject({ state: 'succeeded', reasons: [] });
     await vi.waitFor(
       async () => {
         const board = (await running.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();

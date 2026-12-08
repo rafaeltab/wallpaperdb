@@ -645,20 +645,20 @@ describe(
 										? "\nthrow new Error('Collector changed after caching');\n"
 										: "\n// Collector policy changed.\n")
 							: [
-											"mise.toml",
-											"mise.lock",
-											".npmrc",
-											"scripts/mise-shell.sh",
-										].includes(path)
+										"mise.toml",
+										"mise.lock",
+										".npmrc",
+										"scripts/mise-shell.sh",
+									].includes(path)
+								? readFileSync(config, "utf8") +
+									"\n# Fixture toolchain policy changed.\n"
+								: path === ".gitignore"
 									? readFileSync(config, "utf8") +
-										"\n# Fixture toolchain policy changed.\n"
-									: path === ".gitignore"
-										? readFileSync(config, "utf8") +
-											"\napps/docs/src/ignored.test.ts\n"
-										: JSON.stringify({
-												files: { includes: ["*.json"] },
-												linter: { rules: { preset: "none" } },
-											}),
+										"\napps/docs/src/ignored.test.ts\n"
+									: JSON.stringify({
+											files: { includes: ["*.json"] },
+											linter: { rules: { preset: "none" } },
+										}),
 					);
 					gitFixture(directory, ["add", "--", path]);
 					makeRuleTests(directory);

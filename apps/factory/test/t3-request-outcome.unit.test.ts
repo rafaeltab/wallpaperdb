@@ -49,7 +49,6 @@ it.each([
     new McpToolRejected('invalid_request', 'Project is unknown. No thread was created.'),
     'T3 declined the launch',
   ],
-  [new McpToolRejected('invalid_request', 'Thread is busy.'), 'T3 rejected the request as invalid'],
 ])('proves a request T3 never acted on had no effect', (cause, reason) => {
   expect(requestNotAccepted(cause)).toBe(reason);
 });
@@ -69,6 +68,10 @@ it.each([
   [
     'an internal JSON-RPC error',
     bridge('T3 Code MCP tools/call failed: {"code":-32603,"message":"Internal error"}'),
+  ],
+  [
+    'an invalid request with no stated outcome',
+    new McpToolRejected('invalid_request', 'Thread is busy.'),
   ],
   [
     'a tool failure T3 does not call a rejection',

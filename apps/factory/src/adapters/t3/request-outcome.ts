@@ -37,8 +37,8 @@ export function requestNotAccepted(cause: unknown): string | undefined {
 
 function toolRejection(cause: McpToolRejected) {
   // T3 states this itself for launches it declines.
-  if (cause.detail?.includes('No thread was created')) return 'T3 declined the launch';
-  return cause.code === 'invalid_request' ? 'T3 rejected the request as invalid' : undefined;
+  // An error code alone says nothing about whether the tool had already acted.
+  return cause.detail?.includes('No thread was created') ? 'T3 declined the launch' : undefined;
 }
 
 function cliRejection(stderr: string) {

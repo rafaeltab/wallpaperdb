@@ -45,6 +45,7 @@ async function importsFrom(
   return { external, deferred };
 }
 
+// classification/uncertain: service-composition/integration — statically analyses the built dist import graph without running the service; would detail/unit over build output fit better?
 it(
   'keeps production HTTP and storage clients behind the post-SDK dynamic import',
   serviceCompositionTests,

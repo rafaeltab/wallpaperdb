@@ -31,6 +31,7 @@ function location(startLine: number, startColumn: number, endLine: number, endCo
   };
 }
 
+// classification/uncertain: detail/unit — reads and writes temp files on the real filesystem, which the glossary lists as infrastructure; is driven-adapter/integration the better fit?
 describe("callback coverage ownership", functionalDetailTests, () => {
   it("does not reuse an outer arrow's function map for the returned arrow", async () => {
     const { methods, coverage } = await fixture("const make = () => () => 42;\n", {

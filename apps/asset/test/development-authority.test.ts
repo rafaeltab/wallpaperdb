@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { configureDevelopment, developmentIssuer } from '../scripts/development-authority.js';
 import { readAuthority } from '../src/authority.js';
 import { drivingAdapterIntegrationTests, functionalDetailTests } from './helpers/tags.js';
+// classification/uncertain: driving-adapter/integration — treats the development setup script as a CLI entry point over temp files; is detail/unit or service-composition/integration the better fit?
 it(
   'preserves configured identities and credentials across setup and keeps generated secrets private',
   drivingAdapterIntegrationTests,
@@ -89,6 +90,7 @@ it(
   }
 );
 
+// classification/uncertain: driving-adapter/integration — treats the development setup script as a CLI entry point over temp files; is detail/unit or service-composition/integration the better fit?
 it.each([false, true])(
   'adds explicitly configured origins to both services with duplicate existing origins: %s',
   drivingAdapterIntegrationTests,
@@ -140,6 +142,7 @@ it.each([false, true])(
   }
 );
 
+// classification/uncertain: driving-adapter/integration — treats the development setup script as a CLI entry point over temp files; is detail/unit or service-composition/integration the better fit?
 it.each([
   '*',
   'file:///tmp/origin',

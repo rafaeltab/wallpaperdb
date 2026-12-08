@@ -48,6 +48,7 @@ class FakeIdentityProvider implements Identities {
   }
 }
 
+// classification/uncertain: service-composition/integration — Profiles capability on real PostgreSQL; is this a driven-adapter/integration contract test of the PostgreSQL store instead?
 describe('PostgreSQL Profile command contracts', serviceCompositionTests, () => {
   let postgresContainer: StartedPostgreSqlContainer;
   let sql: ReturnType<typeof postgres>;

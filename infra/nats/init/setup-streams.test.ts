@@ -58,6 +58,7 @@ if (args[0] === 'stream' && args[1] === 'info') {
 		.map((line): string[] => JSON.parse(line));
 }
 
+// classification/uncertain: detail/unit — runs a real sh process over temp files; scripts/ tags this pattern service-composition/integration.
 describe("Profile projection stream setup", functionalDetailTests, () => {
 	it("updates existing streams in place without deleting or recreating retained events", () => {
 		const calls = setupStreams("WALLPAPER,PROFILE");

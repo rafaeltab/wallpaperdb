@@ -22,6 +22,7 @@ async function parseSource(source: string) {
   return parseFileMethods(filePath);
 }
 
+// classification/uncertain: detail/unit — reads and writes temp files on the real filesystem, which the glossary lists as infrastructure; is driven-adapter/integration the better fit?
 describe("callback discovery", functionalDetailTests, () => {
   it("measures an ordinary callback with its own name and source ranges", async () => {
     const methods = await parseSource(`values.map((value: number) => value > 0 ? value * 2 : 0);`);

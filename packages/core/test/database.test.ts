@@ -34,6 +34,7 @@ describe("Database Utilities", functionalDetailTests, () => {
   });
 
   describe("checkPoolHealth", () => {
+    // classification/uncertain: detail/unit — attempts a real TCP connect to an unused localhost port; does that socket attempt make this driven-adapter/integration?
     it("should return false when pool cannot connect", async () => {
       const config: DatabaseConfig = {
         databaseUrl: "postgresql://test:test@localhost:59999/nonexistent",

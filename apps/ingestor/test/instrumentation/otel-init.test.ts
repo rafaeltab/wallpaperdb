@@ -36,6 +36,7 @@ describe('ingestor telemetry configuration', functionalDetailTests, () => {
   });
 });
 
+// classification/uncertain: service-composition/integration — exercises the telemetry SDK against a local collector socket; is driven-adapter/integration (telemetry adapter) the better fit?
 describe('ingestor telemetry ownership', serviceCompositionTests, () => {
   it('closes stalled collector sockets after a failed application startup', async () => {
     const sockets = new Set<Socket>();

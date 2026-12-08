@@ -17,6 +17,7 @@ afterEach(() => {
 });
 
 describe('Telemetry SDK ownership', drivenAdapterIntegrationTests, () => {
+  // classification/uncertain: driven-adapter/integration — this test opens no socket but inherits the integration describe; would detail/unit fit, as in apps/user and apps/tags?
   it('allows startup when disabled or when configuration cannot initialize telemetry', async () => {
     expect(
       await Effect.runPromise(

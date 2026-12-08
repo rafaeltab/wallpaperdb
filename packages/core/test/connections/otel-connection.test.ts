@@ -5,6 +5,7 @@ import { OtelConnection } from "../../src/connections/otel-connection.js";
 import type { OtelConfig } from "../../src/connections/types.js";
 import { drivenAdapterUnitTests } from "../helpers/tags.js";
 
+// classification/uncertain: driven-adapter/unit — starts the real OTel SDK with an endpoint where nothing listens; is driven-adapter/integration more accurate?
 describe("OtelConnection (Integration)", drivenAdapterUnitTests, () => {
   let createdSdks: (NodeSDK | null)[] = [];
 

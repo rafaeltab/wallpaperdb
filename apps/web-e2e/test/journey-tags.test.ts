@@ -26,6 +26,7 @@ function specsOf(suites: readonly ListedSuite[] = []): ListedSpec[] {
   ]);
 }
 
+// classification/uncertain: service-composition/integration — a repository policy check over Playwright --list output composes no service; would detail/unit or a tooling classification fit better?
 describe("Playwright journey classification", serviceCompositionTests, () => {
   it("gives every listed Playwright test a valid TESTING_GLOSSARY.md classification", () => {
     const cli = fileURLToPath(import.meta.resolve("@playwright/test/cli"));

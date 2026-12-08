@@ -179,6 +179,19 @@ test(
 );
 
 test(
+	"the mutation summary reads the services Turbo selects, or only those a change affects",
+	serviceCompositionTests,
+	() => {
+		expect(output("mutation-summary", "PACKAGE=user")).toMatch(
+			/run test:mutation --filter=@wallpaperdb\/user +--dry=json \| node scripts\/mutation-summary\.ts/,
+		);
+		expect(output("mutation-summary", "AFFECTED=1")).toMatch(
+			/run test:mutation +--affected --dry=json \| node scripts\/mutation-summary\.ts/,
+		);
+	},
+);
+
+test(
 	"workspace actions support optional package scoping",
 	serviceCompositionTests,
 	() => {

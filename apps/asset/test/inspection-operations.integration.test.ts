@@ -107,6 +107,7 @@ it('routes exhausted inspection to the authenticated operator inbox and resumes 
           Layer.merge(
             persistence,
             Layer.succeed(SupplementaryInspector, {
+              reserve: (work) => work,
               inspect: () =>
                 Effect.suspend(() => {
                   calls++;

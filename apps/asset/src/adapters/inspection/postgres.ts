@@ -86,7 +86,7 @@ function inspectionOf(row: Row | undefined): SourceInspection {
     case 'quarantined':
       return { status: 'failed', facts: row.facts };
     default:
-      return { status: 'pending', retryAt: row.availableAt.toISOString(), facts: row.facts };
+      return { status: 'pending', retryAt: row.availableAt.getTime(), facts: row.facts };
   }
 }
 

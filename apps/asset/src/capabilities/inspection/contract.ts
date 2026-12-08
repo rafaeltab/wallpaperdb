@@ -24,8 +24,8 @@ export type InspectionOutcome =
 /** `facts` are the latest usable facts. Reinspection retains them until explicitly invalidated. */
 export interface SourceInspection {
   readonly status: 'pending' | 'inspected' | 'uninspectable' | 'failed';
-  /** Earliest time a pending inspection can finish or retry. */
-  readonly retryAt?: string;
+  /** Earliest time, in epoch milliseconds, a pending inspection can finish or retry. */
+  readonly retryAt?: number;
   readonly facts: SupplementaryFacts | null;
 }
 export interface InspectedAsset {
@@ -64,11 +64,15 @@ export interface InspectionAlert {
  * byte-free and returns null for unknown, deleted or unavailable Assets. */
 export interface InspectionStorePort {
   readonly describe: (assetId: string) => Effect.Effect<InspectedAsset | null, InspectionFailure>;
+  /** Leases up to `limit` ready Sources (a positive integer), retiring obsolete rows on the way. */
   readonly claim: (limit: number) => Effect.Effect<readonly InspectionWork[], InspectionFailure>;
   readonly completed: (
     work: InspectionWork,
     outcome: InspectionOutcome
   ) => Effect.Effect<void, InspectionFailure>;
+  /** Records a technical failure under the exact lease. An active Source retries after an
+   * exponential backoff capped at 30 seconds, which is also its `retryAt`, and quarantines
+   * once `maxAttempts` is spent. A withdrawn Source becomes obsolete and is never alerted. */
   readonly failed: (work: InspectionWork) => Effect.Effect<void, InspectionFailure>;
   readonly pendingAlerts: () => Effect.Effect<readonly InspectionAlert[], InspectionFailure>;
   readonly alerted: (alert: InspectionAlert) => Effect.Effect<void, InspectionFailure>;
@@ -84,6 +88,10 @@ export class InspectionStore extends Context.Service<InspectionStore, Inspection
 ) {}
 /** Reads only the immutable Source bytes. Interruption stops and reaps native work. */
 export interface SupplementaryInspectorPort {
+  /** Holds one inspection slot while `work` runs, so work claimed inside it is leased only
+   * for its own inspection rather than for time spent waiting on shared native capacity. */
+  readonly reserve: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /** Uses the slot held by an enclosing `reserve`, otherwise holds one for itself. */
   readonly inspect: (work: InspectionWork) => Effect.Effect<InspectionOutcome, InspectionFailure>;
 }
 export class SupplementaryInspector extends Context.Service<
@@ -104,21 +112,17 @@ export interface CapabilitySnapshot {
     readonly maxPixels: number;
     readonly fits: readonly ('inside' | 'contain' | 'cover' | 'fill')[];
   }[];
-  readonly capabilities: readonly {
+  readonly capabilities: readonly ({
     readonly kind: 'qualified' | 'original-only';
     readonly format: CapabilityFormat;
     readonly motion: 'static' | 'animated' | null;
-    readonly range: SupplementaryFacts['range'];
-    readonly gamut: SupplementaryFacts['gamut'];
-    readonly depth: SourceDepth | null;
-    readonly alpha: SupplementaryFacts['alpha'];
     readonly coverage: readonly {
       readonly nativeIndex: number;
       readonly limitsIndex: number | null;
     }[];
-  }[];
+  } & SupplementaryFacts)[];
 }
-export interface DefaultMetadata {
+export interface DefaultMetadata extends SupplementaryFacts {
   readonly assetId: string;
   readonly revision: string;
   readonly readiness: 'ready' | 'original-only';
@@ -126,10 +130,6 @@ export interface DefaultMetadata {
   readonly height: number;
   readonly format: CapabilityFormat;
   readonly motion: 'static' | 'animated';
-  readonly range: SupplementaryFacts['range'];
-  readonly gamut: SupplementaryFacts['gamut'];
-  readonly depth: SourceDepth | null;
-  readonly alpha: SupplementaryFacts['alpha'];
   readonly capabilities: CapabilitySnapshot;
 }
 export type MetadataOutcome =

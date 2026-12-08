@@ -168,11 +168,10 @@ export const v2Commands = sqliteTable(
   },
   (table) => [
     index('v2_commands_plan').on(table.scope, table.planId),
-    uniqueIndex('v2_retry_opportunity')
-      .on(table.scope, table.retryKey)
-      .where(
-        sql`${table.executionClaimed} = 1 OR json_extract(${table.receipt}, '$.state') IS NOT 'rejected' OR json_extract(${table.receipt}, '$.reasons[0].code') IS NOT 'stale-action'`
-      ),
+    uniqueIndex('v2_retry_opportunity').on(table.scope, table.retryKey).where(
+      // A rejection that precedes the worker claim, stale or interrupted, frees the opportunity.
+      sql`${table.executionClaimed} = 1 OR json_extract(${table.receipt}, '$.state') IS NOT 'rejected' OR (json_extract(${table.receipt}, '$.reasons[0].code') IS NOT 'stale-action' AND json_extract(${table.receipt}, '$.reasons[0].code') IS NOT 'interrupted-before-start')`
+    ),
   ]
 );
 export const githubRichFacts = sqliteTable('github_rich_facts', {

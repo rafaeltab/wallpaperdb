@@ -95,19 +95,25 @@ export function sqliteBoard(directory: string, scope = 'test'): BoardStore {
           if (updated.changes !== 1) throw new Error('Missing command responsibility');
         })
       ),
-    interruptPending: (reason) =>
+    interruptPending: (reasons, at) =>
       operation(() =>
         stateConnection(directory, (db) => {
+          const pending = (state: 'accepted' | 'running') =>
+            and(
+              eq(v2Commands.scope, scope),
+              sql`json_extract(${v2Commands.receipt}, '$.state') = ${state}`
+            );
           db.update(v2Commands)
             .set({
-              receipt: sql`json_set(${v2Commands.receipt}, '$.state', 'uncertain', '$.version', json_extract(${v2Commands.receipt}, '$.version') || '-restart', '$.reasons', json(${JSON.stringify([reason])}))`,
+              receipt: sql`json_set(${v2Commands.receipt}, '$.state', 'uncertain', '$.version', json_extract(${v2Commands.receipt}, '$.version') || '-restart', '$.reasons', json(${JSON.stringify([reasons.started])}))`,
             })
-            .where(
-              and(
-                eq(v2Commands.scope, scope),
-                sql`json_extract(${v2Commands.receipt}, '$.state') in ('accepted','running')`
-              )
-            )
+            .where(pending('running'))
+            .run();
+          db.update(v2Commands)
+            .set({
+              receipt: sql`json_set(${v2Commands.receipt}, '$.state', 'rejected', '$.version', json_extract(${v2Commands.receipt}, '$.version') || '-restart', '$.completedAt', ${at}, '$.reasons', json(${JSON.stringify([reasons.unstarted])}))`,
+            })
+            .where(pending('accepted'))
             .run();
         })
       ),

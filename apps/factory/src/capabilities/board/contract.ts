@@ -31,7 +31,8 @@ export interface RetryTarget {
 /** A save publishes the board, private notice target and bounded replay atomically. Acceptance binds
  * UUID and full request durably before effects. Retry acceptance also atomically claims
  * its action/precondition; a distinct UUID cannot consume the same opportunity. A confirmed stale-action
- * rejection before a worker claim releases that opportunity while preserving its UUID/request/receipt.
+ * rejection before a worker claim releases that opportunity while preserving its UUID/request/receipt,
+ * and so does a restart that finds the command accepted but unclaimed.
  * Once a worker claims execution, even a rejected outcome retains the opportunity. Claims are never retried after restart:
  * an interrupted worker remains uncertain until operator reconciliation.
  */
@@ -47,7 +48,18 @@ export interface BoardStore {
   claim(record: CommandRecord): Effect.Effect<boolean, Unavailable>;
   /** Replay-safe persistence of an already computed outcome; never executes its command. */
   finish(record: CommandRecord): Effect.Effect<void, Unavailable>;
-  interruptPending(reason: import('./model.js').Reason): Effect.Effect<void, Unavailable>;
+  /**
+   * Settles commands a previous process left pending. A claim is durable before any
+   * effect, so an accepted command never started and is rejected at `at`; a running
+   * command may have acted and becomes uncertain.
+   */
+  interruptPending(
+    reasons: {
+      readonly unstarted: import('./model.js').Reason;
+      readonly started: import('./model.js').Reason;
+    },
+    at: import('./model.js').Timestamp
+  ): Effect.Effect<void, Unavailable>;
   planBasis(
     id: string
   ): Effect.Effect<import('./model.js').PlanAttempt['basis'] | undefined, Unavailable>;

@@ -99,11 +99,7 @@ export function githubIssues(
           },
           gh
         );
-        const comparison = candidate.base
-          ? { base: candidate.base, prBase: candidate.prBase, continuation: candidate.continuation }
-          : candidate.continuation
-            ? { continuation: true as const }
-            : undefined;
+        const comparison = selectionComparison(candidate);
         return {
           ...(await runInContext(selected.inspect(number, comparison), signal)),
           selectionBase: base,
@@ -169,6 +165,22 @@ export function githubIssues(
       };
     return readiness;
   }
+  // Only an otherwise authorized issue can be admitted, so only it pays for the status read.
+  // Continuing an existing admission never needs it.
+  async function admissionProjectStatus(
+    issue: z.infer<typeof issueSchema>,
+    candidate: Parameters<Issues['inspect']>[1],
+    signal: AbortSignal
+  ) {
+    if (candidate?.continuation) return null;
+    const admissible = eligible({
+      open: issue.state === 'OPEN',
+      author: issue.author.login,
+      labels: issue.labels.map((label) => label.name),
+      blockersReady: true,
+    });
+    return admissible ? await readProjectStatus(gh, issue.number, issue.url, signal) : null;
+  }
   async function inspectIssue(
     number: number,
     signal: AbortSignal,
@@ -193,18 +205,7 @@ export function githubIssues(
       issue.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${number}`
     )
       throw new Error('Mismatched issue');
-    // Only an otherwise authorized issue can be admitted, so only it pays for the status read.
-    // Continuing an existing admission never needs it.
-    const projectStatus =
-      !candidate?.continuation &&
-      eligible({
-        open: issue.state === 'OPEN',
-        author: issue.author.login,
-        labels: issue.labels.map((label) => label.name),
-        blockersReady: true,
-      })
-        ? await readProjectStatus(gh, number, issue.url, signal)
-        : null;
+    const projectStatus = await admissionProjectStatus(issue, candidate, signal);
     const native = await readNativeBlockers(gh, number, signal);
     const numbers = blockerNumbers(native, issue.body);
     const selection = config.selection;
@@ -331,6 +332,12 @@ export function blockerNumbers(native: readonly { number: number }[], body: stri
   return [...new Set([...native.map((blocker) => blocker.number), ...fallback])];
 }
 
+// An explicit selection forwards the caller's comparison, keeping a continuation free of status reads.
+function selectionComparison(candidate: NonNullable<Parameters<Issues['inspect']>[1]>) {
+  if (candidate.base)
+    return { base: candidate.base, prBase: candidate.prBase, continuation: candidate.continuation };
+  return candidate.continuation ? { continuation: true as const } : undefined;
+}
 function targetBase(jobBase?: string, configuredBase = 'main') {
   return jobBase ?? configuredBase;
 }

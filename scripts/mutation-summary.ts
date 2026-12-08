@@ -80,9 +80,10 @@ function totalsRow({ name, report }: ServiceReport) {
 	const mutants = Object.values(report.files).flatMap((file) => file.mutants);
 	const totals = Object.keys(columns).map((status) => count(mutants, status));
 	const evaluated = totals.reduce((sum, total) => sum + total, 0);
-	// Rounded down, so a score of 100% means no mutant was left.
+	const killed = count(mutants, "Killed");
+	// Rounded down, so 100% means every evaluated mutant was killed.
 	const score =
-		evaluated === 0 ? "" : `${Math.floor((100 * totals[0]) / evaluated)}%`;
+		evaluated === 0 ? "" : `${Math.floor((100 * killed) / evaluated)}%`;
 	return `| ${[name, score, evaluated, ...totals].join(" | ")} |`;
 }
 
@@ -133,7 +134,7 @@ function omission(omitted: number, complete: string | undefined) {
 	const where = complete
 		? `the [complete summary](${complete})`
 		: "this service's mutation report";
-	return `${omitted} more surviving or uncovered mutants are in ${where}.`;
+	return `Not shown: ${omitted} more, in ${where}.`;
 }
 
 /** One service's surviving and uncovered mutants, cut off at the budget. */
@@ -175,6 +176,8 @@ export function mutationSummary(
 	options: SummaryOptions = {},
 ): string {
 	const { tree, limit = Number.POSITIVE_INFINITY } = options;
+	if (Number.isNaN(limit))
+		throw new Error("The summary's limit is not a number");
 	const heading = [marker, "## Mutation testing", ""];
 	if (services.length === 0)
 		return [
@@ -198,10 +201,24 @@ export function mutationSummary(
 		"",
 		"",
 	].join("\n");
-	ordered.forEach((service, index) => {
-		const budget = (limit - summary.length) / (ordered.length - index);
-		summary += serviceSection(service, options, budget);
-	});
+	// Smaller sections take their share first, so the room they leave goes to
+	// the larger ones whatever their names.
+	let room = limit - summary.length;
+	const sections = new Map<string, string>();
+	ordered
+		.map((service) => ({
+			service,
+			whole: serviceSection(service, options, Number.POSITIVE_INFINITY),
+		}))
+		.sort((left, right) => left.whole.length - right.whole.length)
+		.forEach(({ service, whole }, index, all) => {
+			const share = room / (all.length - index);
+			const section =
+				whole.length <= share ? whole : serviceSection(service, options, share);
+			sections.set(service.name, section);
+			room -= section.length;
+		});
+	summary += ordered.map(({ name }) => sections.get(name)).join("");
 	return `${summary.trimEnd()}\n`;
 }
 

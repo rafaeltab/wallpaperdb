@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { combineActivity, providerLimit, type LineageActivity } from './usage-limit.js';
 
 const thread = z.object({
   threadId: z.string(),
@@ -17,7 +18,16 @@ const snapshot = z.object({
     pullRequests: pullRequests.optional(),
   }),
   items: z.array(
-    z.object({ status: z.string(), sourceThreadId: z.string(), visibility: z.string() })
+    z.object({
+      // Usage-limit fields are optional so their absence keeps ordinary inactivity.
+      itemId: z.string().default(''),
+      status: z.string(),
+      sourceThreadId: z.string(),
+      visibility: z.string(),
+      runId: z.string().nullish(),
+      type: z.string().default(''),
+      title: z.string().nullish(),
+    })
   ),
   hasMore: z.boolean(),
   nextPosition: z.number().nullable(),
@@ -31,7 +41,7 @@ export async function inactiveLineage(
   root: string,
   expectedRun: string | null,
   signal?: AbortSignal
-): Promise<'idle' | 'waiting' | 'busy'> {
+): Promise<LineageActivity> {
   const threads: z.infer<typeof thread>[] = [];
   let cursor: number | undefined;
   const cursors = new Set<number>();
@@ -53,7 +63,7 @@ export async function inactiveLineage(
   }
   const owners = discoverOwners(threads, root);
   if (!owners) return 'busy';
-  let waiting = false;
+  let activity: LineageActivity = 'idle';
   for (const owner of owners) {
     const state = await inactiveThread(
       call,
@@ -62,9 +72,9 @@ export async function inactiveLineage(
       signal
     );
     if (state === 'busy') return 'busy';
-    waiting ||= state === 'waiting';
+    activity = combineActivity(activity, state);
   }
-  return waiting ? 'waiting' : 'idle';
+  return activity;
 }
 
 function discoverOwners(threads: readonly z.infer<typeof thread>[], root: string) {
@@ -83,10 +93,11 @@ async function inactiveThread(
   owner: string,
   expectedRun: string | null | undefined,
   signal?: AbortSignal
-): Promise<'idle' | 'waiting' | 'busy'> {
+): Promise<LineageActivity> {
   let waiting = false;
   let authoritativeWaiting: boolean | undefined;
   let afterPosition = -1;
+  const items: ActivityPage['items'] = [];
   for (;;) {
     const parsed = snapshot.safeParse(
       await call(
@@ -98,10 +109,12 @@ async function inactiveThread(
     if (!parsed.success) return 'busy';
     if (isBusyActivityPage(parsed.data, owner, expectedRun)) return 'busy';
     const { thread, hasMore, nextPosition } = parsed.data;
+    items.push(...parsed.data.items);
     if (!thread.pullRequests)
       authoritativeWaiting ??= await watchedPullRequests(call, owner, signal);
     waiting ||= hasWaitingActivity(thread, authoritativeWaiting);
-    if (!hasMore) return waiting ? 'waiting' : 'idle';
+    if (!hasMore)
+      return providerLimit(items, owner, thread.latestRunId) ?? (waiting ? 'waiting' : 'idle');
     if (nextPosition === null || nextPosition <= afterPosition) return 'busy';
     afterPosition = nextPosition;
   }

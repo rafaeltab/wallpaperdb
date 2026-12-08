@@ -15,6 +15,7 @@ import { command } from '../../platform/index.js';
 import { verifiedComparison } from './comparison.js';
 import { receiptSchema, responseShape, latestStructured, responseValue } from './response.js';
 import { latestRunFields, type ObservedRun } from './runs.js';
+import type { LineageActivity } from './usage-limit.js';
 
 const historyWindow = 1000;
 
@@ -60,7 +61,7 @@ export function stageExecution(
     threadId: string,
     runId: string | null,
     signal?: AbortSignal
-  ) => Promise<'idle' | 'waiting' | 'busy'>,
+  ) => Promise<LineageActivity>,
   latestRun: (
     thread: StageDetail['thread'],
     signal?: AbortSignal
@@ -221,11 +222,11 @@ export function stageExecution(
                 request,
                 signal
               );
-            if (purpose || activity !== 'waiting')
+            if (purpose || activity === 'busy')
               return unsettledRead(purpose, 'Owning thread or descendant is no longer idle');
             const pending = pendingRun(detail, request, intent, run);
             return pendingWorktree(
-              pending && { ...pending, idle: false, waitingForGitHub: true },
+              pending && { ...pending, idle: false, ...stalledActivity(activity) },
               binding.worktree,
               signal
             );
@@ -233,6 +234,13 @@ export function stageExecution(
           catch: (cause) => new Unavailable({ operation: 'inspect-stage', cause }),
         }).pipe(Effect.tapError((error) => Effect.logError(error)));
       }).pipe(Effect.withSpan('factory.t3.inspect-stage')),
+  };
+}
+
+function stalledActivity(activity: Exclude<LineageActivity, 'idle' | 'busy'>) {
+  if (activity === 'waiting') return { waitingForGitHub: true };
+  return {
+    providerLimited: activity.resetAt === undefined ? {} : { resetAt: activity.resetAt },
   };
 }
 

@@ -1750,7 +1750,7 @@ export async function runProtocol(
                       },
                     ]
                   ).slice(0, input.runLimit),
-            items: config.activity ?? [],
+            items: config.descendantActivity?.[input.threadId] ?? config.activity ?? [],
             hasMore: false,
             nextPosition: null,
           },

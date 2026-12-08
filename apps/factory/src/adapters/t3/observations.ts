@@ -16,6 +16,7 @@ import {
 
 import { t3CompleteSnapshot } from './complete-snapshot.js';
 import { t3FamilyFreshness } from './observation-freshness.js';
+import { combineActivity, providerLimit, type LineageActivity } from './usage-limit.js';
 
 interface ThreadState {
   sequence: number;
@@ -628,7 +629,7 @@ export async function t3Observations(config: {
   const activity = (id: string) => observedActivity(state(id).value, metadata.get(id));
   const candidate = (id: string, run: string | null) => {
     if (!metadataReady || !archiveReady || !lineage.has(id)) return undefined;
-    let waiting = false;
+    let state: LineageActivity = 'idle';
     let sequence = 0;
     const rows: Shell[] = [];
     for (const owner of lineage.get(id) ?? []) {
@@ -640,20 +641,25 @@ export async function t3Observations(config: {
         return undefined;
       sequence = Math.max(sequence, value.sequence);
       rows.push(meta);
-      waiting ||=
+      const waiting =
         meta.blockedOnThreadWait ||
         meta.pullRequests.some((pr) => pr.watching === true || pr.watch != null);
+      state = combineActivity(
+        state,
+        providerLimit(snapshot.items, owner, snapshot.thread.latestRunId) ??
+          (waiting ? 'waiting' : 'idle')
+      );
     }
-    return { sequence, rows, waiting };
+    return { sequence, rows, state };
   };
-  const inactive = (id: string, run: string | null): 'busy' | 'waiting' | 'idle' => {
+  const inactive = (id: string, run: string | null): LineageActivity => {
     const value = candidate(id, run);
     if (
       !value ||
       (metadataSequence < value.sequence && !freshness.synchronized(id, value.sequence, value.rows))
     )
       return 'busy';
-    return value.waiting ? 'waiting' : 'idle';
+    return value.state;
   };
   const confirmations = (async () => {
     while (!stop.signal.aborted) {

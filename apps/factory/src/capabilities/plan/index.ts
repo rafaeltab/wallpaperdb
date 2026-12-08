@@ -46,7 +46,7 @@ export type {
   PublishedActionResult,
 } from './action-contract.js';
 export { dependenciesPublished, matchesImplementationBase } from './action-plan.js';
-export { publishedRebases, reservedRebaseBranches } from './action-plan.js';
+export { publishedRebases } from './action-plan.js';
 
 export { CiRepair, CiRepairChecks, CiRepairWorker } from './contract.js';
 export { ciRepairChecks } from './ci-repair-checks.js';

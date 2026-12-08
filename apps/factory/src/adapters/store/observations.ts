@@ -134,7 +134,7 @@ export function sqliteObservations(directory: string): ObservationStore & Report
           })
         )
       ),
-    jobs: (jobs, jobsObservedAt, recoveries) =>
+    jobs: (jobs, jobsObservedAt) =>
       operation(() =>
         stateConnection(directory, (db) => {
           const rich = db
@@ -161,10 +161,10 @@ export function sqliteObservations(directory: string): ObservationStore & Report
               retainedJobs.push(job);
           }
           db.insert(table)
-            .values({ id: 1, jobs: retainedJobs, jobsObservedAt, recoveries })
+            .values({ id: 1, jobs: retainedJobs, jobsObservedAt })
             .onConflictDoUpdate({
               target: table.id,
-              set: { jobs: retainedJobs, jobsObservedAt, recoveries },
+              set: { jobs: retainedJobs, jobsObservedAt },
             })
             .run();
         })
@@ -197,7 +197,6 @@ function projectObservation(
     items: rich?.reporting?.items,
     facts: readableFacts(rich, row?.observedAt, readLegacyFacts),
     jobs: row?.jobs ?? undefined,
-    recoveries: row?.recoveries ?? undefined,
     jobsObservedAt: row?.jobsObservedAt ?? undefined,
   };
 }
@@ -520,7 +519,6 @@ export function sqliteScheduleObservations(
 ): import('../../capabilities/plan/index.js').ScheduleObservations {
   const store = sqliteObservations(directory);
   return {
-    publish: (snapshot) =>
-      Effect.flatMap(time.now(), (now) => store.jobs(snapshot.jobs, now, snapshot.recoveries)),
+    publish: (snapshot) => Effect.flatMap(time.now(), (now) => store.jobs(snapshot.jobs, now)),
   };
 }

@@ -33,7 +33,6 @@ import {
   type StageRequest,
   type Status,
   Time,
-  ContinuationAdmission,
   Unavailable,
 } from './contract.js';
 export const JobLive = Layer.effect(
@@ -45,7 +44,6 @@ export const JobLive = Layer.effect(
     const execution = yield* Execution;
     const policy = Option.getOrUndefined(yield* Effect.serviceOption(AgentReconciliationPolicy));
     const reporting = Option.getOrUndefined(yield* Effect.serviceOption(JobReporting));
-    const continuation = Option.getOrUndefined(yield* Effect.serviceOption(ContinuationAdmission));
     let executionKnown = false;
     const investigate = <A, E, R>(
       intent: Intent,
@@ -164,7 +162,6 @@ export const JobLive = Layer.effect(
             activeIntent,
             observation,
             time,
-            continuation,
             before,
             policy?.limit ?? defaultAgentReconciliationLimit
           ).pipe(
@@ -543,7 +540,6 @@ export const JobLive = Layer.effect(
         const terminal =
           !eligible({ ...issue, blockersReady: true }) ||
           issue.comparisonInvalid ||
-          issue.joinRequired ||
           (issue.blockersReady && issue.prerequisite !== undefined) ||
           (yield* implementationBaseSuperseded(
             issues,

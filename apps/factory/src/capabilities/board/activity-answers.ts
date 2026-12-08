@@ -25,7 +25,6 @@ export function appendAnswerActivities(input: ScheduleSnapshot, items: Item[]) {
     if (publication !== -1) items.splice(publication, 1);
     items.push(answer);
   }
-  appendRecoveryAnswers(input, items);
 }
 
 function answerOwnerReleased(control: Control | undefined) {
@@ -137,29 +136,4 @@ function executionAnswerClosed(execution: Job['execution'], id: string) {
     execution.kind === 'found' &&
     (execution.closedQuestions?.includes(id) || execution.answeredQuestions?.includes(id))
   );
-}
-
-function appendRecoveryAnswers(input: ScheduleSnapshot, items: Item[]) {
-  for (const recovery of input.recoveries ?? []) {
-    const wait =
-      recovery.phase === 'awaiting-answer' && recovery.question && recovery.questionId
-        ? {
-            id: recovery.questionId,
-            text: recovery.question,
-            startedAt: recovery.questionStartedAt,
-          }
-        : recovery.phase === undefined && recovery.bindingAvailable === false
-          ? recovery.answerWait
-          : undefined;
-    if (!wait) continue;
-    items.push({
-      id: `recovery-answer:${recovery.issue}/${recovery.pr}`,
-      category: 'waiting-for-answers',
-      lifecycle: 'current',
-      issue: recovery.issue,
-      pullRequest: Number(recovery.pr.split('/').at(-1)) || null,
-      startedAt: timestamp(wait.startedAt),
-      reason: wait.text,
-    });
-  }
 }

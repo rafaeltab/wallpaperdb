@@ -106,12 +106,11 @@ export function observationStoreContract(
     const { store, close } = await open();
     try {
       await Effect.runPromise(store.refresh({ startedAt: 10, observedAt: 20, facts }));
-      await Effect.runPromise(store.jobs([{ kind: 'empty' }], 30, []));
+      await Effect.runPromise(store.jobs([{ kind: 'empty' }], 30));
       expect(await Effect.runPromise(store.read())).toMatchObject({
         observedAt: 20,
         jobsObservedAt: 30,
         jobs: [{ kind: 'empty' }],
-        recoveries: [],
         facts,
       });
     } finally {

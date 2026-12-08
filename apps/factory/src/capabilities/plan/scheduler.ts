@@ -9,12 +9,12 @@ import {
   publishedRebases,
 } from './action-plan.js';
 import { ManagedRebase } from '../rebase/index.js';
-import { actionScheduler, type ObserveRecoveries } from './action-scheduler.js';
+import { actionScheduler } from './action-scheduler.js';
 import { Deferred, Effect, type Exit, Layer, Option, Semaphore, Random } from 'effect';
 import {
   Issues,
   Time,
-  Unavailable,
+  type Unavailable,
   ExecutionConfiguration,
   supportsExecutionSettings,
   eligible,
@@ -73,30 +73,21 @@ const slots = (state: ScheduleState, jobs: readonly Status[]) => {
   }).length;
 };
 const recoverySlots = (snapshot: ScheduleStatus) =>
-  (snapshot.state.actions?.filter(
+  snapshot.state.actions?.filter(
     (entry) =>
       entry.repairSlot ||
       (entry.state === 'running' && (entry.conflictSlot || entry.action.kind === 'ci-repair'))
-  ).length ?? 0) +
-  new Set([
-    ...(snapshot.recoveries ?? [])
-      .filter((item) => item.active !== false)
-      .map((item) => item.issue),
-    ...(snapshot.state.recovering ?? []),
-  ]).size;
-const batchSlots = (state: ScheduleState) =>
-  (state.cycle?.selected ?? []).filter(
-    (selection) => !state.admissions.some((admission) => admission.issue === selection.issue)
-  ).length;
-const available = (snapshot: ScheduleStatus, reservedSelections = 0) => {
+  ).length ?? 0;
+const available = (snapshot: ScheduleStatus) => {
   const { state, jobs } = snapshot;
   return (
     !state.paused &&
-    (state.allowance === -1 || state.admissions.length + reservedSelections < state.allowance) &&
-    (state.concurrency === -1 ||
-      slots(state, jobs) + recoverySlots(snapshot) + reservedSelections < state.concurrency)
+    (state.allowance === -1 || state.admissions.length < state.allowance) &&
+    (state.concurrency === -1 || slots(state, jobs) + recoverySlots(snapshot) < state.concurrency)
   );
 };
+/** Only an accepted cycle records its requirements scope. */
+const accepted = (cycle: ExecutionCycle | undefined) => cycle?.scope !== undefined;
 export const SchedulerLive = Layer.effect(
   Scheduler,
   Effect.gen(function* () {
@@ -118,7 +109,6 @@ export const SchedulerLive = Layer.effect(
     );
     const permissions = Option.getOrUndefined(yield* Effect.serviceOption(StartupPermissions));
     const writers = yield* Semaphore.make(1);
-    const recoveryObservations = yield* Semaphore.make(1);
     let lastInput: string | undefined;
 
     const observe = (
@@ -149,25 +139,11 @@ export const SchedulerLive = Layer.effect(
       });
     const retainedStatus = (): Effect.Effect<ScheduleStatus, Unavailable> =>
       observations?.retained?.() ?? Effect.map(store.read(), (state) => ({ state, jobs: [] }));
-    const status = (observeAdmission?: ObserveAdmission, observeRecoveries?: ObserveRecoveries) =>
+    const status = (observeAdmission?: ObserveAdmission) =>
       permissions?.automationBlocked
         ? retainedStatus()
         : Effect.gen(function* () {
-            const snapshot = yield* observe(yield* store.read(), observeAdmission);
-            const read = issues.recoveries?.() ?? Effect.succeed([]);
-            const recoveries = yield* observeRecoveries?.(read) ?? read;
-            const remaining = snapshot.state.recovering?.filter(
-              (number) => !recoveries.some((item) => item.issue === number && item.active !== false)
-            );
-            if (remaining && remaining.length !== snapshot.state.recovering?.length) {
-              const next = {
-                ...snapshot.state,
-                revision: snapshot.state.revision + 1,
-                recovering: remaining,
-              };
-              if (yield* store.save(next)) return { ...snapshot, state: next, recoveries };
-            }
-            return { ...snapshot, recoveries };
+            return yield* observe(yield* store.read(), observeAdmission);
           }).pipe(Effect.tap((snapshot) => observations?.publish(snapshot) ?? Effect.void));
     const rejectsManualStart = (command: Start) =>
       permissions?.automationBlocked ||
@@ -188,7 +164,7 @@ export const SchedulerLive = Layer.effect(
           : undefined;
         if (command.actionId && action?.state !== 'queued') return false;
         // Empty reserved jobs still occupy capacity until reconciled. Never release an uncertain launch.
-        if (!available(snapshot, action ? batchSlots(state) : 0)) return false;
+        if (!available(snapshot)) return false;
         return yield* store.save(withAdmission(state, command, action));
       });
     const startRetained = (job: Job, admission: Start) =>
@@ -224,68 +200,8 @@ export const SchedulerLive = Layer.effect(
             return result;
         }
       });
-    const admitRecovery = (
-      issue: number,
-      continuation?: import('../job/index.js').ContinuationReceipt
-    ) =>
-      Effect.gen(function* () {
-        const snapshot = yield* status();
-        if (continuation) return yield* reserveContinuation(issue, continuation, snapshot);
-        const recoveries = snapshot.recoveries ?? [];
-        if (recoveries.some((item) => item.issue === issue && item.active !== false)) return true;
-        if (snapshot.state.recovering?.includes(issue)) return true;
-        if (snapshot.state.cycle && snapshot.state.cycle.selected === undefined) return false;
-        if (
-          snapshot.state.concurrency !== -1 &&
-          slots(snapshot.state, snapshot.jobs) +
-            recoverySlots(snapshot) +
-            batchSlots(snapshot.state) >=
-            snapshot.state.concurrency
-        )
-          return false;
-        return yield* store.save({
-          ...snapshot.state,
-          revision: snapshot.state.revision + 1,
-          recovering: [...(snapshot.state.recovering ?? []), issue],
-        });
-      }).pipe(
-        // Job.status can reconcile the same repair that requested capacity.
-        // A nested query must defer, never wait on its own observation or send.
-        recoveryObservations.withPermitsIfAvailable(1),
-        Effect.map(Option.getOrElse(() => false))
-      );
-    const reserveContinuation = (
-      issue: number,
-      receipt: import('../job/index.js').ContinuationReceipt,
-      snapshot: ScheduleStatus
-    ) =>
-      Effect.gen(function* () {
-        const target = snapshot.jobs.find(
-          (job) => job.kind === 'job' && job.intent.issue === issue
-        );
-        if (
-          !continuationMatches(target, receipt) ||
-          (snapshot.state.cycle && snapshot.state.cycle.selected === undefined)
-        )
-          return false;
-        const claim: ResumeClaim = {
-          issue,
-          index: receipt.index,
-          questionId: `continuation:${JSON.stringify(receipt)}`,
-          run: receipt.run,
-        };
-        const prior = snapshot.state.resuming?.find((value) => value.issue === issue);
-        if (prior) return sameResume(prior, claim);
-        if (!continuationCapacity(snapshot, batchSlots(snapshot.state))) return false;
-        return yield* store.save({
-          ...snapshot.state,
-          revision: snapshot.state.revision + 1,
-          resuming: [...(snapshot.state.resuming ?? []), claim],
-        });
-      });
     const reconcile = () =>
       Effect.gen(function* () {
-        yield* issues.reconcile?.(admitRecovery) ?? Effect.void;
         const state = yield* store.read();
         for (const admission of state.admissions) {
           if (admission.actionId) continue;
@@ -302,15 +218,11 @@ export const SchedulerLive = Layer.effect(
       runner,
       observeJob: (admission) => Effect.flatMap(pool.job(admission.issue), (job) => job.status()),
       reserve,
-      hasCapacity: (snapshot) => available(snapshot, batchSlots(snapshot.state)),
-      hasRecoveryCapacity: (snapshot) => continuationCapacity(snapshot, batchSlots(snapshot.state)),
-      readActiveRecoveries: () => issues.recoveries?.() ?? Effect.succeed([]),
+      hasCapacity: (snapshot) => available(snapshot),
+      hasRecoveryCapacity: (snapshot) => recoveryCapacity(snapshot),
     });
     const withReceiptDispatch = <A>(
-      work: (
-        observeAdmission?: ObserveAdmission,
-        observeRecoveries?: ObserveRecoveries
-      ) => Effect.Effect<A, Unavailable>
+      work: (observeAdmission?: ObserveAdmission) => Effect.Effect<A, Unavailable>
     ) =>
       Effect.gen(function* () {
         const state = yield* store.read();
@@ -325,9 +237,8 @@ export const SchedulerLive = Layer.effect(
           { state, jobs: [] },
           {
             kind: 'receipts',
-            readRecoveries: issues.recoveries?.() ?? Effect.succeed([]),
-            observe: (observeAdmission, observeRecoveries) =>
-              Effect.exit(work(observeAdmission, observeRecoveries)).pipe(
+            observe: (observeAdmission) =>
+              Effect.exit(work(observeAdmission)).pipe(
                 Effect.flatMap((outcome) => Deferred.succeed(result, outcome)),
                 Effect.asVoid
               ),
@@ -395,242 +306,8 @@ export const SchedulerLive = Layer.effect(
           readStatus
         );
       });
-    const selectedPreparation = (cycle: ExecutionCycle) => (_issue: number) =>
-      Effect.map(
-        store.read(),
-        (state) =>
-          !state.paused &&
-          state.cycle?.requestId === cycle.requestId &&
-          state.concurrency === cycle.concurrency &&
-          state.allowance === cycle.allowance &&
-          batchSlots(state) > 0
-      );
-    const pinSelectionBase = (
-      state: ScheduleState,
-      requestId: string,
-      issue: number,
-      selectionBase: string | undefined,
-      readStatus: () => Effect.Effect<ScheduleStatus, Unavailable>
-    ) =>
-      Effect.gen(function* () {
-        if (!selectionBase)
-          return yield* Effect.fail(
-            new Unavailable({ operation: 'selection-base-missing', cause: issue })
-          );
-        if (state.cycle?.requestId !== requestId) return undefined;
-        const saved = yield* saveCycle(
-          state,
-          {
-            ...state.cycle,
-            bases: [...(state.cycle.bases ?? []), { issue, base: selectionBase }],
-          },
-          readStatus
-        );
-        return saved ? selectionBase : undefined;
-      });
-    const startPreparedSelection = (
-      selection: NonNullable<ExecutionCycle['selected']>[number],
-      selectionBase: string,
-      inspected: Effect.Success<ReturnType<Issues['inspect']>>,
-      snapshot: ScheduleStatus
-    ) =>
-      Effect.gen(function* () {
-        if (!inspected.prerequisite)
-          return yield* Effect.fail(
-            new Unavailable({ operation: 'selection-comparison-missing', cause: selection.issue })
-          );
-        const command: Start = {
-          issue: selection.issue,
-          includeCodeFromIssues: selection.includeCodeFromIssues,
-          selectionBase,
-          base: inspected.prerequisite.base,
-          prBase: inspected.prerequisite.prBase,
-          prerequisiteEvidence: inspected.prerequisite.evidence,
-          context: '',
-        };
-        if (!(yield* reserve(command, snapshot))) return false;
-        const admission = (yield* store.read()).admissions.find(
-          (item) => item.issue === command.issue
-        );
-        if (!admission) return false;
-        const result = yield* startRetained(yield* pool.job(selection.issue), admission);
-        if (result.kind === 'occupied')
-          yield* Effect.logWarning(
-            'Reserved admission did not report a new started job; retained for reconciliation',
-            { issue: selection.issue, result: result.kind }
-          );
-        return true;
-      });
-    const readDispatchStatus = () =>
-      Effect.gen(function* () {
-        for (;;) {
-          const observed = yield* withReceiptDispatch(status);
-          // Keep capacity evidence tied to the revision that the reserve will compare.
-          if ((yield* store.read()).revision === observed.state.revision) return observed;
-        }
-      });
-    const dispatchCycleOpen = (
-      cycle: ExecutionCycle,
-      state: ScheduleState
-    ): state is ScheduleState & { cycle: ExecutionCycle } =>
-      !state.paused && state.cycle?.requestId === cycle.requestId;
     const dispatchControlsMatch = (cycle: ExecutionCycle, state: ScheduleState) =>
       state.concurrency === cycle.concurrency && state.allowance === cycle.allowance;
-    type AcceptedSelection = NonNullable<ExecutionCycle['selected']>[number];
-    type SelectionInspection = {
-      inspected: Effect.Success<ReturnType<Issues['inspect']>>;
-      snapshot: ScheduleStatus;
-    };
-    const retainedSelectionBase = (cycle: ExecutionCycle, issue: number) =>
-      cycle.bases?.find((item) => item.issue === issue)?.base;
-    const selectionStillEligible = (
-      selection: AcceptedSelection,
-      { inspected, snapshot }: SelectionInspection
-    ) =>
-      eligible({
-        ...inspected,
-        blockersReady: inspected.blockersReady || !!inspected.joinRequired,
-      }) &&
-      !locallyBlocked(
-        selection.includeCodeFromIssues,
-        prerequisiteJobs(inspected, snapshot, selection.includeCodeFromIssues)
-      );
-    const inspectSelection = (
-      cycle: ExecutionCycle,
-      selection: AcceptedSelection,
-      initial: ScheduleStatus,
-      selectionBase: string | undefined
-    ) =>
-      Effect.gen(function* () {
-        let snapshot = initial;
-        while (
-          dispatchCycleOpen(cycle, snapshot.state) &&
-          dispatchControlsMatch(cycle, snapshot.state)
-        ) {
-          const inspected = yield* withReceiptDispatch(() =>
-            issues.inspect(selection.issue, {
-              includeCodeFromIssues: selection.includeCodeFromIssues,
-              selectionBase,
-            })
-          );
-          if ((yield* store.read()).revision === snapshot.state.revision)
-            return { inspected, snapshot };
-          snapshot = yield* readDispatchStatus();
-        }
-        return undefined;
-      });
-    const prepareSelection = (
-      cycle: ExecutionCycle,
-      selection: AcceptedSelection,
-      checked: SelectionInspection,
-      selectionBase: string | undefined
-    ) =>
-      Effect.gen(function* () {
-        const { inspected, snapshot } = checked;
-        if (!selectionStillEligible(selection, checked)) {
-          yield* Effect.logWarning(
-            'Accepted selection is no longer executable; gather and replan',
-            { issue: selection.issue, reason: inspected.blockedReason }
-          );
-          yield* replan(snapshot.state, readDispatchStatus);
-          return undefined;
-        }
-        const pinnedBase =
-          selectionBase ||
-          (yield* pinSelectionBase(
-            snapshot.state,
-            cycle.requestId,
-            selection.issue,
-            inspected.selectionBase,
-            readDispatchStatus
-          ));
-        if (!pinnedBase) return undefined;
-        // A pin can advance the revision without replacing the evidence from the original read.
-        if (!inspected.joinRequired) return { checked, pinnedBase };
-
-        yield* issues.prepare?.(selection.issue, selectedPreparation(cycle), {
-          includeCodeFromIssues: selection.includeCodeFromIssues,
-          selectionBase: pinnedBase,
-        }) ?? Effect.void;
-        const refreshed = yield* readDispatchStatus();
-        const prepared = yield* inspectSelection(cycle, selection, refreshed, pinnedBase);
-        return prepared ? { checked: prepared, pinnedBase } : undefined;
-      });
-    const selectionCanDispatch = (
-      selection: AcceptedSelection,
-      { inspected, snapshot }: SelectionInspection
-    ) =>
-      dispatchable(
-        inspected,
-        prerequisiteJobs(inspected, snapshot, selection.includeCodeFromIssues),
-        selection.includeCodeFromIssues
-      );
-    const startRevalidatedSelection = (
-      cycle: ExecutionCycle,
-      selection: AcceptedSelection,
-      prepared: SelectionInspection,
-      pinnedBase: string
-    ) =>
-      Effect.gen(function* () {
-        // Retain blocked preparation for retry while independent selections can proceed.
-        if (!selectionCanDispatch(selection, prepared)) return 'next' as const;
-        const snapshot = yield* readDispatchStatus();
-        if (!dispatchCycleOpen(cycle, snapshot.state)) return 'stop' as const;
-        const current =
-          snapshot.state.revision === prepared.snapshot.state.revision
-            ? { inspected: prepared.inspected, snapshot }
-            : yield* inspectSelection(cycle, selection, snapshot, pinnedBase);
-        if (!current) return 'stop' as const;
-        if (!selectionCanDispatch(selection, current)) return 'next' as const;
-        return (yield* startPreparedSelection(
-          selection,
-          pinnedBase,
-          current.inspected,
-          current.snapshot
-        ))
-          ? ('next' as const)
-          : ('stop' as const);
-      });
-    const alreadyAdmitted = (state: ScheduleState, issue: number) =>
-      state.admissions.some((admission) => admission.issue === issue);
-    const dispatchSelection = (cycle: ExecutionCycle, selection: AcceptedSelection) =>
-      Effect.gen(function* () {
-        const snapshot = yield* readDispatchStatus();
-        if (!dispatchCycleOpen(cycle, snapshot.state)) return 'stop' as const;
-        if (alreadyAdmitted(snapshot.state, selection.issue)) return 'next' as const;
-        if (!dispatchControlsMatch(cycle, snapshot.state)) {
-          yield* Effect.logWarning(
-            'Accepted selection invalidated by controls; gather and replan',
-            { requestId: cycle.requestId, issue: selection.issue }
-          );
-          yield* replan(snapshot.state, readDispatchStatus);
-          return 'stop' as const;
-        }
-        const selectionBase = retainedSelectionBase(snapshot.state.cycle, selection.issue);
-        const checked = yield* inspectSelection(cycle, selection, snapshot, selectionBase);
-        if (!checked) return 'stop' as const;
-        if (alreadyAdmitted(checked.snapshot.state, selection.issue)) return 'next' as const;
-        const prepared = yield* prepareSelection(cycle, selection, checked, selectionBase);
-        if (!prepared) return 'stop' as const;
-        return yield* startRevalidatedSelection(
-          cycle,
-          selection,
-          prepared.checked,
-          prepared.pinnedBase
-        );
-      });
-    const dispatch = (cycle: ExecutionCycle) =>
-      Effect.gen(function* () {
-        for (const selection of cycle.selected ?? []) {
-          if ((yield* dispatchSelection(cycle, selection)) === 'stop') return;
-        }
-        const state = yield* store.read();
-        if (
-          state.cycle?.requestId === cycle.requestId &&
-          (cycle.selected ?? []).every((item) => alreadyAdmitted(state, item.issue))
-        )
-          yield* saveCycle(state, undefined, readDispatchStatus);
-      });
     type ReadScheduleStatus = () => ReturnType<typeof status>;
     const recoverAcceptedCycle = (
       cycle: ExecutionCycle,
@@ -639,7 +316,6 @@ export const SchedulerLive = Layer.effect(
     ) =>
       Effect.gen(function* () {
         if (cycle.modelAttemptId) yield* planningSafety.accepted(cycle.modelAttemptId);
-        if (cycle.selected?.length) return { kind: 'dispatch-legacy' as const, cycle };
         const input = yield* source.read();
         if (
           requirementsIdentity(input, []) === cycle.scope &&
@@ -757,17 +433,21 @@ export const SchedulerLive = Layer.effect(
       readStatus: ReadScheduleStatus
     ) =>
       Effect.gen(function* () {
-        // Retain the completed attempt before acceptance bookkeeping. Legacy selections
-        // can only be dispatched from an already accepted cycle read above.
-        const accepted: ExecutionCycle = {
+        // Retain the completed attempt before acceptance bookkeeping.
+        const acceptedCycle: ExecutionCycle = {
           ...cycle,
-          selected: [],
           scope: requirementsIdentity(preview.input, []),
           modelAttemptId: preview.modelAttemptId,
         };
         if (preview.additions?.length)
-          return yield* acceptPlannedActions(snapshot, accepted, preview.additions, readStatus);
-        if (!(yield* saveCycle(snapshot.state, accepted, readStatus))) return yield* readStatus();
+          return yield* acceptPlannedActions(
+            snapshot,
+            acceptedCycle,
+            preview.additions,
+            readStatus
+          );
+        if (!(yield* saveCycle(snapshot.state, acceptedCycle, readStatus)))
+          return yield* readStatus();
         if (preview.modelAttemptId) yield* planningSafety.accepted(preview.modelAttemptId);
         lastInput = planningInputIdentity({ ...preview.input, scheduleRevision: undefined });
         yield* saveCycle(yield* store.read(), undefined, readStatus);
@@ -801,18 +481,14 @@ export const SchedulerLive = Layer.effect(
         }
         return yield* acceptPreview(snapshot, cycle, preview, readStatus);
       });
-    const planCycle = (
-      observeAdmission?: ObserveAdmission,
-      observeRecoveries?: ObserveRecoveries
-    ) =>
+    const planCycle = (observeAdmission?: ObserveAdmission) =>
       Effect.gen(function* () {
-        const readStatus = () => status(observeAdmission, observeRecoveries);
+        const readStatus = () => status(observeAdmission);
         let snapshot = yield* readStatus();
         if (snapshot.state.paused) return snapshot;
         let cycle = snapshot.state.cycle;
-        if (cycle?.selected !== undefined) {
+        if (cycle && accepted(cycle)) {
           const recovery = yield* recoverAcceptedCycle(cycle, snapshot, readStatus);
-          if (recovery.kind === 'dispatch-legacy') return recovery;
           if (recovery.kind === 'done') return recovery.snapshot;
           snapshot = recovery.snapshot;
           cycle = undefined;
@@ -838,7 +514,7 @@ export const SchedulerLive = Layer.effect(
           // can advance while recovery capacity remains unknown.
           yield* advanceActions(
             { state, jobs: state.admissions.map(() => ({ kind: 'empty' })) },
-            { kind: 'refresh', readRecoveries: issues.recoveries?.() }
+            { kind: 'refresh' }
           );
         }
         if (runner.repairEnabled)
@@ -846,15 +522,14 @@ export const SchedulerLive = Layer.effect(
             store,
             runner,
             status,
-            (snapshot) => continuationCapacity(snapshot, batchSlots(snapshot.state)),
+            (snapshot) => recoveryCapacity(snapshot),
             yield* time.now()
           );
         // Retained branch writers finish before the next receipt-driven pass.
         yield* reconcile();
         const next = yield* withReceiptDispatch(planCycle);
         if (!('kind' in next)) return yield* currentStatus(next);
-        if (next.kind === 'dispatch-legacy') yield* dispatch(next.cycle);
-        else yield* advanceActions(yield* currentStatus(next.snapshot), { kind: 'ready' });
+        yield* advanceActions(yield* currentStatus(next.snapshot), { kind: 'ready' });
         return yield* currentStatus(yield* withReceiptDispatch(status));
       });
     const owned = <A>(
@@ -926,8 +601,6 @@ export const SchedulerLive = Layer.effect(
           writers.withPermits(1),
           Effect.withSpan('factory.scheduler.retry')
         ),
-      authorizeRecovery: (issue, continuation) =>
-        permissions?.automationBlocked ? Effect.succeed(false) : admitRecovery(issue, continuation),
       status,
       configure: (command) =>
         Effect.gen(function* () {
@@ -964,7 +637,7 @@ export const SchedulerLive = Layer.effect(
         Effect.gen(function* () {
           if (rejectsManualStart(command)) return { kind: 'rejected' as const };
           const issue = yield* issues.inspect(command.issue);
-          if (!eligible(issue) || issue.joinRequired) return { kind: 'rejected' as const };
+          if (!eligible(issue)) return { kind: 'rejected' as const };
           const snapshot = yield* status();
           if (
             snapshot.state.cycle ||
@@ -1195,29 +868,19 @@ function dispatchable(
 }
 
 function prerequisiteJobs(
-  issue: Pick<PlanningIssue, 'blockersReady' | 'joinRequired'>,
+  issue: Pick<PlanningIssue, 'blockersReady'>,
   snapshot: ScheduleStatus,
   included: readonly number[]
 ) {
-  return issue.blockersReady && !issue.joinRequired
+  return issue.blockersReady
     ? filterRebasedCiWait(snapshot.jobs, included, snapshot.state.actions ?? [])
     : snapshot.jobs;
 }
 
-function continuationMatches(
-  target: Status | undefined,
-  receipt: import('../job/index.js').ContinuationReceipt
-) {
-  if (target?.kind !== 'job' || target.execution.kind !== 'found') return false;
-  return (
-    target.execution.threadId === receipt.threadId && target.execution.run?.id === receipt.run.id
-  );
-}
-function continuationCapacity(snapshot: ScheduleStatus, reserved = 0) {
+function recoveryCapacity(snapshot: ScheduleStatus) {
   return (
     snapshot.state.concurrency === -1 ||
-    slots(snapshot.state, snapshot.jobs) + recoverySlots(snapshot) + reserved <
-      snapshot.state.concurrency
+    slots(snapshot.state, snapshot.jobs) + recoverySlots(snapshot) < snapshot.state.concurrency
   );
 }
 

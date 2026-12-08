@@ -91,8 +91,7 @@ it(
             issues.inspect(selection.issue, {
               includeCodeFromIssues: selection.includeCodeFromIssues,
             }),
-            (value) =>
-              value.blockersReady || value.joinRequired ? undefined : 'Requested code unavailable'
+            (value) => (value.blockersReady ? undefined : 'Requested code unavailable')
           ),
         read: () =>
           Effect.gen(function* () {

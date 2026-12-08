@@ -91,9 +91,6 @@ export const observationRefresh = sqliteTable('observation_refresh', {
   observedAt: integer('observed_at'),
   failedAt: integer('failed_at'),
   error: text('error'),
-  recoveries: text('recoveries', { mode: 'json' }).$type<
-    readonly import('../capabilities/job/index.js').RecoveryStatus[]
-  >(),
   jobs: text('jobs', { mode: 'json' }).$type<
     readonly import('../capabilities/job/index.js').Status[]
   >(),

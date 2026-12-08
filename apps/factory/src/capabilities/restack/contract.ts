@@ -1,7 +1,15 @@
 import { Context, type Effect } from 'effect';
 import type { Unavailable } from '../job/index.js';
 export interface Resolution {
-  readonly phase?: import('../job/index.js').RecoveryStatus['phase'];
+  readonly phase?:
+    | 'resolving'
+    | 'reviewing'
+    | 'verifying'
+    | 'publishing'
+    | 'manual-recovery'
+    | 'waiting-capacity'
+    | 'awaiting-answer'
+    | 'complete';
   readonly classification?: 'SIMPLE' | 'COMPLEX';
   readonly commit?: string;
   readonly progress: string;
@@ -13,9 +21,6 @@ export interface Resolution {
   readonly questionStartedAt?: number;
   readonly questionId?: string;
 }
-export interface RecoveryOutcome extends Resolution {
-  readonly ready: boolean;
-}
 /** The agent adapter binds observations to the operation, run and clean current head.
  * Review attests a fresh review-loop of that head; verify publishes with a lease
  * and checks CI on that same head. Unknown delivery remains pending. */
@@ -25,7 +30,3 @@ export interface RecoveryPorts {
   verify(commit: string): Effect.Effect<boolean, Unavailable>;
 }
 export const RecoveryPorts = Context.Service<RecoveryPorts>('wallpaperdb.factory.RecoveryPorts');
-export interface Restack {
-  advance(): Effect.Effect<RecoveryOutcome, Unavailable>;
-}
-export const Restack = Context.Service<Restack>('wallpaperdb.factory.Restack');

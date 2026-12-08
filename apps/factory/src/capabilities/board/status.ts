@@ -1,4 +1,4 @@
-import type { Attention, Job, Maintenance, PullRequest, StatusCode } from './model.js';
+import type { Attention, Job, PullRequest, StatusCode } from './model.js';
 const stageStatus: Record<Job['stage'], StatusCode> = {
   implementation: 'implementing',
   review: 'reviewing-code',
@@ -9,31 +9,19 @@ const stageStatus: Record<Job['stage'], StatusCode> = {
 };
 export function factoryStatus(
   jobs: readonly Job[],
-  maintenance: readonly Maintenance[],
-  question: boolean,
   pr?: PullRequest,
   mergeability?: Mergeability,
   head = pr?.metadata.state === 'known' ? pr.metadata.value.comparison.headOid : undefined
 ): StatusCode | undefined {
-  return ownershipStatus(jobs, maintenance, question) ?? workerStatus(jobs, pr, mergeability, head);
+  return ownershipStatus(jobs) ?? workerStatus(jobs, pr, mergeability, head);
 }
 
 type Mergeability = 'clean' | 'conflicting' | 'pending' | 'unknown';
 
-function ownershipStatus(
-  jobs: readonly Job[],
-  maintenance: readonly Maintenance[],
-  question: boolean
-): StatusCode | undefined {
-  if (
-    maintenance.some((m) => m.phase === 'manual-recovery') ||
-    jobs.some((j) => j.activity === 'manual-recovery')
-  )
-    return 'manual-recovery';
-  if (question || jobs.some((j) => !j.cancelled && j.question)) return 'awaiting-answer';
+function ownershipStatus(jobs: readonly Job[]): StatusCode | undefined {
+  if (jobs.some((j) => j.activity === 'manual-recovery')) return 'manual-recovery';
+  if (jobs.some((j) => !j.cancelled && j.question)) return 'awaiting-answer';
   if (jobs.some((j) => j.cancelled)) return 'cancelled';
-  if (maintenance.some((m) => m.phase === 'unknown')) return 'unknown';
-  if (maintenance.length) return 'restacking';
   if (jobs.some((j) => j.activity === 'observation-unavailable')) return 'unknown';
   if (jobs.some((j) => j.activity === 'provider-limited')) return 'provider-limited';
   if (jobs.some((j) => j.activity === 'continuation-pending' || j.activity === 'resume-pending'))

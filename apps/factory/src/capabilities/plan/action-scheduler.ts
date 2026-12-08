@@ -35,21 +35,12 @@ type DispatchEvent =
   | { readonly kind: 'changed' | 'observations-settled' }
   | { readonly kind: 'finished'; readonly id: string };
 type ImplementationPreparation = Start | 'waiting-for-admission' | undefined;
-type RecoveryObservation = Effect.Effect<NonNullable<ScheduleStatus['recoveries']>, Unavailable>;
-export type ObserveRecoveries = (read: RecoveryObservation) => RecoveryObservation;
 type DispatchMode =
-  | {
-      readonly kind: 'refresh';
-      readonly readRecoveries?: RecoveryObservation;
-    }
+  | { readonly kind: 'refresh' }
   | { readonly kind: 'ready' }
   | {
       readonly kind: 'receipts';
-      readonly observe: (
-        observeAdmission: ObserveAdmission,
-        observeRecoveries: ObserveRecoveries
-      ) => Effect.Effect<void>;
-      readonly readRecoveries: RecoveryObservation;
+      readonly observe: (observeAdmission: ObserveAdmission) => Effect.Effect<void>;
     };
 type InFlight =
   | {
@@ -212,7 +203,6 @@ export function actionScheduler({
   reserve,
   hasCapacity,
   hasRecoveryCapacity,
-  readActiveRecoveries,
 }: {
   store: ScheduleStore;
   runner: ActionRunner;
@@ -220,7 +210,6 @@ export function actionScheduler({
   reserve: (command: Start, snapshot: ScheduleStatus) => Effect.Effect<boolean, Unavailable>;
   hasCapacity: (snapshot: ScheduleStatus) => boolean;
   hasRecoveryCapacity: (snapshot: ScheduleStatus) => boolean;
-  readActiveRecoveries: () => RecoveryObservation;
 }) {
   const updateAction = (id: string, result: ActionResult) =>
     Effect.gen(function* () {
@@ -269,11 +258,9 @@ export function actionScheduler({
       const admissions = observed.state.admissions;
       const records = observed.state.actions ?? [];
       const refreshJobs = mode.kind === 'refresh';
-      const readRecoveries = mode.kind === 'ready' ? undefined : mode.readRecoveries;
       const observedPublications = new Set<string>();
       const actionsAtStart =
         mode.kind === 'receipts' ? new Set(records.map(({ action }) => action.id)) : undefined;
-      let recoveries = readRecoveries ? undefined : (observed.recoveries ?? []);
       const jobsByIssue = new Map<number, { admission: Start; job?: Status; sequence: number }>(
         admissions.map((admission, index) => [
           admission.issue,
@@ -286,7 +273,6 @@ export function actionScheduler({
           (state): ScheduleStatus => ({
             ...observed,
             state,
-            recoveries,
             jobs: state.admissions.map((admission): Status => {
               const previous = jobsByIssue.get(admission.issue);
               return previous?.admission.actionId === admission.actionId &&
@@ -297,8 +283,6 @@ export function actionScheduler({
             }),
           })
         );
-      const hasKnownCapacity = (status: ScheduleStatus) =>
-        status.recoveries !== undefined && hasCapacity(status);
       const unobservedIssues = (status: ScheduleStatus) =>
         new Set(
           status.state.admissions.flatMap((admission, index) =>
@@ -330,37 +314,6 @@ export function actionScheduler({
         });
       const finished = (id: string) =>
         Queue.offer(events, { kind: 'finished', id }).pipe(Effect.asVoid);
-      let recoveryRead = 0;
-      let appliedRecoveryRead = 0;
-      const observeRecoveries: ObserveRecoveries = (read) =>
-        Effect.gen(function* () {
-          const sequence = ++recoveryRead;
-          const result = yield* read;
-          if (sequence > appliedRecoveryRead) {
-            appliedRecoveryRead = sequence;
-            recoveries = result;
-            yield* changed;
-          }
-          return result;
-        });
-      const refreshActiveRecoveries = () =>
-        observeRecoveries(readActiveRecoveries()).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning('Recovery capacity remains unavailable', {
-              operation: error.operation,
-            }).pipe(Effect.as(undefined))
-          )
-        );
-      const observeRecoveryCapacity = readRecoveries
-        ? observeRecoveries(readRecoveries).pipe(
-            Effect.asVoid,
-            Effect.catch((error) =>
-              Effect.logWarning('Recovery capacity remains unavailable', {
-                operation: error.operation,
-              })
-            )
-          )
-        : Effect.void;
       const run = (action: ImplementationAction, admission: Start, observedJob?: Status) =>
         Effect.gen(function* () {
           const current = yield* store.read();
@@ -461,9 +414,7 @@ export function actionScheduler({
       );
       const observeLateReceipts =
         mode.kind === 'receipts'
-          ? mode
-              .observe(observeAdmission, observeRecoveries)
-              .pipe(Effect.andThen(scanWaitingReceipts), Effect.asVoid)
+          ? mode.observe(observeAdmission).pipe(Effect.andThen(scanWaitingReceipts), Effect.asVoid)
           : Effect.void;
       const readJob = (admission: Start) =>
         observeAdmission(admission, observeJob(admission)).pipe(
@@ -582,21 +533,7 @@ export function actionScheduler({
               let current = yield* snapshot();
               for (;;) {
                 if (
-                  !hasKnownCapacity(current) ||
-                  !localPrerequisitesReady(current, included, unobservedIssues(current))
-                )
-                  return 'waiting-for-admission' as const;
-                // A live recovery can replace its durable claim between dispatch and admission.
-                const activeRecoveries = yield* refreshActiveRecoveries();
-                if (!activeRecoveries) return undefined;
-                const latest = yield* snapshot();
-                if (latest.state.revision !== current.state.revision) {
-                  current = latest;
-                  continue;
-                }
-                current = latest;
-                if (
-                  !hasKnownCapacity(current) ||
+                  !hasCapacity(current) ||
                   !localPrerequisitesReady(current, included, unobservedIssues(current))
                 )
                   return 'waiting-for-admission' as const;
@@ -636,9 +573,7 @@ export function actionScheduler({
           let observing = true;
 
           const canReserveConflict = (current: ScheduleStatus) =>
-            !current.state.paused &&
-            current.recoveries !== undefined &&
-            hasRecoveryCapacity(current);
+            !current.state.paused && hasRecoveryCapacity(current);
           const inspectConflictReservation = (current: ScheduleStatus, id: string) => {
             const actions = current.state.actions ?? [];
             const record = actions.find(({ action }) => action.id === id);
@@ -646,7 +581,7 @@ export function actionScheduler({
               return { kind: 'ineligible' } as const;
             if (record.conflictSlot) return { kind: 'held' } as const;
             if (!canReserveConflict(current)) return { kind: 'ineligible' } as const;
-            return { kind: 'needs-refresh', actions, record } as const;
+            return { kind: 'reservable', actions, record } as const;
           };
 
           const reserveConflict = (id: string) =>
@@ -657,15 +592,6 @@ export function actionScheduler({
                 if (reservation.kind === 'ineligible') return false;
                 if (reservation.kind === 'held') return true;
                 const { actions, record } = reservation;
-                // Status can replace a durable legacy claim with a live worker.
-                // Observe both capacity representations against the same revision.
-                if (!(yield* refreshActiveRecoveries())) {
-                  deferred.add(id);
-                  return false;
-                }
-                const latest = yield* snapshot();
-                if (latest.state.revision !== current.state.revision) continue;
-                if (!canReserveConflict(latest)) return false;
                 if (
                   yield* store.save({
                     ...current.state,
@@ -803,7 +729,7 @@ export function actionScheduler({
             const published = new Set(
               plan.filter((record) => record.state === 'published').map(({ action }) => action.id)
             );
-            const capacity = hasKnownCapacity(current);
+            const capacity = hasCapacity(current);
             const unknown = unobservedIssues(current);
             let { rebasing, preparing } = countActiveWork(active);
             for (const entry of plan) {
@@ -866,14 +792,7 @@ export function actionScheduler({
         })
       );
       const observeDispatchInputs = Effect.all(
-        [
-          observeRecoveryCapacity,
-          readReceipts,
-          refresh,
-          resumeAdmissions,
-          released,
-          observeLateReceipts,
-        ],
+        [readReceipts, refresh, resumeAdmissions, released, observeLateReceipts],
         { concurrency: 'unbounded', discard: true }
       ).pipe(
         Effect.ensuring(Queue.offer(events, { kind: 'observations-settled' }).pipe(Effect.asVoid))

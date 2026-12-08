@@ -68,15 +68,8 @@ const stageSchema = z
     reconciliationReason: reconciliationReasonSchema.optional(),
     repairOrigin: z.number().int().nonnegative().optional(),
     ordinal: z.number().int().positive().optional(),
-    comparison: z
-      .object({
-        base: z.string().regex(/^[a-f0-9]{40}$/),
-        prBase: z.string().min(1),
-        previousHead: z.string().regex(/^[a-f0-9]{40}$/),
-        owningHeads: z.array(z.string().regex(/^[a-f0-9]{40}$/)).optional(),
-      })
-      .strict()
-      .optional(),
+    // Retired join replay comparison. Decoded for old records and otherwise ignored.
+    comparison: z.unknown().optional(),
     continuation: z.boolean().optional(),
     resume: z.boolean().optional(),
     maintainerResume: z.literal(true).optional(),
@@ -241,39 +234,24 @@ const scheduleSchema = z
       .refine((v) => v === -1 || v > 0),
     paused: z.boolean(),
     controlsRevision: z.number().int().min(-1).optional(),
-    recovering: z.array(z.number().int().positive()).optional(),
+    // Retired recovery authorizations are discarded on decode.
+    recovering: z.unknown().optional(),
     cycle: z
       .object({
         requestId: z.string().min(1),
         startedAt: z.number().finite(),
         concurrency: z.number().int(),
         allowance: z.number().int(),
-        selected: z
-          .array(
-            z
-              .object({
-                issue: z.number().int().positive(),
-                reason: z.string(),
-                includeCodeFromIssues: z.array(z.number().int().positive()).max(100),
-              })
-              .strict()
-          )
-          .max(1000)
-          .optional(),
         scope: z.string().optional(),
         modelAttemptId: z.string().optional(),
-        bases: z
-          .array(
-            z
-              .object({
-                issue: z.number().int().positive(),
-                base: z.string().regex(/^[a-f0-9]{40}$/),
-              })
-              .strict()
-          )
-          .optional(),
+        // Retired cycle selections are discarded; their cycle replans as accepted.
+        selected: z.unknown().optional(),
+        bases: z.unknown().optional(),
       })
       .strict()
+      .transform(({ selected, bases: _bases, ...cycle }) =>
+        selected !== undefined && cycle.scope === undefined ? { ...cycle, scope: '' } : cycle
+      )
       .optional(),
     resuming: z
       .array(
@@ -336,7 +314,8 @@ const scheduleSchema = z
         .strict()
     ),
   })
-  .strict();
+  .strict()
+  .transform(({ recovering: _recovering, ...state }) => state);
 
 export { stageSchema, waitSchema, controlSchema, scheduleSchema };
 export const plannerSchema = z
@@ -368,57 +347,7 @@ export const plannerSchema = z
       .optional(),
   })
   .strict();
-const sha = z.string().regex(/^[a-f0-9]{40}$/);
-export const joinBoundarySchema = z.object({
-  base: sha,
-  prBase: z.string(),
-  pin: sha,
-  landed: z
-    .array(
-      z.object({
-        issue: z.number().int().positive(),
-        pr: z.number().int().positive(),
-        commit: sha,
-        url: z.string(),
-        branch: z.string(),
-        tip: sha,
-        originalHead: sha.optional(),
-      })
-    )
-    .max(100),
-});
-export const journalLayer = z.object({
-  issue: z.number().int().positive(),
-  pr: z.number().int().positive(),
-  commit: sha,
-  reviewedCommit: sha.optional(),
-  context: z.string().optional(),
-  owningThreadId: z.string().optional(),
-  branch: z.string(),
-  url: z.string(),
-  parent: sha,
-  prBase: z.string(),
-});
 export const journalGroup = z.object({
   number: z.number().int().positive(),
   pull_requests: z.array(z.object({ number: z.number().int().positive() })),
-});
-export const journalLanding = z.object({
-  anchor: journalLayer,
-  commit: sha,
-  branch: z.string(),
-  covered: z.array(sha).default([]),
-  removed: z.array(z.number()).default([]),
-});
-export const journalIntent = z.object({
-  writerKey: z.string().optional(),
-  boundary: joinBoundarySchema.optional(),
-  landing: journalLanding.optional(),
-  groups: z.array(journalGroup),
-  members: z.array(z.number().int().positive()),
-  numbers: z.array(z.number().int()).max(100),
-  generation: sha.optional(),
-  repairOf: sha.optional(),
-  layers: z.array(journalLayer),
-  replay: z.array(journalLayer.extend({ next: sha, onto: sha, target: z.string(), tree: sha })),
 });

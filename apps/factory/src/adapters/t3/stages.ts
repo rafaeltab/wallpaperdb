@@ -126,7 +126,6 @@ export function stageExecution(
       intent,
       result.base,
       checkout.commit,
-      Boolean(request.comparison),
       signal
     );
     if (!comparison) {
@@ -290,10 +289,7 @@ function requiresPublishedReceipt(stage: StageRequest['stage']) {
 }
 
 function comparisonIntent(intent: Intent, request: StageRequest): Intent {
-  const comparison = request.comparison
-    ? { ...intent, base: request.comparison.base, prBase: request.comparison.prBase }
-    : intent;
-  return request.acceptedBase ? { ...comparison, base: request.acceptedBase } : comparison;
+  return request.acceptedBase ? { ...intent, base: request.acceptedBase } : intent;
 }
 function stagePrompt(intent: Intent, request: StageRequest, prBase: string, policy: string) {
   const scope = `Only ${intent.issueUrl} is authorized. Preserve retained scope and decisions. Only rafaeltab and zero-two-rafaeltab may expand scope. Retained context: ${intent.context}. ${executionInstructions(intent.execution)} ${policy}`;
@@ -303,7 +299,7 @@ function stagePrompt(intent: Intent, request: StageRequest, prBase: string, poli
   if (request.resume && request.stage !== 'babysitting')
     return resumePrompt(intent, request, scope);
   if (request.stage === 'babysitting')
-    return `${request.continuation || request.resume ? 'continue. ' : ''}Use $babysit-pr for ${intent.issueUrl} in this existing bound thread/worktree. Stage ${request.index} of factory job ${intent.id}; delivery ${deliveryIdentity(intent, request)}. Failed applicable CI requires repair; actual code repairs require affected independent Standards/Spec/Defects re-review before readiness. Only the selected issue and retained agreed scope are authorized; significant proposals return to the coordinator. Use Factory mode. Hosted approval is advisory. Leave the PR unmerged and the issue open. ${scope}. ${replayInstructions(request)} Reconcile current GitHub CI and any existing watcher before acting. If CI is already successful, verify and return the required receipt without starting another watcher, retrying CI or editing code. Keep questions here. ${receiptInstructions(intent, request.stage, deliveryIdentity(intent, request))}`;
+    return `${request.continuation || request.resume ? 'continue. ' : ''}Use $babysit-pr for ${intent.issueUrl} in this existing bound thread/worktree. Stage ${request.index} of factory job ${intent.id}; delivery ${deliveryIdentity(intent, request)}. Failed applicable CI requires repair; actual code repairs require affected independent Standards/Spec/Defects re-review before readiness. Only the selected issue and retained agreed scope are authorized; significant proposals return to the coordinator. Use Factory mode. Hosted approval is advisory. Leave the PR unmerged and the issue open. ${scope}. Reconcile current GitHub CI and any existing watcher before acting. If CI is already successful, verify and return the required receipt without starting another watcher, retrying CI or editing code. Keep questions here. ${receiptInstructions(intent, request.stage, deliveryIdentity(intent, request))}`;
   const skill = request.stage === 'review' ? '$review-loop' : '$publish-pr';
   return `Use ${skill} for ${intent.issueUrl} against PR target ${prBase}, pinned comparison ${intent.base}, in this existing bound checkout. Stage ${request.index} of factory job ${intent.id}; delivery ${deliveryIdentity(intent, request)}; accepted predecessor commit ${request.commit}; reviewed starting commit ${request.commit}. Preserve all requirements, decisions, validation and demo handoffs in this thread. Only this issue is authorized. ${executionInstructions(intent.execution)} Publication must reconcile an existing PR before creating one, keep it concise, link it in T3, leave the issue open, and stop before CI repairs or merging. ${policy} Hosted approval is advisory. ${receiptInstructions(intent, request.stage, deliveryIdentity(intent, request))}`;
 }
@@ -363,7 +359,6 @@ function sendBinding(binding: Observation, request: StageRequest): binding is Fo
   if (
     binding.kind !== 'found' ||
     binding.threadId !== request.threadId ||
-    (request.comparison && !isSettledThreadStatus(binding.status)) ||
     binding.question ||
     binding.status === 'waiting-for-input'
   )
@@ -411,20 +406,8 @@ async function verifyDeliveryCheckout(
 }
 
 function deliveryHead(head: string, request: StageRequest) {
-  return (
-    head === request.commit ||
-    (request.stage === 'babysitting' && knownOwningHead(head, request.comparison))
-  );
+  return head === request.commit;
 }
-function replayInstructions(request: StageRequest) {
-  if (!request.comparison) return '';
-  return `Owned replay CI repair at ${request.commit}, actual comparison ${request.comparison.base}, PR target ${request.comparison.prBase}. Before editing reconcile this clean owning worktree from the prior accepted head ${request.comparison.previousHead} to exactly the already-published replay head ${request.commit}, with expected-head checks and affected-writer coordination. Earlier exact owning associations ${JSON.stringify(request.comparison.owningHeads ?? [])} are also eligible starting heads; do not treat arbitrary ancestors as authorized. Preserve every published tip and original review provenance. Do not replay landed prerequisites. Return no success until actual repairs are independently reviewed and current-tree CI passes.`;
-}
-
-function knownOwningHead(head: string, comparison: StageRequest['comparison']) {
-  return head === comparison?.previousHead || Boolean(comparison?.owningHeads?.includes(head));
-}
-
 async function pendingWorktree(
   pending: ReturnType<typeof pendingRun>,
   worktree: string,

@@ -7,7 +7,6 @@ import { limit, projectionContext } from './context.js';
 import { coverageFor } from './coverage.js';
 import { populateIssues } from './issues.js';
 import { populateJobs } from './jobs.js';
-import { populateMaintenance } from './maintenance.js';
 import type { BoardSnapshot, FactoryControl, FactoryPlanningState } from './model.js';
 import { populatePulls } from './pulls.js';
 import { stacks } from './stacks.js';
@@ -20,7 +19,6 @@ export function project(input: ScheduleSnapshot, at: string, scopeId: string, cu
   populatePulls(context);
   populateThreads(context);
   populateJobs(context);
-  populateMaintenance(context);
   populateCards(context);
   const { tables, details, observed, facts } = context;
   const coverage = coverageFor(tables.issues, facts, input.permissions);

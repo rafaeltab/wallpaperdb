@@ -167,7 +167,6 @@ export interface ObservationState {
   failedAt?: number;
   error?: string;
   facts?: Facts;
-  recoveries?: readonly import('../job/index.js').RecoveryStatus[];
   jobs?: readonly Status[];
   jobsObservedAt?: number;
 }
@@ -179,11 +178,7 @@ export interface ObservationStore {
       generation?: number;
     }
   ): Effect.Effect<void, Unavailable>;
-  jobs(
-    jobs: readonly Status[],
-    observedAt: number,
-    recoveries?: readonly import('../job/index.js').RecoveryStatus[]
-  ): Effect.Effect<void, Unavailable>;
+  jobs(jobs: readonly Status[], observedAt: number): Effect.Effect<void, Unavailable>;
 }
 export const ObservationStore = Context.Service<ObservationStore>(
   'wallpaperdb.factory.ObservationStore'
@@ -217,7 +212,6 @@ export interface LocalWork {
   control: import('../job/index.js').Control;
 }
 export interface ScheduleSnapshot extends ScheduleStatus {
-  restackActivities?: readonly import('../job/index.js').RecoveryStatus[];
   /** Current launch/resume investigation owners. Empty means no live investigation. */
   reconciliation?: readonly import('../job/index.js').ExecutionInvestigation[];
   /** Live Plan owner; undefined means this producer has not instrumented verification. */

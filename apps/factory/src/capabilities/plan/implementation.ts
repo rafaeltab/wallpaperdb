@@ -31,7 +31,7 @@ function exclusion(issue: PlanningIssue, actionBackedBase = false): string | und
   return actionBackedBase ? undefined : dependencyExclusion(issue);
 }
 function dependencyExclusion(issue: PlanningIssue) {
-  if (!issue.blockersReady && !issue.joinRequired)
+  if (!issue.blockersReady)
     return issue.blockedReason ?? 'Explicit blockers lack verified prerequisite readiness';
   return undefined;
 }
@@ -479,7 +479,7 @@ export const PlanLive = Layer.effect(
                   .withCycle(
                     Effect.gen(function* () {
                       const retained = (yield* store.read()).cycle;
-                      if (retained && retained.selected?.length !== 0)
+                      if (retained && retained.scope === undefined)
                         return yield* Effect.fail(
                           new Unavailable({ operation: 'plan-busy', cause: null })
                         );

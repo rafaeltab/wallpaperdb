@@ -5,7 +5,6 @@ export {
   Execution,
   Unavailable,
   Time,
-  ContinuationAdmission,
 } from './contract.js';
 export type {
   Intent,
@@ -23,9 +22,6 @@ export { attemptIntent } from './restart.js';
 export { stageDeliveryIndex } from './delivery.js';
 
 export type {
-  RecoveryStatus,
-  ContinuationReceipt,
-  RecoveryAdmission,
   ObserveAdmission,
   Control,
   WaitState,

@@ -57,7 +57,7 @@ export function retryAction(
     if (!matchingEvidence(evidence, stage, observation.run)) return undefined;
     if (!retryWorktree(stage, evidence)) return undefined;
     if (!(yield* associateStage(store, evidence, stage))) return undefined;
-    if (!(yield* reconcilePublication(issues, intent, stage, evidence))) return undefined;
+    if (!(yield* reconcilePublication(issues, intent, stage))) return undefined;
     return { index: stage.index, runId: evidence.runId, revision: control.revision };
   });
 }
@@ -141,33 +141,14 @@ function retryWorktree(stage: StageRequest, evidence: StageEvidence) {
   );
 }
 
-function reconcilePublication(
-  issues: Issues,
-  intent: Intent,
-  stage: StageRequest,
-  evidence: StageEvidence
-) {
+function reconcilePublication(issues: Issues, intent: Intent, stage: StageRequest) {
   if (!['publication', 'babysitting'].includes(stage.stage)) return Effect.succeed(true);
-  return issues.pullRequest(intent).pipe(
-    Effect.flatMap((pr) => {
-      if (publicationMatches(pr, stage)) return Effect.succeed(true);
-      if (!pendingReviewedPublication(stage, pr)) return Effect.succeed(false);
-      return issues.claimPublicationRetry?.(intent, stage, evidence) ?? Effect.succeed(false);
-    })
-  );
-}
-function pendingReviewedPublication(stage: StageRequest, pr: PullRequestObservation) {
-  return (
-    stage.stage === 'publication' &&
-    pr.kind === 'found' &&
-    !pr.manualRecovery &&
-    pr.maintenancePending
-  );
+  return issues.pullRequest(intent).pipe(Effect.map((pr) => publicationMatches(pr, stage)));
 }
 function publicationMatches(pr: PullRequestObservation, stage: StageRequest) {
   if (pr.kind === 'absent') return stage.stage === 'publication';
   if (pr.kind !== 'found') return false;
-  return pr.commit === stage.commit && !pr.manualRecovery && !pr.maintenancePending;
+  return pr.commit === stage.commit && !pr.manualRecovery;
 }
 
 function eligibleRetry(

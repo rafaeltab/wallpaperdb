@@ -1285,26 +1285,16 @@ it(
         open: true,
         labels: ['ready-for-agent'],
         comments: [{ author: 'rafaeltab', body: 'PRIVATE_COMMENT_SENTINEL' }],
-        blockers: number === 1 ? [2] : [],
+        blockers: number === 1 ? [2, 4, 5] : [],
         parents: [3],
         blockersReady: true,
         prerequisiteEvidence: 'PRIVATE_EVIDENCE_SENTINEL',
-        joinRequired: number === 1,
         prerequisite:
           number === 1
             ? {
                 base: 'c'.repeat(40),
                 prBase: 'factory/pr-10',
                 evidence: 'PRIVATE_PREREQUISITE_EVIDENCE_SENTINEL',
-              }
-            : undefined,
-        recovery:
-          number === 2
-            ? {
-                progress: 'Waiting for an approved conflict decision',
-                active: false,
-                classification: 'COMPLEX' as const,
-                question: 'Preserve the approved interface?',
               }
             : undefined,
         metadata: {
@@ -1371,6 +1361,11 @@ it(
         job: active,
         jobs: [active, parked, cancelled],
         capacity: { concurrency: 2, admission: 1 },
+        availableCode: [{ issue: 2, pr: 20, commit: 'e'.repeat(40) }],
+        publicationSources: [
+          { issue: 2, pr: 20 },
+          { issue: 4, pr: 40 },
+        ],
       };
       await host.save({ planner: { proposal: { selected: [], deferred: [] } } });
       const config = {
@@ -1392,7 +1387,9 @@ it(
       expect(prompt).toContain('priority: P1\nsize: M');
       expect(prompt).toContain('status: none\npriority: none\nsize: none');
       expect(prompt).toContain('assignees: rafaeltab, zero-two-rafaeltab\nprs: 10 merged');
-      expect(prompt).toContain('comment count: 7\nblockers:\n- 2');
+      expect(prompt).toContain(
+        `comment count: 7\nblockers:\n- 2: available pr 20 head ${'e'.repeat(40)}\n- 4: accepted pr 40\n- 5\nverified base:`
+      );
       expect(prompt).toContain('blockers: none');
       expect(prompt).toContain('# Running issues\n\n- #9: active\n- #8: parked');
       expect(prompt.match(/^- #9: active$/gm)).toHaveLength(1);
@@ -1404,11 +1401,9 @@ it(
       expect(prompt).toContain(
         'stage: unknown\nactivity: unknown\nready: unknown\nlanded: unknown'
       );
-      expect(prompt).toContain('blockers ready: yes\njoin required: yes');
+      expect(prompt).not.toContain('join required');
+      expect(prompt).not.toContain('blockers ready');
       expect(prompt).toContain(`verified base: ${'c'.repeat(40)}\npr target: factory/pr-10`);
-      expect(prompt).toContain('recovery: COMPLEX\nrecovery active: no');
-      expect(prompt).toContain('recovery status: Waiting for an approved conflict decision');
-      expect(prompt).toContain('recovery question: Preserve the approved interface?');
       expect(prompt).toContain('fetch its full issue body and all trusted maintainer comments');
       for (const omitted of [
         'PRIVATE_BODY_SENTINEL',

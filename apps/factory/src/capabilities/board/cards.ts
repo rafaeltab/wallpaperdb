@@ -1,13 +1,5 @@
 import { type ProjectionContext, gh } from './context.js';
-import type {
-  IssueId,
-  ItemDetails,
-  Job,
-  Maintenance,
-  PullRequest,
-  StatusCode,
-  WorkItem,
-} from './model.js';
+import type { IssueId, ItemDetails, Job, PullRequest, StatusCode, WorkItem } from './model.js';
 import { attention, factoryStatus, providerStatus } from './status.js';
 import { entity, issueId, pullId, unknown } from './values.js';
 import { currentQuestion } from './jobs.js';
@@ -19,13 +11,11 @@ export function populateCards(context: ProjectionContext) {
 
 function populatePullCards(context: ProjectionContext, jobs: readonly Job[]) {
   const { tables, facts } = context;
-  const maintenance = Object.values(tables.maintenance);
   const linkedIssues = new Set<IssueId>();
   for (const pr of Object.values(tables.pullRequests)) {
     const owners = jobs.filter((job) => job.pullRequestId === pr.id);
-    const work = maintenance.filter((entry) => entry.pullRequestId === pr.id);
     const raw = facts?.pullRequests.find((pull) => pull.number === pr.number);
-    if (!showsPullCard(pr, raw?.state === 'OPEN', owners, work)) continue;
+    if (!showsPullCard(pr, raw?.state === 'OPEN', owners)) continue;
     const associated = [
       ...new Set(
         Object.values(tables.relationships).flatMap((relationship) =>
@@ -46,25 +36,16 @@ function populatePullCards(context: ProjectionContext, jobs: readonly Job[]) {
         metadataIssueId: associated.length === 1 ? associated[0] : null,
       },
       'in-review',
-      owners,
-      work
+      owners
     );
     for (const issue of associated) linkedIssues.add(issue);
   }
   return linkedIssues;
 }
 
-function showsPullCard(
-  pull: PullRequest,
-  open: boolean,
-  jobs: readonly Job[],
-  maintenance: readonly Maintenance[]
-) {
-  if (pull.readiness.state === 'landed')
-    return (
-      jobs.some((job) => job.occupiesCapacity) || maintenance.some((work) => work.occupiesCapacity)
-    );
-  return open || maintenance.length > 0 || jobs.some(jobNeedsPullCard);
+function showsPullCard(pull: PullRequest, open: boolean, jobs: readonly Job[]) {
+  if (pull.readiness.state === 'landed') return jobs.some((job) => job.occupiesCapacity);
+  return open || jobs.some(jobNeedsPullCard);
 }
 
 function jobNeedsPullCard(job: Job) {
@@ -85,12 +66,12 @@ function populateIssueCards(
     const owners = jobs.filter((job) => job.issueId === issue.id && !job.pullRequestId);
     if (linkedIssues.has(issue.id) && owners.length === 0) continue;
     const subject = { kind: 'issue', issueId: issue.id } as const;
-    if (owners.some((job) => !job.cancelled)) writeCard(context, subject, 'working', owners, []);
+    if (owners.some((job) => !job.cancelled)) writeCard(context, subject, 'working', owners);
     else if (
       facts?.issues.some((raw) => raw.number === issue.number && raw.candidate && raw.open) &&
       !input.state.admissions.some((admission) => admission.issue === issue.number)
     )
-      writeCard(context, subject, 'planned', [], []);
+      writeCard(context, subject, 'planned', []);
   }
 }
 
@@ -98,12 +79,11 @@ function writeCard(
   context: ProjectionContext,
   subject: WorkItem['subject'],
   section: WorkItem['section'],
-  jobs: readonly Job[],
-  maintenance: readonly Maintenance[]
+  jobs: readonly Job[]
 ) {
   const pid = subject.kind === 'pull-request' ? subject.pullRequestId : null;
   const pr = pid ? context.tables.pullRequests[pid] : undefined;
-  const { code, managed } = cardStatus(context, subject, jobs, maintenance, pr);
+  const { code, managed } = cardStatus(context, subject, jobs, pr);
   const id =
     `item:${subject.kind === 'pull-request' ? subject.pullRequestId : subject.issueId}` as const;
   const item = entity({
@@ -113,13 +93,12 @@ function writeCard(
     status: {
       code,
       label: code.replaceAll('-', ' '),
-      active: cardActive(code, jobs, maintenance),
+      active: cardActive(code, jobs),
       since: null,
     },
     attention: attention(code, managed),
     jobIds: jobs.map((job) => job.id),
-    maintenanceIds: maintenance.map((work) => work.id),
-    threadIds: cardThreadIds(context, subject, pid, jobs, maintenance),
+    threadIds: cardThreadIds(context, subject, pid, jobs),
     actionIds: [],
   });
   context.tables.items[id] = item;
@@ -130,36 +109,20 @@ function cardStatus(
   context: ProjectionContext,
   subject: WorkItem['subject'],
   jobs: readonly Job[],
-  maintenance: readonly Maintenance[],
   pr: PullRequest | undefined
 ): { code: StatusCode; managed: boolean } {
   const comparison = currentPublication(context, pr);
   const { mergeability, head } = comparison ?? {};
   const managed = managesCurrentComparison(context, pr, head);
-  const automatic = factoryStatus(
-    jobs,
-    maintenance,
-    hasRecoveryQuestion(context, pr),
-    pr,
-    mergeability,
-    head
-  );
+  const automatic = factoryStatus(jobs, pr, mergeability, head);
   const provider = providerStatus(pr, mergeability, head, managed);
   if (
     provider &&
-    (preferProviderReadiness(provider, automatic, jobs, maintenance) ||
+    (preferProviderReadiness(provider, automatic, jobs) ||
       preferCurrentCi(provider, automatic, managed))
   )
     return { code: provider, managed };
   return { code: automatic ?? provider ?? unmanagedStatus(context, subject, pr), managed };
-}
-
-function hasRecoveryQuestion(context: ProjectionContext, pr: PullRequest | undefined) {
-  if (pr?.metadata.state !== 'known') return false;
-  const { url } = pr.metadata.value;
-  return (
-    context.input.recoveries?.some((recovery) => recovery.question && recovery.pr === url) ?? false
-  );
 }
 
 function managesCurrentComparison(
@@ -183,13 +146,11 @@ function managesCurrentComparison(
 function preferProviderReadiness(
   provider: StatusCode,
   automatic: StatusCode | undefined,
-  jobs: readonly Job[],
-  maintenance: readonly Maintenance[]
+  jobs: readonly Job[]
 ) {
   return (
     (provider === 'ready' || provider === 'landed') &&
     jobs.every((job) => !job.occupiesCapacity) &&
-    maintenance.length === 0 &&
     automatic !== 'manual-recovery' &&
     automatic !== 'awaiting-answer' &&
     automatic !== 'cancelled'
@@ -225,11 +186,9 @@ function openPullStatus(pr: PullRequest | undefined): StatusCode {
   return pr.metadata.value.draft ? 'draft' : 'open';
 }
 
-function cardActive(code: StatusCode, jobs: readonly Job[], maintenance: readonly Maintenance[]) {
+function cardActive(code: StatusCode, jobs: readonly Job[]) {
   if (['completion-unverified', 'awaiting-verification', 'unknown'].includes(code)) return false;
-  return (
-    jobs.some((job) => occupyingJob(job, code)) || maintenance.some((work) => work.occupiesCapacity)
-  );
+  return jobs.some((job) => occupyingJob(job, code));
 }
 
 function occupyingJob(job: Job, code: StatusCode) {
@@ -245,13 +204,11 @@ function cardThreadIds(
   context: ProjectionContext,
   subject: WorkItem['subject'],
   pid: PullRequest['id'] | null,
-  jobs: readonly Job[],
-  maintenance: readonly Maintenance[]
+  jobs: readonly Job[]
 ) {
   return [
     ...new Set([
       ...jobs.flatMap((j) => (j.threadId ? [j.threadId] : [])),
-      ...maintenance.flatMap((m) => (m.threadId ? [m.threadId] : [])),
       ...Object.values(context.tables.threads)
         .filter(
           (t) =>

@@ -207,7 +207,6 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
     },
   });
   await writeFile(join(host.directory, 'mcp-auth'), 'controlled-protocol');
-  const mcp = host.mcp;
   const read = options.inProcess ? host.readGitHub : undefined;
   const issues = githubIssues(
     {
@@ -228,14 +227,6 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
           owningThreadId: options.owningThreadId,
         },
       ],
-      joins: {
-        directory: join(host.directory, 'joins'),
-        binary: host.binary,
-        projectId: 'project-id',
-        reconciliationLimit: options.reconciliationLimit,
-        readExecution: options.readExecution,
-        ...mcp,
-      },
     },
     read
   );
@@ -264,14 +255,6 @@ git --git-dir='${join(host.directory, 'remote.git')}' update-ref refs/heads/C ${
               owningThreadId: options.owningThreadId,
             },
           ],
-          joins: {
-            directory: join(host.directory, 'joins'),
-            binary: host.binary,
-            projectId: 'project-id',
-            reconciliationLimit: options.reconciliationLimit,
-            readExecution: options.readExecution,
-            ...mcp,
-          },
         },
         read
       ),

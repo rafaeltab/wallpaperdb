@@ -59,25 +59,9 @@ export function activityFacts(input: ScheduleSnapshot, at: string): FactoryActiv
 }
 
 function currentActivities(input: ScheduleSnapshot): Items {
-  const restacks = (input.restackActivities ?? input.recoveries ?? []).filter(
-    (recovery) =>
-      recovery.active !== false &&
-      recovery.bindingAvailable !== false &&
-      ['resolving', 'reviewing', 'verifying', 'publishing'].includes(recovery.phase ?? '')
-  );
-  const restackPRs = new Set(restacks.map((recovery) => recovery.pr));
   const items: FactoryActivity['items'][number][] = [
     ...managedCIWaits(input),
     ...managedReviews(input),
-    ...restacks.map((recovery) => ({
-      id: `restack:${recovery.issue}/${recovery.pr}`,
-      category: 'restacking' as const,
-      lifecycle: 'current' as const,
-      issue: recovery.issue,
-      pullRequest: Number(recovery.pr.split('/').at(-1)) || null,
-      startedAt: timestamp(recovery.startedAt),
-      reason: `Managed restack ${recovery.phase}`,
-    })),
   ];
   if (input.planningVerification)
     items.push({
@@ -90,7 +74,7 @@ function currentActivities(input: ScheduleSnapshot): Items {
       reason: 'Verifying selected prerequisites using the collected planning snapshot',
     });
   appendImplementationActivities(input, items);
-  appendPublicationActivities(input, items, restackPRs);
+  appendPublicationActivities(input, items);
   items.push(
     ...managedRepairs(input).filter(
       (repair) =>

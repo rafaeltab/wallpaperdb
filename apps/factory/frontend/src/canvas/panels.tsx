@@ -573,16 +573,6 @@ export function Details({
           )
         );
       })}
-      {item.maintenanceIds.map((id) => {
-        const m = board.entities.maintenance[id];
-        return (
-          m && (
-            <p key={id}>
-              {m.phase}: {m.progress}
-            </p>
-          )
-        );
-      })}
       {pr && (
         <>
           <h3>Checks</h3>

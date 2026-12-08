@@ -99,7 +99,7 @@ function fixture(
       next: import('../src/capabilities/plan/index.js').ScheduleState,
       guards?: Parameters<import('../src/capabilities/plan/index.js').ScheduleStore['save']>[1]
     ) =>
-      failSelection && next.cycle?.selected !== undefined
+      failSelection && next.cycle?.scope !== undefined
         ? Effect.fail(
             new Unavailable({ operation: 'controlled-selection-persistence', cause: null })
           )
@@ -110,7 +110,6 @@ function fixture(
           }),
   };
   let explicit: readonly ProposedAction[] | undefined;
-  let legacySelection: number | undefined;
   let onVerify = () => {};
   let availableCode: import('../src/capabilities/plan/index.js').PlanningInput['availableCode'];
   let publicationSources: import('../src/capabilities/plan/index.js').PlanningInput['publicationSources'];
@@ -128,15 +127,7 @@ function fixture(
     | undefined;
   let planGate: Effect.Effect<void> = Effect.void;
   const proposals = new Map<string, import('../src/capabilities/plan/index.js').Proposal>();
-  const preparationDecisions: boolean[] = [];
   const snapshot = () => Effect.runSync(store.read());
-  const preparations: number[] = [];
-  let recoveries: NonNullable<ScheduleStatus['recoveries']> = [];
-  let recoveryGate: Effect.Effect<void> = Effect.void;
-  let readRecoveries = () => recoveryGate.pipe(Effect.andThen(Effect.sync(() => recoveries)));
-  let retainedBranches: readonly string[] = [];
-  let prepared = false;
-  let reconciliation: () => void = () => {};
   let duringPlan: (() => void) | undefined;
   const statuses = new Map<number, Status>();
   const launches: number[] = [];
@@ -306,30 +297,6 @@ function fixture(
             }),
     }),
     Layer.succeed(Issues, {
-      recoveries: () => readRecoveries(),
-      retainedPublicationPending: (branches) =>
-        Effect.sync(() => branches.some((branch) => retainedBranches.includes(branch))),
-      reconcile: () => Effect.sync(() => reconciliation()),
-      prepare: (number, authorize) =>
-        Effect.gen(function* () {
-          if (authorize) preparationDecisions.push(yield* authorize(number));
-          preparations.push(number);
-          if (prepared)
-            issues = issues.map((i) =>
-              i.number === number
-                ? {
-                    ...i,
-                    blockersReady: true,
-                    joinRequired: false,
-                    prerequisite: {
-                      base: 'b'.repeat(40),
-                      prBase: 'factory/C',
-                      evidence: 'CI verified join',
-                    },
-                  }
-                : i
-            );
-        }),
       observeImplementationBase: (pr) =>
         Effect.sync(() => {
           observedBasePullRequests.push(pr);
@@ -350,7 +317,6 @@ function fixture(
                 labels: candidate?.labels ?? [],
                 blockers: candidate?.blockers ?? [],
                 blockersReady: candidate?.blockersReady ?? false,
-                joinRequired: candidate?.joinRequired,
                 url: issue(number).url,
                 prerequisite:
                   (candidate?.prerequisite
@@ -377,23 +343,11 @@ function fixture(
           duringPlan?.();
           yield* planGate;
           observePlan?.(_input);
-          if (legacySelection !== undefined)
-            return {
-              selected: [
-                {
-                  issue: legacySelection,
-                  reason: 'Join implicitly',
-                  includeCodeFromIssues: [3, 4],
-                },
-              ],
-              deferred: [],
-            };
           if (explicit) return { selected: [], deferred: [], additions: explicit };
           const additions = issues
             .filter(
               (i) =>
                 i.blockersReady &&
-                !i.joinRequired &&
                 !_input.admissions?.includes(i.number) &&
                 !i.blockers.some((number) =>
                   _input.jobs?.some(
@@ -437,15 +391,6 @@ function fixture(
       await runtime.dispose();
       runtime = ManagedRuntime.make(layers);
     },
-    setRecoveries: (values: NonNullable<ScheduleStatus['recoveries']>) => {
-      recoveries = values;
-    },
-    readRecoveries: (read: typeof readRecoveries) => {
-      readRecoveries = read;
-    },
-    gateRecoveries: (gate: Effect.Effect<void>) => {
-      recoveryGate = gate;
-    },
     afterPublicationRead: (work: typeof publicationRead) => {
       publicationRead = work;
     },
@@ -464,37 +409,11 @@ function fixture(
     retainUnclaimedIntent: (intent: Intent) => {
       unclaimedIntents.set(intent.issue, intent);
     },
-    retainPublicationBranches: (branches: readonly string[]) => {
-      retainedBranches = branches;
-    },
     beforeRelease: (work: () => Effect.Effect<void>) => {
       beforeRelease = work;
     },
     beforeSave: (work: (next: ScheduleState) => Effect.Effect<void>) => {
       beforeSave = work;
-    },
-    proposeLegacySelection: (number: number) => {
-      legacySelection = number;
-    },
-    retainSelection: (...selected: readonly { issue: number; blockers?: readonly number[] }[]) => {
-      const current = snapshot();
-      return Effect.runPromise(
-        store.save({
-          ...current,
-          revision: current.revision + 1,
-          cycle: {
-            requestId: 'pre-cutover-selection',
-            startedAt: 0,
-            concurrency: current.concurrency,
-            allowance: current.allowance,
-            selected: selected.map(({ issue, blockers }) => ({
-              issue,
-              reason: 'Accepted before cutover',
-              includeCodeFromIssues: blockers ?? [],
-            })),
-          },
-        })
-      );
     },
     proposeActions: (value: readonly ProposedAction[]) => {
       explicit = value;
@@ -527,7 +446,6 @@ function fixture(
     },
     statuses,
     published,
-    preparationDecisions,
     gatePlan: (gate: Effect.Effect<void>) => {
       planGate = gate;
     },
@@ -542,13 +460,6 @@ function fixture(
     },
     launches,
     resumed,
-    preparations,
-    onReconcile: (callback: () => void) => {
-      reconciliation = callback;
-    },
-    prepareSucceeds: () => {
-      prepared = true;
-    },
     setIssues: (next: PlanningIssue[]) => {
       issues = next;
     },
@@ -572,7 +483,6 @@ it(
       expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toEqual({
         kind: 'rejected',
       });
-      expect(await f.run((s) => s.authorizeRecovery(1))).toBe(false);
       expect((await f.run((s) => s.tick(base))).jobs).toEqual([]);
       const { state } = await f.run((s) => s.status());
       expect(state.admissions).toEqual([]);
@@ -586,7 +496,6 @@ it(
           })
         )
       ).toBe('saved');
-      expect(f.preparations).toEqual([]);
       expect(f.launches).toEqual([]);
     } finally {
       await f.runtime.dispose();
@@ -692,14 +601,9 @@ it(
           landed: false,
         },
       });
-      f.setIssues([
-        issue(1),
-        { ...issue(2), blockers: [1], blockersReady: false, joinRequired: true },
-        issue(3),
-      ]);
+      f.setIssues([issue(1), { ...issue(2), blockers: [1], blockersReady: false }, issue(3)]);
       await f.run((s) => s.tick(base));
       expect(f.launches).toEqual([1, 3]);
-      expect(f.preparations).toEqual([]);
     } finally {
       await f.runtime.dispose();
     }
@@ -1173,11 +1077,7 @@ it(
           landed: false,
         },
       });
-      f.setIssues([
-        issue(1),
-        { ...issue(2), blockers: [1], blockersReady: false, joinRequired: true },
-        issue(3),
-      ]);
+      f.setIssues([issue(1), { ...issue(2), blockers: [1], blockersReady: false }, issue(3)]);
       expect(await f.run((s) => s.start({ issue: 2, base, context: '' }))).toEqual({
         kind: 'rejected',
       });
@@ -1186,7 +1086,6 @@ it(
         kind: 'job',
       });
       expect(f.launches).toEqual([1, 3]);
-      expect(f.preparations).toEqual([]);
     } finally {
       await f.runtime.dispose();
     }
@@ -1277,341 +1176,6 @@ it(
 );
 
 it(
-  'rejects a new planner selection and a manual start that require an implicit join',
-  capabilityTests,
-  async () => {
-    const f = fixture();
-    try {
-      f.setIssues([{ ...issue(5), blockers: [3, 4], blockersReady: false, joinRequired: true }]);
-      f.proposeLegacySelection(5);
-      await f.run((s) => s.tick(base));
-      expect(await f.run((s) => s.start({ issue: 5, base, context: '' }))).toEqual({
-        kind: 'rejected',
-      });
-      expect(f.preparations).toEqual([]);
-      expect(f.launches).toEqual([]);
-      expect(f.snapshot().admissions).toEqual([]);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it(
-  'starts an independent selection while retaining a blocked preparation across restart',
-  capabilityTests,
-  async () => {
-    const f = fixture();
-    let plans = 0;
-    f.duringPlan(() => plans++);
-    f.setIssues([
-      { ...issue(5), blockers: [3, 4], blockersReady: false, joinRequired: true },
-      issue(6),
-    ]);
-    try {
-      await f.run((s) =>
-        s.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false })
-      );
-      await f.retainSelection({ issue: 5, blockers: [3, 4] }, { issue: 6 });
-      await f.run((s) => s.tick(base));
-      expect(f.launches).toEqual([6]);
-      expect(f.snapshot().admissions.map((a) => a.issue)).toEqual([6]);
-      expect(f.snapshot().cycle?.selected?.map((item) => item.issue)).toEqual([5, 6]);
-      await f.reopen();
-      await f.run((s) => s.tick(base));
-      expect(f.launches).toEqual([6]);
-      f.prepareSucceeds();
-      await f.run((s) => s.tick(base));
-      expect(f.launches).toEqual([6, 5]);
-      expect(f.snapshot().cycle).toBeUndefined();
-      expect(plans).toBe(0);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it(
-  'retains a legacy batch when its first admission loses the schedule revision',
-  capabilityTests,
-  async () => {
-    const f = fixture();
-    let plans = 0;
-    let advanced = false;
-    f.duringPlan(() => plans++);
-    f.setIssues([issue(5), issue(6)]);
-    try {
-      await f.run((s) =>
-        s.configure({ revision: -1, concurrency: 2, allowance: 3, paused: false })
-      );
-      await f.retainSelection({ issue: 5 }, { issue: 6 });
-      f.beforeSave((next) =>
-        Effect.gen(function* () {
-          if (advanced || next.admissions[0]?.issue !== 5) return;
-          advanced = true;
-          const current = f.snapshot();
-          expect(
-            yield* f.store.save({ ...current, revision: current.revision + 1 }).pipe(Effect.orDie)
-          ).toBe(true);
-        })
-      );
-
-      await f.run((s) => s.tick(base));
-      expect(advanced).toBe(true);
-      expect(f.launches).toEqual([]);
-      expect(f.snapshot().admissions).toEqual([]);
-      expect(f.snapshot().cycle).toMatchObject({
-        requestId: 'pre-cutover-selection',
-        selected: [{ issue: 5 }, { issue: 6 }],
-        bases: [{ issue: 5, base }],
-      });
-
-      await f.run((s) => s.tick(base));
-      expect(f.launches).toEqual([5, 6]);
-      expect(f.snapshot().cycle).toBeUndefined();
-      expect(plans).toBe(0);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it(
-  'retries selected join preparation without asking the advisory planner again for unchanged input',
-  capabilityTests,
-  async () => {
-    const f = fixture();
-    let plans = 0;
-    f.duringPlan(() => {
-      plans++;
-    });
-    f.setIssues([{ ...issue(5), blockers: [3, 4], blockersReady: false, joinRequired: true }]);
-    try {
-      await f.retainSelection({ issue: 5, blockers: [3, 4] });
-      await f.run((s) => s.tick(base));
-      f.prepareSucceeds();
-      await f.run((s) => s.tick(base));
-      expect(plans).toBe(0);
-      expect(f.preparations).toEqual([5, 5]);
-      expect(f.launches).toEqual([5]);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it('rejects cyclic join proposals before preparing any branches', capabilityTests, async () => {
-  const f = fixture();
-  f.setIssues([
-    { ...issue(4), blockers: [5], blockersReady: false, joinRequired: true },
-    { ...issue(5), blockers: [4], blockersReady: false, joinRequired: true },
-  ]);
-  try {
-    await f.run((s) => s.tick(base));
-    expect(f.preparations).toEqual([]);
-    expect(f.launches).toEqual([]);
-    expect(f.snapshot().admissions).toEqual([]);
-  } finally {
-    await f.runtime.dispose();
-  }
-});
-
-it(
-  'reconciles an existing join while its prerequisite CI wait occupies the last slot',
-  capabilityTests,
-  async () => {
-    const f = fixture();
-    try {
-      f.setIssues([issue(3)]);
-      await f.run((s) =>
-        s.configure({ revision: -1, concurrency: 1, allowance: -1, paused: false })
-      );
-      await f.run((s) => s.tick(base));
-      const c = f.statuses.get(3);
-      if (c?.kind !== 'job') throw new Error('Missing C job');
-      const ready = {
-        ...c,
-        delivery: { stage: 'ci' as const, commit: base, ready: true, landed: false },
-      };
-      f.statuses.set(3, ready);
-      f.setIssues([{ ...issue(5), blockers: [3, 4], blockersReady: false, joinRequired: true }]);
-      await f.retainSelection({ issue: 5, blockers: [3, 4] });
-      await f.run((s) => s.tick(base));
-      expect(f.launches).toEqual([3]);
-      f.statuses.set(3, { ...ready, delivery: { ...ready.delivery, ready: false } });
-      f.onReconcile(() => {
-        f.statuses.set(3, ready);
-        f.prepareSucceeds();
-      });
-      await f.run((s) => s.tick(base));
-      expect(f.launches).toEqual([3, 5]);
-      expect(f.snapshot().admissions.map((item) => item.issue)).toEqual([3, 5]);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it(
-  'counts conflict recovery against concurrency and releases parked or verified recovery without another admission',
-  capabilityTests,
-  async () => {
-    const f = fixture();
-    try {
-      const scheduler = await f.runtime.runPromise(Scheduler);
-      f.setRecoveries([
-        {
-          issue: 4,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
-          progress: 'Awaiting CI',
-          active: true,
-        },
-      ]);
-      expect(await f.runtime.runPromise(scheduler.start({ issue: 1, base, context: '' }))).toEqual({
-        kind: 'occupied',
-      });
-      await f.runtime.runPromise(scheduler.tick(base));
-      expect(f.launches).toEqual([]);
-      f.setRecoveries([
-        {
-          issue: 4,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
-          progress: 'Question in T3',
-          active: false,
-        },
-      ]);
-      await f.runtime.runPromise(scheduler.start({ issue: 1, base, context: '' }));
-      expect(f.launches).toEqual([1]);
-      expect(
-        (await f.runtime.runPromise(scheduler.status())).state.admissions.map((a) => a.issue)
-      ).toEqual([1]);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it.each([-1, 1, 2])(
-  'does not recursively observe an admitted repair while deciding recovery capacity, concurrency=%s',
-  capabilityTests,
-  async (concurrency) => {
-    const store = controlledScheduleStore();
-    const admitted = { issue: 2, base, context: 'Retained repair' };
-    const busy: Status = {
-      kind: 'job',
-      intent: {
-        ...admitted,
-        id: 'B',
-        branch: 'B',
-        issueUrl: issue(2).url,
-        createdAt: 0,
-        expectedStage: 'implementation',
-      },
-      execution: { kind: 'absent' },
-      elapsedMs: 0,
-    };
-    let admission: import('../src/capabilities/job/index.js').RecoveryAdmission | undefined;
-    let depth = 0;
-    let maximumDepth = 0;
-    const decisions: boolean[] = [];
-    const job: Job = {
-      retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-      readPublication: () => Effect.succeed(undefined),
-      status: () =>
-        Effect.gen(function* () {
-          depth++;
-          maximumDepth = Math.max(maximumDepth, depth);
-          // Bound the adverse recursion rather than waiting for the test deadline.
-          expect(depth).toBeLessThan(3);
-          if (admission) yield* admission(4);
-          depth--;
-          return busy;
-        }),
-      start: () => Effect.die('Existing admission must not launch again'),
-      resume: () => Effect.succeed({ kind: 'rejected' as const }),
-      cancel: () => Effect.succeed({ kind: 'rejected' as const }),
-    };
-    const runtime = ManagedRuntime.make(
-      SchedulerLive.pipe(
-        Layer.provide(controlledPlanningSafetyLayer),
-        Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(0) })),
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(ScheduleStore, store),
-            Layer.succeed(JobPool, { job: () => Effect.succeed(job) }),
-            Layer.succeed(Issues, {
-              inspect: () => Effect.die('Recovery must not discover new issues'),
-              pullRequest: () => Effect.succeed({ kind: 'absent' as const }),
-              recoveries: () => Effect.succeed([]),
-              reconcile: (authorize) =>
-                Effect.gen(function* () {
-                  if (!authorize) throw new Error('Missing recovery authorization');
-                  admission = authorize;
-                  decisions.push(yield* authorize(4));
-                  admission = undefined;
-                }),
-            }),
-            Layer.succeed(Plan, {
-              verification: () => Effect.succeed(null),
-              preview: () => Effect.die('Paused admissions must not plan'),
-            }),
-            Layer.succeed(PlanningSource, {
-              verify: () => Effect.succeed(undefined),
-              read: () => Effect.die('Paused admissions must not discover'),
-            })
-          )
-        )
-      )
-    );
-    try {
-      await Effect.runPromise(
-        store.save({ revision: 0, concurrency, allowance: 1, paused: true, admissions: [admitted] })
-      );
-      const scheduler = await runtime.runPromise(Scheduler);
-      await runtime.runPromise(scheduler.tick(base));
-      await runtime.runPromise(scheduler.tick(base));
-      expect(maximumDepth).toBe(1);
-      expect(decisions).toEqual([concurrency !== 1, concurrency !== 1]);
-      expect((await runtime.runPromise(scheduler.status())).state.admissions).toEqual([admitted]);
-    } finally {
-      await runtime.dispose();
-    }
-  }
-);
-
-it(
-  'publishes completed recovery facts before failing planner discovery without admitting work',
-  capabilityTests,
-  async () => {
-    const f = fixture();
-    try {
-      f.setRecoveries([
-        {
-          issue: 4,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
-          progress: 'Awaiting answer',
-          active: false,
-          question: 'Approved scope?',
-          threadId: 'restacker',
-        },
-      ]);
-      f.failDiscovery();
-      await expect(f.run((scheduler) => scheduler.tick(base))).rejects.toMatchObject({
-        _tag: 'Unavailable',
-        operation: 'controlled-discovery',
-      });
-      expect(f.published.at(-1)).toMatchObject({
-        recoveries: [{ issue: 4, question: 'Approved scope?', active: false }],
-      });
-      expect(f.launches).toEqual([]);
-      expect(f.snapshot().admissions).toEqual([]);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it(
   'does not admit work when completed observation publication fails',
   capabilityTests,
   async () => {
@@ -1673,35 +1237,6 @@ it('collects once to plan and launch a complete batch', capabilityTests, async (
     await f.runtime.dispose();
   }
 });
-
-it(
-  'retains the accepted batch through restart and preparation without another collection or planner call',
-  capabilityTests,
-  async () => {
-    let plans = 0;
-    const f = fixture({
-      read: () => {},
-      propose: () => {
-        plans++;
-      },
-    });
-    f.setIssues([{ ...issue(5), blockersReady: false, joinRequired: true }]);
-    try {
-      await f.retainSelection({ issue: 5 });
-      await f.run((s) => s.tick(base));
-      expect(f.snapshot().cycle?.selected?.map((s) => s.issue)).toEqual([5]);
-      f.failDiscovery();
-      await f.reopen();
-      f.prepareSucceeds();
-      await f.run((s) => s.tick(base));
-      expect(plans).toBe(0);
-      expect(f.launches).toEqual([5]);
-      expect(f.snapshot().cycle).toBeUndefined();
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
 
 it(
   'does not let a concurrent cycle or manual start consume a batch slot during planning',
@@ -1782,7 +1317,7 @@ it(
     try {
       f.beforeSave((next) =>
         Effect.gen(function* () {
-          if (advanced || next.cycle?.selected === undefined || !next.actions?.length) return;
+          if (advanced || next.cycle?.scope === undefined || !next.actions?.length) return;
           advanced = true;
           const current = f.snapshot();
           expect(
@@ -1795,7 +1330,7 @@ it(
       const requestId = f.snapshot().cycle?.requestId;
       expect(advanced).toBe(true);
       expect(requestId).toBeDefined();
-      expect(f.snapshot().cycle?.selected).toBeUndefined();
+      expect(f.snapshot().cycle?.scope).toBeUndefined();
       expect(f.snapshot().actions).toBeUndefined();
       expect(f.launches).toEqual([]);
 
@@ -1804,140 +1339,6 @@ it(
       expect(f.snapshot().actions?.map(({ action }) => action.id)).toEqual([`work-1-${requestId}`]);
       expect(f.snapshot().cycle).toBeUndefined();
       expect(plans).toBe(1);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it(
-  'uses the owned preparation reservation at concurrency one and automatically launches its selection',
-  capabilityTests,
-  async () => {
-    const f = fixture();
-    f.setIssues([{ ...issue(5), blockersReady: false, joinRequired: true }]);
-    f.prepareSucceeds();
-    try {
-      await f.retainSelection({ issue: 5 });
-      await f.run((s) => s.tick(base));
-      expect(f.preparationDecisions).toEqual([true]);
-      expect(f.launches).toEqual([5]);
-      expect(f.snapshot().admissions).toHaveLength(1);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it(
-  'keeps recovery authorization reserved until an active owning journal is observed',
-  capabilityTests,
-  async () => {
-    const f = fixture();
-    try {
-      f.setRecoveries([
-        {
-          issue: 42,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-          active: false,
-          progress: 'Waiting for capacity',
-        },
-      ]);
-      expect(await f.run((s) => s.authorizeRecovery(42))).toBe(true);
-      await f.run((s) => s.tick(base));
-      expect(f.launches).toEqual([]);
-      expect(f.snapshot().recovering).toEqual([42]);
-      f.setRecoveries([
-        {
-          issue: 42,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-          active: true,
-          progress: 'Running',
-        },
-      ]);
-      await f.run((s) => s.status());
-      expect(f.snapshot().recovering).toEqual([]);
-      await f.run((s) => s.tick(base));
-      expect(f.launches).toEqual([]);
-      f.setRecoveries([
-        {
-          issue: 42,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-          active: false,
-          progress: 'Complete',
-        },
-      ]);
-      await f.run((s) => s.tick(base));
-      expect(f.launches).toEqual([1]);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it(
-  'retains a planned selection when its external title changes during preparation',
-  capabilityTests,
-  async () => {
-    let plans = 0;
-    const f = fixture({
-      read: () => {},
-      propose: () => {
-        plans++;
-      },
-    });
-    f.setIssues([{ ...issue(5), blockersReady: false, joinRequired: true }]);
-    try {
-      await f.retainSelection({ issue: 5 });
-      await f.run((s) => s.tick(base));
-      f.setIssues([
-        { ...issue(5), title: 'Changed authorized task', blockersReady: false, joinRequired: true },
-      ]);
-      f.prepareSucceeds();
-      await f.run((s) => s.tick(base));
-      expect(plans).toBe(0);
-      expect(f.launches).toEqual([5]);
-    } finally {
-      await f.runtime.dispose();
-    }
-  }
-);
-
-it.each([false, true])(
-  'retains prepared work without recollecting join comments or scope edits=%s',
-  capabilityTests,
-  async (scopeEdit) => {
-    let plans = 0;
-    const f = fixture({
-      read: () => {},
-      propose: () => {
-        plans++;
-      },
-    });
-    const selected = { ...issue(5), blockers: [3], blockersReady: false, joinRequired: true };
-    const included = { ...issue(3), open: false };
-    f.setIssues([selected, included]);
-    try {
-      await f.run((s) => s.configure({ revision: 0, concurrency: 1, allowance: 1, paused: false }));
-      await f.retainSelection({ issue: 5, blockers: [3] });
-      await f.run((s) => s.tick(base));
-      const evidence = `Verified issue-only join: https://github.com/rafaeltab/wallpaperdb/pull/103 at ${'b'.repeat(40)}, tree ${'c'.repeat(40)}, parent ${'d'.repeat(40)}. CI passed on this replayed tree. Original independent review commit ${'e'.repeat(40)}; prior published head ${'f'.repeat(40)}. Automatic replays retain original review; conflict recovery records classification and applicable review separately in durable operation state.`;
-      f.setIssues([
-        selected,
-        {
-          ...included,
-          comments: [
-            {
-              author: 'rafaeltab',
-              body: evidence + (scopeEdit ? '\nAlso change the authorized behavior.' : ''),
-            },
-          ],
-        },
-      ]);
-      f.prepareSucceeds();
-      await f.run((s) => s.tick(base));
-      expect(f.launches).toEqual([5]);
-      expect(plans).toBe(0);
     } finally {
       await f.runtime.dispose();
     }
@@ -1963,7 +1364,6 @@ it(
       expect(await f.run((s) => s.start({ issue: 3, base, context: '' }))).toMatchObject({
         kind: 'occupied',
       });
-      expect(await f.run((s) => s.authorizeRecovery(42))).toBe(false);
       expect(f.launches).toEqual([]);
       f.failSelectedPersistence(false);
       await f.run((s) => s.tick(base));
@@ -2433,7 +1833,6 @@ it.each([42, 43])(
         ]);
         expect(factory.launches).toEqual([]);
       }
-      expect(factory.preparations).toEqual([]);
     } finally {
       await factory.runtime.dispose();
     }
@@ -2477,16 +1876,10 @@ it.each([
     head: 'd'.repeat(40),
     outcome: { state: 'failed', reason: 'Proposed PR base was superseded' },
   },
-  {
-    name: 'legacy join required despite the changed head',
-    head: 'd'.repeat(40),
-    joinRequired: true,
-    outcome: { state: 'failed', reason: 'Proposed base requires a legacy join' },
-  },
 ])(
   'classifies a PR base after readiness changes during planning, $name',
   capabilityTests,
-  async ({ head, joinRequired, outcome }) => {
+  async ({ head, outcome }) => {
     const factory = fixture();
     const pinned = 'c'.repeat(40);
     factory.setIssues([issue(1), issue(4)]);
@@ -2496,19 +1889,12 @@ it.each([
       { ...implementationAction('first', 1), base: { kind: 'pr', issue: 4, pr: 42, head: pinned } },
     ]);
     // The base was available to the planner. Simulate losing verified readiness before dispatch.
-    factory.duringPlan(() =>
-      factory.setIssues([{ ...issue(1), blockersReady: false, joinRequired }, issue(4)])
-    );
+    factory.duringPlan(() => factory.setIssues([{ ...issue(1), blockersReady: false }, issue(4)]));
     try {
       const snapshot = await factory.run((scheduler) => scheduler.tick(base));
       expect(snapshot.state.actions).toMatchObject([{ action: { id: 'first' }, ...outcome }]);
-      if (joinRequired) {
-        expect(factory.observedBasePullRequests).toEqual([]);
-      } else {
-        expect(factory.observedBasePullRequests).toContain(42);
-      }
+      expect(factory.observedBasePullRequests).toContain(42);
       expect(factory.launches).toEqual([]);
-      expect(factory.preparations).toEqual([]);
     } finally {
       await factory.runtime.dispose();
     }
@@ -2704,51 +2090,6 @@ it(
   }
 );
 
-it.each([
-  { concurrency: 2, allowance: 2, duringJoin: [2] },
-  { concurrency: 1, allowance: 2, duringJoin: [] },
-  { concurrency: 2, allowance: 1, duringJoin: [] },
-])(
-  'honors retained join reservations with concurrency $concurrency and allowance $allowance',
-  capabilityTests,
-  async ({ concurrency, allowance, duringJoin }) => {
-    const factory = fixture();
-    factory.setIssues([
-      issue(2),
-      { ...issue(5), blockers: [3, 4], blockersReady: false, joinRequired: true },
-    ]);
-    try {
-      await Effect.runPromise(
-        factory.store.save({
-          ...factory.snapshot(),
-          revision: 0,
-          concurrency,
-          allowance,
-          cycle: {
-            requestId: 'retained-join',
-            startedAt: 1,
-            concurrency,
-            allowance,
-            selected: [{ issue: 5, reason: 'Existing selection', includeCodeFromIssues: [3, 4] }],
-          },
-          actions: [{ action: implementationAction('independent', 2), state: 'queued' }],
-        })
-      );
-      await factory.run((scheduler) => scheduler.tick(base));
-      expect(factory.preparations).toEqual([5]);
-      expect(factory.launches).toEqual(duringJoin);
-      expect(factory.snapshot().cycle?.requestId).toBe('retained-join');
-
-      factory.prepareSucceeds();
-      await factory.run((scheduler) => scheduler.tick(base));
-      expect(factory.launches).toEqual([...duringJoin, 5]);
-      expect(factory.snapshot().cycle).toBeUndefined();
-    } finally {
-      await factory.runtime.dispose();
-    }
-  }
-);
-
 it(
   'uses a published rebase result as the destination of the next PR before CI is ready',
   capabilityTests,
@@ -2817,132 +2158,6 @@ it(
         },
       ]);
       expect(snapshot.state.admissions).toEqual([]);
-    } finally {
-      await factory.runtime.dispose();
-    }
-  }
-);
-
-it.each(['branch', 'pr'] as const)(
-  'reconciles an uncertain publication before rewriting its pinned %s destination',
-  capabilityTests,
-  async (kind) => {
-    const topicHead = 'b'.repeat(40);
-    const rewrittenBase = 'c'.repeat(40);
-    let recover = false;
-    const comparisons = {
-      expectedHead: base,
-      boundary: base,
-      previousTarget: 'old-base',
-      checks: [],
-    };
-    const factory = fixture(
-      undefined,
-      {},
-      {
-        advance: ({ topic, destination }, progress) =>
-          Effect.sync<RebaseOutcome>(() => {
-            if (!progress)
-              return {
-                kind: 'checkpoint',
-                progress: {
-                  phase: 'pinned',
-                  comparison: {
-                    ...comparisons,
-                    onto: base,
-                    branch: `topic-${topic.pr}`,
-                    target:
-                      destination.kind === 'branch'
-                        ? destination.branch
-                        : `topic-${destination.pr}`,
-                  },
-                },
-              };
-            if (progress.phase === 'pinned')
-              return {
-                kind: 'checkpoint',
-                progress: { ...progress, phase: 'replayed', head: rewrittenBase },
-              };
-            if (progress.phase !== 'replayed' || (topic.pr === 42 && !recover))
-              return { kind: 'pending' };
-            return {
-              kind: 'published',
-              result: {
-                pr: topic.pr,
-                url: `https://github.com/rafaeltab/wallpaperdb/pull/${topic.pr}`,
-                head: progress.head,
-                onto: progress.comparison.onto,
-                branch: progress.comparison.branch,
-                target: progress.comparison.target,
-                previousHead: base,
-                previousTarget: 'old-base',
-                previousChecks: [],
-              },
-            };
-          }),
-      }
-    );
-    const queuedRewrite = (pr: number, id: string) => ({
-      state: 'queued' as const,
-      action: {
-        kind: 'rebase' as const,
-        id,
-        reason: 'Move a published pull request',
-        dependsOn: [],
-        topic: { kind: 'pr' as const, pr, head: base },
-        destination: { kind: 'branch' as const, branch: 'main' },
-      },
-    });
-    const destination = kind === 'pr' ? { kind, pr: 43, head: base } : { kind, branch: 'topic-43' };
-    factory.setIssues([]);
-    factory.retainPublicationBranches(['topic-45']);
-    try {
-      expect(
-        await Effect.runPromise(
-          factory.store.save({
-            ...factory.snapshot(),
-            revision: 0,
-            actions: [
-              {
-                state: 'running',
-                action: { ...queuedRewrite(42, 'uncertain').action, destination },
-                progress: {
-                  phase: 'replayed',
-                  comparison: {
-                    ...comparisons,
-                    onto: base,
-                    branch: 'topic-42',
-                    target: 'topic-43',
-                  },
-                  head: topicHead,
-                },
-              },
-              queuedRewrite(43, 'move-base'),
-              queuedRewrite(44, 'independent'),
-              queuedRewrite(45, 'retained'),
-            ],
-          })
-        )
-      ).toBe(true);
-
-      const waiting = await factory.run((scheduler) => scheduler.tick(base));
-      expect(waiting.state.actions).toMatchObject([
-        { action: { id: 'uncertain' }, state: 'running' },
-        { action: { id: 'move-base' }, state: 'queued' },
-        { action: { id: 'independent' }, state: 'published' },
-        { action: { id: 'retained' }, state: 'queued' },
-      ]);
-
-      recover = true;
-      factory.retainPublicationBranches([]);
-      await factory.reopen();
-      const reconciled = await factory.run((scheduler) => scheduler.tick(base));
-      expect(reconciled.state.actions).toMatchObject([
-        { action: { id: 'uncertain' }, state: 'published', result: { head: topicHead } },
-        { action: { id: 'move-base' }, state: 'published', result: { head: rewrittenBase } },
-        { action: { id: 'independent' }, state: 'published' },
-        { action: { id: 'retained' }, state: 'published' },
-      ]);
     } finally {
       await factory.runtime.dispose();
     }
@@ -4121,96 +3336,6 @@ it(
 );
 
 it(
-  'rechecks live recovery capacity when a legacy recovery replaces its durable claim',
-  capabilityTests,
-  async () => {
-    const reading = Effect.runSync(Deferred.make<void>());
-    const releaseStale = Effect.runSync(Deferred.make<void>());
-    const recovery = {
-      issue: 7,
-      active: true,
-      pr: 'https://github.com/rafaeltab/wallpaperdb/pull/70',
-      progress: 'Reviewing a retained recovery',
-    };
-    let launches = 0;
-    let reads = 0;
-    const factory = fixture(
-      undefined,
-      {},
-      {
-        advance: () =>
-          Effect.sync(() => {
-            launches++;
-            return { kind: 'pending' } as const;
-          }),
-      }
-    );
-    factory.readRecoveries(() =>
-      Effect.suspend(() =>
-        ++reads === 1
-          ? Deferred.succeed(reading, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseStale)),
-              Effect.as([])
-            )
-          : Effect.succeed([recovery])
-      )
-    );
-    try {
-      const state = factory.snapshot();
-      expect(
-        await Effect.runPromise(
-          factory.store.save({
-            ...state,
-            revision: state.revision + 1,
-            concurrency: 1,
-            recovering: [recovery.issue],
-            actions: [
-              {
-                state: 'running',
-                action: {
-                  kind: 'rebase',
-                  id: 'move',
-                  reason: 'Connect the stack',
-                  dependsOn: [],
-                  topic: { kind: 'pr', pr: 42, head: base },
-                  destination: { kind: 'branch', branch: 'main' },
-                },
-                progress: {
-                  phase: 'conflicted',
-                  id: 'move',
-                  comparison: {
-                    branch: 'topic',
-                    target: 'main',
-                    previousTarget: 'old-base',
-                    expectedHead: base,
-                    boundary: base,
-                    onto: base,
-                    checks: [],
-                  },
-                },
-              },
-            ],
-          })
-        )
-      ).toBe(true);
-      const ticking = factory.run((scheduler) => scheduler.tick(base));
-      try {
-        await Effect.runPromise(Deferred.await(reading).pipe(Effect.timeout('2 seconds')));
-        const observed = await factory.run((scheduler) => scheduler.status());
-        expect(observed.recoveries).toEqual([recovery]);
-        expect(observed.state.recovering).toEqual([]);
-      } finally {
-        await Effect.runPromise(Deferred.succeed(releaseStale, undefined));
-        await ticking;
-      }
-      expect(launches).toBe(0);
-    } finally {
-      await factory.runtime.dispose();
-    }
-  }
-);
-
-it(
   'does not reserve a conflict slot or start recovery when pause wins the save',
   capabilityTests,
   async () => {
@@ -4226,7 +3351,6 @@ it(
           }),
       }
     );
-    factory.readRecoveries(() => Effect.succeed([]));
     try {
       const state = factory.snapshot();
       expect(
@@ -4725,91 +3849,6 @@ it(
         await Effect.runPromise(Deferred.succeed(releaseReplay, undefined));
         await ticking;
       }
-    } finally {
-      await factory.runtime.dispose();
-    }
-  }
-);
-
-it(
-  'publishes an independent rebase while retained recovery capacity is unknown',
-  capabilityTests,
-  async () => {
-    const observingRecoveries = Effect.runSync(Deferred.make<void>());
-    const releaseRecoveries = Effect.runSync(Deferred.make<void>());
-    const factory = fixture(
-      undefined,
-      {},
-      {
-        advance: ({ topic }) =>
-          Effect.succeed({
-            kind: 'published',
-            result: {
-              pr: topic.pr,
-              url: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-              branch: 'unrelated-topic',
-              previousHead: topic.head,
-              head: topic.head,
-              previousTarget: 'old-base',
-              target: 'main',
-              onto: base,
-              previousChecks: [],
-            },
-          }),
-      }
-    );
-    try {
-      const state = factory.snapshot();
-      expect(
-        await Effect.runPromise(
-          factory.store.save({
-            ...state,
-            revision: state.revision + 1,
-            actions: [
-              { state: 'queued', action: implementationAction('implementation', 1) },
-              {
-                state: 'queued',
-                action: {
-                  kind: 'rebase',
-                  id: 'rebase',
-                  reason: 'Move an unrelated PR',
-                  dependsOn: [],
-                  topic: { kind: 'pr', pr: 42, head: base },
-                  destination: { kind: 'branch', branch: 'main' },
-                },
-              },
-            ],
-          })
-        )
-      ).toBe(true);
-      factory.setRecoveries([
-        {
-          issue: 4,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/44',
-          progress: 'Reviewing retained repair',
-          active: true,
-        },
-      ]);
-      factory.gateRecoveries(
-        Deferred.succeed(observingRecoveries, undefined).pipe(
-          Effect.andThen(Deferred.await(releaseRecoveries))
-        )
-      );
-      const ticking = factory.run((scheduler) => scheduler.tick(base));
-      try {
-        await Effect.runPromise(Deferred.await(observingRecoveries));
-        await vi.waitFor(() => {
-          expect(factory.snapshot().actions).toMatchObject([
-            { action: { id: 'implementation' }, state: 'queued' },
-            { action: { id: 'rebase' }, state: 'published', result: { pr: 42, head: base } },
-          ]);
-          expect(factory.launches).toEqual([]);
-        });
-      } finally {
-        await Effect.runPromise(Deferred.succeed(releaseRecoveries, undefined));
-        await ticking;
-      }
-      expect(factory.launches).toEqual([]);
     } finally {
       await factory.runtime.dispose();
     }
@@ -5384,108 +4423,6 @@ it(
   }
 );
 
-it(
-  'preserves a current recovery claim after receipt capacity has been observed',
-  capabilityTests,
-  async () => {
-    const capacityRead = Effect.runSync(Deferred.make<void>());
-    const statusHeld = Effect.runSync(Deferred.make<void>());
-    const releaseStatus = Effect.runSync(Deferred.make<void>());
-    const factory = fixture(undefined, {}, { advance: () => Effect.succeed({ kind: 'pending' }) });
-    try {
-      const admission = {
-        issue: 1,
-        actionId: 'owner',
-        base,
-        context: '',
-        includeCodeFromIssues: [],
-      };
-      factory.statuses.set(1, {
-        kind: 'job',
-        intent: {
-          ...admission,
-          id: '1',
-          branch: 'factory/1',
-          issueUrl: issue(1).url,
-          expectedStage: 'implementation',
-          createdAt: 0,
-        },
-        elapsedMs: 0,
-        execution: { kind: 'unverified', threadId: 'thread-1', status: 'running' },
-      });
-      const state = factory.snapshot();
-      expect(
-        await Effect.runPromise(
-          factory.store.save({
-            ...state,
-            revision: state.revision + 1,
-            concurrency: 2,
-            allowance: 2,
-            admissions: [admission],
-            recovering: [42],
-            actions: [
-              { state: 'running', action: implementationAction('owner', 1) },
-              {
-                state: 'queued',
-                action: {
-                  kind: 'rebase',
-                  id: 'rebase',
-                  reason: 'Move the newly published implementation',
-                  dependsOn: ['owner'],
-                  topic: { kind: 'action', id: 'owner' },
-                  destination: { kind: 'branch', branch: 'main' },
-                },
-              },
-            ],
-          })
-        )
-      ).toBe(true);
-      const recovery = {
-        issue: 42,
-        pr: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-        active: true,
-        progress: 'Running',
-      };
-      factory.setRecoveries([recovery]);
-      let statusReads = 0;
-      factory.gateStatus(() =>
-        Effect.suspend(() =>
-          ++statusReads === 2
-            ? Deferred.succeed(statusHeld, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseStatus))
-              )
-            : Effect.void
-        )
-      );
-      let recoveryReads = 0;
-      factory.gateRecoveries(
-        Effect.suspend(() =>
-          ++recoveryReads === 2
-            ? Deferred.succeed(capacityRead, undefined).pipe(Effect.asVoid)
-            : Effect.void
-        )
-      );
-      const ticking = factory.run((scheduler) => scheduler.tick(base));
-      try {
-        await Effect.runPromise(
-          Effect.all([Deferred.await(capacityRead), Deferred.await(statusHeld)], {
-            concurrency: 'unbounded',
-          }).pipe(Effect.timeout('2 seconds'))
-        );
-        factory.setRecoveries([{ ...recovery, active: false, progress: 'Waiting to start' }]);
-        expect(await factory.run((scheduler) => scheduler.authorizeRecovery(42))).toBe(true);
-        expect(factory.snapshot().recovering).toEqual([42]);
-      } finally {
-        await Effect.runPromise(Deferred.succeed(releaseStatus, undefined));
-        await ticking;
-      }
-      expect(factory.snapshot().recovering).toEqual([42]);
-    } finally {
-      await factory.runtime.dispose();
-    }
-  }
-);
-
 const rewrittenBase = 'c'.repeat(40);
 const managedBranch = 'factory/previous-pr';
 
@@ -5575,10 +4512,6 @@ it.each([
 
 it.each([
   { kind: 'an explicit action', lateFailure: false, rejectedStart: false, optional: false },
-  { kind: 'a retained selection', lateFailure: false, rejectedStart: false, optional: false },
-  { kind: 'a retained selection', lateFailure: true, rejectedStart: false, optional: false },
-  { kind: 'a retained selection', lateFailure: true, rejectedStart: false, optional: true },
-  { kind: 'a retained selection', lateFailure: false, rejectedStart: true, optional: false },
   { kind: 'a manual start', lateFailure: false, rejectedStart: false, optional: false },
   { kind: 'a manual start', lateFailure: true, rejectedStart: false, optional: false },
 ])(
@@ -5707,26 +4640,6 @@ it.each([
             base: { kind: 'pr', issue: 4, pr: 43, head: tip, includes: [3] },
           },
         ]);
-      } else if (kind === 'a retained selection') {
-        const state = factory.snapshot();
-        expect(
-          await Effect.runPromise(
-            factory.store.save({
-              ...state,
-              revision: state.revision + 1,
-              cycle: {
-                requestId: 'retained-eligible-comparison',
-                startedAt: 0,
-                concurrency: state.concurrency,
-                allowance: state.allowance,
-                selected: [
-                  { issue: 1, reason: 'Use the verified stack', includeCodeFromIssues: [4, 3] },
-                ],
-                bases: [{ issue: 1, base }],
-              },
-            })
-          )
-        ).toBe(true);
       }
       if (lateFailure) {
         let inspected = false;
@@ -5764,10 +4677,6 @@ it.each([
         expect(result.state.admissions.map(({ issue }) => issue).sort((a, b) => a - b)).toEqual([
           3, 4,
         ]);
-        if (!manual)
-          expect(result.state.cycle?.selected).toEqual([
-            { issue: 1, reason: 'Use the verified stack', includeCodeFromIssues: [4, 3] },
-          ]);
         return;
       }
       expect(result.state.admissions).toContainEqual(

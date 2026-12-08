@@ -116,7 +116,6 @@ export function scenarioBoard(seed: FactoryV2Snapshot, fixture: FixtureBundle): 
       },
       attention: { state: 'none', sourceIds: [] },
       jobIds: [],
-      maintenanceIds: [],
       threadIds:
         item.thread || (item.synthetic && item.stage !== 'planned')
           ? [Object.values(seed.entities.threads)[0].id]

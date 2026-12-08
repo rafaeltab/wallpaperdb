@@ -42,7 +42,6 @@ export type {
   Label,
   LabelId,
   Limit,
-  Maintenance,
   PlanAttempt,
   PullRequest,
   PullRequestId,

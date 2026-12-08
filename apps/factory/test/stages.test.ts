@@ -1,5 +1,4 @@
-import { controlledPlanningSafetyLayer } from './fixtures/planning-safety.js';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
 import {
   type StageEvidence,
@@ -12,16 +11,6 @@ import {
   Time,
   Unavailable,
 } from '../src/capabilities/job/index.js';
-import { ContinuationAdmission } from '../src/capabilities/job/index.js';
-import {
-  Scheduler,
-  SchedulerLive,
-  ScheduleStore,
-  JobPool,
-  Plan,
-  PlanningSource,
-} from '../src/capabilities/plan/index.js';
-import { controlledScheduleStore } from './fixtures/schedule-store.js';
 import { controlledStore } from './fixtures/store.js';
 import { capabilityTests } from './helpers/tags.js';
 
@@ -248,7 +237,7 @@ async function verifyPublicationLifecycle(actionId?: string) {
   });
 }
 
-async function stagesFixture(admission?: ContinuationAdmission) {
+async function stagesFixture() {
   const store = controlledStore();
   const reports: import('../src/capabilities/job/index.js').Status[] = [];
   let ordinal = 1;
@@ -259,7 +248,6 @@ async function stagesFixture(admission?: ContinuationAdmission) {
   let links = ['https://github.com/rafaeltab/wallpaperdb/pull/999'];
   let prCommit = commit;
   let reviewedCommit: string | undefined;
-  let owningHeads: readonly string[] | undefined;
   let prKind: 'found' | 'absent' | 'ambiguous' = 'found';
   let sends = 0;
   let interrupts = 0;
@@ -267,12 +255,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
   let failed = false;
   let ignoredCiChecks: readonly string[] = [];
   let pending = false;
-  let maintenancePending = false;
   let manualRecovery = false;
-  let repairAllowed = true;
-  const repairs: unknown[] = [];
-  let publicationRetryAllowed = false;
-  const publicationRetries: unknown[] = [];
   let now = 100;
   let progress = 'run-1:failed';
   let waiting = false;
@@ -302,16 +285,6 @@ async function stagesFixture(admission?: ContinuationAdmission) {
     Layer.succeed(Issues, {
       ciRepairApplicable: (names: readonly string[]) =>
         Effect.sync(() => names.some((name) => !ignoredCiChecks.includes(name))),
-      claimPublicationRetry: (_intent, request, evidence) =>
-        Effect.sync(() => {
-          publicationRetries.push({ request, evidence });
-          return publicationRetryAllowed;
-        }),
-      repairReplay: (_intent, head, repaired, authority) =>
-        Effect.sync(() => {
-          repairs.push({ head, repaired, authority });
-          return repairAllowed;
-        }),
       inspect: () =>
         Effect.succeed({
           open: true,
@@ -329,10 +302,8 @@ async function stagesFixture(admission?: ContinuationAdmission) {
                 url: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
                 commit: prCommit,
                 reviewedCommit,
-                owningHeads,
                 parent: 'e'.repeat(40),
                 base: 'D',
-                maintenancePending,
                 manualRecovery,
                 ready: !failed && !pending,
                 ci: { failed, progress, failingNames: failed ? ['Report diagnostics'] : [] },
@@ -392,9 +363,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
         }),
     })
   );
-  const deps = admission
-    ? Layer.merge(baseDeps, Layer.succeed(ContinuationAdmission, admission))
-    : baseDeps;
+  const deps = baseDeps;
   const run = (
     operation: (
       job: import('../src/capabilities/job/index.js').Job
@@ -408,9 +377,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
     );
   return {
     retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-    repairs: () => repairs,
     reports: () => reports,
-    publicationRetries: () => publicationRetries,
     start: () => run((job) => job.start({ issue: 577, base: 'a'.repeat(40), context: '' })),
     status: () => run((job) => job.status()),
     cancel: (id: string) => run((job) => job.cancel(id)),
@@ -432,15 +399,11 @@ async function stagesFixture(admission?: ContinuationAdmission) {
       links?: string[];
       prCommit?: string;
       reviewedCommit?: string;
-      owningHeads?: readonly string[];
       prKind?: typeof prKind;
       failed?: boolean;
       ignoredCiChecks?: readonly string[];
       pending?: boolean;
-      maintenancePending?: boolean;
       manualRecovery?: boolean;
-      repairAllowed?: boolean;
-      publicationRetryAllowed?: boolean;
       now?: number;
       progress?: string;
       waiting?: boolean;
@@ -465,15 +428,11 @@ async function stagesFixture(admission?: ContinuationAdmission) {
       links = value.links ?? links;
       prCommit = value.prCommit ?? prCommit;
       reviewedCommit = value.reviewedCommit ?? reviewedCommit;
-      owningHeads = value.owningHeads ?? owningHeads;
       prKind = value.prKind ?? prKind;
       failed = value.failed ?? failed;
       ignoredCiChecks = value.ignoredCiChecks ?? ignoredCiChecks;
       pending = value.pending ?? pending;
-      maintenancePending = value.maintenancePending ?? maintenancePending;
       manualRecovery = value.manualRecovery ?? manualRecovery;
-      repairAllowed = value.repairAllowed ?? repairAllowed;
-      publicationRetryAllowed = value.publicationRetryAllowed ?? publicationRetryAllowed;
       now = value.now ?? now;
       progress = value.progress ?? progress;
       waiting = value.waiting ?? waiting;
@@ -1430,124 +1389,6 @@ it(
 );
 
 it(
-  'counts expected replay CI as active and parks external manual recovery without accepting either as ready',
-  capabilityTests,
-  async () => {
-    const job = await stagesFixture();
-    await job.start();
-    await job.status();
-    expect(await job.status()).toMatchObject({ delivery: { ready: true } });
-    job.change({ prCommit: 'c'.repeat(40), maintenancePending: true });
-    expect(await job.status()).toMatchObject({
-      delivery: { ready: false, active: true, pr: { maintenancePending: true } },
-    });
-    job.change({ maintenancePending: false, reviewedCommit: 'b'.repeat(40) });
-    expect(await job.status()).toMatchObject({
-      delivery: { ready: true, reviewedCommit: 'b'.repeat(40) },
-    });
-    job.change({ manualRecovery: true });
-    expect(await job.status()).toMatchObject({
-      delivery: { ready: false, active: false, activity: 'manual-recovery' },
-    });
-    expect(job.sends()).toBe(2);
-  }
-);
-
-it.each([false, true])(
-  'repairs owned replay CI once with maintenance pending %s',
-  capabilityTests,
-  async (maintenancePending) => {
-    const job = await stagesFixture();
-    await job.start();
-    await job.status();
-    await job.status();
-    job.change({
-      prCommit: 'c'.repeat(40),
-      reviewedCommit: 'b'.repeat(40),
-      owningHeads: ['b'.repeat(40), 'd'.repeat(40)],
-      maintenancePending,
-      failed: true,
-    });
-    expect(await job.status()).toMatchObject({ delivery: { stage: 'babysitting', ready: false } });
-    expect(await Effect.runPromise(job.store.readStage(4))).toMatchObject({
-      commit: 'c'.repeat(40),
-      comparison: {
-        base: 'e'.repeat(40),
-        prBase: 'D',
-        previousHead: 'b'.repeat(40),
-        owningHeads: ['b'.repeat(40), 'd'.repeat(40)],
-      },
-    });
-    job.change({ accepted: false });
-    await job.status();
-    await job.status();
-    expect(job.sends()).toBe(3);
-  }
-);
-
-it(
-  'waits for replay writer ownership without consuming a repair delivery',
-  capabilityTests,
-  async () => {
-    const job = await stagesFixture();
-    await job.start();
-    await job.status();
-    await job.status();
-    job.change({
-      prCommit: 'c'.repeat(40),
-      reviewedCommit: 'b'.repeat(40),
-      maintenancePending: true,
-      failed: true,
-      repairAllowed: false,
-    });
-    await job.status();
-    await job.status();
-    expect(job.sends()).toBe(2);
-    job.change({ repairAllowed: true });
-    expect(await job.status()).toMatchObject({ delivery: { stage: 'babysitting', ready: false } });
-    expect(job.sends()).toBe(3);
-  }
-);
-
-it(
-  'keeps repaired replay maintenance incomplete through fresh review and publication',
-  capabilityTests,
-  async () => {
-    const job = await stagesFixture();
-    await job.start();
-    await job.status();
-    await job.status();
-    job.change({
-      prCommit: 'c'.repeat(40),
-      reviewedCommit: 'b'.repeat(40),
-      maintenancePending: true,
-      failed: true,
-    });
-    await job.status();
-    job.change({
-      commit: 'd'.repeat(40),
-      prCommit: 'd'.repeat(40),
-      failed: false,
-      repairAllowed: false,
-    });
-    expect(await job.status()).toMatchObject({ delivery: { stage: 'babysitting', ready: false } });
-    expect(job.sends()).toBe(3);
-    job.change({ repairAllowed: true });
-    expect(await job.status()).toMatchObject({ delivery: { stage: 'review', ready: false } });
-    expect(await Effect.runPromise(job.store.readStage(5))).toMatchObject({
-      commit: 'd'.repeat(40),
-      comparison: { base: 'e'.repeat(40), prBase: 'D' },
-    });
-    job.change({ repairAllowed: false });
-    expect(await job.status()).toMatchObject({ delivery: { stage: 'publication', ready: false } });
-    expect(await job.status()).toMatchObject({ delivery: { stage: 'ci', ready: false } });
-    job.change({ maintenancePending: false });
-    expect(await job.status()).toMatchObject({
-      delivery: { stage: 'ci', ready: true, reviewedCommit: 'b'.repeat(40) },
-    });
-  }
-);
-it(
   'repairs a retained ready replay when the old publication receipt no longer matches the owning worktree',
   capabilityTests,
   async () => {
@@ -1605,321 +1446,6 @@ it(
       ordinal: 4,
       previousRunId: 'run-3',
     });
-    expect(job.sends()).toBe(3);
-  }
-);
-
-it(
-  'retains review and publication authority after a replay repair correction',
-  capabilityTests,
-  async () => {
-    const job = await stagesFixture();
-    await job.start();
-    await job.status();
-    await job.status();
-    job.change({
-      prCommit: 'c'.repeat(40),
-      reviewedCommit: 'b'.repeat(40),
-      failed: true,
-      maintenancePending: true,
-    });
-    await job.status();
-    job.change({ commit: 'd'.repeat(40), prCommit: 'd'.repeat(40), failed: false });
-    expect(await job.status()).toMatchObject({ delivery: { stage: 'review', ready: false } });
-    job.change({ commit: 'f'.repeat(40), repairAllowed: false });
-    expect(await job.status()).toMatchObject({
-      delivery: { stage: 'review', ready: false, active: false },
-    });
-    await job.status();
-    expect(job.sends()).toBe(4);
-    job.change({ repairAllowed: true });
-    expect(await job.status()).toMatchObject({
-      delivery: { stage: 'publication', commit: 'f'.repeat(40), ready: false },
-    });
-    expect(job.repairs().at(-1)).toMatchObject({
-      head: 'd'.repeat(40),
-      repaired: 'f'.repeat(40),
-      authority: {
-        request: { stage: 'review', commit: 'd'.repeat(40) },
-        evidence: { commit: 'f'.repeat(40), accepted: true },
-      },
-    });
-    job.change({ prCommit: 'f'.repeat(40), repairAllowed: false });
-    expect(await job.status()).toMatchObject({
-      delivery: { stage: 'publication', ready: false, active: false },
-    });
-    await job.status();
-    expect(job.sends()).toBe(5);
-    job.change({ repairAllowed: true });
-    expect(await job.status()).toMatchObject({ delivery: { stage: 'ci', ready: false } });
-    expect(job.repairs().at(-1)).toMatchObject({
-      head: 'f'.repeat(40),
-      repaired: 'f'.repeat(40),
-      authority: {
-        request: {
-          stage: 'publication',
-          commit: 'f'.repeat(40),
-          comparison: { previousHead: 'd'.repeat(40) },
-        },
-        evidence: { commit: 'f'.repeat(40), accepted: true },
-      },
-    });
-    job.change({ maintenancePending: false });
-    expect(await job.status()).toMatchObject({
-      delivery: { ready: true, reviewedCommit: 'b'.repeat(40) },
-    });
-  }
-);
-
-it.each([false, true])(
-  'retries a pending reviewed publication only with its current writer claim: %s',
-  capabilityTests,
-  async (allowed) => {
-    const job = await stagesFixture();
-    await job.start();
-    await job.status();
-    await job.status();
-    job.change({
-      prCommit: 'c'.repeat(40),
-      reviewedCommit: 'b'.repeat(40),
-      failed: true,
-      maintenancePending: true,
-    });
-    await job.status();
-    job.change({ commit: 'd'.repeat(40), prCommit: 'd'.repeat(40), failed: false });
-    await job.status();
-    job.change({ commit: 'f'.repeat(40) });
-    expect(await job.status()).toMatchObject({ delivery: { stage: 'publication' } });
-    job.change({
-      accepted: false,
-      status: 'interrupted',
-      publicationRetryAllowed: allowed,
-    });
-    const before = await job.status();
-    if (before.kind !== 'job') throw new Error('Missing retained job');
-    expect(Boolean(before.resume)).toBe(allowed);
-    expect(job.publicationRetries().at(-1)).toMatchObject({
-      request: {
-        stage: 'publication',
-        commit: 'f'.repeat(40),
-        comparison: { previousHead: 'd'.repeat(40) },
-      },
-      evidence: { accepted: false, commit: 'f'.repeat(40) },
-    });
-    if (allowed) {
-      if (!before.resume) throw new Error('Missing retry');
-      const sends = job.sends();
-      const command = { jobId: before.intent.id, ...before.resume };
-      expect(await job.resume(command)).toMatchObject({
-        delivery: { stage: 'publication', ready: false },
-      });
-      expect(job.sends()).toBe(sends + 1);
-      expect(await job.resume(command)).toEqual({ kind: 'rejected' });
-    }
-  }
-);
-
-it.each(['status', 'tick'] as const)(
-  'reacquires a deferred replay continuation slot through scheduler %s',
-  capabilityTests,
-  async (method) => {
-    let authorize: ContinuationAdmission['authorize'] = () => Effect.succeed(false);
-    const job = await stagesFixture({ authorize: (issue, receipt) => authorize(issue, receipt) });
-    await job.start();
-    await job.status();
-    await job.status();
-    job.change({
-      prCommit: 'c'.repeat(40),
-      reviewedCommit: 'b'.repeat(40),
-      maintenancePending: true,
-      failed: true,
-    });
-    await job.status();
-    job.change({
-      commit: 'd'.repeat(40),
-      prCommit: 'd'.repeat(40),
-      failed: false,
-      repairAllowed: false,
-    });
-    expect(await job.status()).toMatchObject({ delivery: { active: false, stage: 'babysitting' } });
-    const schedule = controlledScheduleStore();
-    await Effect.runPromise(
-      schedule.save({
-        revision: 0,
-        concurrency: 1,
-        allowance: 2,
-        paused: true,
-        admissions: [
-          { issue: 577, base: 'a'.repeat(40), context: '' },
-          { issue: 99, base: 'a'.repeat(40), context: '' },
-        ],
-      })
-    );
-    const own = await job.status();
-    if (own.kind !== 'job') throw new Error('Missing job');
-    let occupied = true;
-    const runtime = ManagedRuntime.make(
-      SchedulerLive.pipe(
-        Layer.provide(controlledPlanningSafetyLayer),
-        Layer.provide(Layer.succeed(Time, { now: () => Effect.succeed(0) })),
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(ScheduleStore, schedule),
-            Layer.succeed(JobPool, {
-              job: (issue) =>
-                Effect.succeed(
-                  issue === 577
-                    ? {
-                        retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-                        readPublication: () => Effect.succeed(undefined),
-                        status: () =>
-                          Effect.promise(async () => {
-                            const value = await job.status();
-                            if (value.kind !== 'job' && value.kind !== 'empty')
-                              throw new Error('Unexpected status');
-                            return value;
-                          }),
-                        start: () => Effect.die('No new admission'),
-                        resume: () => Effect.succeed({ kind: 'rejected' as const }),
-                        cancel: () => Effect.succeed({ kind: 'rejected' as const }),
-                      }
-                    : {
-                        retry: () => Effect.die('Unexpected fresh retry in this fixture'),
-                        readPublication: () => Effect.succeed(undefined),
-                        status: () =>
-                          Effect.succeed({
-                            ...own,
-                            intent: { ...own.intent, issue: 99, id: 'other' },
-                            delivery: {
-                              stage: 'implementation' as const,
-                              commit: 'a'.repeat(40),
-                              ready: !occupied,
-                              landed: false,
-                              active: occupied,
-                            },
-                          }),
-                        start: () => Effect.die('No launch'),
-                        resume: () => Effect.succeed({ kind: 'rejected' as const }),
-                        cancel: () => Effect.succeed({ kind: 'rejected' as const }),
-                      }
-                ),
-            }),
-            Layer.succeed(Issues, {
-              inspect: () => Effect.die('No issue admission'),
-              pullRequest: () => Effect.die('No PR admission'),
-            }),
-            Layer.succeed(Plan, {
-              verification: () => Effect.succeed(null),
-              preview: () => Effect.die('Paused: no planning'),
-            }),
-            Layer.succeed(PlanningSource, {
-              verify: () => Effect.die('Paused: no verification'),
-              read: () => Effect.die('Paused: no discovery'),
-            })
-          )
-        )
-      )
-    );
-    try {
-      const scheduler = await runtime.runPromise(Scheduler);
-      authorize = (issue, receipt) =>
-        scheduler.authorizeRecovery(issue, receipt).pipe(
-          Effect.tap((allowed) =>
-            Effect.gen(function* () {
-              if (!allowed) return;
-              const state = yield* schedule.read();
-              expect(state.resuming).toContainEqual(
-                expect.objectContaining({ issue, index: receipt.index, run: receipt.run })
-              );
-            })
-          )
-        );
-      job.change({ repairAllowed: true, runningAfterSend: true });
-      const observe = () =>
-        runtime.runPromise(
-          method === 'status' ? scheduler.status() : scheduler.tick('a'.repeat(40))
-        );
-      await observe();
-      await observe();
-      expect(job.sends()).toBe(3);
-      expect(await Effect.runPromise(job.store.readStage(5))).toBeNull();
-      occupied = false;
-      const configured = authorize;
-      // Keep the observed job deferred while directly testing invalid authority
-      // against otherwise free scheduler capacity.
-      authorize = () => Effect.succeed(false);
-      const receipt = { threadId: 'thread', index: 4, run: { id: 'run-4', ordinal: 4 } };
-      expect(await runtime.runPromise(scheduler.authorizeRecovery(999, receipt))).toBe(false);
-      expect(
-        await runtime.runPromise(
-          scheduler.authorizeRecovery(577, { ...receipt, threadId: 'other' })
-        )
-      ).toBe(false);
-      expect(
-        await runtime.runPromise(
-          scheduler.authorizeRecovery(577, { ...receipt, run: { id: 'stale', ordinal: 4 } })
-        )
-      ).toBe(false);
-      expect(
-        await runtime.runPromise(
-          scheduler.authorizeRecovery(577, { ...receipt, run: { id: 'wrong-owner', ordinal: 3 } })
-        )
-      ).toBe(false);
-      expect((await Effect.runPromise(schedule.read())).resuming ?? []).toEqual([]);
-      expect(job.sends()).toBe(3);
-      authorize = configured;
-      await observe();
-      expect(job.sends()).toBe(4);
-      expect(await Effect.runPromise(job.store.readStage(5))).toMatchObject({
-        stage: 'review',
-        commit: 'd'.repeat(40),
-        previousRunId: 'run-4',
-      });
-      job.change({ accepted: false });
-      await observe();
-      await observe();
-      expect(job.sends()).toBe(4);
-      expect((await Effect.runPromise(schedule.read())).admissions).toHaveLength(2);
-    } finally {
-      await runtime.dispose();
-    }
-  }
-);
-
-it(
-  'keeps a questioned replay receipt inactive without requesting continuation capacity',
-  capabilityTests,
-  async () => {
-    let requests = 0;
-    const job = await stagesFixture({
-      authorize: () =>
-        Effect.sync(() => {
-          requests++;
-          return true;
-        }),
-    });
-    await job.start();
-    await job.status();
-    await job.status();
-    job.change({
-      prCommit: 'c'.repeat(40),
-      reviewedCommit: 'b'.repeat(40),
-      maintenancePending: true,
-      failed: true,
-    });
-    await job.status();
-    job.change({
-      commit: 'd'.repeat(40),
-      prCommit: 'd'.repeat(40),
-      failed: false,
-      repairAllowed: false,
-    });
-    await job.status();
-    job.change({ repairAllowed: true, question: { id: 'hold', text: 'Operator answer required' } });
-    expect(await job.status()).toMatchObject({
-      delivery: { active: false, activity: 'awaiting-answer', stage: 'babysitting' },
-    });
-    expect(requests).toBe(0);
     expect(job.sends()).toBe(3);
   }
 );
@@ -2139,9 +1665,7 @@ it.each(['publication', 'babysitting'] as const)(
     expect(await job.resume(command)).toEqual({ kind: 'rejected' });
     job.change({ ambiguous: false, manualRecovery: true });
     expect(await job.resume(command)).toEqual({ kind: 'rejected' });
-    job.change({ manualRecovery: false, maintenancePending: true });
-    expect(await job.resume(command)).toEqual({ kind: 'rejected' });
-    job.change({ maintenancePending: false, loseSend: true });
+    job.change({ manualRecovery: false, loseSend: true });
     await expect(job.resume(command)).rejects.toMatchObject({ _tag: 'Unavailable' });
     job.change({ loseSend: false });
     expect(await job.status()).toMatchObject({ resume: undefined, delivery: { ready: false } });
@@ -2380,24 +1904,6 @@ it(
     const repair = await job.status();
     expect(repair.kind === 'job' && repair.delivery?.waitStartedAt).toBeUndefined();
     expect(repair.kind === 'job' && repair.delivery?.pr).toBeUndefined();
-  }
-);
-
-it(
-  'observes factory-owned maintenance comparisons without borrowing the old comparison start',
-  capabilityTests,
-  async () => {
-    const job = await stagesFixture();
-    await job.start();
-    await job.status();
-    job.change({ pending: true });
-    await job.status();
-    job.change({ prCommit: 'c'.repeat(40), maintenancePending: true });
-    const current = await job.status();
-    expect(current).toMatchObject({
-      delivery: { stage: 'ci', activity: 'waiting-for-ci', commit: 'c'.repeat(40) },
-    });
-    expect(current.kind === 'job' && current.delivery?.waitStartedAt).toBeUndefined();
   }
 );
 

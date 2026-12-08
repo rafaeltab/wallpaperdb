@@ -33,8 +33,6 @@ function explicitBaseProblem(
 ) {
   if (
     issue.blockersReady &&
-    !issue.joinRequired &&
-    !issue.recovery?.question &&
     issue.selectionBase &&
     issue.prerequisite &&
     matchesImplementationBase(expected, issue.prerequisite, issue.selectionBase)
@@ -44,7 +42,7 @@ function explicitBaseProblem(
 }
 
 function prerequisiteProblem(issue: InspectedIssue) {
-  return (issue.blockersReady || issue.joinRequired) && !issue.recovery?.question
+  return issue.blockersReady
     ? undefined
     : (issue.blockedReason ??
         'Included code or explicit prerequisites are not verified and executable');
@@ -96,7 +94,6 @@ export function githubPlanning(
           ...(prerequisites
             ? yield* contextualPromise({
                 try: (signal) => runInContext(prerequisites, signal),
-                defaultRecoveryAdmission: config.admitRecovery,
                 catch: (cause) => new Unavailable({ operation: 'planning-code-context', cause }),
               })
             : []),
@@ -218,9 +215,7 @@ export function githubPlanning(
               return {
                 ...issue,
                 blockersReady: readiness.blockersReady,
-                joinRequired: readiness.joinRequired,
                 blockedReason: readiness.blockedReason,
-                recovery: readiness.recovery,
                 prerequisite: readiness.prerequisite,
                 prerequisiteEvidence: JSON.stringify(
                   config.prerequisites.filter((p) => issue.blockers.includes(p.issue))

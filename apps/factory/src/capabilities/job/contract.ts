@@ -17,19 +17,6 @@ export interface RunOrder {
 export type ObservedRun = RunOrder & {
   readonly startedAt?: number;
 };
-export interface ContinuationReceipt {
-  readonly threadId: string;
-  readonly index: number;
-  readonly run: { readonly id: string; readonly ordinal: number };
-}
-/** Reserve capacity for the successor of an accepted, completed replay stage.
- * Configured scheduling retains the claim before any successor delivery. */
-export interface ContinuationAdmission {
-  authorize(issue: number, receipt: ContinuationReceipt): Effect.Effect<boolean, Unavailable>;
-}
-export const ContinuationAdmission = Context.Service<ContinuationAdmission>(
-  'wallpaperdb.factory.ContinuationAdmission'
-);
 /** T3 provider instances the factory can launch. */
 export type ExecutionProvider = 'codex' | 'claudeAgent';
 export interface ExecutionSettings {
@@ -254,39 +241,6 @@ export interface Control {
   };
 }
 export const JobStore = Context.Service<JobStore>('wallpaperdb.factory.JobStore');
-export interface RecoveryStatus {
-  /** First actual processing of this PR in the retained restack operation. */
-  readonly startedAt?: number;
-  readonly phase?:
-    | 'resolving'
-    | 'reviewing'
-    | 'verifying'
-    | 'publishing'
-    | 'manual-recovery'
-    | 'waiting-capacity'
-    | 'awaiting-answer'
-    | 'complete';
-  readonly issue: number;
-  readonly pr: string;
-  readonly progress: string;
-  /** Observation of the expected recovery worker; omitted for unlaunched/manual work. */
-  readonly bindingAvailable?: boolean;
-  readonly active?: boolean;
-  readonly classification?: 'SIMPLE' | 'COMPLEX';
-  readonly threadId?: string;
-  readonly question?: string;
-  readonly questionStartedAt?: number;
-  readonly questionId?: string;
-  /** Reporting-only retained answer while the owning binding is unavailable. */
-  readonly answerWait?: { readonly id: string; readonly text: string; readonly startedAt?: number };
-}
-/** Scheduler authorization without a new issue admission. Recovery callers retain
- * their journal reservation; a validated completed-stage receipt instead asks
- * the scheduler to reserve that job's continuation before successor delivery. */
-export type RecoveryAdmission = (
-  issue: number,
-  continuation?: ContinuationReceipt
-) => Effect.Effect<boolean, Unavailable>;
 export type ObserveAdmission = (
   admission: Start,
   read: Effect.Effect<Status, Unavailable>
@@ -314,44 +268,6 @@ export interface Issues {
     intent: Intent,
     dependencies: readonly string[]
   ): Effect.Effect<boolean, Unavailable>;
-  /** Verify a terminal publication against its retained reviewed correction and
-   * reacquire that generation's writer claim. Never publishes or grants readiness. */
-  claimPublicationRetry?(
-    intent: Intent,
-    request: StageRequest,
-    evidence: StageEvidence
-  ): Effect.Effect<boolean, Unavailable>;
-  /** Coordinate a known replay repair with the publication journal. Review/publication
-   * authority is supplied only after validating the current clean owning-stage receipt.
-   * Review may reserve an unpublished correction; publication must confirm the exact head. */
-  repairReplay?(
-    intent: Intent,
-    head: string,
-    repaired?: string,
-    authority?: { readonly request: StageRequest; readonly evidence: StageEvidence },
-    failingNames?: readonly string[]
-  ): Effect.Effect<boolean, Unavailable>;
-  /** Observe recovery state and durably retain known adverse publication changes
-   * before later maintenance. Restoration or verified landing is observed before clearing them. */
-  recoveries?(): Effect.Effect<readonly RecoveryStatus[], Unavailable>;
-  /** Local reporting facts only; never used for capacity or execution authority. */
-  restackActivities?(): Effect.Effect<readonly RecoveryStatus[], Unavailable>;
-  /** Resume durable join and maintenance operations. Admission authorizes resumed review. */
-  reconcile?(admitRecovery?: RecoveryAdmission): Effect.Effect<void, Unavailable>;
-  /** Check whether retained work still owes a branch publication.
-   * Retain observed completion before allowing a newer comparison to publish. */
-  retainedPublicationPending?(branches: readonly string[]): Effect.Effect<boolean, Unavailable>;
-  /** Prepare the exact included verified code, or legacy explicit prerequisites when absent.
-   * Retain the selected default root through leased, writer-coordinated replay.
-   * No child admission; inspect remains blocked until CI and metadata agree. */
-  prepare?(
-    issue: number,
-    admitRecovery?: RecoveryAdmission,
-    candidate?: {
-      readonly includeCodeFromIssues: readonly number[];
-      readonly selectionBase?: string;
-    }
-  ): Effect.Effect<void, Unavailable>;
   /** Observe the bound publication and retain known adverse observations locally.
    * External refs and PR metadata are read-only at this boundary. */
   pullRequest(
@@ -364,8 +280,8 @@ export interface Issues {
   /** Verify external state without changing the PR or its refs. Retain observed CI failures locally.
    * An explicit inclusion list is authoritative for new work:
    * anchor it at the retained selectionBase or freshly fetched origin/main and return
-   * that root for durable preparation. A supplied final base must pass current proof
-   * and target checks. Without inclusions, retain legacy operator-pin semantics. */
+   * that root. A supplied final base must pass current proof and target checks.
+   * Without inclusions, use the configured operator pin. */
   inspect(
     issue: number,
     candidate?: {
@@ -392,16 +308,7 @@ export interface Issues {
       /** Verified that the requested comparison no longer satisfies required code or target. */
       comparisonInvalid?: true;
       selectionBase?: string;
-      joinRequired?: boolean;
-      recovery?: {
-        readonly progress: string;
-        readonly active?: boolean;
-        readonly classification?: 'SIMPLE' | 'COMPLEX';
-        readonly threadId?: string;
-        readonly question?: string;
-        readonly questionStartedAt?: number;
-        readonly questionId?: string;
-      };
+
       blockedReason?: string;
       url: string;
       title?: string;
@@ -434,7 +341,7 @@ export interface Execution {
   launch(
     intent: Intent
   ): Effect.Effect<{ kind: 'submitted'; threadId?: string } | { kind: 'uncertain' }, Unavailable>;
-  /** A persisted owned replay stage may bind exact historical heads and repairs of its current commit. */
+  /** A bound repair stage observes from its accepted comparison base. */
   observe(intent: Intent, repair?: StageRequest): Effect.Effect<Observation, Unavailable>;
 }
 export const Execution = Context.Service<Execution>('wallpaperdb.factory.Execution');
@@ -527,12 +434,6 @@ export interface StageRequest {
   readonly receiptProtocol?: 'delivery-v1';
   /** Original verified recovery stage authorizing this manually started continuation. */
   readonly repairOrigin?: number;
-  readonly comparison?: {
-    readonly base: string;
-    readonly prBase: string;
-    readonly previousHead: string;
-    readonly owningHeads?: readonly string[];
-  };
   readonly index: number;
   /** Earliest successor ordinal, or actual observed ordinal for adopted/CI stages.
    * This retained ordering boundary is never an exact completion target. */
@@ -603,13 +504,11 @@ export type PullRequestObservation =
       readonly number?: number;
       readonly url: string;
       readonly commit: string;
-      /** Original accepted/reviewed commit of a durable issue-only replay. Current CI and maintenance still gate readiness. */
+      /** Original accepted/reviewed commit of a managed rebase. Current CI still gates readiness. */
       readonly reviewedCommit?: string;
       readonly previousHead?: string;
       /** CI on this comparison is handled by the explicit action plan. */
       readonly managedRebase?: true;
-      /** Exact previously verified issue-only heads, not arbitrary ancestors. */
-      readonly owningHeads?: readonly string[];
       readonly parent?: string;
       readonly base?: string;
       /** Current provider mergeability for this exact PR head and target branch. Reporting only. */
@@ -626,10 +525,6 @@ export type PullRequestObservation =
       readonly lifecycle?: string;
       /** Explicit closure or external divergence. Never grants readiness. */
       readonly manualRecovery?: boolean;
-      /** Expected maintenance from durable publication/operation evidence,
-       * awaiting its own CI/metadata verification.
-       * Mutually exclusive with manualRecovery; retains active capacity. */
-      readonly maintenancePending?: boolean;
     };
 export interface Delivery {
   readonly ciRepair?: boolean;

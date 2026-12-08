@@ -19,12 +19,6 @@ export {
   scheduleSchema,
   plannerSchema,
 } from './record-schemas.js';
-export {
-  joinBoundarySchema,
-  journalLayer,
-  journalLanding,
-  journalIntent,
-} from './record-schemas.js';
 export { journalGroup } from './record-schemas.js';
 export { records } from './schema.js';
 

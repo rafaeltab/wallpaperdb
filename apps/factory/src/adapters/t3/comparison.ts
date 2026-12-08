@@ -14,7 +14,6 @@ export async function verifiedComparison(
   expected: Intent,
   reported: string,
   head: string,
-  exact: boolean,
   signal?: AbortSignal
 ): Promise<boolean> {
   const git = async (args: string[]) => (await command('git', args, worktree, signal)).trim();
@@ -44,9 +43,9 @@ export async function verifiedComparison(
     if (await git(['rev-list', '--merges', `${reported}..${head}`])) return false;
     return unchanged || Boolean(await git(['diff', '--name-only', reported, head]));
   };
-  if (!/^[a-f0-9]{40}$/.test(reported) || (exact && !unchanged)) return false;
+  if (!/^[a-f0-9]{40}$/.test(reported)) return false;
   if (!(await verifyReportedCommit())) return false;
-  if (exact || (original.prBase ?? 'main') !== 'main') return unchanged;
+  if ((original.prBase ?? 'main') !== 'main') return unchanged;
   if (!(await git(['remote'])).split('\n').includes('origin')) return unchanged;
   const localMain = (await git(['ls-remote', '--heads', 'origin', 'refs/heads/main'])).split(
     /\s/

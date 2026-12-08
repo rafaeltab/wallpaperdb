@@ -519,28 +519,10 @@ it.each([
   { active: true, landed: true, mismatch: false, question: false, recovery: false, visible: true },
   { active: false, landed: true, mismatch: false, question: true, recovery: false, visible: false },
   { active: false, landed: true, mismatch: false, question: false, recovery: true, visible: false },
-  {
-    active: false,
-    landed: true,
-    mismatch: false,
-    question: false,
-    recovery: false,
-    maintenanceActive: true,
-    visible: true,
-  },
-  {
-    active: false,
-    landed: true,
-    mismatch: false,
-    question: false,
-    recovery: false,
-    maintenanceActive: false,
-    visible: false,
-  },
 ])(
   'retires only inactive verified landed items despite retained OPEN metadata: %j',
   drivingAdapterUnitTests,
-  async ({ active, landed, mismatch, question, recovery, maintenanceActive, visible }) => {
+  async ({ active, landed, mismatch, question, recovery, visible }) => {
     const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
     const pull = pullObservation(2);
     const input = { ...parkedSnapshot(pull, true) };
@@ -571,17 +553,6 @@ it.each([
       },
     ];
     input.localWork = [];
-    if (maintenanceActive !== undefined) {
-      input.recoveries = [
-        {
-          issue: source.intent.issue,
-          pr: pull.url,
-          progress: 'Independent maintenance',
-          active: maintenanceActive,
-          phase: maintenanceActive ? 'resolving' : 'manual-recovery',
-        },
-      ];
-    }
     if (active) {
       input.state = {
         ...input.state,
@@ -638,10 +609,7 @@ it.each([
     await board.publish(input);
     expect(!!board.snapshot().entities.items['item:pr:rafaeltab/wallpaperdb/2']).toBe(visible);
     expect(Object.keys(board.snapshot().entities.jobs)).toHaveLength(active ? 2 : 1);
-    if (landed)
-      expect(board.snapshot().meta.factory.concurrency.occupied).toBe(
-        active || maintenanceActive ? 1 : 0
-      );
+    if (landed) expect(board.snapshot().meta.factory.concurrency.occupied).toBe(active ? 1 : 0);
     expect(
       board.snapshot().entities.pullRequests['pr:rafaeltab/wallpaperdb/2'].metadata
     ).toMatchObject({ value: { state: 'open' } });
@@ -1048,20 +1016,8 @@ it.each(['controlled', 'sqlite'] as const)(
         (await first.app.inject({ method: 'POST', url: '/api/v2/commands', payload: request }))
           .statusCode
       ).toBe(202);
-      await first.board.publish({
-        ...input,
-        recoveries: [
-          {
-            issue: 2,
-            pr: 'https://github.com/rafaeltab/wallpaperdb/pull/2',
-            active: true,
-            phase: 'resolving',
-            progress: 'Controlled prerequisite repair',
-          },
-        ],
-      });
+      await first.board.publish({ ...input, state: { ...input.state, paused: true } });
       const busy = (await first.app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
-      expect(busy.meta.factory.concurrency.occupied).toBe(1);
       expect(busy.entities.actions[action.id].availability.state).toBe('disabled');
       await first.board.execute();
       const rejected = (await first.app.inject(`/api/v2/commands/${request.commandId}`)).json();
@@ -3069,118 +3025,95 @@ it(
   }
 );
 
-it(
-  'counts parked questions and manual recovery once, keeps automatic recovery out of attention and omits private paths',
-  drivingAdapterUnitTests,
-  async () => {
-    const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
-    const intent = {
-      id: 'owner-1',
-      issue: 1,
-      issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/1',
-      base: 'b'.repeat(40),
-      context: 'private prompt',
-      branch: 'private-branch',
-      createdAt: 1000,
-      expectedStage: 'implementation' as const,
-    };
-    const input: ScheduleSnapshot = {
-      ...initial,
-      state: { ...initial.state, admissions: [{ issue: 1, base: intent.base, context: '' }] },
-      jobs: [
-        {
-          kind: 'job',
-          intent,
-          elapsedMs: 100,
-          execution: {
-            kind: 'found',
-            threadId: 't1',
-            status: 'waiting',
-            worktree: '/private/worktree',
-            branch: 'private-branch',
-            model: 'gpt-6.1-sol',
-          },
-          delivery: {
-            stage: 'implementation',
-            commit: intent.base,
-            ready: false,
-            landed: false,
-            active: false,
-            question: { id: 'q1', text: 'Choose a behavior' },
-          },
+it('counts parked questions once and omits private paths', drivingAdapterUnitTests, async () => {
+  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const intent = {
+    id: 'owner-1',
+    issue: 1,
+    issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/1',
+    base: 'b'.repeat(40),
+    context: 'private prompt',
+    branch: 'private-branch',
+    createdAt: 1000,
+    expectedStage: 'implementation' as const,
+  };
+  const input: ScheduleSnapshot = {
+    ...initial,
+    state: { ...initial.state, admissions: [{ issue: 1, base: intent.base, context: '' }] },
+    jobs: [
+      {
+        kind: 'job',
+        intent,
+        elapsedMs: 100,
+        execution: {
+          kind: 'found',
+          threadId: 't1',
+          status: 'waiting',
+          worktree: '/private/worktree',
+          branch: 'private-branch',
+          model: 'gpt-6.1-sol',
         },
-      ],
-      localWork: [
-        {
-          intent,
-          control: {
-            revision: 0,
-            cancelled: false,
-            claimed: [],
-            parked: { index: 0, question: { id: 'q1', text: 'Choose a behavior' } },
-          },
-        },
-      ],
-      observations: {
-        state: 'current',
-        stale: false,
-        observedAt: 2000,
-        facts: {
-          issues: [issueObservation(1)],
-          pullRequests: [pullObservation(42), pullObservation(43)],
+        delivery: {
+          stage: 'implementation',
+          commit: intent.base,
+          ready: false,
+          landed: false,
+          active: false,
+          question: { id: 'q1', text: 'Choose a behavior' },
         },
       },
-      recoveries: [
-        {
-          issue: 2,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-          progress: 'Conflict at /private/worktree',
-          active: true,
-          phase: 'resolving',
+    ],
+    localWork: [
+      {
+        intent,
+        control: {
+          revision: 0,
+          cancelled: false,
+          claimed: [],
+          parked: { index: 0, question: { id: 'q1', text: 'Choose a behavior' } },
         },
-        {
-          issue: 3,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/43',
-          progress: 'Reconcile /private/worktree',
-          active: false,
-          phase: 'manual-recovery',
-        },
-      ],
-    };
-    const board = await liveBoard({ scopeId: 'test', initial: input });
-    const app = factoryServer(board);
-    try {
-      const response = await app.inject('/api/v2/board');
-      const snapshot = response.json<FactoryV2Snapshot>();
-      expect(
-        Object.values(snapshot.entities.items).filter((i) => i.attention.state === 'required')
-      ).toHaveLength(2);
-      expect(snapshot.entities.items['item:pr:rafaeltab/wallpaperdb/42'].attention.state).toBe(
-        'none'
-      );
-      expect(snapshot.meta.factory).toMatchObject({
-        concurrency: { occupied: 1 },
-        admission: { consumed: 1 },
-      });
-      expect(response.body).not.toContain('/private/worktree');
-      expect(response.body).not.toContain('private prompt');
-      const card = Object.values(snapshot.entities.items).find(
-        (i) => i.status.code === 'awaiting-answer'
-      );
-      if (!card) throw new Error('Parked card absent');
-      expect(
-        (
-          await app.inject({
-            url: `/api/v2/items/${encodeURIComponent(card.id)}`,
-            headers: { 'if-match': `"${card.version}"` },
-          })
-        ).json()
-      ).toMatchObject({ questions: [{ id: 'q1', text: 'Choose a behavior' }] });
-    } finally {
-      await app.close();
-    }
+      },
+    ],
+    observations: {
+      state: 'current',
+      stale: false,
+      observedAt: 2000,
+      facts: {
+        issues: [issueObservation(1)],
+        pullRequests: [pullObservation(42), pullObservation(43)],
+      },
+    },
+  };
+  const board = await liveBoard({ scopeId: 'test', initial: input });
+  const app = factoryServer(board);
+  try {
+    const response = await app.inject('/api/v2/board');
+    const snapshot = response.json<FactoryV2Snapshot>();
+    expect(
+      Object.values(snapshot.entities.items).filter((i) => i.attention.state === 'required')
+    ).toHaveLength(1);
+    expect(snapshot.meta.factory).toMatchObject({
+      concurrency: { occupied: 0 },
+      admission: { consumed: 1 },
+    });
+    expect(response.body).not.toContain('/private/worktree');
+    expect(response.body).not.toContain('private prompt');
+    const card = Object.values(snapshot.entities.items).find(
+      (i) => i.status.code === 'awaiting-answer'
+    );
+    if (!card) throw new Error('Parked card absent');
+    expect(
+      (
+        await app.inject({
+          url: `/api/v2/items/${encodeURIComponent(card.id)}`,
+          headers: { 'if-match': `"${card.version}"` },
+        })
+      ).json()
+    ).toMatchObject({ questions: [{ id: 'q1', text: 'Choose a behavior' }] });
+  } finally {
+    await app.close();
   }
-);
+});
 
 function configureCommand(board: Board) {
   const action = Object.values(board.snapshot().entities.actions).find(
@@ -3660,56 +3593,37 @@ it(
   }
 );
 
-it(
-  'clears a cancelled job question from attention while retaining independent recovery obligations',
-  drivingAdapterUnitTests,
-  async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
-    const input = parkedSnapshot(pullObservation(42, { linkedIssues: [1] }), true);
-    const board = await liveBoard({ scopeId: 'test', initial: input });
-    const app = factoryServer(board);
-    const itemId = 'item:pr:rafaeltab/wallpaperdb/42';
-    try {
-      expect(
-        (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities.items[itemId]
-      ).toMatchObject({ status: { code: 'awaiting-answer' }, attention: { state: 'required' } });
-      const cancelled = {
-        ...input,
-        localWork: input.localWork.map((work) => ({
-          ...work,
-          control: { ...work.control, cancelled: true },
-        })),
-      };
-      await board.publish(cancelled);
-      const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
-      expect(snapshot.entities.jobs['job:rafaeltab/wallpaperdb/1']).toMatchObject({
-        cancelled: true,
-        question: { id: 'q1' },
-      });
-      expect(snapshot.entities.items[itemId]).toMatchObject({
-        status: { code: 'cancelled' },
-        attention: { state: 'none' },
-      });
-      await board.publish({
-        ...cancelled,
-        recoveries: [
-          {
-            issue: 2,
-            pr: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-            progress: 'Independent recovery',
-            active: false,
-            phase: 'manual-recovery',
-          },
-        ],
-      });
-      expect(
-        (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities.items[itemId]
-      ).toMatchObject({ status: { code: 'manual-recovery' }, attention: { state: 'required' } });
-    } finally {
-      await app.close();
-    }
+it('clears a cancelled job question from attention', drivingAdapterUnitTests, async () => {
+  const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
+  const input = parkedSnapshot(pullObservation(42, { linkedIssues: [1] }), true);
+  const board = await liveBoard({ scopeId: 'test', initial: input });
+  const app = factoryServer(board);
+  const itemId = 'item:pr:rafaeltab/wallpaperdb/42';
+  try {
+    expect(
+      (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities.items[itemId]
+    ).toMatchObject({ status: { code: 'awaiting-answer' }, attention: { state: 'required' } });
+    const cancelled = {
+      ...input,
+      localWork: input.localWork.map((work) => ({
+        ...work,
+        control: { ...work.control, cancelled: true },
+      })),
+    };
+    await board.publish(cancelled);
+    const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+    expect(snapshot.entities.jobs['job:rafaeltab/wallpaperdb/1']).toMatchObject({
+      cancelled: true,
+      question: { id: 'q1' },
+    });
+    expect(snapshot.entities.items[itemId]).toMatchObject({
+      status: { code: 'cancelled' },
+      attention: { state: 'none' },
+    });
+  } finally {
+    await app.close();
   }
-);
+});
 
 it(
   'shows an unbound parked job alongside another PR associated with its issue',
@@ -3732,57 +3646,6 @@ it(
           i.jobIds.includes('job:rafaeltab/wallpaperdb/1')
         )
       ).toHaveLength(1);
-    } finally {
-      await app.close();
-    }
-  }
-);
-
-it(
-  'keeps attention unknown for historical recovery without structured progress',
-  drivingAdapterUnitTests,
-  async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
-    const input: ScheduleSnapshot = {
-      ...initial,
-      observations: {
-        state: 'current',
-        stale: false,
-        observedAt: 2000,
-        facts: { issues: [], pullRequests: [pullObservation(42)] },
-      },
-      recoveries: [
-        {
-          issue: 1,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/42',
-          progress: 'Retained historical recovery',
-          active: false,
-        },
-      ],
-    };
-    const board = await liveBoard({ scopeId: 'test', initial: input });
-    const app = factoryServer(board);
-    try {
-      expect(
-        (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities.items[
-          'item:pr:rafaeltab/wallpaperdb/42'
-        ]
-      ).toMatchObject({
-        status: { code: 'unknown', active: false },
-        attention: { state: 'unknown' },
-      });
-      await board.publish({
-        ...input,
-        recoveries: input.recoveries?.map((r) => ({ ...r, active: true, phase: 'resolving' })),
-      });
-      expect(
-        (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().entities.items[
-          'item:pr:rafaeltab/wallpaperdb/42'
-        ]
-      ).toMatchObject({
-        status: { code: 'restacking', active: true },
-        attention: { state: 'none' },
-      });
     } finally {
       await app.close();
     }
@@ -5446,7 +5309,7 @@ it.each(['found', 'unverified'] as const)(
   }
 );
 
-it.each(['answer', 'ci', 'restack', 'queued-restack', 'resume'] as const)(
+it.each(['answer', 'ci', 'resume'] as const)(
   'keeps known managed %s lifecycles covered',
   drivingAdapterUnitTests,
   async (scenario) => {
@@ -5474,19 +5337,6 @@ it.each(['answer', 'ci', 'restack', 'queued-restack', 'resume'] as const)(
           },
         ],
       };
-    } else if (scenario === 'restack' || scenario === 'queued-restack') {
-      current = { ...current, state: { ...current.state, admissions: [], recovering: [1] } };
-      current = { ...current, jobs: [] };
-      current.localWork = [];
-      current.restackActivities = [
-        {
-          issue: 1,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/2',
-          progress: 'Known restack',
-          phase: scenario === 'restack' ? 'resolving' : 'waiting-capacity',
-          active: scenario === 'restack',
-        },
-      ];
     } else if (scenario === 'resume') {
       current = { ...current, state: { ...current.state, resuming: [{ issue: 1, index: 0 }] } };
       current.reconciliation = [
@@ -6712,98 +6562,6 @@ it(
   }
 );
 
-it(
-  'projects an inactive manual recovery question until the recovery completes',
-  capabilityTests,
-  async () => {
-    const { pullObservation } = await import('./fixtures/v2.js');
-    const recovery = {
-      issue: 1,
-      pr: 'https://github.com/rafaeltab/wallpaperdb/pull/2',
-      phase: 'manual-recovery',
-      classification: 'COMPLEX',
-      active: false,
-      question: 'Approve recovery?',
-      questionId: 'recovery-question',
-      progress: 'Operator response needed',
-    } as const;
-    const input: ScheduleSnapshot = {
-      ...initial,
-      observations: {
-        state: 'current',
-        stale: false,
-        observedAt: 1000,
-        facts: { issues: [], pullRequests: [pullObservation(2)] },
-      },
-      recoveries: [recovery],
-    };
-    const board = await boardCapability({ scopeId: 'inactive-recovery-question', initial: input });
-    const id = 'maintenance:1/2';
-
-    expect(board.snapshot().entities.maintenance[id]).toMatchObject({
-      pullRequestId: 'pr:rafaeltab/wallpaperdb/2',
-      phase: 'manual-recovery',
-      resolution: 'complex',
-      progress: 'Awaiting an answer in the recovery thread.',
-      occupiesCapacity: false,
-    });
-    await Effect.runPromise(
-      board.publish({ ...input, recoveries: [{ ...recovery, phase: 'complete' }] })
-    );
-    expect(board.snapshot().entities.maintenance[id]).toBeUndefined();
-  }
-);
-
-it(
-  'exposes simultaneous job and recovery answer waits with their own timestamps through HTTP',
-  drivingAdapterUnitTests,
-  async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
-    const input: ScheduleSnapshot = {
-      ...parkedSnapshot(pullObservation(2), false),
-      recoveries: [
-        {
-          issue: 1,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/2',
-          phase: 'awaiting-answer',
-          active: false,
-          question: 'Approve recovery?',
-          questionId: 'recovery-question',
-          questionStartedAt: 2500,
-          progress: 'Parked',
-        },
-      ],
-    };
-    const board = await liveBoard({ scopeId: 'answer-http', initial: input });
-    const app = factoryServer(board);
-    try {
-      const activity = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.activity;
-      expect(activity?.items).toMatchObject([
-        { category: 'waiting-for-answers', issue: 1, startedAt: null },
-        {
-          category: 'waiting-for-answers',
-          issue: 1,
-          pullRequest: 2,
-          startedAt: '1970-01-01T00:00:02.500Z',
-        },
-      ]);
-      expect(activity).not.toHaveProperty('summary');
-      for (const phase of ['waiting-capacity', 'complete', 'manual-recovery'] as const) {
-        await board.publish({
-          ...input,
-          jobs: [],
-          localWork: [],
-          recoveries: input.recoveries?.map((r) => ({ ...r, phase })),
-        });
-        expect(board.snapshot().meta.activity?.items).toEqual([]);
-      }
-    } finally {
-      board.close();
-      await app.close();
-    }
-  }
-);
-
 it.each(['answered', 'cancelled', 'retired', 'stale-stage', 'unmanaged'])(
   'excludes %s answer waits',
   drivingAdapterUnitTests,
@@ -7162,46 +6920,6 @@ it(
       { reason: 'Current', startedAt: '1970-01-01T00:00:02.000Z' },
     ]);
     board.close();
-  }
-);
-
-it(
-  'translates retained recovery answers while binding is unavailable and excludes confirmed transitions',
-  drivingAdapterUnitTests,
-  async () => {
-    const recovery = {
-      issue: 4,
-      pr: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
-      progress: 'Recovery launch pending reconciliation',
-      bindingAvailable: false,
-      answerWait: { id: 'recovery-q', text: 'Choose recovery behavior?', startedAt: 2000 },
-    };
-    const board = await liveBoard({
-      scopeId: 'retained-recovery-answer',
-      initial: { ...initial, recoveries: [recovery] },
-    });
-    const app = factoryServer(board);
-    try {
-      const response = await app.inject('/api/v2/board');
-      expect(response.statusCode).toBe(200);
-      expect(response.json<FactoryV2Snapshot>().meta.activity?.items).toMatchObject([
-        {
-          category: 'waiting-for-answers',
-          issue: 4,
-          startedAt: '1970-01-01T00:00:02.000Z',
-          reason: 'Choose recovery behavior?',
-        },
-      ]);
-      for (const phase of ['waiting-capacity', 'manual-recovery', 'complete'] as const) {
-        await board.publish({ ...initial, recoveries: [{ ...recovery, phase }] });
-        expect(board.snapshot().meta.activity?.items).toEqual([]);
-      }
-      await board.publish({ ...initial, recoveries: [{ ...recovery, bindingAvailable: true }] });
-      expect(board.snapshot().meta.activity?.items).toEqual([]);
-    } finally {
-      await app.close();
-      board.close();
-    }
   }
 );
 
@@ -7684,144 +7402,6 @@ it.each(['eligible', 'no-eligible'] as const)(
   }
 );
 it(
-  'reports only current managed restacks through every processing phase and the HTTP contract',
-  drivingAdapterUnitTests,
-  async () => {
-    const recovery = {
-      issue: 1,
-      pr: 'https://github.com/rafaeltab/wallpaperdb/pull/101',
-      phase: 'resolving' as const,
-      active: true,
-      progress: 'Replaying',
-      startedAt: 2000,
-    };
-    const input: ScheduleSnapshot = { ...initial, recoveries: [recovery] };
-    const board = await liveBoard({ scopeId: 'restack-activity', initial: input });
-    const app = factoryServer(board);
-    try {
-      for (const phase of ['resolving', 'reviewing', 'verifying', 'publishing'] as const) {
-        await board.publish({
-          ...input,
-          recoveries: [
-            { ...recovery, phase },
-            {
-              ...recovery,
-              issue: 2,
-              pr: 'https://github.com/rafaeltab/wallpaperdb/pull/102',
-              startedAt: 3000,
-            },
-            ...Array.from({ length: 8 }, (_, i) => ({
-              ...recovery,
-              issue: i + 3,
-              phase: 'waiting-capacity' as const,
-              active: false,
-            })),
-            { ...recovery, issue: 20, phase: 'complete', active: false },
-            { ...recovery, issue: 21, phase: 'manual-recovery', active: false },
-            { ...recovery, issue: 22, bindingAvailable: false, phase: undefined },
-          ],
-        });
-        const activity = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta
-          .activity;
-        expect(activity?.items).toMatchObject([
-          {
-            category: 'restacking',
-            issue: 1,
-            pullRequest: 101,
-            startedAt: '1970-01-01T00:00:02.000Z',
-          },
-          {
-            category: 'restacking',
-            issue: 2,
-            pullRequest: 102,
-            startedAt: '1970-01-01T00:00:03.000Z',
-          },
-        ]);
-        expect(activity?.items).toHaveLength(2);
-        expect(activity).not.toHaveProperty('status');
-      }
-      await board.publish({
-        ...input,
-        recoveries: [
-          {
-            ...recovery,
-            phase: 'awaiting-answer',
-            active: false,
-            question: 'Choose',
-            questionId: 'q',
-          },
-        ],
-      });
-      expect(board.snapshot().meta.activity?.items.map((i) => i.category)).toEqual([
-        'waiting-for-answers',
-      ]);
-      await board.publish({ ...input, recoveries: [{ ...recovery, phase: 'complete' }] });
-      expect(board.snapshot().meta.activity?.items).toEqual([]);
-    } finally {
-      await app.close();
-      board.close();
-    }
-  }
-);
-
-it(
-  'gives live restack ownership precedence over job publication and keeps manual outcomes uncertain',
-  drivingAdapterUnitTests,
-  async () => {
-    const { parkedSnapshot, pullObservation } = await import('./fixtures/v2.js');
-    const pull = pullObservation(101);
-    const input = { ...parkedSnapshot(pull, true) };
-    const owner = input.jobs[0];
-    if (owner.kind !== 'job' || owner.execution.kind !== 'found') throw new Error('Missing owner');
-    input.localWork = [];
-    input.jobs = [
-      {
-        ...owner,
-        execution: { ...owner.execution, status: 'running' },
-        delivery: {
-          stage: 'publication',
-          ready: false,
-          landed: false,
-          commit: pull.head,
-          pr: { kind: 'found', url: pull.url, commit: pull.head, ready: false, landed: false },
-        },
-      },
-    ];
-    input.restackActivities = [
-      {
-        issue: 1,
-        pr: pull.url,
-        phase: 'publishing',
-        active: true,
-        progress: 'Publishing',
-        startedAt: 2000,
-      },
-    ];
-    const board = await liveBoard({ scopeId: 'restack-ownership', initial: input });
-    try {
-      expect(board.snapshot().meta.activity?.items.map((i) => i.category)).toEqual(['restacking']);
-      await board.publish({
-        ...initial,
-        coordinationIdle: true,
-        restackActivities: [
-          {
-            issue: 1,
-            pr: pull.url,
-            phase: 'manual-recovery',
-            active: false,
-            progress: 'Manual intervention',
-          },
-        ],
-      });
-      expect(board.snapshot().meta.activity?.items).toEqual([]);
-      expect(board.snapshot().meta.activity?.unresolved.length).toBeGreaterThan(0);
-    } finally {
-      board.close();
-    }
-  }
-);
-
-it(
   'exposes live reconciliation and retains uncertainty after investigation stops',
   drivingAdapterUnitTests,
   async () => {
@@ -7882,154 +7462,6 @@ it(
       expect(board.snapshot().meta.activity?.uncertainty).toEqual([]);
     } finally {
       await app.close();
-    }
-  }
-);
-
-it(
-  'classifies known delivery reconciliation and restack responsibility without counting queued or manual recovery',
-  drivingAdapterUnitTests,
-  async () => {
-    const board = await liveBoard({
-      scopeId: 'recovery-classification',
-      initial: {
-        ...initial,
-        coordinationIdle: true,
-        reconciliation: [{ id: 'resume-review', issue: 1, startedAt: 2000, stage: 'review' }],
-        recoveries: [
-          {
-            issue: 2,
-            pr: 'https://github.com/rafaeltab/wallpaperdb/pull/20',
-            active: true,
-            bindingAvailable: true,
-            phase: 'resolving',
-            progress: 'Resolving restack',
-          },
-          {
-            issue: 3,
-            pr: 'https://github.com/rafaeltab/wallpaperdb/pull/30',
-            active: false,
-            phase: 'waiting-capacity',
-            progress: 'Queued',
-          },
-          {
-            issue: 4,
-            pr: 'https://github.com/rafaeltab/wallpaperdb/pull/40',
-            active: false,
-            phase: 'manual-recovery',
-            progress: 'Manual intervention',
-          },
-        ],
-      },
-    });
-    expect(board.snapshot().meta.activity?.items).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          category: 'reviewing',
-          issue: 1,
-          startedAt: '1970-01-01T00:00:02.000Z',
-        }),
-        expect.objectContaining({
-          category: 'restacking',
-          issue: 2,
-          pullRequest: 20,
-          startedAt: null,
-        }),
-      ])
-    );
-    expect(board.snapshot().meta.activity?.items).toHaveLength(2);
-  }
-);
-
-it.each(['manual-recovery', undefined] as const)(
-  'retains recovery-only uncertainty alongside an empty live restack list: %s',
-  drivingAdapterUnitTests,
-  async (phase) => {
-    const input: ScheduleSnapshot = {
-      ...initial,
-      coordinationIdle: true,
-      planningActivity: {},
-      planningDiscovery: { current: [], outcome: 'unknown' },
-      planningVerification: null,
-      restackActivities: [],
-      recoveries: [
-        {
-          issue: 99,
-          pr: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-          phase,
-          active: false,
-          progress: 'Publication boundary requires manual recovery',
-        },
-      ],
-    };
-    const board = await liveBoard({ scopeId: `recovery-only-${phase}`, initial: input });
-    try {
-      expect(board.snapshot().meta.activity?.items).toEqual([]);
-      const expected =
-        phase === 'manual-recovery'
-          ? { uncertainty: [], unresolved: [99] }
-          : { uncertainty: ['Managed execution or wait coverage is incomplete.'], unresolved: [] };
-      expect(board.snapshot().meta.activity).toMatchObject(expected);
-      await board.publish({ ...input, state: { ...input.state, recovering: [99] } });
-      expect(board.snapshot().meta.activity).toMatchObject(expected);
-      await board.publish({
-        ...input,
-        restackActivities: [
-          {
-            issue: 99,
-            pr: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
-            phase: 'complete',
-            active: false,
-            progress: 'Verified complete',
-          },
-        ],
-      });
-      expect(board.snapshot().meta.activity).toMatchObject({ uncertainty: [], unresolved: [] });
-      expect(board.snapshot().meta.activity?.items).toEqual([]);
-    } finally {
-      board.close();
-    }
-  }
-);
-
-it(
-  'keeps live restack retirement authoritative while launch reconciliation is active',
-  drivingAdapterUnitTests,
-  async () => {
-    const recovery = {
-      issue: 2,
-      pr: 'https://github.com/rafaeltab/wallpaperdb/pull/20',
-      phase: 'resolving' as const,
-      active: true,
-      bindingAvailable: true,
-      progress: 'Resolving restack',
-      startedAt: 2000,
-    };
-    const input: ScheduleSnapshot = {
-      ...initial,
-      coordinationIdle: true,
-      reconciliation: [{ id: 'launch:1', issue: 1, startedAt: 1000 }],
-      recoveries: [recovery],
-      restackActivities: [],
-    };
-    const board = await liveBoard({ scopeId: 'reconciliation-live-restack', initial: input });
-    try {
-      expect(board.snapshot().meta.activity?.items).toEqual([
-        expect.objectContaining({ category: 'recovering', issue: 1 }),
-      ]);
-      await board.publish({ ...input, restackActivities: [recovery] });
-      const items = board.snapshot().meta.activity?.items;
-      expect(items).toHaveLength(2);
-      expect(items).toContainEqual(
-        expect.objectContaining({
-          category: 'restacking',
-          issue: 2,
-          pullRequest: 20,
-          startedAt: '1970-01-01T00:00:02.000Z',
-        })
-      );
-    } finally {
-      board.close();
     }
   }
 );

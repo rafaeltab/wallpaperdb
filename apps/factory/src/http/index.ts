@@ -38,7 +38,6 @@ export type {
   Stack,
   Thread,
   Job,
-  Maintenance,
   Attention,
   StatusCode,
   WorkItem,

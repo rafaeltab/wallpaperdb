@@ -27,6 +27,7 @@ for (const selector of [
 	"ARGS",
 	"FORCE",
 	"CI_CONCURRENCY",
+	"CRAP_THRESHOLD",
 ]) {
 	delete env[selector];
 }
@@ -645,6 +646,27 @@ test("all public targets are documented, phony, and advertised", () => {
 		expect(phony.includes(name), `${name} must be phony`).toBeTruthy();
 		expect(help.stdout).toMatch(new RegExp(`^  ${name}\\s`, "m"));
 	}
+});
+
+test("CRAP checks use the repository limit unless a threshold is supplied", () => {
+	const exported = (overrides: NodeJS.ProcessEnv, ...args: string[]) => {
+		const result = spawnSync(
+			"make",
+			[
+				"--no-print-directory",
+				"--eval",
+				"print-crap-threshold: ; @printf '%s' \"$$CRAP_THRESHOLD\"",
+				"print-crap-threshold",
+				...args,
+			],
+			{ encoding: "utf8", env: { ...env, ...overrides } },
+		);
+		expect(result.status, result.stderr).toBe(0);
+		return result.stdout;
+	};
+	expect(exported({})).toBe("12");
+	expect(exported({}, "CRAP_THRESHOLD=8")).toBe("8");
+	expect(exported({ CRAP_THRESHOLD: "7" })).toBe("7");
 });
 
 test("normal check-crap reaches threshold validation through the coverage-tools runner", () => {

@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { associateStage } from './stages.js';
+import { settledForMaintainer } from './provider-limit.js';
 import type {
   Control,
   Execution,
@@ -89,7 +90,7 @@ function matchesRestartEvidence(
   if (!evidence) return false;
   return (
     !evidence.accepted &&
-    (evidence.idle !== false || evidence.providerLimited !== undefined) &&
+    settledForMaintainer(evidence) &&
     evidence.runId === observed.run.id &&
     evidence.stageIndex === stage.index
   );

@@ -168,6 +168,7 @@ function continueWaiting(
       deliveryIndex: undefined,
       question: undefined,
       resume: undefined,
+      maintainerResume: undefined,
     };
     // Persist the identity before claiming a send. Without transport idempotency,
     // a crash after a claim stays pending instead of repeating an uncertain send.

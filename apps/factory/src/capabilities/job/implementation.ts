@@ -487,6 +487,7 @@ export const JobLive = Layer.effect(
           ordinal: evidence.ordinal + 1,
           previousRunId: evidence.runId,
           resume: true,
+          maintainerResume: true,
           receiptProtocol: 'delivery-v1',
           observedRunId: undefined,
           question: undefined,

@@ -1,5 +1,10 @@
 import type { Delivery, StageEvidence } from './contract.js';
 
+/** Settled enough for an explicit maintainer action: idle, or held only by a provider limit. */
+export function settledForMaintainer(evidence: StageEvidence) {
+  return evidence.idle !== false || evidence.providerLimited !== undefined;
+}
+
 /** A provider-limited stage is held until T3 or a maintainer resumes it.
  * The reset time is display-only and never schedules a Factory send. */
 export function providerLimitedDelivery(

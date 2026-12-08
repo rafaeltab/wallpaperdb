@@ -167,6 +167,7 @@ function reserveHandback(
       previousRunId: evidence.runId,
       ordinal: evidence.ordinal + 1,
       resume: true,
+      maintainerResume: undefined,
       observedRunId: undefined,
       reconciliation: undefined,
       deliveryIndex: undefined,

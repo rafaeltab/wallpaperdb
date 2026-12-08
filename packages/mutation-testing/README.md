@@ -7,6 +7,7 @@ Shared setup for capability-scoped mutation testing. Every service that joins ru
 - Mutates a service's capability code and lets only tests tagged `scope/capability` decide each verdict. Adapter, HTTP and startup tests cannot hide a gap in the capability tests.
 - Runs the tests on compiled output in `dist/mutation`, like ordinary Node tests on theirs. [ADR 0016](../../docs/adr/0016-run-mutation-tests-on-compiled-output.md) records why.
 - Writes each service's JSON and HTML report to `reports/mutation/` in that service.
+- On a pull request, the [mutation testing workflow](../../.github/workflows/mutation.yml) evaluates the services the change affects and restores the others from the Turbo cache. One comment, updated on each push, lists the affected services' undetected mutants. `make mutation-report` prints the [same list](../../scripts/mutation-report.ts) from local reports.
 
 A service joins with a [Stryker config](../../apps/user/stryker.config.mjs) that re-exports the [shared options](src/stryker.ts), a [mutation Vitest config](../../apps/user/vitest.mutation.config.ts) that narrows its ordinary one, and a `test:mutation` [package script](../../apps/user/package.json). $testing covers running it and handling surviving mutants.
 

@@ -65,6 +65,25 @@ const issue = (number: number): PlanningIssue => ({
   blockersReady: true,
   prerequisiteEvidence: '',
 });
+const withProjectStatus = (number: number, projectStatus: string | null): PlanningIssue => ({
+  ...issue(number),
+  metadata: {
+    number,
+    url: issue(number).url,
+    title: 'Fix browse',
+    open: true,
+    candidate: true,
+    labels: ['ready-for-agent'],
+    assignees: [],
+    projectStatus,
+    projectPriority: null,
+    projectSize: null,
+    commentCount: 0,
+    blockers: [],
+    parents: [],
+    pullRequests: [],
+  },
+});
 function fixture(
   hooks?: { read: () => void; propose: (deadline?: number) => void },
   permissions: PermissionObservations = {},
@@ -315,6 +334,11 @@ function fixture(
                 open: candidate?.open ?? false,
                 author: candidate?.author ?? '',
                 labels: candidate?.labels ?? [],
+                projectStatus: !candidate
+                  ? null
+                  : candidate.metadata
+                    ? candidate.metadata.projectStatus
+                    : 'Planned',
                 blockers: candidate?.blockers ?? [],
                 blockersReady: candidate?.blockersReady ?? false,
                 url: issue(number).url,
@@ -551,7 +575,7 @@ it(
   }
 );
 
-it.each(['unlabelled', 'omitted'] as const)(
+it.each(['unlabelled', 'omitted', 'claimed elsewhere'] as const)(
   'preserves admitted work when its issue is %s in the ready pool',
   capabilityTests,
   async (representation) => {
@@ -566,6 +590,7 @@ it.each(['unlabelled', 'omitted'] as const)(
       expect(f.launches).toEqual([1]);
       f.setIssues([
         ...(representation === 'unlabelled' ? [{ ...issue(1), labels: [] }] : []),
+        ...(representation === 'claimed elsewhere' ? [withProjectStatus(1, 'In Progress')] : []),
         { ...issue(2), labels: [] },
         issue(3),
       ]);
@@ -1013,6 +1038,48 @@ it(
       expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toMatchObject({
         kind: 'job',
       });
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it.each(['In Progress', 'In Review', 'Planning', null])(
+  'rejects a manual start for an issue whose project status is %s',
+  capabilityTests,
+  async (status) => {
+    const f = fixture();
+    try {
+      f.setIssues([withProjectStatus(1, status)]);
+      expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toEqual({
+        kind: 'rejected',
+      });
+      expect(f.snapshot().admissions).toEqual([]);
+      expect(f.launches).toEqual([]);
+      f.setIssues([withProjectStatus(1, 'Planned')]);
+      expect(await f.run((s) => s.start({ issue: 1, base, context: '' }))).toMatchObject({
+        kind: 'job',
+      });
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it(
+  'does not admit a ready issue that is claimed elsewhere, then admits it once Planned',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    try {
+      await f.run((s) =>
+        s.configure({ revision: -1, concurrency: 1, allowance: -1, paused: false })
+      );
+      f.setIssues([withProjectStatus(1, 'In Progress')]);
+      await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([]);
+      expect(f.snapshot().admissions).toEqual([]);
+      f.setIssues([withProjectStatus(1, 'Planned')]);
+      await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([1]);
     } finally {
       await f.runtime.dispose();
     }

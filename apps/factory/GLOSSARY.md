@@ -34,7 +34,7 @@ A visible connection on the Project canvas showing that one Project item depends
 _Avoid_: Edge route, edge, connector
 
 **Ready issue**:
-An open implementation issue authorized for autonomous pickup by a trusted maintainer. Readiness for pickup does not by itself mean its blockers are satisfied or execution capacity is available.
+An open implementation issue authorized for autonomous pickup by a trusted maintainer whose Project status is Planned. Readiness for pickup does not by itself mean its blockers are satisfied or execution capacity is available.
 _Avoid_: Unblocked issue, running job
 
 **Prerequisite**:

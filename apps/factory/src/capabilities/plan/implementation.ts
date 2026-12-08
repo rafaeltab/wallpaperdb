@@ -28,6 +28,9 @@ function exclusion(issue: PlanningIssue, actionBackedBase = false): string | und
   if (!issue.labels.includes('ready-for-agent')) return 'Not ready for agent';
   if (issue.labels.includes('future-work')) return 'Postponed future work';
   if (issue.labels.includes('spec')) return 'Spec requires implementation tickets';
+  // Admission rereads the status; metadata-less inputs rely on that authoritative gate.
+  if (issue.metadata && issue.metadata.projectStatus !== 'Planned')
+    return 'Project status is not Planned';
   return actionBackedBase ? undefined : dependencyExclusion(issue);
 }
 function dependencyExclusion(issue: PlanningIssue) {

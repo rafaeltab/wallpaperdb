@@ -364,6 +364,40 @@ it.each([
   expect(result.selected).toEqual([]);
   expect(result.rejected[0]?.reason).toBeTruthy();
 });
+const withProjectStatus = (projectStatus: string | null): PlanningIssue => ({
+  ...issue,
+  metadata: {
+    number: issue.number,
+    url: issue.url,
+    title: issue.title,
+    open: true,
+    candidate: true,
+    labels: issue.labels,
+    assignees: [],
+    projectStatus,
+    projectPriority: null,
+    projectSize: null,
+    commentCount: 0,
+    blockers: [],
+    parents: [],
+    pullRequests: [],
+  },
+});
+it.each(['In Progress', 'In Review', 'Planning', 'Todo', null])(
+  'rejects an issue whose project status is %s',
+  capabilityTests,
+  async (status) => {
+    const result = await preview([withProjectStatus(status)]);
+    expect(result.selected).toEqual([]);
+    expect(result.rejected).toContainEqual({
+      issue: 580,
+      reason: 'Project status is not Planned',
+    });
+  }
+);
+it('selects an issue whose project status is Planned', capabilityTests, async () => {
+  expect((await preview([withProjectStatus('Planned')])).selected).toMatchObject([{ issue: 580 }]);
+});
 it('rejects cycles even with claimed prerequisite readiness', capabilityTests, async () => {
   expect(
     (
@@ -580,7 +614,7 @@ it(
         candidate: false,
         labels: issue.labels,
         assignees: [],
-        projectStatus: null,
+        projectStatus: 'Planned',
         projectPriority: null,
         projectSize: null,
         commentCount: 0,

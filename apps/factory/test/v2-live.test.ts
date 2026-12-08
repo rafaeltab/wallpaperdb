@@ -2954,6 +2954,51 @@ it(
   }
 );
 
+it.each(['In Progress', 'In Review', 'Planning', null])(
+  'blocks starting an issue whose project status is %s and explains the Planned requirement',
+  drivingAdapterUnitTests,
+  async (projectStatus) => {
+    const { issueObservation } = await import('./fixtures/v2.js');
+    const input = {
+      ...initial,
+      state: { ...initial.state, paused: false },
+      observations: {
+        state: 'current' as const,
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [
+            issueObservation(1, {
+              projectStatus,
+              evaluation: {
+                allowed: true,
+                blockersReady: true,
+                verifiedAt: 2000,
+                prerequisites: [],
+              },
+            }),
+          ],
+          pullRequests: [],
+        },
+      },
+    };
+    const board = await liveBoard({ scopeId: 'test', initial: input });
+    const app = factoryServer(board);
+    try {
+      const snapshot = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+      expect(snapshot.entities.issues['issue:rafaeltab/wallpaperdb/1'].eligibility).toMatchObject({
+        state: 'blocked',
+        reasons: [{ code: 'blocked', message: 'Project status must be Planned for admission.' }],
+      });
+      expect(
+        snapshot.entities.actions['action:start/issue:rafaeltab/wallpaperdb/1'].availability.state
+      ).toBe('disabled');
+    } finally {
+      await app.close();
+    }
+  }
+);
+
 it(
   'projects landed prerequisite evidence only when the first matching pull request has the verified head',
   capabilityTests,

@@ -97,7 +97,7 @@ jobs:
             gh api --method POST "$ISSUES/$PULL_REQUEST/comments" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
           fi
 
-      # Past the budget, the spec's next step is one job per affected service.
+      # Past the budget, issue #1031's next step is one job per affected service.
       - name: Warn when the job outgrows its budget
         if: always()
         run: |

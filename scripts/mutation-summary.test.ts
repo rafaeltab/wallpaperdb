@@ -201,7 +201,10 @@ test(
 		const summary = mutationSummary([
 			service("tags", {
 				"decide.ts": [
-					...Array.from({ length: 199 }, () => "Killed"),
+					"Killed",
+					"Killed",
+					"Killed",
+					"Killed",
 					"Timeout",
 					"Survived",
 					"RuntimeError",
@@ -211,11 +214,21 @@ test(
 			}),
 		]);
 
-		// 199 of 201 is 99.004…%: a timeout is not a kill, and the score rounds down.
-		expect(summary).toContain("| tags | 99% | 201 | 199 | 1 | 0 | 1 |");
+		// 4 of 6 is 66.6…%: a timeout is not a kill, and the score rounds down.
+		expect(summary).toContain("| tags | 66% | 6 | 4 | 1 | 0 | 1 |");
 		expect(listed(summary, "tags")).toEqual({
 			"src/capabilities/decide.ts": 1,
 		});
+	},
+);
+
+test(
+	"leaves the score empty when no mutant of a service was evaluated",
+	functionalDetailTests,
+	() => {
+		expect(
+			mutationSummary([service("tags", { "decide.ts": ["Ignored"] })]),
+		).toContain("| tags |  | 0 | 0 | 0 | 0 | 0 |");
 	},
 );
 
@@ -299,22 +312,45 @@ test(
 		// The cut falls inside decide.ts; project.ts is left out whole.
 		expect(listed(summary, "gateway")).toEqual({
 			"src/capabilities/admit.ts": 10,
-			"src/capabilities/decide.ts": 9,
+			"src/capabilities/decide.ts": 20,
 		});
 		expect(listed(summary, "tags")).toEqual({
 			"src/capabilities/decide.ts": 3,
 		});
-		// A service that needs less than its share leaves the rest to later ones.
+		// tags needs less than a third; both larger services share what it leaves.
 		expect(listed(summary, "user")).toEqual({
 			"src/capabilities/admit.ts": 10,
-			"src/capabilities/decide.ts": 30,
+			"src/capabilities/decide.ts": 20,
 		});
 		const more = (omitted: number) =>
-			`${omitted} more surviving or uncovered mutants are in the [complete summary](${complete}).`;
-		expect(summary).toContain(`${more(141)}\n\n### tags`);
-		expect(summary.endsWith(`${more(120)}\n`)).toBe(true);
+			`Not shown: ${omitted} more, in the [complete summary](${complete}).`;
+		expect(summary).toContain(`${more(130)}\n\n### tags`);
+		expect(summary.endsWith(`${more(130)}\n`)).toBe(true);
 	},
 );
+
+test(
+	"points to the service's report for the rest when there is no complete summary",
+	functionalDetailTests,
+	() => {
+		const summary = mutationSummary(
+			[service("user", { "decide.ts": survivors(100) })],
+			{ limit: 2_000 },
+		);
+
+		const shown = listed(summary, "user")["src/capabilities/decide.ts"] ?? 0;
+		expect(shown).toBeGreaterThan(0);
+		expect(summary).toContain(
+			`Not shown: ${100 - shown} more, in this service's mutation report.`,
+		);
+	},
+);
+
+test("refuses a limit that is not a number", functionalDetailTests, () => {
+	expect(() => mutationSummary([user], { limit: Number.NaN })).toThrow(
+		"The summary's limit is not a number",
+	);
+});
 
 test("lists every mutant when no limit is given", functionalDetailTests, () => {
 	const summary = mutationSummary([
@@ -324,7 +360,7 @@ test("lists every mutant when no limit is given", functionalDetailTests, () => {
 	expect(listed(summary, "user")).toEqual({
 		"src/capabilities/decide.ts": 400,
 	});
-	expect(summary).not.toContain("more surviving or uncovered mutants");
+	expect(summary).not.toContain("Not shown");
 });
 
 test(

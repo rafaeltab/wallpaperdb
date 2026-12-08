@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { Unavailable, type Issues } from '../../capabilities/job/index.js';
+import { readProjectStatus } from './project-status.js';
 
 type Read = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 const repo = 'rafaeltab/wallpaperdb';
@@ -71,48 +72,7 @@ export function dependencyHandback(
         if (issue.state !== 'OPEN') return false;
         const recorded = await edges(issue, signal);
         if (!dependencies.every((number) => recorded.includes(Number(number)))) return false;
-        const projectEvidence = z
-          .object({
-            errors: z.array(z.unknown()).max(0).optional(),
-            data: z.object({
-              repository: z.object({
-                issue: z.object({
-                  number: z.number().int().positive(),
-                  url: z.string(),
-                  projectItems: z.object({
-                    nodes: z.array(
-                      z.object({
-                        project: z.object({
-                          number: z.number().int().positive(),
-                          owner: z.object({ login: z.string() }),
-                        }),
-                        fieldValueByName: z.object({ name: z.string() }).nullable(),
-                      })
-                    ),
-                    pageInfo: z.object({ hasNextPage: z.literal(false) }),
-                  }),
-                }),
-              }),
-            }),
-          })
-          .parse(
-            await gh(
-              [
-                'api',
-                'graphql',
-                '-f',
-                `query=query { repository(owner:"rafaeltab",name:"wallpaperdb") { issue(number:${intent.issue}) { number url projectItems(first:100) { nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } pageInfo { hasNextPage } } } } }`,
-              ],
-              signal
-            )
-          );
-        const projectIssue = projectEvidence.data.repository.issue;
-        if (projectIssue.number !== intent.issue || projectIssue.url !== issue.url)
-          throw new Error('Mismatched handback project issue');
-        const projects = projectIssue.projectItems.nodes.filter(
-          (item) => item.project.owner.login === 'rafaeltab' && item.project.number === 7
-        );
-        if (projects.length !== 1 || projects[0]?.fieldValueByName?.name !== 'Planned')
+        if ((await readProjectStatus(gh, intent.issue, issue.url, signal)) !== 'Planned')
           return false;
         const prs = z
           .array(

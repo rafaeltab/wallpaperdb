@@ -46,7 +46,7 @@ it(
           },
           priority: { name: 'P2', optionId: 'priority-P2' },
           size: null,
-          fieldValueByName: null,
+          fieldValueByName: { name: 'Planned', optionId: 'status-planned' },
         },
       ],
     };

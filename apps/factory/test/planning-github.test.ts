@@ -1,4 +1,5 @@
 import { Effect } from 'effect';
+import { projectStatusRequest, projectStatusResponse } from './fixtures/protocol.js';
 import { Unavailable } from '../src/capabilities/job/index.js';
 import { expect, it } from 'vitest';
 import {
@@ -216,7 +217,10 @@ async function observePrerequisite({
             return snapshot();
           }),
       },
-      async ([resource, , number]) => {
+      async (args) => {
+        const [resource, , number] = args;
+        const statusIssue = projectStatusRequest(args);
+        if (statusIssue !== undefined) return projectStatusResponse(statusIssue);
         if (resource === 'api') return [[{ number: 573 }]];
         if (resource === 'issue')
           return {
@@ -405,7 +409,10 @@ it.each(['unchanged', 'later prerequisite', 'ancestry', 'changed parent'] as con
           }),
           ciRevision: Effect.sync(() => (failed ? 8 : 7)),
         },
-        async ([resource, , number]) => {
+        async (args) => {
+          const [resource, , number] = args;
+          const statusIssue = projectStatusRequest(args);
+          if (statusIssue !== undefined) return projectStatusResponse(statusIssue);
           if (resource === 'api') return [[{ number: 573 }, { number: 574 }]];
           if (resource === 'issue')
             return {

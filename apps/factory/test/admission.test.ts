@@ -16,6 +16,7 @@ const facts = {
   open: true,
   author: 'rafaeltab',
   labels: ['ready-for-agent'],
+  projectStatus: 'Planned',
   blockers: [],
   blockersReady: true,
   url: 'https://github.com/rafaeltab/wallpaperdb/issues/576',
@@ -70,6 +71,9 @@ it.each([
   { ...facts, labels: ['ready-for-agent', 'future-work'] },
   { ...facts, labels: ['ready-for-agent', 'spec'] },
   { ...facts, blockersReady: false },
+  { ...facts, projectStatus: 'In Progress' },
+  { ...facts, projectStatus: 'Planning' },
+  { ...facts, projectStatus: null },
 ])(
   'rejects unauthorized or blocked observations before admission %#',
   capabilityTests,

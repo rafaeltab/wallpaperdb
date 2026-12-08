@@ -844,6 +844,7 @@ it.each([
         open: true,
         author: 'rafaeltab',
         labels: ['ready-for-agent'],
+        projectStatus: 'Planned',
         url: 'https://github.com/rafaeltab/wallpaperdb/issues/574',
         title: 'Controlled issue',
         blockers: [573],

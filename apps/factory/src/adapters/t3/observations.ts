@@ -16,7 +16,12 @@ import {
 
 import { t3CompleteSnapshot } from './complete-snapshot.js';
 import { t3FamilyFreshness } from './observation-freshness.js';
-import { combineActivity, ownerActivity, settled, type LineageActivity } from './usage-limit.js';
+import {
+  combineActivity,
+  ownerActivity,
+  settledForReads,
+  type LineageActivity,
+} from './usage-limit.js';
 
 interface ThreadState {
   sequence: number;
@@ -729,7 +734,8 @@ export async function t3Observations(config: {
         !roots.size ||
         [...roots].some(
           (id) =>
-            !details.has(id) || !settled(inactive(id, observedThread(state(id).value).latestRunId))
+            !details.has(id) ||
+            !settledForReads(inactive(id, observedThread(state(id).value).latestRunId))
         )
       )
         return false;

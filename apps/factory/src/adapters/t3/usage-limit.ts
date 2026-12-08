@@ -3,7 +3,7 @@ export interface ProviderLimited {
   readonly kind: 'provider-limited';
   /** Display-only reset time read from T3's usage-limit notice, when it parses. */
   readonly resetAt?: number;
-  /** Some owner also has a registered GitHub wait, so the lineage is not settled. */
+  /** Some owner also has a registered GitHub wait, so the lineage is not settledForReads. */
   readonly waiting?: true;
 }
 export type LineageActivity = 'idle' | 'waiting' | 'busy' | ProviderLimited;
@@ -31,7 +31,7 @@ function providerLimit(
     : { kind: 'provider-limited' };
 }
 
-/** One settled owner's activity: its provider limit outranks its GitHub wait. */
+/** One settledForReads owner's activity: its provider limit outranks its GitHub wait. */
 export function ownerActivity(
   items: readonly ActivityItem[],
   owner: string,
@@ -43,23 +43,28 @@ export function ownerActivity(
   return waiting ? { ...limit, waiting: true } : limit;
 }
 
-/** Settled for read-only decisions such as landing retirement: idle, or provider-limited
- * without a registered wait. Automatic sends still require 'idle'. */
-export function settled(activity: LineageActivity) {
+/** Settled for read-only decisions and explicit maintainer sends: idle, or provider-limited
+ * without a registered GitHub wait. Automatic sends still require 'idle'. */
+export function settledForReads(activity: LineageActivity) {
   return activity === 'idle' || (typeof activity === 'object' && !activity.waiting);
 }
 
-/** Combine settled lineage owners: busy wins, then a provider limit, then a GitHub wait. */
+/** Combine settledForReads lineage owners: busy wins, then a provider limit, then a GitHub wait. */
 export function combineActivity(current: LineageActivity, next: LineageActivity): LineageActivity {
   if (current === 'busy' || next === 'busy') return 'busy';
   const waiting = isWaiting(current) || isWaiting(next);
   if (typeof current !== 'object' && typeof next !== 'object') return waiting ? 'waiting' : 'idle';
-  const limit =
-    typeof current !== 'object' ||
-    (typeof next === 'object' && (next.resetAt ?? -1) > (current.resetAt ?? -1))
-      ? (next as ProviderLimited)
-      : current;
+  const limit = laterLimit(current, next);
   return waiting ? { ...limit, waiting: true } : limit;
+}
+
+function laterLimit(
+  current: Exclude<LineageActivity, 'busy'>,
+  next: Exclude<LineageActivity, 'busy'>
+): ProviderLimited {
+  if (typeof current !== 'object') return next as ProviderLimited;
+  if (typeof next !== 'object') return current;
+  return (next.resetAt ?? -1) > (current.resetAt ?? -1) ? next : current;
 }
 
 function isWaiting(activity: LineageActivity) {

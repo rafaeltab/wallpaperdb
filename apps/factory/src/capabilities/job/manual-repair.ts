@@ -121,6 +121,7 @@ function prepareManualAdoption(
     question: observed.question,
     deliveryIndex: stageDeliveryIndex(stage),
     resume: false,
+    maintainerResume: undefined,
     repairOrigin: origin.index,
   };
   return { origin, request };

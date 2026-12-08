@@ -539,8 +539,8 @@ export interface StageRequest {
   readonly ordinal?: number;
   readonly continuation?: boolean;
   readonly resume?: boolean;
-  /** An explicit maintainer Retry or question Resume. It may reach a provider-limited lineage;
-   * automatic requests derived from this record never inherit it. */
+  /** An explicit maintainer Retry or question Resume. It may reach a provider-limited lineage
+   * without a GitHub wait; later requests derived from this record never inherit it. */
   readonly maintainerResume?: true;
   readonly observedRunId?: string;
   /** Question already observed on this adopted run, retained atomically with its association. */

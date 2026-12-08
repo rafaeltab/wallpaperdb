@@ -1056,6 +1056,7 @@ function adoptAnswer(
         question: observation.question,
         deliveryIndex: stageDeliveryIndex(waiting),
         resume: false,
+        maintainerResume: undefined,
       };
       yield* store.saveStage(request);
       return adoptedDelivery(waiting, observation);

@@ -1315,6 +1315,7 @@ sourceStoreContract(drivenAdapterIntegrationTests, async () => {
       Effect.runPromise(activateLifecycle(container.getConnectionUri(), revision)),
     close: async () => {
       await runtime.dispose();
+      await pool.query(`DELETE FROM owned_assets WHERE id = 'asset_contract'`);
       await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1'));
     },
   };

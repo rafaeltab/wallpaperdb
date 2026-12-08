@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Layer, Logger, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { supplementaryInspectorLayer } from '../src/adapters/inspection/index.js';
@@ -243,25 +243,37 @@ describe('native supplementary inspection', () => {
         .jpeg()
         .toBuffer();
       const changed = await work('changed', jpeg, 'image/jpeg', { digest: 'f'.repeat(64) });
+      // Production writes logs as JSON; capture exactly what that formatter emits.
+      const logged: string[] = [];
+      const json = Logger.layer([Logger.map(Logger.formatJson, (line) => logged.push(line))]);
       const failure = await r.runPromise(
         Effect.gen(function* () {
           return yield* (yield* SupplementaryInspector).inspect(changed);
-        }).pipe(Effect.flip)
+        }).pipe(Effect.flip, Effect.provide(json))
       );
-      // The failure keeps why the child did not finish.
+      // The failure, and its operator log, keep why the child did not finish.
       expect(failure.operation).toBe('inspect-supplementary');
       expect(failure.cause).toMatchObject({
         cause: { code: 2, aborted: false, oversize: false },
       });
+      expect(logged).toHaveLength(1);
+      const [warning] = logged.map((line) => JSON.parse(line));
+      expect(warning.message).toEqual([
+        'Supplementary inspection failed',
+        { sourceId: 'changed', operation: 'inspect-supplementary' },
+      ]);
+      expect(warning.cause).toContain('"code":2');
+      // Source storage already reports its own read failures.
       const missing = await r.runPromiseExit(
         Effect.gen(function* () {
           return yield* (yield* SupplementaryInspector).inspect({
             ...changed,
             sourceId: 'missing',
           });
-        })
+        }).pipe(Effect.provide(json))
       );
       expect(Exit.isFailure(missing)).toBe(true);
+      expect(logged).toHaveLength(1);
       expect(closed).toContain('changed');
     } finally {
       await r.dispose();

@@ -234,6 +234,7 @@ function activityItems(value: Projection) {
         runId: parsed.runId,
         type: parsed.type,
         status: parsed.status,
+        title: typeof item.title === 'string' ? item.title : null,
         updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
         position: parsed.ordinal,
         text:

@@ -2,6 +2,7 @@ import { controlledPlanningSafetyLayer } from './fixtures/planning-safety.js';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { expect, it } from 'vitest';
 import {
+  type StageEvidence,
   Execution,
   Issues,
   Job,
@@ -275,6 +276,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
   let now = 100;
   let progress = 'run-1:failed';
   let waiting = false;
+  let providerLimited: StageEvidence['providerLimited'];
   let status = 'completed';
   let runningAfterSend = false;
   let loseSend = false;
@@ -373,6 +375,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
                 accepted: accepted && ['completed', 'idle'].includes(status),
                 linked: links,
                 waitingForGitHub: waiting,
+                ...(providerLimited ? { idle: false, providerLimited } : {}),
                 worktreeClean,
                 stageIndex: stageIndex ?? request.index,
                 responseObserved,
@@ -441,6 +444,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
       now?: number;
       progress?: string;
       waiting?: boolean;
+      providerLimited?: StageEvidence['providerLimited'] | null;
       status?: string;
       stageIndex?: number;
       question?: { id: string; text: string; startedAt?: number };
@@ -473,6 +477,7 @@ async function stagesFixture(admission?: ContinuationAdmission) {
       now = value.now ?? now;
       progress = value.progress ?? progress;
       waiting = value.waiting ?? waiting;
+      if (value.providerLimited !== undefined) providerLimited = value.providerLimited ?? undefined;
       status = value.status ?? status;
       stageIndex = value.stageIndex ?? stageIndex;
       question = value.question;
@@ -896,6 +901,7 @@ it(
     expect(await Effect.runPromise(job.store.readStage(1))).toMatchObject({
       stage: 'implementation',
       resume: true,
+      maintainerResume: true,
       ordinal: 2,
     });
     expect(await job.start()).toEqual({ kind: 'occupied' });
@@ -2583,5 +2589,113 @@ it.each([
     expect(result).toMatchObject({ delivery: { stage: finalStage } });
     expect(result.kind === 'job' && result.delivery?.ciRepair === true).toBe(origin === 'repair');
     expect((await Effect.runPromise(job.store.readStage(index)))?.ciRepair).toBeUndefined();
+  }
+);
+
+it(
+  'does not send the CI watchdog continuation while the babysitter is provider-limited',
+  capabilityTests,
+  async () => {
+    const job = await waitingJob();
+    await job.status();
+    job.change({ now: 3600101, waiting: false, status: 'failed', providerLimited: {} });
+    for (let poll = 0; poll < 3; poll++)
+      expect(await job.status()).toMatchObject({
+        delivery: { stage: 'babysitting', activity: 'provider-limited', active: true },
+      });
+    expect(job.sends()).toBe(3);
+    job.change({
+      providerLimited: null,
+      status: 'completed',
+      accepted: true,
+      runId: 'run-5',
+      ordinal: 5,
+    });
+    expect(await job.status()).toMatchObject({ delivery: { stage: 'review', ready: false } });
+    expect(job.sends()).toBe(4);
+  }
+);
+
+it(
+  'does not dispatch a CI repair to a provider-limited owner until it is resumed',
+  capabilityTests,
+  async () => {
+    const job = await stagesFixture();
+    await job.start();
+    await job.status();
+    job.change({ failed: true, providerLimited: { resetAt: 1796698800000 } });
+    expect(await job.status()).toMatchObject({
+      delivery: {
+        stage: 'ci',
+        activity: 'provider-limited',
+        progress: expect.stringContaining('2026-12-08T03:00:00.000Z'),
+      },
+    });
+    expect(job.sends()).toBe(2);
+    job.change({ providerLimited: null });
+    expect(await job.status()).toMatchObject({ delivery: { stage: 'babysitting', active: true } });
+    expect(job.sends()).toBe(3);
+  }
+);
+
+it(
+  'does not offer maintainer Resume while a provider-limited lineage still has a GitHub wait',
+  capabilityTests,
+  async () => {
+    const job = await stagesFixture();
+    job.change({ accepted: false, status: 'failed', runId: 'limited-4', ordinal: 4 });
+    job.change({ providerLimited: { resetAt: 1796698800000 }, waiting: true });
+    const limited = await job.start();
+    expect(limited).toMatchObject({ delivery: { activity: 'provider-limited' } });
+    expect(limited.kind === 'job' && limited.resume).toBeFalsy();
+    expect(limited.kind === 'job' && limited.retry).toBeFalsy();
+    expect(job.sends()).toBe(0);
+  }
+);
+
+it(
+  'never lets a watchdog continuation inherit the maintainer marker of a babysitter retry',
+  capabilityTests,
+  async () => {
+    const job = await terminalDeliveryFixture('babysitting');
+    const before = await job.status();
+    if (before.kind !== 'job' || !before.resume) throw new Error('Expected retry');
+    await job.resume({ jobId: before.intent.id, ...before.resume });
+    expect(await Effect.runPromise(job.store.readStage(5))).toMatchObject({
+      maintainerResume: true,
+    });
+    job.change({ status: 'completed', accepted: false, waiting: true, runId: 'run-5', ordinal: 5 });
+    await job.status();
+    job.change({ now: 7200200 });
+    await job.status();
+    const continuation = await Effect.runPromise(job.store.readStage(6));
+    expect(continuation).toMatchObject({ continuation: true });
+    expect(continuation?.maintainerResume).toBeUndefined();
+  }
+);
+
+it(
+  'keeps maintainer Resume and fresh restart available for a provider-limited failed run',
+  capabilityTests,
+  async () => {
+    const job = await stagesFixture();
+    job.change({ accepted: false, status: 'failed', runId: 'limited-4', ordinal: 4 });
+    job.change({ providerLimited: { resetAt: 1796698800000 } });
+    const limited = await job.start();
+    expect(limited).toMatchObject({
+      delivery: { activity: 'provider-limited' },
+      resume: { runId: 'limited-4' },
+      retry: { runId: 'limited-4' },
+    });
+    expect(job.sends()).toBe(0);
+    if (limited.kind !== 'job' || !limited.resume || !('runId' in limited.resume))
+      throw new Error('Expected provider-limited run to be resumable');
+    await job.resume({ jobId: limited.intent.id, ...limited.resume });
+    expect(job.sends()).toBe(1);
+    expect(await Effect.runPromise(job.store.readStage(1))).toMatchObject({
+      resume: true,
+      maintainerResume: true,
+      previousRunId: 'limited-4',
+    });
   }
 );

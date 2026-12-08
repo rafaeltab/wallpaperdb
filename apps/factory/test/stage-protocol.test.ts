@@ -1757,3 +1757,292 @@ it.each([
       expect(deliveries).toHaveLength(sends ? 1 : 0);
     })
 );
+
+function usageLimitItems(
+  runId: string,
+  notice = 'five_hour%3A1796698800',
+  sourceThreadId = 'thread-live'
+) {
+  const item = { sourceThreadId, visibility: 'local', runId, text: null };
+  return [
+    {
+      ...item,
+      itemId: `turn-item:provider:claudeAgent:native-item:usage-limit%3Aprovider-turn%3Aturn%253A1%3A${notice}`,
+      position: 20,
+      type: 'system_notice',
+      status: 'completed',
+      title: 'Claude usage limit reached. This turn is paused until the 5-hour limit resets.',
+    },
+    {
+      ...item,
+      itemId: 'turn-item:provider:claudeAgent:native-item:terminal-failure%3Aturn%253A1',
+      position: 21,
+      type: 'error',
+      status: 'failed',
+      title: 'Usage limit reached',
+    },
+  ];
+}
+
+it(
+  'reports a usage-limited owning run as provider-limited and refuses to send to it',
+  drivenAdapterIntegrationTests,
+  () =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      await host.save({
+        overrides: { status: 'failed' },
+        messages: [instruction(intent, request)],
+        activity: usageLimitItems('run-1'),
+      });
+      const observed = await Effect.runPromise(adapter.inspectStage(intent, request));
+      expect(observed).toMatchObject({
+        idle: false,
+        accepted: false,
+        providerLimited: { resetAt: 1796698800000 },
+      });
+      expect(observed?.waitingForGitHub).toBeFalsy();
+      // Landing reads still settle: a limit stops sends, not retirement.
+      expect(await observeIdle(adapter, request.threadId, 'run-1')).toBe(true);
+      await expect(
+        Effect.runPromise(
+          adapter.sendStage(intent, {
+            ...request,
+            index: 1,
+            previousRunId: 'run-1',
+            ordinal: 2,
+            resume: true,
+            reconciliation: 'state',
+          })
+        )
+      ).rejects.toMatchObject({ operation: 'deliver-stage-uncertain' });
+      expect((await host.calls()).filter((c) => c.args[1] === 't3_thread_send')).toHaveLength(0);
+    })
+);
+
+it.each(['five_hour%3Asoon', 'five_hour', '%E0%A4%A'])(
+  'omits an unreadable reset time from a provider limit: %s',
+  drivenAdapterIntegrationTests,
+  (notice) =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      await host.save({
+        overrides: { status: 'failed' },
+        messages: [instruction(intent, request)],
+        activity: usageLimitItems('run-1', notice),
+      });
+      const observed = await Effect.runPromise(adapter.inspectStage(intent, request));
+      expect(observed).toMatchObject({ idle: false, providerLimited: {} });
+      expect(observed?.providerLimited?.resetAt).toBeUndefined();
+    })
+);
+
+it(
+  'reports a usage-limited descendant as provider-limited, ahead of a GitHub wait',
+  drivenAdapterIntegrationTests,
+  () =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      await host.save({
+        overrides: { status: 'completed', pullRequests: [{ url: 'u', watching: true }] },
+        messages: [instruction(intent, request), response(intent, host.base)],
+        descendants: [{ threadId: 'child', parentThreadId: 'thread-live' }],
+        descendantSnapshots: { child: { status: 'failed' } },
+        descendantActivity: { child: usageLimitItems('run-1', undefined, 'child') },
+      });
+      expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toMatchObject({
+        idle: false,
+        accepted: false,
+        providerLimited: { resetAt: 1796698800000 },
+        waitingForGitHub: true,
+      });
+      expect(await observeIdle(adapter, request.threadId, 'run-1')).toBe(false);
+      await expect(
+        Effect.runPromise(
+          adapter.sendStage(intent, {
+            ...request,
+            index: 1,
+            previousRunId: 'run-1',
+            ordinal: 2,
+            resume: true,
+            maintainerResume: true,
+          })
+        )
+      ).rejects.toMatchObject({ operation: 'deliver-stage-uncertain' });
+    })
+);
+
+it.each([
+  ['an older limited run', usageLimitItems('run-0')],
+  [
+    'another failure',
+    usageLimitItems('run-1').map((item) => ({ ...item, title: 'Provider unavailable' })),
+  ],
+  [
+    'an unfailed usage-limit error item',
+    usageLimitItems('run-1').map((item) => ({ ...item, status: 'completed' })),
+  ],
+])('handles %s as an ordinary run', drivenAdapterIntegrationTests, (_name, activity) =>
+  stageFixture(async ({ host, adapter, intent, request }) => {
+    await host.save({
+      overrides: { status: 'completed' },
+      messages: [instruction(intent, request), response(intent, host.base)],
+      activity,
+    });
+    const observed = await Effect.runPromise(adapter.inspectStage(intent, request));
+    expect(observed).toMatchObject({ accepted: true, idle: true });
+    expect(observed?.providerLimited).toBeUndefined();
+  })
+);
+
+it.each([
+  ['five_hour%3A1796702400', 1796702400000],
+  ['five_hour', 1796698800000],
+])(
+  'reports the latest readable reset across limited owners: child %s',
+  drivenAdapterIntegrationTests,
+  (notice, resetAt) =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      await host.save({
+        overrides: { status: 'failed' },
+        messages: [instruction(intent, request)],
+        activity: usageLimitItems('run-1'),
+        descendants: [{ threadId: 'child', parentThreadId: 'thread-live' }],
+        descendantActivity: { child: usageLimitItems('run-1', notice, 'child') },
+      });
+      expect(await Effect.runPromise(adapter.inspectStage(intent, request))).toMatchObject({
+        providerLimited: { resetAt },
+      });
+    })
+);
+
+it.each([
+  ['an unmarked resume', { resume: true }],
+  ['a watchdog continuation', { continuation: true }],
+  ['a reconciliation', { resume: true, reconciliation: 'state' as const }],
+  ['a CI repair', { ciRepair: true, stage: 'babysitting' as const }],
+  ['a dependency handback', { resume: true, handback: ['758'] }],
+])(
+  'never delivers %s to a provider-limited thread',
+  drivenAdapterIntegrationTests,
+  (_name, change) =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      await host.save({
+        overrides: { status: 'failed' },
+        messages: [instruction(intent, request)],
+        activity: usageLimitItems('run-1'),
+      });
+      const automatic = { ...request, index: 1, previousRunId: 'run-1', ordinal: 2, ...change };
+      await expect(Effect.runPromise(adapter.sendStage(intent, automatic))).rejects.toMatchObject({
+        operation: 'deliver-stage-uncertain',
+      });
+      expect((await host.calls()).filter((c) => c.args[1] === 't3_thread_send')).toHaveLength(0);
+    })
+);
+
+it.each([
+  ['a plain stage', {}],
+  ['a retried reconciliation', { reconciliation: 'state' as const }],
+  ['a stage after CI repair', { ciRepair: true }],
+])(
+  'delivers a maintainer Resume of %s to a provider-limited thread',
+  drivenAdapterIntegrationTests,
+  (_name, carried) =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      await host.save({
+        overrides: { status: 'failed' },
+        messages: [instruction(intent, request)],
+        activity: usageLimitItems('run-1'),
+      });
+      await Effect.runPromise(
+        adapter.sendStage(intent, {
+          ...request,
+          ...carried,
+          index: 1,
+          previousRunId: 'run-1',
+          ordinal: 2,
+          resume: true,
+          maintainerResume: true,
+        })
+      );
+      expect((await host.calls()).filter((c) => c.args[1] === 't3_thread_send')).toHaveLength(1);
+    })
+);
+
+it(
+  'accepts the receipt from a T3 limit-resume run without treating the resume as manual work',
+  drivenAdapterIntegrationTests,
+  () =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      const resumed = 'run-2';
+      await host.save({
+        overrides: { status: 'completed', latestRunId: resumed, runCount: 2 },
+        activity: [
+          ...usageLimitItems('run-1'),
+          {
+            itemId: 'turn-item:message:limit-resume%3Arun-1%3A1796698800000',
+            position: 30,
+            sourceThreadId: 'thread-live',
+            visibility: 'local',
+            runId: resumed,
+            type: 'user_message',
+            status: 'completed',
+            createdBy: 'agent',
+            creationSource: 'server',
+            text: 'Continue where you left off.',
+          },
+        ],
+        messages: [
+          instruction(intent, request),
+          { role: 'user', runId: resumed, text: 'Continue where you left off.' },
+          { ...response(intent, host.base), runId: resumed },
+        ],
+      });
+      expect(await Effect.runPromise(adapter.observe(intent, request))).toMatchObject({
+        kind: 'found',
+        manual: undefined,
+      });
+      const observed = await Effect.runPromise(adapter.inspectStage(intent, request));
+      expect(observed).toMatchObject({ accepted: true, idle: true, runId: resumed });
+      expect(observed?.providerLimited).toBeUndefined();
+      expect((await host.calls()).filter((c) => c.args[1] === 't3_thread_send')).toHaveLength(0);
+    })
+);
+
+it(
+  'reads settled publication history from a provider-limited lineage without failing',
+  drivenAdapterIntegrationTests,
+  () =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      const publication = { ...request, stage: 'publication' as const };
+      const explicit = { ...intent, actionId: 'explicit-action' };
+      await host.save({
+        overrides: { status: 'failed' },
+        messages: [instruction(explicit, publication)],
+        activity: usageLimitItems('run-1'),
+      });
+      expect(
+        await Effect.runPromise(adapter.inspectStage(explicit, publication, 'settled-publication'))
+      ).toMatchObject({ accepted: false, runId: 'run-1', rejection: { kind: 'response-missing' } });
+    })
+);
+
+it(
+  'reports a failed run with another error as idle and unaccepted, not provider-limited',
+  drivenAdapterIntegrationTests,
+  () =>
+    stageFixture(async ({ host, adapter, intent, request }) => {
+      await host.save({
+        overrides: { status: 'failed' },
+        messages: [instruction(intent, request)],
+        activity: usageLimitItems('run-1').map((item) => ({
+          ...item,
+          title: 'Provider unavailable',
+        })),
+      });
+      const observed = await Effect.runPromise(adapter.inspectStage(intent, request));
+      expect(observed).toMatchObject({
+        idle: true,
+        accepted: false,
+        rejection: { kind: 'response-missing' },
+      });
+      expect(observed?.providerLimited).toBeUndefined();
+    })
+);

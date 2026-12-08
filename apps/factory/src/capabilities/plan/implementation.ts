@@ -6,7 +6,13 @@ import {
   validateAdditions,
 } from './action-plan.js';
 import { Clock, Effect, Layer, Option, Schedule } from 'effect';
-import { Time, Unavailable, type Status } from '../job/index.js';
+import {
+  admissionProjectStatus,
+  plannedForAdmission,
+  Time,
+  Unavailable,
+  type Status,
+} from '../job/index.js';
 import type { ActionRecord, ImplementationAction } from './action-contract.js';
 import {
   Plan,
@@ -29,8 +35,8 @@ function exclusion(issue: PlanningIssue, actionBackedBase = false): string | und
   if (issue.labels.includes('future-work')) return 'Postponed future work';
   if (issue.labels.includes('spec')) return 'Spec requires implementation tickets';
   // Admission rereads the status; metadata-less inputs rely on that authoritative gate.
-  if (issue.metadata && issue.metadata.projectStatus !== 'Planned')
-    return 'Project status is not Planned';
+  if (issue.metadata && !plannedForAdmission(issue.metadata.projectStatus))
+    return `Project status is not ${admissionProjectStatus}`;
   return actionBackedBase ? undefined : dependencyExclusion(issue);
 }
 function dependencyExclusion(issue: PlanningIssue) {

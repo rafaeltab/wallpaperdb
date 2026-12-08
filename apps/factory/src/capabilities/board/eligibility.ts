@@ -1,4 +1,9 @@
-import { eligible, trustedAuthor } from '../job/index.js';
+import {
+  admissible,
+  admissionProjectStatus,
+  plannedForAdmission,
+  trustedAuthor,
+} from '../job/index.js';
 import type { Facts, IssueObservation, PullObservation } from '../observe/index.js';
 import type { ScheduleState } from '../plan/index.js';
 import type { Comparison, Decision, Relationship } from './model.js';
@@ -13,8 +18,8 @@ export function issueEligibility(issue: IssueObservation, state: ScheduleState):
     return decision('blocked', 'An open ready-for-agent issue is required.');
   if (state.admissions.some((a) => a.issue === issue.number))
     return decision('blocked', 'Issue already admitted.');
-  if (issue.projectStatus !== 'Planned')
-    return decision('blocked', 'Project status must be Planned for admission.');
+  if (!plannedForAdmission(issue.projectStatus))
+    return decision('blocked', `Project status must be ${admissionProjectStatus} for admission.`);
   if (issue.evaluation)
     return decision(
       issue.evaluation.allowed ? 'allowed' : 'blocked',
@@ -25,7 +30,7 @@ export function issueEligibility(issue: IssueObservation, state: ScheduleState):
   if (issue.blockers.length || !issue.author)
     return decision('unknown', 'Current factory eligibility verification is unavailable.');
   return decision(
-    eligible({ ...issue, author: issue.author, blockersReady: true }) ? 'allowed' : 'blocked',
+    admissible({ ...issue, author: issue.author, blockersReady: true }) ? 'allowed' : 'blocked',
     ''
   );
 }

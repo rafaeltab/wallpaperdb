@@ -538,7 +538,7 @@ export const JobLive = Layer.effect(
       Effect.gen(function* () {
         if (!command.actionId) return declineStart(existing);
         const terminal =
-          !eligible({ ...issue, blockersReady: true }) ||
+          !admissible({ ...issue, blockersReady: true }) ||
           issue.comparisonInvalid ||
           (issue.blockersReady && issue.prerequisite !== undefined) ||
           (yield* implementationBaseSuperseded(
@@ -742,12 +742,11 @@ function validCommand(command: Start): boolean {
     /^[a-f0-9]{40}$/.test(command.base)
   );
 }
+/** Authorization that admitted work keeps across retries, independent of project status. */
 export function eligible(issue: {
   open: boolean;
   author: string;
   labels: readonly string[];
-  /** WallpaperDB Project status; null when it is absent or cannot be identified. */
-  projectStatus: string | null;
   blockersReady: boolean;
 }): boolean {
   return (
@@ -755,9 +754,23 @@ export function eligible(issue: {
     trustedAuthor(issue.author) &&
     issue.labels.includes('ready-for-agent') &&
     !issue.labels.some((label) => ['future-work', 'spec'].includes(label)) &&
-    issue.projectStatus === 'Planned' &&
     issue.blockersReady
   );
+}
+
+/** The WallpaperDB Project status an issue needs before a new admission. */
+export const admissionProjectStatus = 'Planned';
+
+/** Whether a project status permits a new admission. Unknown status never does. */
+export function plannedForAdmission(projectStatus: string | null | undefined): boolean {
+  return projectStatus === admissionProjectStatus;
+}
+
+/** A new admission additionally requires the issue to be Planned, so work claimed elsewhere is not admitted. */
+export function admissible(
+  issue: Parameters<typeof eligible>[0] & { projectStatus: string | null }
+): boolean {
+  return eligible(issue) && plannedForAdmission(issue.projectStatus);
 }
 
 function matchesResume(
@@ -862,17 +875,22 @@ function resumableUnclaimedLaunch(control: Control) {
   );
 }
 
-function eligibleLaunchBase(command: Start, issue: LaunchIssue) {
+function matchesLaunchBase(command: Start, issue: LaunchIssue) {
   return (
-    eligible(issue) &&
     matchesExplicitBase(command, issue.prerequisite) &&
     matchesPrerequisite(command, issue.prerequisite)
   );
 }
 
+function eligibleLaunchBase(command: Start, issue: LaunchIssue) {
+  return admissible(issue) && matchesLaunchBase(command, issue);
+}
+
+// A retry continues an existing admission, so it does not re-check project status.
 function eligibleRetryBase(intent: Intent, issue: LaunchIssue) {
   return (
-    eligibleLaunchBase(intent, issue) &&
+    eligible(issue) &&
+    matchesLaunchBase(intent, issue) &&
     (!issue.prerequisite || issue.prerequisite.prBase === intent.prBase)
   );
 }

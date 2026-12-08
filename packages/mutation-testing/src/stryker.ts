@@ -1,5 +1,5 @@
 import type { PartialStrykerOptions } from "@stryker-mutator/api/core";
-import { compiledOutput } from "./paths.ts";
+import { mutationOutput } from "./paths.ts";
 
 const reports = "reports/mutation";
 
@@ -19,12 +19,12 @@ const options: PartialStrykerOptions = {
 	// activate static mutants after import and let them survive. Tests import
 	// compiled output, so Vitest cannot relate them to the mutated source files.
 	vitest: { configFile: "vitest.mutation.config.ts", related: false },
-	// The sandbox needs the compiled tests, not the rest of dist.
+	// The sandbox needs the compiled tests and compiles its own source.
 	ignorePatterns: [
 		"/coverage",
 		"/dist/*",
-		`!/${compiledOutput}`,
-		`/${compiledOutput}/src`,
+		`!/${mutationOutput}`,
+		`/${mutationOutput}/src`,
 	],
 	reporters: ["json", "html", "progress"],
 	jsonReporter: { fileName: `${reports}/mutation.json` },

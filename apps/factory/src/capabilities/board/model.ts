@@ -324,6 +324,7 @@ export type StatusCode =
   | 'manual-recovery'
   | 'awaiting-answer'
   | 'continuation-pending'
+  | 'provider-limited'
   | 'launching'
   | 'cancelled'
   | 'landed'

@@ -35,6 +35,7 @@ function ownershipStatus(
   if (maintenance.some((m) => m.phase === 'unknown')) return 'unknown';
   if (maintenance.length) return 'restacking';
   if (jobs.some((j) => j.activity === 'observation-unavailable')) return 'unknown';
+  if (jobs.some((j) => j.activity === 'provider-limited')) return 'provider-limited';
   if (jobs.some((j) => j.activity === 'continuation-pending' || j.activity === 'resume-pending'))
     return 'continuation-pending';
   return undefined;

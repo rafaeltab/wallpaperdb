@@ -1,5 +1,6 @@
 import { dependencyHandback } from './handback.js';
 import { recoverReconciliation, requestReconciliation } from './reconciliation.js';
+import { providerLimitedDelivery } from './provider-limit.js';
 import { Effect } from 'effect';
 import {
   defaultAgentReconciliationLimit,
@@ -309,6 +310,11 @@ function readiness(
     );
     if (migration) return migration;
     if (pr.kind === 'found' && (yield* repairAllowed(issues, intent, matches, pr))) {
+      if (evidence?.providerLimited)
+        return providerLimitedDelivery(
+          { stage: 'ci', commit: accepted.commit, ready: false, landed: false, pr },
+          evidence.providerLimited
+        );
       yield* dispatchRepair(store, execution, intent, accepted, evidence, pr, observation);
       return {
         stage: 'babysitting' as const,
@@ -995,6 +1001,8 @@ function pendingDelivery(
   delivery: Delivery
 ) {
   const run = observation.run;
+  if (evidence?.providerLimited)
+    return Effect.succeed(providerLimitedDelivery(delivery, evidence.providerLimited));
   if (evidence?.idle === false && waiting.stage !== 'babysitting')
     return Effect.succeed({ ...delivery, active: true });
   if (

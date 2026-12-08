@@ -73,11 +73,20 @@ export function makeBoard(config: {
     const receipts = new Map<string, CommandRecord>();
     const uncertainAccepts = new Set<string>();
     const uncertainClaims = new Set<string>();
-    yield* store.interruptPending({
-      code: 'interrupted-command',
-      message:
-        'Command processing was interrupted. Reconcile the owning operation before submitting new work.',
-    });
+    yield* store.interruptPending(
+      {
+        unstarted: {
+          code: 'interrupted-before-start',
+          message: 'Factory restarted before this command started. Nothing ran. Submit it again.',
+        },
+        started: {
+          code: 'interrupted-command',
+          message:
+            'Command processing was interrupted. Reconcile the owning operation before submitting new work.',
+        },
+      },
+      at
+    );
     let lastPlan: BoardPlan | undefined = config.initialPlan;
     const publish = (nextInput: ScheduleSnapshot, plan?: BoardPlan) =>
       Effect.gen(function* () {

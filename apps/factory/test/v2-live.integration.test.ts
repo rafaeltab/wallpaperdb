@@ -1220,7 +1220,8 @@ it('upgrades legacy Retry receipts without discarding evidence or releasing unce
       },
       { state: 'rejected', reasons: [], releases: false },
       { state: 'uncertain', reasons: [], releases: false },
-      { state: 'accepted', reasons: [], releases: false },
+      // An accepted command never reached its worker claim, so a restart rejects and frees it.
+      { state: 'accepted', reasons: [], releases: true },
       { state: 'running', reasons: [], releases: false },
       { state: 'succeeded', reasons: [], releases: false },
     ];
@@ -1311,8 +1312,12 @@ it('upgrades legacy Retry receipts without discarding evidence or releasing unce
           precondition: record.request.precondition,
         });
         const before = (await app.inject(`/api/v2/commands/${record.request.commandId}`)).json();
-        if (record.scenario.state === 'accepted' || record.scenario.state === 'running')
-          expect(before.state).toBe('uncertain');
+        if (record.scenario.state === 'accepted')
+          expect(before).toMatchObject({
+            state: 'rejected',
+            reasons: [{ code: 'interrupted-before-start' }],
+          });
+        else if (record.scenario.state === 'running') expect(before.state).toBe('uncertain');
         else expect(before).toEqual(record.receipt);
         const response = await app.inject({
           method: 'POST',
@@ -1392,7 +1397,11 @@ it.each(['controlled', 'sqlite'] as const)(
         const prior = (
           await restored.app.inject(`/api/v2/commands/${commands[winner].commandId}`)
         ).json();
-        expect(prior.state).toBe('uncertain');
+        // The winner was accepted but never claimed by a worker, so nothing ran.
+        expect(prior).toMatchObject({
+          state: 'rejected',
+          reasons: [{ code: 'interrupted-before-start' }],
+        });
         const replay = await restored.app.inject({
           method: 'POST',
           url: '/api/v2/commands',
@@ -1408,7 +1417,7 @@ it.each(['controlled', 'sqlite'] as const)(
               payload: make('00000000-0000-4000-8000-000000000083'),
             })
           ).statusCode
-        ).toBe(412);
+        ).toBe(202);
       } finally {
         await restored.app.close();
       }
@@ -2246,7 +2255,9 @@ function controlledBoardStore(): BoardStore {
               existing.request.precondition === record.request.precondition &&
               (executionClaims.has(existing.request.commandId) ||
                 existing.receipt.state !== 'rejected' ||
-                existing.receipt.reasons[0]?.code !== 'stale-action')
+                !['stale-action', 'interrupted-before-start'].includes(
+                  existing.receipt.reasons[0]?.code ?? ''
+                ))
           )
         )
           return false;
@@ -2265,7 +2276,7 @@ function controlledBoardStore(): BoardStore {
       Effect.sync(() => {
         records.set(record.request.commandId, record);
       }),
-    interruptPending: (reason) =>
+    interruptPending: (reasons, at) =>
       Effect.sync(() => {
         for (const [id, record] of records)
           if (record.receipt.state === 'accepted' || record.receipt.state === 'running')
@@ -2274,8 +2285,9 @@ function controlledBoardStore(): BoardStore {
               receipt: {
                 ...record.receipt,
                 version: `${record.receipt.version}-restart`,
-                state: 'uncertain',
-                reasons: [reason],
+                ...(record.receipt.state === 'accepted'
+                  ? { state: 'rejected', completedAt: at, reasons: [reasons.unstarted] }
+                  : { state: 'uncertain', reasons: [reasons.started] }),
               },
             });
       }),
@@ -3143,7 +3155,7 @@ it('persists an uncertain execution outcome after a failed receipt write without
   expect(board.hasPending()).toBe(false);
 });
 
-it('keeps an interrupted accepted command uncertain and prevents its old worker from executing it', async () => {
+it('rejects an interrupted command that never started and prevents its old worker from executing it', async () => {
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -3183,23 +3195,14 @@ it('keeps an interrupted accepted command uncertain and prevents its old worker 
     try {
       expect(
         (await second.inject({ method: 'POST', url: '/api/v2/commands', payload: command })).json()
-      ).toMatchObject({ state: 'uncertain' });
+      ).toMatchObject({
+        state: 'rejected',
+        completedAt: expect.any(String),
+        reasons: [{ code: 'interrupted-before-start' }],
+      });
       await first.execute();
       await reopened.idle();
       expect(executed).toBe(0);
-      const retained = await Effect.runPromise(store.command(command.commandId));
-      if (!retained) throw new Error('Lost command responsibility');
-      await Effect.runPromise(
-        store.finish({
-          ...retained,
-          receipt: {
-            ...retained.receipt,
-            state: 'rejected',
-            version: 'reconciled',
-            completedAt: new Date(2000).toISOString(),
-          },
-        })
-      );
       expect((await second.inject(`/api/v2/commands/${command.commandId}`)).json()).toMatchObject({
         state: 'rejected',
       });

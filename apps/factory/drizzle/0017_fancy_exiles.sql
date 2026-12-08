@@ -1,0 +1,2 @@
+DROP INDEX `v2_retry_opportunity`;--> statement-breakpoint
+CREATE UNIQUE INDEX `v2_retry_opportunity` ON `v2_commands` (`scope`,`retry_key`) WHERE "v2_commands"."execution_claimed" = 1 OR json_extract("v2_commands"."receipt", '$.state') IS NOT 'rejected' OR (json_extract("v2_commands"."receipt", '$.reasons[0].code') IS NOT 'stale-action' AND json_extract("v2_commands"."receipt", '$.reasons[0].code') IS NOT 'interrupted-before-start');

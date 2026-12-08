@@ -37,7 +37,6 @@ interface Credential {
 }
 interface ManagedIssue {
   jobs: Set<string>;
-  recoveries: Set<string>;
   owners: Set<string>;
 }
 export type T3Observations = Awaited<ReturnType<typeof t3Observations>>;
@@ -113,7 +112,6 @@ export async function t3Observations(config: {
   const identities = new Set<string>();
   const managed = new Map<number, ManagedIssue>();
   const retiredJobs = new Set<string>();
-  const retiredRecoveries = new Set<string>();
   const retiredRoots = new Set<string>();
   const details = new Map<string, ThreadState>();
   const workers = new Map<string, { stop: AbortController; work: Promise<void> }>();
@@ -394,7 +392,6 @@ export async function t3Observations(config: {
     for (const item of metadata.values()) {
       const tag = /\[factory:(.+)\]$/.exec(item.title)?.[1];
       if (
-        group.recoveries.has(item.title) ||
         [...group.jobs].some(
           (id) =>
             tag === id ||
@@ -688,7 +685,7 @@ export async function t3Observations(config: {
   const groupFor = (issue: number) => {
     let group = managed.get(issue);
     if (!group) {
-      group = { jobs: new Set(), recoveries: new Set(), owners: new Set() };
+      group = { jobs: new Set(), owners: new Set() };
       managed.set(issue, group);
     }
     return group;
@@ -706,13 +703,6 @@ export async function t3Observations(config: {
       if (changed) select();
       return changed;
     },
-    retainRecovery: (issue: number, title: string) => {
-      if (retiredRecoveries.has(title)) return;
-      const group = groupFor(issue);
-      if (group.recoveries.has(title)) return;
-      group.recoveries.add(title);
-      select();
-    },
     retainForIssue: (issue: number, owner: string) => {
       const group = managed.get(issue);
       if (!group || group.owners.has(owner)) return;
@@ -723,12 +713,6 @@ export async function t3Observations(config: {
     retireIssue: (issue: number) => {
       const group = managed.get(issue);
       if (!group) return false;
-      if (
-        [...group.recoveries].some(
-          (title) => [...metadata.values()].filter((row) => row.title === title).length !== 1
-        )
-      )
-        return false;
       const roots = issueRoots(group);
       if (
         !roots.size ||
@@ -740,7 +724,6 @@ export async function t3Observations(config: {
       )
         return false;
       for (const id of group.jobs) retiredJobs.add(id);
-      for (const title of group.recoveries) retiredRecoveries.add(title);
       for (const id of roots) retiredRoots.add(id);
       managed.delete(issue);
       select();

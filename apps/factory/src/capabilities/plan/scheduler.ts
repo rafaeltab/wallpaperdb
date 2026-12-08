@@ -72,18 +72,18 @@ const slots = (state: ScheduleState, jobs: readonly Status[]) => {
     return holdsSlot(job, resuming);
   }).length;
 };
-const recoverySlots = (snapshot: ScheduleStatus) =>
+const actionSlots = (snapshot: ScheduleStatus) =>
   snapshot.state.actions?.filter(
     (entry) =>
       entry.repairSlot ||
       (entry.state === 'running' && (entry.conflictSlot || entry.action.kind === 'ci-repair'))
   ).length ?? 0;
 const available = (snapshot: ScheduleStatus) => {
-  const { state, jobs } = snapshot;
+  const { state } = snapshot;
   return (
     !state.paused &&
     (state.allowance === -1 || state.admissions.length < state.allowance) &&
-    (state.concurrency === -1 || slots(state, jobs) + recoverySlots(snapshot) < state.concurrency)
+    concurrencyAvailable(snapshot)
   );
 };
 /** Only an accepted cycle records its requirements scope. */
@@ -219,7 +219,7 @@ export const SchedulerLive = Layer.effect(
       observeJob: (admission) => Effect.flatMap(pool.job(admission.issue), (job) => job.status()),
       reserve,
       hasCapacity: (snapshot) => available(snapshot),
-      hasRecoveryCapacity: (snapshot) => recoveryCapacity(snapshot),
+      hasActionCapacity: (snapshot) => concurrencyAvailable(snapshot),
     });
     const withReceiptDispatch = <A>(
       work: (observeAdmission?: ObserveAdmission) => Effect.Effect<A, Unavailable>
@@ -366,7 +366,7 @@ export const SchedulerLive = Layer.effect(
       const free = Math.min(
         state.concurrency === -1
           ? Infinity
-          : state.concurrency - slots(state, jobs) - recoverySlots(snapshot),
+          : state.concurrency - slots(state, jobs) - actionSlots(snapshot),
         state.allowance === -1 ? Infinity : state.allowance - state.admissions.length
       );
       return Number.isFinite(free) ? Math.max(0, free) : undefined;
@@ -522,7 +522,7 @@ export const SchedulerLive = Layer.effect(
             store,
             runner,
             status,
-            (snapshot) => recoveryCapacity(snapshot),
+            (snapshot) => concurrencyAvailable(snapshot),
             yield* time.now()
           );
         // Retained branch writers finish before the next receipt-driven pass.
@@ -810,11 +810,7 @@ function retryTarget(snapshot: ScheduleStatus, command: Retry, revision: number)
   return target;
 }
 function resumeCapacity(target: Status, snapshot: ScheduleStatus) {
-  return (
-    active(target) ||
-    snapshot.state.concurrency === -1 ||
-    slots(snapshot.state, snapshot.jobs) + recoverySlots(snapshot) < snapshot.state.concurrency
-  );
+  return active(target) || concurrencyAvailable(snapshot);
 }
 function observedRun(job: Status) {
   return job.kind === 'job' && job.execution.kind === 'found' ? job.execution.run : undefined;
@@ -877,10 +873,9 @@ function prerequisiteJobs(
     : snapshot.jobs;
 }
 
-function recoveryCapacity(snapshot: ScheduleStatus) {
+function concurrencyAvailable(snapshot: ScheduleStatus) {
   return (
-    snapshot.state.concurrency === -1 ||
-    slots(snapshot.state, snapshot.jobs) + recoverySlots(snapshot) < snapshot.state.concurrency
+    snapshot.state.concurrency === -1 || capacityOccupied(snapshot) < snapshot.state.concurrency
   );
 }
 
@@ -891,5 +886,5 @@ function resumeIdentity(command: import('../job/index.js').Resume) {
 }
 
 export function capacityOccupied(snapshot: ScheduleStatus) {
-  return slots(snapshot.state, snapshot.jobs) + recoverySlots(snapshot);
+  return slots(snapshot.state, snapshot.jobs) + actionSlots(snapshot);
 }

@@ -122,7 +122,7 @@ export function githubIssues(
           signal
         )
       : [];
-    return prerequisiteReadiness(
+    const { divergent, ...readiness } = await prerequisiteReadiness(
       {
         ...config,
         fetchIncludedCode: config.selection !== undefined,
@@ -133,6 +133,10 @@ export function githubIssues(
       signal,
       candidate?.base ? { base: candidate.base, prBase: candidate.prBase } : undefined
     );
+    // An explicit proposal cannot become executable again without new rebase actions.
+    return divergent && config.selection?.explicit
+      ? { ...readiness, comparisonInvalid: true as const }
+      : readiness;
   }
   function omittedPrerequisiteBlock(comparisonInvalid: boolean): InspectionReadiness {
     return {
@@ -147,7 +151,7 @@ export function githubIssues(
       (!landing.prerequisite || landing.prerequisite.base === config.base)
     )
       return undefined;
-    return omittedPrerequisiteBlock(Boolean(landing.comparisonInvalid));
+    return omittedPrerequisiteBlock(Boolean(landing.comparisonInvalid || landing.divergent));
   }
   function withSelectedBaseFallback(readiness: InspectionReadiness): InspectionReadiness {
     if (config.selection && readiness.blockersReady && !readiness.prerequisite)
@@ -281,14 +285,13 @@ export function githubIssues(
     pullRequest: (intent, purpose, owningUrl) =>
       Effect.gen(function* () {
         const rebases = yield* managedRebases;
-        const observed = yield* publication(
+        return yield* publication(
           gh,
           targetBase(intent.prBase, config.prBase),
           config.ignoredCiChecks,
           rebases,
           { read: config.ciEvidence, record: config.recordCiFailure, revision: config.ciRevision }
         )(intent, purpose, owningUrl);
-        return observed;
       }),
     inspect,
   };

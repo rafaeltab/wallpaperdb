@@ -47,6 +47,61 @@ it(
 );
 
 it(
+  'invalidates an explicit inclusion of divergent verified code instead of waiting for it',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const host = await protocol();
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', host.repository, ...args], { encoding: 'utf8' }).trim();
+    const commit = (message: string) =>
+      git(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        message
+      );
+    try {
+      git('remote', 'add', 'origin', host.repository);
+      git('switch', '-c', 'first');
+      commit('first verified code');
+      const first = git('rev-parse', 'HEAD');
+      git('switch', '-c', 'second', host.base);
+      commit('second verified code');
+      const second = git('rev-parse', 'HEAD');
+      await host.save({ prerequisiteHeads: { 591: first, 592: second } });
+      const issues = githubIssues({
+        project: host.repository,
+        base: host.base,
+        prerequisites: [
+          { issue: 573, pr: 591, commit: first },
+          { issue: 574, pr: 592, commit: second },
+        ],
+        read: host.readGitHub,
+      });
+      const includeCodeFromIssues = [573, 574];
+      expect(await Effect.runPromise(issues.inspect(580, { includeCodeFromIssues }))).toMatchObject(
+        {
+          blockersReady: false,
+          blockedReason: 'No verified prerequisite publication contains all required code',
+        }
+      );
+      expect(
+        await Effect.runPromise(issues.inspect(580, { includeCodeFromIssues }))
+      ).not.toHaveProperty('comparisonInvalid');
+      expect(
+        await Effect.runPromise(issues.inspect(580, { includeCodeFromIssues, explicit: true }))
+      ).toMatchObject({ blockersReady: false, comparisonInvalid: true });
+    } finally {
+      await host.cleanup();
+    }
+  }
+);
+
+it(
   'uses one verified inclusion even when it is not an explicit blocker, and rejects unavailable code',
   drivenAdapterIntegrationTests,
   async () => {

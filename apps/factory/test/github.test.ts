@@ -152,7 +152,6 @@ it(
         blockersReady: false,
         blockedReason: 'No verified prerequisite publication contains all required code',
       });
-      expect(divergentReadiness).not.toHaveProperty('joinRequired');
       await host.save({
         blockers: [{ number: 573, state: 'open' }],
         prerequisiteHeads: { 591: a },

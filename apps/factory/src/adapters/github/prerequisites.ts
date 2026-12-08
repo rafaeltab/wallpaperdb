@@ -60,6 +60,8 @@ const pr = z.object({
  * operator configuration. Revalidate their exact PR, CI and linear ancestry here. */
 interface Readiness {
   blockersReady: boolean;
+  /** Verified required code exists, but no single publication or the pin contains it. */
+  divergent?: true;
   comparisonInvalid?: true;
   prerequisite?: { base: string; prBase: string; evidence: string; pullRequest?: number };
   blockedReason?: string;
@@ -297,6 +299,7 @@ async function selectBase(
     return configuredReadiness(config, required);
   return {
     blockersReady: false,
+    divergent: true as const,
     blockedReason: 'No verified prerequisite publication contains all required code',
   };
 }

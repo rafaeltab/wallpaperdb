@@ -504,6 +504,38 @@ it(
 );
 
 it(
+  'replans after a discarded pre-cutover selection instead of staying busy',
+  capabilityTests,
+  async () => {
+    let plans = 0;
+    const f = fixture({ read: () => {}, propose: () => plans++ });
+    try {
+      const state = f.snapshot();
+      // Decoding a retired cycle selection leaves an accepted cycle with an empty scope.
+      await Effect.runPromise(
+        f.store.save({
+          ...state,
+          revision: state.revision + 1,
+          cycle: {
+            requestId: 'pre-cutover',
+            startedAt: 0,
+            concurrency: 1,
+            allowance: 1,
+            scope: '',
+          },
+        })
+      );
+      await f.run((s) => s.tick(base));
+      expect(plans).toBe(1);
+      expect(f.launches).toEqual([1]);
+      expect(f.snapshot().cycle).toBeUndefined();
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+
+it(
   'reserves the initial distinct allowance and does not launch twice under repeated events',
   capabilityTests,
   async () => {

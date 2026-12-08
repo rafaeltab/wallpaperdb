@@ -426,7 +426,8 @@ it(
     });
     const operation = {
       id: 'retained-recovery',
-      issue: 819,
+      mode: 'managed-conflict' as const,
+      number: 999,
       pr: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
       oldHead: 'a'.repeat(40),
       parent: 'b'.repeat(40),
@@ -495,7 +496,8 @@ it.each([1, 38])(
         },
         {
           id: 'ace751',
-          issue: 751,
+          mode: 'managed-conflict',
+          number: 999,
           pr: 'https://github.com/rafaeltab/wallpaperdb/pull/999',
           oldHead: host.base,
           parent: host.base,

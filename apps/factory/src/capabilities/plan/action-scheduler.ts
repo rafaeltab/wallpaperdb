@@ -202,14 +202,14 @@ export function actionScheduler({
   observeJob,
   reserve,
   hasCapacity,
-  hasRecoveryCapacity,
+  hasActionCapacity,
 }: {
   store: ScheduleStore;
   runner: ActionRunner;
   observeJob: (admission: Start) => Effect.Effect<Status, Unavailable>;
   reserve: (command: Start, snapshot: ScheduleStatus) => Effect.Effect<boolean, Unavailable>;
   hasCapacity: (snapshot: ScheduleStatus) => boolean;
-  hasRecoveryCapacity: (snapshot: ScheduleStatus) => boolean;
+  hasActionCapacity: (snapshot: ScheduleStatus) => boolean;
 }) {
   const updateAction = (id: string, result: ActionResult) =>
     Effect.gen(function* () {
@@ -573,7 +573,7 @@ export function actionScheduler({
           let observing = true;
 
           const canReserveConflict = (current: ScheduleStatus) =>
-            !current.state.paused && hasRecoveryCapacity(current);
+            !current.state.paused && hasActionCapacity(current);
           const inspectConflictReservation = (current: ScheduleStatus, id: string) => {
             const actions = current.state.actions ?? [];
             const record = actions.find(({ action }) => action.id === id);

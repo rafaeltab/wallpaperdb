@@ -81,7 +81,6 @@ export function recoveryReconciliation(
     scope: string;
     onto: string;
     context: string;
-    mode?: 'review' | 'managed-conflict';
   },
   limit: number,
   canSend: (threadId: string, runId: string | null, ordinal: number) => Promise<boolean>,
@@ -106,8 +105,7 @@ export function recoveryReconciliation(
     // A competing reservation may own this index.
     return entry.parse(await journal.read(name));
   };
-  const requiresReview = (phase: Entry['phase']) =>
-    phase === 'review' || operation.mode === 'review';
+  const requiresReview = (phase: Entry['phase']) => phase === 'review';
   const display = (value: Entry): Resolution => ({
     threadId: value.threadId,
     bindingAvailable: true,
@@ -130,9 +128,7 @@ export function recoveryReconciliation(
       : 'Preserve the required resolution classification and include fresh reviewed evidence whenever this operation requires review.';
     const classification =
       value.phase === 'resolve'
-        ? operation.mode === 'managed-conflict'
-          ? 'Put <RESTACK>SIMPLE</RESTACK> or <RESTACK>COMPLEX</RESTACK> on the first line of the same final response as the JSON receipt. Factory determines the applicable review from that classification.'
-          : 'Report a separate <RESTACK>SIMPLE</RESTACK> or <RESTACK>COMPLEX</RESTACK> classification before the JSON; classification never waives review.'
+        ? 'Put <RESTACK>SIMPLE</RESTACK> or <RESTACK>COMPLEX</RESTACK> on the first line of the same final response as the JSON receipt. Factory determines the applicable review from that classification.'
         : '';
     return `Factory instruction ${operation.id}:${value.phase}. ${reconciliationMarker(operation.id, value.index)} ${reason} Continue only this operation in this owning thread and worktree. Do not rebase again, publish, choose another base or stack, implement another issue, expand scope or add test seams. Do not clean Git or discard unrelated work. Reconcile actual external outcomes before effects; preserve retained decisions, worktrees and publication ownership. Only ${operation.scope} is authorized. Verify the exact intended comparison ${operation.onto}, clean current HEAD and applicable local checks. ${review} ${classification} Return the latest coherent shared state only after its requirements pass; never invent successful checks or accept missing review evidence. Otherwise leave incomplete. Shared TypeScript response contract:\n\`\`\`typescript\n${responseShape}\n\`\`\`\nUse jobId=${JSON.stringify(operation.id)}, implemented=${JSON.stringify(String(operation.subject))}, base=${JSON.stringify(operation.onto)}. Context: ${operation.context}`;
   };

@@ -12,10 +12,9 @@ import {
 } from '../src/capabilities/sources/index.js';
 import { capabilityTests } from './helpers/tags.js';
 
-type Phase = 'authorization' | 'storage-open' | 'clock-step-back';
-
-/** Opens the owner original while the wall clock moves at the given phase. */
-async function openOriginal(phase: Phase) {
+/** Opens the owner original reserved at 1000 for 100ms while the wall clock moves to
+ * `movedTo` during the given phase. */
+async function openOriginal(phase: 'authorization' | 'storage-open', movedTo: number) {
   const clockRuntime = ManagedRuntime.make(TestClock.layer());
   await clockRuntime.runPromise(TestClock.setTime(1000));
   const clock = await clockRuntime.runPromise(Clock.Clock);
@@ -60,12 +59,8 @@ async function openOriginal(phase: Phase) {
               Effect.gen(function* () {
                 const changed = change(structuredClone(state));
                 if (changed.readProtection) reservations.add(changed.readProtection.readId);
-                if (phase !== 'storage-open')
-                  yield* Effect.promise(() =>
-                    clockRuntime.runPromise(
-                      TestClock.setTime(phase === 'authorization' ? 1200 : 970)
-                    )
-                  );
+                if (phase === 'authorization')
+                  yield* Effect.promise(() => clockRuntime.runPromise(TestClock.setTime(movedTo)));
                 return changed.result;
               }),
             releaseRead: (id) =>
@@ -81,7 +76,7 @@ async function openOriginal(phase: Phase) {
                 opened++;
                 requestedLifetimes.push(lifetimeMs);
                 if (phase === 'storage-open')
-                  yield* Effect.promise(() => clockRuntime.runPromise(TestClock.setTime(1200)));
+                  yield* Effect.promise(() => clockRuntime.runPromise(TestClock.setTime(movedTo)));
                 return {
                   bytes: (async function* () {
                     yield new Uint8Array([1, 2, 3, 4]);
@@ -118,7 +113,7 @@ it.each(['authorization', 'storage-open'] as const)(
   'refuses a read whose finite reservation expires during %s',
   capabilityTests,
   async (phase) => {
-    const { outcome, reservations, opened, closed } = await openOriginal(phase);
+    const { outcome, reservations, opened, closed } = await openOriginal(phase, 1200);
     expect(outcome).toEqual({ kind: 'unavailable' });
     expect(reservations.size).toBe(0);
     expect(opened).toBe(phase === 'authorization' ? 0 : 1);
@@ -127,7 +122,7 @@ it.each(['authorization', 'storage-open'] as const)(
 );
 
 it('never opens storage for longer than the recorded reservation when the clock steps back', async () => {
-  const { outcome, requestedLifetimes } = await openOriginal('clock-step-back');
+  const { outcome, requestedLifetimes } = await openOriginal('authorization', 970);
   expect(outcome).toMatchObject({ kind: 'original' });
   expect(requestedLifetimes).toEqual([100]);
 });

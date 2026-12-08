@@ -1,7 +1,10 @@
 import { expect, it } from 'vitest';
-import { MissingMcpAuthorization } from '../src/adapters/t3/mcp-credential.js';
-import { McpToolRejected, requestNotAccepted } from '../src/adapters/t3/request-outcome.js';
-import { T3RuntimeUnavailable } from '../src/adapters/t3/runtime.js';
+import {
+  McpToolRejected,
+  MissingMcpAuthorization,
+  requestNotAccepted,
+  T3RuntimeUnavailable,
+} from '../src/adapters/t3/index.js';
 
 // Failure shapes recorded from the T3 0.1.14 `acp-mcp-call` bridge against a scripted endpoint.
 const bridge = (message: string, cause = '') =>

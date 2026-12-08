@@ -1,35 +1,35 @@
-import { existsSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import type { ViteUserConfig } from "vitest/config";
-import { compiledFile } from "./paths.ts";
+import { compiledExtensions, compiledFile } from "./paths.ts";
+
+const capabilityTag = "scope/capability";
+// Tests carry the tag through the capabilityTests options of a service's
+// test/helpers/tags.ts, or name it themselves.
+const tagged = new RegExp(`\\bcapabilityTests\\b|${capabilityTag}`);
+const testFiles = `{src,test}/**/*.test.{${Object.keys(compiledExtensions).join(",")}}`;
 
 /**
- * Narrows a service's Vitest configuration to its capability tests on the
- * compiled output, for the config Stryker loads.
- *
- * `capabilityTests` lists the test source files that hold capability tests,
- * relative to the service.
+ * Narrows a service's Vitest configuration to its capability tests, compiled
+ * for mutation testing. Vitest selects the tests; Stryker's testFiles option
+ * would let mutants in module-level code survive.
  */
-export function mutationVitestConfig(
-	configuration: ViteUserConfig,
-	{ capabilityTests }: { capabilityTests: readonly string[] },
-) {
-	// A renamed or deleted file would otherwise drop out of the run unnoticed,
-	// or keep running from an earlier compiled copy.
-	const missing = capabilityTests.filter((source) => !existsSync(source));
-	if (missing.length > 0)
-		throw new Error(`Capability test files not found: ${missing.join(", ")}`);
-	// Projects carry their own include; the listed files replace them.
+export function mutationVitestConfig(configuration: ViteUserConfig) {
+	// Untagged files stay out: each would slow every mutant in module-level
+	// code, and one that throws on import would decide a verdict.
+	const capabilityTestFiles = globSync(testFiles).filter((file) =>
+		tagged.test(readFileSync(file, "utf8")),
+	);
+	if (capabilityTestFiles.length === 0)
+		throw new Error(`No test file is tagged ${capabilityTag}`);
+	// Projects carry their own include; the capability test files replace them.
 	const { projects: _projects, ...test } = configuration.test ?? {};
 	return {
 		...configuration,
 		test: {
 			...test,
-			// Untagged files stay out: each one slows every static mutant, and one
-			// that throws on import would decide a verdict.
-			include: capabilityTests.map(compiledFile),
+			include: capabilityTestFiles.map(compiledFile),
 			// Vitest reads tagsFilter from a config file but types it only as a CLI option.
-			tagsFilter: ["scope/capability"],
-			// Each test file needs its own module graph; some services turn isolation off.
+			tagsFilter: [capabilityTag],
 			isolate: true,
 			coverage: { enabled: false },
 		},

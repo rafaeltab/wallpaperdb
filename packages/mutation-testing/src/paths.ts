@@ -1,5 +1,5 @@
-/** Where a service's compiled source and tests live (ADR 0016). */
-export const compiledOutput = "dist/compiled";
+/** Where a service's source and tests are compiled for mutation testing (ADR 0016). */
+export const mutationOutput = "dist/mutation";
 
 /** The extension each TypeScript source extension compiles to. */
 export const compiledExtensions: Record<string, string> = {
@@ -13,7 +13,4 @@ const sourceExtension = new RegExp(
 
 /** The compiled file for a TypeScript source file. */
 export const compiledFile = (source: string) =>
-	`${compiledOutput}/${source.replace(
-		sourceExtension,
-		(_, extension: string) => compiledExtensions[extension],
-	)}`;
+	`${mutationOutput}/${source.replace(sourceExtension, (_, extension: string) => compiledExtensions[extension])}`;

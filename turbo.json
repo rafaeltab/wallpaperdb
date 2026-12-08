@@ -114,6 +114,7 @@
             ],
             "outputs": [
                 "dist/**",
+                "!dist/mutation/**",
                 ".next/**",
                 "build/**"
             ]

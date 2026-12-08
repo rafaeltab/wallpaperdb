@@ -1,14 +1,19 @@
 #!/usr/bin/env node
-// Compiles one part of a service to its compiled output, unbundled (ADR 0016):
+// Compiles one part of a service for mutation testing, unbundled (ADR 0016):
 //   test  before Stryker starts, so Stryker reads the compiled tests as input;
 //   src   as Stryker's buildCommand, on the instrumented source in its sandbox.
-import { globSync } from "node:fs";
+import { cpSync, globSync, rmSync } from "node:fs";
+import { extname } from "node:path";
 import { build } from "esbuild";
-import { compiledExtensions, compiledOutput } from "./paths.ts";
+import { compiledExtensions, mutationOutput } from "./paths.ts";
 
 const part = process.argv[2];
 if (part !== "src" && part !== "test")
 	throw new Error("Usage: wallpaperdb-mutation-compile <src|test>");
+
+const output = `${mutationOutput}/${part}`;
+// An earlier run's output would keep deleted files alive.
+rmSync(output, { recursive: true, force: true });
 
 async function compile(extension: string, compiledExtension: string) {
 	const entryPoints = globSync(`${part}/**/*.${extension}`);
@@ -16,7 +21,7 @@ async function compile(extension: string, compiledExtension: string) {
 	await build({
 		entryPoints,
 		outbase: ".",
-		outdir: compiledOutput,
+		outdir: mutationOutput,
 		outExtension: { ".js": compiledExtension },
 		bundle: false,
 		format: "esm",
@@ -31,3 +36,8 @@ await Promise.all(
 		compile(extension, compiledExtension),
 	),
 );
+// Files read from beside the compiled code, such as test fixtures.
+cpSync(part, output, {
+	recursive: true,
+	filter: (source) => !(extname(source).slice(1) in compiledExtensions),
+});

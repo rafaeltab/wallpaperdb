@@ -259,6 +259,8 @@ function fixture(
   let discoveryFailed = false;
   let publicationFailed = false;
   let issues = [1, 2, 3, 4].map(issue);
+  // Status observed by the admission-time reread, when it differs from the planning snapshot.
+  let freshStatuses: Record<number, string | null> = {};
   const source = {
     verify: () => Effect.sync(onVerify).pipe(Effect.as(undefined)),
     read: () =>
@@ -334,11 +336,14 @@ function fixture(
                 open: candidate?.open ?? false,
                 author: candidate?.author ?? '',
                 labels: candidate?.labels ?? [],
-                projectStatus: !candidate
-                  ? null
-                  : candidate.metadata
-                    ? candidate.metadata.projectStatus
-                    : 'Planned',
+                projectStatus:
+                  number in freshStatuses
+                    ? freshStatuses[number]
+                    : !candidate
+                      ? null
+                      : candidate.metadata
+                        ? candidate.metadata.projectStatus
+                        : 'Planned',
                 blockers: candidate?.blockers ?? [],
                 blockersReady: candidate?.blockersReady ?? false,
                 url: issue(number).url,
@@ -486,6 +491,9 @@ function fixture(
     resumed,
     setIssues: (next: PlanningIssue[]) => {
       issues = next;
+    },
+    setFreshStatuses: (next: Record<number, string | null>) => {
+      freshStatuses = next;
     },
     run: <A>(
       f: (s: Scheduler) => Effect.Effect<A, import('../src/capabilities/job/index.js').Unavailable>
@@ -1078,6 +1086,28 @@ it(
       expect(f.launches).toEqual([]);
       expect(f.snapshot().admissions).toEqual([]);
       f.setIssues([withProjectStatus(1, 'Planned')]);
+      await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([1]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
+it.each(['In Progress', null])(
+  'does not admit a planned selection whose fresh project status is %s',
+  capabilityTests,
+  async (status) => {
+    const f = fixture();
+    try {
+      await f.run((s) =>
+        s.configure({ revision: -1, concurrency: 1, allowance: -1, paused: false })
+      );
+      f.setIssues([withProjectStatus(1, 'Planned')]);
+      f.setFreshStatuses({ 1: status });
+      await f.run((s) => s.tick(base));
+      expect(f.launches).toEqual([]);
+      expect(f.snapshot().admissions).toEqual([]);
+      f.setFreshStatuses({});
       await f.run((s) => s.tick(base));
       expect(f.launches).toEqual([1]);
     } finally {

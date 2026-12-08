@@ -491,6 +491,10 @@ export async function runProtocol(
       },
     ];
     const statusIssue = basename(process.argv[1]) === 'gh' ? projectStatusRequest(args) : undefined;
+    if (statusIssue !== undefined && config.projectStatusFailure) {
+      console.log(JSON.stringify({ errors: [{ message: 'Resource not accessible' }], data: null }));
+      process.exit(0);
+    }
     if (statusIssue !== undefined) {
       console.log(
         JSON.stringify(

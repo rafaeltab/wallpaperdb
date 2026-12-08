@@ -35,11 +35,26 @@ it(
       });
       await host.save({ projectStatuses: { 576: null } });
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ projectStatus: null });
-      await host.save({ projectStatuses: {}, issueStates: { 576: 'CLOSED' } });
       const statusReads = async () =>
         (await host.calls()).filter(
           (call) => call.binary === 'gh' && projectStatusRequest(call.args) !== undefined
         ).length;
+      await host.save({ projectStatusFailure: true });
+      await expect(Effect.runPromise(adapter.inspect(576))).rejects.toMatchObject({
+        _tag: 'Unavailable',
+      });
+      expect(await Effect.runPromise(adapter.inspect(576, { continuation: true }))).toMatchObject({
+        open: true,
+        projectStatus: null,
+      });
+      const continuationReads = await statusReads();
+      await Effect.runPromise(adapter.inspect(576, { continuation: true }));
+      expect(await statusReads()).toBe(continuationReads);
+      await host.save({
+        projectStatusFailure: false,
+        projectStatuses: {},
+        issueStates: { 576: 'CLOSED' },
+      });
       const before = await statusReads();
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({
         open: false,

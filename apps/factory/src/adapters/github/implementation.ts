@@ -100,8 +100,10 @@ export function githubIssues(
           gh
         );
         const comparison = candidate.base
-          ? { base: candidate.base, prBase: candidate.prBase }
-          : undefined;
+          ? { base: candidate.base, prBase: candidate.prBase, continuation: candidate.continuation }
+          : candidate.continuation
+            ? { continuation: true as const }
+            : undefined;
         return {
           ...(await runInContext(selected.inspect(number, comparison), signal)),
           selectionBase: base,
@@ -192,14 +194,17 @@ export function githubIssues(
     )
       throw new Error('Mismatched issue');
     // Only an otherwise authorized issue can be admitted, so only it pays for the status read.
-    const projectStatus = eligible({
-      open: issue.state === 'OPEN',
-      author: issue.author.login,
-      labels: issue.labels.map((label) => label.name),
-      blockersReady: true,
-    })
-      ? await readProjectStatus(gh, number, issue.url, signal)
-      : null;
+    // Continuing an existing admission never needs it.
+    const projectStatus =
+      !candidate?.continuation &&
+      eligible({
+        open: issue.state === 'OPEN',
+        author: issue.author.login,
+        labels: issue.labels.map((label) => label.name),
+        blockersReady: true,
+      })
+        ? await readProjectStatus(gh, number, issue.url, signal)
+        : null;
     const native = await readNativeBlockers(gh, number, signal);
     const numbers = blockerNumbers(native, issue.body);
     const selection = config.selection;

@@ -290,13 +290,15 @@ export interface Issues {
       readonly prBase?: string;
       readonly includeCodeFromIssues?: readonly number[];
       readonly selectionBase?: string;
+      /** Continuing an existing admission, so project status is not read. */
+      readonly continuation?: true;
     }
   ): Effect.Effect<
     {
       open: boolean;
       author: string;
       labels: readonly string[];
-      /** Fresh WallpaperDB Project status for an issue that otherwise qualifies for admission.
+      /** Fresh WallpaperDB Project status for an issue that otherwise qualifies for a new admission.
        * Null when absent, duplicated or not read; an unreadable status fails inspection. */
       projectStatus: string | null;
       /** Complete explicit blocking issue identities, including native and fallback edges. */

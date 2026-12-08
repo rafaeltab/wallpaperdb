@@ -16,7 +16,7 @@ interface ActivityItem {
 }
 
 /** A latest run that failed with T3's usage-limit error item. Older limited runs never apply. */
-export function providerLimit(
+function providerLimit(
   items: readonly ActivityItem[],
   owner: string,
   latestRunId: string | null

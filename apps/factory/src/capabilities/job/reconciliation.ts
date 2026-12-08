@@ -170,6 +170,7 @@ function reserveReconciliation(
     question: undefined,
     deliveryIndex: undefined,
     resume: true,
+    maintainerResume: undefined,
     reconciliation: mode,
   };
   return store.saveControl(

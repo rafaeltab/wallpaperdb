@@ -79,6 +79,7 @@ const stageSchema = z
       .optional(),
     continuation: z.boolean().optional(),
     resume: z.boolean().optional(),
+    maintainerResume: z.literal(true).optional(),
     observedRunId: z.string().optional(),
     question: z
       .object({ id: z.string(), text: z.string(), startedAt: z.number().finite().optional() })

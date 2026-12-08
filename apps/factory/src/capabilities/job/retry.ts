@@ -16,6 +16,7 @@ import type {
   Unavailable,
 } from './contract.js';
 import { associateStage, currentStage } from './stages.js';
+import { settledForMaintainer } from './provider-limit.js';
 function retryableStage(control: Control, stage: StageRequest | null): stage is StageRequest {
   return (
     !control.cancelled &&
@@ -85,6 +86,7 @@ export function retryStage(
       ordinal: run.ordinal + 1,
       previousRunId: command.runId,
       resume: true,
+      maintainerResume: true,
       receiptProtocol: 'delivery-v1',
       observedRunId: undefined,
       question: undefined,
@@ -126,8 +128,7 @@ function matchingEvidence(
 ): evidence is StageEvidence {
   return (
     evidence !== null &&
-    // A provider limit stops automatic sends, not the maintainer's explicit Resume.
-    (evidence.idle !== false || evidence.providerLimited !== undefined) &&
+    settledForMaintainer(evidence) &&
     evidence.runId === run.id &&
     evidence.stageIndex === stage.index
   );

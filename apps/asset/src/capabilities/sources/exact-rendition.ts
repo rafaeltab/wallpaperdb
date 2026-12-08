@@ -8,7 +8,7 @@ import type {
 } from './contract.js';
 
 type Format = Exclude<RenditionRequest['format'], 'preserve' | 'inherit'>;
-const formats: Readonly<Record<string, Format>> = {
+const formatByMimeType: Readonly<Record<string, Format>> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
@@ -65,7 +65,8 @@ function transparencyKept(request: RenditionRequest, candidate: Candidate) {
 }
 const formatKept = (request: RenditionRequest, { reference, format }: Candidate) =>
   request.format === 'inherit' ||
-  format === (request.format === 'preserve' ? formats[reference.mimeType] : request.format);
+  format ===
+    (request.format === 'preserve' ? formatByMimeType[reference.mimeType] : request.format);
 const paddingKept = (request: RenditionRequest, { format }: Candidate) =>
   request.padding !== 'transparent' || alphaFormats.has(format);
 const characteristics = [
@@ -78,9 +79,12 @@ const characteristics = [
 ];
 
 /** Unknown facts never prove a characteristic. Exact Default bytes trivially preserve it. */
-function faithful(request: RenditionRequest, selected: AcceptedSource, reference: AcceptedSource) {
-  const format = formats[selected.facts.mimeType];
-  if (!format) return false;
+function faithful(
+  request: RenditionRequest,
+  selected: AcceptedSource,
+  reference: AcceptedSource,
+  format: Format
+) {
   const candidate = {
     source: selected.facts,
     reference: reference.facts,
@@ -90,25 +94,36 @@ function faithful(request: RenditionRequest, selected: AcceptedSource, reference
   return characteristics.every((kept) => kept(request, candidate));
 }
 
-const area = (source: AcceptedSource) => source.facts.width * source.facts.height;
-const byIdentity = (a: AcceptedSource, b: AcceptedSource) =>
-  a.sourceId < b.sourceId ? -1 : a.sourceId > b.sourceId ? 1 : 0;
+interface Selection {
+  readonly source: AcceptedSource;
+  readonly format: Format;
+}
+const area = ({ source }: Selection) => source.facts.width * source.facts.height;
+const byIdentity = (a: Selection, b: Selection) =>
+  a.source.sourceId < b.source.sourceId ? -1 : a.source.sourceId > b.source.sourceId ? 1 : 0;
 
-/** Selects active Source bytes that satisfy the complete request without processing. */
+/** Selects active Source bytes in a deliverable format that satisfy the complete request
+ * without processing. */
 function selectExactSource(state: SourceState, request: RenditionRequest) {
   const reference = state.sources.find((source) => source.sourceId === state.defaultSourceId);
   if (!reference) return undefined;
-  const eligible = state.sources.filter(
-    (source) =>
-      exactSize(request, source.facts, reference.facts) && faithful(request, source, reference)
-  );
+  const eligible = state.sources.flatMap((source): Selection[] => {
+    const format = formatByMimeType[source.facts.mimeType];
+    return format &&
+      exactSize(request, source.facts, reference.facts) &&
+      faithful(request, source, reference, format)
+      ? [{ source, format }]
+      : [];
+  });
+  const isReference = (selection: Selection) => selection.source === reference;
   if (request.width === 'inherit' && request.height === 'inherit')
-    return eligible.includes(reference)
-      ? reference
-      : eligible.sort((a, b) => area(b) - area(a) || byIdentity(a, b))[0];
+    return (
+      eligible.find(isReference) ??
+      eligible.sort((a, b) => area(b) - area(a) || byIdentity(a, b))[0]
+    );
   return eligible.sort(
     (a, b) =>
-      area(a) - area(b) || Number(b === reference) - Number(a === reference) || byIdentity(a, b)
+      area(a) - area(b) || Number(isReference(b)) - Number(isReference(a)) || byIdentity(a, b)
   )[0];
 }
 
@@ -119,9 +134,9 @@ export function decideRendition(
   knownValidators: RenditionRead['knownValidators']
 ): RenditionOutcome {
   if (!state || state.sources.length === 0) return { kind: 'unavailable' };
-  const source = selectExactSource(state, request);
-  const extension = source && formats[source.facts.mimeType];
-  if (!source || !extension) return { kind: 'unsupported' };
+  const selection = selectExactSource(state, request);
+  if (!selection) return { kind: 'unsupported' };
+  const { source, format: extension } = selection;
   const rendition = {
     sourceId: source.sourceId,
     validator: [state.deliveryRevision, source.sourceId, source.facts.digest].join('.'),

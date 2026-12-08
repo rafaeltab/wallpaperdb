@@ -23,7 +23,7 @@ describe('normalizeRenditionRequest', () => {
       height: 'preserve',
       format: 'webp',
       fit: 'contain',
-      padding: '%23FFAA00'.replace('%23', '#'),
+      padding: '#FFAA00',
       motion: 'static',
       range: 'sdr',
       gamut: 'p3',

@@ -51,15 +51,17 @@ function knownValidators(header: string | undefined): RenditionRead['knownValida
     return decoded === undefined ? [] : [decoded];
   });
 }
+/** Revalidation headers shared by full and not-modified responses. */
+function validated(reply: FastifyReply, rendition: Rendition) {
+  return reply.header('Cache-Control', 'no-cache').header('ETag', entityTag(rendition.validator));
+}
 function describe(reply: FastifyReply, id: string, rendition: Rendition) {
-  return reply
-    .header('Cache-Control', 'no-cache')
-    .header('ETag', entityTag(rendition.validator))
+  return validated(reply, rendition)
     .type(rendition.mimeType)
     .header('Content-Length', rendition.byteLength)
     .header('Content-Disposition', `inline; filename="${id}.${rendition.extension}"`);
 }
-const selectors = {
+const selectorSchema = {
   type: 'object',
   properties: {
     w: { type: 'string', description: 'Width alias: positive integer, preserve or inherit.' },
@@ -106,7 +108,7 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
         'recorded facts. Omitted dimensions, format, motion, range, gamut and transparency select ' +
         'inherit/preserve defaults; omitted fit selects no automatic mode and omitted depth a suitable ' +
         'depth. Responses use no-cache with strong representation-specific ETags.',
-      querystring: selectors,
+      querystring: selectorSchema,
       response: {
         200: { description: 'Exact Source bytes', content: { 'image/*': { schema: {} } } },
         304: { description: 'The current Rendition matches If-None-Match' },
@@ -151,11 +153,7 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
         case 'unsupported':
           return problem(reply, 422, 'No exact Source satisfies this complete request.');
         case 'not-modified':
-          return reply
-            .code(304)
-            .header('Cache-Control', 'no-cache')
-            .header('ETag', entityTag(result.rendition.validator))
-            .send();
+          return validated(reply.code(304), result.rendition).send();
         case 'rendition': {
           describe(reply, id, result.rendition);
           if (!result.body) return reply.send();

@@ -13,7 +13,7 @@ const {
   gamut: gamuts,
 } = renditionSelectors;
 const depths = renditionSelectors.depth;
-const selectors = new Set([
+const selectorNames = new Set([
   'w',
   'width',
   'h',
@@ -86,7 +86,7 @@ function optional<T>(
 
 function normalize(input: Readonly<Record<string, unknown>>): RenditionRequest {
   for (const [name, value] of Object.entries(input)) {
-    if (!selectors.has(name)) invalid(`${name} is not a Rendition selector`);
+    if (!selectorNames.has(name)) invalid(`${name} is not a Rendition selector`);
     if (Array.isArray(value)) invalid(`${name} is repeated`);
   }
   const fit = optional(input, 'fit', (value) => oneOf('fit', value, fits));

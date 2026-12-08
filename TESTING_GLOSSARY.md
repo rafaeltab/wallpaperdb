@@ -153,7 +153,7 @@ Tag: `technique/fuzz`
 
 **Pending mutant:** A generated mutant without a completed evaluation, reported as `Pending`; it is neither killed nor surviving.
 
-**Mutation score:** The percentage of mutants counted as killed under the report's aggregation rules. Repository aggregation counts explicit kills in the numerator; timeouts and errors do not increase the score.
+**Mutation score:** The percentage of mutants counted as killed under the report's aggregation rules. Only explicit kills count in the numerator; timeouts and errors do not increase the score.
 
 **Mutation checkpoint:** Saved mutation results and their input identity that can be reused when compatible with the current evaluation. A saved checkpoint does not imply a complete evaluation.
 

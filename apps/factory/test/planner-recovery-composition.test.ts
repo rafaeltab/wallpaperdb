@@ -183,133 +183,133 @@ it(
   'allows supported terminal cleanup latency when submitting a preview after process loss',
   serviceCompositionTests,
   async () => {
-  const host = await protocol({ origin: true });
-  const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
-  process.env.PATH = `${host.directory}:${previous.path}`;
-  process.env.FACTORY_FIXTURE = host.configFile;
-  const controller = new AbortController();
-  const settlementRelease = `${host.directory}/release-planner-settle`;
-  let pending: Promise<unknown> | undefined;
-  let pendingPreview: Promise<unknown> | undefined;
-  let running: Awaited<ReturnType<typeof startFactory>> | undefined;
-  const configuration = {
-    ...host.mcpEnvironment,
-    FACTORY_PROJECT: host.repository,
-    FACTORY_T3_PROJECT_ID: 'project-id',
-    FACTORY_BASE: host.base,
-    FACTORY_T3_BINARY: host.binary,
-    FACTORY_STATE: `${host.directory}/state`,
-    FACTORY_PORT: '0',
-  };
-  try {
-    await Effect.runPromise(
-      fileScheduleStore(configuration.FACTORY_STATE).save({
-        revision: 0,
-        concurrency: 1,
-        allowance: 2,
-        paused: true,
-        admissions: [],
-      })
-    );
-    running = await startFactory(configuration);
-    await running.close();
-    running = undefined;
-    await host.save({ planner: { status: 'running', proposal: { selected: [], deferred: [] } } });
-    const planner = t3Planner({
-      ...host.mcp,
-      binary: host.binary,
-      project: host.repository,
-      projectId: 'project-id',
-      stateDirectory: `${configuration.FACTORY_STATE}/planner`,
-    });
-    pending = Effect.runPromise(
-      planner.propose({
-        issues: [],
-        job: { kind: 'empty' },
-        capacity: { concurrency: 1, admission: 2 },
-      }),
-      { signal: controller.signal }
-    ).catch(() => undefined);
-    await vi.waitFor(
-      async () => expect((await host.calls()).some((call) => call.args[1] === 'show')).toBe(true),
-      { timeout: 5000, interval: 20 }
-    );
-    controller.abort();
-    await pending;
-    const ownership = await Effect.runPromise(planner.ownership(false));
-    if (!ownership?.run || ownership.deadline === undefined)
-      throw new Error('Expected durable planner run and model deadline');
-    const previousOwner = {
-      requestId: ownership.requestId,
-      run: ownership.run,
-      deadline: ownership.deadline,
+    const host = await protocol({ origin: true });
+    const previous = { path: process.env.PATH, fixture: process.env.FACTORY_FIXTURE };
+    process.env.PATH = `${host.directory}:${previous.path}`;
+    process.env.FACTORY_FIXTURE = host.configFile;
+    const controller = new AbortController();
+    const settlementRelease = `${host.directory}/release-planner-settle`;
+    let pending: Promise<unknown> | undefined;
+    let pendingPreview: Promise<unknown> | undefined;
+    let running: Awaited<ReturnType<typeof startFactory>> | undefined;
+    const configuration = {
+      ...host.mcpEnvironment,
+      FACTORY_PROJECT: host.repository,
+      FACTORY_T3_PROJECT_ID: 'project-id',
+      FACTORY_BASE: host.base,
+      FACTORY_T3_BINARY: host.binary,
+      FACTORY_STATE: `${host.directory}/state`,
+      FACTORY_PORT: '0',
     };
-    await host.save({
-      holds: ['planner-settle'],
-      planner: { proposal: { selected: [], deferred: [] } },
-    });
-    // Let the foreground request reach settlement before the next background reconciliation.
-    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-    running = await startFactory(configuration);
-    const preview = running.submitPreview();
-    const previewFinished = vi.fn();
-    pendingPreview = preview.then(previewFinished, previewFinished);
-    const waitWhilePending = async (ready: () => Promise<boolean>, failure: string) => {
-      const timeout = performance.now() + 5000;
-      while (!(await ready())) {
-        expect(previewFinished).not.toHaveBeenCalled();
-        if (performance.now() >= timeout) throw new Error(failure);
-        await delay(20);
-      }
-    };
-    const marker = `${host.directory}/held-planner-settle`;
-    await waitWhilePending(async () => {
-      const held = await readFile(marker, 'utf8').catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ENOENT') throw error;
+    try {
+      await Effect.runPromise(
+        fileScheduleStore(configuration.FACTORY_STATE).save({
+          revision: 0,
+          concurrency: 1,
+          allowance: 2,
+          paused: true,
+          admissions: [],
+        })
+      );
+      running = await startFactory(configuration);
+      await running.close();
+      running = undefined;
+      await host.save({ planner: { status: 'running', proposal: { selected: [], deferred: [] } } });
+      const planner = t3Planner({
+        ...host.mcp,
+        binary: host.binary,
+        project: host.repository,
+        projectId: 'project-id',
+        stateDirectory: `${configuration.FACTORY_STATE}/planner`,
       });
-      return held === 'planner-settle';
-    }, 'Planner did not reach settlement');
-    const unsettled = await Effect.runPromise(planner.ownership(false, ownership.requestId));
-    expect(unsettled).toMatchObject({ ...previousOwner, phase: 'succeeded', retired: false });
-    expect(unsettled).not.toMatchObject({ settled: true });
-    // Let the same observation turn run during the slow cleanup, including its provider I/O.
-    const observations = sqliteObservations(configuration.FACTORY_STATE);
-    expect((await running.app.inject('/api/v2/board')).statusCode).toBe(200);
-    await vi.advanceTimersByTimeAsync(500);
-    await waitWhilePending(
-      async () => (await Effect.runPromise(observations.read())).observedAt !== undefined,
-      'GitHub observation did not finish during planner cleanup'
-    );
-    await vi.advanceTimersByTimeAsync(1000);
-    await waitWhilePending(
-      async () => (await Effect.runPromise(observations.read())).jobsObservedAt !== undefined,
-      'Scheduler observation did not finish during planner cleanup'
-    );
-    expect(previewFinished).not.toHaveBeenCalled();
-    await writeFile(settlementRelease, 'Preview waited for the original planner cleanup');
-    const accepted = await preview;
-    if (accepted.kind !== 'accepted') throw new Error('Preview did not start');
-    expect(accepted.id).not.toBe(ownership.requestId);
-    expect(await Effect.runPromise(planner.ownership(false, ownership.requestId))).toMatchObject({
-      ...previousOwner,
-      retired: true,
-      settled: true,
-    });
-    expect((await running.schedule()).state.admissions).toEqual([]);
-  } finally {
-    controller.abort();
-    await pending;
-    if (pendingPreview) {
-      await writeFile(settlementRelease, 'cleanup');
-      await pendingPreview;
+      pending = Effect.runPromise(
+        planner.propose({
+          issues: [],
+          job: { kind: 'empty' },
+          capacity: { concurrency: 1, admission: 2 },
+        }),
+        { signal: controller.signal }
+      ).catch(() => undefined);
+      await vi.waitFor(
+        async () => expect((await host.calls()).some((call) => call.args[1] === 'show')).toBe(true),
+        { timeout: 5000, interval: 20 }
+      );
+      controller.abort();
+      await pending;
+      const ownership = await Effect.runPromise(planner.ownership(false));
+      if (!ownership?.run || ownership.deadline === undefined)
+        throw new Error('Expected durable planner run and model deadline');
+      const previousOwner = {
+        requestId: ownership.requestId,
+        run: ownership.run,
+        deadline: ownership.deadline,
+      };
+      await host.save({
+        holds: ['planner-settle'],
+        planner: { proposal: { selected: [], deferred: [] } },
+      });
+      // Let the foreground request reach settlement before the next background reconciliation.
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      running = await startFactory(configuration);
+      const preview = running.submitPreview();
+      const previewFinished = vi.fn();
+      pendingPreview = preview.then(previewFinished, previewFinished);
+      const waitWhilePending = async (ready: () => Promise<boolean>, failure: string) => {
+        const timeout = performance.now() + 5000;
+        while (!(await ready())) {
+          expect(previewFinished).not.toHaveBeenCalled();
+          if (performance.now() >= timeout) throw new Error(failure);
+          await delay(20);
+        }
+      };
+      const marker = `${host.directory}/held-planner-settle`;
+      await waitWhilePending(async () => {
+        const held = await readFile(marker, 'utf8').catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        return held === 'planner-settle';
+      }, 'Planner did not reach settlement');
+      const unsettled = await Effect.runPromise(planner.ownership(false, ownership.requestId));
+      expect(unsettled).toMatchObject({ ...previousOwner, phase: 'succeeded', retired: false });
+      expect(unsettled).not.toMatchObject({ settled: true });
+      // Let the same observation turn run during the slow cleanup, including its provider I/O.
+      const observations = sqliteObservations(configuration.FACTORY_STATE);
+      expect((await running.app.inject('/api/v2/board')).statusCode).toBe(200);
+      await vi.advanceTimersByTimeAsync(500);
+      await waitWhilePending(
+        async () => (await Effect.runPromise(observations.read())).observedAt !== undefined,
+        'GitHub observation did not finish during planner cleanup'
+      );
+      await vi.advanceTimersByTimeAsync(1000);
+      await waitWhilePending(
+        async () => (await Effect.runPromise(observations.read())).jobsObservedAt !== undefined,
+        'Scheduler observation did not finish during planner cleanup'
+      );
+      expect(previewFinished).not.toHaveBeenCalled();
+      await writeFile(settlementRelease, 'Preview waited for the original planner cleanup');
+      const accepted = await preview;
+      if (accepted.kind !== 'accepted') throw new Error('Preview did not start');
+      expect(accepted.id).not.toBe(ownership.requestId);
+      expect(await Effect.runPromise(planner.ownership(false, ownership.requestId))).toMatchObject({
+        ...previousOwner,
+        retired: true,
+        settled: true,
+      });
+      expect((await running.schedule()).state.admissions).toEqual([]);
+    } finally {
+      controller.abort();
+      await pending;
+      if (pendingPreview) {
+        await writeFile(settlementRelease, 'cleanup');
+        await pendingPreview;
+      }
+      await running?.close();
+      vi.useRealTimers();
+      process.env.PATH = previous.path;
+      if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
+      else process.env.FACTORY_FIXTURE = previous.fixture;
+      await host.cleanup();
     }
-    await running?.close();
-    vi.useRealTimers();
-    process.env.PATH = previous.path;
-    if (previous.fixture === undefined) delete process.env.FACTORY_FIXTURE;
-    else process.env.FACTORY_FIXTURE = previous.fixture;
-    await host.cleanup();
-  }
   }
 );
 

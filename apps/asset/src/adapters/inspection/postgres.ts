@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
-import { and, asc, eq, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, notInArray, type SQL, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Effect, Layer } from 'effect';
 import { Pool } from 'pg';
@@ -63,6 +63,10 @@ async function activeSourceFacts(tx: Transaction, sourceId: string) {
       )
     );
   return current?.facts;
+}
+/** Retires inspection work that no longer concerns an active Source. */
+async function retire(tx: Transaction, where: SQL | undefined) {
+  await tx.update(sourceInspections).set({ status: 'obsolete', leaseId: null }).where(where);
 }
 async function advanceDeliveryRevision(
   tx: Transaction,
@@ -243,10 +247,7 @@ export function inspectionPostgresLayer(options: Options) {
                 for (const row of rows) {
                   const facts = await activeSourceFacts(tx, row.sourceId);
                   if (!facts) {
-                    await tx
-                      .update(sourceInspections)
-                      .set({ status: 'obsolete', leaseId: null })
-                      .where(eq(sourceInspections.sourceId, row.sourceId));
+                    await retire(tx, eq(sourceInspections.sourceId, row.sourceId));
                     continue;
                   }
                   const leaseId = randomUUID();
@@ -284,10 +285,7 @@ export function inspectionPostgresLayer(options: Options) {
                 .for('update');
               if (!row) return;
               if (!active) {
-                await tx
-                  .update(sourceInspections)
-                  .set({ status: 'obsolete', leaseId: null })
-                  .where(leased(work));
+                await retire(tx, leased(work));
                 return;
               }
               const facts = outcome.kind === 'inspected' ? outcome.facts : row.facts;
@@ -341,11 +339,7 @@ export function inspectionPostgresLayer(options: Options) {
               for (const { sourceId } of stranded) {
                 // Withdrawn Sources need no recovery, so they never keep the worker unhealthy.
                 if (await activeSourceFacts(tx, sourceId)) unroutable++;
-                else
-                  await tx
-                    .update(sourceInspections)
-                    .set({ status: 'obsolete' })
-                    .where(eq(sourceInspections.sourceId, sourceId));
+                else await retire(tx, eq(sourceInspections.sourceId, sourceId));
               }
               if (applicationIds.length === 0) return { alerts: [], unroutable };
               const rows = await tx
@@ -361,10 +355,7 @@ export function inspectionPostgresLayer(options: Options) {
               for (const row of rows) {
                 // A Source withdrawn after quarantine needs no recovery.
                 if (!(await activeSourceFacts(tx, row.sourceId))) {
-                  await tx
-                    .update(sourceInspections)
-                    .set({ status: 'obsolete' })
-                    .where(eq(sourceInspections.sourceId, row.sourceId));
+                  await retire(tx, eq(sourceInspections.sourceId, row.sourceId));
                   continue;
                 }
                 alerts.push({

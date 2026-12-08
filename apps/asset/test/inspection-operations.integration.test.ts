@@ -12,6 +12,7 @@ import {
   OperatorNotificationHealth,
 } from '../src/adapters/commands/index.js';
 import {
+  Inspection,
   InspectionFailure,
   SupplementaryInspector,
   inspectionLayer,
@@ -171,8 +172,17 @@ it('routes exhausted inspection to the authenticated operator inbox and resumes 
           )
         ).rows[0]?.status;
       expect(await status()).toBe('quarantined');
-      // Quarantine stops automatic attempts until deliberate recovery.
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // Quarantine stops automatic attempts until deliberate recovery: a complete inspection
+      // pass finds nothing to claim.
+      const pass = ManagedRuntime.make(capability);
+      try {
+        expect(await pass.runPromise(Inspection.use((inspection) => inspection.run(1)))).toEqual({
+          completed: 0,
+          failed: 0,
+        });
+      } finally {
+        await pass.dispose();
+      }
       expect(calls).toBe(2);
       const path = join(directory, 'authority.json');
       await writeFile(path, JSON.stringify(raw), { mode: 0o600 });

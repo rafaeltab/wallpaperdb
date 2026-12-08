@@ -4094,6 +4094,40 @@ it.each(['startup', 'publication'])(
   }
 );
 
+it('reports complete coverage when only finished pull requests name an uncollected issue', async () => {
+  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const facts = (open: number[]) => ({
+    issues: [{ ...issueObservation(10), blockers: [14] }],
+    pullRequests: [
+      pullObservation(20, { state: 'MERGED', linkedIssues: [11, 13] }),
+      pullObservation(21, { state: 'CLOSED', linkedIssues: [12] }),
+      pullObservation(22, { linkedIssues: open }),
+    ],
+  });
+  const input = (open: number[]): ScheduleSnapshot => ({
+    ...initial,
+    observations: { state: 'current', stale: false, observedAt: 2000, facts: facts(open) },
+  });
+  const board = await liveBoard({ scopeId: 'historical-coverage', initial: input([]) });
+  const app = factoryServer(board);
+  const coverage = async () =>
+    (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.coverage;
+  try {
+    // The blocker of an observed issue is current context; merged and closed work is not.
+    expect(await coverage()).toMatchObject({
+      state: 'partial',
+      unresolvedIssueIds: ['issue:rafaeltab/wallpaperdb/14'],
+    });
+    await board.publish(input([13]));
+    expect((await coverage()).unresolvedIssueIds).toEqual(
+      expect.arrayContaining(['issue:rafaeltab/wallpaperdb/13', 'issue:rafaeltab/wallpaperdb/14'])
+    );
+    expect((await coverage()).unresolvedIssueIds).toHaveLength(2);
+  } finally {
+    await app.close();
+  }
+});
+
 it('keeps shared replay history coherent when a second producer has a stale local revision', async () => {
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

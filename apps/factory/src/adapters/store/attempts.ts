@@ -29,18 +29,11 @@ const currentResultSchema = z
               title: z.string(),
               blockers: numbers,
               parents: numbers,
-              recovery: z
-                .object({
-                  progress: z.string(),
-                  active: z.boolean().optional(),
-                  classification: z.enum(['SIMPLE', 'COMPLEX']).optional(),
-                  threadId: z.string().optional(),
-                  question: z.string().optional(),
-                })
-                .strict()
-                .optional(),
+              // Retired join recovery diagnostics are discarded on decode.
+              recovery: z.unknown().optional(),
             })
             .strict()
+            .transform(({ recovery: _recovery, ...issue }) => issue)
         ),
       })
       .strict(),

@@ -56,13 +56,6 @@ const comparisonFields = 'url,headRefName,baseRefName,headRefOid,state';
 const publicationFields =
   'url,headRefName,baseRefName,headRefOid,baseRefOid,state,mergeable,isDraft,statusCheckRollup';
 const pullUrl = /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/pull\/(\d+)$/;
-interface KnownPublication {
-  readonly url: string;
-  readonly commit?: string;
-  readonly reviewedCommit?: string;
-  readonly owningHeads?: readonly string[];
-}
-
 type GitHubRead = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 type PublicationPurpose = Parameters<Issues['pullRequest']>[1];
 type ReceivedPublication = { value: unknown; revision?: number };
@@ -71,7 +64,6 @@ type ReadPublication = (args: string[], signal: AbortSignal) => Promise<Received
 export function publication(
   gh: GitHubRead,
   base: string,
-  known?: KnownPublication,
   ignoredCiChecks: Effect.Effect<readonly string[], Unavailable> = Effect.succeed([]),
   rebases: readonly PublishedRebase[] = [],
   ciEvidence: {
@@ -97,14 +89,13 @@ export function publication(
               base,
               fields,
               signal,
-              owner: owningUrl ?? known?.url,
+              owner: owningUrl,
               urls: [...new Set(managed.map(({ url }) => url))],
             })
-          : findPublications(receive, intent.branch, base, known, fields, signal));
+          : findPublications(receive, intent.branch, base, fields, signal));
         const selected = selectPublication(prs, {
           branch: intent.branch,
           base,
-          known,
           managed,
           purpose,
         });
@@ -170,7 +161,6 @@ export function publication(
     const { staleComparison, latest, reviewedCommit } = resolvePublicationLineage(
       identified,
       pr,
-      known,
       evidence,
       observedAfterRevision
     );
@@ -205,7 +195,6 @@ function selectPublication(
   options: {
     branch: string;
     base: string;
-    known: KnownPublication | undefined;
     managed: readonly PublishedRebase[];
     purpose: PublicationPurpose;
   }
@@ -215,10 +204,10 @@ function selectPublication(
   if (candidates.length !== 1) return { kind: 'ambiguous' as const };
   const received = candidates[0];
   const target = comparisonSchema.parse(received.value);
-  const { branch, base, known, managed, purpose } = options;
+  const { branch, base, managed, purpose } = options;
   const rebase = managed.find(({ url }) => url === target.url);
   if (!matches(target, branch)) return { kind: 'ambiguous' as const };
-  const targetChanged = unexpectedTarget(target, base, rebase ?? known);
+  const targetChanged = unexpectedTarget(target, base, rebase);
   if (purpose && targetChanged) return { kind: 'ambiguous' as const };
   const number = z
     .number()
@@ -282,30 +271,16 @@ async function observePublicationProof(
 }
 
 function resolvePublicationLineage(
-  { target, number, lineageFor, initialLineage }: IdentifiedPublication,
+  { number, lineageFor, initialLineage }: IdentifiedPublication,
   pr: z.infer<typeof schema>,
-  known: KnownPublication | undefined,
   evidence: CiEvidence | undefined,
   observedAfterRevision: number | undefined
 ) {
   const staleComparison = supersededCiComparison(evidence, number, pr, observedAfterRevision);
   const lineage = evidence?.managedRebases ? lineageFor(evidence.managedRebases) : initialLineage;
   const latest = lineage[0];
-  const reviewedCommit = reviewedLineageCommit(lineage, known, target.url);
+  const reviewedCommit = lineage.at(-1)?.previousHead;
   return { staleComparison, latest, reviewedCommit };
-}
-
-function reviewedLineageCommit(
-  lineage: readonly PublishedRebase[],
-  known: KnownPublication | undefined,
-  url: string
-) {
-  const origin = lineage.at(-1)?.previousHead;
-  const priorReview =
-    origin && known?.url === url && known.owningHeads?.includes(origin)
-      ? (known.reviewedCommit ?? known.commit)
-      : undefined;
-  return priorReview ?? origin;
 }
 
 function managedPublicationFields(
@@ -527,18 +502,11 @@ async function findPublications(
   receive: ReadPublication,
   branch: string,
   base: string,
-  known: { readonly url: string } | undefined,
   fields: string,
   signal: AbortSignal
 ) {
-  const matching = await publicationCandidates(
-    receive,
-    branch,
-    known ? undefined : base,
-    fields,
-    signal
-  );
-  if (!known && matching.length === 0)
+  const matching = await publicationCandidates(receive, branch, base, fields, signal);
+  if (matching.length === 0)
     return publicationCandidates(receive, branch, undefined, fields, signal);
   return matching;
 }

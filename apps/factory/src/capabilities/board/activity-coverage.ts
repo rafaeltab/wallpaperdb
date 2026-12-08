@@ -1,4 +1,4 @@
-import { executionInProgress, type RecoveryStatus } from '../job/index.js';
+import { executionInProgress } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import { jobObservationFailed } from './job-activity.js';
 import type { ActivityCategory, FactoryActivity } from './model.js';
@@ -15,31 +15,13 @@ const categories: readonly ActivityCategory[] = [
 
 /** Coverage describes observed lifecycles, independently of delivery acceptance. */
 export function managedCoverage(input: ScheduleSnapshot, items: FactoryActivity['items']) {
-  const recoveries = observedRecoveries(input);
   const admissions = admissionCoverage(input, items);
-  const recovery = recoveryCoverage(recoveries);
-  const complete = admissions.complete && recovery.complete && claimsCovered(input, recoveries);
+  const complete = admissions.complete && claimsCovered(input);
   const uncertainty: string[] = [];
   if (!complete) uncertainty.push('Managed execution or wait coverage is incomplete.');
   // Stopped work awaiting reconciliation is a known state, reported apart from coverage.
-  const unresolved = [...new Set([...admissions.unresolved, ...recovery.unresolved])].sort(
-    (a, b) => a - b
-  );
+  const unresolved = [...new Set(admissions.unresolved)].sort((a, b) => a - b);
   return { complete, categories, uncertainty, unresolved };
-}
-
-function observedRecoveries(input: ScheduleSnapshot) {
-  // Live restack facts supersede cached facts for that owner, but the cache also
-  // contains independent publication and boundary recoveries absent from restacks.
-  const live = input.restackActivities ?? [];
-  const retained = input.recoveries ?? [];
-  return [
-    ...live,
-    ...retained.filter(
-      (recovery) =>
-        !live.some((current) => current.issue === recovery.issue && current.pr === recovery.pr)
-    ),
-  ];
 }
 
 function admissionCoverage(input: ScheduleSnapshot, items: FactoryActivity['items']) {
@@ -95,29 +77,8 @@ function executionStopped(execution: { status: string; backgroundTasks?: number 
   );
 }
 
-function recoveryCoverage(recoveries: readonly RecoveryStatus[]) {
-  let complete = true;
-  const unresolved: number[] = [];
-  for (const recovery of recoveries) {
-    if (recovery.phase === 'complete') continue;
-    if (recovery.phase === undefined || recovery.bindingAvailable === false) complete = false;
-    else if (recovery.phase === 'manual-recovery') unresolved.push(recovery.issue);
-    else if (recovery.phase === 'awaiting-answer' && (!recovery.questionId || !recovery.question))
-      complete = false;
-  }
-  return { complete, unresolved };
-}
-
-function claimsCovered(input: ScheduleSnapshot, recoveries: readonly RecoveryStatus[]) {
-  const claims = [
-    ...(input.state.recovering ?? []),
-    ...(input.state.resuming ?? []).map((claim) => claim.issue),
-  ];
-  return claims.every((issue) => {
-    const recovery = recoveries.find((owner) => owner.issue === issue);
-    return (
-      input.reconciliation?.some((owner) => owner.issue === issue) ||
-      Boolean(recovery?.phase && recovery.bindingAvailable !== false)
-    );
-  });
+function claimsCovered(input: ScheduleSnapshot) {
+  return (input.state.resuming ?? []).every(
+    (claim) => input.reconciliation?.some((owner) => owner.issue === claim.issue) ?? false
+  );
 }

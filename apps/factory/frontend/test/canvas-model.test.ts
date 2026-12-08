@@ -175,7 +175,6 @@ it(
           relationships: {},
           stacks: {},
           jobs: {},
-          maintenance: {},
           threads: {},
           actions: {},
         },
@@ -274,7 +273,6 @@ it(
         ...scenario.entities,
         jobs: {},
         threads: {},
-        maintenance: {},
         actions: Object.fromEntries(factory.actionIds.map((id) => [id, seed.entities.actions[id]])),
       },
     });

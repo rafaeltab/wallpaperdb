@@ -1153,7 +1153,6 @@ it(
         relationships: {},
         stacks: {},
         jobs: {},
-        maintenance: {},
         threads: {},
       },
     };

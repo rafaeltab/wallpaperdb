@@ -57,7 +57,6 @@ export const ObservationsLive = Layer.effect(
             state,
             jobs,
             observations: { ...dated(retained, now), refreshActive },
-            recoveries: retained.recoveries,
             localWork: entries,
             relationships: retained.facts?.issues.map((i) => ({
               issue: i.number,

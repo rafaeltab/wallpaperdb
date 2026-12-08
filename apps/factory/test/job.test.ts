@@ -1134,7 +1134,7 @@ it.each([
   }
 );
 
-it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] as const)(
+it.each(['eligible', 'unauthorized', 'superseded', 'claimed'] as const)(
   'reconciles an unclaimed launch after restart, state=%s',
   capabilityTests,
   async (state) => {
@@ -1183,7 +1183,6 @@ it.each(['eligible', 'unauthorized', 'join-required', 'superseded', 'claimed'] a
               labels: ['ready-for-agent'],
               blockers: [],
               blockersReady: eligibility === 'eligible',
-              joinRequired: eligibility === 'join-required',
               url: 'https://github.com/rafaeltab/wallpaperdb/issues/577',
               prerequisite:
                 eligibility === 'eligible'

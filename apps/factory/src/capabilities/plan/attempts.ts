@@ -112,15 +112,12 @@ export const AttemptsLive = Layer.effect(
                 selected: result.selected,
                 rejected: result.rejected,
                 input: {
-                  issues: result.input.issues.map(
-                    ({ number, title, blockers, parents, recovery }) => ({
-                      number,
-                      title,
-                      blockers,
-                      parents,
-                      recovery,
-                    })
-                  ),
+                  issues: result.input.issues.map(({ number, title, blockers, parents }) => ({
+                    number,
+                    title,
+                    blockers,
+                    parents,
+                  })),
                 },
               },
             });

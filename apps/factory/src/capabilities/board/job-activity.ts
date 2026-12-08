@@ -77,11 +77,7 @@ function implementingStage(delivery: Delivery) {
   return delivery.stage === 'implementation' && (!delivery.activity || continuing);
 }
 
-export function appendPublicationActivities(
-  input: ScheduleSnapshot,
-  items: Item[],
-  restackPRs: ReadonlySet<string>
-) {
+export function appendPublicationActivities(input: ScheduleSnapshot, items: Item[]) {
   for (const job of input.jobs) {
     if (
       job.kind !== 'job' ||
@@ -92,7 +88,7 @@ export function appendPublicationActivities(
     const delivery = job.delivery;
     if (
       stageActivityBlocked(control, job.stageIndex) ||
-      !publishingDelivery(delivery, restackPRs) ||
+      !publishingDelivery(delivery) ||
       !publishingExecution(job)
     )
       continue;
@@ -123,16 +119,12 @@ export function stageActivityBlocked(control: Control | undefined, stageIndex: J
   );
 }
 
-function publishingDelivery(
-  delivery: Delivery | undefined,
-  restackPRs: ReadonlySet<string>
-): delivery is Delivery {
+function publishingDelivery(delivery: Delivery | undefined): delivery is Delivery {
   return (
     delivery?.stage === 'publication' &&
     !delivery.ready &&
     !delivery.landed &&
     delivery.active !== false &&
-    !(delivery.pr?.kind === 'found' && restackPRs.has(delivery.pr.url)) &&
     (delivery.activity === undefined ||
       ['repairing', 'waiting-for-github'].includes(delivery.activity))
   );

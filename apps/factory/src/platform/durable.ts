@@ -19,9 +19,6 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { records, metadata } from './schema.js';
 import {
-  journalIntent,
-  journalLayer,
-  journalLanding,
   controlSchema,
   intentSchema,
   plannerSchema,
@@ -64,18 +61,7 @@ function validate(namespace: string, name: string, value: unknown) {
     const schema = schemas[revision[1] as keyof typeof schemas];
     const parsed = schema.parse(value);
     assertFilenameNumber(parsed.revision, Number(revision[2]), 'Invalid record revision');
-  } else if (name === 'intent.json') {
-    if (
-      namespace
-        .split('/')
-        .some(
-          (part) => part === 'joins' || /^[a-f0-9]{64}$/.test(part) || part.startsWith('repair-')
-        )
-    )
-      journalIntent.parse(value);
-    else intentSchema.parse(value);
-  } else if (name === 'seed.json') z.array(journalLayer).parse(value);
-  else if (name === 'landing.json') journalLanding.parse(value);
+  } else if (name === 'intent.json' && !retiredJoinNamespace(namespace)) intentSchema.parse(value);
   else if (/^stage-\d+\.json$/.test(name)) {
     const parsed = stageSchema.parse(value);
     assertFilenameNumber(
@@ -88,6 +74,12 @@ function validate(namespace: string, name: string, value: unknown) {
   else if (/^writer-\d+\.json$/.test(name)) z.object({ key: z.string().min(1) }).parse(value);
   else if (value === null || typeof value !== 'object')
     throw new Error(`Invalid legacy record: ${name}`);
+}
+// Retired join journals are imported as opaque legacy records and never read.
+function retiredJoinNamespace(namespace: string) {
+  return namespace
+    .split('/')
+    .some((part) => part === 'joins' || /^[a-f0-9]{64}$/.test(part) || part.startsWith('repair-'));
 }
 function stateNamespace(namespace: string, name: string) {
   const parts = namespace.split('/').filter(Boolean);

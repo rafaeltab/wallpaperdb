@@ -173,17 +173,6 @@ it.each([
     valid: { key: 'owner' },
     invalid: { key: '' },
   },
-  {
-    name: `${operationPath}/intent.json`,
-    valid: operation,
-    invalid: { ...operation, layers: null },
-  },
-  { name: `${operationPath}/seed.json`, valid: [layer], invalid: [{ ...layer, pr: 0 }] },
-  {
-    name: `${operationPath}/landing.json`,
-    valid: { anchor: layer, commit, branch: 'main' },
-    invalid: { anchor: layer, commit: 'invalid', branch: 'main' },
-  },
   { name: `${operationPath}/launch.json`, valid: { threadId: 'retained' }, invalid: null },
 ])(
   'rejects invalid legacy $name atomically and imports its valid replacement on retry',

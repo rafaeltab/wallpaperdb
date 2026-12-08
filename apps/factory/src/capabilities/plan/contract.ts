@@ -6,7 +6,7 @@ import type {
   ProposedAction,
 } from './action-contract.js';
 import { Context, type Effect, type Option } from 'effect';
-import type { Status, Unavailable, RecoveryStatus } from '../job/index.js';
+import type { Status, Unavailable } from '../job/index.js';
 import type { PublishedRebase } from '../rebase/index.js';
 export const requiredPermissions = [
   'issues-read',
@@ -65,14 +65,7 @@ export interface PlanningIssue {
   readonly blockers: readonly number[];
   readonly parents: readonly number[];
   readonly blockersReady: boolean;
-  readonly joinRequired?: boolean;
-  readonly recovery?: {
-    readonly progress: string;
-    readonly active?: boolean;
-    readonly classification?: 'SIMPLE' | 'COMPLEX';
-    readonly threadId?: string;
-    readonly question?: string;
-  };
+
   readonly blockedReason?: string;
   readonly prerequisiteEvidence: string;
   readonly prerequisite?: {
@@ -192,11 +185,9 @@ export interface ResumeClaim {
 export interface ExecutionCycle {
   readonly requestId: string;
   readonly startedAt: number;
-  /** Absent until a validated selection is durably accepted. Never a queue of future work. */
-  readonly selected?: Proposal['selected'];
+  /** Absent until a validated plan is durably accepted. */
   readonly scope?: string;
   readonly modelAttemptId?: string;
-  readonly bases?: readonly { readonly issue: number; readonly base: string }[];
   readonly concurrency: number;
   readonly allowance: number;
 }
@@ -212,14 +203,12 @@ export interface ScheduleState {
   /** Stable across internal cycle bookkeeping; changes with configured controls. */
   readonly controlsRevision?: number;
   readonly cycle?: ExecutionCycle;
-  /** An authorization whose recovery journal has not yet been observed. */
-  readonly recovering?: readonly number[];
   readonly revision: number;
   readonly concurrency: number;
   readonly allowance: number;
   readonly paused: boolean;
-  /** Durable active-slot claims for resumption or completed-stage continuation,
-   * including uncertain sends, without another distinct admission. */
+  /** Durable active-slot claims for resumption, including uncertain sends,
+   * without another distinct admission. */
   readonly resuming?: readonly ResumeClaim[];
   /** Reservations survive uncertain starts. Verified dependency handback can release a
    * started reservation. A definitive pre-launch rejection can release an unused explicit
@@ -264,7 +253,6 @@ export interface JobPool {
 }
 export const JobPool = Context.Service<JobPool>('wallpaperdb.factory.JobPool');
 export interface ScheduleStatus {
-  readonly recoveries?: readonly RecoveryStatus[];
   readonly state: ScheduleState;
   readonly jobs: readonly Status[];
 }
@@ -285,13 +273,6 @@ export interface Scheduler {
     command: import('../job/index.js').Retry,
     revision: number
   ): Effect.Effect<import('../job/index.js').StartResult, Unavailable>;
-  /** Check recovery capacity without another issue admission. Recovery journals
-   * retain their active reservation. A validated completed-stage receipt reserves
-   * a durable job slot here before its successor stage can be sent. */
-  authorizeRecovery(
-    issue: number,
-    continuation?: import('../job/index.js').ContinuationReceipt
-  ): Effect.Effect<boolean, Unavailable>;
   status(): Effect.Effect<ScheduleStatus, Unavailable>;
   configure(command: {
     ignoredCiChecks?: readonly string[];
@@ -344,7 +325,6 @@ export interface AttemptResult {
       title: string;
       blockers: readonly number[];
       parents: readonly number[];
-      recovery?: PlanningIssue['recovery'];
     }[];
   };
 }

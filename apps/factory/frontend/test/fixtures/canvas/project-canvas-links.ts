@@ -38,7 +38,6 @@ export function projectCanvasLinkScenarios() {
           status: { code: 'ready', label: item.status, active: false, since: null },
           attention: { state: 'none', sourceIds: [] },
           jobIds: [],
-          maintenanceIds: [],
           threadIds: [],
           actionIds: [],
         },

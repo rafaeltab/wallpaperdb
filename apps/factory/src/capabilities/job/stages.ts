@@ -18,7 +18,6 @@ import {
   type StageRequest,
   type Time,
   Unavailable,
-  type ContinuationAdmission,
 } from './contract.js';
 import { watchdog, endWait } from './watchdog.js';
 import { stageDeliveryIndex } from './delivery.js';
@@ -48,7 +47,6 @@ export function reconcileStages(
   intent: Intent,
   observation: Observation,
   time: Time,
-  continuation: ContinuationAdmission | undefined,
   authority: Control,
   reconciliationLimit = defaultAgentReconciliationLimit
 ) {
@@ -80,7 +78,6 @@ export function reconcileStages(
       waiting,
       observation,
       time,
-      continuation,
       reconciliationLimit,
       authority,
     });
@@ -179,7 +176,6 @@ function advance(
       ciStartedAt: waiting.stage === 'publication' ? yield* time.now() : undefined,
       index: waiting.index + 1,
       receiptProtocol: 'delivery-v1',
-      comparison: nextComparison(waiting),
       acceptedBase: evidence.base ?? waiting.acceptedBase,
       stage:
         waiting.stage === 'publication'
@@ -309,7 +305,7 @@ function readiness(
       reconciliationLimit
     );
     if (migration) return migration;
-    if (pr.kind === 'found' && (yield* repairAllowed(issues, intent, matches, pr))) {
+    if (pr.kind === 'found' && (yield* repairAllowed(issues, matches, pr))) {
       if (evidence?.providerLimited)
         return providerLimitedDelivery(
           { stage: 'ci', commit: accepted.commit, ready: false, landed: false, pr },
@@ -359,7 +355,7 @@ function publicationNeedsManualRecovery(
 ) {
   return (
     (pr.kind === 'found' && pr.manualRecovery) ||
-    (manualReplay(pr, commit, cached) && !observation?.manual)
+    (unassociatedPublication(pr, commit, cached) && !observation?.manual)
   );
 }
 
@@ -415,10 +411,9 @@ function projectCiDelivery(
   retained: Control['prerequisite'],
   observation: ReadinessObservation | undefined
 ) {
-  const pending = maintenanceDelivery(pr, commit);
-  const result = pending ?? observedReadiness(pr, matches, commit);
+  const result = observedReadiness(pr, matches, commit);
   if (
-    (matches || pending !== null) &&
+    matches &&
     !ownerActive &&
     pr.kind === 'found' &&
     !result.ready &&
@@ -584,7 +579,6 @@ function dispatchRepair(
       receiptProtocol: 'delivery-v1',
       threadId: accepted.threadId,
       commit: pr.commit,
-      comparison: repairComparison(pr, accepted.commit),
       ...repairRun(accepted, evidence, observation),
     };
     yield* store.saveStage(request);
@@ -605,7 +599,6 @@ type StageReconciliation = {
   waiting: StageRequest;
   observation: Extract<Observation, { kind: 'found' }>;
   time: Time;
-  continuation: ContinuationAdmission | undefined;
   reconciliationLimit: number;
   authority: Control;
 };
@@ -679,7 +672,7 @@ function reconcileDeliveredStage(stage: StageReconciliation) {
     const receipt = yield* verifyStageReceipt(issues, intent, waiting, evidence);
     if (receipt.kind !== 'verified')
       return yield* reconcilePendingReceipt(stage, receipt, delivery);
-    return yield* advanceVerifiedReceipt(stage, receipt, delivery);
+    return yield* advanceVerifiedReceipt(stage, receipt);
   });
 }
 
@@ -767,17 +760,10 @@ function reconcilePendingReceipt(
 }
 
 function advanceVerifiedReceipt(
-  { store, execution, issues, intent, waiting, time, continuation }: StageReconciliation,
-  { evidence, publicationToRetain }: Extract<ReceiptDecision, { kind: 'verified' }>,
-  delivery: Delivery
+  { store, execution, issues, intent, waiting, time }: StageReconciliation,
+  { evidence, publicationToRetain }: Extract<ReceiptDecision, { kind: 'verified' }>
 ) {
   return Effect.gen(function* () {
-    // This run has conclusively finished. A pending journal or descendant
-    // recovery keeps the receipt unaccepted, without occupying another worker slot.
-    if (!(yield* acceptReplayRepair(issues, intent, waiting, evidence)))
-      return { ...delivery, active: false };
-    if (!(yield* continuationAllowed(intent, waiting, evidence, continuation)))
-      return { ...delivery, active: false };
     if (publicationToRetain) {
       const { basePullRequest, prBase, branch } = intent;
       const { number, commit } = publicationToRetain;
@@ -1173,23 +1159,9 @@ function isLanded(pr: PullRequestObservation) {
   return pr.kind === 'found' && pr.landed;
 }
 function requiresManualRecovery(pr: PullRequestObservation, commit: string) {
-  return (
-    pr.kind === 'found' &&
-    (pr.manualRecovery === true || (!pr.maintenancePending && !reviewedAssociation(pr, commit)))
-  );
+  return pr.kind === 'found' && (pr.manualRecovery === true || !reviewedAssociation(pr, commit));
 }
 
-function maintenanceDelivery(pr: PullRequestObservation, commit: string): Delivery | null {
-  if (pr.kind !== 'found' || !pr.maintenancePending) return null;
-  return {
-    stage: 'ci',
-    ...deliveryIdentity(pr, commit),
-    pr,
-    ready: false,
-    landed: false,
-    active: true,
-  };
-}
 function observedReadiness(pr: PullRequestObservation, matches: boolean, commit: string): Delivery {
   const landed = matches && isLanded(pr);
   return {
@@ -1213,62 +1185,18 @@ function retainedAssociation(
       (retained.reviewedCommit ?? retained.commit)
   );
 }
-function repairComparison(
-  pr: Extract<PullRequestObservation, { kind: 'found' }>,
-  previous: string
-): StageRequest['comparison'] {
-  if (!pr.reviewedCommit || !pr.parent || !pr.base) return undefined;
-  return {
-    base: pr.parent,
-    prBase: pr.base,
-    previousHead: pr.previousHead ?? previous,
-    owningHeads: pr.owningHeads,
-  };
-}
 function repairAllowed(
   issues: Issues,
-  intent: Intent,
   matches: boolean,
   pr: Extract<PullRequestObservation, { kind: 'found' }>
 ) {
   return Effect.gen(function* () {
     if (!requiresRepair(matches, pr)) return false;
     const names = pr.ci?.failingNames;
-    if (pr.reviewedCommit)
-      return yield* issues.repairReplay?.(intent, pr.commit, undefined, undefined, names) ??
-        Effect.succeed(false);
     return names && issues.ciRepairApplicable ? yield* issues.ciRepairApplicable(names) : true;
   });
 }
-function acceptReplayRepair(
-  issues: Issues,
-  intent: Intent,
-  waiting: StageRequest,
-  evidence: StageEvidence
-) {
-  if (!waiting.comparison) return Effect.succeed(true);
-  if (waiting.stage !== 'babysitting' && !reviewedReplayChanged(waiting, evidence))
-    return Effect.succeed(true);
-  return (
-    issues.repairReplay?.(
-      intent,
-      waiting.commit,
-      evidence.commit,
-      replayAuthority(waiting, evidence)
-    ) ?? Effect.succeed(false)
-  );
-}
-
-function replayAuthority(request: StageRequest, evidence: StageEvidence) {
-  return request.stage === 'babysitting' ? undefined : { request, evidence };
-}
-
-function reviewedReplayChanged(waiting: StageRequest, evidence: StageEvidence) {
-  if (waiting.stage === 'review') return waiting.commit !== evidence.commit;
-  return waiting.stage === 'publication' && waiting.commit !== waiting.comparison?.previousHead;
-}
-
-function manualReplay(pr: PullRequestObservation, commit: string, cached: boolean) {
+function unassociatedPublication(pr: PullRequestObservation, commit: string, cached: boolean) {
   if (pr.kind === 'found' && pr.manualRecovery) return true;
   return requiresManualRecovery(pr, commit) && !cached;
 }
@@ -1289,27 +1217,6 @@ function repairRun(
 function predecessorOrdinal(accepted: StageRequest, evidence: StageEvidence | null) {
   const ordinal = evidence ? evidence.ordinal : accepted.ordinal;
   return ordinal ?? 3;
-}
-
-function nextComparison(waiting: StageRequest): StageRequest['comparison'] {
-  if (waiting.stage !== 'review' || !waiting.comparison) return waiting.comparison;
-  return { ...waiting.comparison, previousHead: waiting.commit };
-}
-
-function continuationAllowed(
-  intent: Intent,
-  request: StageRequest,
-  evidence: StageEvidence,
-  admission?: ContinuationAdmission
-) {
-  return Effect.gen(function* () {
-    if (!request.comparison || !admission) return true;
-    return yield* admission.authorize(intent.issue, {
-      threadId: request.threadId,
-      index: request.index,
-      run: { id: evidence.runId, ordinal: evidence.ordinal },
-    });
-  });
 }
 
 function terminalCI(
@@ -1352,11 +1259,7 @@ function successfulPublication(
   commit: string
 ): pr is Extract<PullRequestObservation, { kind: 'found' }> {
   return (
-    pr.kind === 'found' &&
-    pr.commit === commit &&
-    !pr.manualRecovery &&
-    !pr.maintenancePending &&
-    (pr.ready || pr.landed)
+    pr.kind === 'found' && pr.commit === commit && !pr.manualRecovery && (pr.ready || pr.landed)
   );
 }
 
@@ -1377,10 +1280,5 @@ function terminalEvidence(
 }
 
 function sameAcceptedCode(stage: StageRequest | null, waiting: StageRequest) {
-  return (
-    stage?.stage === 'ci' &&
-    stage.commit === waiting.commit &&
-    stage.previousRunId !== null &&
-    JSON.stringify(stage.comparison) === JSON.stringify(waiting.comparison)
-  );
+  return stage?.stage === 'ci' && stage.commit === waiting.commit && stage.previousRunId !== null;
 }

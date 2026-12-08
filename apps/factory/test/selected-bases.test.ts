@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { githubIssues } from '../src/adapters/github/index.js';
-import { joinFixture } from './fixtures/join.js';
 import { protocol } from './fixtures/setup.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -43,42 +42,6 @@ it(
       ).rejects.toMatchObject({ _tag: 'Unavailable' });
     } finally {
       await host.cleanup();
-    }
-  }
-);
-
-it(
-  'prepares exactly the selected divergent verified issue code without an existing containing branch',
-  drivenAdapterIntegrationTests,
-  async () => {
-    const f = await joinFixture({ inProcess: true });
-    try {
-      f.git('push', 'origin', `${f.host.base}:refs/heads/main`);
-      const issues = f.issues;
-      const candidate = { includeCodeFromIssues: [3, 4] };
-      const before = await Effect.runPromise(issues.inspect(5, candidate));
-      expect(before).toMatchObject({
-        blockersReady: false,
-        joinRequired: true,
-        selectionBase: f.host.base,
-      });
-      if (!issues.prepare) throw new Error('Missing production preparation');
-      await Effect.runPromise(
-        issues.prepare(5, () => Effect.succeed(true), {
-          ...candidate,
-          selectionBase: before.selectionBase,
-        })
-      );
-      const after = await Effect.runPromise(
-        issues.inspect(5, { ...candidate, selectionBase: before.selectionBase })
-      );
-      expect(after.blockersReady).toBe(true);
-      expect(after.prerequisite?.prBase).toBe('C');
-      if (!after.prerequisite) throw new Error('Missing selected comparison');
-      expect(f.git('show', `${after.prerequisite.base}:D.txt`)).toBe('D');
-      expect(f.git('show', `${after.prerequisite.base}:C.txt`)).toBe('C');
-    } finally {
-      await f.close();
     }
   }
 );

@@ -32,7 +32,6 @@ import {
   defaultAgentReconciliationLimit,
   JobReporting,
   Execution,
-  ContinuationAdmission,
   Issues,
   Job,
   JobLive,
@@ -41,7 +40,6 @@ import {
   Time,
   Unavailable,
   type Status,
-  type RecoveryAdmission,
   type ObserveAdmission,
 } from '../capabilities/job/index.js';
 import { systemTime } from '../adapters/clock/index.js';
@@ -79,7 +77,6 @@ import {
   retainCiFailure,
   capacityOccupied,
   publishedRebases,
-  reservedRebaseBranches,
   JobPool,
   ScheduleStore,
   ScheduleObservations,
@@ -320,7 +317,6 @@ export async function startFactory(
         }
         return result;
       });
-    let recoveryAdmission: RecoveryAdmission = () => Effect.succeed(false);
     const metadataGithub = (args: readonly string[], signal?: AbortSignal) =>
       github(args, signal, 'background');
     let ciPolicyUrl: string | undefined;
@@ -328,9 +324,6 @@ export async function startFactory(
     const managedRebases = scheduleStore
       .read()
       .pipe(Effect.map((state) => publishedRebases(state.actions ?? [])));
-    const managedRebaseBranches = scheduleStore
-      .read()
-      .pipe(Effect.map((state) => reservedRebaseBranches(state.actions ?? [])));
     const ignoredCiChecks = scheduleStore
       .read()
       .pipe(Effect.map((state) => state.ignoredCiChecks ?? []));
@@ -363,18 +356,6 @@ export async function startFactory(
       prerequisites: configuration.FACTORY_PREREQUISITES,
       readyPrerequisites: prerequisites,
       managedRebases,
-      admitRecovery: (issue) => recoveryAdmission(issue),
-      joins: {
-        managedRebaseBranches,
-        observations: executionObservations,
-        readExecution: async () => (await runtime.runPromise(scheduleStore.read())).execution,
-        reconciliationLimit: configuration.FACTORY_AGENT_RECONCILIATION_LIMIT,
-        directory: resolve(configuration.FACTORY_STATE, 'joins'),
-        binary: t3.binary,
-        projectId: configuration.FACTORY_T3_PROJECT_ID,
-        mcpEndpoint: configuration.FACTORY_T3_MCP_ENDPOINT,
-        mcpAuthorization,
-      },
     });
     const observationStore = sqliteObservations(configuration.FACTORY_STATE);
     const reportingRuntime = ManagedRuntime.make(
@@ -394,9 +375,6 @@ export async function startFactory(
         Layer.succeed(JobReporting, jobReporting),
         Layer.succeed(JobStore, fileStore(directory)),
         Layer.succeed(Issues, githubIssues(githubConfig())),
-        Layer.succeed(ContinuationAdmission, {
-          authorize: (issue, receipt) => recoveryAdmission(issue, receipt),
-        }),
         Layer.succeed(
           Execution,
           t3Execution({
@@ -611,7 +589,6 @@ export async function startFactory(
                 state.admissions.map((item) => item.issue)
               )
           );
-          const issueSource = githubIssues(githubConfig());
           const read = () =>
             Effect.gen(function* () {
               yield* Effect.sync(() => planningDemand());
@@ -629,12 +606,7 @@ export async function startFactory(
                     state.allowance === -1 ? Infinity : state.allowance - state.admissions.length,
                     state.concurrency === -1
                       ? Infinity
-                      : state.concurrency -
-                          capacityOccupied({
-                            state,
-                            jobs,
-                            recoveries: yield* issueSource.recoveries?.() ?? Effect.succeed([]),
-                          })
+                      : state.concurrency - capacityOccupied({ state, jobs })
                   )
                 ),
                 actionPlan: state.actions,
@@ -677,7 +649,7 @@ export async function startFactory(
                       Effect.gen(function* () {
                         const observed = yield* issues.inspect(number);
                         return {
-                          allowed: eligible(observed) && !observed.joinRequired,
+                          allowed: eligible(observed),
                           blockersReady: observed.blockersReady,
                           verifiedAt: yield* systemTime.now(),
                           evidence: observed.prerequisite?.evidence,
@@ -742,7 +714,6 @@ export async function startFactory(
     const scheduler = await runtime.runPromise(Scheduler);
     const discovery = await runtime.runPromise(PlanningDiscovery);
     const planningSafety = await runtime.runPromise(PlanningSafety);
-    recoveryAdmission = scheduler.authorizeRecovery;
     const observations = await runtime.runPromise(Observations);
     const threadService = await runtime.runPromise(Threads);
     const threads = {
@@ -807,7 +778,6 @@ export async function startFactory(
     });
     startupCleanup.push(() => attempts.close());
     const plan = await runtime.runPromise(Plan);
-    const activitySource = githubIssues(githubConfig());
     const v2 = await v2Producer({
       runSync: (effect) => runtime.runSync(effect),
       planner: await runtime.runPromise(IPlanner),
@@ -818,7 +788,6 @@ export async function startFactory(
       planningSafety,
       read: () =>
         Effect.all({
-          restackActivities: activitySource.restackActivities?.() ?? Effect.succeed([]),
           reconciliation: jobReporting.investigations?.() ?? Effect.succeed([]),
           executionCatalog: Effect.sync(() => executionCatalog),
           schedule: observations.schedule(),
@@ -832,7 +801,6 @@ export async function startFactory(
           Effect.map(
             ({
               schedule,
-              restackActivities,
               reconciliation,
               threads,
               safety,
@@ -845,7 +813,6 @@ export async function startFactory(
               planningVerification,
               planningActivity,
               permissions,
-              restackActivities,
               reconciliation,
               executionCatalog,
               ...schedule,

@@ -366,7 +366,6 @@ it.each(['preview', 'stale'] as const)(
       parents: [10],
       blockersReady: true,
       prerequisiteEvidence: 'Synthetic verified prerequisite',
-      recovery: { progress: 'Parked', question: 'Which interface?' },
     };
     const selected =
       kind === 'preview'
@@ -413,7 +412,6 @@ it.each(['preview', 'stale'] as const)(
               title: 'Synthetic issue',
               blockers: [40],
               parents: [10],
-              recovery: { progress: 'Parked', question: 'Which interface?' },
             },
           ],
         },

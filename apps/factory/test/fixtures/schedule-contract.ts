@@ -95,11 +95,8 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
       startedAt: 1,
       concurrency: -1,
       allowance: 3,
-      selected: [{ issue: 2, reason: 'Verified code', includeCodeFromIssues: [1] }],
       scope: 'authorized requirements',
-      bases: [{ issue: 2, base: 'a'.repeat(40) }],
     },
-    recovering: [4],
     released: [
       {
         jobId: 'abandoned',
@@ -121,7 +118,6 @@ export async function scheduleContract(store: ScheduleStore, reopen: () => Sched
     admissions: first.admissions,
     actions: first.actions,
     cycle: first.cycle,
-    recovering: first.recovering,
     released: first.released,
   });
   expect(await Effect.runPromise(store.save({ ...read, revision: 0 }))).toBe(false);

@@ -265,24 +265,6 @@ export interface Job extends Entity<JobId> {
   readonly cancelled: boolean;
   readonly question: { readonly id: string; readonly summary: string } | null;
 }
-export interface Maintenance extends Entity<EntityId<'maintenance'>> {
-  readonly issueId: IssueId;
-  readonly pullRequestId: PullRequestId;
-  readonly threadId: ThreadId | null;
-  readonly phase:
-    | 'restacking'
-    | 'resolving'
-    | 'reviewing'
-    | 'verifying'
-    | 'publishing'
-    | 'manual-recovery'
-    | 'unknown';
-  readonly resolution: 'simple' | 'complex' | 'unknown';
-  readonly progress: string;
-  readonly startedAt: Timestamp | null;
-  readonly occupiesCapacity: boolean;
-}
-
 export type Attention =
   | { readonly state: 'none'; readonly sourceIds: readonly SourceId[] }
   | {
@@ -350,7 +332,6 @@ export interface WorkItem extends Entity<WorkItemId> {
   };
   readonly attention: Attention;
   readonly jobIds: readonly JobId[];
-  readonly maintenanceIds: readonly EntityId<'maintenance'>[];
   readonly threadIds: readonly ThreadId[];
   readonly actionIds: readonly ActionId[];
 }
@@ -456,7 +437,6 @@ export interface Tables {
   readonly stacks: Readonly<Record<EntityId<'stack'>, Stack>>;
   readonly threads: Readonly<Record<ThreadId, Thread>>;
   readonly jobs: Readonly<Record<JobId, Job>>;
-  readonly maintenance: Readonly<Record<EntityId<'maintenance'>, Maintenance>>;
   readonly items: Readonly<Record<WorkItemId, WorkItem>>;
   readonly actions: Readonly<Record<ActionId, Action>>;
   readonly plans: Readonly<Record<EntityId<'plan'>, PlanAttempt>>;

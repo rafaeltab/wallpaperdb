@@ -49,7 +49,6 @@ it.each(['varied', 'nested', 'scale100', 'scale200', 'scale300'] as const)(
           status: { code: 'ready', label: i.status, active: false, since: null },
           attention: { state: 'none', sourceIds: [] },
           jobIds: [],
-          maintenanceIds: [],
           threadIds: [],
           actionIds: [],
         },

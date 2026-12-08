@@ -73,10 +73,6 @@ function entityChanges(before: Tables, after: Tables): EntityChange[] {
       ...change,
     })),
     ...diff(before.jobs, after.jobs).map((change) => ({ table: 'jobs' as const, ...change })),
-    ...diff(before.maintenance, after.maintenance).map((change) => ({
-      table: 'maintenance' as const,
-      ...change,
-    })),
     ...diff(before.items, after.items).map((change) => ({ table: 'items' as const, ...change })),
     ...diff(before.actions, after.actions).map((change) => ({
       table: 'actions' as const,

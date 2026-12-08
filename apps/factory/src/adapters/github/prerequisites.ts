@@ -22,7 +22,6 @@ import {
   type PublishedRebase,
 } from '../../capabilities/rebase/index.js';
 import { ancestor } from './ancestry.js';
-import { containsRequired, type JoinBoundary } from './join-boundary.js';
 import { landedPrerequisite, type LandedPrerequisite } from './landed-prerequisite.js';
 export interface VerifiedPrerequisite {
   readonly issue: number;
@@ -63,15 +62,7 @@ interface Readiness {
   blockersReady: boolean;
   comparisonInvalid?: true;
   prerequisite?: { base: string; prBase: string; evidence: string; pullRequest?: number };
-  joinRequired?: boolean;
-  joinBoundary?: JoinBoundary;
   blockedReason?: string;
-  join?: readonly (VerifiedPrerequisite & {
-    branch: string;
-    url: string;
-    parent?: string;
-    prBase?: string;
-  })[];
 }
 interface OpenPrerequisiteObservation {
   readonly assertion: VerifiedPrerequisite;
@@ -287,8 +278,7 @@ async function selectBase(
   landed: readonly LandedPrerequisite[],
   signal?: AbortSignal
 ) {
-  // Prefer a containing tip. A divergent join must retain the exact operator
-  // pin and verified landing facts separately from replayable open PR layers.
+  // Prefer a containing tip. Divergent required code needs explicit rebase actions.
   const required = [...verified, ...landed];
   const candidates = [...verified, ...landed.map((item) => ({ ...item, commit: item.tip }))];
   for (const candidate of candidates) {
@@ -305,38 +295,9 @@ async function selectBase(
   }
   if (await containsAll(config, required, config.base, signal))
     return configuredReadiness(config, required);
-  return joinReadiness(config, verified, landed, signal);
-}
-async function joinReadiness(
-  config: { project: string; base: string; prBase?: string },
-  verified: NonNullable<Readiness['join']>,
-  landed: readonly LandedPrerequisite[],
-  signal?: AbortSignal
-) {
-  const boundary: JoinBoundary = {
-    base: config.base,
-    prBase: config.prBase ?? 'main',
-    pin: config.base,
-    landed: [...landed],
-  };
-  for (const candidate of [
-    ...landed.map((item) => ({ commit: item.tip, branch: item.branch })),
-    ...verified,
-  ]) {
-    if (!(await containsRequired(config.project, candidate.commit, boundary, signal))) continue;
-    // Default/pin are fallback replay boundaries. Existing containing open
-    // anchors remain eligible without forcing unrelated default advancement.
-    if (landed.some((item) => item.tip === candidate.commit)) {
-      boundary.base = candidate.commit;
-      boundary.prBase = candidate.branch;
-    }
-    return { blockersReady: false, joinRequired: true, join: verified, joinBoundary: boundary };
-  }
-  if (await containsRequired(config.project, config.base, boundary, signal))
-    return { blockersReady: false, joinRequired: true, join: verified, joinBoundary: boundary };
   return {
     blockersReady: false,
-    blockedReason: 'No verified join boundary contains the operator pin and landed prerequisites',
+    blockedReason: 'No verified prerequisite publication contains all required code',
   };
 }
 async function containsAll(

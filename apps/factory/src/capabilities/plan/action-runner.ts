@@ -208,11 +208,6 @@ export function actionRunner(
           { topic, destination, actionId: action.id },
           progress
         );
-        if (outcome.kind === 'checkpoint' && outcome.progress.phase === 'pinned') {
-          const { branch, target } = outcome.progress.comparison;
-          if (yield* issues.retainedPublicationPending?.([branch, target]) ?? Effect.succeed(false))
-            return { kind: 'pending' } as const;
-        }
         if (outcome.kind !== 'published') return outcome;
         const { pr, url, head, ...rebase } = outcome.result;
         return { kind: 'published-pr', pr, url, head, rebase } as const;
@@ -257,14 +252,12 @@ function resolveInspectedBase(
   if (!eligible({ ...facts, blockersReady: true }))
     return { kind: 'failed', reason: 'Issue is no longer authorized' };
   const { prerequisite, selectionBase } = facts;
-  if (facts.joinRequired) return { kind: 'failed', reason: 'Proposed base requires a legacy join' };
   if (facts.comparisonInvalid)
     return {
       kind: 'failed',
       reason: facts.blockedReason ?? 'Proposed base lacks verified required code',
     };
-  if (!facts.blockersReady || facts.recovery?.question || !prerequisite || !selectionBase)
-    return { kind: 'blocked' };
+  if (!facts.blockersReady || !prerequisite || !selectionBase) return { kind: 'blocked' };
   const { base, prBase, evidence, pullRequest } = prerequisite;
   if (!matchesImplementationBase(expected, prerequisite, selectionBase))
     return { kind: 'failed', reason: 'Resolved base differs from proposed base' };

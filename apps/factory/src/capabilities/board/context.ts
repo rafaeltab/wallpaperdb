@@ -66,7 +66,6 @@ export function projectionContext(input: ScheduleSnapshot, at: string) {
     stacks: {},
     threads: {},
     jobs: {},
-    maintenance: {},
     items: {},
     actions: {},
     plans: {},

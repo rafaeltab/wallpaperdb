@@ -179,15 +179,6 @@ it(
         publisher.publish({
           state: { revision: 1, concurrency: 1, allowance: 1, paused: false, admissions: [] },
           jobs: [],
-          recoveries: [
-            {
-              issue: 4,
-              pr: 'https://github.com/rafaeltab/wallpaperdb/pull/104',
-              progress: 'Awaiting answer',
-              active: false,
-              question: 'Approved scope?',
-            },
-          ],
         })
       );
       expect(await Effect.runPromise(store.read())).toMatchObject({
@@ -197,7 +188,6 @@ it(
         facts: undefined,
         jobs: [],
         jobsObservedAt: 30,
-        recoveries: [{ issue: 4, question: 'Approved scope?', active: false }],
       });
     } finally {
       await rm(directory, { recursive: true, force: true });

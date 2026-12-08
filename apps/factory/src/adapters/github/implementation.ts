@@ -1,14 +1,9 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
-import {
-  comparisonChanged,
-  matchesRebasedPull,
-  type PublishedRebase,
-} from '../../capabilities/rebase/index.js';
+import { comparisonChanged, type PublishedRebase } from '../../capabilities/rebase/index.js';
 import { type Issues, type ObserveAdmission, Unavailable } from '../../capabilities/job/index.js';
-import { contextualPromise as githubPromise, runInContext } from './context.js';
+import { contextualPromise, runInContext } from './context.js';
 import { command } from '../../platform/index.js';
-import { type JoinConfiguration, prerequisiteJoin } from './joins.js';
 import { prerequisiteReadiness, type VerifiedPrerequisite } from './prerequisites.js';
 import { dependencyHandback, readNativeBlockers } from './handback.js';
 import { publication } from './publication.js';
@@ -36,7 +31,6 @@ export function githubIssues(
     ciRevision?: Effect.Effect<number, Unavailable>;
     recordCiFailure?: Parameters<typeof prerequisiteReadiness>[0]['recordCiFailure'];
     selection?: { readonly included: readonly number[]; readonly explicit?: boolean };
-    joins?: JoinConfiguration;
     prBase?: string;
     prerequisites: readonly VerifiedPrerequisite[];
     managedRebases?: Effect.Effect<readonly PublishedRebase[], Unavailable>;
@@ -44,12 +38,9 @@ export function githubIssues(
       issues?: readonly number[],
       observeAdmission?: ObserveAdmission
     ) => Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
-    admitRecovery?: import('../../capabilities/job/index.js').RecoveryAdmission;
   },
   read?: (args: string[], signal?: AbortSignal) => Promise<unknown>
 ): Issues {
-  const contextualPromise: typeof githubPromise = (options) =>
-    githubPromise({ ...options, defaultRecoveryAdmission: config.admitRecovery });
   const gh =
     read ??
     config.read ??
@@ -60,25 +51,11 @@ export function githubIssues(
   const managedRebases = (config.managedRebases ?? Effect.succeed([])).pipe(
     Effect.map((rebases) => rebases.filter(comparisonChanged))
   );
-  const joins = config.joins
-    ? prerequisiteJoin(
-        config.project,
-        config.base,
-        { ...config.joins, ignoredCiChecks: config.ignoredCiChecks },
-        gh
-      )
-    : undefined;
-  const inspect = (
-    number: number,
-    prepare = false,
-    candidate?: Parameters<Issues['inspect']>[1],
-    admitRecovery?: Parameters<NonNullable<Issues['reconcile']>>[0]
-  ) =>
+  const inspect = (number: number, candidate?: Parameters<Issues['inspect']>[1]) =>
     contextualPromise({
-      admitRecovery,
       try: async (signal) => {
         if (candidate?.includeCodeFromIssues === undefined)
-          return await inspectIssue(number, prepare, signal, candidate);
+          return await inspectIssue(number, signal, candidate);
         const included = candidate.includeCodeFromIssues;
         if (
           included.length > 100 ||
@@ -119,8 +96,6 @@ export function githubIssues(
         const comparison = candidate.base
           ? { base: candidate.base, prBase: candidate.prBase }
           : undefined;
-        if (prepare && selected.prepare)
-          await runInContext(selected.prepare(number, admitRecovery), signal);
         return {
           ...(await runInContext(selected.inspect(number, comparison), signal)),
           selectionBase: base,
@@ -131,105 +106,33 @@ export function githubIssues(
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.inspect')
     );
-  async function joinContext(numbers: readonly number[], signal: AbortSignal) {
+  type Readiness = Awaited<ReturnType<typeof prerequisiteReadiness>>;
+  type InspectionReadiness = Pick<
+    Effect.Success<ReturnType<Issues['inspect']>>,
+    'blockersReady' | 'prerequisite' | 'blockedReason' | 'comparisonInvalid'
+  >;
+  async function verifiedReadiness(
+    numbers: readonly number[],
+    signal: AbortSignal,
+    candidate?: Parameters<Issues['inspect']>[1]
+  ) {
     const dynamic = config.readyPrerequisites
       ? await runInContext(
           config.readyPrerequisites(config.selection?.explicit ? numbers : undefined),
           signal
         )
       : [];
-    const pending = await joins?.state(numbers);
-    const currentAssertions = [...dynamic, ...config.prerequisites];
-    // The join retains the original accepted/reviewed association even after
-    // retargeting makes the old owning job's publication observation stale.
-    const assertions = retainAssertions(currentAssertions, pending?.operation?.layers ?? []);
-    const bound = pending?.operation?.layers.every((layer) =>
-      assertions.some((item) => sameBinding(item, layer))
-    );
-    return { assertions, pending, bound };
-  }
-  type JoinContext = Awaited<ReturnType<typeof joinContext>>;
-  type Readiness = Awaited<ReturnType<typeof prerequisiteReadiness>>;
-  type InspectionReadiness = Pick<
-    Effect.Success<ReturnType<Issues['inspect']>>,
-    | 'blockersReady'
-    | 'prerequisite'
-    | 'joinRequired'
-    | 'recovery'
-    | 'blockedReason'
-    | 'comparisonInvalid'
-  >;
-  async function recover(numbers: readonly number[], context: JoinContext, signal: AbortSignal) {
-    const { pending, bound } = context;
-    if (pending?.operation && bound && !pending.blocked)
-      await joins?.prepare(numbers, null, signal);
-  }
-  async function prepareFresh(
-    numbers: readonly number[],
-    readiness: Readiness,
-    pending: JoinContext['pending'],
-    bound: JoinContext['bound'],
-    signal: AbortSignal
-  ) {
-    if (readiness.joinRequired && joins && (!pending?.operation || bound))
-      await joins.prepare(numbers, readiness.join, signal, readiness.joinBoundary);
-  }
-  function joinRequired(
-    readiness: Readiness,
-    pending: JoinContext['pending'],
-    bound: JoinContext['bound']
-  ) {
-    if (readiness.blockersReady) return false;
-    if (pending?.blocked)
-      return z.object({ kind: z.literal('conflict') }).safeParse(pending.blocked).success;
-    return readiness.joinRequired || !!(pending?.operation && bound);
-  }
-  function publicReadiness(
-    readiness: Readiness,
-    pending: JoinContext['pending'],
-    bound: JoinContext['bound']
-  ) {
-    const { join: _join, joinRequired: _required, joinBoundary: _boundary, ...core } = readiness;
-    return {
-      ...core,
-      ...(joins ? { joinRequired: joinRequired(readiness, pending, bound) } : {}),
-      recovery: pending?.recovery
-        ? z
-            .object({
-              progress: z.string(),
-              classification: z.enum(['SIMPLE', 'COMPLEX']).optional(),
-              threadId: z.string().optional(),
-              question: z.string().optional(),
-            })
-            .parse(pending.recovery)
-        : undefined,
-      ...(pending?.blocked
-        ? {
-            blockedReason: `Prerequisite join blocked: ${JSON.stringify({ conflict: pending.blocked, recovery: pending.recovery })}`,
-          }
-        : {}),
-    };
-  }
-  async function joinReadiness(
-    numbers: readonly number[],
-    prepare: boolean,
-    signal: AbortSignal,
-    candidate?: Parameters<Issues['inspect']>[1]
-  ) {
-    const context = await joinContext(numbers, signal);
-    const { assertions, pending, bound } = context;
-    if (prepare) await recover(numbers, context, signal);
-    const replay = bound ? ((await joins?.evidence(numbers, signal)) ?? []) : [];
-    const effective = replayAssertions(assertions, replay);
-    const readiness = await prerequisiteReadiness(
-      { ...config, fetchIncludedCode: config.selection !== undefined, prerequisites: effective },
+    return prerequisiteReadiness(
+      {
+        ...config,
+        fetchIncludedCode: config.selection !== undefined,
+        prerequisites: [...dynamic, ...config.prerequisites],
+      },
       numbers,
       gh,
       signal,
       candidate?.base ? { base: candidate.base, prBase: candidate.prBase } : undefined
     );
-    if (prepare) await prepareFresh(numbers, readiness, pending, bound, signal);
-    return publicReadiness(readiness, pending, bound);
   }
   function omittedPrerequisiteBlock(comparisonInvalid: boolean): InspectionReadiness {
     return {
@@ -244,7 +147,7 @@ export function githubIssues(
       (!landing.prerequisite || landing.prerequisite.base === config.base)
     )
       return undefined;
-    return omittedPrerequisiteBlock(Boolean(landing.comparisonInvalid || landing.joinRequired));
+    return omittedPrerequisiteBlock(Boolean(landing.comparisonInvalid));
   }
   function withSelectedBaseFallback(readiness: InspectionReadiness): InspectionReadiness {
     if (config.selection && readiness.blockersReady && !readiness.prerequisite)
@@ -256,7 +159,6 @@ export function githubIssues(
   }
   async function inspectIssue(
     number: number,
-    prepare: boolean,
     signal: AbortSignal,
     candidate?: Parameters<Issues['inspect']>[1]
   ) {
@@ -320,9 +222,7 @@ export function githubIssues(
       }
     }
     if (!readiness)
-      readiness = withSelectedBaseFallback(
-        await joinReadiness(included, prepare, signal, candidate)
-      );
+      readiness = withSelectedBaseFallback(await verifiedReadiness(included, signal, candidate));
     return {
       open: issue.state === 'OPEN',
       author: issue.author.login,
@@ -377,114 +277,20 @@ export function githubIssues(
       ),
     ciRepairApplicable,
     ...dependencyHandback(gh, blockerNumbers),
-    claimPublicationRetry: (intent, request, evidence) =>
-      contextualPromise({
-        try: (signal) =>
-          joins?.claimPublicationRetry(
-            intent.issue,
-            intent.branch,
-            { request, evidence },
-            signal
-          ) ?? Promise.resolve(false),
-        catch: (cause) => new Unavailable({ operation: 'claim-publication-retry', cause }),
-      }).pipe(
-        Effect.tapError((error) => Effect.logError(error)),
-        Effect.withSpan('factory.github.publication-retry')
-      ),
-    restackActivities: () =>
-      Effect.tryPromise({
-        try: () => joins?.restackActivities() ?? Promise.resolve([]),
-        catch: (cause) => new Unavailable({ operation: 'read-restack-activity', cause }),
-      }).pipe(Effect.withSpan('factory.github.restack-activity')),
-    recoveries: () =>
-      contextualPromise({
-        try: (signal) => joins?.recoveries(signal) ?? Promise.resolve([]),
-        catch: (cause) => new Unavailable({ operation: 'read-recoveries', cause }),
-      }).pipe(
-        Effect.tapError((error) => Effect.logError(error)),
-        Effect.withSpan('factory.github.recoveries')
-      ),
-    retainedPublicationPending: (branches) =>
-      contextualPromise({
-        try: (signal) => joins?.publicationPending(branches, signal) ?? Promise.resolve(false),
-        catch: (cause) => new Unavailable({ operation: 'observe-retained-publication', cause }),
-      }).pipe(Effect.withSpan('factory.github.retained-publication')),
-    reconcile: (admitRecovery) =>
-      contextualPromise({
-        admitRecovery,
-        try: (signal) => joins?.reconcile(signal) ?? Promise.resolve(),
-        catch: (cause) => new Unavailable({ operation: 'reconcile-prerequisite-joins', cause }),
-      }).pipe(
-        Effect.tapError((error) => Effect.logError(error)),
-        Effect.withSpan('factory.github.joins.reconcile')
-      ),
-    repairReplay: (intent, head, repaired, authority, failingNames) =>
-      contextualPromise({
-        try: (signal) =>
-          joins?.repair(
-            intent.issue,
-            intent.branch,
-            head,
-            repaired,
-            signal,
-            authority,
-            failingNames ? ciRepairApplicable(failingNames) : undefined
-          ) ?? Promise.resolve(false),
-        catch: (cause) => new Unavailable({ operation: 'repair-replay', cause }),
-      }).pipe(
-        Effect.tapError((error) => Effect.logError(error)),
-        Effect.withSpan('factory.github.replay-repair')
-      ),
     registerStack: config.registerStack ?? stackRegistration(gh),
     pullRequest: (intent, purpose, owningUrl) =>
       Effect.gen(function* () {
-        const replay = yield* Effect.tryPromise({
-          try: (signal) => joins?.replayFor(intent.issue, signal) ?? Promise.resolve(null),
-          catch: (cause) => new Unavailable({ operation: 'replay-publication', cause }),
-        }).pipe(
-          Effect.tapError((error) => Effect.logError(error)),
-          Effect.withSpan('factory.github.replay-publication')
-        );
         const rebases = yield* managedRebases;
         const observed = yield* publication(
           gh,
-          replay?.comparison ?? targetBase(intent.prBase, config.prBase),
-          replay ?? undefined,
+          targetBase(intent.prBase, config.prBase),
           config.ignoredCiChecks,
           rebases,
           { read: config.ciEvidence, record: config.recordCiFailure, revision: config.ciRevision }
         )(intent, purpose, owningUrl);
-        if (purpose) return observed;
-        if (observed.kind === 'found') {
-          if (
-            observed.managedRebase ||
-            rebases.some((rebase) => matchesRebasedPull(rebase, intent.branch, observed))
-          )
-            return observed;
-        }
-        const blocked = yield* contextualPromise({
-          try: (signal) =>
-            observed.kind === 'found'
-              ? (joins?.boundaryProblem(intent.issue, intent.branch, observed.commit, signal) ??
-                Promise.resolve(false))
-              : Promise.resolve(false),
-          catch: (cause) => new Unavailable({ operation: 'observe-maintenance-boundary', cause }),
-        }).pipe(
-          Effect.tapError((error) => Effect.logError(error)),
-          Effect.withSpan('factory.github.maintenance-boundary')
-        );
-        if (blocked && observed.kind === 'found')
-          return {
-            ...observed,
-            ready: false,
-            manualRecovery: true,
-            lifecycle: 'Verified containing boundary unavailable',
-          };
-        return replayObservation(replay, observed, intent.branch);
+        return observed;
       }),
-    inspect: (number, candidate) => inspect(number, false, candidate),
-    prepare: (number, admitRecovery, candidate) =>
-      Effect.asVoid(inspect(number, true, candidate, admitRecovery)),
+    inspect,
   };
 }
 
@@ -503,107 +309,4 @@ export function blockerNumbers(native: readonly { number: number }[], body: stri
 
 function targetBase(jobBase?: string, configuredBase = 'main') {
   return jobBase ?? configuredBase;
-}
-
-function sameBinding(first: VerifiedPrerequisite, second: VerifiedPrerequisite) {
-  return first.issue === second.issue && first.pr === second.pr && first.commit === second.commit;
-}
-function retainAssertions(
-  current: readonly VerifiedPrerequisite[],
-  recorded: readonly VerifiedPrerequisite[]
-) {
-  return [
-    ...current,
-    ...recorded.filter((layer) => !current.some((item) => item.issue === layer.issue)),
-  ];
-}
-function replayAssertions(
-  assertions: readonly VerifiedPrerequisite[],
-  replay: readonly (VerifiedPrerequisite & { next: string })[]
-) {
-  return assertions.map((item) => {
-    const changed = replay.find(
-      (layer) =>
-        sameBinding(item, layer) ||
-        (layer.issue === item.issue &&
-          layer.pr === item.pr &&
-          'reviewedCommit' in layer &&
-          layer.reviewedCommit === item.commit)
-    );
-    return changed ? { ...item, commit: changed.next } : item;
-  });
-}
-
-type Replay = Awaited<ReturnType<ReturnType<typeof prerequisiteJoin>['replayFor']>>;
-function replayMatches(
-  replay: Replay,
-  observed: import('../../capabilities/job/index.js').PullRequestObservation,
-  branch: string
-) {
-  return (
-    replay &&
-    !replay.uncertain &&
-    observed.kind === 'found' &&
-    replay.branch === branch &&
-    observed.commit === replay.next &&
-    observed.url === replay.url
-  );
-}
-function originalReview(replay: Replay) {
-  return replay?.reviewedCommit ?? replay?.commit;
-}
-
-function replayObservation(
-  replay: Replay,
-  observed: import('../../capabilities/job/index.js').PullRequestObservation,
-  branch: string
-): import('../../capabilities/job/index.js').PullRequestObservation {
-  if (!replay || observed.kind !== 'found') return observed;
-  if (invalidReplay(replay, observed))
-    return {
-      ...observed,
-      ready: false,
-      manualRecovery: true,
-      lifecycle: 'Publication needs manual recovery',
-      reviewedCommit: originalReview(replay),
-      parent: replay.onto,
-    };
-  if (pendingReplay(replay, observed, branch))
-    return {
-      ...observed,
-      ready: false,
-      manualRecovery: false,
-      maintenancePending: true,
-      reviewedCommit: originalReview(replay),
-      previousHead: replay.commit,
-      owningHeads: replay.owningHeads,
-      parent: replay.onto,
-    };
-  if (replayMatches(replay, observed, branch))
-    return {
-      ...observed,
-      reviewedCommit: originalReview(replay),
-      previousHead: replay.commit,
-      owningHeads: replay.owningHeads,
-      parent: replay.onto,
-    };
-  return observed;
-}
-
-function invalidReplay(replay: NonNullable<Replay>, observed: { commit: string }) {
-  return (
-    replay.manual ||
-    (!replay.pending &&
-      (replay.uncertain ||
-        (!replay.automatic && !replay.comparisonReady) ||
-        observed.commit !== replay.next))
-  );
-}
-
-function pendingReplay(
-  replay: NonNullable<Replay>,
-  observed: import('../../capabilities/job/index.js').PullRequestObservation,
-  branch: string
-) {
-  return (replay.pending || replay.automatic) && replayMatches(replay, observed, branch);
 }

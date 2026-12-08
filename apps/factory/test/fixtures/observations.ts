@@ -252,7 +252,7 @@ export function controlledObservations(
           ...(update.observedAt !== undefined ? { error: undefined, failedAt: undefined } : {}),
         };
       }),
-    jobs: (jobs, jobsObservedAt, recoveries) =>
+    jobs: (jobs, jobsObservedAt) =>
       Effect.sync(() => {
         const current = new Map(
           value.jobs?.flatMap((job) => (job.kind === 'job' ? [[job.intent.id, job] as const] : []))
@@ -268,7 +268,7 @@ export function controlledObservations(
         for (const job of current.values())
           if (!present.has(job.intent.id) && value.items?.[`job:${job.intent.id}`])
             incoming.push(job);
-        value = { ...value, jobs: incoming, jobsObservedAt, ...(recoveries ? { recoveries } : {}) };
+        value = { ...value, jobs: incoming, jobsObservedAt };
       }),
   };
 }

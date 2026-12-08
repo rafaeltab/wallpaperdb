@@ -89,7 +89,7 @@ it(
 );
 
 it(
-  'selects a verified child base and blocks divergent joins using real Git ancestry',
+  'selects a verified child base and blocks divergent prerequisites using real Git ancestry',
   drivenAdapterIntegrationTests,
   async () => {
     const host = await protocol();
@@ -147,7 +147,12 @@ it(
         ],
         prerequisiteHeads: { 591: a, 592: divergent },
       });
-      expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ blockersReady: false });
+      const divergentReadiness = await Effect.runPromise(adapter.inspect(576));
+      expect(divergentReadiness).toMatchObject({
+        blockersReady: false,
+        blockedReason: 'No verified prerequisite publication contains all required code',
+      });
+      expect(divergentReadiness).not.toHaveProperty('joinRequired');
       await host.save({
         blockers: [{ number: 573, state: 'open' }],
         prerequisiteHeads: { 591: a },
@@ -184,15 +189,8 @@ it(
               commit: host.base,
             }))
           ),
-        joins: {
-          directory: `${host.directory}/joins`,
-          binary: host.binary,
-          projectId: 'project-id',
-        },
       };
       const adapter = githubIssues(configuration, host.readGitHub);
-      if (!adapter.reconcile) throw new Error('Missing reconciliation');
-      await Effect.runPromise(adapter.reconcile());
       expect(await Effect.runPromise(adapter.inspect(585))).toMatchObject({
         open: true,
         blockersReady: true,

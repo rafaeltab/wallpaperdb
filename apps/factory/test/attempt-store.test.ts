@@ -154,13 +154,6 @@ it(
               title: 'Synthetic issue',
               blockers: [40],
               parents: [10],
-              recovery: {
-                progress: 'Parked',
-                active: false,
-                classification: 'SIMPLE' as const,
-                threadId: 'synthetic-thread',
-                question: 'Which interface?',
-              },
             },
           ],
         },
@@ -179,6 +172,13 @@ it(
       const client = new Database(join(directory, 'factory.sqlite'));
       const legacy = JSON.stringify({
         ...result,
+        input: {
+          issues: result.input.issues.map((issue) => ({
+            ...issue,
+            // Retired join recovery diagnostics decode and are discarded.
+            recovery: { progress: 'Parked', question: 'Which interface?' },
+          })),
+        },
         selected: [
           { issue: 42, reason: 'Original advisory choice', dependsOn: [40], conflicts: [43] },
         ],
@@ -188,6 +188,7 @@ it(
         .run(legacy, attempt.id);
       const historical = await Effect.runPromise(sqliteAttemptStore(directory).get(attempt.id));
       expect(historical?.result?.selected).toEqual([]);
+      expect(historical?.result?.input?.issues).toEqual(result.input.issues);
       expect(historical?.result?.rejected).toContainEqual({
         issue: 42,
         reason:

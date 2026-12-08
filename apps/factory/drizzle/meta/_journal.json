@@ -127,6 +127,13 @@
       "when": 1796688821882,
       "tag": "0017_fancy_exiles",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796741353851,
+      "tag": "0018_large_lester",
+      "breakpoints": true
     }
   ]
 }

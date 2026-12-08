@@ -261,7 +261,6 @@ function item(n: number, code: StatusCode, at: string): WorkItem {
           }
         : { state: 'none', sourceIds: [factorySource] },
     jobIds: jobs ? [jobId(n)] : [],
-    maintenanceIds: n === 1006 ? ['maintenance:1006'] : [],
     threadIds: jobs ? [threadId(n)] : [],
     actionIds: workingIssue ? [resumeId(n), cancelId(n)] : n === 1001 ? [startId(n)] : [],
   };
@@ -533,20 +532,6 @@ export function fakeFixture(cursor: string, at: string): FactoryV2Snapshot {
         })
       ),
       jobs: Object.fromEntries(jobs.map((entry) => [entry.id, entry])),
-      maintenance: {
-        'maintenance:1006': {
-          id: 'maintenance:1006',
-          version: '1',
-          issueId: issueId(1006),
-          pullRequestId: pullId(2006),
-          threadId: threadId(1006),
-          phase: 'resolving',
-          resolution: 'unknown',
-          progress: 'Automatic conflict resolution, simulated.',
-          startedAt: at,
-          occupiesCapacity: true,
-        },
-      },
       items: Object.fromEntries(
         (
           [

@@ -1,0 +1,1 @@
+ALTER TABLE `observation_refresh` DROP COLUMN `recoveries`;

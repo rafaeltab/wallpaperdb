@@ -32,19 +32,14 @@ export function providerLimit(
 /** Combine settled lineage owners: busy wins, then a provider limit, then a GitHub wait. */
 export function combineActivity(current: LineageActivity, next: LineageActivity): LineageActivity {
   if (current === 'busy' || next === 'busy') return 'busy';
-  if (typeof current === 'object' && typeof next === 'object') return latestReset(current, next);
+  if (typeof current === 'object' && typeof next === 'object')
+    return (next.resetAt ?? -1) > (current.resetAt ?? -1) ? next : current;
   if (typeof current === 'object') return current;
   if (typeof next === 'object') return next;
   return current === 'waiting' || next === 'waiting' ? 'waiting' : 'idle';
 }
 
 const usageLimitTitle = 'Usage limit reached';
-
-function latestReset(a: ProviderLimited, b: ProviderLimited): ProviderLimited {
-  if (a.resetAt === undefined) return b;
-  if (b.resetAt === undefined) return a;
-  return a.resetAt >= b.resetAt ? a : b;
-}
 
 function noticeReset(item: ActivityItem): number[] {
   let id: string;

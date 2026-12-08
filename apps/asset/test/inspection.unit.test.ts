@@ -54,7 +54,7 @@ function harness(
       Effect.sync(() => {
         effects.push(`failed:${work.sourceId}`);
       }),
-    pendingAlerts: () => Effect.succeed([]),
+    pendingAlerts: () => Effect.succeed({ alerts: [], unroutable: 0 }),
     alerted: () => Effect.void,
     recover: () => Effect.succeed(false),
     ...overrides,

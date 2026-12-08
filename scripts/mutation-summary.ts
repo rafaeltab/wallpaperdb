@@ -203,8 +203,9 @@ export function mutationSummary(
 	].join("\n");
 	// Smaller sections take their share first, so the room they leave goes to
 	// the larger ones whatever their names.
-	let room = limit - summary.length;
-	const sections = new Map<string, string>();
+	// Trimming the summary's last line break frees one character.
+	let room = limit - summary.length + 1;
+	const sections = new Map<ServiceReport, string>();
 	ordered
 		.map((service) => ({
 			service,
@@ -215,10 +216,10 @@ export function mutationSummary(
 			const share = room / (all.length - index);
 			const section =
 				whole.length <= share ? whole : serviceSection(service, options, share);
-			sections.set(service.name, section);
+			sections.set(service, section);
 			room -= section.length;
 		});
-	summary += ordered.map(({ name }) => sections.get(name)).join("");
+	summary += ordered.map((service) => sections.get(service)).join("");
 	return `${summary.trimEnd()}\n`;
 }
 

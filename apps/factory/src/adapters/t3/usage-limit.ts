@@ -3,7 +3,7 @@ export interface ProviderLimited {
   readonly kind: 'provider-limited';
   /** Display-only reset time read from T3's usage-limit notice, when it parses. */
   readonly resetAt?: number;
-  /** Some owner also has a registered GitHub wait, so the lineage is not settledForReads. */
+  /** Some owner also has a registered GitHub wait, so the lineage is not settled. */
   readonly waiting?: true;
 }
 export type LineageActivity = 'idle' | 'waiting' | 'busy' | ProviderLimited;
@@ -31,7 +31,7 @@ function providerLimit(
     : { kind: 'provider-limited' };
 }
 
-/** One settledForReads owner's activity: its provider limit outranks its GitHub wait. */
+/** One non-busy lineage owner's activity: its provider limit outranks its GitHub wait. */
 export function ownerActivity(
   items: readonly ActivityItem[],
   owner: string,
@@ -45,11 +45,11 @@ export function ownerActivity(
 
 /** Settled for read-only decisions and explicit maintainer sends: idle, or provider-limited
  * without a registered GitHub wait. Automatic sends still require 'idle'. */
-export function settledForReads(activity: LineageActivity) {
+export function settledLineage(activity: LineageActivity) {
   return activity === 'idle' || (typeof activity === 'object' && !activity.waiting);
 }
 
-/** Combine settledForReads lineage owners: busy wins, then a provider limit, then a GitHub wait. */
+/** Combine non-busy lineage owners: busy wins, then a provider limit, then a GitHub wait. */
 export function combineActivity(current: LineageActivity, next: LineageActivity): LineageActivity {
   if (current === 'busy' || next === 'busy') return 'busy';
   const waiting = isWaiting(current) || isWaiting(next);

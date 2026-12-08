@@ -9,6 +9,7 @@ import type {
   StageRequest,
 } from './contract.js';
 import { requestReconciliation, retainDependencyRecovery } from './reconciliation.js';
+import { providerLimitedDelivery } from './provider-limit.js';
 
 export function dependencyHandback(
   store: JobStore,
@@ -29,6 +30,8 @@ export function dependencyHandback(
       activity: 'continuation-pending',
       active: true,
     };
+    if (evidence?.providerLimited)
+      return providerLimitedDelivery(pending, evidence.providerLimited);
     if (!evidence?.idle) return pending;
 
     // This authority predates execution observation and evidence association.

@@ -239,9 +239,10 @@ describe('byte-free Default metadata', () => {
 
   it('reports pending inspection with a bounded truthful retry hint', async () => {
     const now = 1_000_000;
-    const clock = await ManagedRuntime.make(TestClock.layer()).runPromise(
-      TestClock.setTime(now).pipe(Effect.andThen(Clock.Clock))
-    );
+    const clocks = ManagedRuntime.make(TestClock.layer());
+    const clock = await clocks
+      .runPromise(TestClock.setTime(now).pipe(Effect.andThen(Clock.Clock)))
+      .finally(() => clocks.dispose());
     const pending = (retryAt?: number) =>
       harness(
         only({ status: 'pending', ...(retryAt === undefined ? {} : { retryAt }), facts: null })

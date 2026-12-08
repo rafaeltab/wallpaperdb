@@ -212,25 +212,15 @@ export function inspectionPostgresLayer(options: Options) {
               const now = new Date();
               // An expired final lease is exhausted, not silently retried forever. Withdrawn
               // Sources become obsolete instead, so operators are never asked to recover them.
-              const exhausted = await tx
-                .select({ sourceId: sourceInspections.sourceId })
-                .from(sourceInspections)
-                .where(
-                  and(
-                    eq(sourceInspections.status, 'inspecting'),
-                    lte(sourceInspections.availableAt, now),
-                    sql`${sourceInspections.attempts} >= ${options.maxAttempts}`
-                  )
-                )
-                .for('update', { skipLocked: true });
-              for (const { sourceId } of exhausted)
-                await tx
-                  .update(sourceInspections)
-                  .set({
-                    status: (await activeSourceFacts(tx, sourceId)) ? 'quarantined' : 'obsolete',
-                    leaseId: null,
-                  })
-                  .where(eq(sourceInspections.sourceId, sourceId));
+              const exhausted = sql`${eq(sourceInspections.status, 'inspecting')} AND ${lte(
+                sourceInspections.availableAt,
+                now
+              )} AND ${sourceInspections.attempts} >= ${options.maxAttempts}`;
+              await retire(tx, sql`${exhausted} AND NOT ${activeSource}`);
+              await tx
+                .update(sourceInspections)
+                .set({ status: 'quarantined', leaseId: null })
+                .where(exhausted);
               const claimed: InspectionWork[] = [];
               // Obsolete rows are retired and skipped so they never delay live work.
               while (claimed.length < limit) {

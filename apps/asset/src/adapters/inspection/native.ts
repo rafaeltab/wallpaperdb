@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Context, Effect, Layer } from 'effect';
+import { Cause, Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import {
   InspectionFailure,
@@ -125,12 +125,16 @@ export function supplementaryInspectorLayer(options: Options) {
                 orElse: () =>
                   Effect.fail(failure('inspect-supplementary')(new Error('Deadline elapsed'))),
               }),
+              // Source storage reports its own read failures. The failure is logged as a Cause
+              // so structured loggers keep the error chain rather than an empty object.
               Effect.tapError((error) =>
-                Effect.logWarning('Supplementary inspection failed', {
-                  sourceId: work.sourceId,
-                  operation: error.operation,
-                  cause: error.cause,
-                })
+                error.operation === 'read-source'
+                  ? Effect.void
+                  : Effect.logWarning(
+                      'Supplementary inspection failed',
+                      { sourceId: work.sourceId, operation: error.operation },
+                      Cause.fail(error)
+                    )
               ),
               Effect.withSpan('asset.inspection.inspect-supplementary')
             );

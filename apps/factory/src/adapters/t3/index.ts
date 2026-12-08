@@ -18,6 +18,7 @@ export { t3CiRepair } from './ci-repair.js';
 
 export {
   fileMcpAuthorization,
+  MissingMcpAuthorization,
   managedMcpAuthorization,
   type McpAuthorization,
   type McpAuthenticationHealth,
@@ -29,3 +30,4 @@ export {
 } from './mcp-session.js';
 export { t3Runtime, T3RuntimeUnavailable } from './runtime.js';
 export type { T3Runtime, T3RuntimeStatus } from './runtime.js';
+export { McpToolRejected, requestNotAccepted } from './request-outcome.js';

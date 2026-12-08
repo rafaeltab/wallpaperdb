@@ -8,6 +8,7 @@ Asset owns stable Assets and their immutable Sources. Applications create empty 
 - Preserve encoded originals and verified mandatory geometry/format facts. Initial wallpaper admission is still SDR JPEG/PNG/WebP; canonical SDR pictures are square WebP, including verified animation. HDR models remain disabled until their exact paths qualify.
 - Inspect each accepted Source asynchronously for range, color primaries, coded depth and alpha coverage. Unknown facts stay explicit, and reinspection keeps usable facts until an operator explicitly invalidates them.
 - Answer byte-free public reads of an Asset's complete capability snapshot and its Default Source's reference facts and readiness. A pending or failed Default does not hide other Sources from the capability snapshot; until rendition processing qualifies, every Source is offered original-only.
+- Serve exact Source bytes publicly at the stable [Asset URL](src/http/renditions.ts) when recorded facts prove the complete [Rendition request](src/capabilities/sources/rendition-request.ts). Lifecycle and Source membership are checked before `If-None-Match`. Responses use `no-cache` and strong ETags built from the delivery revision, selected Source and byte digest, so a replacement revalidates at the same URL. Requests that need processing return `422` until generation is implemented.
 
 - Deliver original wallpapers and resize them to requested dimensions with contain, cover, or fill behavior.
 - Choose a suitable pre-generated variant for a resize and fall back to the original when the variant object is missing.

@@ -116,8 +116,23 @@ async function main() {
 		console.error(
 			`CRAP: ${selected.length} of ${rows.length} functions exceed ${threshold}.`,
 		);
+		const nearMisses = selected.filter(
+			({ score }) => score - threshold < NEAR_MISS_MARGIN,
+		).length;
+		if (nearMisses > 0) console.error(nearMissGuidance(nearMisses, threshold));
 		if (selected.length > 0) process.exitCode = 1;
 	}
+}
+
+const NEAR_MISS_MARGIN = 0.1;
+
+/** Scores are compared unrounded on purpose; a near miss is fixed in the code, not the check. */
+function nearMissGuidance(count: number, threshold: number) {
+	const [subject, pronoun] =
+		count === 1
+			? ["1 function exceeds", "its"]
+			: [`${count} functions exceed`, "their"];
+	return `CRAP: ${subject} ${threshold} by less than ${NEAR_MISS_MARGIN}. A near miss can come from floating-point rounding: complexity 9 at two-thirds coverage is shown as 12.000 but computes to 12.000000000000004. The check compares unrounded scores by design, so lower ${pronoun} CRAP further by reducing complexity or covering the remaining branches.`;
 }
 
 main().catch((error: unknown) => {

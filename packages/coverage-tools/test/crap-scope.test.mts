@@ -400,11 +400,65 @@ test("an uncalled wrapped callback fails threshold 30 and passes equality at 56"
 		/56\.000\t7\t0\.00%\tapps\/ingestor\/src\/index.ts:1\t/,
 	);
 	expect(failure.stderr).toMatch(/1 of 1 functions exceed 30/);
+	expect(failure.stderr).not.toMatch(/rounding/);
 
 	const equality = project.run("check", 56);
 	expect(equality.status, equality.stderr).toBe(0);
 	expect(equality.stdout).toBe("");
 	expect(equality.stderr).toMatch(/0 of 1 functions exceed 56/);
+});
+
+test("a failed check guides only near misses toward lowering CRAP further", (t) => {
+	const project = fixture(t);
+	const line = (number: number) => ({
+		start: { line: number, column: 0 },
+		end: { line: number, column: 40 },
+	});
+	// Two uncovered functions score 2; a half-covered function scores 1.125.
+	project.coverage(
+		[
+			"export function first() { return 1; }",
+			"export function second() { return 2; }",
+			"export function third() {",
+			"  const value = 3;",
+			"  return value;",
+			"}",
+		].join("\n"),
+		{
+			statementMap: { 0: line(1), 1: line(2), 2: line(4), 3: line(5) },
+			s: { 0: 0, 1: 0, 2: 1, 3: 0 },
+			branchMap: {},
+			b: {},
+			fnMap: {
+				0: { name: "first", decl: line(1), loc: line(1), line: 1 },
+				1: { name: "second", decl: line(2), loc: line(2), line: 2 },
+				2: {
+					name: "third",
+					decl: line(3),
+					loc: { start: line(3).start, end: line(6).end },
+					line: 3,
+				},
+			},
+			f: { 0: 0, 1: 0, 2: 1 },
+		},
+	);
+	const mixed = project.run("check", 1.1);
+	expect(mixed.status, mixed.stderr).toBe(1);
+	expect(mixed.stderr).toMatch(/3 of 3 functions exceed 1\.1\./);
+	expect(mixed.stderr).toMatch(
+		/1 function exceeds 1\.1 by less than 0\.1\..*rounding.*lower its CRAP further/s,
+	);
+
+	const plural = project.run("check", 1.95);
+	expect(plural.status, plural.stderr).toBe(1);
+	expect(plural.stderr).toMatch(
+		/2 functions exceed 1\.95 by less than 0\.1\..*lower their CRAP further/s,
+	);
+
+	const clear = project.run("check", 1.5);
+	expect(clear.status, clear.stderr).toBe(1);
+	expect(clear.stderr).toMatch(/2 of 3 functions exceed 1\.5\./);
+	expect(clear.stderr).not.toMatch(/by less than/);
 });
 
 for (const [name, corrupt] of [

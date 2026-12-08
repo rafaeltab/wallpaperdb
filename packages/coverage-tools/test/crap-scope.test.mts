@@ -438,7 +438,10 @@ test(
 	},
 );
 
-test("a failed check guides only near misses toward lowering CRAP further", (t) => {
+test(
+	"a failed check guides only near misses toward lowering CRAP further",
+	serviceCompositionTests,
+	(t) => {
 	const project = fixture(t);
 	const line = (number: number) => ({
 		start: { line: number, column: 0 },

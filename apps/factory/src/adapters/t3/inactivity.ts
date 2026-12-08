@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { combineActivity, providerLimit, type LineageActivity } from './usage-limit.js';
+import { combineActivity, ownerActivity, type LineageActivity } from './usage-limit.js';
 
 const thread = z.object({
   threadId: z.string(),
@@ -113,8 +113,7 @@ async function inactiveThread(
     if (!thread.pullRequests)
       authoritativeWaiting ??= await watchedPullRequests(call, owner, signal);
     waiting ||= hasWaitingActivity(thread, authoritativeWaiting);
-    if (!hasMore)
-      return providerLimit(items, owner, thread.latestRunId) ?? (waiting ? 'waiting' : 'idle');
+    if (!hasMore) return ownerActivity(items, owner, thread.latestRunId, waiting);
     if (nextPosition === null || nextPosition <= afterPosition) return 'busy';
     afterPosition = nextPosition;
   }

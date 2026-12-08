@@ -126,7 +126,8 @@ function matchingEvidence(
 ): evidence is StageEvidence {
   return (
     evidence !== null &&
-    evidence.idle !== false &&
+    // A provider limit stops automatic sends, not the maintainer's explicit Resume.
+    (evidence.idle !== false || evidence.providerLimited !== undefined) &&
     evidence.runId === run.id &&
     evidence.stageIndex === stage.index
   );

@@ -6,7 +6,7 @@ const base = 'a'.repeat(40);
 const controls = { revision: 4, concurrency: 2, allowance: 3, paused: false, admissions: [] };
 
 it(
-  'discards a retired cycle selection so its cycle is recovered as accepted',
+  'discards a retired cycle selection and treats its cycle as accepted',
   functionalDetailTests,
   () => {
     const decoded = scheduleSchema.parse({

@@ -14,8 +14,6 @@ When Git reports a conflict, Factory aborts the automatic replay and saves the p
 
 A complex resolution ends the chain of reusable CI evidence. A subsequent clean rebase or simple resolution can retain a pass recorded on or after the complex resolution. Conflict publication uses the same lease and target checks as clean publication and runs the normal Git pre-push hook.
 
-An active managed checkpoint reserves its topic and target against conflicting managed rebases and retained maintenance claims. A fresh managed pin also waits for an overlapping retained branch publication to reconcile. The retained operation can finish CI and stack registration separately once its branch comparisons are published. Independent branch work can continue during reconciliation.
-
 When a target branch is force-pushed, Factory uses the earlier base heads recorded in the PR's timeline to pin the topic's old fork point. Git verifies the boundary against the topic's pinned head. Incomplete history leaves the PR for reconciliation. [GitHub base-ref force-push events](https://docs.github.com/en/graphql/reference/pulls#baserefforcepushedevent)
 
 This replaces the managed-rebase review and CI rules in [ADR 0003](0003-linearize-verified-unmerged-prerequisites.md) and [ADR 0009](0009-verify-main-rebases-and-review-reconstructed-heads.md). The decision in ADR 0009 about an implementation agent incorporating newer main history remains separate.

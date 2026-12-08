@@ -8290,9 +8290,11 @@ it.each([
   ];
   const board = await liveBoard({ scopeId: 'provider-limited', initial: input });
   try {
-    const { entities } = board.snapshot();
+    const { entities, meta } = board.snapshot();
     const job = Object.values(entities.jobs)[0];
     expect(job).toMatchObject({ activity: 'provider-limited', progress, occupiesCapacity: true });
+    // Held by a provider limit, not stopped work awaiting reconciliation.
+    expect(meta.activity?.unresolved).toEqual([]);
     expect(
       Object.values(entities.items).find((item) => item.jobIds.includes(job.id))?.status
     ).toMatchObject({ code: 'provider-limited', label: 'provider limited', active: true });

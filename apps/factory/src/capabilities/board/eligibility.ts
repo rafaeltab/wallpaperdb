@@ -46,7 +46,7 @@ export function satisfaction(
     ],
   };
   const evaluation = issue.evaluation;
-  if (!evaluation?.blockersReady) return unavailable;
+  if (!evaluation?.blockersReady) return withoutPullRequest(blocker, facts) ?? unavailable;
   const proof = evaluation.prerequisites.find((p) => p.issue === blocker);
   if (!proof) return unavailable;
   const pr = facts.pullRequests.find((p) => p.number === proof.pr);
@@ -59,6 +59,19 @@ export function satisfaction(
     pullRequestId: pullId(pr.number),
     comparison,
     verifiedAt: new Date(evaluation.verifiedAt).toISOString(),
+  };
+}
+
+/** An open prerequisite is satisfied only through a pull request, so one without any is not. */
+function withoutPullRequest(blocker: number, facts: Facts) {
+  const prerequisite = facts.issues.find((issue) => issue.number === blocker);
+  if (!prerequisite?.open || prerequisite.pullRequests.length || facts.unobserved) return undefined;
+  if (facts.pullRequests.some((pull) => pull.linkedIssues.includes(blocker))) return undefined;
+  return {
+    state: 'unsatisfied' as const,
+    reasons: [
+      { code: 'no-pull-request', message: 'Prerequisite issue is open and has no pull request.' },
+    ],
   };
 }
 

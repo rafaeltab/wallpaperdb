@@ -306,7 +306,8 @@ function observedLabels(
     model,
     effort: observed.effort ?? effectiveUnknown,
     mode:
-      observed.fastMode === undefined
+      // A missing fast-mode switch, absent or null, leaves the service tier as the report.
+      observed.fastMode == null
         ? observedModeLabel(observed.serviceTier)
         : observedFastModeLabel(observed.fastMode),
     ...(observed.ultracode === undefined

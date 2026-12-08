@@ -166,7 +166,10 @@ function admissionReasons(input: ScheduleSnapshot, at: string): Reason[] {
   if (assessment?.outcome === 'no-eligible')
     reasons.push({ code: 'planner-no-eligible', message: 'No eligible issues found by planner' });
   else if (!assessment)
-    reasons.push({ code: 'eligibility-unknown', message: 'Eligibility unknown' });
+    reasons.push({
+      code: 'planner-not-assessed',
+      message: 'Planner has not assessed the current issues',
+    });
   return reasons;
 }
 

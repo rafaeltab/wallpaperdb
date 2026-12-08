@@ -46,6 +46,14 @@ it.each([
   { serviceTier: 'priority', effort: 'high', modeLabel: 'Fast', effortLabel: 'high' },
   { serviceTier: 'default', effort: 'low', modeLabel: 'Standard', effortLabel: 'low' },
   { serviceTier: 'economy', effort: 'medium', modeLabel: 'economy', effortLabel: 'medium' },
+  // A retained null fast-mode switch does not hide a reported service tier.
+  {
+    serviceTier: 'default',
+    fastMode: null,
+    effort: 'low',
+    modeLabel: 'Standard',
+    effortLabel: 'low',
+  },
   {
     serviceTier: null,
     effort: null,
@@ -54,7 +62,7 @@ it.each([
   },
 ])(
   'shows reported execution settings separately from the captured request ($serviceTier)',
-  ({ serviceTier, effort, modeLabel, effortLabel }) => {
+  ({ serviceTier, effort, modeLabel, effortLabel, ...switches }) => {
     const settings: ComponentProps<typeof ExecutionSummary>['settings'] = {
       model: 'captured-model',
       effort: 'low',
@@ -65,7 +73,7 @@ it.each([
       <ExecutionSummary
         settings={settings}
         observedModel="legacy-model"
-        observed={{ ...providerExecution, serviceTier, effort }}
+        observed={{ ...providerExecution, ...switches, serviceTier, effort }}
       />
     );
     expect(

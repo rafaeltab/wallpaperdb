@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, isNull, lte, notInArray, type SQL, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Effect, Layer } from 'effect';
+import { Cause, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import {
   type InspectedAsset,
@@ -156,7 +156,7 @@ export function inspectionPostgresLayer(options: Options) {
           catch: (cause) => new InspectionFailure({ operation, cause }),
         }).pipe(
           Effect.tapError((error) =>
-            Effect.logError('Inspection persistence failed', { operation, cause: error.cause })
+            Effect.logError('Inspection persistence failed', { operation }, Cause.fail(error))
           ),
           Effect.withSpan(`asset.inspection.database.${operation}`)
         );

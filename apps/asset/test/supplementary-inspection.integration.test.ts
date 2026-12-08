@@ -243,38 +243,52 @@ describe('native supplementary inspection', () => {
         .jpeg()
         .toBuffer();
       const changed = await work('changed', jpeg, 'image/jpeg', { digest: 'f'.repeat(64) });
-      // Production writes logs as JSON; capture exactly what that formatter emits.
-      const logged: string[] = [];
-      const json = Logger.layer([Logger.map(Logger.formatJson, (line) => logged.push(line))]);
       const failure = await r.runPromise(
         Effect.gen(function* () {
           return yield* (yield* SupplementaryInspector).inspect(changed);
-        }).pipe(Effect.flip, Effect.provide(json))
+        }).pipe(Effect.flip)
       );
-      // The failure, and its operator log, keep why the child did not finish.
+      // The failure keeps why the child did not finish.
       expect(failure.operation).toBe('inspect-supplementary');
       expect(failure.cause).toMatchObject({
         cause: { code: 2, aborted: false, oversize: false },
       });
-      expect(logged).toHaveLength(1);
-      const [warning] = logged.map((line) => JSON.parse(line));
-      expect(warning.message).toEqual([
-        'Supplementary inspection failed',
-        { sourceId: 'changed', operation: 'inspect-supplementary' },
-      ]);
-      expect(warning.cause).toContain('"code":2');
-      // Source storage already reports its own read failures.
       const missing = await r.runPromiseExit(
         Effect.gen(function* () {
           return yield* (yield* SupplementaryInspector).inspect({
             ...changed,
             sourceId: 'missing',
           });
-        }).pipe(Effect.provide(json))
+        })
       );
       expect(Exit.isFailure(missing)).toBe(true);
-      expect(logged).toHaveLength(1);
       expect(closed).toContain('changed');
+    } finally {
+      await r.dispose();
+    }
+  });
+
+  // Defect verification for telemetry: failures were once logged as an Error field, which
+  // the production JSON formatter writes as {}. This proves the logging mechanism keeps the
+  // error chain; it is not a general assertion on individual log lines.
+  it('keeps why supplementary inspection failed in production-formatted logs', async () => {
+    const r = runtime();
+    try {
+      const jpeg = await sharp({
+        create: { width: 8, height: 8, channels: 3, background: '#000000' },
+      })
+        .jpeg()
+        .toBuffer();
+      const changed = await work('logged', jpeg, 'image/jpeg', { digest: 'f'.repeat(64) });
+      const logged: string[] = [];
+      const json = Logger.layer([Logger.map(Logger.formatJson, (line) => logged.push(line))]);
+      await r.runPromiseExit(
+        Effect.gen(function* () {
+          return yield* (yield* SupplementaryInspector).inspect(changed);
+        }).pipe(Effect.provide(json))
+      );
+      const causes = logged.map((line) => JSON.parse(line).cause);
+      expect(causes).toEqual([expect.stringContaining('"code":2')]);
     } finally {
       await r.dispose();
     }

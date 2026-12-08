@@ -27,7 +27,7 @@ const broker = <A>(operation: string, work: () => Promise<A>) =>
     catch: (cause) => new InspectionFailure({ operation, cause }),
   }).pipe(
     Effect.tapError((error) =>
-      Effect.logError('Inspection operator transport failed', { operation, cause: error.cause })
+      Effect.logError('Inspection operator transport failed', { operation }, Cause.fail(error))
     ),
     Effect.withSpan(`asset.inspection.broker.${operation}`)
   );

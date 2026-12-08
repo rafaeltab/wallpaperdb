@@ -1,0 +1,11 @@
+{
+	"extends": ["//"],
+	"tasks": {
+		// Services reach this scriptless node through ^build. Keep its files out
+		// of their build and test hashes; test:mutation names the source it uses.
+		"build": {
+			"extends": false,
+			"inputs": ["package.json"]
+		}
+	}
+}

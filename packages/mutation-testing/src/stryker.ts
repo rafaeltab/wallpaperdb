@@ -10,6 +10,9 @@ const options: PartialStrykerOptions = {
 	// User-facing text belongs in a capability's messages.ts; tests do not assert it.
 	mutate: ["src/capabilities/**/*.ts", "!src/capabilities/**/messages.ts"],
 	coverageAnalysis: "perTest",
+	// Stryker defaults to a worker per core, each loading the whole service.
+	// Four keeps a run from crowding out other work on a developer machine.
+	concurrency: 4,
 	// A static mutant reruns every test file in a new worker. On a busy machine
 	// the default 5 s allowance reports some of those survivors as timeouts.
 	timeoutMS: 30_000,

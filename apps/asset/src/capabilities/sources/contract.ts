@@ -153,7 +153,8 @@ export type SourceChangeOutcome =
  * initial analysis provenance and confirmation outbox commit together. Retirement records
  * evidence expiry once on the immutable Source row, without hydrating retirement history.
  * Active membership gates all Source and descendant eligibility; retained bytes confer none. A non-null
- * revision locks/compares the active configuration in that same transaction. */
+ * revision locks/compares the active configuration in that same transaction. A null returned
+ * state leaves persisted state unchanged; a returned readProtection is still recorded. */
 export interface SourceStorePort {
   readonly transact: <A>(
     assetId: string,

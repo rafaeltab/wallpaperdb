@@ -76,7 +76,7 @@ const activeSource = sql`EXISTS (
     )
 )`;
 /** Retires inspection work that no longer concerns an active Source. */
-async function retire(tx: Transaction, where: SQL | undefined) {
+async function retire(tx: Transaction, where: SQL) {
   await tx.update(sourceInspections).set({ status: 'obsolete', leaseId: null }).where(where);
 }
 async function advanceDeliveryRevision(
@@ -166,12 +166,11 @@ export function inspectionPostgresLayer(options: Options) {
           ),
           Effect.withSpan(`asset.inspection.database.${operation}`)
         );
-      const leased = (work: InspectionWork) =>
-        and(
-          eq(sourceInspections.sourceId, work.sourceId),
-          eq(sourceInspections.leaseId, work.leaseId),
-          eq(sourceInspections.status, 'inspecting')
-        );
+      const leased = (work: InspectionWork): SQL =>
+        sql`${eq(sourceInspections.sourceId, work.sourceId)} AND ${eq(
+          sourceInspections.leaseId,
+          work.leaseId
+        )} AND ${eq(sourceInspections.status, 'inspecting')}`;
       const store: InspectionStorePort = {
         describe: (assetId) =>
           run('describe', (db) =>

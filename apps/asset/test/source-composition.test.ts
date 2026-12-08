@@ -984,7 +984,8 @@ it(
       })
     );
     const s3 = tester.getS3();
-    // As in production composition, one limiter spans intake and supplementary inspection.
+    // Production builds one limiter for intake and inspection (proved in source-storage tests);
+    // this test runs the inspection worker in its own runtime, which builds its own budget.
     const native = nativeWorkLayer(authority.nativeProcessing);
     const bytes = sourceStorageLayer({
       endpoint: s3.endpoints.fromHost,

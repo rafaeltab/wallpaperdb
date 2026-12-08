@@ -6,9 +6,13 @@ import {
   DockerTesterBuilder,
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
-import { Effect, ManagedRuntime } from 'effect';
+import { Deferred, Effect, Fiber, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { beforeAll, afterAll, expect, it } from 'vitest';
+import { supplementaryInspectorLayer } from '../src/adapters/inspection/index.js';
+import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
+import { sourceStorageLayer } from '../src/adapters/sources/index.js';
+import { SupplementaryInspector } from '../src/capabilities/inspection/index.js';
 import { limitedSourceStorage } from './fixtures/native.js';
 import { SourceBytes, MandatoryInspection } from '../src/capabilities/sources/index.js';
 import { initialSourcePolicies } from '../src/capabilities/sources/index.js';
@@ -882,3 +886,96 @@ sourceBytesContract(drivenAdapterIntegrationTests, async () => {
   );
   return { port: await runtime.runPromise(SourceBytes), close: () => runtime.dispose() };
 });
+
+it(
+  'shares one native file budget between Source intake and supplementary inspection',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const s3 = tester.getS3();
+    const options = {
+      endpoint: s3.endpoints.fromHost,
+      region: 'us-east-1',
+      accessKeyId: s3.options.accessKey,
+      secretAccessKey: s3.options.secretKey,
+      bucket: 'source-private',
+    };
+    // The deployment composition: one limiter instance under intake and inspection.
+    const native = nativeWorkLayer();
+    const storage = sourceStorageLayer(options).pipe(Layer.provide(native));
+    const shared = ManagedRuntime.make(
+      Layer.mergeAll(
+        storage,
+        supplementaryInspectorLayer({ timeoutMs: 60000 }).pipe(
+          Layer.provide(Layer.merge(native, storage))
+        ),
+        native
+      )
+    );
+    // An independent budget shows how long unconstrained intake of the same candidate takes.
+    const control = ManagedRuntime.make(limitedSourceStorage(options));
+    const png = await sharp({ create: { width: 3, height: 2, channels: 3, background: 'blue' } })
+      .png()
+      .toBuffer();
+    const digest = createHash('sha256').update(png).digest('hex');
+    const policy = initialSourcePolicies.wallpaper;
+    try {
+      await shared.runPromise(
+        Effect.gen(function* () {
+          const bytes = yield* SourceBytes;
+          const intake = yield* MandatoryInspection;
+          const inspector = yield* SupplementaryInspector;
+          const work = yield* NativeWork;
+          yield* bytes.put('candidate_shared', png, digest);
+          const verified = yield* intake.inspect('candidate_shared', policy);
+          if (verified.kind !== 'verified') throw new Error('Expected verified candidate');
+          yield* bytes.prepare('candidate_shared', 'source_shared', 'asset_shared', verified.facts);
+          const gate = yield* Deferred.make<void>();
+          const held = [yield* Deferred.make<void>(), yield* Deferred.make<void>()] as const;
+          const hold = (lane: 'foreground' | 'background', signal: Deferred.Deferred<void>) =>
+            work
+              .run(
+                lane,
+                Deferred.succeed(signal, undefined).pipe(Effect.andThen(Deferred.await(gate)))
+              )
+              .pipe(Effect.forkChild);
+          const holders = [yield* hold('foreground', held[0]), yield* hold('background', held[1])];
+          yield* Deferred.await(held[0]);
+          yield* Deferred.await(held[1]);
+          const waitingIntake = yield* intake
+            .inspect('candidate_shared', policy)
+            .pipe(Effect.forkChild);
+          const waitingInspection = yield* inspector
+            .inspect({
+              id: 'source_shared',
+              assetId: 'asset_shared',
+              sourceId: 'source_shared',
+              leaseId: 'lease',
+              attempts: 1,
+              facts: verified.facts,
+            })
+            .pipe(Effect.forkChild);
+          for (let run = 0; run < 2; run++)
+            expect(
+              yield* Effect.promise(() =>
+                control.runPromise(
+                  MandatoryInspection.use((inspector) =>
+                    inspector.inspect('candidate_shared', policy)
+                  )
+                )
+              )
+            ).toMatchObject({ kind: 'verified' });
+          // Both native paths still wait on the shared budget held by other work.
+          expect(waitingIntake.pollUnsafe()).toBeUndefined();
+          expect(waitingInspection.pollUnsafe()).toBeUndefined();
+          yield* Deferred.succeed(gate, undefined);
+          yield* Fiber.joinAll(holders);
+          expect(yield* Fiber.join(waitingIntake)).toMatchObject({ kind: 'verified' });
+          expect(yield* Fiber.join(waitingInspection)).toMatchObject({ kind: 'inspected' });
+        }).pipe(Effect.timeout('60 seconds'))
+      );
+    } finally {
+      await control.dispose();
+      await shared.dispose();
+    }
+  }
+);

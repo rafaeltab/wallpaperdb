@@ -1,4 +1,5 @@
 import { Context, Effect, Layer, Semaphore } from 'effect';
+import { z } from 'zod';
 
 /** Foreground work serves a waiting request, such as Source intake. Background work is
  * asynchronous follow-up, such as supplementary Inspection. */
@@ -20,16 +21,19 @@ export class NativeWork extends Context.Service<NativeWork, NativeWorkPort>()(
 /** Initial deployment limits selected by #259; measured per-file budgets live with each path. */
 export const initialNativeLimits: NativeLimits = { maxFiles: 2, maxBackgroundFiles: 1 };
 
-export function nativeWorkLayer(limits: NativeLimits = initialNativeLimits) {
-  if (
-    !Number.isSafeInteger(limits.maxFiles) ||
-    !Number.isSafeInteger(limits.maxBackgroundFiles) ||
-    limits.maxFiles < 1 ||
-    limits.maxBackgroundFiles < 1
-  )
-    throw new Error('Native file limits must be positive integers');
-  if (limits.maxBackgroundFiles > limits.maxFiles)
-    throw new Error('Background native files cannot exceed the total native file limit');
+/** The single owner of valid native limits, shared by deployment configuration. */
+export const nativeLimitsSchema = z
+  .object({
+    maxFiles: z.number().int().min(1).max(64),
+    maxBackgroundFiles: z.number().int().min(1).max(64),
+  })
+  .strict()
+  .refine((limits) => limits.maxBackgroundFiles <= limits.maxFiles, {
+    message: 'Background native files cannot exceed the total native file limit',
+  });
+
+export function nativeWorkLayer(configured: NativeLimits = initialNativeLimits) {
+  const limits = nativeLimitsSchema.parse(configured);
   return Layer.effect(
     NativeWork,
     Effect.gen(function* () {

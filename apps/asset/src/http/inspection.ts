@@ -197,6 +197,8 @@ export function registerInspectionRoutes(app: FastifyInstance, execution: Inspec
               return problem(reply, 'inspection-failed');
             case 'unavailable':
               return problem(reply, 'asset-not-found');
+            default:
+              return result satisfies never;
           }
         }
       )

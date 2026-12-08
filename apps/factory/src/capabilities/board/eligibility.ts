@@ -13,6 +13,8 @@ export function issueEligibility(issue: IssueObservation, state: ScheduleState):
     return decision('blocked', 'An open ready-for-agent issue is required.');
   if (state.admissions.some((a) => a.issue === issue.number))
     return decision('blocked', 'Issue already admitted.');
+  if (issue.projectStatus !== 'Planned')
+    return decision('blocked', 'Project status must be Planned for admission.');
   if (issue.evaluation)
     return decision(
       issue.evaluation.allowed ? 'allowed' : 'blocked',

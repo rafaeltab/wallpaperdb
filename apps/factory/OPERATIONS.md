@@ -50,7 +50,7 @@ A confirmed denial blocks automatic work, including advancement of retained work
 
 ### Action plans
 
-The planner proposes explicit implementation and rebase actions. Preview is advisory. The [scheduler](src/capabilities/plan/scheduler.ts) persists accepted actions and the corresponding job reservations. Publication records the reviewed PR head for the action. The existing job continues to track hosted CI and determine whether that head can be used as a base. Accepted selections from before the cutover can resume through their retained join preparation.
+The planner proposes explicit implementation and rebase actions. Preview is advisory. The [scheduler](src/capabilities/plan/scheduler.ts) persists accepted actions and the corresponding job reservations. Publication records the reviewed PR head for the action. The existing job continues to track hosted CI and determine whether that head can be used as a base. Factory discards selections, join operations and maintenance claims retained from before the cutover; replan affected issues.
 
 ## Upgrade and recovery
 
@@ -101,8 +101,6 @@ Dependency responses use the shared versioned agent protocol. The [job handback 
 A reported newer main SHA is not authority. The [comparison verifier](src/adapters/t3/comparison.ts) checks GitHub's authenticated main containment, the original allowed boundary and the actual issue-only comparison. Unexpected feature bases and omitted prepared prerequisites require manual recovery. Preserve the original owning worktree, PR identities, immutable stage records and review evidence when investigating; do not change the retained base to make a response pass.
 
 New rebase actions use the [managed rebase policy](docs/adr/0013-publish-managed-rebases-without-waiting-for-ci.md).
-
-For retained pre-cutover operations, the [join adapter](src/adapters/github/joins.ts) uses the recorded comparison and recovery policy. Different authenticated main roots can normalize onto newer main when their required parents are covered by that boundary or the factory-selected layers. Missing parent coverage blocks reconstruction. Each rewritten head requires current local checks and fresh independent review before guarded publication, then independent hosted CI. The [recovery adapter](src/adapters/t3/restack.ts) uses the shared response contract and checks the exact target and complete descendant inactivity. Unknown publication outcomes retain their claims for reconciliation; dependents remain withheld until metadata, heads and verification agree. An unchanged PR head and target do not need CI reruns merely because main advances.
 
 Idle inconsistent restack responses enter durable reconciliation in the same owning recovery worker. The [recovery journal](src/adapters/t3/restack-reconciliation.ts) reserves attempts before delivery, using the existing agent reconciliation limit from the [composition configuration](src/composition/implementation.ts). The budget spans resolution and independent review; old-format responses receive one separate migration. Exhaustion or failed migration requires manual intervention. Recursive inactivity and the actual instruction boundary gate every acceptance and continuation. Unknown sends retain their claims across restart, and cancelled workers cannot resume automatically. This correction does not relax base, clean-head, checks or independent-review evidence requirements.
 

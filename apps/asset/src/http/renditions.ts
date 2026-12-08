@@ -3,9 +3,10 @@ import { Effect } from 'effect';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   normalizeRenditionRequest,
+  renditionSelectors,
   Sources,
   type RenditionRead,
-  type Representation,
+  type Rendition,
 } from '../capabilities/sources/index.js';
 import type { SourceExecution } from './sources.js';
 
@@ -32,19 +33,31 @@ function problem(reply: FastifyReply, status: keyof typeof problems, detail: str
       detail,
     });
 }
-/** Weak comparison: an If-None-Match `W/` prefix does not change the opaque tag. */
-function ifNoneMatch(header: string | undefined): RenditionRead['ifNoneMatch'] {
-  if (header === undefined) return undefined;
-  if (header.trim() === '*') return '*';
-  return [...header.matchAll(/(?:W\/)?("[\x21\x23-\x7e\x80-\xff]*")/g)].map(([, tag]) => tag ?? '');
+/** Percent-encoding keeps the opaque validator within the entity-tag character set. */
+const entityTag = (validator: string) => `"${encodeURIComponent(validator)}"`;
+function validator(tag: string): string | undefined {
+  try {
+    return decodeURIComponent(tag);
+  } catch {
+    return undefined;
+  }
 }
-function describe(reply: FastifyReply, id: string, representation: Representation) {
+/** Weak comparison: an If-None-Match `W/` prefix does not change the opaque tag. */
+function knownValidators(header: string | undefined): RenditionRead['knownValidators'] {
+  if (header === undefined) return undefined;
+  if (header.trim() === '*') return 'any';
+  return [...header.matchAll(/(?:W\/)?"([\x21\x23-\x7e\x80-\xff]*)"/g)].flatMap(([, tag]) => {
+    const decoded = validator(tag ?? '');
+    return decoded === undefined ? [] : [decoded];
+  });
+}
+function describe(reply: FastifyReply, id: string, rendition: Rendition) {
   return reply
     .header('Cache-Control', 'no-cache')
-    .header('ETag', representation.etag)
-    .type(representation.mimeType)
-    .header('Content-Length', representation.byteLength)
-    .header('Content-Disposition', `inline; filename="${id}.${representation.extension}"`);
+    .header('ETag', entityTag(rendition.validator))
+    .type(rendition.mimeType)
+    .header('Content-Length', rendition.byteLength)
+    .header('Content-Disposition', `inline; filename="${id}.${rendition.extension}"`);
 }
 const selectors = {
   type: 'object',
@@ -53,16 +66,19 @@ const selectors = {
     width: { type: 'string', description: 'Positive integer, preserve or inherit (default).' },
     h: { type: 'string', description: 'Height alias: positive integer, preserve or inherit.' },
     height: { type: 'string', description: 'Positive integer, preserve or inherit (default).' },
-    format: { type: 'string', enum: ['jpg', 'png', 'webp', 'avif', 'gif', 'preserve', 'inherit'] },
-    fit: { type: 'string', enum: ['inside', 'contain', 'cover', 'fill'] },
+    format: { type: 'string', enum: [...renditionSelectors.format] },
+    fit: { type: 'string', enum: [...renditionSelectors.fit] },
     padding: {
       type: 'string',
       description: 'Contain only: #rrggbb (encode # as %23), rgb(r,g,b) or transparent.',
     },
-    motion: { type: 'string', enum: ['preserve', 'inherit', 'static', 'animated'] },
-    range: { type: 'string', enum: ['preserve', 'inherit', 'sdr', 'hdr'] },
-    gamut: { type: 'string', enum: ['preserve', 'inherit', 'srgb', 'p3', 'rec2020'] },
-    depth: { type: 'string', enum: ['preserve', 'inherit', '8', '10', '12', '16'] },
+    motion: { type: 'string', enum: [...renditionSelectors.motion] },
+    range: { type: 'string', enum: [...renditionSelectors.range] },
+    gamut: { type: 'string', enum: [...renditionSelectors.gamut] },
+    depth: {
+      type: 'string',
+      enum: ['preserve', 'inherit', ...renditionSelectors.depth.map(String)],
+    },
     transparency: {
       type: 'string',
       description: 'preserve (default), inherit, coerce, #rrggbb or rgb(r,g,b).',
@@ -76,7 +92,7 @@ const problemResponse = (description: string) => ({
 });
 
 /** Public delivery of exact Source bytes at the stable Asset URL. Lifecycle and the
- * selected representation are decided before validators, and only then are bytes opened. */
+ * selected Rendition are decided before validators, and only then are bytes opened. */
 export function registerRenditionRoutes(app: FastifyInstance, execution: SourceExecution) {
   app.route<{ Params: { assetId: string } }>({
     method: ['GET', 'HEAD'],
@@ -93,7 +109,7 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
       querystring: selectors,
       response: {
         200: { description: 'Exact Source bytes', content: { 'image/*': { schema: {} } } },
-        304: { description: 'The current representation matches If-None-Match' },
+        304: { description: 'The current Rendition matches If-None-Match' },
         400: problemResponse('Malformed, duplicate, conflicting or unknown selectors'),
         404: problemResponse('The Asset is unavailable'),
         422: problemResponse('No exact Source proves the complete request'),
@@ -117,7 +133,7 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
             sources.deliver(id, parsed.request, {
               bytes: !head,
               ...(request.headers['if-none-match'] !== undefined
-                ? { ifNoneMatch: ifNoneMatch(request.headers['if-none-match']) }
+                ? { knownValidators: knownValidators(request.headers['if-none-match']) }
                 : {}),
             })
           ).pipe(
@@ -138,10 +154,10 @@ export function registerRenditionRoutes(app: FastifyInstance, execution: SourceE
           return reply
             .code(304)
             .header('Cache-Control', 'no-cache')
-            .header('ETag', result.representation.etag)
+            .header('ETag', entityTag(result.rendition.validator))
             .send();
-        case 'representation': {
-          describe(reply, id, result.representation);
+        case 'rendition': {
+          describe(reply, id, result.rendition);
           if (!result.body) return reply.send();
           const body = result.body;
           const stream = Readable.from(body.bytes);

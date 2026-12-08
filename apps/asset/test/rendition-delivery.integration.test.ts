@@ -225,6 +225,14 @@ it('revalidates the same Asset URL across replacement, deletion and a fresh Asse
   expect(unchanged.statusCode).toBe(304);
   expect(unchanged.rawPayload).toHaveLength(0);
   expect(unchanged.headers.etag).toBe(etag);
+  const unchangedHead = await app.inject({
+    method: 'HEAD',
+    url,
+    headers: { 'if-none-match': `W/${etag}` },
+  });
+  expect(unchangedHead.statusCode).toBe(304);
+  expect(unchangedHead.rawPayload).toHaveLength(0);
+  expect(unchangedHead.headers).toMatchObject({ etag, 'cache-control': 'no-cache' });
   expect((await app.inject({ url: `${url}?w=256` })).statusCode).toBe(422);
 
   const blue = await picture('blue');

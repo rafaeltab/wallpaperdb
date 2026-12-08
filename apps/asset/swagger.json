@@ -1447,11 +1447,11 @@
             }
           },
           "304": {
-            "description": "The current representation matches If-None-Match",
+            "description": "The current Rendition matches If-None-Match",
             "content": {
               "application/json": {
                 "schema": {
-                  "description": "The current representation matches If-None-Match"
+                  "description": "The current Rendition matches If-None-Match"
                 }
               }
             }
@@ -1631,11 +1631,11 @@
             }
           },
           "304": {
-            "description": "The current representation matches If-None-Match",
+            "description": "The current Rendition matches If-None-Match",
             "content": {
               "application/json": {
                 "schema": {
-                  "description": "The current representation matches If-None-Match"
+                  "description": "The current Rendition matches If-None-Match"
                 }
               }
             }

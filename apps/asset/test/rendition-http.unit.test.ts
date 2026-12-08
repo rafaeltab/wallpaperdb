@@ -14,9 +14,9 @@ import {
 } from '../src/capabilities/sources/index.js';
 import { createHttpApp } from '../src/http/index.js';
 
-const representation = {
+const rendition = {
   sourceId: 'source_1',
-  etag: '"7.source_1.abc"',
+  validator: '7.source 1.abc',
   mimeType: 'image/webp',
   extension: 'webp',
   byteLength: 4,
@@ -76,12 +76,12 @@ const bytes = (close: () => void = () => {}) => ({
 });
 
 describe('GET /assets/:assetId', () => {
-  it('streams an exact representation without owner credentials', async () => {
+  it('streams an exact Rendition without owner credentials', async () => {
     let closed = false;
     const { app, calls } = await service(() =>
       Effect.succeed({
-        kind: 'representation',
-        representation,
+        kind: 'rendition',
+        rendition,
         body: bytes(() => {
           closed = true;
         }),
@@ -95,7 +95,7 @@ describe('GET /assets/:assetId', () => {
       'content-length': '4',
       'content-disposition': 'inline; filename="asset_1.webp"',
       'cache-control': 'no-cache',
-      etag: '"7.source_1.abc"',
+      etag: '"7.source%201.abc"',
     });
     expect(calls).toEqual([
       {
@@ -108,9 +108,7 @@ describe('GET /assets/:assetId', () => {
   });
 
   it('describes HEAD without requesting bytes', async () => {
-    const { app, calls } = await service(() =>
-      Effect.succeed({ kind: 'representation', representation })
-    );
+    const { app, calls } = await service(() => Effect.succeed({ kind: 'rendition', rendition }));
     const response = await app.inject({ method: 'HEAD', url: '/assets/asset_1' });
     expect(response.statusCode).toBe(200);
     expect(response.rawPayload).toHaveLength(0);
@@ -119,18 +117,16 @@ describe('GET /assets/:assetId', () => {
       'content-length': '4',
       'content-disposition': 'inline; filename="asset_1.webp"',
       'cache-control': 'no-cache',
-      etag: '"7.source_1.abc"',
+      etag: '"7.source%201.abc"',
     });
     expect(calls[0]?.read).toEqual({ bytes: false });
   });
 
   it.each([
-    ['W/"a", "7.source_1.abc"', ['"a"', '"7.source_1.abc"']],
-    [' * ', '*'],
+    ['W/"a", "7.source%201.abc", "%E0"', ['a', '7.source 1.abc']],
+    [' * ', 'any'],
   ])('passes If-None-Match %s for weak comparison and answers 304', async (header, expected) => {
-    const { app, calls } = await service(() =>
-      Effect.succeed({ kind: 'not-modified', representation })
-    );
+    const { app, calls } = await service(() => Effect.succeed({ kind: 'not-modified', rendition }));
     const response = await app.inject({
       url: '/assets/asset_1',
       headers: { 'if-none-match': header },
@@ -139,9 +135,9 @@ describe('GET /assets/:assetId', () => {
     expect(response.rawPayload).toHaveLength(0);
     expect(response.headers).toMatchObject({
       'cache-control': 'no-cache',
-      etag: '"7.source_1.abc"',
+      etag: '"7.source%201.abc"',
     });
-    expect(calls[0]?.read).toEqual({ bytes: true, ifNoneMatch: expected });
+    expect(calls[0]?.read).toEqual({ bytes: true, knownValidators: expected });
   });
 
   it.each([
@@ -208,7 +204,7 @@ describe('GET /assets/:assetId', () => {
 
   it('exposes validator, filename and retry headers and accepts cross-origin validators', async () => {
     const { app } = await service(
-      () => Effect.succeed({ kind: 'representation', representation }),
+      () => Effect.succeed({ kind: 'rendition', rendition }),
       'development'
     );
     const response = await app.inject({
@@ -245,8 +241,8 @@ describe('GET /assets/:assetId', () => {
     });
     const { app } = await service(() =>
       Effect.succeed({
-        kind: 'representation',
-        representation: { ...representation, byteLength: 1048576 },
+        kind: 'rendition',
+        rendition: { ...rendition, byteLength: 1048576 },
         body: {
           bytes: (async function* () {
             try {

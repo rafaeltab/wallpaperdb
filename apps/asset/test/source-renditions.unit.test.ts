@@ -17,6 +17,9 @@ import {
 import { controlledSources } from './fixtures/controlled-sources.js';
 
 const owner = { namespace: 'clerk', subject: 'owner' };
+const normalizedDefault = normalizeRenditionRequest({});
+if (normalizedDefault.kind !== 'valid') throw new Error('Expected default request');
+const defaultRequest = normalizedDefault.request;
 function source(sourceId: string, facts: Partial<SourceFacts> = {}): AcceptedSource {
   return {
     sourceId,
@@ -118,7 +121,14 @@ function harness(
       Sources.use((sources) => sources.deliver(options.assetId ?? 'asset_1', parsed.request, read))
     );
   };
-  return { deliver, reads, closed, protections, stateWrites, runtime };
+  /** The typed failure, so a defect or another error cannot satisfy a failure assertion. */
+  const failure = (read: RenditionRead) =>
+    runtime.runPromise(
+      Sources.use((sources) =>
+        sources.deliver(options.assetId ?? 'asset_1', defaultRequest, read)
+      ).pipe(Effect.flip)
+    );
+  return { deliver, failure, reads, closed, protections, stateWrites, runtime };
 }
 
 async function selected(
@@ -129,7 +139,7 @@ async function selected(
   const { deliver, runtime } = harness(asset(sources, defaultSourceId));
   try {
     const outcome = await deliver(query, { bytes: false });
-    return outcome.kind === 'representation' ? outcome.representation.sourceId : outcome.kind;
+    return outcome.kind === 'rendition' ? outcome.rendition.sourceId : outcome.kind;
   } finally {
     await runtime.dispose();
   }
@@ -140,13 +150,13 @@ describe('Sources.deliver', () => {
     const { deliver, reads, closed, protections, runtime } = harness(asset([source('default')]));
     try {
       const outcome = await deliver({}, { bytes: true });
-      if (outcome.kind !== 'representation' || !outcome.body) throw new Error('Expected bytes');
-      expect(outcome.representation).toEqual({
+      if (outcome.kind !== 'rendition' || !outcome.body) throw new Error('Expected bytes');
+      expect(outcome.rendition).toEqual({
         sourceId: 'default',
         mimeType: 'image/webp',
         extension: 'webp',
         byteLength: 3,
-        etag: `"7.default.${'default'.padEnd(64, '0')}"`,
+        validator: `7.default.${'default'.padEnd(64, '0')}`,
       });
       const chunks: Uint8Array[] = [];
       for await (const chunk of outcome.body.bytes) chunks.push(chunk);
@@ -165,11 +175,11 @@ describe('Sources.deliver', () => {
     const { deliver, protections, stateWrites, runtime } = harness(asset([source('default')]));
     try {
       const first = await deliver({}, { bytes: false });
-      if (first.kind !== 'representation') throw new Error('Expected representation');
-      await deliver({}, { bytes: true, ifNoneMatch: [first.representation.etag] });
+      if (first.kind !== 'rendition') throw new Error('Expected rendition');
+      await deliver({}, { bytes: true, knownValidators: [first.rendition.validator] });
       const streamed = await deliver({}, { bytes: true });
       expect(protections.size).toBe(1);
-      if (streamed.kind === 'representation')
+      if (streamed.kind === 'rendition')
         await runtime.runPromise(streamed.body?.close() ?? Effect.void);
       expect(stateWrites).toEqual([]);
     } finally {
@@ -177,11 +187,11 @@ describe('Sources.deliver', () => {
     }
   });
 
-  it('describes a representation without opening bytes or reserving reads', async () => {
+  it('describes a Rendition without opening bytes or reserving reads', async () => {
     const { deliver, reads, protections, runtime } = harness(asset([source('default')]));
     try {
       const outcome = await deliver({}, { bytes: false });
-      expect(outcome).toEqual({ kind: 'representation', representation: expect.any(Object) });
+      expect(outcome).toEqual({ kind: 'rendition', rendition: expect.any(Object) });
       expect(reads).toEqual([]);
       expect(protections.size).toBe(0);
     } finally {
@@ -193,21 +203,20 @@ describe('Sources.deliver', () => {
     const { deliver, reads, runtime } = harness(asset([source('default')]));
     try {
       const first = await deliver({}, { bytes: false });
-      if (first.kind !== 'representation') throw new Error('Expected representation');
-      const etag = first.representation.etag;
-      expect(await deliver({}, { bytes: true, ifNoneMatch: ['"other"', etag] })).toEqual({
+      if (first.kind !== 'rendition') throw new Error('Expected rendition');
+      const etag = first.rendition.validator;
+      expect(await deliver({}, { bytes: true, knownValidators: ['other', etag] })).toEqual({
         kind: 'not-modified',
-        representation: first.representation,
+        rendition: first.rendition,
       });
-      expect(await deliver({}, { bytes: true, ifNoneMatch: '*' })).toMatchObject({
+      expect(await deliver({}, { bytes: true, knownValidators: 'any' })).toMatchObject({
         kind: 'not-modified',
       });
       expect(reads).toEqual([]);
-      const stale = await deliver({}, { bytes: true, ifNoneMatch: ['"stale"'] });
-      expect(stale.kind).toBe('representation');
+      const stale = await deliver({}, { bytes: true, knownValidators: ['stale'] });
+      expect(stale.kind).toBe('rendition');
       expect(reads).toEqual(['default']);
-      if (stale.kind === 'representation')
-        await runtime.runPromise(stale.body?.close() ?? Effect.void);
+      if (stale.kind === 'rendition') await runtime.runPromise(stale.body?.close() ?? Effect.void);
     } finally {
       await runtime.dispose();
     }
@@ -218,8 +227,8 @@ describe('Sources.deliver', () => {
       const { deliver, runtime } = harness(state);
       try {
         const outcome = await deliver(query, { bytes: false });
-        if (outcome.kind !== 'representation') throw new Error('Expected representation');
-        return outcome.representation.etag;
+        if (outcome.kind !== 'rendition') throw new Error('Expected rendition');
+        return outcome.rendition.validator;
       } finally {
         await runtime.dispose();
       }
@@ -242,7 +251,7 @@ describe('Sources.deliver', () => {
       ...(state === null ? { assetId: 'deleted' } : {}),
     });
     try {
-      expect(await deliver({}, { bytes: true, ifNoneMatch: '*' })).toEqual({
+      expect(await deliver({}, { bytes: true, knownValidators: 'any' })).toEqual({
         kind: 'unavailable',
       });
       expect(reads).toEqual([]);
@@ -252,11 +261,31 @@ describe('Sources.deliver', () => {
   });
 
   it('fails temporarily when storage cannot open the selected bytes', async () => {
-    const { deliver, protections, runtime } = harness(asset([source('default')]), {
+    const { failure, protections, runtime } = harness(asset([source('default')]), {
       failRead: true,
     });
     try {
-      await expect(deliver({}, { bytes: true })).rejects.toThrow();
+      expect(await failure({ bytes: true })).toMatchObject({
+        _tag: 'SourceFailure',
+        operation: 'read',
+      });
+      expect(protections.size).toBe(0);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('fails temporarily without opening bytes once the read reservation expired', async () => {
+    const { failure, reads, protections, runtime } = harness(asset([source('default')]), {
+      readLifetimeMs: 0,
+    });
+    try {
+      expect(await failure({ bytes: true })).toMatchObject({
+        _tag: 'SourceFailure',
+        operation: 'deliver',
+        cause: 'read-expired',
+      });
+      expect(reads).toEqual([]);
       expect(protections.size).toBe(0);
     } finally {
       await runtime.dispose();

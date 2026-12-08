@@ -111,29 +111,29 @@ test(
 	"the merger reads only the given reports and requires every input",
 	serviceCompositionTests,
 	(t) => {
-	const { merge, report, workspace } = fixture(t);
-	const integration = path.join(
-		workspace,
-		"coverage/integration/coverage-final.json",
-	);
-	const e2e = path.join(workspace, "coverage/e2e/coverage-final.json");
-	for (const pathToReport of [integration, e2e]) {
-		fs.mkdirSync(path.dirname(pathToReport), { recursive: true });
-		fs.copyFileSync(report, pathToReport);
-	}
-	const result = merge(report, integration);
-	expect(result.status, result.stderr).toBe(0);
-	const combined = JSON.parse(
-		fs.readFileSync(
-			path.join(workspace, "coverage/workspace/coverage-final.json"),
-			"utf8",
-		),
-	);
-	expect(combined["apps/ingestor/src/index.ts"].s).toEqual({ 0: 2 });
-	fs.rmSync(integration);
-	const missing = merge(report, integration);
-	expect(missing.status).toBe(1);
-	expect(missing.stderr).toContain(integration);
+		const { merge, report, workspace } = fixture(t);
+		const integration = path.join(
+			workspace,
+			"coverage/integration/coverage-final.json",
+		);
+		const e2e = path.join(workspace, "coverage/e2e/coverage-final.json");
+		for (const pathToReport of [integration, e2e]) {
+			fs.mkdirSync(path.dirname(pathToReport), { recursive: true });
+			fs.copyFileSync(report, pathToReport);
+		}
+		const result = merge(report, integration);
+		expect(result.status, result.stderr).toBe(0);
+		const combined = JSON.parse(
+			fs.readFileSync(
+				path.join(workspace, "coverage/workspace/coverage-final.json"),
+				"utf8",
+			),
+		);
+		expect(combined["apps/ingestor/src/index.ts"].s).toEqual({ 0: 2 });
+		fs.rmSync(integration);
+		const missing = merge(report, integration);
+		expect(missing.status).toBe(1);
+		expect(missing.stderr).toContain(integration);
 	},
 );
 
@@ -141,102 +141,102 @@ test(
 	"the merger combines shifted ranges for the same source callback",
 	serviceCompositionTests,
 	(t) => {
-	const { coverage, merge, report, workspace } = fixture(t);
-	const integration = path.join(
-		workspace,
-		"coverage/integration/coverage-final.json",
-	);
-	const source = [
-		"export function mount() {",
-		"  useEffect(() => {",
-		"    register();",
-		"    return () => cleanup();",
-		"  }, []);",
-		"}",
-		"",
-	].join("\n");
-	const span = (
-		startLine: number,
-		startColumn: number,
-		endLine: number,
-		endColumn: number,
-	) => ({
-		start: { line: startLine, column: startColumn },
-		end: { line: endLine, column: endColumn },
-	});
-	const shared = {
-		statementMap: { 0: span(3, 4, 3, 15) },
-		s: { 0: 1 },
-		branchMap: {},
-		b: {},
-	};
-	const mount = {
-		name: "mount",
-		decl: span(1, 16, 1, 21),
-		loc: span(1, 24, 6, 1),
-		line: 1,
-	};
-	const cleanup = {
-		name: "(anonymous_2)",
-		decl: span(4, 11, 4, 12),
-		loc: span(4, 17, 4, 26),
-		line: 4,
-	};
-	// The native and browser maps agree on the declaration start but
-	// place the body boundaries at different finite columns.
-	coverage(source, {
-		...shared,
-		fnMap: {
-			0: mount,
-			1: {
-				name: "(anonymous_1)",
-				decl: span(2, 12, 2, 15),
-				loc: span(2, 17, 5, 3),
-				line: 2,
-			},
-			2: cleanup,
-		},
-		f: { 0: 357, 1: 137, 2: 0 },
-	});
-	coverage(
-		source,
-		{
+		const { coverage, merge, report, workspace } = fixture(t);
+		const integration = path.join(
+			workspace,
+			"coverage/integration/coverage-final.json",
+		);
+		const source = [
+			"export function mount() {",
+			"  useEffect(() => {",
+			"    register();",
+			"    return () => cleanup();",
+			"  }, []);",
+			"}",
+			"",
+		].join("\n");
+		const span = (
+			startLine: number,
+			startColumn: number,
+			endLine: number,
+			endColumn: number,
+		) => ({
+			start: { line: startLine, column: startColumn },
+			end: { line: endLine, column: endColumn },
+		});
+		const shared = {
+			statementMap: { 0: span(3, 4, 3, 15) },
+			s: { 0: 1 },
+			branchMap: {},
+			b: {},
+		};
+		const mount = {
+			name: "mount",
+			decl: span(1, 16, 1, 21),
+			loc: span(1, 24, 6, 1),
+			line: 1,
+		};
+		const cleanup = {
+			name: "(anonymous_2)",
+			decl: span(4, 11, 4, 12),
+			loc: span(4, 17, 4, 26),
+			line: 4,
+		};
+		// The native and browser maps agree on the declaration start but
+		// place the body boundaries at different finite columns.
+		coverage(source, {
 			...shared,
 			fnMap: {
 				0: mount,
 				1: {
 					name: "(anonymous_1)",
-					decl: span(2, 12, 2, 18),
-					loc: span(2, 18, 5, 5),
+					decl: span(2, 12, 2, 15),
+					loc: span(2, 17, 5, 3),
 					line: 2,
 				},
 				2: cleanup,
 			},
-			f: { 0: 25, 1: 8, 2: 0 },
-		},
-		integration,
-	);
+			f: { 0: 357, 1: 137, 2: 0 },
+		});
+		coverage(
+			source,
+			{
+				...shared,
+				fnMap: {
+					0: mount,
+					1: {
+						name: "(anonymous_1)",
+						decl: span(2, 12, 2, 18),
+						loc: span(2, 18, 5, 5),
+						line: 2,
+					},
+					2: cleanup,
+				},
+				f: { 0: 25, 1: 8, 2: 0 },
+			},
+			integration,
+		);
 
-	const result = merge(report, integration);
-	expect(result.status, result.stderr).toBe(0);
-	const combined = JSON.parse(
-		fs.readFileSync(
-			path.join(workspace, "coverage/workspace/coverage-final.json"),
-			"utf8",
-		),
-	);
-	const output: {
-		fnMap: Record<string, { decl: { start: { line: number } } }>;
-		f: Record<string, number>;
-	} = combined["apps/ingestor/src/index.ts"];
-	const hitsOnLine = (line: number) =>
-		Object.entries(output.fnMap)
-			.filter(([, fn]) => fn.decl.start.line === line)
-			.map(([id]) => output.f[id]);
+		const result = merge(report, integration);
+		expect(result.status, result.stderr).toBe(0);
+		const combined = JSON.parse(
+			fs.readFileSync(
+				path.join(workspace, "coverage/workspace/coverage-final.json"),
+				"utf8",
+			),
+		);
+		const output: {
+			fnMap: Record<string, { decl: { start: { line: number } } }>;
+			f: Record<string, number>;
+		} = combined["apps/ingestor/src/index.ts"];
+		const hitsOnLine = (line: number) =>
+			Object.entries(output.fnMap)
+				.filter(([, fn]) => fn.decl.start.line === line)
+				.map(([id]) => output.f[id]);
 
-	expect(hitsOnLine(1)).toEqual([382]);
-	expect(hitsOnLine(4)).toEqual([0]);
-	expect(hitsOnLine(2)).toEqual([145]);
+		expect(hitsOnLine(1)).toEqual([382]);
+		expect(hitsOnLine(4)).toEqual([0]);
+		expect(hitsOnLine(2)).toEqual([145]);
 	},
 );
 
@@ -244,18 +244,18 @@ test(
 	"workspace CRAP scores owned code while coverage preserves dependency hits",
 	serviceCompositionTests,
 	(t) => {
-	const project = fixture(t);
-	const result = project.run();
-	expect(result.status, result.stderr).toBe(0);
-	expect(result.stdout).toMatch(/apps\/ingestor\/src\/index.ts/);
-	expect(result.stdout).not.toMatch(/packages\/dependency/);
-	const merged = JSON.parse(
-		fs.readFileSync(
-			path.join(project.workspace, "coverage/workspace/coverage-final.json"),
-			"utf8",
-		),
-	);
-	expect(merged["packages/dependency/src/index.ts"].s).toEqual({ 0: 1 });
+		const project = fixture(t);
+		const result = project.run();
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toMatch(/apps\/ingestor\/src\/index.ts/);
+		expect(result.stdout).not.toMatch(/packages\/dependency/);
+		const merged = JSON.parse(
+			fs.readFileSync(
+				path.join(project.workspace, "coverage/workspace/coverage-final.json"),
+				"utf8",
+			),
+		);
+		expect(merged["packages/dependency/src/index.ts"].s).toEqual({ 0: 1 });
 	},
 );
 
@@ -263,63 +263,63 @@ test(
 	"Vitest 5 line-end columns and implicit else locations preserve uncovered decisions",
 	serviceCompositionTests,
 	(t) => {
-	const project = fixture(t);
-	const line = (start: number, end = start) => ({
-		start: { line: start, column: 0 },
-		end: { line: end, column: null },
-	});
-	const declaration = line(1, 9);
-	const statementMap: Record<number, ReturnType<typeof line>> = {
-		0: declaration,
-	};
-	const hits: Record<number, number> = { 0: 1 };
-	const branchMap: Record<
-		number,
-		{
-			type: string;
-			line: number;
-			loc: ReturnType<typeof line>;
-			locations: FixtureSpan[];
+		const project = fixture(t);
+		const line = (start: number, end = start) => ({
+			start: { line: start, column: 0 },
+			end: { line: end, column: null },
+		});
+		const declaration = line(1, 9);
+		const statementMap: Record<number, ReturnType<typeof line>> = {
+			0: declaration,
+		};
+		const hits: Record<number, number> = { 0: 1 };
+		const branchMap: Record<
+			number,
+			{
+				type: string;
+				line: number;
+				loc: ReturnType<typeof line>;
+				locations: FixtureSpan[];
+			}
+		> = {};
+		const branches: Record<number, number[]> = {};
+		for (let index = 1; index <= 7; index++) {
+			statementMap[index] = line(index + 1);
+			hits[index] = 0;
+			if (index <= 6) {
+				branchMap[index] = {
+					type: "if",
+					line: index + 1,
+					loc: line(index + 1),
+					locations: [line(index + 1), { start: {}, end: {} }],
+				};
+				branches[index] = [0, 0];
+			}
 		}
-	> = {};
-	const branches: Record<number, number[]> = {};
-	for (let index = 1; index <= 7; index++) {
-		statementMap[index] = line(index + 1);
-		hits[index] = 0;
-		if (index <= 6) {
-			branchMap[index] = {
-				type: "if",
-				line: index + 1,
-				loc: line(index + 1),
-				locations: [line(index + 1), { start: {}, end: {} }],
-			};
-			branches[index] = [0, 0];
-		}
-	}
-	project.coverage(
-		[
-			"export const choose = (value: number) => {",
-			...Array.from(
-				{ length: 6 },
-				(_, index) => `  if (value === ${index + 1}) return ${index + 1};`,
-			),
-			"  return 0;",
-			"};",
-		].join("\n"),
-		{
-			statementMap,
-			s: hits,
-			branchMap,
-			b: branches,
-			fnMap: {
-				0: { name: "choose", decl: line(1), loc: declaration, line: 1 },
+		project.coverage(
+			[
+				"export const choose = (value: number) => {",
+				...Array.from(
+					{ length: 6 },
+					(_, index) => `  if (value === ${index + 1}) return ${index + 1};`,
+				),
+				"  return 0;",
+				"};",
+			].join("\n"),
+			{
+				statementMap,
+				s: hits,
+				branchMap,
+				b: branches,
+				fnMap: {
+					0: { name: "choose", decl: line(1), loc: declaration, line: 1 },
+				},
+				f: { 0: 0 },
 			},
-			f: { 0: 0 },
-		},
-	);
-	const result = project.run();
-	expect(result.status, result.stderr).toBe(0);
-	expect(result.stdout).toMatch(/56\.000\t7\t0\.00%\t.*\tchoose/);
+		);
+		const result = project.run();
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toMatch(/56\.000\t7\t0\.00%\t.*\tchoose/);
 	},
 );
 
@@ -327,36 +327,36 @@ test(
 	"an uncovered implicit else still reduces otherwise complete function coverage",
 	serviceCompositionTests,
 	(t) => {
-	const project = fixture(t);
-	const line = (number: number) => ({
-		start: { line: number, column: 0 },
-		end: { line: number, column: null },
-	});
-	const body = {
-		start: { line: 1, column: 0 },
-		end: { line: 4, column: null },
-	};
-	project.coverage(
-		"export function identity(value: number) {\n  if (value) return 1;\n  return 0;\n}\n",
-		{
-			statementMap: { 0: body, 1: line(2), 2: line(3) },
-			s: { 0: 1, 1: 1, 2: 1 },
-			fnMap: { 0: { name: "identity", decl: line(1), loc: body, line: 1 } },
-			f: { 0: 1 },
-			branchMap: {
-				0: {
-					type: "if",
-					line: 2,
-					loc: line(2),
-					locations: [line(2), { start: {}, end: {} }],
+		const project = fixture(t);
+		const line = (number: number) => ({
+			start: { line: number, column: 0 },
+			end: { line: number, column: null },
+		});
+		const body = {
+			start: { line: 1, column: 0 },
+			end: { line: 4, column: null },
+		};
+		project.coverage(
+			"export function identity(value: number) {\n  if (value) return 1;\n  return 0;\n}\n",
+			{
+				statementMap: { 0: body, 1: line(2), 2: line(3) },
+				s: { 0: 1, 1: 1, 2: 1 },
+				fnMap: { 0: { name: "identity", decl: line(1), loc: body, line: 1 } },
+				f: { 0: 1 },
+				branchMap: {
+					0: {
+						type: "if",
+						line: 2,
+						loc: line(2),
+						locations: [line(2), { start: {}, end: {} }],
+					},
 				},
+				b: { 0: [1, 0] },
 			},
-			b: { 0: [1, 0] },
-		},
-	);
-	const result = project.run();
-	expect(result.status, result.stderr).toBe(0);
-	expect(result.stdout).toMatch(/2\.500\t2\t50\.00%\t.*\tidentity/);
+		);
+		const result = project.run();
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toMatch(/2\.500\t2\t50\.00%\t.*\tidentity/);
 	},
 );
 
@@ -364,77 +364,77 @@ test(
 	"an uncalled wrapped callback fails threshold 30 and passes equality at 56",
 	serviceCompositionTests,
 	(t) => {
-	const project = fixture(t);
-	const line = (start: number, end = start) => ({
-		start: { line: start, column: 0 },
-		end: { line: end, column: null },
-	});
-	const declaration = line(1, 9);
-	const statementMap: Record<number, ReturnType<typeof line>> = {
-		0: declaration,
-	};
-	const s: Record<number, number> = { 0: 1 };
-	const branchMap: Record<
-		number,
-		{
-			type: string;
-			line: number;
-			loc: ReturnType<typeof line>;
-			locations: FixtureSpan[];
+		const project = fixture(t);
+		const line = (start: number, end = start) => ({
+			start: { line: start, column: 0 },
+			end: { line: end, column: null },
+		});
+		const declaration = line(1, 9);
+		const statementMap: Record<number, ReturnType<typeof line>> = {
+			0: declaration,
+		};
+		const s: Record<number, number> = { 0: 1 };
+		const branchMap: Record<
+			number,
+			{
+				type: string;
+				line: number;
+				loc: ReturnType<typeof line>;
+				locations: FixtureSpan[];
+			}
+		> = {};
+		const b: Record<number, number[]> = {};
+		for (let index = 1; index <= 7; index++) {
+			statementMap[index] = line(index + 1);
+			s[index] = 0;
+			if (index <= 6) {
+				branchMap[index] = {
+					type: "if",
+					line: index + 1,
+					loc: line(index + 1),
+					locations: [line(index + 1), { start: {}, end: {} }],
+				};
+				b[index] = [0, 0];
+			}
 		}
-	> = {};
-	const b: Record<number, number[]> = {};
-	for (let index = 1; index <= 7; index++) {
-		statementMap[index] = line(index + 1);
-		s[index] = 0;
-		if (index <= 6) {
-			branchMap[index] = {
-				type: "if",
-				line: index + 1,
-				loc: line(index + 1),
-				locations: [line(index + 1), { start: {}, end: {} }],
-			};
-			b[index] = [0, 0];
-		}
-	}
-	project.coverage(
-		[
-			"export const choose = wrap((value: number) => {",
-			...Array.from(
-				{ length: 6 },
-				(_, index) => `  if (value === ${index + 1}) return ${index + 1};`,
-			),
-			"  return 0;",
-			"});",
-		].join("\n"),
-		{
-			statementMap,
-			s,
-			branchMap,
-			b,
-			fnMap: {
+		project.coverage(
+			[
+				"export const choose = wrap((value: number) => {",
+				...Array.from(
+					{ length: 6 },
+					(_, index) => `  if (value === ${index + 1}) return ${index + 1};`,
+				),
+				"  return 0;",
+				"});",
+			].join("\n"),
+			{
+				statementMap,
+				s,
+				branchMap,
+				b,
+				fnMap: {
 					0: {
 						name: "(anonymous_0)",
 						decl: line(1),
 						loc: declaration,
 						line: 1,
 					},
+				},
+				f: { 0: 0 },
 			},
-			f: { 0: 0 },
-		},
-	);
-	const failure = project.run("check", 30);
-	expect(failure.status, failure.stderr).toBe(1);
-	expect(failure.stdout).toMatch(
-		/56\.000\t7\t0\.00%\tapps\/ingestor\/src\/index.ts:1\t/,
-	);
-	expect(failure.stderr).toMatch(/1 of 1 functions exceed 30/);
-	expect(failure.stderr).not.toMatch(/rounding/);
+		);
+		const failure = project.run("check", 30);
+		expect(failure.status, failure.stderr).toBe(1);
+		expect(failure.stdout).toMatch(
+			/56\.000\t7\t0\.00%\tapps\/ingestor\/src\/index.ts:1\t/,
+		);
+		expect(failure.stderr).toMatch(/1 of 1 functions exceed 30/);
+		expect(failure.stderr).not.toMatch(/rounding/);
 
-	const equality = project.run("check", 56);
-	expect(equality.status, equality.stderr).toBe(0);
-	expect(equality.stdout).toBe("");
-	expect(equality.stderr).toMatch(/0 of 1 functions exceed 56/);
+		const equality = project.run("check", 56);
+		expect(equality.status, equality.stderr).toBe(0);
+		expect(equality.stdout).toBe("");
+		expect(equality.stderr).toMatch(/0 of 1 functions exceed 56/);
 	},
 );
 
@@ -442,57 +442,58 @@ test(
 	"a failed check guides only near misses toward lowering CRAP further",
 	serviceCompositionTests,
 	(t) => {
-	const project = fixture(t);
-	const line = (number: number) => ({
-		start: { line: number, column: 0 },
-		end: { line: number, column: 40 },
-	});
-	// Two uncovered functions score 2; a half-covered function scores 1.125.
-	project.coverage(
-		[
-			"export function first() { return 1; }",
-			"export function second() { return 2; }",
-			"export function third() {",
-			"  const value = 3;",
-			"  return value;",
-			"}",
-		].join("\n"),
-		{
-			statementMap: { 0: line(1), 1: line(2), 2: line(4), 3: line(5) },
-			s: { 0: 0, 1: 0, 2: 1, 3: 0 },
-			branchMap: {},
-			b: {},
-			fnMap: {
-				0: { name: "first", decl: line(1), loc: line(1), line: 1 },
-				1: { name: "second", decl: line(2), loc: line(2), line: 2 },
-				2: {
-					name: "third",
-					decl: line(3),
-					loc: { start: line(3).start, end: line(6).end },
-					line: 3,
+		const project = fixture(t);
+		const line = (number: number) => ({
+			start: { line: number, column: 0 },
+			end: { line: number, column: 40 },
+		});
+		// Two uncovered functions score 2; a half-covered function scores 1.125.
+		project.coverage(
+			[
+				"export function first() { return 1; }",
+				"export function second() { return 2; }",
+				"export function third() {",
+				"  const value = 3;",
+				"  return value;",
+				"}",
+			].join("\n"),
+			{
+				statementMap: { 0: line(1), 1: line(2), 2: line(4), 3: line(5) },
+				s: { 0: 0, 1: 0, 2: 1, 3: 0 },
+				branchMap: {},
+				b: {},
+				fnMap: {
+					0: { name: "first", decl: line(1), loc: line(1), line: 1 },
+					1: { name: "second", decl: line(2), loc: line(2), line: 2 },
+					2: {
+						name: "third",
+						decl: line(3),
+						loc: { start: line(3).start, end: line(6).end },
+						line: 3,
+					},
 				},
+				f: { 0: 0, 1: 0, 2: 1 },
 			},
-			f: { 0: 0, 1: 0, 2: 1 },
-		},
-	);
-	const mixed = project.run("check", 1.1);
-	expect(mixed.status, mixed.stderr).toBe(1);
-	expect(mixed.stderr).toMatch(/3 of 3 functions exceed 1\.1\./);
-	expect(mixed.stderr).toMatch(
-		/1 function exceeds 1\.1 by less than 0\.1\..*rounding.*lower its CRAP further/s,
-	);
+		);
+		const mixed = project.run("check", 1.1);
+		expect(mixed.status, mixed.stderr).toBe(1);
+		expect(mixed.stderr).toMatch(/3 of 3 functions exceed 1\.1\./);
+		expect(mixed.stderr).toMatch(
+			/1 function exceeds 1\.1 by less than 0\.1\..*rounding.*lower its CRAP further/s,
+		);
 
-	const plural = project.run("check", 1.95);
-	expect(plural.status, plural.stderr).toBe(1);
-	expect(plural.stderr).toMatch(
-		/2 functions exceed 1\.95 by less than 0\.1\..*lower their CRAP further/s,
-	);
+		const plural = project.run("check", 1.95);
+		expect(plural.status, plural.stderr).toBe(1);
+		expect(plural.stderr).toMatch(
+			/2 functions exceed 1\.95 by less than 0\.1\..*lower their CRAP further/s,
+		);
 
-	const clear = project.run("check", 1.5);
-	expect(clear.status, clear.stderr).toBe(1);
-	expect(clear.stderr).toMatch(/2 of 3 functions exceed 1\.5\./);
-	expect(clear.stderr).not.toMatch(/by less than/);
-});
+		const clear = project.run("check", 1.5);
+		expect(clear.status, clear.stderr).toBe(1);
+		expect(clear.stderr).toMatch(/2 of 3 functions exceed 1\.5\./);
+		expect(clear.stderr).not.toMatch(/by less than/);
+	},
+);
 
 for (const [name, corrupt] of [
 	[
@@ -538,24 +539,24 @@ for (const [name, corrupt] of [
 		`Vitest normalization still rejects ${name}`,
 		serviceCompositionTests,
 		(t) => {
-		const project = fixture(t);
-		const span = () => ({
-			start: { line: 1, column: 0 },
-			end: { line: 1, column: 40 },
-		});
-		const data: CorruptibleCoverage = {
-			statementMap: { 0: span() },
-			s: { 0: 1 },
-			fnMap: { 0: { name: "identity", decl: span(), loc: span(), line: 1 } },
-			f: { 0: 1 },
-			branchMap: {},
-			b: {},
-		};
-		corrupt(data);
-		project.coverage("export function identity() { return 1; }", data);
-		const result = project.run();
-		expect(result.status).toBe(1);
-		expect(result.stderr).toMatch(/Invalid raw coverage file/);
+			const project = fixture(t);
+			const span = () => ({
+				start: { line: 1, column: 0 },
+				end: { line: 1, column: 40 },
+			});
+			const data: CorruptibleCoverage = {
+				statementMap: { 0: span() },
+				s: { 0: 1 },
+				fnMap: { 0: { name: "identity", decl: span(), loc: span(), line: 1 } },
+				f: { 0: 1 },
+				branchMap: {},
+				b: {},
+			};
+			corrupt(data);
+			project.coverage("export function identity() { return 1; }", data);
+			const result = project.run();
+			expect(result.status).toBe(1);
+			expect(result.stderr).toMatch(/Invalid raw coverage file/);
 		},
 	);
 }
@@ -564,30 +565,30 @@ test(
 	"scoped CRAP includes maintained .mts source functions",
 	serviceCompositionTests,
 	(t) => {
-	const project = fixture(t, "mts");
-	project.coverage("export function identity() { return 1; }\n", {
-		statementMap: {
-			0: { start: { line: 1, column: 29 }, end: { line: 1, column: 38 } },
-		},
-		s: { 0: 1 },
-		branchMap: {},
-		b: {},
-		fnMap: {
-			0: {
-				name: "identity",
-				line: 1,
+		const project = fixture(t, "mts");
+		project.coverage("export function identity() { return 1; }\n", {
+			statementMap: {
+				0: { start: { line: 1, column: 29 }, end: { line: 1, column: 38 } },
+			},
+			s: { 0: 1 },
+			branchMap: {},
+			b: {},
+			fnMap: {
+				0: {
+					name: "identity",
+					line: 1,
 					decl: {
 						start: { line: 1, column: 16 },
 						end: { line: 1, column: 24 },
 					},
-				loc: { start: { line: 1, column: 27 }, end: { line: 1, column: 40 } },
+					loc: { start: { line: 1, column: 27 }, end: { line: 1, column: 40 } },
+				},
 			},
-		},
-		f: { 0: 1 },
-	});
-	const result = project.run();
-	expect(result.status, result.stderr).toBe(0);
-	expect(result.stdout).toMatch(/apps\/ingestor\/src\/index\.mts:1/);
-	expect(result.stdout).toMatch(/100\.00%/);
+			f: { 0: 1 },
+		});
+		const result = project.run();
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toMatch(/apps\/ingestor\/src\/index\.mts:1/);
+		expect(result.stdout).toMatch(/100\.00%/);
 	},
 );

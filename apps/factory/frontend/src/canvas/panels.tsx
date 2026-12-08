@@ -589,7 +589,7 @@ export function Details({
           <Checks pr={pr} />
           <h3>Reviews</h3>
           <Reviews board={board} pr={pr} />
-          <p>Factory readiness: {pr.readiness.state}</p>
+          <p>Factory readiness: {pr.readiness.state.replaceAll('-', ' ')}</p>
           {'reasons' in pr.readiness &&
             pr.readiness.reasons.map((r) => <p key={r.code}>{r.message}</p>)}
         </>

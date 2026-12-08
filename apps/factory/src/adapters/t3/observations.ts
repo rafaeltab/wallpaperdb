@@ -19,7 +19,7 @@ import { t3FamilyFreshness } from './observation-freshness.js';
 import {
   combineActivity,
   ownerActivity,
-  settledForReads,
+  settledLineage,
   type LineageActivity,
 } from './usage-limit.js';
 
@@ -735,7 +735,7 @@ export async function t3Observations(config: {
         [...roots].some(
           (id) =>
             !details.has(id) ||
-            !settledForReads(inactive(id, observedThread(state(id).value).latestRunId))
+            !settledLineage(inactive(id, observedThread(state(id).value).latestRunId))
         )
       )
         return false;

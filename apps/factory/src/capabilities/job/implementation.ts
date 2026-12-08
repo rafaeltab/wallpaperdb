@@ -746,6 +746,8 @@ export function eligible(issue: {
   open: boolean;
   author: string;
   labels: readonly string[];
+  /** WallpaperDB Project status; null when it is absent or cannot be identified. */
+  projectStatus: string | null;
   blockersReady: boolean;
 }): boolean {
   return (
@@ -753,6 +755,7 @@ export function eligible(issue: {
     trustedAuthor(issue.author) &&
     issue.labels.includes('ready-for-agent') &&
     !issue.labels.some((label) => ['future-work', 'spec'].includes(label)) &&
+    issue.projectStatus === 'Planned' &&
     issue.blockersReady
   );
 }

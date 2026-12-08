@@ -76,6 +76,7 @@ it(
                     open: true,
                     author: 'rafaeltab',
                     labels: ['ready-for-agent'],
+                    projectStatus: 'Planned',
                     blockers: [],
                     blockersReady: true,
                     url: intent.issueUrl,

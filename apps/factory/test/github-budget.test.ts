@@ -906,8 +906,9 @@ it(
 );
 
 it.each([
-  { name: 'half of the reported quota', remaining: 7199, gap: 2000, virtualTime: false },
-  { name: 'additional shared-account pressure', remaining: 3600, gap: 4000, virtualTime: true },
+  // One inspection issues the issue view, native dependencies and the project status read.
+  { name: 'half of the reported quota', remaining: 7199, gap: 3000, virtualTime: false },
+  { name: 'additional shared-account pressure', remaining: 3600, gap: 6000, virtualTime: true },
 ])(
   'paces the next cycle for $name',
   drivenAdapterIntegrationTests,
@@ -1238,7 +1239,9 @@ it.each([
         },
       });
       const completed = Effect.runPromise(first.issues.inspect(578));
-      if (response.status === 200) expect(await completed).toMatchObject({ open: true });
+      // Exhausting the window mid-inspection defers its project status read past the reset.
+      if (response.status === 200 && response.remaining > 0)
+        expect(await completed).toMatchObject({ open: true });
       else await expect(completed).rejects.toMatchObject({ _tag: 'Unavailable' });
       const expectedAt = response.retryAfter ? now + 7_200_000 : reset + 1000;
       const reopened = open();
@@ -1258,7 +1261,8 @@ it.each([
         (await host.calls()).filter(
           (call) => call.args[0] === 'api' && call.args[1] === 'rate_limit'
         )
-      ).toHaveLength(2);
+        // The deferred project status read rediscovers quota once after the exhausted window.
+      ).toHaveLength(response.status === 200 && response.remaining === 0 ? 3 : 2);
     })
 );
 

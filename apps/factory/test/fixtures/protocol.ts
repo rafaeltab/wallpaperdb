@@ -23,6 +23,46 @@ function matchProtocol(input: string, pattern: RegExp): RegExpMatchArray {
   return requireProtocolInput(input.match(pattern), pattern.source);
 }
 
+/** Controlled response for the admission-time WallpaperDB Project status read. */
+export function projectStatusResponse(issue: number, status: string | null = 'Planned') {
+  return {
+    data: {
+      repository: {
+        issue: {
+          number: issue,
+          url: `https://github.com/rafaeltab/wallpaperdb/issues/${issue}`,
+          projectItems: {
+            nodes:
+              status === null
+                ? []
+                : [
+                    {
+                      project: { number: 7, owner: { login: 'rafaeltab' } },
+                      fieldValueByName: { name: status },
+                    },
+                  ],
+            pageInfo: { hasNextPage: false },
+          },
+        },
+      },
+    },
+  };
+}
+
+/** Whether controlled GitHub arguments request the admission-time project status. */
+export function projectStatusRequest(args: readonly string[]) {
+  if (args[0] !== 'api' || args[1] !== 'graphql') return undefined;
+  const query = args.find(
+    (arg) =>
+      arg.startsWith('query=') &&
+      arg.includes('repository(owner:"rafaeltab",name:"wallpaperdb") { issue(number:') &&
+      arg.includes('fieldValueByName(name:"Status")') &&
+      !arg.includes('assignees')
+  );
+  const issue = query && /issue\(number:(\d+)\)/.exec(query)?.[1];
+  return issue ? Number(issue) : undefined;
+}
+
 export function readLooseHead(origin: string, branch: string): string | undefined {
   if (!/^[\w-]+(?:\/[\w-]+)*$/.test(branch)) return undefined;
   try {
@@ -437,6 +477,30 @@ export async function runProtocol(
         JSON.stringify({
           structuredContent: { status: 'interrupt_requested', threadId: 'planner-thread' },
         })
+      );
+      process.exit(0);
+    }
+    // Admission rereads the WallpaperDB Project status; default issues to Planned.
+    // Planning and observation fixtures default ready issues to the Planned WallpaperDB item.
+    const defaultProjectItems = [
+      {
+        project: { id: 'project', title: 'WallpaperDB', number: 7, owner: { login: 'rafaeltab' } },
+        priority: null,
+        size: null,
+        fieldValueByName: { name: 'Planned', optionId: 'status-planned' },
+      },
+    ];
+    const statusIssue = basename(process.argv[1]) === 'gh' ? projectStatusRequest(args) : undefined;
+    if (statusIssue !== undefined) {
+      console.log(
+        JSON.stringify(
+          projectStatusResponse(
+            statusIssue,
+            config.projectStatuses?.[statusIssue] === undefined
+              ? 'Planned'
+              : config.projectStatuses[statusIssue]
+          )
+        )
       );
       process.exit(0);
     }
@@ -1327,7 +1391,7 @@ export async function runProtocol(
             assignees: conn([]),
             comments: { totalCount: item.comments.length },
             projectItems: {
-              ...conn(config.planning.projectItems ?? []),
+              ...conn(config.planning.projectItems ?? defaultProjectItems),
               pageInfo: { hasNextPage: config.planning.incompleteMetadata ?? false },
             },
             blockedBy: conn(
@@ -1465,7 +1529,7 @@ export async function runProtocol(
               labels: conn(issue.labels),
               assignees: conn([]),
               comments: { totalCount: issue.comments.length },
-              projectItems: conn(config.planning.projectItems ?? []),
+              projectItems: conn(config.planning.projectItems ?? defaultProjectItems),
             })
           );
           reply([
@@ -1500,7 +1564,7 @@ export async function runProtocol(
                   assignees: conn([]),
                   comments: { totalCount: issue.comments.length },
                   projectItems: {
-                    ...conn(config.planning.projectItems ?? []),
+                    ...conn(config.planning.projectItems ?? defaultProjectItems),
                     pageInfo: { hasNextPage: config.planning.incompleteMetadata ?? false },
                   },
                   closedByPullRequestsReferences: conn(config.planning.nativePulls?.[n] ?? []),

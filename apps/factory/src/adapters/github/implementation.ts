@@ -6,6 +6,7 @@ import { contextualPromise, runInContext } from './context.js';
 import { command } from '../../platform/index.js';
 import { prerequisiteReadiness, type VerifiedPrerequisite } from './prerequisites.js';
 import { dependencyHandback, readNativeBlockers } from './handback.js';
+import { readProjectStatus } from './project-status.js';
 import { publication } from './publication.js';
 import { stackRegistration } from './stack-registration.js';
 
@@ -185,6 +186,7 @@ export function githubIssues(
       issue.url !== `https://github.com/rafaeltab/wallpaperdb/issues/${number}`
     )
       throw new Error('Mismatched issue');
+    const projectStatus = await readProjectStatus(gh, number, issue.url, signal);
     const native = await readNativeBlockers(gh, number, signal);
     const numbers = blockerNumbers(native, issue.body);
     const selection = config.selection;
@@ -231,6 +233,7 @@ export function githubIssues(
       open: issue.state === 'OPEN',
       author: issue.author.login,
       labels: issue.labels.map((label) => label.name),
+      projectStatus,
       url: issue.url,
       title: issue.title,
       blockers: numbers,

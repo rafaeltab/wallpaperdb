@@ -77,6 +77,7 @@ export async function completionFixture(
                 open: true,
                 author: 'rafaeltab',
                 labels: ['ready-for-agent'],
+                projectStatus: 'Planned',
                 blockers: [],
                 blockersReady: true,
                 url: 'https://github.com/rafaeltab/wallpaperdb/issues/757',

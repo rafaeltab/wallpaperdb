@@ -22,11 +22,19 @@ it(
         open: true,
         author: 'rafaeltab',
         labels: ['ready-for-agent'],
+        projectStatus: 'Planned',
         blockers: [],
         blockersReady: true,
         url: 'https://github.com/rafaeltab/wallpaperdb/issues/576',
         title: 'Controlled issue',
       });
+      await host.save({ projectStatuses: { 576: 'In Progress' } });
+      expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({
+        projectStatus: 'In Progress',
+      });
+      await host.save({ projectStatuses: { 576: null } });
+      expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ projectStatus: null });
+      await host.save({ projectStatuses: {} });
       await host.save({ blockers: [{ number: 573, state: 'open' }] });
       expect(await Effect.runPromise(adapter.inspect(576))).toMatchObject({ blockersReady: false });
       await host.save({

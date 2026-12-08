@@ -231,8 +231,17 @@ function commandAdapter(config: {
           job.intent.issue
         );
       }
-      if (kind === 'cancel')
-        return commandResult(yield* config.scheduler.cancel(job.intent.id), job.intent.issue);
+      if (kind === 'cancel') {
+        const cancelled = yield* config.scheduler.cancel(job.intent.id);
+        // A returned job has its cancellation recorded, whatever its worker reports.
+        return cancelled.kind === 'job'
+          ? {
+              state: 'succeeded' as const,
+              result: { jobId: `job:rafaeltab/wallpaperdb/${job.intent.issue}` as const },
+              reasons: [],
+            }
+          : commandResult(cancelled, job.intent.issue);
+      }
       if (!job.resume) return rejected('stale-resume', 'The stage, run or question changed.');
       return commandResult(
         yield* config.scheduler.resume({ jobId: job.intent.id, ...job.resume }),

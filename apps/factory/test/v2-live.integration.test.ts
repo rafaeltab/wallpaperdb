@@ -4209,6 +4209,47 @@ it('explains a pull request without a review decision from its complete reviewer
   ]);
 });
 
+it('reports an open prerequisite without any pull request as unsatisfied', async () => {
+  const { issueObservation, pullObservation } = await import('./fixtures/v2.js');
+  const board = await liveBoard({
+    scopeId: 'unsatisfied-prerequisite',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [
+            { ...issueObservation(1), blockers: [2, 3, 4, 5] },
+            issueObservation(2),
+            issueObservation(3),
+            { ...issueObservation(4), open: false },
+          ],
+          pullRequests: [pullObservation(30, { linkedIssues: [3] })],
+        },
+      },
+    },
+  });
+  const relationships = board.snapshot().entities.relationships;
+  const satisfaction = (blocker: number) => {
+    const edge = relationships[`relationship:prerequisite/${blocker}/1`];
+    return edge?.kind === 'prerequisite' ? edge.satisfaction : undefined;
+  };
+  expect(satisfaction(2)).toEqual({
+    state: 'unsatisfied',
+    reasons: [
+      { code: 'no-pull-request', message: 'Prerequisite issue is open and has no pull request.' },
+    ],
+  });
+  // A pull request, a closed prerequisite and an uncollected one still need verification.
+  expect([3, 4, 5].map((blocker) => satisfaction(blocker)?.state)).toEqual([
+    'unknown',
+    'unknown',
+    'unknown',
+  ]);
+});
+
 it('keeps shared replay history coherent when a second producer has a stale local revision', async () => {
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

@@ -4,8 +4,8 @@ import { Effect, Layer } from 'effect';
 import { z } from 'zod';
 import {
   InspectionFailure,
-  SupplementaryInspector,
   type InspectionOutcome,
+  SupplementaryInspector,
 } from '../../capabilities/inspection/index.js';
 import { SourceBytes } from '../../capabilities/sources/index.js';
 import { NativeWork, nativeChild, nativeWorkerPath } from '../native/index.js';
@@ -57,9 +57,8 @@ export function supplementaryInspectorLayer(options: Options) {
             const child = yield* nativeChild(path, argument);
             return yield* Effect.tryPromise({
               try: async (signal) => {
-                const deadline = AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs)]);
-                deadline.addEventListener('abort', child.kill, { once: true });
-                if (deadline.aborted) child.kill();
+                signal.addEventListener('abort', child.kill, { once: true });
+                if (signal.aborted) child.kill();
                 const output: Buffer[] = [];
                 let size = 0;
                 child.process.stdout.on('data', (chunk: Buffer) => {
@@ -75,11 +74,11 @@ export function supplementaryInspectorLayer(options: Options) {
                     }),
                     child.exited,
                   ]);
-                  if (code !== 0 || deadline.aborted || size > maxOutputBytes)
+                  if (code !== 0 || signal.aborted || size > maxOutputBytes)
                     throw new Error('Supplementary inspection did not finish');
                   return outcomeSchema.parse(JSON.parse(Buffer.concat(output).toString('utf8')));
                 } finally {
-                  deadline.removeEventListener('abort', child.kill);
+                  signal.removeEventListener('abort', child.kill);
                 }
               },
               catch: failure('inspect-supplementary'),
@@ -109,7 +108,16 @@ export function supplementaryInspectorLayer(options: Options) {
               return 'uninspectable' in result
                 ? ({ kind: 'uninspectable' } as const)
                 : ({ kind: 'inspected', facts: result.facts } satisfies InspectionOutcome);
-            }).pipe(Effect.withSpan('asset.inspection.inspect-supplementary'))
+            }).pipe(
+              // One deadline spans reading the bytes and the child. Expiry interrupts the
+              // work, so the child is reaped before the native slot is released.
+              Effect.timeoutOrElse({
+                duration: options.timeoutMs,
+                orElse: () =>
+                  Effect.fail(failure('inspect-supplementary')(new Error('Deadline elapsed'))),
+              }),
+              Effect.withSpan('asset.inspection.inspect-supplementary')
+            )
           ),
       });
     })

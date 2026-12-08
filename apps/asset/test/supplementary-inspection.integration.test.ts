@@ -6,14 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { supplementaryInspectorLayer } from '../src/adapters/inspection/index.js';
 import { NativeWork, nativeWorkLayer } from '../src/adapters/native/index.js';
 import {
-  SupplementaryInspector,
   type InspectionWork,
+  SupplementaryInspector,
 } from '../src/capabilities/inspection/index.js';
 import {
   SourceBytes,
-  SourceFailure,
   type SourceBytesPort,
   type SourceFacts,
+  SourceFailure,
 } from '../src/capabilities/sources/index.js';
 
 const stored = new Map<string, Buffer>();
@@ -37,12 +37,12 @@ const bytes: SourceBytesPort = {
       });
     }),
 };
-function runtime(timeoutMs = 60000) {
+function runtime(timeoutMs = 60000, source: SourceBytesPort = bytes) {
   const native = nativeWorkLayer();
   return ManagedRuntime.make(
     Layer.merge(
       supplementaryInspectorLayer({ timeoutMs }).pipe(
-        Layer.provide(Layer.merge(native, Layer.succeed(SourceBytes, bytes)))
+        Layer.provide(Layer.merge(native, Layer.succeed(SourceBytes, source)))
       ),
       native
     )
@@ -261,6 +261,31 @@ describe('native supplementary inspection', () => {
       expect(closed).toContain('changed');
     } finally {
       await r.dispose();
+    }
+  });
+
+  it('spends one per-file deadline across reading the Source and inspecting it', async () => {
+    const small = await rgba(2, 2, () => 255)
+      .png()
+      .toBuffer();
+    const item = await work('slow-read', small, 'image/png');
+    const timeoutMs = 1500;
+    // Reading alone outlasts the deadline; the child alone would finish well within it.
+    const slow = runtime(timeoutMs, {
+      ...bytes,
+      read: (sourceId, assetId, lifetimeMs) =>
+        bytes.read(sourceId, assetId, lifetimeMs).pipe(Effect.delay(timeoutMs + 300)),
+    });
+    try {
+      const failure = await slow.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* SupplementaryInspector).inspect(item);
+        }).pipe(Effect.flip)
+      );
+      expect(failure.operation).toBe('inspect-supplementary');
+      expect(workerChildren()).toEqual([]);
+    } finally {
+      await slow.dispose();
     }
   });
 

@@ -19,9 +19,16 @@ export function populatePulls(context: ProjectionContext) {
         head: p.head,
         target: p.baseBranch,
       });
+    // Readiness is the factory's own decision; a job that verifies this comparison replaces it.
     const readiness: Readiness = {
-      state: 'unknown',
-      reasons: [reason('unverified', 'Provider checks do not establish factory readiness.')],
+      state: 'not-ready',
+      reasons: [
+        p.state === 'MERGED'
+          ? reason('merged', 'Merged without factory verification.')
+          : p.state === 'CLOSED'
+            ? reason('closed', 'Closed without merging.')
+            : reason('unverified', 'Factory has not verified this comparison.'),
+      ],
       sourceIds: [local, gh],
     };
     tables.pullRequests[id] = entity({

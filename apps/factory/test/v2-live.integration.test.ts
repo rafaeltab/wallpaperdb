@@ -129,9 +129,10 @@ it.each(['implementation', 'review', 'publication', 'babysitting', 'ci'] as cons
       active: true,
     });
     expect(snapshot.entities.jobs['job:rafaeltab/wallpaperdb/1'].stage).toBe(stage);
-    expect(snapshot.entities.pullRequests['pr:rafaeltab/wallpaperdb/2'].readiness.state).toBe(
-      'unknown'
-    );
+    expect(snapshot.entities.pullRequests['pr:rafaeltab/wallpaperdb/2'].readiness).toMatchObject({
+      state: 'not-ready',
+      reasons: [{ code: 'unverified', message: 'Factory has not verified this comparison.' }],
+    });
     input.jobs = [
       {
         ...source,
@@ -2105,7 +2106,7 @@ it('publishes real issue and PR facts atomically with stable card identities and
         groups: [{ name: 'typecheck', requirement: 'unknown' }],
       },
     });
-    expect(pr.readiness.state).toBe('unknown');
+    expect(pr.readiness.state).toBe('not-ready');
     const cards = Object.values(after.entities.items);
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({
@@ -4126,6 +4127,37 @@ it('reports complete coverage when only finished pull requests name an uncollect
   } finally {
     await app.close();
   }
+});
+
+it('states why a pull request the factory never verified is not ready', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const board = await liveBoard({
+    scopeId: 'unverified-readiness',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [],
+          pullRequests: [
+            pullObservation(20),
+            pullObservation(21, { state: 'MERGED' }),
+            pullObservation(22, { state: 'CLOSED' }),
+          ],
+        },
+      },
+    },
+  });
+  const pulls = board.snapshot().entities.pullRequests;
+  expect(
+    [20, 21, 22].map((number) => pulls[`pr:rafaeltab/wallpaperdb/${number}`]?.readiness)
+  ).toMatchObject([
+    { state: 'not-ready', reasons: [{ code: 'unverified' }] },
+    { state: 'not-ready', reasons: [{ code: 'merged' }] },
+    { state: 'not-ready', reasons: [{ code: 'closed' }] },
+  ]);
 });
 
 it('keeps shared replay history coherent when a second producer has a stale local revision', async () => {

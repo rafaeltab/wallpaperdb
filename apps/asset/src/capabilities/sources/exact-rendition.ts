@@ -30,43 +30,64 @@ function exactSize(request: RenditionRequest, source: SourceFacts, reference: So
   );
 }
 
+interface Candidate {
+  readonly source: SourceFacts;
+  readonly reference: SourceFacts;
+  readonly format: Format;
+  readonly isDefault: boolean;
+}
+const motionKept = (request: RenditionRequest, { source, reference }: Candidate) =>
+  ({
+    inherit: true,
+    preserve: animated(source) === animated(reference),
+    static: !animated(source),
+    animated: animated(source),
+  })[request.motion];
+const rangeKept = (request: RenditionRequest, { source, reference, isDefault }: Candidate) =>
+  ({
+    inherit: true,
+    preserve: isDefault || (range(source) !== undefined && range(source) === range(reference)),
+    sdr: range(source) === 'sdr',
+    hdr: false,
+  })[request.range];
+/** Unknown gamut and depth facts are proven only by the Default's own exact bytes. */
+const unrecordedKept = (request: RenditionRequest, { isDefault }: Candidate) =>
+  (request.gamut === 'inherit' || (request.gamut === 'preserve' && isDefault)) &&
+  (request.depth === 'auto' ||
+    request.depth === 'inherit' ||
+    (request.depth === 'preserve' && isDefault));
+function transparencyKept(request: RenditionRequest, candidate: Candidate) {
+  const { source, reference, format, isDefault } = candidate;
+  if (request.transparency === 'inherit' || request.transparency === 'coerce') return true;
+  if (request.transparency === 'preserve')
+    return isDefault || (source.hasAlpha !== undefined && source.hasAlpha === reference.hasAlpha);
+  return source.hasAlpha === false && alphaFormats.has(format);
+}
+const formatKept = (request: RenditionRequest, { reference, format }: Candidate) =>
+  request.format === 'inherit' ||
+  format === (request.format === 'preserve' ? formats[reference.mimeType] : request.format);
+const paddingKept = (request: RenditionRequest, { format }: Candidate) =>
+  request.padding !== 'transparent' || alphaFormats.has(format);
+const characteristics = [
+  formatKept,
+  motionKept,
+  rangeKept,
+  unrecordedKept,
+  transparencyKept,
+  paddingKept,
+];
+
 /** Unknown facts never prove a characteristic. Exact Default bytes trivially preserve it. */
 function faithful(request: RenditionRequest, selected: AcceptedSource, reference: AcceptedSource) {
-  const source = selected.facts;
-  const facts = reference.facts;
-  const isDefault = selected.sourceId === reference.sourceId;
-  const format = formats[source.mimeType];
+  const format = formats[selected.facts.mimeType];
   if (!format) return false;
-  const checks = {
-    format:
-      request.format === 'inherit' ||
-      format === (request.format === 'preserve' ? formats[facts.mimeType] : request.format),
-    motion: {
-      inherit: true,
-      preserve: animated(source) === animated(facts),
-      static: !animated(source),
-      animated: animated(source),
-    }[request.motion],
-    range: {
-      inherit: true,
-      preserve: isDefault || (range(source) !== undefined && range(source) === range(facts)),
-      sdr: range(source) === 'sdr',
-      hdr: false,
-    }[request.range],
-    gamut: request.gamut === 'inherit' || (request.gamut === 'preserve' && isDefault),
-    depth:
-      request.depth === 'auto' ||
-      request.depth === 'inherit' ||
-      (request.depth === 'preserve' && isDefault),
-    transparency:
-      request.transparency === 'inherit' || request.transparency === 'coerce'
-        ? true
-        : request.transparency === 'preserve'
-          ? isDefault || (source.hasAlpha !== undefined && source.hasAlpha === facts.hasAlpha)
-          : source.hasAlpha === false && alphaFormats.has(format),
-    padding: !(request.padding === 'transparent' && !alphaFormats.has(format)),
+  const candidate = {
+    source: selected.facts,
+    reference: reference.facts,
+    format,
+    isDefault: selected.sourceId === reference.sourceId,
   };
-  return Object.values(checks).every(Boolean);
+  return characteristics.every((kept) => kept(request, candidate));
 }
 
 const area = (source: AcceptedSource) => source.facts.width * source.facts.height;

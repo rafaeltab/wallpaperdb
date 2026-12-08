@@ -1,0 +1,92 @@
+name: Mutation testing
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    name: Mutation testing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      USE_VERCEL_CACHE: ${{ vars.TURBO_TEAM != '' && (github.actor_id == '29227505' || github.actor_id == '290168728') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # Turbo compares with the base branch to find the affected services.
+          fetch-depth: 0
+
+      - name: Install locked project tools
+        uses: jdx/mise-action@v5
+        with:
+          version: '2026.10.17'
+          install_args: --locked
+
+      - name: Verify effective tools
+        run: make toolchain
+
+      - name: Install dependencies
+        run: make install
+
+      - name: Set up Vercel Remote Cache
+        if: env.USE_VERCEL_CACHE == 'true'
+        uses: vercel/setup-turborepo-remote-cache-action@v1.1.0
+        with:
+          team: ${{ vars.TURBO_TEAM }}
+
+      - name: Report unavailable Turbo cache
+        if: env.USE_VERCEL_CACHE != 'true'
+        run: echo '::warning::Vercel Remote Cache is unavailable for this run; every service is mutation-tested again.'
+
+      # Services the change does not affect are restored from the cache.
+      # Surviving mutants do not fail the job.
+      - name: Mutation-test capability code
+        run: make test-mutation
+
+      - name: Preserve mutation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-reports-${{ github.run_attempt }}
+          path: |
+            apps/*/reports/mutation/
+          if-no-files-found: ignore
+
+      - name: Summarize undetected mutants in affected services
+        if: github.event_name == 'pull_request'
+        env:
+          TURBO_SCM_BASE: origin/${{ github.base_ref }}
+          MUTATION_REPORT_TREE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.event.pull_request.head.sha }}
+        run: |
+          make mutation-report AFFECTED=1 > "$RUNNER_TEMP/mutation-comment.md"
+          cat "$RUNNER_TEMP/mutation-comment.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # A fork's token cannot comment; its summary is on the workflow run.
+      - name: Update the pull request comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: repos/${{ github.repository }}/issues
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          existing=$(gh api "$REPOSITORY/$PULL_REQUEST/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- mutation-testing -->")) | .id' | head -n 1)
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "$REPOSITORY/comments/$existing" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
+          else
+            gh api --method POST "$REPOSITORY/$PULL_REQUEST/comments" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
+          fi

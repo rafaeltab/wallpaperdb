@@ -1,5 +1,10 @@
+import type { Effect } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ProfileOutcome } from '../src/capabilities/profile/index.js';
+import type {
+  ProfileOutcome,
+  Profiles,
+  ProfileUnavailable,
+} from '../src/capabilities/profile/index.js';
 import { controlledProfiles } from './helpers/profiles.js';
 import { capabilityTests } from './helpers/tags.js';
 
@@ -8,7 +13,10 @@ function accepted(result: ProfileOutcome) {
   return result.profile;
 }
 const principal = { profileId: 'owner' };
+const anonymous = { profileId: '' };
 const identity = (displayName: string | null) => ({ displayName, firstName: null, lastName: null });
+const pictured = { ...identity('Ada'), imageUrl: 'https://images.example/ada.png' };
+type Command = (profiles: Profiles) => Effect.Effect<ProfileOutcome, ProfileUnavailable>;
 const at = (date: string) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(date));
@@ -639,5 +647,399 @@ describe('Profiles capability', capabilityTests, () => {
     });
     expect(await test.ensure()).toEqual(adopted);
     expect(test.transitions.filter((t) => t.mutation.type === 'picture')).toHaveLength(1);
+  });
+  it.each([
+    'admin',
+    'api',
+    'asset',
+    'color-extractor',
+    'docs',
+    'documentation',
+    'gateway',
+    'graphql',
+    'health',
+    'help',
+    'ingestor',
+    'login',
+    'openapi',
+    'profile',
+    'profiles',
+    'ready',
+    'security',
+    'settings',
+    'sign-in',
+    'sign-up',
+    'sso-callback',
+    'support',
+    'tags',
+    'upload',
+    'user',
+    'variant-generator',
+    'wallpapers',
+  ])('refuses the reserved name %s as a Handle', async (handle) => {
+    const test = controlledProfiles();
+    await test.ensure();
+
+    expect(await test.run((p) => p.changeHandle(principal, handle, 1))).toMatchObject({
+      _tag: 'Rejected',
+      reason: 'invalid-handle',
+    });
+    expect(test.transitions.map((entry) => entry.mutation.type)).toEqual(['created']);
+  });
+  it.each([
+    ['minimum', 'abc'],
+    ['maximum', 'abcdefghij'],
+  ])('accepts a Handle of exactly the %s length', async (_, handle) => {
+    const test = controlledProfiles({ profileHandleMinLength: 3, profileHandleMaxLength: 10 });
+    await test.ensure();
+
+    expect(accepted(await test.run((p) => p.changeHandle(principal, handle, 1))).handle).toBe(
+      handle
+    );
+  });
+  it('takes back a retained alias as the Handle without scheduling it for expiry', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles({ profileRetainedAliasLimit: 1 });
+    const original = await test.ensure();
+    await test.run((p) => p.changeHandle(principal, 'grace', 1));
+    at('2030-01-08T12:00:00.000Z');
+
+    const restored = accepted(await test.run((p) => p.changeHandle(principal, original.handle, 2)));
+
+    expect(restored).toMatchObject({ handle: original.handle, version: 3 });
+    expect(restored.aliases).toEqual([
+      {
+        handle: 'grace',
+        claimGeneration: expect.any(Number),
+        createdAt: '2030-01-08T12:00:00.000Z',
+        expiresAt: null,
+      },
+    ]);
+    expect(test.transitions.at(-1)?.mutation).toEqual({
+      type: 'handle',
+      handle: original.handle,
+      scheduledAliases: [],
+    });
+  });
+  it('accepts a display name of exactly the maximum length', async () => {
+    const test = controlledProfiles({ profileDisplayNameMaxLength: 4 });
+    await test.ensure();
+
+    expect(
+      accepted(await test.run((p) => p.updateDetails(principal, { displayName: '雪雪雪雪' }, 1)))
+    ).toMatchObject({ displayName: '雪雪雪雪', version: 2 });
+  });
+  it('drops the space left when the bound cuts an initial display name between words', async () => {
+    const test = controlledProfiles({ profileDisplayNameMaxLength: 4 });
+
+    expect((await test.ensure('owner', identity('Ada Lovelace'))).displayName).toBe('Ada');
+  });
+  it('generates a Handle for a display name without Latin letters or digits', async () => {
+    const test = controlledProfiles();
+
+    const created = await test.ensure('owner', identity('雪'));
+
+    expect(created.displayName).toBe('雪');
+    expect(created.handle).toMatch(/^profile-\d+$/);
+  });
+  it('describes the picture upload limits of the policy to the owner', async () => {
+    const test = controlledProfiles({
+      profilePictureMaxBytes: 1000,
+      profilePictureMaxPixels: 2000,
+      profilePictureMaxDecodedBytes: 3000,
+    });
+
+    expect((await test.ensure()).pictureUploadLimits).toEqual({
+      maxBytes: 1000,
+      maxPixels: 2000,
+      maxDecodedBytes: 3000,
+    });
+  });
+  it.each<[string, Command]>([
+    ['ensure', (p) => p.ensure(anonymous)],
+    ['updateDetails', (p) => p.updateDetails(anonymous, { displayName: 'Mallory' }, 1)],
+    ['changeHandle', (p) => p.changeHandle(anonymous, 'mallory', 1)],
+    ['reactivateAlias', (p) => p.reactivateAlias(anonymous, 'ada', 1)],
+    ['scheduleAliasExpiry', (p) => p.scheduleAliasExpiry(anonymous, 'ada', 1)],
+    ['expireAliasImmediately', (p) => p.expireAliasImmediately(anonymous, 'ada', 1)],
+  ])(
+    'rejects %s from an unauthenticated principal without creating or changing a Profile',
+    async (_, command) => {
+      const test = controlledProfiles();
+      await test.ensure();
+
+      expect(await test.run(command)).toMatchObject({ _tag: 'Rejected', reason: 'unauthorized' });
+      expect(test.identityReads).toEqual(['owner']);
+      expect(test.creations).toHaveLength(1);
+      expect(test.transitions).toHaveLength(1);
+    }
+  );
+  it('rejects reactivating the current Handle', async () => {
+    const test = controlledProfiles();
+    const original = await test.ensure();
+
+    expect(await test.run((p) => p.reactivateAlias(principal, original.handle, 1))).toMatchObject({
+      _tag: 'Rejected',
+      reason: 'invalid-alias-command',
+    });
+    expect(test.transitions).toHaveLength(1);
+  });
+  it('rejects reactivating a Handle the owner never held', async () => {
+    const test = controlledProfiles();
+    const original = await test.ensure();
+
+    expect(await test.run((p) => p.reactivateAlias(principal, 'never-held', 1))).toMatchObject({
+      _tag: 'Rejected',
+      reason: 'ineligible-handle',
+    });
+    expect(await test.ensure()).toEqual(original);
+    expect(test.transitions).toHaveLength(1);
+  });
+  it('reactivates a released Handle while the only other alias is already scheduled to expire', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles({ profileRetainedAliasLimit: 1 });
+    const original = await test.ensure();
+    await test.run((p) => p.changeHandle(principal, 'first', 1));
+    await test.run((p) => p.scheduleAliasExpiry(principal, original.handle, 2));
+    await test.run((p) => p.expireAliasImmediately(principal, original.handle, 3));
+    at('2030-01-08T12:00:00.000Z');
+    const released = {
+      handle: original.handle,
+      eligibleUntil: '2030-01-31T12:00:00.000Z',
+    };
+
+    const full = accepted(await test.run((p) => p.changeHandle(principal, 'second', 4)));
+    expect(full.historicalHandles).toEqual([{ ...released, unavailableReason: 'alias-limit' }]);
+    const freed = accepted(await test.run((p) => p.scheduleAliasExpiry(principal, 'first', 5)));
+    expect(freed.historicalHandles).toContainEqual({ ...released, unavailableReason: null });
+    const reactivated = accepted(
+      await test.run((p) => p.reactivateAlias(principal, original.handle, 6))
+    );
+
+    expect(reactivated.aliases.map((alias) => [alias.handle, alias.expiresAt])).toEqual([
+      [original.handle, null],
+      ['first', '2030-01-09T12:00:00.000Z'],
+    ]);
+    expect(test.transitions.at(-1)?.mutation).toEqual({
+      type: 'reactivate',
+      handle: original.handle,
+      before: null,
+    });
+  });
+  it('records an immediate expiry with the claim it released and its scheduled deadline', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles();
+    const original = await test.ensure();
+    await test.run((p) => p.changeHandle(principal, 'current', 1));
+    const scheduled = accepted(
+      await test.run((p) => p.scheduleAliasExpiry(principal, original.handle, 2))
+    );
+
+    await test.run((p) => p.expireAliasImmediately(principal, original.handle, 3));
+
+    expect(test.transitions.at(-1)?.mutation).toEqual({
+      type: 'expire',
+      handle: original.handle,
+      claimGeneration: scheduled.aliases[0].claimGeneration,
+      before: '2030-01-02T12:00:00.000Z',
+      reason: 'immediate',
+    });
+  });
+  it('expires a scheduled alias at its deadline, not before and not twice', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles();
+    const original = await test.ensure();
+    await test.run((p) => p.changeHandle(principal, 'current', 1));
+    const scheduled = accepted(
+      await test.run((p) => p.scheduleAliasExpiry(principal, original.handle, 2))
+    );
+    const due = {
+      profileId: 'owner',
+      handle: original.handle,
+      claimGeneration: scheduled.aliases[0].claimGeneration,
+    };
+    const deadline = new Date('2030-01-02T12:00:00.000Z');
+
+    expect(await test.run((p) => p.expireDueAlias(due, new Date('2030-01-02T11:59:59.999Z')))).toBe(
+      false
+    );
+    expect(await test.ensure()).toEqual(scheduled);
+    expect(await test.run((p) => p.expireDueAlias(due, deadline))).toBe(true);
+    expect(test.transitions.at(-1)?.mutation).toEqual({
+      type: 'expire',
+      handle: original.handle,
+      claimGeneration: due.claimGeneration,
+      before: '2030-01-02T12:00:00.000Z',
+      reason: 'scheduled',
+    });
+    expect(await test.ensure()).toMatchObject({ aliases: [], version: 4 });
+    expect(await test.run((p) => p.expireDueAlias(due, deadline))).toBe(false);
+    expect(test.transitions.filter((t) => t.mutation.type === 'expire')).toHaveLength(1);
+  });
+  it('keeps a reactivated alias when the expiry of its earlier claim falls due', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles();
+    const original = await test.ensure();
+    await test.run((p) => p.changeHandle(principal, 'current', 1));
+    const earlier = accepted(
+      await test.run((p) => p.scheduleAliasExpiry(principal, original.handle, 2))
+    );
+    await test.run((p) => p.expireAliasImmediately(principal, original.handle, 3));
+    await test.run((p) => p.reactivateAlias(principal, original.handle, 4));
+    const rescheduled = accepted(
+      await test.run((p) => p.scheduleAliasExpiry(principal, original.handle, 5))
+    );
+
+    expect(
+      await test.run((p) =>
+        p.expireDueAlias(
+          {
+            profileId: 'owner',
+            handle: original.handle,
+            claimGeneration: earlier.aliases[0].claimGeneration,
+          },
+          new Date('2030-01-03T12:00:00.000Z')
+        )
+      )
+    ).toBe(false);
+    expect(await test.ensure()).toEqual(rescheduled);
+  });
+  it('starts a picture import when the identity has a picture', async () => {
+    const test = controlledProfiles();
+
+    expect((await test.ensure('owner', pictured)).pictureImportStatus).toBe('pending');
+    expect(test.creations).toEqual([expect.objectContaining({ imageUrl: pictured.imageUrl })]);
+  });
+  it('adopts an imported picture for the current import lease only', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles();
+    const created = await test.ensure('owner', pictured);
+    const expiresAt = new Date('2030-01-31T12:00:00.000Z');
+    test.stagePicture({ id: 'superseded-download', profileId: 'owner', expiresAt });
+    test.stagePicture({ id: 'current-download', profileId: 'owner', expiresAt });
+    test.claimImport('owner', 'superseded-lease');
+    test.claimImport('owner', 'current-lease');
+
+    expect(
+      await test.run((p) =>
+        p.adoptImportedPicture(
+          { profileId: 'owner', leaseToken: 'superseded-lease' },
+          'superseded-download'
+        )
+      )
+    ).toEqual({ _tag: 'Success', profile: created });
+    expect(test.transitions.map((entry) => entry.mutation.type)).toEqual(['created']);
+    expect(
+      await test.run((p) =>
+        p.adoptImportedPicture(
+          { profileId: 'owner', leaseToken: 'current-lease' },
+          'current-download'
+        )
+      )
+    ).toMatchObject({
+      _tag: 'Success',
+      profile: { pictureAssetId: 'current-download', pictureImportStatus: 'complete', version: 2 },
+    });
+    expect(test.transitions.at(-1)?.mutation).toEqual({
+      type: 'picture',
+      asset: { id: 'current-download', profileId: 'owner', state: 'staged', expiresAt },
+      source: 'clerk-import',
+    });
+  });
+  it('settles a pending picture import when the owner removes the picture first', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles();
+    await test.ensure('owner', pictured);
+
+    const removed = accepted(await test.run((p) => p.adoptPicture(principal, null, 1)));
+
+    expect(removed).toMatchObject({
+      pictureAssetId: null,
+      pictureImportStatus: 'complete',
+      version: 2,
+    });
+    expect(accepted(await test.run((p) => p.adoptPicture(principal, null, 2)))).toEqual(removed);
+    expect(test.transitions.map((entry) => entry.mutation)).toEqual([
+      expect.objectContaining({ type: 'created' }),
+      { type: 'picture', asset: null, source: 'remove' },
+    ]);
+  });
+  it('records an adopted staged picture as an owner upload', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles();
+    await test.ensure();
+    const expiresAt = new Date('2030-01-31T12:00:00.000Z');
+    test.stagePicture({ id: 'portrait', profileId: 'owner', expiresAt });
+
+    await test.run((p) => p.adoptPicture(principal, 'portrait', 1));
+
+    expect(test.transitions.at(-1)?.mutation).toEqual({
+      type: 'picture',
+      asset: { id: 'portrait', profileId: 'owner', state: 'staged', expiresAt },
+      source: 'upload',
+    });
+  });
+  it('keeps a repeated adoption of the current picture unchanged while a new attachment is pending', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles();
+    await test.ensure();
+    test.stagePicture({
+      id: 'portrait',
+      profileId: 'owner',
+      expiresAt: new Date('2030-01-31T12:00:00.000Z'),
+    });
+    const adopted = accepted(await test.run((p) => p.adoptPicture(principal, 'portrait', 1)));
+    test.beginAttachment('owner');
+
+    expect(await test.run((p) => p.adoptPicture(principal, 'portrait', 2))).toEqual({
+      _tag: 'Success',
+      profile: adopted,
+    });
+    expect(test.transitions.filter((t) => t.mutation.type === 'picture')).toHaveLength(1);
+  });
+  it('rejects a picture that was never staged', async () => {
+    const test = controlledProfiles();
+    const original = await test.ensure();
+
+    expect(await test.run((p) => p.adoptPicture(principal, 'never-staged', 1))).toMatchObject({
+      _tag: 'Rejected',
+      reason: 'picture-unavailable',
+    });
+    expect(await test.ensure()).toEqual(original);
+  });
+  it('rejects a picture staged for another Profile and leaves it for its owner', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles();
+    await test.ensure();
+    await test.ensure('other');
+    test.stagePicture({
+      id: 'theirs',
+      profileId: 'other',
+      expiresAt: new Date('2030-01-31T12:00:00.000Z'),
+    });
+
+    expect(await test.run((p) => p.adoptPicture(principal, 'theirs', 1))).toMatchObject({
+      _tag: 'Rejected',
+      reason: 'picture-unavailable',
+    });
+    expect(
+      accepted(await test.run((p) => p.adoptPicture({ profileId: 'other' }, 'theirs', 1)))
+    ).toMatchObject({ id: 'other', pictureAssetId: 'theirs', version: 2 });
+  });
+  it('rejects a picture the owner has already replaced', async () => {
+    at('2030-01-01T12:00:00.000Z');
+    const test = controlledProfiles();
+    await test.ensure();
+    const expiresAt = new Date('2030-01-31T12:00:00.000Z');
+    test.stagePicture({ id: 'replaced', profileId: 'owner', expiresAt });
+    test.stagePicture({ id: 'replacement', profileId: 'owner', expiresAt });
+    await test.run((p) => p.adoptPicture(principal, 'replaced', 1));
+    const current = accepted(await test.run((p) => p.adoptPicture(principal, 'replacement', 2)));
+
+    expect(await test.run((p) => p.adoptPicture(principal, 'replaced', 3))).toMatchObject({
+      _tag: 'Rejected',
+      reason: 'picture-unavailable',
+    });
+    expect(await test.ensure()).toEqual(current);
   });
 });

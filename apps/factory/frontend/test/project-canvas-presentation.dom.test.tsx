@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fakeV2Server, type FactoryV2Snapshot } from '../../src/http/index.js';
 import { Canvas } from '../src/canvas/canvas.js';
+import { componentTests } from '../../test/helpers/tags.js';
 
 beforeEach(() => vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null));
 afterEach(() => {
@@ -17,6 +18,7 @@ it.each([
   { locked: true, titleMode: 'expand' },
 ] as const)(
   'keeps unrelated Project item presentation unchanged during hover/focus: $locked/$titleMode',
+  componentTests,
   async ({ locked, titleMode }) => {
     const app = fakeV2Server({ epoch: 'presentation-isolation' });
     const seed = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();

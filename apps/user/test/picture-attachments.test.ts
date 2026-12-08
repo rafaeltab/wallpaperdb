@@ -414,7 +414,7 @@ describe('Initial picture attachment', capabilityTests, () => {
     expect(c.profile().pictureAssetId).toBeNull();
   });
 });
-describe('Source expectation', () => {
+describe('Source expectation', capabilityTests, () => {
   const expectSource = (
     c: ReturnType<typeof controlled>,
     id: string,

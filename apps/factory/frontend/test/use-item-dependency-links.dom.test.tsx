@@ -6,6 +6,7 @@ import type {
   ItemDependencyLinkInput,
 } from '../src/canvas/item-dependency-links.js';
 import type { ItemDependencyLinkExecutor } from '../src/canvas/item-dependency-link-executor.js';
+import { functionalDetailTests } from '../../test/helpers/tags.js';
 
 afterEach(cleanup);
 const input: ItemDependencyLinkInput = { nodes: [], edges: [], width: 100, height: 100 };
@@ -57,50 +58,59 @@ const link: ItemDependencyLink = {
   failed: false,
 };
 
-it('publishes completed link batches before the final result and ignores obsolete progress', async () => {
-  const worker = controlled();
-  const { result, rerender } = renderHook(
-    ({ value }) => useItemDependencyLinks(value, worker.create),
-    { initialProps: { value: linked } }
-  );
-  await act(async () => worker.requests[0].progress?.([link]));
-  expect(result.current.links).toEqual([link]);
-  expect(result.current.pending).toBe(true);
-  rerender({ value: { ...linked, edges: [] } });
-  expect(result.current.links).toEqual([]);
-  await act(async () => worker.requests[0].progress?.([link]));
-  expect(result.current.links).toEqual([]);
-  await act(async () => worker.requests[1].resolve([]));
-  await act(async () => worker.requests[0].resolve([link]));
-  expect(result.current.links).toEqual([]);
-  expect(result.current.pending).toBe(false);
-});
+it(
+  'publishes completed link batches before the final result and ignores obsolete progress',
+  functionalDetailTests,
+  async () => {
+    const worker = controlled();
+    const { result, rerender } = renderHook(
+      ({ value }) => useItemDependencyLinks(value, worker.create),
+      { initialProps: { value: linked } }
+    );
+    await act(async () => worker.requests[0].progress?.([link]));
+    expect(result.current.links).toEqual([link]);
+    expect(result.current.pending).toBe(true);
+    rerender({ value: { ...linked, edges: [] } });
+    expect(result.current.links).toEqual([]);
+    await act(async () => worker.requests[0].progress?.([link]));
+    expect(result.current.links).toEqual([]);
+    await act(async () => worker.requests[1].resolve([]));
+    await act(async () => worker.requests[0].resolve([link]));
+    expect(result.current.links).toEqual([]);
+    expect(result.current.pending).toBe(false);
+  }
+);
 
-it('retains an unchanged visible link while unrelated geometry is pending, including equal worker results', async () => {
-  const worker = controlled();
-  const { result, rerender } = renderHook(
-    ({ value }) => useItemDependencyLinks(value, worker.create),
-    { initialProps: { value: linked } }
-  );
-  await act(async () => worker.requests[0].resolve([link]));
-  const before = result.current.links[0];
-  rerender({
-    value: {
-      ...linked,
-      nodes: linked.nodes.map((node) => (node.id === 3 ? { ...node, y: 550 } : node)),
-    },
-  });
-  expect(result.current.links[0]).toBe(before);
-  expect(result.current.pending).toBe(true);
-  await act(async () => worker.requests[1].progress?.([structuredClone(link)]));
-  expect(result.current.links[0]).toBe(before);
-  await act(async () => worker.requests[1].resolve([structuredClone(link)]));
-  expect(result.current.links[0]).toBe(before);
-  expect(result.current.pending).toBe(false);
-});
+it(
+  'retains an unchanged visible link while unrelated geometry is pending, including equal worker results',
+  functionalDetailTests,
+  async () => {
+    const worker = controlled();
+    const { result, rerender } = renderHook(
+      ({ value }) => useItemDependencyLinks(value, worker.create),
+      { initialProps: { value: linked } }
+    );
+    await act(async () => worker.requests[0].resolve([link]));
+    const before = result.current.links[0];
+    rerender({
+      value: {
+        ...linked,
+        nodes: linked.nodes.map((node) => (node.id === 3 ? { ...node, y: 550 } : node)),
+      },
+    });
+    expect(result.current.links[0]).toBe(before);
+    expect(result.current.pending).toBe(true);
+    await act(async () => worker.requests[1].progress?.([structuredClone(link)]));
+    expect(result.current.links[0]).toBe(before);
+    await act(async () => worker.requests[1].resolve([structuredClone(link)]));
+    expect(result.current.links[0]).toBe(before);
+    expect(result.current.pending).toBe(false);
+  }
+);
 
 it.each(['endpoint', 'obstacle', 'terminal fan', 'dependency'] as const)(
   'immediately hides an old link when its %s changes',
+  functionalDetailTests,
   async (change) => {
     const worker = controlled();
     const { result, rerender } = renderHook(
@@ -133,67 +143,83 @@ it.each(['endpoint', 'obstacle', 'terminal fan', 'dependency'] as const)(
   }
 );
 
-it('publishes only the latest Project canvas generation even if older calculations finish later', async () => {
-  const worker = controlled();
-  const { result, rerender } = renderHook(
-    ({ value }) => useItemDependencyLinks(value, worker.create),
-    { initialProps: { value: input } }
-  );
-  const next = { ...input, width: 200 };
-  rerender({ value: next });
-  await act(async () => {
-    worker.requests[1].resolve([]);
-  });
-  expect(result.current.input).toBe(next);
-  await act(async () => {
-    worker.requests[0].resolve([]);
-  });
-  expect(result.current.input).toBe(next);
-  expect(result.current.pending).toBe(false);
-});
+it(
+  'publishes only the latest Project canvas generation even if older calculations finish later',
+  functionalDetailTests,
+  async () => {
+    const worker = controlled();
+    const { result, rerender } = renderHook(
+      ({ value }) => useItemDependencyLinks(value, worker.create),
+      { initialProps: { value: input } }
+    );
+    const next = { ...input, width: 200 };
+    rerender({ value: next });
+    await act(async () => {
+      worker.requests[1].resolve([]);
+    });
+    expect(result.current.input).toBe(next);
+    await act(async () => {
+      worker.requests[0].resolve([]);
+    });
+    expect(result.current.input).toBe(next);
+    expect(result.current.pending).toBe(false);
+  }
+);
 
-it('retains the completed geometry with its links while a replacement is pending or fails', async () => {
-  const worker = controlled();
-  const { result, rerender } = renderHook(
-    ({ value }) => useItemDependencyLinks(value, worker.create),
-    { initialProps: { value: input } }
-  );
-  await act(async () => {
-    worker.requests[0].resolve([]);
-  });
-  rerender({ value: { ...input, width: 200 } });
-  expect(result.current.input).toBe(input);
-  expect(result.current.pending).toBe(true);
-  await act(async () => {
-    worker.requests[1].reject(new Error('Unavailable'));
-  });
-  expect(result.current.input).toBe(input);
-  expect(result.current.error?.message).toBe('Unavailable');
-  expect(result.current.pending).toBe(false);
-});
+it(
+  'retains the completed geometry with its links while a replacement is pending or fails',
+  functionalDetailTests,
+  async () => {
+    const worker = controlled();
+    const { result, rerender } = renderHook(
+      ({ value }) => useItemDependencyLinks(value, worker.create),
+      { initialProps: { value: input } }
+    );
+    await act(async () => {
+      worker.requests[0].resolve([]);
+    });
+    rerender({ value: { ...input, width: 200 } });
+    expect(result.current.input).toBe(input);
+    expect(result.current.pending).toBe(true);
+    await act(async () => {
+      worker.requests[1].reject(new Error('Unavailable'));
+    });
+    expect(result.current.input).toBe(input);
+    expect(result.current.error?.message).toBe('Unavailable');
+    expect(result.current.pending).toBe(false);
+  }
+);
 
-it('disposes worker ownership and ignores late results after unmount', async () => {
-  const worker = controlled();
-  const { result, unmount } = renderHook(() => useItemDependencyLinks(input, worker.create));
-  unmount();
-  await act(async () => {
-    worker.requests[0].resolve([]);
-  });
-  expect(worker.disposed()).toBe(true);
-  expect(result.current.input).toBeUndefined();
-});
+it(
+  'disposes worker ownership and ignores late results after unmount',
+  functionalDetailTests,
+  async () => {
+    const worker = controlled();
+    const { result, unmount } = renderHook(() => useItemDependencyLinks(input, worker.create));
+    unmount();
+    await act(async () => {
+      worker.requests[0].resolve([]);
+    });
+    expect(worker.disposed()).toBe(true);
+    expect(result.current.input).toBeUndefined();
+  }
+);
 
-it('reports unavailable worker support without performing routing on the main thread', () => {
-  const unavailable = () => {
-    throw new Error('Worker unavailable');
-  };
-  const { result, rerender } = renderHook(
-    ({ value }) => useItemDependencyLinks(value, unavailable),
-    { initialProps: { value: input } }
-  );
-  expect(result.current.error?.message).toBe('Worker unavailable');
-  expect(result.current.links).toEqual([]);
-  rerender({ value: { ...input, width: 200 } });
-  expect(result.current.error?.message).toBe('Worker unavailable');
-  expect(result.current.pending).toBe(false);
-});
+it(
+  'reports unavailable worker support without performing routing on the main thread',
+  functionalDetailTests,
+  () => {
+    const unavailable = () => {
+      throw new Error('Worker unavailable');
+    };
+    const { result, rerender } = renderHook(
+      ({ value }) => useItemDependencyLinks(value, unavailable),
+      { initialProps: { value: input } }
+    );
+    expect(result.current.error?.message).toBe('Worker unavailable');
+    expect(result.current.links).toEqual([]);
+    rerender({ value: { ...input, width: 200 } });
+    expect(result.current.error?.message).toBe('Worker unavailable');
+    expect(result.current.pending).toBe(false);
+  }
+);

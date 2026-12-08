@@ -1,6 +1,12 @@
 import { type ProjectionContext, gh, local, reason, repositoryId } from './context.js';
 import type { PullObservation } from '../observe/index.js';
-import type { CheckSummary, EvidenceComparison, PullRequest, Readiness } from './model.js';
+import type {
+  CheckSummary,
+  EvidenceComparison,
+  PullRequest,
+  Readiness,
+  ReviewSummary,
+} from './model.js';
 import { entity, pullId, unknown } from './values.js';
 type ItemFact = ReturnType<ProjectionContext['itemFact']>;
 type CheckRuns = NonNullable<PullObservation['checkRuns']>;
@@ -120,14 +126,7 @@ function pullReviews(
   if (!pull.reviewers) return unknown(gh, 'Reviewers not observed.');
   return fact({
     comparison,
-    state:
-      pull.review === 'APPROVED'
-        ? 'approved'
-        : pull.review === 'CHANGES_REQUESTED'
-          ? 'changes-requested'
-          : pull.review === 'REVIEW_REQUIRED'
-            ? 'required'
-            : 'unknown',
+    state: reviewDecision(pull, pull.reviewers),
     complete: pull.reviewersComplete ?? false,
     reviewers: pull.reviewers.map((reviewer) => ({
       userId: addUser(reviewer.user),
@@ -136,6 +135,24 @@ function pullReviews(
       reviewedHeadOid: reviewer.head,
     })),
   });
+}
+
+function reviewDecision(
+  pull: PullObservation,
+  reviewers: NonNullable<PullObservation['reviewers']>
+): ReviewSummary['state'] {
+  if (pull.review === 'APPROVED') return 'approved';
+  if (pull.review === 'CHANGES_REQUESTED') return 'changes-requested';
+  if (pull.review === 'REVIEW_REQUIRED') return 'required';
+  // GitHub gave no decision for this head. A complete reviewer list explains why.
+  if (!pull.reviewersComplete) return 'unknown';
+  const deciding = reviewers.filter((reviewer) =>
+    ['approved', 'changes-requested'].includes(reviewer.state)
+  );
+  if (!deciding.length) return 'none';
+  return deciding.every((reviewer) => reviewer.state === 'approved' && reviewer.head !== pull.head)
+    ? 'outdated'
+    : 'unknown';
 }
 
 function checkStatus(

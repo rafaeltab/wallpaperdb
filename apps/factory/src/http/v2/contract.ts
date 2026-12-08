@@ -121,7 +121,11 @@ export interface CheckSummary {
 }
 export interface ReviewSummary {
   readonly comparison: EvidenceComparison;
-  readonly state: 'approved' | 'changes-requested' | 'required' | 'unknown';
+  /**
+   * `none` is no decision and no deciding review; `outdated` is an approval of an
+   * earlier head only. `unknown` remains for a decision the reviews do not explain.
+   */
+  readonly state: 'approved' | 'changes-requested' | 'required' | 'none' | 'outdated' | 'unknown';
   readonly complete: boolean;
   readonly reviewers: readonly {
     readonly userId: UserId;

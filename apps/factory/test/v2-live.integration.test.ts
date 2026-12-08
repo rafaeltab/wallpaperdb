@@ -4160,6 +4160,55 @@ it('states why a pull request the factory never verified is not ready', async ()
   ]);
 });
 
+it('explains a pull request without a review decision from its complete reviewer list', async () => {
+  const { pullObservation } = await import('./fixtures/v2.js');
+  const user = { id: 'U1', login: 'reviewer', name: null, avatarUrl: null, url: 'https://u' };
+  const review = (state: 'approved' | 'changes-requested' | 'commented', head: string) => ({
+    user,
+    state,
+    submittedAt: '2026-11-06T12:00:00Z',
+    head,
+  });
+  const current = 'a'.repeat(40);
+  const earlier = 'c'.repeat(40);
+  const reviewers = [
+    [],
+    [review('commented', current)],
+    [review('approved', earlier)],
+    [review('approved', earlier), review('changes-requested', earlier)],
+  ];
+  const board = await liveBoard({
+    scopeId: 'review-decision',
+    initial: {
+      ...initial,
+      observations: {
+        state: 'current',
+        stale: false,
+        observedAt: 2000,
+        facts: {
+          issues: [],
+          pullRequests: [
+            ...reviewers.map((list, index) =>
+              pullObservation(30 + index, { reviewers: list, reviewersComplete: true })
+            ),
+            pullObservation(34, { reviewers: [], reviewersComplete: false }),
+          ],
+        },
+      },
+    },
+  });
+  const pulls = board.snapshot().entities.pullRequests;
+  expect(
+    [30, 31, 32, 33, 34].map((number) => pulls[`pr:rafaeltab/wallpaperdb/${number}`]?.reviews)
+  ).toMatchObject([
+    { value: { state: 'none' } },
+    { value: { state: 'none' } },
+    { value: { state: 'outdated' } },
+    { value: { state: 'unknown' } },
+    { value: { state: 'unknown' } },
+  ]);
+});
+
 it('keeps shared replay history coherent when a second producer has a stale local revision', async () => {
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

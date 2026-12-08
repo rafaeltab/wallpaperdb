@@ -1296,8 +1296,14 @@ it(
   }
 );
 
+/** Each contract case starts from a fresh Asset with no persisted Source state. */
+const removeContractAsset = async () => {
+  await pool.query(`DELETE FROM asset_source_state WHERE asset_id = 'asset_contract'`);
+  await pool.query(`DELETE FROM owned_assets WHERE id = 'asset_contract'`);
+};
 sourceStoreContract(drivenAdapterIntegrationTests, async () => {
   await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1'));
+  await removeContractAsset();
   await pool.query(
     `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject) VALUES ('asset_contract', 'wallpaper', 'wallpaper', 'clerk', 'owner')`
   );
@@ -1315,7 +1321,7 @@ sourceStoreContract(drivenAdapterIntegrationTests, async () => {
       Effect.runPromise(activateLifecycle(container.getConnectionUri(), revision)),
     close: async () => {
       await runtime.dispose();
-      await pool.query(`DELETE FROM owned_assets WHERE id = 'asset_contract'`);
+      await removeContractAsset();
       await Effect.runPromise(activateLifecycle(container.getConnectionUri(), 'revision-1'));
     },
   };

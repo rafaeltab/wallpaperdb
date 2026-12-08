@@ -7,8 +7,9 @@ export function coverageFor(
   permissions?: PermissionReport
 ): Coverage {
   const providerAvailable = facts !== undefined;
+  const historical = historicalReferences(facts);
   const unresolvedIssueIds = Object.values(issues)
-    .filter((issue) => issue.metadata.state === 'unknown')
+    .filter((issue) => issue.metadata.state === 'unknown' && !historical.has(issue.number))
     .map((issue) => issue.id);
   const reasons: Coverage['reasons'][number][] = [];
   if (!providerAvailable)
@@ -45,4 +46,20 @@ function unavailableDataReasons(
       message: 'Pull request data is unavailable.',
     });
   return reasons;
+}
+
+/**
+ * Issues named only by merged or closed pull requests. The collector resolves issues
+ * for open work alone, so their absence is a choice and hides nothing current.
+ */
+function historicalReferences(facts?: Facts) {
+  const references = (open: boolean) =>
+    (facts?.pullRequests ?? [])
+      .filter((pull) => (pull.state === 'OPEN') === open)
+      .flatMap((pull) => [...pull.linkedIssues, ...pull.crossReferencedIssues]);
+  const current = new Set([
+    ...references(true),
+    ...(facts?.issues ?? []).flatMap((issue) => [...issue.blockers, ...issue.parents]),
+  ]);
+  return new Set(references(false).filter((issue) => !current.has(issue)));
 }

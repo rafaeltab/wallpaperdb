@@ -235,8 +235,14 @@ export async function createHttpApp<E, EAuthor = never, ESource = never, EInspec
           ? [/^https?:\/\/localhost:\d+$/, /^https?:\/\/127\.0\.0\.1:\d+$/]
           : false,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Correlation-ID'],
-      exposedHeaders: ['ETag', 'Content-Disposition'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'Idempotency-Key',
+        'X-Correlation-ID',
+        'If-None-Match',
+      ],
+      exposedHeaders: ['ETag', 'Content-Disposition', 'Retry-After'],
       credentials: true,
     });
     await registerOpenAPI(app, {

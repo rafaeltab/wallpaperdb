@@ -693,8 +693,9 @@ export function sourcesLayer(configuration: {
           const startedAt = yield* Clock.currentTimeMillis;
           const decision = yield* store.transact(assetId, null, (state) => {
             const decision = decideRendition(state, request, read.ifNoneMatch);
+            // Public delivery only reads; a null state keeps it off the persistence path.
             return {
-              state,
+              state: null,
               result: decision,
               ...(read.bytes && decision.kind === 'representation'
                 ? {

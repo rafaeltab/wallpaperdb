@@ -245,12 +245,16 @@ const scheduleSchema = z
         scope: z.string().optional(),
         modelAttemptId: z.string().optional(),
         // Retired cycle selections are discarded; their cycle replans as accepted.
+        // A recorded scope covered the selection, so only an empty selection keeps it.
         selected: z.unknown().optional(),
         bases: z.unknown().optional(),
       })
       .strict()
       .transform(({ selected, bases: _bases, ...cycle }) =>
-        selected !== undefined && cycle.scope === undefined ? { ...cycle, scope: '' } : cycle
+        selected === undefined ||
+        (Array.isArray(selected) && !selected.length && cycle.scope !== undefined)
+          ? cycle
+          : { ...cycle, scope: '' }
       )
       .optional(),
     resuming: z

@@ -33,6 +33,34 @@ it(
 );
 
 it(
+  'discards the recorded scope of a cycle that selected work before the cutover',
+  functionalDetailTests,
+  () => {
+    const decoded = scheduleSchema.parse({
+      ...controls,
+      cycle: {
+        requestId: 'pre-cutover',
+        startedAt: 1,
+        concurrency: 2,
+        allowance: 3,
+        selected: [{ issue: 5, reason: 'Join implicitly', includeCodeFromIssues: [3] }],
+        bases: [{ issue: 5, base }],
+        scope: 'legacy-scope',
+        modelAttemptId: 'attempt',
+      },
+    });
+    expect(decoded.cycle).toEqual({
+      requestId: 'pre-cutover',
+      startedAt: 1,
+      concurrency: 2,
+      allowance: 3,
+      scope: '',
+      modelAttemptId: 'attempt',
+    });
+  }
+);
+
+it(
   'keeps the scope of an accepted cycle that recorded an empty selection',
   functionalDetailTests,
   () => {

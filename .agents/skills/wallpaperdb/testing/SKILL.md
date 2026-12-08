@@ -20,7 +20,7 @@ Use `make help` to discover commands. To run a focused test, use `make test-focu
 
 ## Surviving mutants
 
-`make test-mutation PACKAGE=<service>` mutates the service's capability code, evaluates it with the capability tests, and writes `reports/mutation/mutation.json` in that workspace. The report follows the [mutation testing report schema](https://github.com/stryker-mutator/mutation-testing-elements/tree/master/packages/report-schema): work from surviving and uncovered mutants (status `Survived` or `NoCoverage`), using each one's file, location and replacement.
+`make test-mutation PACKAGE=<service>` mutates the service's capability code, evaluates it with the capability tests, and writes `reports/mutation/mutation.json` in that workspace. `make mutation-report PACKAGE=<service>` then lists the mutants no capability test detects, surviving and uncovered alike, each with its line, original code and replacement. The JSON report follows the [mutation testing report schema](https://github.com/stryker-mutator/mutation-testing-elements/tree/master/packages/report-schema) and also names the tests that cover each mutant.
 
 A mutant deserves a test when a realistic scenario through the capability's driving port, with controlled adapters, detects it by asserting logic rather than message wording: an outcome, a decision or a declared driven-port effect. Write that scenario as a [capability test](../../../../docs/coding-standards/application-and-domain.md#testing) that is worth keeping without mutation testing, then rerun to confirm the mutant is killed. Tag it with `capabilityTests` from the service's `test/helpers/tags.ts`: only test files that mention that tag take part.
 

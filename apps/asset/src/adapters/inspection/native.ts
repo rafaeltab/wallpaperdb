@@ -79,7 +79,9 @@ export function supplementaryInspectorLayer(options: Options) {
                     child.exited,
                   ]);
                   if (code !== 0 || signal.aborted || size > maxOutputBytes)
-                    throw new Error('Supplementary inspection did not finish');
+                    throw new Error('Supplementary inspection did not finish', {
+                      cause: { code, aborted: signal.aborted, oversize: size > maxOutputBytes },
+                    });
                   return outcomeSchema.parse(JSON.parse(Buffer.concat(output).toString('utf8')));
                 } finally {
                   signal.removeEventListener('abort', child.kill);
@@ -123,6 +125,13 @@ export function supplementaryInspectorLayer(options: Options) {
                 orElse: () =>
                   Effect.fail(failure('inspect-supplementary')(new Error('Deadline elapsed'))),
               }),
+              Effect.tapError((error) =>
+                Effect.logWarning('Supplementary inspection failed', {
+                  sourceId: work.sourceId,
+                  operation: error.operation,
+                  cause: error.cause,
+                })
+              ),
               Effect.withSpan('asset.inspection.inspect-supplementary')
             );
             return yield* reserved ? inspection : reserve(inspection);

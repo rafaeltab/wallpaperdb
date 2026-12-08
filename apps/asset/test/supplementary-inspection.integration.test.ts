@@ -243,12 +243,16 @@ describe('native supplementary inspection', () => {
         .jpeg()
         .toBuffer();
       const changed = await work('changed', jpeg, 'image/jpeg', { digest: 'f'.repeat(64) });
-      const exit = await r.runPromiseExit(
+      const failure = await r.runPromise(
         Effect.gen(function* () {
           return yield* (yield* SupplementaryInspector).inspect(changed);
-        })
+        }).pipe(Effect.flip)
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      // The failure keeps why the child did not finish.
+      expect(failure.operation).toBe('inspect-supplementary');
+      expect(failure.cause).toMatchObject({
+        cause: { code: 2, aborted: false, oversize: false },
+      });
       const missing = await r.runPromiseExit(
         Effect.gen(function* () {
           return yield* (yield* SupplementaryInspector).inspect({

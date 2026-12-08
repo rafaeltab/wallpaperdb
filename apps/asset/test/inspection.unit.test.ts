@@ -1,4 +1,5 @@
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Clock, Effect, Layer, ManagedRuntime } from 'effect';
+import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
 import {
   Inspection,
@@ -237,27 +238,19 @@ describe('byte-free Default metadata', () => {
   ) => asset([{ sourceId: 'source_1', facts, inspection }], '2');
 
   it('reports pending inspection with a bounded truthful retry hint', async () => {
-    const soon = Date.now() + 9_200;
-    expect(
-      await harness(only({ status: 'pending', retryAt: soon, facts: null })).run((i) =>
-        i.metadata('asset_1')
-      )
-    ).toEqual({ kind: 'pending', retryAfterSeconds: 10 });
-    const overdue = Date.now() - 60_000;
-    expect(
-      await harness(only({ status: 'pending', retryAt: overdue, facts: null })).run((i) =>
-        i.metadata('asset_1')
-      )
-    ).toEqual({ kind: 'pending', retryAfterSeconds: 1 });
-    const distant = Date.now() + 3_600_000;
-    expect(
-      await harness(only({ status: 'pending', retryAt: distant, facts: null })).run((i) =>
-        i.metadata('asset_1')
-      )
-    ).toEqual({ kind: 'pending', retryAfterSeconds: 30 });
-    expect(
-      await harness(only({ status: 'pending', facts: null })).run((i) => i.metadata('asset_1'))
-    ).toEqual({ kind: 'pending', retryAfterSeconds: 1 });
+    const now = 1_000_000;
+    const clock = await ManagedRuntime.make(TestClock.layer()).runPromise(
+      TestClock.setTime(now).pipe(Effect.andThen(Clock.Clock))
+    );
+    const pending = (retryAt?: number) =>
+      harness(
+        only({ status: 'pending', ...(retryAt === undefined ? {} : { retryAt }), facts: null })
+      ).run((i) => i.metadata('asset_1').pipe(Effect.provideService(Clock.Clock, clock)));
+    expect(await pending(now + 9_200)).toEqual({ kind: 'pending', retryAfterSeconds: 10 });
+    expect(await pending(now + 9_000)).toEqual({ kind: 'pending', retryAfterSeconds: 9 });
+    expect(await pending(now - 60_000)).toEqual({ kind: 'pending', retryAfterSeconds: 1 });
+    expect(await pending(now + 3_600_000)).toEqual({ kind: 'pending', retryAfterSeconds: 30 });
+    expect(await pending()).toEqual({ kind: 'pending', retryAfterSeconds: 1 });
   });
 
   it('distinguishes terminal uninspectable Sources from exhausted technical inspection', async () => {

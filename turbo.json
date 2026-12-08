@@ -214,6 +214,19 @@
                 "^build"
             ]
         },
+        "test:mutation": {
+            "cache": true,
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "$TURBO_ROOT$/packages/mutation-testing/src/**"
+            ],
+            "outputs": [
+                "reports/mutation/**"
+            ],
+            "dependsOn": [
+                "^build"
+            ]
+        },
         "test:integration": {
             "cache": true,
             "inputs": [
@@ -315,7 +328,8 @@
                 "test/integration/**",
                 "vitest.integration.config.ts",
                 "$TURBO_ROOT$/packages/crap-typescript-core/src/**",
-                "$TURBO_ROOT$/packages/crap-typescript-core/package.json"
+                "$TURBO_ROOT$/packages/crap-typescript-core/package.json",
+                "$TURBO_ROOT$/packages/mutation-testing/src/**"
             ],
             "outputs": []
         },

@@ -1,0 +1,30 @@
+{
+	"name": "@wallpaperdb/mutation-testing",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"exports": {
+		"./stryker": "./src/stryker.ts",
+		"./vitest": "./src/vitest.ts"
+	},
+	"bin": {
+		"wallpaperdb-mutation-compile": "./src/compile.ts"
+	},
+	"scripts": {
+		"format": "biome format --write .",
+		"format:check": "biome format .",
+		"lint": "biome lint --error-on-warnings .",
+		"lint:fix": "biome lint --write .",
+		"check-types": "tsc --noEmit"
+	},
+	"dependencies": {
+		"esbuild": "^0.25.12"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.2",
+		"@stryker-mutator/api": "10.1.1",
+		"@types/node": "^22.10.2",
+		"typescript": "^5.7.2",
+		"vitest": "5.0.2"
+	}
+}

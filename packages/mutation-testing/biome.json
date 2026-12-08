@@ -1,0 +1,10 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.2/schema.json",
+	"linter": {
+		"rules": {
+			"preset": "recommended"
+		}
+	},
+	"root": false,
+	"extends": "//"
+}

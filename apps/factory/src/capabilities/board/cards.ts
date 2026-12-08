@@ -116,7 +116,7 @@ function writeCard(
       active: cardActive(code, jobs, maintenance),
       since: null,
     },
-    attention: attention(code, managed || jobs.length > 0 || maintenance.length > 0),
+    attention: attention(code, managed),
     jobIds: jobs.map((job) => job.id),
     maintenanceIds: maintenance.map((work) => work.id),
     threadIds: cardThreadIds(context, subject, pid, jobs, maintenance),

@@ -143,7 +143,7 @@ export function attention(code: StatusCode, managed = false): Attention {
         reasons: [
           {
             code: 'conflict',
-            message: 'Resolve the merge conflict or plan a rebase; no worker is resolving it.',
+            message: 'Resolve the merge conflict or plan a rebase.',
             actionIds: [],
           },
         ],

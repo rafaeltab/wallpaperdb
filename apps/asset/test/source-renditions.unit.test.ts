@@ -355,6 +355,28 @@ describe('Sources.deliver', () => {
         { w: '256', gamut: 'inherit' },
         'b',
       ],
+      [
+        'the stable identity among equally small Sources',
+        [
+          source('default'),
+          source('z', { width: 256, height: 256 }),
+          source('y', { width: 256, height: 256 }),
+        ],
+        { w: '256', gamut: 'inherit' },
+        'y',
+      ],
+      [
+        'the Default among equally small Sources',
+        [source('z', { width: 256, height: 256 }), source('a', { width: 256, height: 256 })],
+        { w: '256', gamut: 'inherit' },
+        'z',
+      ],
+      [
+        'the stable identity among equally large inherited Sources',
+        [large, source('q', { width: 300, height: 300 }), source('p', { width: 300, height: 300 })],
+        { format: 'webp', gamut: 'inherit' },
+        'p',
+      ],
     ])('selects %s', async (_name, sources, query, expected) => {
       expect(await selected(sources, query)).toBe(expected);
     });
@@ -414,6 +436,7 @@ describe('Sources.deliver', () => {
         [source('default', { mimeType: 'image/jpeg', model: 'sdr-jpeg' })],
         { fit: 'contain', padding: 'transparent' },
       ],
+      ['an unrecognized encoding', [source('default', { mimeType: 'image/tiff' })], {}],
     ])('rejects %s as unsupported', async (_name, sources, query) => {
       expect(await selected(sources, query)).toBe('unsupported');
     });

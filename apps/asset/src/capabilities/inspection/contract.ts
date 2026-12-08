@@ -74,7 +74,15 @@ export interface InspectionStorePort {
    * exponential backoff capped at 30 seconds, which is also its `retryAt`, and quarantines
    * once `maxAttempts` is spent. A withdrawn Source becomes obsolete and is never alerted. */
   readonly failed: (work: InspectionWork) => Effect.Effect<void, InspectionFailure>;
-  readonly pendingAlerts: () => Effect.Effect<readonly InspectionAlert[], InspectionFailure>;
+  /** Unnotified quarantines of active Sources for the given applications, oldest first.
+   * Quarantines of withdrawn Sources become obsolete instead. `unroutable` counts unnotified
+   * quarantines whose application is not among them, which never hold back routable ones. */
+  readonly pendingAlerts: (
+    applicationIds: readonly string[]
+  ) => Effect.Effect<
+    { readonly alerts: readonly InspectionAlert[]; readonly unroutable: number },
+    InspectionFailure
+  >;
   readonly alerted: (alert: InspectionAlert) => Effect.Effect<void, InspectionFailure>;
   /** Restarts inspection of an active Source that is not already pending. Prior facts stay
    * usable unless `invalidate` explicitly discards them. */
@@ -91,7 +99,8 @@ export interface SupplementaryInspectorPort {
   /** Holds one inspection slot while `work` runs, so work claimed inside it is leased only
    * for its own inspection rather than for time spent waiting on shared native capacity. */
   readonly reserve: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-  /** Uses the slot held by an enclosing `reserve`, otherwise holds one for itself. */
+  /** Uses the slot held by an enclosing `reserve`, otherwise holds one for itself. A
+   * reservation is not re-entrant and serves one inspection at a time. */
   readonly inspect: (work: InspectionWork) => Effect.Effect<InspectionOutcome, InspectionFailure>;
 }
 export class SupplementaryInspector extends Context.Service<

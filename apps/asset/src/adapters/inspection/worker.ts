@@ -63,18 +63,15 @@ export function inspectionWorkerLayer(options: Options) {
         connections.set(application.id, connection);
       }
       const notify = Effect.gen(function* () {
-        let routed = true;
-        for (const alert of yield* store.pendingAlerts()) {
+        const { alerts, unroutable } = yield* store.pendingAlerts([...connections.keys()]);
+        // Unroutable quarantines stay durable and unhealthy without holding back others.
+        if (unroutable > 0)
+          yield* Effect.logError('Quarantined inspections have no configured application', {
+            unroutable,
+          });
+        for (const alert of alerts) {
           const connection = connections.get(alert.applicationId);
-          if (!connection) {
-            // Keep the alert durable and unhealthy without holding back other applications.
-            yield* Effect.logError('Quarantined inspection has no configured application', {
-              applicationId: alert.applicationId,
-              sourceId: alert.sourceId,
-            });
-            routed = false;
-            continue;
-          }
+          if (!connection) continue;
           const id = createHash('sha256')
             .update(`inspection:${alert.notificationId}`)
             .digest('hex');
@@ -101,7 +98,7 @@ export function inspectionWorkerLayer(options: Options) {
           );
           yield* store.alerted(alert);
         }
-        return routed;
+        return unroutable === 0;
       });
       const accepting = yield* Ref.make(true),
         alive = yield* Ref.make(true),

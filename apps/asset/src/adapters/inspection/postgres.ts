@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
-import { and, asc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import {
   type InspectedAsset,
+  type InspectionAlert,
   InspectionFailure,
   InspectionStore,
   type InspectionStorePort,
@@ -317,28 +318,55 @@ export function inspectionPostgresLayer(options: Options) {
                 .where(leased(work));
             })
           ),
-        pendingAlerts: () =>
-          run('pending-alerts', async (db) =>
-            (
-              await db
+        pendingAlerts: (applicationIds) =>
+          run('pending-alerts', (db) =>
+            db.transaction(async (tx) => {
+              const unnotified = and(
+                eq(sourceInspections.status, 'quarantined'),
+                isNull(sourceInspections.notifiedAt)
+              );
+              const [{ unroutable } = { unroutable: 0 }] = await tx
+                .select({ unroutable: sql<number>`count(*)::int` })
+                .from(sourceInspections)
+                .where(
+                  applicationIds.length === 0
+                    ? unnotified
+                    : and(
+                        unnotified,
+                        notInArray(sourceInspections.applicationId, [...applicationIds])
+                      )
+                );
+              if (applicationIds.length === 0) return { alerts: [], unroutable };
+              const rows = await tx
                 .select()
                 .from(sourceInspections)
                 .where(
-                  and(
-                    eq(sourceInspections.status, 'quarantined'),
-                    isNull(sourceInspections.notifiedAt)
-                  )
+                  and(unnotified, inArray(sourceInspections.applicationId, [...applicationIds]))
                 )
                 .orderBy(asc(sourceInspections.availableAt), asc(sourceInspections.sourceId))
                 .limit(100)
-            ).map((row) => ({
-              id: row.sourceId,
-              assetId: row.assetId,
-              sourceId: row.sourceId,
-              applicationId: row.applicationId,
-              notificationId: row.notificationId,
-              ...(row.context ? { context: row.context } : {}),
-            }))
+                .for('update', { skipLocked: true });
+              const alerts: InspectionAlert[] = [];
+              for (const row of rows) {
+                // A Source withdrawn after quarantine needs no recovery.
+                if (!(await activeSourceFacts(tx, row.sourceId))) {
+                  await tx
+                    .update(sourceInspections)
+                    .set({ status: 'obsolete' })
+                    .where(eq(sourceInspections.sourceId, row.sourceId));
+                  continue;
+                }
+                alerts.push({
+                  id: row.sourceId,
+                  assetId: row.assetId,
+                  sourceId: row.sourceId,
+                  applicationId: row.applicationId,
+                  notificationId: row.notificationId,
+                  ...(row.context ? { context: row.context } : {}),
+                });
+              }
+              return { alerts, unroutable };
+            })
           ),
         alerted: (alert) =>
           run('confirm-alert', async (db) => {

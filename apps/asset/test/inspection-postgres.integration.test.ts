@@ -102,6 +102,8 @@ const withdraw = (assetId: string, sourceId: string) =>
       });
     })
   );
+const pendingAlerts = async () =>
+  (await inspection((port) => port.pendingAlerts(['wallpaper']))).alerts;
 /** Claims once the retry backoff has elapsed. */
 async function claimWhenDue(sourceId: string) {
   let work: InspectionWork | undefined;
@@ -260,10 +262,52 @@ describe('durable supplementary inspection persistence', () => {
     );
     expect(rows).toEqual([{ status: 'obsolete' }]);
     expect(
-      (await inspection((port) => port.pendingAlerts())).some(
-        (alert) => alert.sourceId === 'source_final_withdrawn'
-      )
+      (await pendingAlerts()).some((alert) => alert.sourceId === 'source_final_withdrawn')
     ).toBe(false);
+  });
+
+  it('drops alerts for Sources withdrawn after quarantine', async () => {
+    await createAsset('asset_late');
+    await accept(
+      'asset_late',
+      { sourceId: 'source_late_kept', facts: facts(400, 300) },
+      { sourceId: 'source_late_withdrawn', facts: facts(800, 600) }
+    );
+    const first = await claimFor('source_late_withdrawn');
+    await inspection((port) => port.failed(first));
+    const second = await claimWhenDue('source_late_withdrawn');
+    await inspection((port) => port.failed(second));
+    expect((await pendingAlerts()).map((alert) => alert.sourceId)).toContain(
+      'source_late_withdrawn'
+    );
+    await withdraw('asset_late', 'source_late_withdrawn');
+    expect((await pendingAlerts()).map((alert) => alert.sourceId)).not.toContain(
+      'source_late_withdrawn'
+    );
+    const { rows } = await pool.query(
+      `SELECT status FROM source_inspections WHERE source_id = 'source_late_withdrawn'`
+    );
+    expect(rows).toEqual([{ status: 'obsolete' }]);
+  });
+
+  it('never lets unroutable quarantines hold back routable alerts', async () => {
+    await createAsset('asset_routable');
+    await accept('asset_routable', { sourceId: 'source_routable', facts: facts(400, 300) });
+    const first = await claimFor('source_routable');
+    await inspection((port) => port.failed(first));
+    const second = await claimWhenDue('source_routable');
+    await inspection((port) => port.failed(second));
+    // More unroutable quarantines than one notification batch, all older than the routable one.
+    await pool.query(
+      `INSERT INTO source_inspections (source_id, asset_id, application_id, status, attempts, available_at)
+       SELECT 'source_retired_' || n, 'asset_retired', 'retired', 'quarantined', 2, now() - interval '1 day'
+       FROM generate_series(1, 150) AS n`
+    );
+    const result = await inspection((port) => port.pendingAlerts(['wallpaper']));
+    expect(result.unroutable).toBe(150);
+    expect(result.alerts.map((alert) => alert.sourceId)).toContain('source_routable');
+    expect(result.alerts.every((alert) => alert.applicationId === 'wallpaper')).toBe(true);
+    await pool.query(`DELETE FROM source_inspections WHERE application_id = 'retired'`);
   });
 
   it('quarantines an expired final lease only while its Source is still active', async () => {
@@ -324,16 +368,12 @@ describe('durable supplementary inspection persistence', () => {
     expect(await inspection((port) => port.describe('asset_failing'))).toMatchObject({
       sources: [{ inspection: { status: 'failed', facts: null } }],
     });
-    const alerts = await inspection((port) => port.pendingAlerts());
+    const alerts = await pendingAlerts();
     const alert = alerts.find((item) => item.sourceId === 'source_failing');
     expect(alert).toMatchObject({ assetId: 'asset_failing', applicationId: 'wallpaper' });
     if (!alert) throw new Error('Expected alert');
     await inspection((port) => port.alerted(alert));
-    expect(
-      (await inspection((port) => port.pendingAlerts())).some(
-        (item) => item.sourceId === 'source_failing'
-      )
-    ).toBe(false);
+    expect((await pendingAlerts()).some((item) => item.sourceId === 'source_failing')).toBe(false);
     expect(await inspection((port) => port.recover('source_failing'))).toBe(true);
     expect(await inspection((port) => port.recover('source_failing'))).toBe(false);
     const recovered = await claimFor('source_failing');

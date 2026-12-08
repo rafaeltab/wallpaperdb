@@ -59,18 +59,17 @@ export async function mcpCall(
 
 /** Reads that the subscription observer answers without an MCP call. */
 function observedCall(observations: T3Observations | undefined, tool: string, args: object) {
-  const read = observations && observedReads[tool];
+  // A Map has no inherited keys, so only these exact tool names are answered locally.
+  const read = observations && observedReads.get(tool);
   if (!read) return undefined;
   const { threadId } = z.object({ threadId: z.string() }).parse(args);
   return { value: read(observations, threadId) };
 }
-const observedReads: Partial<
-  Record<string, (observations: T3Observations, threadId: string) => unknown>
-> = {
-  t3_thread_read: (observations, threadId) => observations.activity(threadId),
-  t3_thread_configure: (observations, threadId) => observations.configuration(threadId),
-  list_thread_pull_requests: (observations, threadId) => observations.links(threadId),
-};
+const observedReads = new Map<string, (observations: T3Observations, threadId: string) => unknown>([
+  ['t3_thread_read', (observations, threadId) => observations.activity(threadId)],
+  ['t3_thread_configure', (observations, threadId) => observations.configuration(threadId)],
+  ['list_thread_pull_requests', (observations, threadId) => observations.links(threadId)],
+]);
 
 export function mcpHttpStatus(error: unknown) {
   const stderr = error instanceof Error && 'stderr' in error ? error.stderr : undefined;

@@ -7,7 +7,7 @@ const reports = "reports/mutation";
 const options: PartialStrykerOptions = {
 	testRunner: "vitest",
 	plugins: ["@stryker-mutator/vitest-runner"],
-	// A capability's messages.ts holds user-facing text, which tests do not assert.
+	// User-facing text belongs in a capability's messages.ts; tests do not assert it.
 	mutate: ["src/capabilities/**/*.ts", "!src/capabilities/**/messages.ts"],
 	coverageAnalysis: "perTest",
 	// A static mutant reruns every test file in a new worker. On a busy machine

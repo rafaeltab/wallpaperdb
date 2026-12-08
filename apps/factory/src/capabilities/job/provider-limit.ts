@@ -1,8 +1,12 @@
 import type { Delivery, StageEvidence } from './contract.js';
 
-/** Settled enough for an explicit maintainer action: idle, or held only by a provider limit. */
+/** Settled enough for an explicit maintainer action: idle, or held only by a provider limit
+ * with no registered GitHub wait. */
 export function settledForMaintainer(evidence: StageEvidence) {
-  return evidence.idle !== false || evidence.providerLimited !== undefined;
+  return (
+    evidence.idle !== false ||
+    (evidence.providerLimited !== undefined && !evidence.waitingForGitHub)
+  );
 }
 
 /** A provider-limited stage is held until T3 or a maintainer resumes it.

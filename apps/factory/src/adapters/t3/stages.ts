@@ -15,7 +15,7 @@ import { command } from '../../platform/index.js';
 import { verifiedComparison } from './comparison.js';
 import { receiptSchema, responseShape, latestStructured, responseValue } from './response.js';
 import { latestRunFields, type ObservedRun } from './runs.js';
-import { settled, type LineageActivity } from './usage-limit.js';
+import { settledForReads, type LineageActivity } from './usage-limit.js';
 
 const historyWindow = 1000;
 
@@ -184,7 +184,7 @@ export function stageExecution(
         yield* Effect.tryPromise({
           try: async (signal) => {
             const activity = await inactive(request.threadId, binding.run?.id ?? null, signal);
-            if (activity !== 'idle' && !(typeof activity === 'object' && request.maintainerResume))
+            if (activity !== 'idle' && !(request.maintainerResume && settledForReads(activity)))
               throw new Error('Owning agent or descendant is not verified idle');
             await verifyDeliveryCheckout(binding.worktree, request, signal);
             const prompt = stagePrompt(intent, request, publicationBase(intent, prBase), policy);
@@ -215,8 +215,8 @@ export function stageExecution(
             if (!stageRun) return null;
             const { detail, run } = stageRun;
             const activity = await inactive(request.threadId, run.id, signal);
-            // A provider limit stops sends; a purpose read of settled history still applies.
-            if (activity === 'idle' || (purpose && settled(activity)))
+            // A provider limit stops sends; a purpose read of settledForReads history still applies.
+            if (activity === 'idle' || (purpose && settledForReads(activity)))
               return verifyStageReceipt(
                 stageRun,
                 binding.worktree,
@@ -243,6 +243,7 @@ function stalledActivity(activity: Exclude<LineageActivity, 'idle' | 'busy'>) {
   if (activity === 'waiting') return { waitingForGitHub: true };
   return {
     providerLimited: activity.resetAt === undefined ? {} : { resetAt: activity.resetAt },
+    ...(activity.waiting ? { waitingForGitHub: true } : {}),
   };
 }
 

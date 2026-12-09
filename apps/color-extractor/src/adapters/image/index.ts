@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { GetObjectCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
-import { Context, Effect, Layer, Semaphore } from 'effect';
+import { Context, Data, Effect, Layer, Semaphore } from 'effect';
 import { resolveOriginalAsset } from '@wallpaperdb/core/assets';
 import { decodePixels } from './process.js';
 import {
@@ -10,6 +10,10 @@ import {
   measurePixels,
   type OriginalImage,
 } from '../../capabilities/extraction/index.js';
+
+class ImageReadError extends Data.TaggedError('ImageReadError')<{
+  readonly message: string;
+}> {}
 
 export interface ImageConfig {
   readonly endpoint: string;
@@ -74,27 +78,29 @@ class StoredImageMeasurements implements ImageMeasurements {
               { abortSignal }
             );
             if (!(response.Body instanceof Readable))
-              throw new Error('Object storage returned no readable image');
+              throw new ImageReadError({ message: 'Object storage returned no readable image' });
             const body = response.Body;
             const cancel = () => {
-              body.destroy(new Error('Image read interrupted'));
+              body.destroy(new ImageReadError({ message: 'Image read interrupted' }));
             };
             abortSignal.addEventListener('abort', cancel, { once: true });
             try {
               abortSignal.throwIfAborted();
               if (response.ContentLength !== undefined && response.ContentLength > maxImageBytes) {
-                throw new Error('Stored image exceeds 50 MiB');
+                throw new ImageReadError({ message: 'Stored image exceeds 50 MiB' });
               }
               let totalBytes = 0;
               const chunks: Buffer[] = [];
               for await (const chunk of body) {
                 if (typeof chunk !== 'string' && !(chunk instanceof Uint8Array)) {
-                  throw new Error('Object storage returned invalid image bytes');
+                  throw new ImageReadError({
+                    message: 'Object storage returned invalid image bytes',
+                  });
                 }
                 const chunkBytes =
                   typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength;
                 if (chunkBytes > maxImageBytes - totalBytes) {
-                  throw new Error('Stored image exceeds 50 MiB');
+                  throw new ImageReadError({ message: 'Stored image exceeds 50 MiB' });
                 }
                 totalBytes += chunkBytes;
                 chunks.push(Buffer.from(chunk));
@@ -115,7 +121,7 @@ class StoredImageMeasurements implements ImageMeasurements {
             Effect.fail(
               new ExtractionUnavailable({
                 operation: 'extract-image',
-                cause: new Error('Image extraction exceeded 100 seconds'),
+                cause: new ImageReadError({ message: 'Image extraction exceeded 100 seconds' }),
               })
             ).pipe(
               Effect.tapError((error) =>

@@ -6,6 +6,7 @@ import {
   Cause,
   Clock,
   Context,
+  Data,
   DateTime,
   Effect,
   Fiber,
@@ -322,13 +323,20 @@ function retryDelay(attempt: number, options: NatsProjectionOptions): number {
   return Math.min(30_000, (options.retryDelayMs ?? 1000) * 2 ** Math.min(attempt - 1, 5));
 }
 
+class BrokerAcknowledgementError extends Data.TaggedError('BrokerAcknowledgementError')<{
+  readonly message: string;
+}> {}
+
 const acknowledge = Effect.fn('catalogue.events.acknowledge')(function* (message: JsMsg) {
   const confirmed = yield* broker('confirm acknowledgement', () =>
     message.ackAck({ timeout: 5000 })
   );
   if (!confirmed) {
     return yield* Effect.fail(
-      brokerError('confirm acknowledgement', new Error('Broker did not confirm acknowledgement'))
+      brokerError(
+        'confirm acknowledgement',
+        new BrokerAcknowledgementError({ message: 'Broker did not confirm acknowledgement' })
+      )
     );
   }
 });

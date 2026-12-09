@@ -1,7 +1,11 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Effect } from 'effect';
+import { Data, Effect } from 'effect';
 import { ExtractionUnavailable } from '../../capabilities/extraction/index.js';
+
+class ImageDecoderError extends Data.TaggedError('ImageDecoderError')<{
+  readonly message: string;
+}> {}
 
 // Sharp keeps its default 268402689-pixel input limit; the fill sample is fixed.
 const maxPixelBytes = 128 * 128 * 4;
@@ -36,9 +40,10 @@ export function decodePixels(bytes: Uint8Array): Effect.Effect<Buffer, Extractio
                 operation: 'decode-image',
                 cause:
                   failure ??
-                  new Error(
-                    Buffer.concat(diagnostics).toString() || `Decoder exited ${code ?? signal}`
-                  ),
+                  new ImageDecoderError({
+                    message:
+                      Buffer.concat(diagnostics).toString() || `Decoder exited ${code ?? signal}`,
+                  }),
               })
             )
           );
@@ -49,13 +54,14 @@ export function decodePixels(bytes: Uint8Array): Effect.Effect<Buffer, Extractio
     child.stdin.once('error', stop);
     child.stdout.on('data', (chunk: Buffer) => {
       size += chunk.byteLength;
-      if (size > maxPixelBytes) stop(new Error('Image decoder output exceeds the pixel limit'));
+      if (size > maxPixelBytes)
+        stop(new ImageDecoderError({ message: 'Image decoder output exceeds the pixel limit' }));
       else chunks.push(chunk);
     });
     child.stderr.on('data', (chunk: Buffer) => {
       diagnosticSize += chunk.byteLength;
       if (diagnosticSize > maxDiagnosticBytes)
-        stop(new Error('Image decoder diagnostics exceed their limit'));
+        stop(new ImageDecoderError({ message: 'Image decoder diagnostics exceed their limit' }));
       else diagnostics.push(chunk);
     });
     child.stdin.end(bytes);
@@ -70,7 +76,7 @@ export function decodePixels(bytes: Uint8Array): Effect.Effect<Buffer, Extractio
         Effect.fail(
           new ExtractionUnavailable({
             operation: 'decode-image',
-            cause: new Error('Image decoder exceeded 10 seconds'),
+            cause: new ImageDecoderError({ message: 'Image decoder exceeded 10 seconds' }),
           })
         ),
     }),

@@ -7,7 +7,7 @@ import {
   WallpaperColorsExtractedCloudEventSchema,
 } from '@wallpaperdb/events';
 import { context, propagation, trace } from '@opentelemetry/api';
-import { Clock, Context, Effect, Exit, Layer, Option, Semaphore } from 'effect';
+import { Clock, Context, Data, Effect, Exit, Layer, Option, Semaphore } from 'effect';
 import {
   connect,
   headers,
@@ -16,6 +16,10 @@ import {
   type NatsConnection,
 } from 'nats';
 import { ColorEvents, ExtractionUnavailable } from '../../capabilities/extraction/index.js';
+
+class ColorEventBudgetError extends Data.TaggedError('ColorEventBudgetError')<{
+  readonly message: string;
+}> {}
 
 export interface NatsEventsOptions {
   readonly url: string;
@@ -122,7 +126,9 @@ class NatsColorEvents implements ColorEvents {
       return yield* Effect.fail(
         new ExtractionUnavailable({
           operation: 'encode-colors',
-          cause: new Error('Measurement event exceeds the 64 KiB source-message budget'),
+          cause: new ColorEventBudgetError({
+            message: 'Measurement event exceeds the 64 KiB source-message budget',
+          }),
         })
       ).pipe(
         Effect.tapError((error) =>

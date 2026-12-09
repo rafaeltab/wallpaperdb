@@ -14,6 +14,7 @@ import {
   type SupplementaryFacts,
 } from '../src/capabilities/inspection/index.js';
 import type { SourceFacts } from '../src/capabilities/sources/index.js';
+import { capabilityTests } from './helpers/tags.js';
 
 const jpeg = (width: number, height: number): SourceFacts => ({
   model: 'sdr-jpeg',
@@ -95,7 +96,7 @@ const asset = (
   defaultSourceId: string | null = sources[0]?.sourceId ?? null
 ): InspectedAsset => ({ assetId: 'asset_1', deliveryRevision, defaultSourceId, sources });
 
-describe('byte-free capability reads', () => {
+describe('byte-free capability reads', capabilityTests, () => {
   it('returns the canonical revision 0 snapshot for an empty nonterminal Asset', async () => {
     const result = await harness(asset([], '0')).run((i) => i.capabilities('asset_1'));
     expect(result).toEqual({
@@ -231,7 +232,7 @@ describe('byte-free capability reads', () => {
   });
 });
 
-describe('byte-free Default metadata', () => {
+describe('byte-free Default metadata', capabilityTests, () => {
   const only = (
     inspection: InspectedAsset['sources'][number]['inspection'],
     facts = jpeg(4000, 3000)
@@ -337,7 +338,7 @@ describe('byte-free Default metadata', () => {
   });
 });
 
-describe('asynchronous supplementary inspection', () => {
+describe('asynchronous supplementary inspection', capabilityTests, () => {
   const work = (sourceId: string): InspectionWork => ({
     id: `inspection:${sourceId}`,
     assetId: 'asset_1',

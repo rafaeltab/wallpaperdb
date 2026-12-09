@@ -21,3 +21,32 @@ test(
 			).toHaveLength(1);
 	},
 );
+
+test(
+	"isolates per-case filenames and helper files within a single batch",
+	functionalDetailTests,
+	() => {
+		const helper =
+			"export function load(): Promise<string> { return Promise.resolve('done'); }";
+		const diagnostics = lint([
+			{
+				source: "import { load } from './helper'; load();",
+				filename: "example.test.ts",
+				files: { "helper.ts": helper },
+			},
+			{
+				source: "export default { test: {} };",
+				filename: "apps/api/vitest.config.ts",
+			},
+		]);
+		expect(diagnostics).toHaveLength(2);
+		expect(
+			diagnostics[0].some((d) => d.category.endsWith("noFloatingPromises")),
+		).toBeTruthy();
+		expect(
+			diagnostics[1].some((d) =>
+				d.message.includes("requireNativeVitestConfig:"),
+			),
+		).toBeTruthy();
+	},
+);

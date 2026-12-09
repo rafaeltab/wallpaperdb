@@ -1,5 +1,6 @@
 import { syncBuiltinESMExports } from 'node:module';
 import promiseTimers from 'node:timers/promises';
+import { Effect } from 'effect';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { t3Observations } from '../src/index.js';
@@ -113,6 +114,7 @@ it.each(['completed', 'stale', 'new descendant', 'resumed', 'waiting'])(
       checkpoints: controlledObservationCheckpoints(),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retain('owner');

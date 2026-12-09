@@ -94,6 +94,7 @@ it(
       checkpoints,
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retainJob(819, 'archive-job', 'owner');
@@ -239,6 +240,7 @@ it.each(['owner', 'child'])(
       checkpoints: controlledObservationCheckpoints(),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retainJob(819, 'watcher-job', 'owner');
@@ -399,6 +401,7 @@ it(
       },
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retain('owner');
@@ -476,6 +479,7 @@ it(
           expiresAt: Date.now() + 86400000,
         }),
         report: () => undefined,
+        run: Effect.runPromise,
       });
       try {
         reopened.retain('owner');
@@ -561,6 +565,7 @@ it(
       checkpoints: controlledObservationCheckpoints(),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retain('root');
@@ -688,6 +693,7 @@ it(
       checkpoints: controlledObservationCheckpoints(),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       expect(observer.retainJob(819, 'existing-job', 'owner')).toBe(true);
@@ -824,6 +830,7 @@ it.each([
       checkpoints: controlledObservationCheckpoints(),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       observer.retainJob(1044, 'limited-job', 'owner');

@@ -115,6 +115,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/openapi':
+        specifier: workspace:*
+        version: link:../../packages/openapi
       '@wallpaperdb/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -275,6 +278,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/openapi':
+        specifier: workspace:*
+        version: link:../../packages/openapi
       '@wallpaperdb/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -517,12 +523,12 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
-      '@wallpaperdb/core':
-        specifier: workspace:*
-        version: link:../../packages/core
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/openapi':
+        specifier: workspace:*
+        version: link:../../packages/openapi
       '@wallpaperdb/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -686,6 +692,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/openapi':
+        specifier: workspace:*
+        version: link:../../packages/openapi
       '@wallpaperdb/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -864,6 +873,9 @@ importers:
       '@wallpaperdb/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@wallpaperdb/openapi':
+        specifier: workspace:*
+        version: link:../../packages/openapi
       '@wallpaperdb/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -1018,6 +1030,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/openapi':
+        specifier: workspace:*
+        version: link:../../packages/openapi
       '@wallpaperdb/profile-markdown':
         specifier: workspace:*
         version: link:../../packages/profile-markdown
@@ -1187,6 +1202,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/openapi':
+        specifier: workspace:*
+        version: link:../../packages/openapi
       '@wallpaperdb/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -1323,6 +1341,9 @@ importers:
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@wallpaperdb/openapi':
+        specifier: workspace:*
+        version: link:../../packages/openapi
       '@wallpaperdb/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -1613,9 +1634,9 @@ importers:
       '@opentelemetry/api':
         specifier: ^1.9.0
         version: 1.9.0
-      '@wallpaperdb/core':
+      '@wallpaperdb/openapi':
         specifier: workspace:*
-        version: link:../core
+        version: link:../openapi
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2

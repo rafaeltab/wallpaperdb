@@ -2,7 +2,7 @@ import { type IncomingHttpHeaders, STATUS_CODES } from 'node:http';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
 import cors from '@fastify/cors';
-import { registerOpenAPI } from '@wallpaperdb/core/openapi';
+import { registerOpenAPI } from '@wallpaperdb/openapi';
 import { Context, Effect, FiberSet, Layer, ManagedRuntime, Schema } from 'effect';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { Availability } from '../capabilities/availability/index.js';

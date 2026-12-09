@@ -1,4 +1,4 @@
-import { registerOpenAPI } from '@wallpaperdb/core/openapi';
+import { registerOpenAPI } from '@wallpaperdb/openapi';
 import type { FastifyInstance, FastifySchema } from 'fastify';
 export const uploadSchema: FastifySchema = {
   summary: 'Upload a wallpaper',

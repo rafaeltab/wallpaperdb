@@ -3,9 +3,7 @@ import { defineNativeConfig } from "@wallpaperdb/vitest-config";
 export default defineNativeConfig({
 	test: {
 		include: ["test/**/*.test.ts"],
-		fileParallelism: false,
-		maxWorkers: 1,
-		testTimeout: 120_000,
+		testTimeout: 30_000,
 		coverage: {
 			enabled: true,
 			provider: "v8",

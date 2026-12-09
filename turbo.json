@@ -52,7 +52,8 @@
             ],
             "env": [
                 "CRAP_THRESHOLD"
-            ]
+            ],
+            "outputs": []
         },
         "//#coverage": {
             "dependsOn": [
@@ -327,7 +328,6 @@
         },
         "//#test:integration": {
             "dependsOn": [
-                "@wallpaperdb/coverage-tools#build:tools",
                 "@wallpaperdb/crap-typescript-core#build",
                 "@wallpaperdb/vitest-config#build",
                 "@wallpaperdb/asset#build",
@@ -368,7 +368,6 @@
         },
         "//#check-types": {
             "dependsOn": [
-                "@wallpaperdb/coverage-tools#build:tools",
                 "@wallpaperdb/vitest-config#build"
             ],
             "inputs": [

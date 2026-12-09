@@ -73,6 +73,7 @@
                 "@wallpaperdb/events#coverage",
                 "@wallpaperdb/factory#coverage",
                 "@wallpaperdb/istanbul-lib-coverage#test:unit",
+                "@wallpaperdb/mutation-testing#coverage",
                 "@wallpaperdb/profile-markdown#coverage",
                 "@wallpaperdb/react-muuri#coverage",
                 "@wallpaperdb/url-ipv4-resolver#coverage",

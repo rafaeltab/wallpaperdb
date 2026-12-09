@@ -6,7 +6,12 @@ const reports = "reports/mutation";
 /** Stryker options shared by every service with capability-scoped mutation testing. */
 const options: PartialStrykerOptions = {
 	testRunner: "vitest",
-	plugins: ["@stryker-mutator/vitest-runner"],
+	plugins: [
+		"@stryker-mutator/vitest-runner",
+		import.meta.resolve("./name-ignorer.ts"),
+	],
+	// Telemetry names and service keys are not behaviour a test asserts.
+	ignorers: ["names"],
 	// User-facing text belongs in a capability's messages.ts; tests do not assert it.
 	mutate: ["src/capabilities/**/*.ts", "!src/capabilities/**/messages.ts"],
 	coverageAnalysis: "perTest",

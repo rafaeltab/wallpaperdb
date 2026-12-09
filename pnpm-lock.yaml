@@ -1807,6 +1807,9 @@ importers:
 
   packages/mutation-testing:
     dependencies:
+      '@stryker-mutator/api':
+        specifier: 10.1.1
+        version: 10.1.1
       esbuild:
         specifier: ^0.25.12
         version: 0.25.12
@@ -1814,12 +1817,21 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.2
         version: 2.6.2
-      '@stryker-mutator/api':
+      '@stryker-mutator/instrumenter':
         specifier: 10.1.1
         version: 10.1.1
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
+      '@vitest/coverage-v8':
+        specifier: 5.0.2
+        version: 5.0.2(@vitest/browser@5.0.2)(vitest@5.0.2)
+      '@wallpaperdb/coverage-tools':
+        specifier: workspace:*
+        version: link:../coverage-tools
+      '@wallpaperdb/vitest-config':
+        specifier: workspace:*
+        version: link:../vitest-config
       typescript:
         specifier: ^5.7.2
         version: 5.9.3

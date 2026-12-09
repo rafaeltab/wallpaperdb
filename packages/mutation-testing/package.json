@@ -15,15 +15,23 @@
 		"format:check": "biome format .",
 		"lint": "biome lint --error-on-warnings .",
 		"lint:fix": "biome lint --write .",
-		"check-types": "tsc --noEmit"
+		"check-types": "tsc --noEmit",
+		"coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+		"crap": "wallpaperdb-crap report",
+		"check-crap": "wallpaperdb-crap check",
+		"test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit"
 	},
 	"dependencies": {
+		"@stryker-mutator/api": "10.1.1",
 		"esbuild": "^0.25.12"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.2",
-		"@stryker-mutator/api": "10.1.1",
+		"@stryker-mutator/instrumenter": "10.1.1",
 		"@types/node": "^22.10.2",
+		"@vitest/coverage-v8": "5.0.2",
+		"@wallpaperdb/coverage-tools": "workspace:*",
+		"@wallpaperdb/vitest-config": "workspace:*",
 		"typescript": "^5.7.2",
 		"vitest": "5.0.2"
 	}

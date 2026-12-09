@@ -151,6 +151,7 @@ export function sourceConfirmationsLayer(options: Options) {
             Effect.catch((error) =>
               Effect.logError('Source confirmation dispatcher unavailable', {
                 operation: error.operation,
+                cause: error.cause,
               }).pipe(Effect.as(false))
             )
           );

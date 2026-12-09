@@ -15,7 +15,7 @@ function scheduled(name: string, intervalMs: number, task: Effect.Effect<unknown
           ? Effect.failCause(cause)
           : Metric.update(errors, 1).pipe(
               Effect.andThen(
-                Effect.logError('Ingestion recovery cycle failed', { operation: name })
+                Effect.logError('Ingestion recovery cycle failed', { operation: name, cause })
               )
             )
       )

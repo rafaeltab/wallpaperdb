@@ -1,6 +1,5 @@
-import { existsSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { basename } from 'node:path';
+import { basename, relative } from 'node:path';
 import { compiledDependencySources, defineNativeConfig } from '@wallpaperdb/vitest-config';
 import type { ViteUserConfig } from 'vitest/config';
 import { BaseSequencer, type ResolvedConfig, type TestSpecification } from 'vitest/node';
@@ -26,17 +25,30 @@ class ColdIntegrationSequencer extends BaseSequencer {
   override async sort(files: TestSpecification[]) {
     const ordered = await super.sort(files);
     const config = this.ctx.config;
-    const resultsPath = this.ctx.cache.results.getCachePath();
-    if (!coldRunEligible(config, resultsPath, ordered.length)) return ordered;
+    if (!coldRunEligible(config, ordered.length)) return ordered;
+    if (hasCachedIntegrationTimings(this.ctx, ordered)) return ordered;
     return (await isWholeProjectSuite(ordered)) ? prioritizeLongRunningFiles(ordered) : ordered;
   }
 }
 
-function coldRunEligible(config: ResolvedConfig, resultsPath: string | null, files: number) {
+function coldRunEligible(config: ResolvedConfig, files: number) {
+  return config.maxWorkers > 1 && !hasRunFilters(config) && files > config.maxWorkers;
+}
+
+// test:unit and test:integration share results.json; unit-only runs record duration 0 for
+// integration-only files, so require positive cached durations on all tracked slow files.
+function hasCachedIntegrationTimings(
+  ctx: ColdIntegrationSequencer['ctx'],
+  ordered: readonly TestSpecification[]
+) {
+  const root = ctx.config.root;
+  const tracked = ordered.filter((file) => longRunningRank.has(basename(file.moduleId)));
   return (
-    config.maxWorkers > 1 &&
-    !hasRunFilters(config) &&
-    uncachedQueueHasTail(resultsPath, files, config.maxWorkers)
+    tracked.length > 0 &&
+    tracked.every((file) => {
+      const key = `${file.project.name}:${relative(root, file.moduleId)}`;
+      return (ctx.cache.getFileTestResults(key)?.duration ?? 0) > 0;
+    })
   );
 }
 
@@ -56,10 +68,6 @@ function hasEntries(selection: { readonly length: number } | undefined) {
 // The integration selection still schedules the whole project; any other tag filter is partial.
 function otherSelection(tags: readonly string[] | undefined) {
   return Boolean(tags?.some((tag) => tag !== integrationSelection));
-}
-
-function uncachedQueueHasTail(resultsPath: string | null, files: number, workers: number) {
-  return !(resultsPath && existsSync(resultsPath)) && files > workers;
 }
 
 async function isWholeProjectSuite(ordered: readonly TestSpecification[]) {

@@ -11,23 +11,6 @@
 			"dependsOn": ["^build"],
 			"outputs": ["dist/**"]
 		},
-		"coverage": {
-			"dependsOn": [
-				"test:unit",
-				"test:integration",
-				"@wallpaperdb/coverage-tools#build:tools"
-			],
-			"outputs": ["coverage/workspace/**"]
-		},
-		"crap": {
-			"dependsOn": ["coverage"],
-			"outputs": ["coverage/crap.tsv"]
-		},
-		"check-crap": {
-			"dependsOn": ["coverage"],
-			"env": ["CRAP_THRESHOLD"],
-			"outputs": []
-		},
 		"test": {
 			"extends": false,
 			"dependsOn": ["build:tools", "^build"],

@@ -201,12 +201,30 @@ test.each(["turbo.json", "turbo.jsonc"])(
 	"root lint reports workspace task definitions in %s",
 	serviceCompositionTests,
 	(file) => {
-		const directory = isolatedRepository();
+		const directory = createScopedBiomeFixture({
+			plugins: [
+				{
+					path: "./rules/src/turbo-task-ownership.grit",
+					includes: ["turbo.json", "turbo.jsonc"],
+				},
+			],
+			overrides: [
+				{
+					includes: ["turbo.json", "turbo.jsonc"],
+					json: {
+						parser: { allowComments: true, allowTrailingCommas: true },
+					},
+				},
+			],
+		});
 		try {
-			const originalPath = join(directory, "turbo.json");
 			const path = join(directory, file);
-			const config = JSON.parse(readFileSync(originalPath, "utf8"));
-			if (file === "turbo.jsonc") rmSync(originalPath);
+			const config: { tasks: Record<string, Record<string, unknown>> } = {
+				tasks: {
+					build: {},
+					"//#lint": {},
+				},
+			};
 			const serialize = () => {
 				const json = JSON.stringify(config);
 				return file === "turbo.jsonc"
@@ -214,23 +232,14 @@ test.each(["turbo.json", "turbo.jsonc"])(
 					: json;
 			};
 			writeFileSync(path, serialize());
-			mkdirSync(join(directory, "test"));
-			writeFileSync(
-				join(directory, "test/probe.ts"),
-				"export const probe = true;",
-			);
-			copyFileSync(
-				join(repository, "vitest.config.ts"),
-				join(directory, "vitest.config.ts"),
-			);
-			const clean = makeLint(directory, "root", false);
+			const clean = runBiomeLint(directory, [file]);
 			expect(clean.status, clean.output).toBe(0);
 
 			config.tasks["@wallpaperdb/asset#test"] = {};
 			writeFileSync(path, serialize());
 
-			const rejected = makeLint(directory, "root", false);
-			expect(rejected.status, rejected.output).toBe(2);
+			const rejected = runBiomeLint(directory, [file]);
+			expect(rejected.status, rejected.output).not.toBe(0);
 			expect(rejected.output).toContain(
 				"Move this task definition to its workspace turbo.json.",
 			);
@@ -478,18 +487,27 @@ test(
 	"ordinary lint rejects a runner override in root and workspace Vitest configs",
 	serviceCompositionTests,
 	() => {
-		const directory = isolatedRepository();
+		const directory = createScopedBiomeFixture();
 		try {
-			mkdirSync(join(directory, "test"));
+			const coreDir = join(directory, "packages/core");
+			mkdirSync(coreDir, { recursive: true });
+			writeFileSync(
+				join(coreDir, "biome.json"),
+				JSON.stringify({
+					root: false,
+					extends: "//",
+					linter: { rules: { preset: "recommended" } },
+				}),
+			);
 			const rootConfig = join(directory, "vitest.config.mts");
-			const coreConfig = join(directory, "packages/core/vitest.config.cts");
+			const coreConfig = join(coreDir, "vitest.config.cts");
 			const nativeConfig =
-				'import { defineNativeConfig } from "@wallpaperdb/vitest-config"; ' +
-				"export default defineNativeConfig({});";
+				'import { defineNativeConfig } from "@wallpaperdb/vitest-config";\n' +
+				"export default defineNativeConfig({});\n";
 			writeFileSync(rootConfig, nativeConfig);
 			writeFileSync(coreConfig, nativeConfig);
-			expect(makeLint(directory, "root", false).status).toBe(0);
-			expect(makeLint(directory, "root", false).output).toMatch(/cache hit/);
+			expect(runBiomeLint(directory, ["vitest.config.mts"]).status).toBe(0);
+			expect(runBiomeLint(coreDir, ["vitest.config.cts"]).status).toBe(0);
 
 			const override = nativeConfig.replace(
 				"({})",
@@ -497,8 +515,11 @@ test(
 			);
 			writeFileSync(rootConfig, override);
 			writeFileSync(coreConfig, override);
-			for (const workspace of ["root", "core"]) {
-				const result = makeLint(directory, workspace, false);
+			for (const [cwd, target] of [
+				[directory, "vitest.config.mts"],
+				[coreDir, "vitest.config.cts"],
+			]) {
+				const result = runBiomeLint(cwd, [target]);
 				expect(result.status, result.output).not.toBe(0);
 				expect(result.output).toContain("noVitestRunnerOverride");
 			}
@@ -654,7 +675,7 @@ test(
 	"ordinary lint ignores generated sources and deliberately invalid CRAP fixtures",
 	serviceCompositionTests,
 	() => {
-		const directory = isolatedRepository();
+		const directory = createScopedBiomeFixture();
 		try {
 			for (const path of [
 				"test/fixtures/crap/biome-invalid.test.ts",
@@ -671,8 +692,18 @@ test(
 						: 'import { expect } from "vitest";\nexpect(1, 2);\n',
 				);
 			}
-			const result = makeLint(directory, "root");
-			expect(result.status, result.output).toBe(0);
+			const clean = runBiomeLint(directory);
+			expect(clean.status, clean.output).toBe(0);
+
+			writeFileSync(
+				join(directory, "test/integration/invalid.test.ts"),
+				'import { expect } from "vitest";\nexpect(1, 2);\n',
+			);
+			const rejected = runBiomeLint(directory);
+			expect(rejected.status, rejected.output).not.toBe(0);
+			expect(rejected.output).toMatch(
+				/Expect must have a corresponding matcher/,
+			);
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}

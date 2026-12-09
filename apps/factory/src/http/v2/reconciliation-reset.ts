@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { problem } from './protocol.js';
+import { problem } from '@wallpaperdb/factory-http-contract';
 import { requestOperation } from '../tracing.js';
 import type { Effect } from 'effect';
 import type { Unavailable } from '../../capabilities/job/index.js';

@@ -4,41 +4,45 @@ import { defineNativeConfig } from '@wallpaperdb/vitest-config';
 // Projects differ only in environment; package scripts select tests by TESTING_GLOSSARY.md tags.
 const availableCores = availableParallelism();
 
-export default defineNativeConfig({
-  test: {
-    name: 'factory-frontend',
-    projects: [
-      {
-        extends: true,
-        test: {
-          name: 'factory-frontend-node',
-          environment: 'node',
-          include: ['dist/test/**/*.test.js'],
-          exclude: ['dist/test/**/*.dom.test.js'],
-          // Browser tests share Vite servers and browser processes.
-          testTimeout: 30000,
-          maxWorkers: availableCores === 4 ? 3 : Math.min(2, availableCores),
-          // Projects with different worker limits run as separate groups.
-          sequence: { groupOrder: 0 },
+export default defineNativeConfig(
+  {
+    test: {
+      name: 'factory-frontend',
+      projects: [
+        {
+          extends: true,
+          test: {
+            name: 'factory-frontend-node',
+            environment: 'node',
+            include: ['dist/test/**/*.test.js'],
+            exclude: ['dist/test/**/*.dom.test.js'],
+            // Browser tests share Vite servers and browser processes.
+            testTimeout: 30000,
+            maxWorkers: availableCores === 4 ? 3 : Math.min(2, availableCores),
+            // Projects with different worker limits run as separate groups.
+            sequence: { groupOrder: 0 },
+          },
         },
-      },
-      {
-        extends: true,
-        test: {
-          name: 'factory-frontend-dom',
-          environment: 'jsdom',
-          setupFiles: ['dist/test/dependency-link-worker.setup.js'],
-          include: ['dist/test/**/*.dom.test.js'],
-          sequence: { groupOrder: 1 },
+        {
+          extends: true,
+          test: {
+            name: 'factory-frontend-dom',
+            environment: 'jsdom',
+            setupFiles: ['dist/test/dependency-link-worker.setup.js'],
+            include: ['dist/test/**/*.dom.test.js'],
+            sequence: { groupOrder: 1 },
+          },
         },
+      ],
+      coverage: {
+        enabled: true,
+        provider: 'v8',
+        include: ['dist/src/**/*.js'],
+        exclude: ['dist/src/**/*.test.js', 'dist/test/**/*.js'],
+        reportsDirectory: './coverage/all',
       },
-    ],
-    coverage: {
-      enabled: true,
-      provider: 'v8',
-      include: ['dist/src/**/*.js'],
-      exclude: ['dist/src/**/*.test.js', 'dist/test/**/*.js'],
-      reportsDirectory: './coverage/all',
     },
+    // Playwright Chromium integration tests share the docker slot to avoid Linux veth ERR_NETWORK_CHANGED.
   },
-});
+  { docker: true }
+);

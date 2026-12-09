@@ -55,9 +55,7 @@
       "test/**/*.ts",
       "scripts/**/*.ts",
       "*.ts",
-      "*.json",
-      "frontend/**/*.ts",
-      "frontend/**/*.tsx"
+      "*.json"
     ]
   },
   "root": false,

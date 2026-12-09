@@ -1,6 +1,9 @@
 import { actionId, actionRecordSchema } from './action-schemas.js';
 import { z } from 'zod';
-import { executionSettingsSchema, observedExecutionSchema } from './execution-schema.js';
+import {
+  executionSettingsSchema,
+  observedExecutionSchema,
+} from '@wallpaperdb/factory-http-contract';
 export const intentSchema = z
   .object({
     actionId: actionId.optional(),

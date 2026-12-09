@@ -22,7 +22,7 @@ const BROWSER_ORDER: readonly PlaywrightBrowser[] = ["chromium", "firefox"];
 
 export const COVERAGE_BROWSER_TASKS: readonly BrowserTaskRequirement[] = [
 	{
-		taskId: "@wallpaperdb/factory#test:integration:frontend",
+		taskId: "@wallpaperdb/factory-frontend#test:integration",
 		browsers: ["chromium", "firefox"],
 	},
 	{

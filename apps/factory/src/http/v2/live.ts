@@ -1,9 +1,9 @@
+import type { FactoryV2Command, V2Data } from '@wallpaperdb/factory-http-contract';
 import { Effect, type Tracer } from 'effect';
 import type { Board } from '../../capabilities/board/index.js';
 import type { Unavailable } from '../../capabilities/job/index.js';
-import { requestOperation, type RequestHeaders } from '../tracing.js';
+import { type RequestHeaders, requestOperation } from '../tracing.js';
 import { boardMeta, boardProblem } from './translation.js';
-import type { V2Data } from './server.js';
 /** The driving adapter executes effects. Composition owns the worker lifetime. */
 export function liveV2Data(
   board: Board,
@@ -53,7 +53,7 @@ export function liveV2Data(
     },
     receipt: (id: string, headers = {}) =>
       run(requestOperation(headers, 'factory.http.v2.receipt', board.receipt(id))),
-    submit: async (command: import('./contract.js').FactoryV2Command, headers = {}) => {
+    submit: async (command: FactoryV2Command, headers = {}) => {
       const { result, parent } = await run(
         requestOperation(
           headers,

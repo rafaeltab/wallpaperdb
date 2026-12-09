@@ -54,6 +54,7 @@ it(
         };
       },
       report: () => undefined,
+      run: Effect.runPromise,
     });
     try {
       expect(observer.inventoryReady()).toBe(false);

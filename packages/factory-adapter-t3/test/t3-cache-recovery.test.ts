@@ -65,6 +65,7 @@ it(
       origin: host.origin,
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     };
     const observer = await t3Observations({
       ...config,
@@ -197,6 +198,7 @@ it.each(['thread:owner', 'archive'])(
       checkpoints: store,
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     };
     const first = await t3Observations(config);
     let recovering: Awaited<ReturnType<typeof t3Observations>> | undefined;
@@ -377,6 +379,7 @@ it.each(['invalid bytes', 'missing entities'])(
       },
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     };
     const first = await t3Observations(configuration);
     let second: Awaited<ReturnType<typeof t3Observations>> | undefined;
@@ -512,6 +515,7 @@ it.each(['legacy inline', 'unknown collection'] as const)(
           expiresAt: Date.now() + 86400000,
         }),
         report: () => undefined,
+        run: Effect.runPromise,
       });
       observer = current;
       current.retain('owner');

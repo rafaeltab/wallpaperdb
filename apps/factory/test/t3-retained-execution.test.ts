@@ -147,6 +147,7 @@ it(
       checkpoints: sqliteObservationCheckpoints(directory),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     const execution = t3Execution({
       observations,
@@ -285,6 +286,7 @@ async function retainedWorkerDuringOutage(
     checkpoints: sqliteObservationCheckpoints(directory),
     credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
     report: () => undefined,
+    run: Effect.runPromise,
   });
   const execution = t3Execution({
     observations,
@@ -424,6 +426,7 @@ it(
       checkpoints: sqliteObservationCheckpoints(directory),
       credential: async () => ({ token: 'controlled-observer', expiresAt: Date.now() + 86400000 }),
       report: () => undefined,
+      run: Effect.runPromise,
     });
     const operation = {
       id: 'retained-recovery',
@@ -557,6 +560,7 @@ it.each(['missing', 'unexecutable', 'runtime-unavailable', 'unconfirmed'] as con
           expiresAt: Date.now() + 86400000,
         }),
         report: () => undefined,
+        run: Effect.runPromise,
       });
       observation = current;
       await vi.waitFor(() => expect(current.inventoryReady()).toBe(true), { timeout: 5000 });

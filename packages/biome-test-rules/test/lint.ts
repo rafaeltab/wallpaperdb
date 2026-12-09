@@ -1,7 +1,11 @@
 export interface Diagnostic {
 	category: string;
 	message: string;
-	location?: { path?: string };
+	location?: {
+		path?: string;
+		start?: { line: number; column: number };
+		end?: { line: number; column: number };
+	};
 	[key: string]: unknown;
 }
 

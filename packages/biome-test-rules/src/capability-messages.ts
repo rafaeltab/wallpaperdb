@@ -8,8 +8,9 @@ import {
 	registerDiagnostic,
 } from "@biomejs/runtime/plugin";
 
-// Two words in a row. A template's insertion counts as a word.
-const prose = /[A-Za-z]{2,}[,.:;!?]?\s+[A-Za-z]{2,}/;
+// Two words in a row. A template's insertion counts as a word, and so do "a" and "I".
+const word = "(?:[A-Za-z]{2,}|\\b[aAI]\\b)";
+const prose = new RegExp(`${word}[,.:;!?]?\\s+${word}`);
 
 function literalText(node: AnyJsAstNode) {
 	if (node.kind === "JS_STRING_LITERAL_EXPRESSION")
@@ -32,6 +33,8 @@ const passedThrough = new Set([
 	"JS_PROPERTY_OBJECT_MEMBER",
 	"JS_PARENTHESIZED_EXPRESSION",
 	"JS_CONDITIONAL_EXPRESSION",
+	"JS_LOGICAL_EXPRESSION",
+	"JS_BINARY_EXPRESSION",
 ]);
 
 /** The call or constructor this literal is an argument of, if any. */
@@ -51,7 +54,7 @@ const calleeName = (callee: AnyJsAstNode | undefined) =>
 // Error messages, log messages and annotations, and the names the mutation
 // name ignorer skips (packages/mutation-testing/src/name-ignorer.ts).
 const exempt = [
-	/^\w*Error$/,
+	/(?:^|\.)\w*Error$/,
 	/^Effect\.(log\w*|annotateLogs|withSpan|fn)$/,
 	/^Metric\.(counter|gauge|frequency|histogram|summary|summaryWithTimestamp|timer)$/,
 	/^count$/,

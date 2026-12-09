@@ -11,4 +11,4 @@ export const targetCountOutOfRange = 'Color search accepts one through ten targe
 export const pageSizeOutOfRange = 'Page size must be an integer between 1 and 100';
 export const profilePageSizeOutOfRange = 'Profile search first must be between 1 and 50';
 export const profileQueryLengthOutOfRange = 'Profile search query must contain 1 to 100 characters';
-export const profileQueryMaxLength = 'at most 100 Unicode characters';
+export const profileQueryExpectation = 'at most 100 Unicode characters';

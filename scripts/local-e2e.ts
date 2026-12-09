@@ -63,12 +63,43 @@ for (const stream of [process.stdout, process.stderr] as const) {
 	stream.on("error", (cause) => failOutput(stream, cause));
 }
 
+function errorCode(caught: unknown) {
+	return typeof caught === "object" &&
+		caught !== null &&
+		"code" in caught &&
+		typeof caught.code === "string"
+		? caught.code
+		: undefined;
+}
+
+function errorMessage(caught: unknown) {
+	return caught instanceof Error ? caught.message : String(caught);
+}
+
+function errorStatus(caught: unknown) {
+	return typeof caught === "object" &&
+		caught !== null &&
+		"status" in caught &&
+		typeof caught.status === "number"
+		? caught.status
+		: undefined;
+}
+
+function errorPhase(caught: unknown) {
+	return typeof caught === "object" &&
+		caught !== null &&
+		"phase" in caught &&
+		typeof caught.phase === "string"
+		? caught.phase
+		: undefined;
+}
+
 function failOutput(stream: unknown, cause: unknown) {
 	failedOutputs.add(stream);
 	if (outputFailure) return;
 	outputFailure = Object.assign(
 		new Error(
-			`Console output failed (${(cause as NodeJS.ErrnoException).code ?? "unknown error"}).`,
+			`Console output failed (${errorCode(cause) ?? "unknown error"}).`,
 		),
 		{
 			status: interrupted ?? 1,
@@ -89,8 +120,7 @@ function writeConsole(message: string, error: boolean) {
 	try {
 		stream.write(`${message}\n`);
 	} catch (caught) {
-		const cause = caught as NodeJS.ErrnoException & { status?: number };
-		failOutput(stream, cause);
+		failOutput(stream, caught);
 	}
 }
 
@@ -129,8 +159,7 @@ function stopChild() {
 			try {
 				process.kill(-pid, 0);
 			} catch (caught) {
-				const error = caught as NodeJS.ErrnoException & { status?: number };
-				if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+				if (errorCode(caught) === "ESRCH") {
 					clearTimeout(killer);
 					resolve();
 				}
@@ -168,10 +197,9 @@ function record(message: string, error = false) {
 		try {
 			appendFileSync(join(diagnostics, "run.log"), `${safe}\n`);
 		} catch (caught) {
-			const cause = caught as NodeJS.ErrnoException & { status?: number };
 			diagnosticsFailure = Object.assign(
 				new Error(
-					`run.log write failed (${(cause as NodeJS.ErrnoException).code ?? "unknown error"}); retained diagnostics may be incomplete. Further output is console-only.`,
+					`run.log write failed (${errorCode(caught) ?? "unknown error"}); retained diagnostics may be incomplete. Further output is console-only.`,
 				),
 				{
 					status: interrupted ?? 1,
@@ -321,8 +349,8 @@ async function run(
 						: timedOut
 							? 124
 							: (code ??
-								(constants.signals[signal as NodeJS.Signals]
-									? 128 + constants.signals[signal as NodeJS.Signals]
+								(signal && constants.signals[signal]
+									? 128 + constants.signals[signal]
 									: 1));
 				reject(
 					Object.assign(
@@ -359,7 +387,7 @@ async function availablePort(key: string, value: string | undefined) {
 		server.once("error", (error) =>
 			reject(
 				new Error(
-					`${key}=${port} is unavailable (${(error as NodeJS.ErrnoException).code}). Preserve the existing stack; use a free worktree slot or stop your development stack deliberately.`,
+					`${key}=${port} is unavailable (${errorCode(error)}). Preserve the existing stack; use a free worktree slot or stop your development stack deliberately.`,
 				),
 			),
 		);
@@ -577,12 +605,11 @@ async function preflightBrowser() {
 			{ timeout: 60_000 },
 		);
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
 		throw Object.assign(
 			new Error(
-				`PostgreSQL initialization mount probe failed. Verify Docker bind-mount access, parent traversal, SELinux/AppArmor, or remote daemon paths. Public-file chmod cannot resolve host mount restrictions. ${error.message}`,
+				`PostgreSQL initialization mount probe failed. Verify Docker bind-mount access, parent traversal, SELinux/AppArmor, or remote daemon paths. Public-file chmod cannot resolve host mount restrictions. ${errorMessage(caught)}`,
 			),
-			{ status: (error as Error & { status?: number }).status },
+			{ status: errorStatus(caught) },
 		);
 	}
 }
@@ -610,8 +637,7 @@ async function waitForBrowser(deadline: number) {
 			);
 			return;
 		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
-			failure = error;
+			failure = caught;
 			if (abort.signal.aborted)
 				throw (
 					outputFailure ??
@@ -626,9 +652,7 @@ async function waitForBrowser(deadline: number) {
 			});
 	} while (Date.now() < deadline);
 	throw Object.assign(
-		new Error(
-			`Browser readiness deadline exceeded.\n${(failure as Error).message}`,
-		),
+		new Error(`Browser readiness deadline exceeded.\n${errorMessage(failure)}`),
 		{ status: 124 },
 	);
 }
@@ -647,8 +671,7 @@ async function retainBrowserDiagnostics(directory: string) {
 				fetch(url, { ...options, signal: AbortSignal.timeout(3000) }),
 			);
 		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
-			record(error.message, true);
+			record(errorMessage(caught), true);
 		}
 	}
 	for (const file of ["apps", "infra"] as const) {
@@ -660,9 +683,8 @@ async function retainBrowserDiagnostics(directory: string) {
 			);
 			writeFileSync(join(directory, `${file}.log`), redact(output));
 		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
-			record(`Diagnostic capture failed: ${error.message}`, true);
-			failure ??= error;
+			record(`Diagnostic capture failed: ${errorMessage(caught)}`, true);
+			failure ??= caught;
 		}
 	}
 	if (failure) throw failure;
@@ -675,9 +697,8 @@ async function cleanup() {
 	try {
 		if (diagnostics) await retainBrowserDiagnostics(diagnostics);
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
-		record(`Artifact retention failed: ${error.message}`, true);
-		failure = error;
+		record(`Artifact retention failed: ${errorMessage(caught)}`, true);
+		failure = caught;
 	}
 	for (const file of ["apps", "infra"] as const) {
 		try {
@@ -693,12 +714,11 @@ async function cleanup() {
 				{ timeout: 60_000 },
 			);
 		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
 			record(
-				`Cleanup failed for ${file}, exit ${(error as Error & { status?: number }).status ?? 1}: ${error.message}`,
+				`Cleanup failed for ${file}, exit ${errorStatus(caught) ?? 1}: ${errorMessage(caught)}`,
 				true,
 			);
-			failure ??= error;
+			failure ??= caught;
 		}
 	}
 	try {
@@ -712,9 +732,11 @@ async function cleanup() {
 				timeout: 15_000,
 			});
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
-		record(`Initialization probe cleanup failed: ${error.message}`, true);
-		failure ??= error;
+		record(
+			`Initialization probe cleanup failed: ${errorMessage(caught)}`,
+			true,
+		);
+		failure ??= caught;
 	}
 	owned = false;
 	cleanupRunning = false;
@@ -852,20 +874,18 @@ async function main() {
 				E2E_ARTIFACTS_DIR: diagnostics,
 			});
 		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
-			failure = error;
+			failure = caught;
 		}
 		try {
 			await cleanup();
 		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
 			if (!failure) {
 				phase = "browser cleanup";
 				failure = interrupted
 					? Object.assign(new Error("Interrupted during cleanup."), {
 							status: interrupted,
 						})
-					: error;
+					: caught;
 			}
 		}
 		if (failure) throw failure;
@@ -904,24 +924,21 @@ async function main() {
 try {
 	await main();
 } catch (caught) {
-	const error = caught as NodeJS.ErrnoException & { status?: number };
 	record(
-		`E2E phase "${(error as Error & { phase?: string }).phase ?? phase}" failed, exit ${(error as Error & { status?: number }).status ?? interrupted ?? 1}: ${error.message}`,
+		`E2E phase "${errorPhase(caught) ?? phase}" failed, exit ${errorStatus(caught) ?? interrupted ?? 1}: ${errorMessage(caught)}`,
 		true,
 	);
 	record(
 		`Diagnostics: ${diagnostics ?? "not created"}. Focused rerun: make test-e2e PACKAGE=${rerunPackage}${testArguments.length ? ` ARGS=${shellQuote(testArguments.map(shellQuote).join(" "))}` : ""}${flags.includes("--force") ? " FORCE=1" : ""}`,
 		true,
 	);
-	process.exitCode =
-		(error as Error & { status?: number }).status ?? interrupted ?? 1;
+	process.exitCode = errorStatus(caught) ?? interrupted ?? 1;
 } finally {
 	if (dockerLease) {
 		try {
 			dockerLease.release();
 		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
-			record(`Docker host lock release failed: ${error.message}`, true);
+			record(`Docker host lock release failed: ${errorMessage(caught)}`, true);
 			process.exitCode ||= 1;
 		}
 	}

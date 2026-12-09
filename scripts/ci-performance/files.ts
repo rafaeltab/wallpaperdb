@@ -54,5 +54,9 @@ export function object(value: unknown): Record<string, unknown> {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) {
 		throw new Error("Expected a JSON object");
 	}
-	return value as Record<string, unknown>;
+	const record: Record<string, unknown> = {};
+	for (const [key, entry] of Object.entries(value)) {
+		record[key] = entry;
+	}
+	return record;
 }

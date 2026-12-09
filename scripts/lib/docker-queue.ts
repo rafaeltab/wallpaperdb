@@ -20,6 +20,19 @@ import { setTimeout as delay } from "node:timers/promises";
 
 export const defaultDockerLock = "/tmp/wallpaperdb-perf-validation.lock";
 
+function errorCode(caught: unknown) {
+	return typeof caught === "object" &&
+		caught !== null &&
+		"code" in caught &&
+		typeof caught.code === "string"
+		? caught.code
+		: undefined;
+}
+
+function errorMessage(caught: unknown) {
+	return caught instanceof Error ? caught.message : String(caught);
+}
+
 function identity(pid: number) {
 	try {
 		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -27,13 +40,9 @@ function identity(pid: number) {
 		if (fields[0] === "Z") return null;
 		return `${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}:${fields[19]}`;
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
-		if (
-			(error as NodeJS.ErrnoException).code === "ENOENT" ||
-			(error as NodeJS.ErrnoException).code === "ESRCH"
-		)
-			return null;
-		throw error;
+		const code = errorCode(caught);
+		if (code === "ENOENT" || code === "ESRCH") return null;
+		throw caught;
 	}
 }
 
@@ -65,9 +74,10 @@ function openLock(file: string) {
 			);
 		return fd;
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
 		if (fd !== undefined) closeSync(fd);
-		throw new Error(`Unsafe Docker host lock target ${file}: ${error.message}`);
+		throw new Error(
+			`Unsafe Docker host lock target ${file}: ${errorMessage(caught)}`,
+		);
 	}
 }
 
@@ -92,18 +102,15 @@ function directoryFor(file: string, create: boolean) {
 		try {
 			mkdirSync(directory, { mode: 0o700 });
 		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			if (errorCode(caught) !== "EEXIST") throw caught;
 		}
 	}
 	try {
 		if (!safeStat(lstatSync(directory), true))
 			throw new Error(`Unsafe Docker queue directory ${directory}`);
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
-		if (!create && (error as NodeJS.ErrnoException).code === "ENOENT")
-			return null;
-		throw error;
+		if (!create && errorCode(caught) === "ENOENT") return null;
+		throw caught;
 	}
 	return directory;
 }
@@ -130,9 +137,8 @@ function entries(directory: string | null, prune: boolean) {
 				throw new Error(`Unsafe Docker queue entry ${path}`);
 			record = JSON.parse(readFileSync(path, "utf8"));
 		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-			throw error;
+			if (errorCode(caught) === "ENOENT") continue;
+			throw caught;
 		}
 		if (
 			!Number.isSafeInteger(record.pid) ||
@@ -147,8 +153,7 @@ function entries(directory: string | null, prune: boolean) {
 				try {
 					unlinkSync(path);
 				} catch (caught) {
-					const error = caught as NodeJS.ErrnoException & { status?: number };
-					if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+					if (errorCode(caught) !== "ENOENT") throw caught;
 				}
 			}
 			continue;
@@ -177,18 +182,16 @@ function saveTicket(
 		});
 		renameSync(temporary, path);
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
 		try {
 			unlinkSync(temporary);
-		} catch (caught) {
-			const cleanup = caught as NodeJS.ErrnoException & { status?: number };
-			if ((cleanup as NodeJS.ErrnoException).code !== "ENOENT")
+		} catch (cleanup) {
+			if (errorCode(cleanup) !== "ENOENT")
 				throw new AggregateError(
-					[error, cleanup],
+					[caught, cleanup],
 					"Docker queue publication and cleanup failed.",
 				);
 		}
-		throw error;
+		throw caught;
 	}
 }
 
@@ -234,8 +237,7 @@ async function waitForLock(
 			try {
 				reportProgress();
 			} catch (caught) {
-				const error = caught as NodeJS.ErrnoException & { status?: number };
-				progressFailure = error;
+				progressFailure = caught;
 				child.kill("SIGTERM");
 			}
 		}, 5000);
@@ -296,10 +298,9 @@ export async function acquireDockerLease({
 		try {
 			verifyLock(file, descriptor);
 		} catch (caught) {
-			const error = caught as NodeJS.ErrnoException & { status?: number };
 			throw new Error(
-				`Cannot reuse inherited Docker lock descriptor ${descriptor}. The launcher may have closed or replaced it. Forward WALLPAPERDB_DOCKER_LEASE_FD through every launcher, or run the coordinated Make target directly. ${error.message}`,
-				{ cause: error },
+				`Cannot reuse inherited Docker lock descriptor ${descriptor}. The launcher may have closed or replaced it. Forward WALLPAPERDB_DOCKER_LEASE_FD through every launcher, or run the coordinated Make target directly. ${errorMessage(caught)}`,
+				{ cause: caught },
 			);
 		}
 		// fdinfo reports locks on this open file description without acquiring one.
@@ -405,8 +406,7 @@ export async function acquireDockerLease({
 			await delay(Math.min(100, remaining), undefined, { signal });
 		}
 	} catch (caught) {
-		const error = caught as NodeJS.ErrnoException & { status?: number };
 		release();
-		throw error;
+		throw caught;
 	}
 }

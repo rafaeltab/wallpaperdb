@@ -98,7 +98,7 @@ try {
 		console.log(`${output}\n  ${executable}`);
 	}
 } catch (caught) {
-	const error = caught as NodeJS.ErrnoException & { status?: number };
-	console.error(`Toolchain check failed: ${error.message}`);
+	const message = caught instanceof Error ? caught.message : String(caught);
+	console.error(`Toolchain check failed: ${message}`);
 	process.exitCode = 1;
 }

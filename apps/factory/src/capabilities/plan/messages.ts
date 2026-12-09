@@ -83,3 +83,5 @@ export const inputsChangedGatherAndReplan =
   'Inputs changed; the previous bound planner was reconciled. Gather and replan.';
 export const issueRequirementsChangedDuringPlanning = 'Issue requirements changed during planning';
 export const permissionBlocked = 'Automation blocked by missing permissions. See Settings.';
+export const freshAdmissionCheckRejected = (reason: string) =>
+  `Fresh admission check rejected the admission: ${reason}`;

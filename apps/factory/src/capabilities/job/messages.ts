@@ -25,3 +25,10 @@ export const landingVerifiedWorkActive = 'Landing verified; managed work is acti
 export const unexpectedComparisonBase = 'Unexpected comparison base; manual recovery required.';
 export const implementationFinishedWithoutReceipt =
   'Implementation finished without a validated success receipt.';
+export const issueIsClosed = 'Issue is closed.';
+export const issueAuthorNotTrusted = 'Issue author is not a trusted maintainer.';
+export const issueMissingReadyForAgentLabel = 'Issue is not labelled ready-for-agent.';
+export const issueHasExcludedLabel = (label: string) => `Issue is labelled ${label}.`;
+export const projectStatusRequiredForAdmission = (status: string) =>
+  `Project status must be ${status} for admission.`;
+export const issueNotAuthorizedForAdmission = 'Issue is not authorized for admission.';

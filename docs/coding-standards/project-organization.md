@@ -1,6 +1,6 @@
 # Project organization
 
-Scope: module organization, documentation, and shared testing principles apply project-wide. The backend architecture section applies only to backend applications and their supporting modules.
+Scope: module organization, documentation and code comments, and shared testing principles apply project-wide. The backend architecture section applies only to backend applications and their supporting modules.
 
 ## Module organization
 
@@ -17,6 +17,8 @@ Scope: module organization, documentation, and shared testing principles apply p
 
 - For skills, these rules apply to repository-authored skills and our local additions or edits to third-party skills. Untouched third-party skill content, including supporting references, is exempt; a local customization does not require rewriting unrelated upstream content.
 - Documentation must contain only information another agent will need for a concrete repository task. Speculative future usefulness does not justify a document or section.
+- Keep inline code comments and JSDoc minimal by default: express behavior and contracts through types, clear names, and tests, and write a comment only when a genuinely non-obvious invariant, external limitation, or operational constraint cannot be expressed clearly that way. Never restate behavior or duplicate executable contract tests in comments.
+- Delete stale, redundant, or contradictory comments rather than expanding or wordsmithing prose.
 - Refer to skills using `$<skillname>` syntax, such as `$write-readme`, rather than Markdown links.
 - Creating or editing README files requires $write-readme.
 - `AGENTS.md` must contain only instructions necessary for at least 90% of coding agents working in its scope. Specialized guidance belongs in skills or linked documents with explicit reading triggers.

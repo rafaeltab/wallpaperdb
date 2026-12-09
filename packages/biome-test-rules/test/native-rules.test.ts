@@ -6,26 +6,31 @@ test(
 	"native restricted properties cover the four configured TODO names and message",
 	functionalDetailTests,
 	() => {
-		for (const object of ["it", "test", "describe", "suite"]) {
-			const diagnostics = lint(`${object}.todo('unfinished');`);
+		const objects = ["it", "test", "describe", "suite"];
+		const results = lint([
+			...objects.map((object) => `${object}.todo('unfinished');`),
+			"application.todo('request');",
+		]);
+		for (const [index, object] of objects.entries()) {
 			expect(
-				diagnostics.some((d) =>
+				results[index].some((d) =>
 					d.category.endsWith("noJsRestrictedProperties"),
 				),
 				object,
 			).toBeTruthy();
-			expect(
-				lint(
-					`${object}.todo('unfinished');`,
-					{},
-					"example.test.ts",
-					"terminal",
-				),
-			).toMatch(
-				/Track unfinished tests in an issue rather than a passing placeholder\./,
-			);
 		}
-		expect(lint("application.todo('request');")).toStrictEqual([]);
+		expect(results[objects.length]).toStrictEqual([]);
+
+		const terminal = lint(
+			objects.map((object) => `${object}.todo('unfinished');`).join("\n"),
+			{},
+			"example.test.ts",
+			"terminal",
+		);
+		const matches = terminal.match(
+			/Track unfinished tests in an issue rather than a passing placeholder\./g,
+		);
+		expect(matches).toHaveLength(objects.length);
 	},
 );
 
@@ -33,14 +38,16 @@ test(
 	"native rules own floating promises, focus, skip and self-comparison",
 	functionalDetailTests,
 	() => {
-		for (const [source, rule] of [
+		const cases = [
 			["async function work() {} work();", "noFloatingPromises"],
 			["it.only('case', () => {});", "noFocusedTests"],
 			["it.skip('case', () => {});", "noSkippedTests"],
 			["const value = 1; value === value;", "noSelfCompare"],
-		])
+		] as const;
+		const results = lint(cases.map(([source]) => source));
+		for (const [index, [, rule]] of cases.entries())
 			expect(
-				lint(source).some((d) => d.category.endsWith(rule)),
+				results[index].some((d) => d.category.endsWith(rule)),
 				rule,
 			).toBeTruthy();
 	},

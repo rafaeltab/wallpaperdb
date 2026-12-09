@@ -16,7 +16,7 @@ The JSON report follows the [mutation testing report schema](https://github.com/
 
 ## Which mutants deserve a test
 
-A mutant deserves a test when a scenario through the capability's driving port, with controlled adapters, detects it by asserting logic: an outcome, a decision or a declared driven-port effect.
+A mutant deserves a test when a scenario through the capability's driving port, with controlled adapters, detects it by asserting logic: an outcome, a decision or a declared driven-port effect (including events on a declared telemetry port).
 
 The driving port's interface decides what a scenario is, whoever calls it today. An input the port's types accept deserves a test even when every current adapter validates it away first: the capability owns its rules, and a future caller that gets them wrong must be caught. Use the interface as it stands. A mutant that needs a wider type, a new export or another port to be reached stays.
 
@@ -27,16 +27,16 @@ Leave a mutant, with no test, disable comment or exclusion, when it falls in one
 | Equivalent | nothing: the change has no observable effect |
 | Excluded by types | an input the port's types reject without a cast |
 | Impossible state | a state the capability and its driven ports' contracts never produce, however the port is called, even though a controlled adapter can be set up that way |
-| Unstated behaviour | pinning something no requirement states, such as an order of effects within one request, a timing boundary, wording or a format |
-| Beyond the driving port | code under `capabilities/` that only an adapter calls |
+| Unstated behaviour | pinning something no requirement states, such as an order of effects within one request, a timing boundary, internal wording (such as Error messages or log annotations) or a format |
+| Beyond the driving port | calling code under `capabilities/` directly that only a driven adapter calls |
 | Probable defect | asserting behaviour that looks wrong; open an issue for it |
 
-Names and each capability's `messages.ts` are never mutated. Wording that survives is text in the wrong file: move it to `messages.ts`.
+User-facing text that survives is in the wrong file: move it to `messages.ts`.
 
 ## Kill a mutant
 
 1. Describe the scenario in the capability's terms, as a test worth keeping without mutation testing. Give each rejection rule its own case with otherwise valid input, so one rule cannot hide another.
-2. Tag it with `capabilityTests` from the service's `test/helpers/tags.ts`. Only test files that mention that tag take part.
+2. Tag it with `capabilityTests` from the service's `test/helpers/tags.ts`. Only test files that mention `capabilityTests` or `scope/capability` take part.
 3. Compare effects whose order is unstated as a set.
 4. Rerun both commands. The mutant is killed and the killed total has not dropped elsewhere.
 

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Effect, Schema } from 'effect';
+import { Data, Effect, Schema } from 'effect';
 import {
   DiscardPolicy,
   RetentionPolicy,
@@ -16,8 +16,14 @@ const subject = 'user.quarantine';
 const maxBytes = 64 * 1024 * 1024;
 const maxAge = 30 * 24 * 60 * 60 * 1_000_000_000;
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
+class QuarantineProtocolError extends Data.TaggedError('QuarantineProtocolError')<{
+  readonly message: string;
+}> {}
+
 const failed = (operation: string, message: string) =>
-  Effect.fail(new MaintenanceFailure({ operation, cause: new Error(message) }));
+  Effect.fail(
+    new MaintenanceFailure({ operation, cause: new QuarantineProtocolError({ message }) })
+  );
 
 export const ensureQuarantine = Effect.fn('profiles.quarantine.initialize')(function* (
   service: EventsBroker

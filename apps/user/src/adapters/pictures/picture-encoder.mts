@@ -3,6 +3,9 @@ import { z } from 'zod';
 
 class ProfilePictureTooLargeError extends Error {}
 class InvalidProfilePictureError extends Error {}
+class WebpStructureError extends Error {
+  readonly _tag = 'WebpStructureError';
+}
 
 interface PictureLimits {
   maxBytes: number;
@@ -80,7 +83,7 @@ interface WebpStructure {
 }
 
 function invalidWebp(): never {
-  throw new Error('Invalid WebP structure');
+  throw new WebpStructureError('Invalid WebP structure');
 }
 
 function validateWebpEnvelope(input: Buffer): void {
@@ -167,7 +170,7 @@ function inspectWebp(input: Buffer, limits: PictureLimits): WebpStructure | unde
     const y = data.readUIntLE(3, 3) * 2;
     if (x + frameWidth > width || y + frameHeight > height) invalidWebp();
     if (frameWidth * frameHeight > limits.maxPixels)
-      throw new Error('Picture exceeds the pixel limit');
+      throw new WebpStructureError('Picture exceeds the pixel limit');
     const start = data.byteOffset - input.byteOffset + 16;
     const imageParts: Array<{ type: string; data: Buffer }> = [];
     for (const part of chunks(start, start + data.length - 16)) {
@@ -215,7 +218,7 @@ function inspectWebp(input: Buffer, limits: PictureLimits): WebpStructure | unde
     hasFrameAlpha ||= decoded.alpha;
     durations.push(data.readUIntLE(12, 3));
     if (durations.length * width * height * 4 > limits.maxDecodedBytes)
-      throw new Error('Picture exceeds the decoded byte limit');
+      throw new WebpStructureError('Picture exceeds the decoded byte limit');
   }
   function readStillOrMetadataChunk(type: string, data: Buffer) {
     if (['VP8 ', 'VP8L', 'ALPH'].includes(type)) {

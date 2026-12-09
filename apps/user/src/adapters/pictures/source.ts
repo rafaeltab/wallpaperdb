@@ -1,9 +1,12 @@
 import { recordDependencyHealth } from '../observations/index.js';
 import { isIP } from 'node:net';
-import { Effect, Layer } from 'effect';
+import { Data, Effect, Layer } from 'effect';
 import { PictureSource, PictureUnavailable } from '../../capabilities/pictures/index.js';
 
 class PermanentPictureImportError extends Error {}
+class TransientPictureSourceError extends Data.TaggedError('TransientPictureSourceError')<{
+  readonly message: string;
+}> {}
 
 export interface PictureSourceConfig {
   maxBytes: number;
@@ -47,7 +50,7 @@ async function downloadInitialPicture(
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error('Initial picture download timed out'));
+      reject(new TransientPictureSourceError({ message: 'Initial picture download timed out' }));
     }, options.timeoutMs);
   });
   try {
@@ -55,7 +58,9 @@ async function downloadInitialPicture(
   } catch (error) {
     if (error instanceof PermanentPictureImportError) throw error;
     // Transport errors may contain the private captured URL, including its query string.
-    throw new Error('Initial picture download is temporarily unavailable');
+    throw new TransientPictureSourceError({
+      message: 'Initial picture download is temporarily unavailable',
+    });
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', abort);
@@ -103,7 +108,9 @@ async function rejectSourceResponse(response: Response): Promise<never> {
   if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) {
     throw new PermanentPictureImportError('Initial picture source rejected the request');
   }
-  throw new Error('Initial picture source is temporarily unavailable');
+  throw new TransientPictureSourceError({
+    message: 'Initial picture source is temporarily unavailable',
+  });
 }
 
 async function readPictureBody(
@@ -168,7 +175,9 @@ export function pictureSourceLayer(
         catch: () =>
           new PictureUnavailable({
             operation: 'download-picture',
-            cause: new Error('Initial picture source is temporarily unavailable'),
+            cause: new TransientPictureSourceError({
+              message: 'Initial picture source is temporarily unavailable',
+            }),
           }),
       }).pipe(
         Effect.tapError((error) =>

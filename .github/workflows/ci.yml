@@ -195,7 +195,7 @@ jobs:
         run: |
           # The summary starts with this marker (scripts/mutation-summary.ts).
           existing=$(gh api "$ISSUES/$PULL_REQUEST/comments" --paginate \
-            --jq '.[] | select(.body | startswith("<!-- mutation-testing -->")) | .id')
+            --jq '.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | startswith("<!-- mutation-testing -->"))) | .id')
           existing=${existing%%$'\n'*}
           if [ -n "$existing" ]; then
             gh api --method PATCH "$ISSUES/comments/$existing" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
@@ -203,9 +203,25 @@ jobs:
             gh api --method POST "$ISSUES/$PULL_REQUEST/comments" -F body=@"$RUNNER_TEMP/mutation-comment.md" --silent
           fi
 
+      - name: Mark stale pull request comment when mutation testing fails
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUES: repos/${{ github.repository }}/issues
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          existing=$(gh api "$ISSUES/$PULL_REQUEST/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | startswith("<!-- mutation-testing -->"))) | .id')
+          existing=${existing%%$'\n'*}
+          if [ -n "$existing" ]; then
+            printf '<!-- mutation-testing -->\n## Mutation testing\n\nThe latest mutation testing run failed before producing a summary. See the [workflow run](%s).\n' "$RUN_URL" > "$RUNNER_TEMP/mutation-failed.md"
+            gh api --method PATCH "$ISSUES/comments/$existing" -F body=@"$RUNNER_TEMP/mutation-failed.md" --silent
+          fi
+
       # Past the budget, issue #1031's next step is one job per affected service.
       - name: Warn when the job outgrows its budget
-        if: always()
+        if: always() && env.MUTATION_STARTED != ''
         run: |
           minutes=$(( ($(date +%s) - MUTATION_STARTED) / 60 ))
           if [ "$minutes" -ge 45 ]; then

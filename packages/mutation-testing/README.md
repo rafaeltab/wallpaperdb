@@ -17,5 +17,6 @@ A service joins with a [Stryker config](../../apps/user/stryker.config.mjs) that
 
 - Vitest's configuration selects the tests. Stryker's `testFiles` option activates mutants in module-level code after the module was imported, so they survive tests that detect them.
 - Only test files under `test/` that mention `capabilityTests` from the service's `test/helpers/tags.ts`, or the `scope/capability` tag itself, take part. A capability test tagged any other way kills nothing, and its mutants are reported as surviving or uncovered. Untagged files stay out because each one would slow every mutant in module-level code, and one that throws on import would decide a verdict.
+- `mutationVitestConfig` strips `projects` (including project-level `globalSetup`) and replaces them with the capability test files. Capability tests run with controlled adapters and do not rely on project-level container setup.
 - Stryker and its Vitest runner are dependencies of each service, not of this package, so the runner loads the same Vitest installation as the service's tests.
 - A run in which no selected test reaches any mutated file reports every mutant as surviving instead of uncovered, until Stryker includes its [empty-coverage fix](https://github.com/stryker-mutator/stryker-js/pull/6275).

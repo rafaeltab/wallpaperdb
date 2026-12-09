@@ -17,7 +17,7 @@ function decodeCodePoint(value: string) {
 	return code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
 }
 
-function decodeEscapes(text: string) {
+export function decodeEscapes(text: string) {
 	return text.replace(
 		/\\(?:u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|\r\n|[\s\S])/g,
 		(sequence) => {

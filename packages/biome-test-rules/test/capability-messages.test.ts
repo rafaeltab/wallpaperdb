@@ -12,8 +12,8 @@ function reported(source: string, filename = implementation) {
 	return lint(source, {}, filename)
 		.filter(({ message }) => message.includes("noProseOutsideMessages:"))
 		.map(({ location }) => {
-			const start = location?.start ?? { line: 0, column: 0 };
-			const end = location?.end ?? start;
+			const { start, end } = location ?? {};
+			if (!start || !end) throw new Error("The diagnostic has no location");
 			expect(start.line).toBe(end.line);
 			return lines[start.line - 1].slice(start.column - 1, end.column - 1);
 		});
@@ -129,6 +129,8 @@ test(
 					"const logged = Effect.logInfo(describe('Profile was found'));",
 					"const recounted = recount('pictures were skipped');",
 					"const mistaken = errorText('That Handle is already taken');",
+					"const mapped = Effect.mapError(effect, 'The store failed again');",
+					"const invalid = validationError('Display name is blank');",
 				].join("\n"),
 			),
 		).toEqual([
@@ -136,6 +138,8 @@ test(
 			"'Profile was found'",
 			"'pictures were skipped'",
 			"'That Handle is already taken'",
+			"'The store failed again'",
+			"'Display name is blank'",
 		]);
 	},
 );
@@ -151,7 +155,7 @@ test.each([
 });
 
 // Biome runs plugins in its own process, where coverage cannot see them. These
-// cases run the rule in this process on the node shapes Biome passes it.
+// cases run the rule in this process on stand-ins for the nodes Biome passes it.
 const rules = await loadRules();
 type Literal = Parameters<typeof rules.noProseOutsideMessages.run>[0];
 

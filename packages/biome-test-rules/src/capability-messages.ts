@@ -8,7 +8,7 @@ import {
 	registerDiagnostic,
 } from "@biomejs/runtime/plugin";
 
-// Two words in a row. A template's insertion counts as a word, and so do "a" and "I".
+// Two words in a row. A template's insertion counts as a word, and so do "a", "A" and "I".
 const word = "(?:[A-Za-z]{2,}|\\b[aAI]\\b)";
 const prose = new RegExp(`${word}[,.:;!?]?\\s+${word}`);
 
@@ -54,7 +54,8 @@ const calleeName = (callee: AnyJsAstNode | undefined) =>
 // Error messages, log messages and annotations, and the names the mutation
 // name ignorer skips (packages/mutation-testing/src/name-ignorer.ts).
 const exempt = [
-	/(?:^|\.)\w*Error$/,
+	// An Error class, bare or namespaced; not a function such as Effect.mapError.
+	/(?:^|\.)(?:[A-Z]\w*)?Error$/,
 	/^Effect\.(log\w*|annotateLogs|withSpan|fn)$/,
 	/^Metric\.(counter|gauge|frequency|histogram|summary|summaryWithTimestamp|timer)$/,
 	/^count$/,

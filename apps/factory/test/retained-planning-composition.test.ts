@@ -31,6 +31,8 @@ it(
       holdImplementation: true,
       base: host.base,
       planning: { candidates: [], issues },
+      // A cycle that plans before the proposal below is saved proposes nothing.
+      planner: { proposal: { selected: [], deferred: [] } },
     };
     let running: Awaited<ReturnType<typeof startFactory>> | undefined;
     try {

@@ -21,6 +21,14 @@ const catalog: ExecutionCatalog = {
       ],
       permissionLevels: ['full-access'],
     },
+    {
+      id: 'antigravity',
+      models: [
+        { id: 'gemini-4-neon', efforts: ['low', 'medium', 'high', 'xhigh'], modes: [] },
+        { id: 'gemini-pro-orchestrator-neon', efforts: [], modes: [] },
+      ],
+      permissionLevels: ['approval-required', 'auto-accept-edits', 'full-access'],
+    },
   ],
 };
 const inherited = { effort: null, mode: null, permissionLevel: null } as const;
@@ -44,6 +52,57 @@ it.each<[string, ExecutionSettings, boolean]>([
       permissionLevel: 'full-access',
     },
     true,
+  ],
+  [
+    'Antigravity choices from its own catalog',
+    {
+      provider: 'antigravity',
+      model: 'gemini-4-neon',
+      effort: 'xhigh',
+      mode: null,
+      permissionLevel: 'auto-accept-edits',
+    },
+    true,
+  ],
+  [
+    'an Antigravity model without effort options using inherited effort',
+    {
+      provider: 'antigravity',
+      model: 'gemini-pro-orchestrator-neon',
+      ...inherited,
+    },
+    true,
+  ],
+  [
+    'execution mode on Antigravity',
+    {
+      provider: 'antigravity',
+      model: 'gemini-4-neon',
+      effort: 'high',
+      mode: 'fast',
+      permissionLevel: 'full-access',
+    },
+    false,
+  ],
+  [
+    'ultracode on Antigravity',
+    {
+      provider: 'antigravity',
+      model: 'gemini-4-neon',
+      ...inherited,
+      ultracode: true,
+    },
+    false,
+  ],
+  [
+    'an unsupported permission level on Antigravity',
+    {
+      provider: 'antigravity',
+      model: 'gemini-4-neon',
+      ...inherited,
+      permissionLevel: 'auto',
+    },
+    false,
   ],
   [
     'ultracode on a model without it',

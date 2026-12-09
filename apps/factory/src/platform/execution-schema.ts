@@ -1,5 +1,5 @@
 import { z } from 'zod';
-const executionProviderSchema = z.enum(['codex', 'claudeAgent']);
+const executionProviderSchema = z.enum(['codex', 'claudeAgent', 'antigravity']);
 export const executionSettingsSchema = z
   .object({
     provider: executionProviderSchema.optional(),

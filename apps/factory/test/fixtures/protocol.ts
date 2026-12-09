@@ -1832,7 +1832,8 @@ export async function runProtocol(
         !(
           (flag('--provider') === 'codex' &&
             ['gpt-6.1-sol', 'gpt-6.2-sol'].includes(flag('--model'))) ||
-          (flag('--provider') === 'claudeAgent' && flag('--model') === 'claude-opus-5-5')
+          (flag('--provider') === 'claudeAgent' && flag('--model') === 'claude-opus-5-5') ||
+          (flag('--provider') === 'antigravity' && flag('--model') === 'gemini-4-neon')
         ) ||
         args[2] !== 'project-id'
       )

@@ -18,7 +18,7 @@ export type ObservedRun = RunOrder & {
   readonly startedAt?: number;
 };
 /** T3 provider instances the factory can launch. */
-export type ExecutionProvider = 'codex' | 'claudeAgent';
+export type ExecutionProvider = 'codex' | 'claudeAgent' | 'antigravity';
 export interface ExecutionSettings {
   /** Absent in records captured before provider selection; those mean Codex. */
   readonly provider?: ExecutionProvider;

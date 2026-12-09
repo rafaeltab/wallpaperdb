@@ -99,7 +99,11 @@ export function clerkAuthorLayer(providers: readonly IdentityProvider[]) {
           },
           catch: (cause) => new AuthorAuthenticationFailure({ cause }),
         }).pipe(
-          Effect.tapError(() => Effect.logError('Configured author identity provider unavailable')),
+          Effect.tapError((error) =>
+            Effect.logError('Configured author identity provider unavailable', {
+              cause: error.cause,
+            })
+          ),
           Effect.withSpan('asset.authors.verify')
         ),
     });

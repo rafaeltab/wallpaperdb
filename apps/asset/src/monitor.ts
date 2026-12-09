@@ -32,8 +32,10 @@ export function monitorLayer(options: MonitorOptions): Layer.Layer<never, never,
             duration: options.probeTimeoutMs ?? 20_000,
             orElse: () => Effect.succeed(unhealthy),
           }),
-          Effect.catchDefect(() =>
-            Effect.logError('Asset dependency monitor probe failed').pipe(Effect.as(unhealthy))
+          Effect.catchDefect((defect) =>
+            Effect.logError('Asset dependency monitor probe failed', { cause: defect }).pipe(
+              Effect.as(unhealthy)
+            )
           )
         );
         for (const dependency of [

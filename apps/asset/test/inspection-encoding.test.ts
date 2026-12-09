@@ -136,7 +136,10 @@ describe('container encoding signals', functionalDetailTests, () => {
       gamut: null,
     });
     expect(encodingSignals('png', withPngChunk(png8, 'mDCV', Buffer.alloc(24))).hdr).toBe(true);
-    // Truncated PNG chunks whose declared payload + CRC exceed the buffer are ignored.
+  });
+
+  it('ignores truncated PNG chunks', async () => {
+    const png8 = await image().png().toBuffer();
     const truncatedIhdr = png8.subarray(0, 8 + 8 + 10);
     expect(encodingSignals('png', truncatedIhdr)).toEqual({
       bits: null,

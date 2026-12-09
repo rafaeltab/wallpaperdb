@@ -26,7 +26,15 @@ export async function loadRules() {
 		"../src/coverage-branches.ts",
 		import.meta.url,
 	);
-	const rules = new Set([nativeConfig.href, coverageBranches.href]);
+	const noTypeAssertion = new URL(
+		"../src/no-type-assertion.ts",
+		import.meta.url,
+	);
+	const rules = new Set([
+		nativeConfig.href,
+		coverageBranches.href,
+		noTypeAssertion.href,
+	]);
 	const hook = registerHooks({
 		resolve(specifier, context, next) {
 			if (
@@ -41,6 +49,7 @@ export async function loadRules() {
 		return {
 			...(await import("../src/native-vitest-config.ts")),
 			...(await import("../src/coverage-branches.ts")),
+			...(await import("../src/no-type-assertion.ts")),
 		};
 	} finally {
 		hook.deregister();

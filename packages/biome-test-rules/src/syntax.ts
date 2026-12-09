@@ -17,6 +17,16 @@ function decodeCodePoint(value: string) {
 	return code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
 }
 
+const escapeReplacements: Record<string, string> = {
+	n: "\n",
+	r: "\r",
+	t: "\t",
+	b: "\b",
+	f: "\f",
+	v: "\v",
+	0: "\0",
+};
+
 function decodeEscapes(text: string) {
 	return text.replace(
 		/\\(?:u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|\r\n|[\s\S])/g,
@@ -26,19 +36,7 @@ function decodeEscapes(text: string) {
 				return decodeCodePoint(value) ?? sequence;
 			}
 			if (["\n", "\r", "\r\n"].includes(value)) return "";
-			return (
-				(
-					{
-						n: "\n",
-						r: "\r",
-						t: "\t",
-						b: "\b",
-						f: "\f",
-						v: "\v",
-						0: "\0",
-					} as Record<string, string>
-				)[value] ?? value
-			);
+			return escapeReplacements[value] ?? value;
 		},
 	);
 }

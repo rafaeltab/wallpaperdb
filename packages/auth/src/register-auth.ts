@@ -12,10 +12,6 @@ export interface RegisterAuthOptions {
   testMode?: boolean;
 }
 
-interface RouteConfigWithAuth {
-  skipAuth?: boolean;
-}
-
 declare module "fastify" {
   interface FastifyRequest {
     auth?: {
@@ -45,8 +41,13 @@ export async function registerAuth(
   }
 
   app.addHook("preHandler", async (request, reply) => {
-    const routeConfig = request.routeOptions.config as RouteConfigWithAuth | undefined;
-    if (routeConfig?.skipAuth) {
+    const routeConfig = request.routeOptions.config;
+    if (
+      typeof routeConfig === "object" &&
+      routeConfig !== null &&
+      "skipAuth" in routeConfig &&
+      routeConfig.skipAuth
+    ) {
       return;
     }
 

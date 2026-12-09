@@ -107,11 +107,11 @@ export function testTagViolations(tags: readonly string[]): string[] {
 	if (scope && !rule) violations.push(`scope/${scope} is not a glossary scope`);
 	if (!rule || extraScopes.length) return violations;
 	if (boundary && !extraBoundaries.length) {
-		if (!rule.boundaries.includes(boundary as Boundary))
+		if (!rule.boundaries.some((allowed) => allowed === boundary))
 			violations.push(`scope/${scope} does not permit boundary/${boundary}`);
 	}
 	for (const type of valuesOf(tags, "type")) {
-		if (!rule.types.includes(type as TestType))
+		if (!rule.types.some((allowed) => allowed === type))
 			violations.push(`scope/${scope} does not permit type/${type}`);
 	}
 	return violations;

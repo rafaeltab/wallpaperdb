@@ -1,0 +1,45 @@
+{
+  "name": "@wallpaperdb/telemetry",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Shared OpenTelemetry attributes, tracing, metrics, and OTLP export transport for WallpaperDB services",
+  "main": "./dist/src/index.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
+    "format": "biome format --write .",
+    "format:files": "biome format --write",
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings .",
+    "lint:fix": "biome lint --write .",
+    "test": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+    "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/telemetry",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@opentelemetry/sdk-trace-base": "^1.29.0",
+    "@opentelemetry/sdk-trace-node": "^1.29.0",
+    "@types/node": "^22.10.2",
+    "@wallpaperdb/coverage-tools": "workspace:*",
+    "@wallpaperdb/vitest-config": "workspace:*",
+    "typescript": "^5.7.2",
+    "vitest": "5.0.2"
+  }
+}

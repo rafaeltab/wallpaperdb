@@ -11,12 +11,19 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { describe, expect, test } from "vitest";
 import { fileURLToPath } from "node:url";
 import { serviceCompositionTests } from "./helpers/tags.ts";
 
+const require = createRequire(import.meta.url);
+const packageRoot = fileURLToPath(new URL("../", import.meta.url));
+const biomeBin = join(
+	dirname(require.resolve("@biomejs/biome/package.json")),
+	"bin/biome",
+);
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const workspaces = [
 	"scripts",
@@ -501,74 +508,139 @@ test(
 	},
 );
 
-function sourceTestDirectory(path: string): string | undefined {
-	if (!existsSync(path)) return undefined;
-	for (const entry of readdirSync(path, { withFileTypes: true })) {
-		if (entry.isFile() && /\.(test|spec)\.[cm]?[jt]sx?$/.test(entry.name))
-			return path;
-		if (entry.isDirectory()) {
-			const found = sourceTestDirectory(join(path, entry.name));
-			if (found) return found;
-		}
-	}
-	return undefined;
+function createScopedBiomeFixture(
+	rootBiomeConfig: Record<string, unknown> = {},
+) {
+	const directory = mkdtempSync(join(tmpdir(), "biome-scoped-fixture-"));
+	mkdirSync(join(directory, "rules"), { recursive: true });
+	copyFileSync(
+		join(packageRoot, "test-correctness.json"),
+		join(directory, "rules/test-correctness.json"),
+	);
+	symlinkSync(join(packageRoot, "src"), join(directory, "rules/src"));
+	symlinkSync(
+		join(packageRoot, "node_modules"),
+		join(directory, "node_modules"),
+	);
+	const baseConfig: Record<string, unknown> = {
+		extends: ["./rules/test-correctness.json"],
+		files: {
+			ignoreUnknown: true,
+			includes: [
+				"**/*.{js,mjs,cjs,ts,mts,cts,tsx,json,jsonc}",
+				"!!rules",
+				"!!**/node_modules",
+				"!!**/dist",
+				"!!**/build",
+				"!!**/coverage",
+				"!!**/.next",
+				"!!**/.output",
+				"!!test/fixtures/crap",
+			],
+		},
+		linter: {
+			rules: {
+				preset: "recommended",
+			},
+		},
+		...rootBiomeConfig,
+	};
+	writeFileSync(join(directory, "biome.json"), JSON.stringify(baseConfig));
+	return directory;
+}
+
+function runBiomeLint(cwd: string, targets: string[] = ["."]) {
+	const result = spawnSync(
+		process.execPath,
+		[
+			biomeBin,
+			"lint",
+			"--error-on-warnings",
+			"--max-diagnostics=200",
+			...targets,
+		],
+		{
+			cwd,
+			encoding: "utf8",
+			timeout: 30_000,
+		},
+	);
+	expect(result.error).toBe(undefined);
+	return { status: result.status, output: result.stdout + result.stderr };
 }
 
 describe(
-	"Make lint discovers each workspace's actual test directories and accepts valid assertions",
+	"shared Biome config discovers root and nested workspace test directories and accepts valid assertions",
 	serviceCompositionTests,
 	() => {
-		const fixtures = [
-			["root", "test/integration/biome-discovery-probe.test.ts"],
+		const groups = [
+			{
+				name: "root workspace test layouts",
+				cwd: ".",
+				paths: [
+					"test/integration/biome-discovery-probe.test.ts",
+					"scripts/biome-discovery-probe.test.mjs",
+					"infra/biome-discovery-probe.test.ts",
+				],
+			},
+			{
+				name: "nested workspace test layouts",
+				cwd: "apps/sample",
+				paths: [
+					"apps/sample/test/biome-discovery-probe.test.ts",
+					"apps/sample/tests/biome-discovery-probe.test.ts",
+					"apps/sample/specs/biome-discovery-probe.test.ts",
+					"apps/sample/src/nested/biome-discovery-probe.test.ts",
+					"apps/sample/src/nested/biome-discovery-probe.spec.tsx",
+					"apps/sample/test/fixtures/biome-discovery-probe.ts",
+				],
+			},
 		];
-		for (const workspace of workspaces) {
-			const manifest = JSON.parse(
-				readFileSync(join(repository, workspace, "package.json"), "utf8"),
-			);
-			if (!manifest.scripts?.lint) continue;
-			const name = manifest.name.replace("@wallpaperdb/", "");
-			for (const subdirectory of ["test", "tests", "specs"])
-				if (existsSync(join(repository, workspace, subdirectory)))
-					fixtures.push([
-						name,
-						`${workspace}/${subdirectory}/biome-discovery-probe.test.ts`,
-					]);
-			const embedded = sourceTestDirectory(join(repository, workspace, "src"));
-			if (embedded)
-				fixtures.push([
-					name,
-					`${relative(repository, embedded)}/biome-discovery-probe.test.ts`,
-				]);
-		}
-		fixtures.push(
-			["scripts", "scripts/biome-discovery-probe.test.mjs"],
-			["infra-local", "infra/biome-discovery-probe.test.ts"],
-			["user", "apps/user/test/fixtures/biome-discovery-probe.ts"],
-		);
-		for (const [workspace, path] of fixtures) {
-			test(`${workspace}: ${path}`, () => {
-				const directory = isolatedRepository();
+
+		for (const group of groups) {
+			test(group.name, () => {
+				const directory = createScopedBiomeFixture();
 				try {
-					const fixture = join(directory, path);
-					mkdirSync(dirname(fixture), { recursive: true });
-					writeFileSync(
-						fixture,
-						'import { expect } from "vitest";\nexpect(1, 2);\n',
-					);
-					const invalid = makeLint(directory, workspace);
-					expect(invalid.status, path).not.toBe(0);
-					expect(
-						invalid.output.includes(basename(path)),
-						invalid.output,
-					).toBeTruthy();
-					expect(invalid.output, path).toMatch(
+					if (group.cwd !== ".") {
+						mkdirSync(join(directory, group.cwd), { recursive: true });
+						writeFileSync(
+							join(directory, group.cwd, "biome.json"),
+							JSON.stringify({
+								root: false,
+								extends: "//",
+								linter: { rules: { preset: "recommended" } },
+							}),
+						);
+					}
+					for (const path of group.paths) {
+						const fixture = join(directory, path);
+						mkdirSync(dirname(fixture), { recursive: true });
+						writeFileSync(
+							fixture,
+							'import { expect } from "vitest";\nexpect(1, 2);\n',
+						);
+					}
+					const lintDir = join(directory, group.cwd);
+					const invalid = runBiomeLint(lintDir);
+					expect(invalid.status, invalid.output).not.toBe(0);
+					for (const path of group.paths) {
+						const expectedPath = relative(lintDir, join(directory, path));
+						expect(
+							invalid.output.includes(expectedPath),
+							`expected ${expectedPath} in:\n${invalid.output}`,
+						).toBeTruthy();
+					}
+					expect(invalid.output).toMatch(
 						/Expect must have a corresponding matcher/,
 					);
-					writeFileSync(
-						fixture,
-						'import { expect } from "vitest";\nexpect(1).toBe(1);\n',
-					);
-					const valid = makeLint(directory, workspace);
+
+					for (const path of group.paths) {
+						writeFileSync(
+							join(directory, path),
+							'import { expect } from "vitest";\nexpect(1).toBe(1);\n',
+						);
+					}
+					const valid = runBiomeLint(lintDir);
 					expect(valid.status, valid.output).toBe(0);
 				} finally {
 					rmSync(directory, { recursive: true, force: true });

@@ -82,60 +82,97 @@ describe("HealthAggregator", functionalDetailTests, () => {
     });
 
     it("should handle check timeout", async () => {
-      const slowAggregator = new HealthAggregator({ checkTimeoutMs: 50 });
+      vi.useFakeTimers();
+      try {
+        const slowAggregator = new HealthAggregator({ checkTimeoutMs: 50 });
 
-      slowAggregator.register("slow", async () => {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        return true;
-      });
-      slowAggregator.register("fast", async () => true);
+        slowAggregator.register("slow", () => new Promise<boolean>(() => {}));
+        slowAggregator.register("fast", async () => true);
 
-      const result = await slowAggregator.checkHealth();
+        const pending = slowAggregator.checkHealth();
+        await vi.advanceTimersByTimeAsync(50);
+        const result = await pending;
 
-      expect(result.status).toBe("degraded");
-      expect(result.checks.slow).toBe(false);
-      expect(result.checks.fast).toBe(true);
+        expect(result.status).toBe("degraded");
+        expect(result.checks.slow).toBe(false);
+        expect(result.checks.fast).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("should run checks in parallel by default", async () => {
-      const startTimes: number[] = [];
+      const started: string[] = [];
+      let releaseChecks!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseChecks = resolve;
+      });
+      let notifyBothStarted!: () => void;
+      const bothStarted = new Promise<void>((resolve) => {
+        notifyBothStarted = resolve;
+      });
+      const markStarted = (name: string) => {
+        started.push(name);
+        if (started.length === 2) notifyBothStarted();
+      };
 
       aggregator.register("check1", async () => {
-        startTimes.push(Date.now());
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        markStarted("check1");
+        await gate;
         return true;
       });
       aggregator.register("check2", async () => {
-        startTimes.push(Date.now());
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        markStarted("check2");
+        await gate;
         return true;
       });
 
-      await aggregator.checkHealth();
+      const pending = aggregator.checkHealth();
+      await bothStarted;
 
-      // If parallel, start times should be within a few ms of each other
-      expect(Math.abs(startTimes[0] - startTimes[1])).toBeLessThan(20);
+      // Both checks start before either resolves
+      expect(started).toEqual(["check1", "check2"]);
+
+      releaseChecks();
+      const result = await pending;
+      expect(result.status).toBe("healthy");
     });
 
     it("should run checks sequentially when configured", async () => {
       const sequentialAggregator = new HealthAggregator({ parallel: false });
-      const startTimes: number[] = [];
+      const events: string[] = [];
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let notifyFirstStarted!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {
+        notifyFirstStarted = resolve;
+      });
 
       sequentialAggregator.register("check1", async () => {
-        startTimes.push(Date.now());
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        events.push("start1");
+        notifyFirstStarted();
+        await firstGate;
+        events.push("end1");
         return true;
       });
       sequentialAggregator.register("check2", async () => {
-        startTimes.push(Date.now());
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        events.push("start2");
+        events.push("end2");
         return true;
       });
 
-      await sequentialAggregator.checkHealth();
+      const pending = sequentialAggregator.checkHealth();
+      await firstStarted;
+      await Promise.resolve();
 
-      // If sequential, second check should start after first completes (~50ms later)
-      expect(startTimes[1] - startTimes[0]).toBeGreaterThanOrEqual(45);
+      // Second check must not start until first completes
+      expect(events).toEqual(["start1"]);
+
+      releaseFirst();
+      await pending;
+      expect(events).toEqual(["start1", "end1", "start2", "end2"]);
     });
   });
 

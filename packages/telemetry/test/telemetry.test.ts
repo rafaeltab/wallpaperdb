@@ -122,7 +122,7 @@ describe("Telemetry", functionalDetailTests, () => {
         await withSpan("parent.operation", { operation: "parent" }, async () => {
           await withSpan("child.operation", { operation: "child" }, async () => {
             // Nested work
-            await new Promise((resolve) => setTimeout(resolve, 1));
+            await Promise.resolve();
           });
         });
 
@@ -180,7 +180,7 @@ describe("Telemetry", functionalDetailTests, () => {
           withSpanSync("child.sync", { operation: "child" }, () => {
             return 42;
           });
-          await new Promise((resolve) => setTimeout(resolve, 1));
+          await Promise.resolve();
         });
 
         // Force flush to ensure all spans are exported
@@ -207,7 +207,7 @@ describe("Telemetry", functionalDetailTests, () => {
         await withSpan("level1", { level: 1 }, async () => {
           await withSpan("level2", { level: 2 }, async () => {
             await withSpan("level3", { level: 3 }, async () => {
-              await new Promise((resolve) => setTimeout(resolve, 1));
+              await Promise.resolve();
             });
           });
         });

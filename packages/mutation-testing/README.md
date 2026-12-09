@@ -5,7 +5,7 @@ Shared setup for capability-scoped mutation testing. Every service that joins ru
 ## Core capabilities
 
 - Mutates a service's capability code and lets only tests tagged `scope/capability` decide each verdict. Adapter, HTTP and startup tests cannot hide a gap in the capability tests.
-- Skips names no test asserts: span names, log message text, metric names and descriptions, and service keys. The [name ignorer](src/name-ignorer.ts) skips only the literal, so the rest of the call stays mutated.
+- Skips names, which capability tests do not assert: span names, log message text, metric names and descriptions, and service keys. The [name ignorer](src/name-ignorer.ts) skips only the literal, so the rest of the call stays mutated.
 - Runs compiled tests natively from `dist/mutation`, as ordinary Node tests run from their compiled output. [ADR 0016](../../docs/adr/0016-run-mutation-tests-on-compiled-output.md) records why.
 - Writes each service's JSON and HTML report to `reports/mutation/` in that service.
 - On a pull request, the [mutation testing job](../../.github/workflows/ci.yml) evaluates the services the change affects and restores the others from the Turbo cache. One comment, updated on each push, [summarizes](../../scripts/mutation-summary.ts) the affected services' surviving and uncovered mutants.

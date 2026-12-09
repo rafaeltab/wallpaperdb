@@ -1,4 +1,5 @@
 import type { Attention, Job, PullRequest, StatusCode } from './model.js';
+import * as messages from './messages.js';
 const stageStatus: Record<Job['stage'], StatusCode> = {
   implementation: 'implementing',
   review: 'reviewing-code',
@@ -132,7 +133,7 @@ export function attention(code: StatusCode, managed = false): Attention {
         reasons: [
           {
             code: 'conflict',
-            message: 'Resolve the merge conflict or plan a rebase.',
+            message: messages.resolveMergeConflictOrRebase,
             actionIds: [],
           },
         ],
@@ -146,7 +147,7 @@ export function attention(code: StatusCode, managed = false): Attention {
             reasons: [
               {
                 code: 'ci-failed',
-                message: 'CI failed on a pull request the factory does not manage.',
+                message: messages.ciFailedOnUnmanagedPullRequest,
                 actionIds: [],
               },
             ],
@@ -158,7 +159,7 @@ export function attention(code: StatusCode, managed = false): Attention {
         reasons: [
           {
             code: 'manual-recovery',
-            message: 'Operator reconciliation is required.',
+            message: messages.operatorReconciliationRequired,
             actionIds: [],
           },
         ],
@@ -168,14 +169,14 @@ export function attention(code: StatusCode, managed = false): Attention {
         state: 'required',
         sourceIds: ['source:factory'],
         reasons: [
-          { code: 'awaiting-answer', message: 'Answer in the owning T3 thread.', actionIds: [] },
+          { code: 'awaiting-answer', message: messages.answerInOwningThread, actionIds: [] },
         ],
       };
     case 'needs-review':
       return {
         state: 'required',
         sourceIds: ['source:github'],
-        reasons: [{ code: 'needs-review', message: 'Human review is required.', actionIds: [] }],
+        reasons: [{ code: 'needs-review', message: messages.humanReviewRequired, actionIds: [] }],
       };
     case 'unknown':
     case 'completion-unverified':
@@ -184,7 +185,7 @@ export function attention(code: StatusCode, managed = false): Attention {
       return {
         state: 'unknown',
         sourceIds: ['source:factory', 'source:github'],
-        reasons: [{ code: 'unknown-authority', message: 'The next actor cannot be established.' }],
+        reasons: [{ code: 'unknown-authority', message: messages.nextActorCannotBeEstablished }],
       };
     default:
       return { state: 'none', sourceIds: ['source:factory', 'source:github'] };

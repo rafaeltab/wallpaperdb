@@ -2,6 +2,7 @@ import type { ScheduleSnapshot } from '../observe/index.js';
 import type { Stage } from '../job/index.js';
 import type { ActivityCategory, FactoryActivity } from './model.js';
 import { timestamp } from './values.js';
+import * as messages from './messages.js';
 
 const responsibilities: Partial<Record<Stage, ActivityCategory>> = {
   implementation: 'implementing',
@@ -27,7 +28,7 @@ export function recoveryActivities(
       lifecycle: 'current',
       pullRequest: null,
       startedAt: timestamp(investigation.startedAt),
-      reason: 'Establishing managed launch or resume outcome',
+      reason: messages.establishingManagedLaunchOrResumeOutcome,
     });
   }
   return items;

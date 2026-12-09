@@ -9,6 +9,7 @@ import type {
   StageRequest,
   Unavailable,
 } from './contract.js';
+import * as messages from './messages.js';
 
 type ReconciliationState = NonNullable<Control['reconciliation']>;
 type ReconciliationMode = NonNullable<StageRequest['reconciliation']>;
@@ -79,8 +80,8 @@ export function requestReconciliation(
 function verificationDetail(rejection: ReconciliationReason | undefined) {
   if (!rejection) return '';
   if (rejection.kind === 'checks-incomplete')
-    return ` Required checks incomplete: ${rejection.checks.join(', ')}.`;
-  return ` Verification: ${rejection.kind.replaceAll('-', ' ')}.`;
+    return messages.requiredChecksIncomplete(rejection.checks.join(', '));
+  return messages.verificationRejection(rejection.kind.replaceAll('-', ' '));
 }
 
 function hasReconciliationAuthority(
@@ -113,14 +114,13 @@ function decideReconciliation(
   )
     return {
       kind: 'manual-recovery',
-      progress: 'Agent response migration failed. Maintainer intervention required.',
+      progress: messages.responseMigrationFailed,
     };
   if (migration) return { kind: 'retry', mode: 'migration' };
   if (state.attempts >= limit)
     return {
       kind: 'manual-recovery',
-      progress:
-        'Agent reconciliation attempt limit reached. Maintainer intervention and explicit reset required.',
+      progress: messages.reconciliationAttemptLimitReached,
     };
   return { kind: 'retry', mode: 'state' };
 }
@@ -189,8 +189,8 @@ function reserveReconciliation(
 
 function retryProgress(mode: ReconciliationMode, attempt: number, limit: number, detail: string) {
   return mode === 'migration'
-    ? 'Migrating agent response to version 1.'
-    : `Agent reconciliation attempt ${attempt} of ${limit}.${detail}`;
+    ? messages.migratingAgentResponse
+    : messages.reconciliationAttempt(attempt, limit, detail);
 }
 
 /** A manual dependency decision revokes older completion authority before it is reported. */

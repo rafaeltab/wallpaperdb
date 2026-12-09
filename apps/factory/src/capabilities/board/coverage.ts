@@ -1,6 +1,7 @@
 import type { Facts } from '../observe/index.js';
 import type { PermissionReport } from '../plan/index.js';
 import type { Coverage, Tables } from './model.js';
+import * as messages from './messages.js';
 export function coverageFor(
   issues: Tables['issues'],
   facts?: Facts,
@@ -13,11 +14,11 @@ export function coverageFor(
     .map((issue) => issue.id);
   const reasons: Coverage['reasons'][number][] = [];
   if (!providerAvailable)
-    reasons.push({ code: 'initial', message: 'Provider facts have not been observed.' });
+    reasons.push({ code: 'initial', message: messages.providerFactsNotObserved });
   else if (unresolvedIssueIds.length)
     reasons.push({
       code: 'missing-context',
-      message: 'Some referenced issues have not been observed.',
+      message: messages.referencedIssuesNotObserved,
     });
   reasons.push(...unavailableDataReasons(facts?.unobserved, permissions));
   return {
@@ -39,11 +40,11 @@ function unavailableDataReasons(
   const projectReadDenied = denied.has('project-read');
   const reasons: Coverage['reasons'][number][] = [];
   if (unobserved === 'issues' || denied.has('issues-read') || projectReadDenied)
-    reasons.push({ code: 'issues-unavailable', message: 'Issue data is unavailable.' });
+    reasons.push({ code: 'issues-unavailable', message: messages.issueDataUnavailable });
   if (unobserved === 'pullRequests' || denied.has('pull-requests-read') || projectReadDenied)
     reasons.push({
       code: 'pull-requests-unavailable',
-      message: 'Pull request data is unavailable.',
+      message: messages.pullRequestDataUnavailable,
     });
   return reasons;
 }

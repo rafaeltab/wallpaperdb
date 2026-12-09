@@ -2,6 +2,7 @@ import type { Delivery, Status } from '../job/index.js';
 import type { ScheduleSnapshot } from '../observe/index.js';
 import type { FactoryActivity } from './model.js';
 import { timestamp } from './values.js';
+import * as messages from './messages.js';
 
 type Job = Extract<Status, { kind: 'job' }>;
 
@@ -21,8 +22,8 @@ export function managedCIWaits(input: ScheduleSnapshot): FactoryActivity['items'
         startedAt: timestamp(delivery.waitStartedAt),
         reason:
           delivery.stage === 'ci'
-            ? 'Observing the managed PR comparison'
-            : 'Managed GitHub wait and continuation watchdog',
+            ? messages.observingManagedPullComparison
+            : messages.managedGitHubWaitWatchdog,
       },
     ];
   });

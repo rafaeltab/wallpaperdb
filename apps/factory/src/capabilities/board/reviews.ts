@@ -3,6 +3,7 @@ import type { ScheduleSnapshot } from '../observe/index.js';
 import { jobObservationFailed, stageActivityBlocked } from './job-activity.js';
 import type { FactoryActivity } from './model.js';
 import { timestamp } from './values.js';
+import * as messages from './messages.js';
 
 type Job = Extract<Status, { kind: 'job' }>;
 type ReviewExecution = Extract<Job['execution'], { kind: 'found' }>;
@@ -61,6 +62,8 @@ function reviewItem(
     pullRequest:
       delivery.pr?.kind === 'found' ? Number(delivery.pr.url.split('/').at(-1)) || null : null,
     startedAt: timestamp(execution.run?.startedAt),
-    reason: delivery.ciRepair ? 'Reviewing CI repairs' : 'Independently reviewing admitted issue',
+    reason: delivery.ciRepair
+      ? messages.reviewingCiRepairs
+      : messages.independentlyReviewingAdmittedIssue,
   };
 }

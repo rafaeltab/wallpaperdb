@@ -9,6 +9,7 @@ import {
   type RebaseProgress,
   type RebaseRequest,
 } from './contract.js';
+import * as messages from './messages.js';
 
 export const ManagedRebaseLive = Layer.effect(
   ManagedRebase,
@@ -53,13 +54,13 @@ export function managedRebase(
       if (destination.kind === 'pr') {
         const pull = yield* host.observe(destination.pr);
         if (!writable(pull) || pull.head !== destination.head)
-          return failed('Destination PR no longer has the proposed open comparison');
+          return failed(messages.destinationPullComparisonChanged);
         if ((yield* git.remoteHead(pull.branch)) !== pull.head) return pending;
         return { target: pull.branch, onto: pull.head };
       }
       const target = destination.branch;
       const onto = yield* git.remoteHead(target);
-      if (!onto) return failed('Destination branch no longer exists');
+      if (!onto) return failed(messages.destinationBranchMissing);
       return { target, onto };
     });
 
@@ -68,14 +69,14 @@ export function managedRebase(
       const observedHistory = yield* host.targetHistory(topic);
       if (observedHistory.kind === 'changed') return pending;
       if (observedHistory.kind === 'incomplete')
-        return failed('Could not establish the old target history');
+        return failed(messages.oldTargetHistoryUnavailable);
       if ((yield* git.remoteHead(topic.target)) !== topic.targetHead) return pending;
 
       const boundary = yield* git.boundary(topic.head, [
         topic.targetHead,
         ...observedHistory.previousHeads,
       ]);
-      if (!boundary) return failed('Could not establish a unique old replay boundary');
+      if (!boundary) return failed(messages.replayBoundaryUnavailable);
       return { boundary };
     });
 
@@ -83,12 +84,12 @@ export function managedRebase(
     Effect.gen(function* () {
       const topic = yield* host.observe(request.topic.pr);
       if (!writable(topic) || topic.branch === 'main' || topic.head !== request.topic.head)
-        return failed('Topic PR no longer has the proposed open comparison');
+        return failed(messages.topicPullComparisonChanged);
       if ((yield* git.remoteHead(topic.branch)) !== topic.head) return pending;
 
       const destination = yield* pinDestination(request.destination);
       if ('kind' in destination) return destination;
-      if (destination.target === topic.branch) return failed('A PR cannot target its own branch');
+      if (destination.target === topic.branch) return failed(messages.pullCannotTargetOwnBranch);
 
       const replayBoundary = yield* pinReplayBoundary(topic);
       if ('kind' in replayBoundary) return replayBoundary;
@@ -144,7 +145,7 @@ export function managedRebase(
       const { comparison, head, classification } = replay;
       const { branch, expectedHead, previousTarget, target, onto } = comparison;
       if ((yield* destinationHead(request, target)) !== onto)
-        return failed('Pinned destination comparison changed before publication');
+        return failed(messages.pinnedDestinationChangedBeforePublication);
       const observed = yield* host.observeComparison(
         request.topic.pr,
         target,
@@ -152,12 +153,12 @@ export function managedRebase(
       );
       const source = observed?.topic;
       if (!observed || !writableBranch(source, branch))
-        return failed('Topic PR is no longer writable');
+        return failed(messages.topicPullNotWritable);
       if (!allowedTarget(source.target, previousTarget, target))
-        return failed('Topic PR was retargeted by another writer');
+        return failed(messages.topicPullRetargeted);
       if (source.head !== expectedHead) return pending;
       if (observed.destinationHead !== onto)
-        return failed('Pinned destination comparison changed before publication');
+        return failed(messages.pinnedDestinationChangedBeforePublication);
       if ((yield* git.publish(branch, expectedHead, head, classification)) === 'lease-rejected')
         return pending;
       return undefined;
@@ -168,13 +169,13 @@ export function managedRebase(
       const { head, comparison } = replay;
       const { branch, expectedHead, previousTarget, target } = comparison;
       const topic = yield* host.observe(request.topic.pr);
-      if (!writableBranch(topic, branch)) return failed('Topic PR is no longer writable');
+      if (!writableBranch(topic, branch)) return failed(messages.topicPullNotWritable);
       const remote = yield* git.remoteHead(branch);
       if (remote !== topic.head) return pending;
       if (!allowedTarget(topic.target, previousTarget, target))
-        return failed('Topic PR was retargeted by another writer');
+        return failed(messages.topicPullRetargeted);
       if (remote === head) return undefined;
-      if (remote !== expectedHead) return failed('Topic head changed before publication');
+      if (remote !== expectedHead) return failed(messages.topicHeadChangedBeforePublication);
       return yield* pushPinnedReplay(request, replay);
     });
 
@@ -191,7 +192,7 @@ export function managedRebase(
       const { branch, expectedHead, previousTarget, target, onto } = comparison;
       const current = yield* readPublishedTopic(request, replay);
       if (!current) return pending;
-      if (!writableBranch(current, branch)) return failed('Published PR is no longer writable');
+      if (!writableBranch(current, branch)) return failed(messages.publishedPullNotWritable);
       const publicationObserved =
         head !== expectedHead || (previousTarget !== target && current.target === target);
       const verifiedDestination = yield* verifiedDestinationHead(
@@ -201,11 +202,11 @@ export function managedRebase(
         publicationObserved
       );
       if (!verifiedDestination)
-        return publicationObserved ? pending : failed('Pinned destination comparison changed');
+        return publicationObserved ? pending : failed(messages.pinnedDestinationChanged);
       // The destination read can overlap an independent push or retarget of the topic.
       const topic = yield* readPublishedTopic(request, replay);
       if (!topic) return pending;
-      if (!writableBranch(topic, branch)) return failed('Published PR is no longer writable');
+      if (!writableBranch(topic, branch)) return failed(messages.publishedPullNotWritable);
       return { topic, verifiedDestination };
     });
 
@@ -219,8 +220,7 @@ export function managedRebase(
       const { branch, previousTarget, target, onto } = comparison;
       const { topic, verifiedDestination } = observed;
       if (topic.target === target) return observed;
-      if (topic.target !== previousTarget)
-        return failed('Published PR was retargeted by another writer');
+      if (topic.target !== previousTarget) return failed(messages.publishedPullRetargeted);
       if ((yield* destinationHead(request, target)) !== verifiedDestination) return pending;
       if ((yield* git.remoteHead(branch)) !== head) return pending;
       const edited = yield* host.retarget({
@@ -253,7 +253,7 @@ export function managedRebase(
       if (observedDestination === verifiedDestination) return { topic };
       const observedPublication = head !== expectedHead || previousTarget !== target;
       if (!(yield* validDestinationHead(observedDestination, onto, observedPublication)))
-        return observedPublication ? pending : failed('Pinned destination comparison changed');
+        return observedPublication ? pending : failed(messages.pinnedDestinationChanged);
       // Ancestry verification can fetch objects. Check the same comparison again before completion.
       if ((yield* destinationHead(request, target)) !== observedDestination) return pending;
       const refreshed = yield* readPublishedTopic(request, replay);
@@ -321,9 +321,9 @@ export function managedRebase(
     if (progress.phase === 'replayed') return publish(request, progress);
     const comparison = progress.comparison;
     if (progress.phase === 'conflicted' || progress.phase === 'reviewing') {
-      if (!resolver) return Effect.succeed(failed('Conflict resolver is unavailable'));
+      if (!resolver) return Effect.succeed(failed(messages.conflictResolverUnavailable));
       const conflict: ConflictRequest = { pr: request.topic.pr, comparison, id: progress.id };
-      const invalidResolution = failed('Resolved head does not match the pinned replay boundary');
+      const invalidResolution = failed(messages.resolvedHeadOutsideReplayBoundary);
       return Effect.gen(function* () {
         if (progress.phase === 'reviewing') {
           const review = yield* resolver.review(conflict, progress.head);
@@ -364,7 +364,7 @@ export function managedRebase(
               `${request.topic.pr}:${comparison.expectedHead}:${comparison.onto}:${comparison.target}`,
           });
         case 'unsupported-history':
-          return failed('Topic contains merge commits and needs reconciliation');
+          return failed(messages.topicContainsMergeCommits);
         case 'replayed':
           return checkpoint({ ...progress, phase: 'replayed', head: replay.head });
       }

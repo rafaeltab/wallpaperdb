@@ -9,6 +9,7 @@ import {
   type PlanningAttempt,
   type PlannerOwnership,
 } from './contract.js';
+import * as messages from './messages.js';
 
 export const AttemptsLive = Layer.effect(
   Attempts,
@@ -98,7 +99,7 @@ export const AttemptsLive = Layer.effect(
                 revision: current.revision + 1,
                 phase: 'failed',
                 finishedAt: yield* time.now(),
-                detail: 'Planning is paused. No model was launched.',
+                detail: messages.planningPausedNoModelLaunched,
               });
               return;
             }
@@ -138,7 +139,7 @@ export const AttemptsLive = Layer.effect(
                       ? deadlineDetail(ownership?.requestId === id ? ownership : undefined)
                       : ownership?.requestId === id && ownership.detail
                         ? ownership.detail
-                        : 'Planning dependency failed. No implementation dispatched.',
+                        : messages.planningDependencyFailed,
                 });
               })
             )
@@ -157,8 +158,8 @@ function observedPhase(savedPhase: PlanningAttempt['phase'], launch: PlannerOwne
 function deadlineDetail(ownership?: PlannerOwnership) {
   if (ownership && !ownership.retired) {
     return ownership.run
-      ? 'Model deadline exceeded. The bound advisory run remains outstanding; observe it before retrying.'
-      : 'Model deadline exceeded after launch intent. Operator reconciliation is required before retrying the uncertain launch.';
+      ? messages.modelDeadlineExceededOutstanding
+      : messages.modelDeadlineExceededUncertainLaunch;
   }
-  return 'Model deadline exceeded. No validated proposal is available; no implementation was dispatched.';
+  return messages.modelDeadlineExceededNoProposal;
 }

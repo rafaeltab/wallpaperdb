@@ -14,6 +14,7 @@ import { includePlan, planDetails } from './plans.js';
 import { project } from './projection.js';
 import { issueSearch } from './search.js';
 import { failure, version } from './values.js';
+import * as messages from './messages.js';
 
 const maxOutstandingCommands = 64;
 
@@ -77,12 +78,11 @@ export function makeBoard(config: {
       {
         unstarted: {
           code: 'interrupted-before-start',
-          message: 'Factory restarted before this command started. Nothing ran. Submit it again.',
+          message: messages.commandInterruptedBeforeStart,
         },
         started: {
           code: 'interrupted-command',
-          message:
-            'Command processing was interrupted. Reconcile the owning operation before submitting new work.',
+          message: messages.commandProcessingInterrupted,
         },
       },
       at
@@ -166,7 +166,7 @@ export function makeBoard(config: {
         if (receipts.size >= maxOutstandingCommands)
           return failure(
             'command-capacity',
-            'The command worker is at its pending limit. Observe outstanding receipts and retry later.',
+            messages.commandWorkerAtPendingLimit,
             request.commandId
           );
         const action = current.snapshot.entities.actions[request.actionId];
@@ -216,8 +216,8 @@ export function makeBoard(config: {
             : failure(
                 request.kind === 'retry' ? 'action-changed' : 'ledger-unavailable',
                 request.kind === 'retry'
-                  ? 'This recovery opportunity was already claimed. Observe its command before retrying.'
-                  : 'Command responsibility unavailable. Observe before retrying.',
+                  ? messages.recoveryOpportunityAlreadyClaimed
+                  : messages.commandResponsibilityUnavailable,
                 request.commandId
               );
         }
@@ -264,8 +264,7 @@ export function makeBoard(config: {
                 reasons: [
                   {
                     code: 'claim-outcome-uncertain',
-                    message:
-                      'Command ownership could not be confirmed. Reconcile the owning operation before retrying.',
+                    message: messages.commandOwnershipUnconfirmed,
                   },
                 ],
               },
@@ -291,7 +290,7 @@ export function makeBoard(config: {
             state: 'rejected',
             result: null,
             reasons: [
-              { code: 'stale-action', message: 'The accepted action changed before execution.' },
+              { code: 'stale-action', message: messages.acceptedActionChangedBeforeExecution },
             ],
           };
         else {
@@ -329,8 +328,7 @@ export function makeBoard(config: {
                     reasons: [
                       {
                         code: 'execution-unavailable',
-                        message:
-                          'Observe the owning operation and reconcile its outcome before retrying.',
+                        message: messages.commandExecutionOutcomeUncertain,
                       },
                     ],
                   })
@@ -371,7 +369,7 @@ export function makeBoard(config: {
         const index = history.findIndex((d) => d.fromCursor === after);
         if (index < 0) {
           const parsed = cursorPayload(after);
-          if (!parsed) return failure('invalid-input', 'Invalid change cursor.');
+          if (!parsed) return failure('invalid-input', messages.invalidChangeCursor);
           if (parsed.scope !== config.scopeId)
             return { kind: 'resync-required', reason: 'different-scope' };
           const retained = [
@@ -465,22 +463,18 @@ function replay(request: BoardCommand, prior: CommandRecord) {
             : ('completed' as const),
         receipt: prior.receipt,
       }
-    : failure(
-        'command-id-reused',
-        'This command ID is bound to a different request.',
-        request.commandId
-      );
+    : failure('command-id-reused', messages.commandIdReusedForDifferentRequest, request.commandId);
 }
 function validate(request: BoardCommand, action: Action | undefined): BoardFailure | undefined {
-  if (!action) return failure('action-not-found', 'Unknown action.', request.commandId);
+  if (!action) return failure('action-not-found', messages.unknownAction, request.commandId);
   if (action.kind !== request.kind)
-    return failure('invalid-input', 'Command kind does not match its action.', request.commandId);
+    return failure('invalid-input', messages.commandKindMismatch, request.commandId);
   if (action.availability.state !== 'available')
-    return failure('action-unavailable', 'The action is currently unavailable.', request.commandId);
+    return failure('action-unavailable', messages.actionCurrentlyUnavailable, request.commandId);
   if (action.availability.precondition !== request.precondition)
     return failure(
       'action-changed',
-      'The action changed. Refresh before retrying.',
+      messages.actionChangedRefreshBeforeRetrying,
       request.commandId
     );
   return undefined;

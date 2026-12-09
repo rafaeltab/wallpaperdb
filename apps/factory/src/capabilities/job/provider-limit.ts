@@ -1,4 +1,5 @@
 import type { Delivery, StageEvidence } from './contract.js';
+import * as messages from './messages.js';
 
 /** Settled enough for an explicit maintainer action: idle, or held only by a provider limit
  * with no registered GitHub wait. */
@@ -15,11 +16,12 @@ export function providerLimitedDelivery(
   delivery: Delivery,
   { resetAt }: NonNullable<StageEvidence['providerLimited']>
 ): Delivery {
-  const reset = resetAt === undefined ? '' : ` Resets at ${new Date(resetAt).toISOString()}.`;
+  const reset =
+    resetAt === undefined ? '' : messages.providerLimitResetAt(new Date(resetAt).toISOString());
   return {
     ...delivery,
     active: true,
     activity: 'provider-limited',
-    progress: `Provider usage limit reached.${reset} Held until T3 or a maintainer resumes the owning thread.`,
+    progress: messages.providerLimitReached(reset),
   };
 }

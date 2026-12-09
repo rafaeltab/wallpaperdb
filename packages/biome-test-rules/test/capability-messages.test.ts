@@ -33,6 +33,7 @@ test(
 					`const found = \`\${count} wallpapers\`;`,
 					"const missing = reject('Not a number');",
 					"const retry = reject('Unavailable.\\nRetry');",
+					"const retryTemplate = reject(`Unavailable.\\nRetry`);",
 				].join("\n"),
 			),
 		).toEqual([
@@ -43,6 +44,7 @@ test(
 			`\`\${count} wallpapers\``,
 			"'Not a number'",
 			"'Unavailable.\\nRetry'",
+			"`Unavailable.\\nRetry`",
 		]);
 	},
 );
@@ -95,17 +97,23 @@ test("allows the message of an Error", functionalDetailTests, () => {
 	).toEqual([]);
 });
 
-test("allows log messages and log annotations", functionalDetailTests, () => {
-	expect(
-		reported(
-			[
-				"const failed = Effect.logError('Initial picture import failed; will retry', { stage: 'first attempt' });",
-				"const annotated = Effect.annotateLogs(effect, 'category', 'profile picture retention');",
-				"const piped = effect.pipe(Effect.annotateLogs({ category: 'profile picture retention' }));",
-			].join("\n"),
-		),
-	).toEqual([]);
-});
+test(
+	"allows log messages and telemetry annotations",
+	functionalDetailTests,
+	() => {
+		expect(
+			reported(
+				[
+					"const failed = Effect.logError('Initial picture import failed; will retry', { stage: 'first attempt' });",
+					"const annotated = Effect.annotateLogs(effect, 'category', 'profile picture retention');",
+					"const piped = effect.pipe(Effect.annotateLogs({ category: 'profile picture retention' }));",
+					"const spanAnnotated = Effect.annotateCurrentSpan('note', 'profile picture retention');",
+					"const spanPiped = effect.pipe(Effect.annotateSpans({ note: 'profile picture retention' }));",
+				].join("\n"),
+			),
+		).toEqual([]);
+	},
+);
 
 test("allows the names mutation testing skips", functionalDetailTests, () => {
 	expect(
@@ -244,6 +252,11 @@ test.each([
 		template([null, " wallpapers"]),
 		[],
 	],
+	[
+		"a template whose words are separated by an escaped newline",
+		template(["Unavailable.\\nRetry"]),
+		[],
+	],
 ])("reports %s", functionalDetailTests, (_name, literal, parents) => {
 	expect(runOn(literal, parents)).toEqual([literal]);
 });
@@ -262,6 +275,11 @@ test.each([
 		"a log message",
 		text("Initial picture import failed"),
 		argumentOf(named("Effect.logError")),
+	],
+	[
+		"a span annotation",
+		text("profile picture retention"),
+		argumentOf(named("Effect.annotateCurrentSpan")),
 	],
 	[
 		"an Error message chosen by a condition",

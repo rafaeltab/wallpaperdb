@@ -1,7 +1,8 @@
 import type { CheckEvidence } from './contract.js';
 
-// biome-ignore lint/plugin/noProseOutsideMessages: GitHub Actions check-run names matched against CI status, not user-facing text.
-const requiredChecks = ['Build, Lint, and Test', 'E2E Tests', 'Container E2E Tests'];
+// biome-ignore lint/plugin/noProseOutsideMessages: GitHub Actions check-run name matched against CI status, not user-facing text.
+const buildLintAndTestCheck = 'Build, Lint, and Test';
+const requiredChecks = [buildLintAndTestCheck, 'E2E Tests', 'Container E2E Tests'];
 
 export function isCheckApplicable(name: string, ignored: readonly string[]) {
   return !ignored.includes(name);

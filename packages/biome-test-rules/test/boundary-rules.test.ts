@@ -49,6 +49,7 @@ const biome = join(
 const workspaceConfigs = [
 	"apps/asset/biome.json",
 	"apps/factory/biome.json",
+	"apps/gateway/biome.json",
 	"apps/ingestor/biome.json",
 	"apps/web/biome.json",
 	"apps/web-e2e/biome.json",
@@ -624,5 +625,385 @@ describe(
 			expect(result.checked).toBe(0);
 			expect(result.diagnostics).toStrictEqual([]);
 		});
+	},
+);
+
+describe(
+	"backend Effect runtime execution boundary rule",
+	functionalDetailTests,
+	() => {
+		test.each([
+			[
+				"Effect.runPromise in backend capability",
+				"apps/asset",
+				"apps/asset/src/capabilities/example/handler.ts",
+				"export function run(Effect: { runPromise: (x: unknown) => unknown }, eff: unknown) { return Effect.runPromise(eff); }\n",
+				"Effect.runPromise",
+				{ line: 1, column: 93 },
+			],
+			[
+				"Effect.runSync in backend driven adapter",
+				"apps/asset",
+				"apps/asset/src/adapters/example/store.ts",
+				"export function run(Effect: { runSync: (x: unknown) => unknown }, eff: unknown) { return Effect.runSync(eff); }\n",
+				"Effect.runSync",
+				{ line: 1, column: 90 },
+			],
+			[
+				"Effect.runPromiseWith in backend driven adapter",
+				"apps/factory",
+				"apps/factory/src/adapters/github/example.ts",
+				"export function run(Effect: { runPromiseWith: (ctx: unknown) => (x: unknown) => unknown }, ctx: unknown, eff: unknown) { return Effect.runPromiseWith(ctx)(eff); }\n",
+				"Effect.runPromiseWith",
+				{ line: 1, column: 129 },
+			],
+			[
+				"Effect.runPromise value reference in driven adapter",
+				"apps/factory",
+				"apps/factory/src/adapters/t3/example.ts",
+				"export function choose(Effect: { runPromise: (x: unknown) => unknown }, custom?: (x: unknown) => unknown) { return custom ?? Effect.runPromise; }\n",
+				"Effect.runPromise",
+				{ line: 1, column: 126 },
+			],
+		] as const)(
+			"rejects %s with actionable diagnostic and location",
+			(_, workspaceDir, filePath, source, expectedCall, start) => {
+				const json = lintFixture(workspaceDir, filePath, source, "json");
+				expect(json.status).toBe(1);
+				expect(json.checked).toBe(1);
+				expect(json.skipped).toBe(0);
+				const match = json.diagnostics.find(
+					(diagnostic) =>
+						diagnostic.category === "plugin" &&
+						diagnostic.message.startsWith("noEffectRuntimeExecution:"),
+				);
+				expect(match).toBeDefined();
+				expect(match?.location?.path).toBe(json.target);
+				expect(match?.location?.start).toEqual(start);
+
+				const terminal = lintFixture(
+					workspaceDir,
+					filePath,
+					source,
+					"terminal",
+				);
+				expect(terminal.status).toBe(1);
+				expect(terminal.output).toContain(
+					`${terminal.target}:${start.line}:${start.column}`,
+				);
+				expect(terminal.output).toContain(expectedCall);
+				expect(terminal.output).toMatch(
+					/driving adapters or composition roots/,
+				);
+			},
+		);
+
+		test.each([
+			[
+				"Effect.runFork",
+				"export const run = (Effect: { runFork: (x: unknown) => unknown }, x: unknown) => Effect.runFork(x);\n",
+			],
+			[
+				"Effect.runCallback",
+				"export const run = (Effect: { runCallback: (x: unknown) => unknown }, x: unknown) => Effect.runCallback(x);\n",
+			],
+			[
+				"Effect.runPromiseExit",
+				"export const run = (Effect: { runPromiseExit: (x: unknown) => unknown }, x: unknown) => Effect.runPromiseExit(x);\n",
+			],
+			[
+				"Effect.runSyncExit",
+				"export const run = (Effect: { runSyncExit: (x: unknown) => unknown }, x: unknown) => Effect.runSyncExit(x);\n",
+			],
+			[
+				"Effect.runSyncWith",
+				"export const run = (Effect: { runSyncWith: (c: unknown) => (x: unknown) => unknown }, c: unknown, x: unknown) => Effect.runSyncWith(c)(x);\n",
+			],
+			[
+				"Runtime.runPromise",
+				"export const run = (Runtime: { runPromise: (r: unknown) => (x: unknown) => unknown }, r: unknown, x: unknown) => Runtime.runPromise(r)(x);\n",
+			],
+			[
+				"computed Effect['runPromise']",
+				"export const run = (Effect: { runPromise: (x: unknown) => unknown }, x: unknown) => Effect['runPromise'](x);\n",
+			],
+		] as const)("rejects sibling runner %s in capability code", (_, source) => {
+			const result = lintFixture(
+				"apps/asset",
+				"apps/asset/src/capabilities/example/handler.ts",
+				source,
+			);
+			expect(result.status).toBe(1);
+			expect(
+				result.diagnostics.filter(
+					(diagnostic) =>
+						diagnostic.category === "plugin" &&
+						diagnostic.message.startsWith("noEffectRuntimeExecution:"),
+				),
+			).toHaveLength(1);
+		});
+
+		test("accepts Effect composition and scoped FiberSet helpers in capabilities and driven adapters", () => {
+			const source = [
+				"export function compose(Effect: { gen: (fn: () => unknown) => unknown }, FiberSet: { runtimePromise: (f: unknown) => () => unknown }, fibers: unknown) {",
+				"  const run = FiberSet.runtimePromise(fibers);",
+				"  return Effect.gen(() => run);",
+				"}",
+				"",
+			].join("\n");
+			const result = lintFixture(
+				"apps/asset",
+				"apps/asset/src/adapters/example/store.ts",
+				source,
+			);
+			expect(result.status).toBe(0);
+			expect(result.checked).toBe(1);
+			expect(result.diagnostics).toStrictEqual([]);
+		});
+
+		test.each([
+			[
+				"HTTP driving adapter",
+				"apps/gateway",
+				"apps/gateway/src/http/example.ts",
+			],
+			[
+				"GraphQL driving adapter",
+				"apps/gateway",
+				"apps/gateway/src/graphql/example.ts",
+			],
+			[
+				"composition root directory",
+				"apps/factory",
+				"apps/factory/src/composition/example.ts",
+			],
+			[
+				"bootstrap composition root",
+				"apps/asset",
+				"apps/asset/src/bootstrap.ts",
+			],
+			["executable entry point", "apps/asset", "apps/asset/src/index.mts"],
+			[
+				"factory executable entry point",
+				"apps/factory",
+				"apps/factory/src/main.ts",
+			],
+			["config loader", "apps/gateway", "apps/gateway/src/config.ts"],
+			[
+				"frontend apps/web workspace",
+				"apps/web",
+				"apps/web/src/capabilities/example.ts",
+			],
+			[
+				"frontend apps/web-e2e workspace",
+				"apps/web-e2e",
+				"apps/web-e2e/src/adapters/example.ts",
+			],
+			[
+				"factory frontend workspace",
+				"apps/factory",
+				"apps/factory/frontend/src/adapters/example.ts",
+			],
+			["repository script", "scripts", "scripts/adapters/example.ts"],
+			["app script", "apps/asset", "apps/asset/scripts/adapters/example.ts"],
+			["unit test file", "apps/asset", "apps/asset/test/example.test.ts"],
+			[
+				"colocated adapter test file",
+				"apps/gateway",
+				"apps/gateway/src/adapters/opensearch/example.test.ts",
+			],
+			[
+				"colocated capability spec file",
+				"apps/asset",
+				"apps/asset/src/capabilities/example/handler.spec.ts",
+			],
+		] as const)(
+			"allows Effect.runPromise in permitted scope: %s",
+			(_, workspaceDir, filePath) => {
+				const source =
+					"export function run(Effect: { runPromise: (x: unknown) => unknown }, eff: unknown) { return Effect.runPromise(eff); }\n";
+				const result = lintFixture(workspaceDir, filePath, source);
+				expect(result.status).toBe(0);
+				expect(result.checked).toBe(1);
+				expect(
+					result.diagnostics.filter(
+						(diagnostic) =>
+							diagnostic.category === "plugin" &&
+							diagnostic.message.startsWith("noEffectRuntimeExecution:"),
+					),
+				).toStrictEqual([]);
+			},
+		);
+	},
+);
+
+describe(
+	"backend Effect.logError cause context boundary rule",
+	functionalDetailTests,
+	() => {
+		test.each([
+			[
+				"bare string in driven adapter",
+				"apps/asset",
+				"apps/asset/src/adapters/authors/example.ts",
+				"export function log(Effect: { logError: (...a: unknown[]) => unknown }) { return Effect.logError('Provider unavailable'); }\n",
+				{ line: 1, column: 82 },
+			],
+			[
+				"object payload omitting cause in capability",
+				"apps/asset",
+				"apps/asset/src/capabilities/sources/example.ts",
+				"export function log(Effect: { logError: (...a: unknown[]) => unknown }, op: string) { return Effect.logError('Failed', { operation: op }); }\n",
+				{ line: 1, column: 94 },
+			],
+			[
+				"piped annotateLogs omitting cause in composition root",
+				"apps/gateway",
+				"apps/gateway/src/bootstrap.ts",
+				"export function log(Effect: { logError: (...a: unknown[]) => { pipe: (...ops: unknown[]) => unknown }; annotateLogs: (x: unknown) => unknown }, op: string) { return Effect.logError('Startup failed').pipe(Effect.annotateLogs({ operation: op })); }\n",
+				{ line: 1, column: 166 },
+			],
+		] as const)(
+			"rejects %s with actionable diagnostic and location",
+			(_, workspaceDir, filePath, source, start) => {
+				const json = lintFixture(workspaceDir, filePath, source, "json");
+				expect(json.status).toBe(1);
+				expect(json.checked).toBe(1);
+				expect(json.skipped).toBe(0);
+				const match = json.diagnostics.find(
+					(diagnostic) =>
+						diagnostic.category === "plugin" &&
+						diagnostic.message.startsWith("requireEffectLogErrorCause:"),
+				);
+				expect(match).toBeDefined();
+				expect(match?.location?.path).toBe(json.target);
+				expect(match?.location?.start).toEqual(start);
+
+				const terminal = lintFixture(
+					workspaceDir,
+					filePath,
+					source,
+					"terminal",
+				);
+				expect(terminal.status).toBe(1);
+				expect(terminal.output).toContain(
+					`${terminal.target}:${start.line}:${start.column}`,
+				);
+				expect(terminal.output).toMatch(/requireEffectLogErrorCause:/);
+				expect(terminal.output).toMatch(/structured failure cause context/);
+			},
+		);
+
+		test.each([
+			[
+				"zero arguments",
+				"export function log(Effect: { logError: () => unknown }) { return Effect.logError(); }\n",
+			],
+			[
+				"template literal message only",
+				"export function log(Effect: { logError: (m: string) => unknown }, id: string) { return Effect.logError(`Failed for ${id}`); }\n",
+			],
+			[
+				"string concatenation message",
+				"export function log(Effect: { logError: (m: string) => unknown }, reason: string) { return Effect.logError('Failed: ' + reason); }\n",
+			],
+			[
+				"null cause field",
+				"export function log(Effect: { logError: (...a: unknown[]) => unknown }) { return Effect.logError('Failed', { cause: null }); }\n",
+			],
+			[
+				"undefined cause field",
+				"export function log(Effect: { logError: (...a: unknown[]) => unknown }) { return Effect.logError('Failed', { cause: undefined }); }\n",
+			],
+			[
+				"empty string cause field",
+				"export function log(Effect: { logError: (...a: unknown[]) => unknown }) { return Effect.logError('Failed', { cause: '' }); }\n",
+			],
+		] as const)("rejects %s in backend code", (_, source) => {
+			const result = lintFixture(
+				"apps/asset",
+				"apps/asset/src/adapters/example/store.ts",
+				source,
+			);
+			expect(result.status).toBe(1);
+			expect(
+				result.diagnostics.filter(
+					(diagnostic) =>
+						diagnostic.category === "plugin" &&
+						diagnostic.message.startsWith("requireEffectLogErrorCause:"),
+				),
+			).toHaveLength(1);
+		});
+
+		test("accepts Effect.logError with direct cause, structured payload, point-free reference, and annotateLogs cause", () => {
+			const source = [
+				"interface EffectLike {",
+				"  logError: (...args: unknown[]) => { pipe: (...ops: unknown[]) => unknown };",
+				"  logWarning: (msg: string) => unknown;",
+				"  annotateLogs: (...args: unknown[]) => unknown;",
+				"  tapError: (fn: unknown) => unknown;",
+				"}",
+				"export function validLogs(Effect: EffectLike, pipe: (...args: unknown[]) => unknown, cause: unknown, error: { cause: unknown }) {",
+				"  Effect.logError(error);",
+				"  Effect.logError('Delivery failed', cause);",
+				"  Effect.logError('Persistence failed', { operation: 'save', cause: error.cause });",
+				"  Effect.logError('Resize failed', { diagnostic: error.cause });",
+				"  Effect.logError('Gateway failed').pipe(Effect.annotateLogs({ failures: [cause] }));",
+				"  Effect.logError('Gateway failed').pipe(Effect.annotateLogs('cause', cause));",
+				"  pipe(Effect.logError('Gateway failed'), Effect.annotateLogs({ cause }));",
+				"  Effect.annotateLogs(Effect.logError('Gateway failed'), { cause });",
+				"  Effect.tapError(Effect.logError);",
+				"  Effect.logWarning('Non-error warning without cause');",
+				"}",
+				"",
+			].join("\n");
+			const result = lintFixture(
+				"apps/asset",
+				"apps/asset/src/adapters/example/store.ts",
+				source,
+			);
+			expect(result.status).toBe(0);
+			expect(result.checked).toBe(1);
+			expect(result.diagnostics).toStrictEqual([]);
+		});
+
+		test.each([
+			["frontend apps/web workspace", "apps/web", "apps/web/src/lib/logger.ts"],
+			[
+				"frontend apps/web-e2e workspace",
+				"apps/web-e2e",
+				"apps/web-e2e/src/verify-environment.ts",
+			],
+			[
+				"factory frontend workspace",
+				"apps/factory",
+				"apps/factory/frontend/src/App.tsx",
+			],
+			["shared package", "packages/core", "packages/core/src/example.ts"],
+			["repository script", "scripts", "scripts/example.ts"],
+			["app script", "apps/asset", "apps/asset/scripts/example.ts"],
+			["unit test file", "apps/asset", "apps/asset/test/example.test.ts"],
+			[
+				"colocated spec file",
+				"apps/asset",
+				"apps/asset/src/capabilities/example/handler.spec.ts",
+			],
+		] as const)(
+			"does not enforce requireEffectLogErrorCause outside backend scope: %s",
+			(_, workspaceDir, filePath) => {
+				const source =
+					"export function log(Effect: { logError: (m: string) => unknown }) { return Effect.logError('Plain message'); }\n";
+				const result = lintFixture(workspaceDir, filePath, source);
+				expect(result.status).toBe(0);
+				expect(result.checked).toBe(1);
+				expect(
+					result.diagnostics.filter(
+						(diagnostic) =>
+							diagnostic.category === "plugin" &&
+							diagnostic.message.startsWith("requireEffectLogErrorCause:"),
+					),
+				).toStrictEqual([]);
+			},
+		);
 	},
 );

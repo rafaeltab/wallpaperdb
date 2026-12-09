@@ -795,6 +795,113 @@ test.each([
 	},
 );
 
+test(
+	"workspace lint enforces backend Effect runtime and logError cause boundaries while excluding frontend",
+	serviceCompositionTests,
+	() => {
+		const directory = isolatedRepository();
+		try {
+			const assetCapability = join(
+				directory,
+				"apps/asset/src/capabilities/probe/effect.ts",
+			);
+			const assetHttp = join(directory, "apps/asset/src/http/probe.ts");
+			const webProbe = join(
+				directory,
+				"apps/web/src/capabilities/probe/effect.ts",
+			);
+			mkdirSync(dirname(assetCapability), { recursive: true });
+			mkdirSync(dirname(assetHttp), { recursive: true });
+			mkdirSync(dirname(webProbe), { recursive: true });
+			writeFileSync(
+				assetCapability,
+				"export function ok(Effect: { logError: (...a: unknown[]) => unknown }, cause: unknown) { return Effect.logError('Failed', { cause }); }\n",
+			);
+			writeFileSync(
+				assetHttp,
+				"export function run(Effect: { runPromise: (x: unknown) => unknown }, eff: unknown) { return Effect.runPromise(eff); }\n",
+			);
+			writeFileSync(
+				webProbe,
+				"export function client(Effect: { runPromise: (x: unknown) => unknown; logError: (m: string) => unknown }, eff: unknown) { Effect.logError('Client error'); return Effect.runPromise(eff); }\n",
+			);
+			const cleanAsset = makeLint(directory, "asset", false);
+			expect(cleanAsset.status, cleanAsset.output).toBe(0);
+			const cleanWeb = makeLint(directory, "web", false);
+			expect(cleanWeb.status, cleanWeb.output).toBe(0);
+
+			writeFileSync(
+				assetCapability,
+				"export function bad(Effect: { runPromise: (x: unknown) => unknown; logError: (m: string) => unknown }, eff: unknown) { Effect.logError('Missing cause'); return Effect.runPromise(eff); }\n",
+			);
+			const rejectedAsset = makeLint(directory, "asset", false);
+			expect(rejectedAsset.status, rejectedAsset.output).not.toBe(0);
+			expect(rejectedAsset.output).toMatch(/noEffectRuntimeExecution:/);
+			expect(rejectedAsset.output).toMatch(/requireEffectLogErrorCause:/);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+test.each([
+	["asset", "no-effect-runtime-execution.ts", "noEffectRuntimeExecution"],
+	[
+		"gateway",
+		"require-effect-log-error-cause.ts",
+		"requireEffectLogErrorCause",
+	],
+] as const)(
+	"workspace lint cache invalidates for %s when %s changes",
+	serviceCompositionTests,
+	(workspace, pluginFile, ruleName) => {
+		const directory = isolatedRepository();
+		try {
+			const probe = join(
+				directory,
+				`apps/${workspace}/src/capabilities/probe/cache-effect.ts`,
+			);
+			mkdirSync(dirname(probe), { recursive: true });
+			writeFileSync(
+				probe,
+				"export function ok(Effect: { logError: (...a: unknown[]) => unknown }, cause: unknown) { return Effect.logError('Failed', { cause }); }\n",
+			);
+
+			expect(makeLint(directory, workspace, false).status).toBe(0);
+			const cached = makeLint(directory, workspace, false);
+			expect(cached.status, cached.output).toBe(0);
+			expect(cached.output).toMatch(/cache hit/);
+
+			const pluginPath = join(
+				directory,
+				"packages/biome-test-rules/src",
+				pluginFile,
+			);
+			writeFileSync(
+				pluginPath,
+				[
+					'import { ast, defineRule, registerDiagnostic } from "@biomejs/runtime/plugin";',
+					`export const ${ruleName} = defineRule({`,
+					'  query: ast("JS_CALL_EXPRESSION"),',
+					"  run(node) {",
+					`    registerDiagnostic(node, "error", "${ruleName}: cache invalidation probe");`,
+					"  },",
+					"});",
+					"",
+				].join("\n"),
+			);
+
+			const invalidated = makeLint(directory, workspace, false);
+			expect(invalidated.status, invalidated.output).not.toBe(0);
+			expect(invalidated.output).toContain(
+				`${ruleName}: cache invalidation probe`,
+			);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
 describe(
 	"rule-test cache tracks copied configuration and ignore policy",
 	serviceCompositionTests,

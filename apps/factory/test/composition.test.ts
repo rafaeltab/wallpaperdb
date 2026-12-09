@@ -636,13 +636,10 @@ it(
       await vi.advanceTimersByTimeAsync(1);
       expect(inventoryTicks).toEqual([inventoryDueAt]);
       // Let the real CLI call arrive while the fake clock stays at the deadline.
-      const pollUntil = performance.now() + 10_000;
-      let inventories = await inventoryRequests();
-      while (inventories.length < 2 && performance.now() < pollUntil) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 30));
-        inventories = await inventoryRequests();
-      }
-      expect(inventories).toHaveLength(2);
+      await vi.waitFor(async () => expect(await inventoryRequests()).toHaveLength(2), {
+        timeout: 10_000,
+        interval: 30,
+      });
       expect((await githubCalls()).length).toBe(count);
     } finally {
       await running.close();

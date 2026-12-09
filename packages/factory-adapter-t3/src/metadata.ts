@@ -1,4 +1,5 @@
 import type { McpAuthorization } from './mcp-credential.js';
+import { T3AdapterError } from './errors.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
@@ -45,7 +46,7 @@ export function t3Metadata(config: {
           const seen = new Set<number>();
           while (cursor !== null) {
             if (seen.has(cursor) || seen.size >= 100)
-              throw new Error('Invalid or excessive T3 pagination');
+              throw new T3AdapterError({ message: 'Invalid or excessive T3 pagination' });
             seen.add(cursor);
             const result = page.parse(
               await mcpCall(

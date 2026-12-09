@@ -1,3 +1,4 @@
+import { T3AdapterError } from './errors.js';
 import {
   dependenciesPublished,
   type ActionRecord,
@@ -55,7 +56,8 @@ const flag = (value: boolean | undefined) =>
 type BlockerFacts = (blocker: number) => string;
 function issueSection(issue: PlanningIssue, blockerFacts: BlockerFacts) {
   const metadata = issue.metadata;
-  if (!metadata) throw new Error(`Missing planning metadata for #${issue.number}`);
+  if (!metadata)
+    throw new T3AdapterError({ message: `Missing planning metadata for #${issue.number}` });
   return `## ${issue.open ? 'open' : 'closed'} ${issue.number} - ${issue.title}
 
 status: ${metadata.projectStatus ?? 'none'}

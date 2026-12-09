@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { combineActivity, ownerActivity, type LineageActivity } from './usage-limit.js';
+import { T3AdapterError } from './errors.js';
 
 const thread = z.object({
   threadId: z.string(),
@@ -57,7 +58,8 @@ export async function inactiveLineage(
       );
     threads.push(...page.threads);
     if (page.nextCursor === null) break;
-    if (cursors.has(page.nextCursor)) throw new Error('T3 lineage pagination did not advance');
+    if (cursors.has(page.nextCursor))
+      throw new T3AdapterError({ message: 'T3 lineage pagination did not advance' });
     cursors.add(page.nextCursor);
     cursor = page.nextCursor;
   }
@@ -165,7 +167,8 @@ async function watchedPullRequests(
       .parse(await call('list_thread_pull_requests', { threadId, cursor }, signal));
     if (page.pullRequests.some((pr) => pr.watching)) return true;
     if (page.nextCursor === null) return false;
-    if (cursors.has(page.nextCursor)) throw new Error('T3 PR pagination did not advance');
+    if (cursors.has(page.nextCursor))
+      throw new T3AdapterError({ message: 'T3 PR pagination did not advance' });
     cursors.add(page.nextCursor);
     cursor = page.nextCursor;
   }

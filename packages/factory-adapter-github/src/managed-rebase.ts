@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { Unavailable } from '@wallpaperdb/factory-capabilities/job';
+import { GitHubAdapterError } from './errors.js';
 import {
   validBranchName,
   type PublishedRebase,
@@ -241,7 +242,7 @@ function observeRebasePull(
         )
       );
       if (pull.number !== pr || pull.url !== `https://github.com/rafaeltab/wallpaperdb/pull/${pr}`)
-        throw new Error('Mismatched managed rebase PR');
+        throw new GitHubAdapterError({ message: 'Mismatched managed rebase PR' });
       return {
         pr,
         url: pull.url,

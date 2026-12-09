@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
+import { GitHubAdapterError } from './errors.js';
 import {
   type Intent,
   type Issues,
@@ -402,7 +403,7 @@ async function observeWorkflowJobs(
         Math.min(result.total_count, workflowJobsPageSize) !== result.jobs.length ||
         result.jobs.some((job) => job.head_sha !== head || String(job.run_id) !== run)
       )
-        throw new Error('Incomplete or stale CI job observation');
+        throw new GitHubAdapterError({ message: 'Incomplete or stale CI job observation' });
       jobs.set(run, { jobs: result.jobs });
     } catch (error) {
       signal.throwIfAborted();
@@ -427,7 +428,9 @@ function checkProgress(
         return yield* Effect.fail(
           new Unavailable({
             operation: 'observe-publication',
-            cause: new Error('Applicable CI job progress was not observed'),
+            cause: new GitHubAdapterError({
+              message: 'Applicable CI job progress was not observed',
+            }),
           })
         );
       if ('error' in observed)
@@ -524,7 +527,7 @@ function managedPublications(
       return yield* Effect.fail(
         new Unavailable({
           operation: 'observe-publication',
-          cause: new Error('Mismatched managed publication PR'),
+          cause: new GitHubAdapterError({ message: 'Mismatched managed publication PR' }),
         })
       );
     return [pr];

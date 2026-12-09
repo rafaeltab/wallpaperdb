@@ -8,7 +8,7 @@ import {
   type RebaseHosting,
   type TargetHistory,
 } from '@wallpaperdb/factory-capabilities/rebase';
-import { contextualPromise } from './context.js';
+import { settledPromise } from './settled-promise.js';
 import { ciFailed, rebaseChecks, checkRollup } from './checks.js';
 import type { githubRequests } from './requests.js';
 
@@ -224,7 +224,7 @@ function observeRebasePull(
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
   pr: number
 ): ReturnType<RebaseHosting['observe']> {
-  return contextualPromise({
+  return settledPromise({
     try: async (signal) => {
       const pull = comparison.parse(
         await gh(
@@ -284,7 +284,7 @@ export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): Reba
   return {
     observe: (pr) => observeRebasePull(gh, pr),
     observeComparison: (pr, target, destinationPr) =>
-      contextualPromise({
+      settledPromise({
         try: async (signal) =>
           observedComparison(
             await gh(comparisonRequest(pr, target, destinationPr), signal),
@@ -295,7 +295,7 @@ export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): Reba
         catch: (cause) => new Unavailable({ operation: 'observe-rebase-comparison', cause }),
       }).pipe(Effect.withSpan('factory.github.observe-rebase-comparison')),
     targetHistory: (topic) =>
-      contextualPromise({
+      settledPromise({
         try: async (signal): Promise<TargetHistory> => {
           const history = targetHistory.parse(
             await gh(
@@ -309,7 +309,7 @@ export function githubRebaseHosting(gh: ReturnType<typeof githubRequests>): Reba
         catch: (cause) => new Unavailable({ operation: 'observe-rebase-target-history', cause }),
       }).pipe(Effect.withSpan('factory.github.observe-rebase-target-history')),
     retarget: ({ pr, branch, head, previousTarget, target, destinationHead, destinationPr }) =>
-      contextualPromise({
+      settledPromise({
         try: (signal) =>
           gh.guardedMutation(
             [

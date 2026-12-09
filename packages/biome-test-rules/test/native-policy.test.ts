@@ -514,6 +514,18 @@ test.each([
 		true,
 	],
 	[
+		"Effect.runPromise in capability under ancestor test directory",
+		staticMember(identifier("Effect"), "runPromise"),
+		"/home/ci/test/wallpaperdb/apps/asset/src/capabilities/sources/implementation.ts",
+		true,
+	],
+	[
+		"Effect.runSync in driven adapter under ancestor tests directory",
+		staticMember(identifier("Effect"), "runSync"),
+		"/tmp/tests/repo/apps/wallpaper/src/adapters/workflow/index.ts",
+		true,
+	],
+	[
 		"Effect.runSync in driven adapter",
 		staticMember(identifier("Effect"), "runSync"),
 		"/repo/apps/wallpaper/src/adapters/workflow/index.ts",
@@ -794,6 +806,22 @@ test.each([
 			stringLiteral("Provider unavailable"),
 		]),
 		"apps/asset/src/adapters/authors/clerk.ts",
+		true,
+	],
+	[
+		"bare message string under ancestor test directory",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Provider unavailable"),
+		]),
+		"/home/ci/test/wallpaperdb/apps/asset/src/monitor.ts",
+		true,
+	],
+	[
+		"bare message string under ancestor specs directory",
+		callExpr(staticMember(identifier("Effect"), "logError"), [
+			stringLiteral("Provider unavailable"),
+		]),
+		"/tmp/specs/repo/apps/asset/src/adapters/authors/clerk.ts",
 		true,
 	],
 	[

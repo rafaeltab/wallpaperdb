@@ -70,7 +70,7 @@ The durable reservation of a distinct issue for factory execution. Continuing, r
 _Avoid_: Thread launch, stage start
 
 **General sync**:
-One complete read of the WallpaperDB Project's issues, their blockers and their pull requests. The latest complete general sync is Factory's only source of GitHub facts outside the fresh admission check.
+One complete read of the WallpaperDB Project's issues, their blockers and their pull requests. Admission decisions take every GitHub fact from the latest complete general sync, apart from the fresh admission check.
 _Avoid_: Poll, refresh, issue inspection
 
 **Fresh admission check**:

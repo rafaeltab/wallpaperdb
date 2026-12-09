@@ -26,7 +26,7 @@ export function syncedEvidence(options: {
       const facts = yield* source.read();
       return yield* syncedAdmission({
         project: options.project,
-        facts: Effect.succeed(facts),
+        facts: Effect.succeed({ facts, complete: true }),
         published: options.published ?? Effect.succeed([]),
         ci: options.ci ?? Effect.succeed({ ignored: [], failures: [], managedRebases: [] }),
         now: Effect.succeed(0),

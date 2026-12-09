@@ -25,31 +25,11 @@
       ]
     },
     "test": {
-      "dependsOn": [
-        "build",
-        "^build",
-        "@wallpaperdb/gateway#build",
-        "@wallpaperdb/asset#build",
-        "@wallpaperdb/user#build",
-        "@wallpaperdb/tags#build",
-        "@wallpaperdb/color-extractor#build",
-        "@wallpaperdb/variant-generator#build"
-      ],
-      "env": ["GITHUB_ACTIONS"],
+      "dependsOn": ["build", "^build"],
       "outputs": ["coverage/all/**"]
     },
     "test:integration": {
-      "dependsOn": [
-        "build",
-        "^build",
-        "@wallpaperdb/gateway#build",
-        "@wallpaperdb/asset#build",
-        "@wallpaperdb/user#build",
-        "@wallpaperdb/tags#build",
-        "@wallpaperdb/color-extractor#build",
-        "@wallpaperdb/variant-generator#build"
-      ],
-      "env": ["GITHUB_ACTIONS"],
+      "dependsOn": ["build", "^build"],
       "inputs": ["src/**", "test/**", "vitest.config.ts", "package.json", "drizzle/**"]
     },
     "test:unit": {

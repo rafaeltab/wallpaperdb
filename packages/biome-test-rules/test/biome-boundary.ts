@@ -8,6 +8,7 @@ export const diagnostics: {
 }[] = [];
 
 export const ast = (...kinds: string[]) => ({ type: "ast", kinds });
+export const semantic = (...kinds: string[]) => ({ type: "semantic", kinds });
 export const defineRule = <Rule>(rule: Rule) => rule;
 export function registerDiagnostic(
 	node: AnyJsAstNode,
@@ -39,6 +40,10 @@ export async function loadRules() {
 		import.meta.url,
 	);
 	const noPlainError = new URL("../src/no-plain-error.ts", import.meta.url);
+	const noAboutBlankProblemType = new URL(
+		"../src/no-about-blank-problem-type.ts",
+		import.meta.url,
+	);
 	const rules = new Set([
 		nativeConfig.href,
 		coverageBranches.href,
@@ -46,6 +51,7 @@ export async function loadRules() {
 		noEffectRuntimeExecution.href,
 		requireEffectLogErrorCause.href,
 		noPlainError.href,
+		noAboutBlankProblemType.href,
 	]);
 	const hook = registerHooks({
 		resolve(specifier, context, next) {
@@ -65,6 +71,7 @@ export async function loadRules() {
 			...(await import("../src/no-effect-runtime-execution.ts")),
 			...(await import("../src/require-effect-log-error-cause.ts")),
 			...(await import("../src/no-plain-error.ts")),
+			...(await import("../src/no-about-blank-problem-type.ts")),
 		};
 	} finally {
 		hook.deregister();

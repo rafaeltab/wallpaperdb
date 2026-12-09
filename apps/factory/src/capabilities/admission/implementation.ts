@@ -1,9 +1,4 @@
-import {
-  admissionProjectStatus,
-  eligible,
-  plannedForAdmission,
-  trustedAuthor,
-} from '../job/index.js';
+import { admissionRuleFailure } from '../job/index.js';
 import type { IssueObservation, PullObservation } from '../observe/index.js';
 import {
   isCheckApplicable,
@@ -42,28 +37,13 @@ export function admissionVerdict(issue: number, evidence: AdmissionEvidence): Ad
       reason: 'Issue is not in the latest complete sync.',
     };
   const prerequisites = prerequisiteVerdict(observed.blockers, evidence);
-  const reason = ruleFailure(observed) ?? prerequisites.reason;
+  const reason = admissionRuleFailure(observed) ?? prerequisites.reason;
   return {
     allowed: reason === undefined,
     blockersReady: prerequisites.ready,
     prerequisites: prerequisites.proofs,
     ...(reason === undefined ? {} : { reason }),
   };
-}
-
-function ruleFailure(issue: IssueObservation): string | undefined {
-  if (!issue.open) return 'Issue is closed.';
-  if (!issue.author || !trustedAuthor(issue.author))
-    return 'Issue author is not a trusted maintainer.';
-  if (!issue.labels.includes('ready-for-agent')) return 'Issue is not labelled ready-for-agent.';
-  const excluded = issue.labels.find((label) => ['future-work', 'spec'].includes(label));
-  if (excluded) return `Issue is labelled ${excluded}.`;
-  if (!plannedForAdmission(issue.projectStatus))
-    return `Project status must be ${admissionProjectStatus} for admission.`;
-  // The named rules above mirror the shared authorization; a mismatch must still fail closed.
-  if (!eligible({ ...issue, author: issue.author, blockersReady: true }))
-    return 'Issue is not authorized for admission.';
-  return undefined;
 }
 
 /** Whether every named prerequisite is satisfied by synced facts and the factory's own record. */
@@ -149,7 +129,8 @@ function unmerged(blocker: number, evidence: AdmissionEvidence): Satisfaction {
   };
 }
 
-function rebaseSupersedes(rebase: PublishedRebase, pull: PullObservation) {
+/** Whether the factory has since rebased a pull request away from the head the sync shows. */
+export function rebaseSupersedes(rebase: PublishedRebase, pull: PullObservation) {
   return (
     rebase.pr === pull.number && rebase.previousHead === pull.head && rebase.head !== pull.head
   );

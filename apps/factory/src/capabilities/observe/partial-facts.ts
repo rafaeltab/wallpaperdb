@@ -4,6 +4,16 @@ export function retainIssuePullRequests(issue: IssueObservation, previous?: Issu
   return previous ? { ...issue, pullRequests: previous.pullRequests } : issue;
 }
 
+/**
+ * A sync reports each ready issue first and its admission verdict once the collection
+ * completes. Until then the issue keeps the verdict of the last complete sync.
+ */
+export function retainIssueVerdict(issue: IssueObservation, previous?: IssueObservation) {
+  return issue.candidate && !issue.evaluation && previous?.evaluation
+    ? { ...issue, evaluation: previous.evaluation }
+    : issue;
+}
+
 /** Preserve membership and links that a scoped collection did not observe. */
 export function retainUnobservedFacts(incoming: Facts, previous?: Facts): Facts {
   if (!previous) return incoming;

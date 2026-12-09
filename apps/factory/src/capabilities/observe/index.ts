@@ -31,4 +31,8 @@ export type {
   ObservationCheckpointUpdate,
 } from './contract.js';
 export { ObservationCheckpoints } from './contract.js';
-export { retainIssuePullRequests, retainUnobservedFacts } from './partial-facts.js';
+export {
+  retainIssuePullRequests,
+  retainIssueVerdict,
+  retainUnobservedFacts,
+} from './partial-facts.js';

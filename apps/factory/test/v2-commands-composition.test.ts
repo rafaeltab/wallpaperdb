@@ -1754,6 +1754,48 @@ it(
 );
 
 it(
+  'tells the operator which admission rule rejected a Start offered by an older sync',
+  serviceCompositionTests,
+  () =>
+    composed(async ({ running, host, save }) => {
+      const offered = await action(running, 'start', 'issue:rafaeltab/wallpaperdb/577');
+      // The issue loses its label after the sync that offered Start.
+      const configuration = JSON.parse(await readFile(host.configFile, 'utf8'));
+      await save({
+        planning: {
+          ...configuration.planning,
+          issues: configuration.planning.issues.map((issue: object) => ({ ...issue, labels: [] })),
+        },
+      });
+      const request = {
+        ...offered,
+        commandId: '00000000-0000-4000-8000-000000000051',
+        kind: 'start',
+        payload: { context: 'Only issue 577.' },
+      };
+      const submitted = await running.app.inject({
+        method: 'POST',
+        url: '/api/v2/commands',
+        payload: request,
+      });
+      expect(submitted.statusCode, submitted.body).toBe(202);
+
+      expect((await receipt(running, request.commandId, 'rejected')).reasons).toEqual([
+        {
+          code: 'rejected',
+          message: 'Factory policy rejected this operation: Issue is not labelled ready-for-agent.',
+        },
+      ]);
+      // The rejection reserved nothing and started no worker.
+      expect(
+        (await running.app.inject('/api/v2/board')).json<FactoryV2Snapshot>().meta.factory.admission
+          .consumed
+      ).toBe(0);
+      expect((await host.calls()).filter((c) => c.args.includes('--worktree'))).toEqual([]);
+    })
+);
+
+it(
   'rejects fresh retry when the original issue is no longer eligible',
   serviceCompositionTests,
   () => {

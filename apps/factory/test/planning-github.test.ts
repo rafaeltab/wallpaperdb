@@ -958,7 +958,9 @@ it(
             start: () => Effect.succeed({ kind: 'rejected' }),
             resume: () => Effect.succeed({ kind: 'rejected' }),
             cancel: () => Effect.succeed({ kind: 'rejected' }),
-          }
+          },
+          // An owning issue that left the Project is not in the sync and must not stop planning.
+          () => Effect.succeed([77])
         ).read()
       );
       expect(planning.issues.map((i) => [i.number, i.metadata?.candidate])).toEqual([

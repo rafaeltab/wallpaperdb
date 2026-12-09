@@ -193,6 +193,34 @@ export function reportingStoreContract(
     }
   });
 
+  it(`${name} keeps a ready issue's verdict while a later sync is still reporting it`, async () => {
+    const { store, close } = await open();
+    try {
+      const evaluation = {
+        allowed: false,
+        blockersReady: false,
+        verifiedAt: 20,
+        reason: 'Blocked',
+        prerequisites: [],
+      };
+      const decided = { ...facts.issues[0], evaluation };
+      await Effect.runPromise(
+        store.refresh({ startedAt: 10, observedAt: 20, facts: { ...facts, issues: [decided] } })
+      );
+      const generation = await Effect.runPromise(store.begin());
+      await Effect.runPromise(
+        store.publish(generation, [
+          { kind: 'issue', value: { ...facts.issues[0], title: 'Renamed' }, at: 30, sequence: 1 },
+        ])
+      );
+      expect((await Effect.runPromise(store.read())).facts?.issues).toMatchObject([
+        { title: 'Renamed', evaluation },
+      ]);
+    } finally {
+      await close();
+    }
+  });
+
   it(`${name} commits complete items independently, rejects delayed versions and retains success dates on failure`, async () => {
     const { store, close } = await open();
     try {

@@ -14,4 +14,5 @@ export {
   freshAdmissionCheck,
   freshAdmissionScope,
   prerequisiteVerdict,
+  rebaseSupersedes,
 } from './implementation.js';

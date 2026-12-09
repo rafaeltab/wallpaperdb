@@ -778,6 +778,35 @@ export function admissible(
   return eligible(issue) && plannedForAdmission(issue.projectStatus);
 }
 
+/** The first admission rule an issue fails on its own, apart from its prerequisites. */
+export function admissionRuleFailure(issue: {
+  open: boolean;
+  author?: string;
+  labels: readonly string[];
+  projectStatus?: string | null;
+}): string | undefined {
+  if (!issue.open) return 'Issue is closed.';
+  if (!issue.author || !trustedAuthor(issue.author))
+    return 'Issue author is not a trusted maintainer.';
+  if (!issue.labels.includes('ready-for-agent')) return 'Issue is not labelled ready-for-agent.';
+  const excluded = issue.labels.find((label) => ['future-work', 'spec'].includes(label));
+  if (excluded) return `Issue is labelled ${excluded}.`;
+  if (!plannedForAdmission(issue.projectStatus))
+    return `Project status must be ${admissionProjectStatus} for admission.`;
+  // The named rules above mirror `admissible`; a mismatch must still fail closed.
+  if (
+    !admissible({
+      ...issue,
+      author: issue.author,
+      labels: [...issue.labels],
+      projectStatus: issue.projectStatus ?? null,
+      blockersReady: true,
+    })
+  )
+    return 'Issue is not authorized for admission.';
+  return undefined;
+}
+
 function matchesResume(
   intent: Intent,
   waiting: import('./contract.js').StageRequest,

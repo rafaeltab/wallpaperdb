@@ -330,9 +330,13 @@ export function githubIssues(
   ) {
     if (!synced)
       return inspectObserved(await readIssue(number, candidate, signal), signal, candidate);
+    decided.set(number, synced);
     const issue = syncedIssue(number, synced);
     return issue ? inspectObserved(issue, signal, candidate, synced) : offProject(number);
   }
+  // The sync each issue's latest inspection decided on. The fresh check compares GitHub
+  // against that same sync, so a sync landing in between cannot hide a changed blocker.
+  const decided = new Map<number, SyncedEvidence>();
   async function inspectObserved(
     issue: InspectedIssue,
     signal: AbortSignal,
@@ -358,8 +362,9 @@ export function githubIssues(
       try: async (signal) => {
         // Without a sync to compare against, inspection itself reads current GitHub state.
         if (!config.synced) return { kind: 'admitted' as const };
-        const synced = await syncedEvidence(undefined, signal);
+        const synced = decided.get(number) ?? (await syncedEvidence(undefined, signal));
         if (!synced) throw new Error('No complete sync is available');
+        decided.delete(number);
         const fresh = await readFreshAdmission(
           gh,
           freshAdmissionScope(number, synced),

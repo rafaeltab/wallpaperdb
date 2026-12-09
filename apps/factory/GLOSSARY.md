@@ -69,6 +69,10 @@ One Factory scheduling pass that observes current work, considers additions to t
 The durable reservation of a distinct issue for factory execution. Continuing, repairing or rebasing that issue does not create another admission.
 _Avoid_: Thread launch, stage start
 
+**General sync**:
+One complete read of the WallpaperDB Project's issues, their blockers and their pull requests. The latest complete general sync is Factory's only source of GitHub facts outside the fresh admission check.
+_Avoid_: Poll, refresh, issue inspection
+
 **Fresh admission check**:
 The one reread of a candidate issue and its direct blockers that Factory makes immediately before an admission. It can only reject an admission planned from the latest sync; it never makes work admissible.
 _Avoid_: Issue inspection, re-verification

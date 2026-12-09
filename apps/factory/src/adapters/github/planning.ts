@@ -155,7 +155,8 @@ function planningIssues(facts: Facts, context: readonly number[]): PlanningConte
     seen.add(number);
     if (seen.size > 1000) throw new Error('Context exceeds supported bound');
     const issue = facts.issues.find((item) => item.number === number);
-    if (!issue?.author) throw new Error(`Issue ${number} is not in the latest complete sync`);
+    // The sync does not carry issues that left the Project; their dependents stay blocked.
+    if (!issue?.author) continue;
     result.push({
       number,
       url: issue.url,

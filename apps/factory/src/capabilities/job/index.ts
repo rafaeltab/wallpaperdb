@@ -38,6 +38,7 @@ export type {
 
 export {
   admissible,
+  admissionRuleFailure,
   admissionProjectStatus,
   eligible,
   plannedForAdmission,

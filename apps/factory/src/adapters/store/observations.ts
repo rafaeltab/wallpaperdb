@@ -6,6 +6,7 @@ import {
   jobObservationIsOlder,
   retainedWaitDelivery,
   retainIssuePullRequests,
+  retainIssueVerdict,
   retainUnobservedFacts,
   type Facts,
   type ItemFreshness,
@@ -422,12 +423,11 @@ function mergePublishedFact(
   jobsObservedAt: ObservationRow['jobsObservedAt'] | undefined
 ) {
   if (item.kind === 'issue') {
-    const current = item.value;
+    const previous = issues.get(item.value.number);
+    const current = retainIssueVerdict(item.value, previous);
     issues.set(
       current.number,
-      item.pullRequestsUnobserved
-        ? retainIssuePullRequests(current, issues.get(current.number))
-        : current
+      item.pullRequestsUnobserved ? retainIssuePullRequests(current, previous) : current
     );
   }
   if (item.kind === 'pull')

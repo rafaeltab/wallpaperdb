@@ -13,7 +13,7 @@ import {
   type PublishedRebase,
 } from '../../capabilities/rebase/index.js';
 import { observeLanding } from './landing.js';
-import { contextualPromise, runInContext, runSyncInContext } from './context.js';
+import { contextualPromise } from './context.js';
 import type { RecordCiFailure } from './prerequisites.js';
 import {
   ciFailed,
@@ -59,7 +59,19 @@ const pullUrl = /^https:\/\/github.com\/rafaeltab\/wallpaperdb\/pull\/(\d+)$/;
 type GitHubRead = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 type PublicationPurpose = Parameters<Issues['pullRequest']>[1];
 type ReceivedPublication = { value: unknown; revision?: number };
-type ReadPublication = (args: string[], signal: AbortSignal) => Promise<ReceivedPublication>;
+type ReadPublication = (args: string[]) => Effect.Effect<ReceivedPublication, Unavailable>;
+
+const publicationPromise = <A>(work: (signal: AbortSignal) => Promise<A>) =>
+  contextualPromise({
+    try: work,
+    catch: (cause) => new Unavailable({ operation: 'observe-publication', cause }),
+  });
+
+const publicationSync = <A>(work: () => A) =>
+  Effect.try({
+    try: work,
+    catch: (cause) => new Unavailable({ operation: 'observe-publication', cause }),
+  });
 
 export function publication(
   gh: GitHubRead,
@@ -73,63 +85,68 @@ export function publication(
   } = {}
 ): Issues['pullRequest'] {
   return (intent, purpose, owningUrl) =>
-    contextualPromise({
-      try: async (signal) => {
-        const fields = purpose ? comparisonFields : publicationFields;
-        const managed = rebases.filter(({ branch }) => branch === intent.branch);
-        const revision = purpose ? undefined : ciEvidence.revision;
-        const observedAfterRevision = revision ? runSyncInContext(revision) : undefined;
-        const receive: ReadPublication = async (args, signal) => {
-          const value = await gh(args, signal);
-          return { value, revision: revision ? runSyncInContext(revision) : undefined };
-        };
-        const prs = await (managed.length
-          ? managedPublications(receive, {
-              branch: intent.branch,
-              base,
-              fields,
-              signal,
-              owner: owningUrl,
-              urls: [...new Set(managed.map(({ url }) => url))],
-            })
-          : findPublications(receive, intent.branch, base, fields, signal));
-        const selected = selectPublication(prs, {
+    Effect.gen(function* () {
+      const fields = purpose ? comparisonFields : publicationFields;
+      const managed = rebases.filter(({ branch }) => branch === intent.branch);
+      const revision = purpose ? undefined : ciEvidence.revision;
+      const observedAfterRevision = revision ? yield* revision : undefined;
+      const receive: ReadPublication = (args) =>
+        Effect.gen(function* () {
+          const value = yield* publicationPromise((signal) => gh(args, signal));
+          return { value, revision: revision ? yield* revision : undefined };
+        });
+      const prs = yield* managed.length
+        ? managedPublications(receive, {
+            branch: intent.branch,
+            base,
+            fields,
+            owner: owningUrl,
+            urls: [...new Set(managed.map(({ url }) => url))],
+          })
+        : findPublications(receive, intent.branch, base, fields);
+      const selected = yield* publicationSync(() =>
+        selectPublication(prs, {
           branch: intent.branch,
           base,
           managed,
           purpose,
-        });
-        if (selected.kind !== 'selected') return selected;
-        const identified = identifyPublication(selected, intent, purpose, rebases, base);
-        if (purpose === 'comparison' || purpose === 'landing')
-          return observePublicationProof(gh, identified, intent.issue, purpose, signal);
-        return observeFullPublication(identified, intent.issue, observedAfterRevision, signal);
-      },
-      catch: (cause) => new Unavailable({ operation: 'observe-publication', cause }),
+        })
+      );
+      if (selected.kind !== 'selected') return selected;
+      const identified = identifyPublication(selected, intent, purpose, rebases, base);
+      if (purpose === 'comparison' || purpose === 'landing')
+        return yield* publicationPromise((signal) =>
+          observePublicationProof(gh, identified, intent.issue, purpose, signal)
+        );
+      return yield* observeFullPublication(identified, intent.issue, observedAfterRevision);
     }).pipe(
+      Effect.mapError((error) =>
+        error.operation === 'observe-publication'
+          ? error
+          : new Unavailable({ operation: 'observe-publication', cause: error })
+      ),
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.github.publication')
     );
 
-  async function observeFullPublication(
+  function observeFullPublication(
     identified: IdentifiedPublication,
     issue: number,
-    observedAfterRevision: number | undefined,
-    signal: AbortSignal
-  ): Promise<PullRequestObservation> {
-    const { received, number, identity, targetChanged } = identified;
-    const pr = schema.parse(received.value);
-    const failed =
-      pr.state === 'OPEN'
-        ? pr.statusCheckRollup
-            .filter(ciFailed)
-            .map((check) => ('name' in check ? check.name : check.context))
-        : [];
-    const observedAtRevision = received.revision;
-    const recordFailure = () =>
-      ciEvidence.record && failed.length
-        ? runInContext(
-            ciEvidence.record({
+    observedAfterRevision: number | undefined
+  ): Effect.Effect<PullRequestObservation, Unavailable> {
+    return Effect.gen(function* () {
+      const { received, number, identity, targetChanged } = identified;
+      const pr = yield* publicationSync(() => schema.parse(received.value));
+      const failed =
+        pr.state === 'OPEN'
+          ? pr.statusCheckRollup
+              .filter(ciFailed)
+              .map((check) => ('name' in check ? check.name : check.context))
+          : [];
+      const observedAtRevision = received.revision;
+      const recordFailure = (): Effect.Effect<CiEvidence | undefined, Unavailable> =>
+        ciEvidence.record && failed.length
+          ? ciEvidence.record({
               pr: number,
               url: pr.url,
               head: pr.headRefOid,
@@ -138,55 +155,56 @@ export function publication(
               checks: failed,
               ...(observedAfterRevision !== undefined && { observedAfterRevision }),
               ...(observedAtRevision !== undefined && { observedAtRevision }),
-            }),
-            signal
-          )
-        : Promise.resolve(undefined);
-    if (targetChanged) {
-      await recordFailure();
-      return { kind: 'ambiguous' };
-    }
-    const ignoredAtStart = await runInContext(ignoredCiChecks, signal);
-    const workflow = await observeWorkflowJobs(
-      pr.headRefOid,
-      eligibleChecks(pr.statusCheckRollup, ignoredAtStart),
-      gh,
-      signal
-    );
-    const landing = await observeLanding(gh, pr, issue, signal);
-    const recorded = await recordFailure();
-    // Provider reads may outlive a settings save. Use the same rules as the recorder.
-    const evidence =
-      recorded ?? (ciEvidence.read ? await runInContext(ciEvidence.read, signal) : undefined);
-    const { staleComparison, latest, reviewedCommit } = resolvePublicationLineage(
-      identified,
-      pr,
-      evidence,
-      observedAfterRevision
-    );
-    const ignored = evidence?.ignored ?? (await runInContext(ignoredCiChecks, signal));
-    const { checks, failingNames, passed } = publicationChecks(
-      pr,
-      number,
-      failed,
-      ignored,
-      evidence,
-      observedAfterRevision
-    );
-    const manual = publicationManual(pr, latest?.target ?? base, landing.landed);
-    return {
-      ...identity,
-      ...managedPublicationFields(number, latest, reviewedCommit, staleComparison),
-      mergeability: publicationMergeability(pr.mergeable),
-      ci: {
-        failed: failingNames.length > 0,
-        failingNames,
-        progress: checkProgress(checks, workflow, signal),
-      },
-      ready: ready(pr, passed) && !manual && !staleComparison,
-      ...landing,
-      ...manualPublication(manual, landing.lifecycle),
-    };
+            })
+          : Effect.succeed(undefined);
+      if (targetChanged) {
+        yield* recordFailure();
+        return { kind: 'ambiguous' };
+      }
+      const ignoredAtStart = yield* ignoredCiChecks;
+      const workflow = yield* publicationPromise((signal) =>
+        observeWorkflowJobs(
+          pr.headRefOid,
+          eligibleChecks(pr.statusCheckRollup, ignoredAtStart),
+          gh,
+          signal
+        )
+      );
+      const landing = yield* publicationPromise((signal) => observeLanding(gh, pr, issue, signal));
+      const recorded = yield* recordFailure();
+      // Provider reads may outlive a settings save. Use the same rules as the recorder.
+      const evidence = recorded ?? (ciEvidence.read ? yield* ciEvidence.read : undefined);
+      const { staleComparison, latest, reviewedCommit } = resolvePublicationLineage(
+        identified,
+        pr,
+        evidence,
+        observedAfterRevision
+      );
+      const ignored = evidence?.ignored ?? (yield* ignoredCiChecks);
+      const { checks, failingNames, passed } = publicationChecks(
+        pr,
+        number,
+        failed,
+        ignored,
+        evidence,
+        observedAfterRevision
+      );
+      const manual = publicationManual(pr, latest?.target ?? base, landing.landed);
+      const progress = yield* checkProgress(checks, workflow);
+      return {
+        ...identity,
+        ...managedPublicationFields(number, latest, reviewedCommit, staleComparison),
+        mergeability: publicationMergeability(pr.mergeable),
+        ci: {
+          failed: failingNames.length > 0,
+          failingNames,
+          progress,
+        },
+        ready: ready(pr, passed) && !manual && !staleComparison,
+        ...landing,
+        ...manualPublication(manual, landing.lifecycle),
+      };
+    });
   }
 }
 
@@ -403,35 +421,42 @@ async function observeWorkflowJobs(
 
 function checkProgress(
   checks: z.infer<typeof schema>['statusCheckRollup'],
-  jobs: Awaited<ReturnType<typeof observeWorkflowJobs>>,
-  signal: AbortSignal
-) {
-  const progress = checks.map((check) => JSON.stringify(check));
-  const runs = workflowJobs(checks);
-  for (const [run, { ids, requiresProgress }] of runs) {
-    if (!requiresProgress) continue;
-    const observed = jobs.get(run);
-    // A settings change can expose a required run after the provider read started.
-    if (!observed) throw new Error('Applicable CI job progress was not observed');
-    if ('error' in observed) throw observed.error;
-    const eligible = observed.jobs.filter((job) => ids.has(String(job.id)));
-    if (eligible.length) progress.push(JSON.stringify(eligible.sort((a, b) => a.id - b.id)));
-  }
-  for (const [run, observed] of jobs) {
-    if ('error' in observed && !runs.get(run)?.requiresProgress) {
-      signal.throwIfAborted();
-      runSyncInContext(
-        Effect.logWarning(
+  jobs: Awaited<ReturnType<typeof observeWorkflowJobs>>
+): Effect.Effect<string, Unavailable> {
+  return Effect.gen(function* () {
+    const progress = checks.map((check) => JSON.stringify(check));
+    const runs = workflowJobs(checks);
+    for (const [run, { ids, requiresProgress }] of runs) {
+      if (!requiresProgress) continue;
+      const observed = jobs.get(run);
+      // A settings change can expose a required run after the provider read started.
+      if (!observed)
+        return yield* Effect.fail(
+          new Unavailable({
+            operation: 'observe-publication',
+            cause: new Error('Applicable CI job progress was not observed'),
+          })
+        );
+      if ('error' in observed)
+        return yield* Effect.fail(
+          new Unavailable({ operation: 'observe-publication', cause: observed.error })
+        );
+      const eligible = observed.jobs.filter((job) => ids.has(String(job.id)));
+      if (eligible.length) progress.push(JSON.stringify(eligible.sort((a, b) => a.id - b.id)));
+    }
+    for (const [run, observed] of jobs) {
+      if ('error' in observed && !runs.get(run)?.requiresProgress) {
+        yield* Effect.logWarning(
           'CI job progress was unavailable before its required checks were excluded',
           {
             run,
             cause: observed.error,
           }
-        )
-      );
+        );
+      }
     }
-  }
-  return JSON.stringify(progress.sort());
+    return JSON.stringify(progress.sort());
+  });
 }
 
 function workflowJobs(checks: z.infer<typeof schema>['statusCheckRollup']) {
@@ -460,65 +485,80 @@ function publicationManual(
   return pr.state === 'CLOSED' || (pr.baseRefName !== base && !landed);
 }
 
-async function managedPublications(
+function managedPublications(
   receive: ReadPublication,
   options: {
     branch: string;
     base: string;
     fields: string;
-    signal: AbortSignal;
     owner?: string;
     urls: readonly string[];
   }
-) {
-  const { branch, base, fields, signal, owner, urls } = options;
-  if (!owner) {
-    const planned = (await publicationCandidates(receive, branch, base, fields, signal)).filter(
-      ({ value }) => {
-        const pr = comparisonSchema.parse(value);
-        return matches(pr, branch) && pr.baseRefName === base && pr.state !== 'CLOSED';
-      }
+): Effect.Effect<ReceivedPublication[] | null, Unavailable> {
+  return Effect.gen(function* () {
+    const { branch, base, fields, owner, urls } = options;
+    if (!owner) {
+      const candidates = yield* publicationCandidates(receive, branch, base, fields);
+      const planned = yield* publicationSync(() =>
+        candidates.filter(({ value }) => {
+          const pr = comparisonSchema.parse(value);
+          return matches(pr, branch) && pr.baseRefName === base && pr.state !== 'CLOSED';
+        })
+      );
+      if (planned.length) return planned;
+      if (urls.length !== 1) return null;
+    }
+    const url = owner ?? urls[0];
+    const number = yield* publicationSync(() =>
+      z
+        .number()
+        .int()
+        .positive()
+        .safe()
+        .parse(Number(pullUrl.exec(url)?.[1]))
     );
-    if (planned.length) return planned;
-    if (urls.length !== 1) return null;
-  }
-  const url = owner ?? urls[0];
-  const number = z
-    .number()
-    .int()
-    .positive()
-    .safe()
-    .parse(Number(pullUrl.exec(url)?.[1]));
-  const pr = await receive(
-    ['pr', 'view', String(number), '--repo', 'rafaeltab/wallpaperdb', '--json', fields],
-    signal
-  );
-  if (comparisonSchema.parse(pr.value).url !== url)
-    throw new Error('Mismatched managed publication PR');
-  return [pr];
+    const pr = yield* receive([
+      'pr',
+      'view',
+      String(number),
+      '--repo',
+      'rafaeltab/wallpaperdb',
+      '--json',
+      fields,
+    ]);
+    const parsedUrl = yield* publicationSync(() => comparisonSchema.parse(pr.value).url);
+    if (parsedUrl !== url)
+      return yield* Effect.fail(
+        new Unavailable({
+          operation: 'observe-publication',
+          cause: new Error('Mismatched managed publication PR'),
+        })
+      );
+    return [pr];
+  });
 }
 
-async function findPublications(
+function findPublications(
   receive: ReadPublication,
   branch: string,
   base: string,
-  fields: string,
-  signal: AbortSignal
-) {
-  const matching = await publicationCandidates(receive, branch, base, fields, signal);
-  if (matching.length === 0)
-    return publicationCandidates(receive, branch, undefined, fields, signal);
-  return matching;
+  fields: string
+): Effect.Effect<ReceivedPublication[], Unavailable> {
+  return Effect.gen(function* () {
+    const matching = yield* publicationCandidates(receive, branch, base, fields);
+    if (matching.length === 0)
+      return yield* publicationCandidates(receive, branch, undefined, fields);
+    return matching;
+  });
 }
-async function publicationCandidates(
+function publicationCandidates(
   receive: ReadPublication,
   branch: string,
   base: string | undefined,
-  fields: string,
-  signal: AbortSignal
-) {
-  const { value, revision } = await receive(
-    [
+  fields: string
+): Effect.Effect<ReceivedPublication[], Unavailable> {
+  return Effect.gen(function* () {
+    const { value, revision } = yield* receive([
       'pr',
       'list',
       '--repo',
@@ -530,13 +570,14 @@ async function publicationCandidates(
       ...(base ? ['--base', base] : []),
       '--json',
       fields,
-    ],
-    signal
-  );
-  return z
-    .array(z.unknown())
-    .parse(value)
-    .map((value) => ({ value, revision }));
+    ]);
+    return yield* publicationSync(() =>
+      z
+        .array(z.unknown())
+        .parse(value)
+        .map((item) => ({ value: item, revision }))
+    );
+  });
 }
 function unexpectedTarget(
   pr: { state: string; baseRefName: string; url: string },

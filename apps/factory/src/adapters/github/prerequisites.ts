@@ -1,8 +1,8 @@
 import { Effect } from 'effect';
 import { z } from 'zod';
 import type { ObservedCiFailure } from '../../capabilities/plan/index.js';
-import type { Unavailable } from '../../capabilities/job/index.js';
-import { runInContext, runSyncInContext } from './context.js';
+import { Unavailable } from '../../capabilities/job/index.js';
+import { contextualPromise } from './context.js';
 import { command } from '../../platform/index.js';
 import {
   checkRollup,
@@ -116,7 +116,13 @@ async function syncedReadiness(
   return candidateReadiness(config, readiness, [...verified, ...landed], candidate, signal);
 }
 
-export async function prerequisiteReadiness(
+const inspectPromise = <A>(work: (signal: AbortSignal) => Promise<A>) =>
+  contextualPromise({
+    try: work,
+    catch: (cause) => new Unavailable({ operation: 'inspect-issue', cause }),
+  });
+
+export function prerequisiteReadiness(
   config: {
     project: string;
     fetchIncludedCode?: boolean;
@@ -133,69 +139,81 @@ export async function prerequisiteReadiness(
   },
   numbers: readonly number[],
   gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
-  signal?: AbortSignal,
   candidate?: { readonly base: string; readonly prBase?: string }
-): Promise<Readiness> {
-  if (numbers.length > 100) return { blockersReady: false };
-  if (config.syncedEvidence)
-    return syncedReadiness(config, config.syncedEvidence, numbers, signal, candidate);
-  const observations = [];
-  const rebases = await runInContext(config.managedRebases ?? Effect.succeed([]), signal);
-  const landed: LandedPrerequisite[] = [];
-  for (const number of numbers) {
-    const observed = issue.parse(
-      await gh(
-        [
-          'issue',
-          'view',
-          String(number),
-          '--repo',
-          'rafaeltab/wallpaperdb',
-          '--json',
-          'number,state',
-        ],
-        signal
-      )
-    );
-    if (observed.number !== number) throw new Error('Mismatched prerequisite');
-    if (observed.state === 'CLOSED') {
-      const delivery = await landedPrerequisite(config.project, number, gh, signal);
-      if (!delivery) return { blockersReady: false };
-      landed.push(delivery);
-      continue;
+): Effect.Effect<Readiness, Unavailable> {
+  return Effect.gen(function* () {
+    if (numbers.length > 100) return { blockersReady: false };
+    if (config.syncedEvidence) {
+      const synced = config.syncedEvidence;
+      return yield* inspectPromise((signal) =>
+        syncedReadiness(config, synced, numbers, signal, candidate)
+      );
     }
-    const accepted = await openPrerequisite(config, number, rebases, gh, signal);
-    if (!accepted) return { blockersReady: false };
-    observations.push(accepted);
-  }
-  const verified = observations.map(({ prerequisite }) => prerequisite);
-  const readiness = await selectBase(config, verified, landed, signal);
-  const selected = await candidateReadiness(
-    config,
-    readiness,
-    [...verified, ...landed],
-    candidate,
-    signal
-  );
-  return (await stillVerified(config.ciEvidence, observations, rebases, signal))
-    ? selected
-    : { blockersReady: false };
-}
-/** CI can move while the base is selected; the accepted prerequisites must still verify. */
-async function stillVerified(
-  ciEvidence: Effect.Effect<CiEvidence, Unavailable> | undefined,
-  observations: readonly NonNullable<Awaited<ReturnType<typeof openPrerequisite>>>[],
-  rebases: readonly PublishedRebase[],
-  signal?: AbortSignal
-) {
-  if (!ciEvidence || !observations.length) return true;
-  const ci = await runInContext(ciEvidence, signal);
-  return observations.every(({ observation, prerequisite }) => {
-    const current = verifyOpenPrerequisite(observation, ci, rebases);
-    return current !== null && current.parent === prerequisite.parent;
+    const observations: OpenPrerequisiteResult[] = [];
+    const rebases = yield* config.managedRebases ?? Effect.succeed([]);
+    const landed: LandedPrerequisite[] = [];
+    for (const number of numbers) {
+      const observed = yield* inspectPromise(async (signal) =>
+        issue.parse(
+          await gh(
+            [
+              'issue',
+              'view',
+              String(number),
+              '--repo',
+              'rafaeltab/wallpaperdb',
+              '--json',
+              'number,state',
+            ],
+            signal
+          )
+        )
+      );
+      if (observed.number !== number)
+        return yield* Effect.fail(
+          new Unavailable({
+            operation: 'inspect-issue',
+            cause: new Error('Mismatched prerequisite'),
+          })
+        );
+      if (observed.state === 'CLOSED') {
+        const delivery = yield* inspectPromise((signal) =>
+          landedPrerequisite(config.project, number, gh, signal)
+        );
+        if (!delivery) return { blockersReady: false };
+        landed.push(delivery);
+        continue;
+      }
+      const accepted = yield* openPrerequisite(config, number, rebases, gh);
+      if (!accepted) return { blockersReady: false };
+      observations.push(accepted);
+    }
+    const verified = observations.map(({ prerequisite }) => prerequisite);
+    const selected = yield* inspectPromise(async (signal) => {
+      const readiness = await selectBase(config, verified, landed, signal);
+      return candidateReadiness(config, readiness, [...verified, ...landed], candidate, signal);
+    });
+    return (yield* stillVerified(config.ciEvidence, observations, rebases))
+      ? selected
+      : { blockersReady: false };
   });
 }
-async function openPrerequisite(
+type OpenPrerequisiteResult = NonNullable<Effect.Success<ReturnType<typeof openPrerequisite>>>;
+/** CI can move while the base is selected; the accepted prerequisites must still verify. */
+function stillVerified(
+  ciEvidence: Effect.Effect<CiEvidence, Unavailable> | undefined,
+  observations: readonly OpenPrerequisiteResult[],
+  rebases: readonly PublishedRebase[]
+): Effect.Effect<boolean, Unavailable> {
+  if (!ciEvidence || !observations.length) return Effect.succeed(true);
+  return Effect.map(ciEvidence, (ci) =>
+    observations.every(({ observation, prerequisite }) => {
+      const current = verifyOpenPrerequisite(observation, ci, rebases);
+      return current !== null && current.parent === prerequisite.parent;
+    })
+  );
+}
+function openPrerequisite(
   config: {
     project: string;
     fetchIncludedCode?: boolean;
@@ -207,54 +225,62 @@ async function openPrerequisite(
   },
   number: number,
   rebases: readonly PublishedRebase[],
-  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>,
-  signal?: AbortSignal
+  gh: (args: string[], signal?: AbortSignal) => Promise<unknown>
 ) {
-  const assertions = config.prerequisites.filter((item) => item.issue === number);
-  if (new Set(assertions.map((item) => item.pr)).size !== 1) return null;
-  const assertion = assertions[0];
-  if (!assertion) return null;
-  const observedAfterRevision = config.ciRevision ? runSyncInContext(config.ciRevision) : undefined;
-  const response = await gh(
-    [
-      'pr',
-      'view',
-      String(assertion.pr),
-      '--repo',
-      'rafaeltab/wallpaperdb',
-      '--json',
-      'url,headRefOid,headRefName,baseRefName,baseRefOid,state,mergeable,statusCheckRollup',
-    ],
-    signal
-  );
-  const observedAtRevision = config.ciRevision ? runSyncInContext(config.ciRevision) : undefined;
-  const current = pr.parse(response);
-  const readCi =
-    config.ciEvidence ??
-    Effect.map(config.ignoredCiChecks ?? Effect.succeed([]), (ignored) => ({
-      ignored,
-      failures: [],
-    }));
-  let ci: CiEvidence | undefined;
-  if (config.recordCiFailure) {
-    const failure = prerequisiteCiFailure(assertion.pr, current, {
-      observedAfterRevision,
-      observedAtRevision,
-    });
-    if (failure) ci = await runInContext(config.recordCiFailure(failure), signal);
-  }
-  ci ??= await runInContext(readCi, signal);
-  const observation = { assertion, current, startedAt: observedAfterRevision };
-  const prerequisite = verifyOpenPrerequisite(observation, ci, rebases);
-  if (!prerequisite) return null;
-  if (config.fetchIncludedCode)
-    await command(
-      'git',
-      ['fetch', '--no-write-fetch-head', 'origin', current.headRefOid],
-      config.project,
-      signal
+  return Effect.gen(function* () {
+    const assertions = config.prerequisites.filter((item) => item.issue === number);
+    if (new Set(assertions.map((item) => item.pr)).size !== 1) return null;
+    const assertion = assertions[0];
+    if (!assertion) return null;
+    const observedAfterRevision = config.ciRevision ? yield* config.ciRevision : undefined;
+    const response = yield* inspectPromise((signal) =>
+      gh(
+        [
+          'pr',
+          'view',
+          String(assertion.pr),
+          '--repo',
+          'rafaeltab/wallpaperdb',
+          '--json',
+          'url,headRefOid,headRefName,baseRefName,baseRefOid,state,mergeable,statusCheckRollup',
+        ],
+        signal
+      )
     );
-  return { observation, prerequisite };
+    const observedAtRevision = config.ciRevision ? yield* config.ciRevision : undefined;
+    const current = yield* Effect.try({
+      try: () => pr.parse(response),
+      catch: (cause) => new Unavailable({ operation: 'inspect-issue', cause }),
+    });
+    const readCi =
+      config.ciEvidence ??
+      Effect.map(config.ignoredCiChecks ?? Effect.succeed([]), (ignored) => ({
+        ignored,
+        failures: [],
+      }));
+    let ci: CiEvidence | undefined;
+    if (config.recordCiFailure) {
+      const failure = prerequisiteCiFailure(assertion.pr, current, {
+        observedAfterRevision,
+        observedAtRevision,
+      });
+      if (failure) ci = yield* config.recordCiFailure(failure);
+    }
+    ci ??= yield* readCi;
+    const observation = { assertion, current, startedAt: observedAfterRevision };
+    const prerequisite = verifyOpenPrerequisite(observation, ci, rebases);
+    if (!prerequisite) return null;
+    if (config.fetchIncludedCode)
+      yield* inspectPromise((signal) =>
+        command(
+          'git',
+          ['fetch', '--no-write-fetch-head', 'origin', current.headRefOid],
+          config.project,
+          signal
+        )
+      );
+    return { observation, prerequisite };
+  });
 }
 
 function prerequisiteCiFailure(

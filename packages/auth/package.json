@@ -34,7 +34,7 @@
     "tsyringe": "^4.10.0"
   },
   "peerDependencies": {
-    "@wallpaperdb/core": "workspace:*",
+    "@wallpaperdb/openapi": "workspace:*",
     "fastify": "^5.0.0"
   },
   "devDependencies": {

@@ -12,11 +12,11 @@ export interface ClerkSecuritySchemesOptions {
   clerkDomain: string;
 }
 
-export type { SecuritySchemes, SecurityScheme } from "@wallpaperdb/core/openapi";
+export type { SecuritySchemes, SecurityScheme } from "@wallpaperdb/openapi";
 
 export function getClerkSecuritySchemes(
   options: ClerkSecuritySchemesOptions
-): Record<string, import("@wallpaperdb/core/openapi").SecurityScheme> {
+): Record<string, import("@wallpaperdb/openapi").SecurityScheme> {
   const { clerkDomain } = options;
   const normalizedDomain = clerkDomain.replace(/\/+$/, "");
 

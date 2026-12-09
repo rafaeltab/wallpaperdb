@@ -41,6 +41,7 @@
     "@opentelemetry/sdk-metrics": "2.11.0",
     "@opentelemetry/sdk-node": "0.222.0",
     "@wallpaperdb/core": "workspace:*",
+    "@wallpaperdb/openapi": "workspace:*",
     "@wallpaperdb/telemetry": "workspace:*",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.0",

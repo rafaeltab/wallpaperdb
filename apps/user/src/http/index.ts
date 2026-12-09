@@ -2,7 +2,7 @@ import { Execution, executionLayer, type HttpServices } from './execution.js';
 import { registerProfileRoutes } from './profile.js';
 import { registerPictureRoutes } from './pictures.js';
 import { problem } from './problem.js';
-import { registerOpenAPI } from '@wallpaperdb/core/openapi';
+import { registerOpenAPI } from '@wallpaperdb/openapi';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';

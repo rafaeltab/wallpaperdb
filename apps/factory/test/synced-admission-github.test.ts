@@ -143,7 +143,7 @@ function evidenceOf(host: Host, published: readonly VerifiedPrerequisite[]) {
     return Effect.runPromise(
       syncedAdmission({
         project: host.repository,
-        facts: Effect.succeed(facts),
+        facts: Effect.succeed({ facts, complete: true }),
         published: Effect.succeed(published),
         ci: Effect.succeed({ ignored: [], failures: [], managedRebases: [] }),
         now: Effect.succeed(0),
@@ -224,7 +224,7 @@ it(
         const before = (await githubCalls(host)).length;
         const admission = syncedAdmission({
           project: host.repository,
-          facts: Effect.succeed(undefined),
+          facts: Effect.succeed({ complete: false }),
           published: Effect.succeed(published),
           ci: Effect.succeed({ ignored: [], failures: [], managedRebases: [] }),
           now: Effect.succeed(0),
@@ -344,7 +344,10 @@ it(
         prerequisites: [],
         synced: () => Effect.succeed(evidence),
       });
-      const inspected = await Effect.runPromise(issues.inspect(1));
+      // A planner action inspects with its included code named, as its launch path does.
+      const inspected = await Effect.runPromise(
+        issues.inspect(1, { includeCodeFromIssues: [], explicit: true })
+      );
       expect(inspected.blockers).toEqual([2, 3]);
 
       // The blocker's pull request moves and a later sync already shows the new head.
@@ -359,6 +362,75 @@ it(
         kind: 'rejected',
         reason: 'Pull request #20 of blocker #2 changed its head or state since the sync.',
       });
+    })
+);
+
+it(
+  'treats a merge the local repository has not fetched yet as not delivered',
+  drivenAdapterIntegrationTests,
+  () =>
+    withGithub(async (host) => {
+      const fixture = project(host, 'a'.repeat(40));
+      // #3 landed after the sync read the default branch tip.
+      fixture.planning.nativePulls[3] = [
+        pull(30, 'c'.repeat(40), {
+          state: 'MERGED',
+          mergeable: 'UNKNOWN',
+          mergedAt: '2026-11-01T00:00:00Z',
+          mergeCommit: { oid: 'e'.repeat(40) },
+        }),
+      ];
+      await host.save(fixture);
+
+      const evidence = await evidenceOf(host, [])();
+
+      expect(evidence.defaultBranchContains('e'.repeat(40))).toBe(false);
+      expect(admissionVerdict(1, evidence).allowed).toBe(false);
+    })
+);
+
+it(
+  'decides on the latest complete sync while a later sync is still reporting',
+  drivenAdapterIntegrationTests,
+  () =>
+    withGithub(async (host) => {
+      const head = 'a'.repeat(40);
+      await host.save(project(host, head));
+      const complete = await sync(host);
+      await host.save(project(host, 'd'.repeat(40)));
+      const reporting = await sync(host);
+      let stored: { facts?: typeof complete; complete: boolean } = { complete: false };
+      let syncs = 0;
+      const admission = syncedAdmission({
+        project: host.repository,
+        facts: Effect.sync(() => stored),
+        published: Effect.succeed([]),
+        ci: Effect.succeed({ ignored: [], failures: [], managedRebases: [] }),
+        now: Effect.succeed(0),
+        refresh: () =>
+          Effect.sync(() => {
+            syncs++;
+          }),
+      });
+      const decidedHead = async () =>
+        (await Effect.runPromise(admission.current()))?.facts.pullRequests.find(
+          (pull) => pull.number === 20
+        )?.evidenceHead;
+
+      // Nothing complete is held yet: an admission question syncs first, and still has none.
+      stored = { facts: reporting, complete: false };
+      expect(await decidedHead()).toBeUndefined();
+      expect(syncs).toBe(1);
+
+      stored = { facts: complete, complete: true };
+      expect(await decidedHead()).toBe(head);
+      // The next sync has replaced part of the stored facts but has not completed.
+      stored = { facts: reporting, complete: false };
+      expect(await decidedHead()).toBe(head);
+      expect(syncs).toBe(1);
+
+      stored = { facts: reporting, complete: true };
+      expect(await decidedHead()).toBe('d'.repeat(40));
     })
 );
 

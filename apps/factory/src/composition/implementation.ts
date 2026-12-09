@@ -21,7 +21,6 @@ import {
   ObservationCheckpoints,
   ObservationSource,
   LocalSnapshot,
-  type Facts,
   type LocalWork,
 } from '../capabilities/observe/index.js';
 import { homedir } from 'node:os';
@@ -359,20 +358,32 @@ export async function startFactory(
     let refreshObservations: (() => Effect.Effect<void, Unavailable>) | undefined;
     let automaticCycles = 0;
     let metadataAfterCycle = -1;
-    let completeFacts: Facts | undefined;
     const admissionEvidence = syncedAdmission({
       project,
-      // A running sync replaces facts piece by piece. Evidence is the latest complete sync
-      // only, held until the next one completes; with none held, admission syncs first.
-      facts: Effect.map(observationStore.read(), (state) => {
-        if (completedSync(state)) completeFacts = state.facts;
-        return completeFacts;
-      }),
+      facts: Effect.map(observationStore.read(), (state) => ({
+        facts: state.facts,
+        complete: completedSync(state),
+      })),
       published: publishedRecord,
       ci: Effect.map(scheduleStore.read(), ciSnapshot),
       now: systemTime.now(),
       refresh: () => refreshObservations?.() ?? Effect.void,
     });
+    // Each sync is held as it completes, so admission never decides on one still reporting.
+    let completedSyncs = 0;
+    const syncStore: typeof observationStore = {
+      ...observationStore,
+      refresh: (value) =>
+        observationStore.refresh(value).pipe(
+          Effect.tap(() =>
+            value.observedAt === undefined
+              ? Effect.void
+              : Effect.map(admissionEvidence.completed, () => {
+                  completedSyncs++;
+                })
+          )
+        ),
+    };
     const githubConfig = (
       read: Parameters<typeof githubIssues>[0]['read'] = github,
       prerequisites = readyPrerequisites
@@ -663,17 +674,26 @@ export async function startFactory(
                 return yield* Effect.fail(
                   new Unavailable({ operation: 'planning-discovery', cause: 'Factory is starting' })
                 );
-              yield* refreshObservations();
-              const synced = yield* observationStore.read();
-              if (synced.error !== undefined || !completedSync(synced))
+              // This sync also serves the cycle's metadata turn, so a cycle syncs once.
+              const metadataTurn = metadataAfterCycle;
+              metadataAfterCycle = automaticCycles;
+              const before = completedSyncs;
+              yield* refreshObservations().pipe(
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    metadataAfterCycle = metadataTurn;
+                  })
+                )
+              );
+              if (completedSyncs === before) {
+                metadataAfterCycle = metadataTurn;
                 return yield* Effect.fail(
                   new Unavailable({
                     operation: 'planning-discovery',
-                    cause: synced.error ?? 'Sync did not complete',
+                    cause: (yield* observationStore.read()).error ?? 'Sync did not complete',
                   })
                 );
-              // This sync also serves the cycle's metadata turn, so a cycle syncs once.
-              metadataAfterCycle = automaticCycles;
+              }
               return yield* read();
             });
           return { verify: source.verify, read, poll };
@@ -686,7 +706,7 @@ export async function startFactory(
         Layer.mergeAll(
           Layer.succeed(Time, systemTime),
           Layer.succeed(Reporting, reporting),
-          Layer.succeed(ObservationStore, observationStore),
+          Layer.succeed(ObservationStore, syncStore),
           Layer.succeed(LocalSnapshot, sqliteLocalSnapshot(configuration.FACTORY_STATE)),
           Layer.succeed(
             ObservationSource,

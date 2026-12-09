@@ -320,7 +320,8 @@ export interface Issues {
     Unavailable
   >;
   /** The fresh admission check: reread the candidate and its direct blockers in one batched
-   * request and compare them with the sync the decision was planned from. It rejects only
+   * request and compare them with the sync the issue's latest `inspect` decided on, or the
+   * latest complete sync when the issue was not inspected since its last check. It rejects only
    * when an admission rule fails, a blocker was added or a direct blocker's pull request
    * changed its head or state. An unreadable check fails; it never admits. */
   checkAdmission?(issue: number): Effect.Effect<AdmissionCheck, Unavailable>;

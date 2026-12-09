@@ -18,8 +18,8 @@ export type { SyncedEvidence } from './prerequisites.js';
  */
 export function syncedAdmission(config: {
   project: string;
-  /** The latest complete sync; undefined before the first one. */
-  facts: Effect.Effect<Facts | undefined, Unavailable>;
+  /** The stored facts, and whether they are one complete sync or a sync still reporting. */
+  facts: Effect.Effect<{ facts?: Facts; complete: boolean }, Unavailable>;
   published: Effect.Effect<readonly VerifiedPrerequisite[], Unavailable>;
   ci: Effect.Effect<AdmissionCi, Unavailable>;
   now: Effect.Effect<number, Unavailable>;
@@ -30,9 +30,15 @@ export function syncedAdmission(config: {
   const contained = new Set<string>();
   const absent = new Set<string>();
   const fetched = new Set<string>();
+  const known = (commit: string, signal: AbortSignal) =>
+    command('git', ['cat-file', '-e', `${commit}^{commit}`], config.project, signal).then(
+      () => true,
+      () => false
+    );
   const containedCommits = (facts: Facts) =>
     Effect.tryPromise({
       try: async (signal) => {
+        const prerequisites = new Set(facts.issues.flatMap((issue) => issue.blockers));
         const target = facts.defaultBranch;
         if (!target) return;
         for (const pull of facts.pullRequests) {
@@ -41,8 +47,8 @@ export function syncedAdmission(config: {
             !commit ||
             contained.has(commit) ||
             absent.has(`${target.tip}:${commit}`) ||
-            // Any delivered issue can be named as included code, blocker or not.
-            !pull.linkedIssues.length
+            // The sync carries closed issues only as blockers, so only their landings matter.
+            !pull.linkedIssues.some((issue) => prerequisites.has(issue))
           )
             continue;
           if (!fetched.has(target.tip)) {
@@ -55,7 +61,11 @@ export function syncedAdmission(config: {
             );
             fetched.add(target.tip);
           }
-          if (await ancestor(config.project, commit, target.tip, signal)) contained.add(commit);
+          // A merge the fetched tip does not reach yet is unknown locally: not contained.
+          const delivered =
+            (await known(commit, signal)) &&
+            (await ancestor(config.project, commit, target.tip, signal));
+          if (delivered) contained.add(commit);
           else absent.add(`${target.tip}:${commit}`);
         }
       },
@@ -71,7 +81,14 @@ export function syncedAdmission(config: {
         defaultBranchContains: (commit: string) => contained.has(commit),
       };
     }).pipe(Effect.withSpan('factory.github.admission-evidence'));
-  const latest = Effect.flatMap(config.facts, (facts) =>
+  // A running sync replaces facts piece by piece. Evidence is the latest complete sync
+  // only, held until the next one completes.
+  let held: Facts | undefined;
+  const completed = Effect.map(config.facts, (stored) => {
+    if (stored.complete) held = stored.facts;
+    return held;
+  });
+  const latest = Effect.flatMap(completed, (facts) =>
     facts ? evidence(facts) : Effect.succeed(undefined)
   );
   // One sync per factory rebase: a sync that still lags afterwards waits for the next cycle.
@@ -84,6 +101,8 @@ export function syncedAdmission(config: {
     );
   return {
     evidence,
+    /** Hold the sync that just completed, before a following sync starts replacing it. */
+    completed: Effect.asVoid(completed),
     /**
      * Evidence over the latest complete sync, or undefined when none completed. Syncs first
      * when there is none yet or when the factory rebased a pull request the sync still shows

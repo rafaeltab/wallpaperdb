@@ -66,10 +66,14 @@ export function githubIssues(
   const managedRebases = (config.managedRebases ?? Effect.succeed([])).pipe(
     Effect.map((rebases) => rebases.filter(comparisonChanged))
   );
+  // The sync each issue's latest inspection decided on. The fresh check compares GitHub
+  // against that same sync, so a sync landing in between cannot hide a changed blocker.
+  const decided = new Map<number, SyncedEvidence>();
   const inspect = (number: number, candidate?: Parameters<Issues['inspect']>[1]) =>
     contextualPromise({
       try: async (signal) => {
         const synced = await syncedEvidence(candidate, signal);
+        if (synced) decided.set(number, synced);
         if (candidate?.includeCodeFromIssues === undefined)
           return await inspectIssue(number, signal, candidate, synced);
         const included = candidate.includeCodeFromIssues;
@@ -330,13 +334,9 @@ export function githubIssues(
   ) {
     if (!synced)
       return inspectObserved(await readIssue(number, candidate, signal), signal, candidate);
-    decided.set(number, synced);
     const issue = syncedIssue(number, synced);
     return issue ? inspectObserved(issue, signal, candidate, synced) : offProject(number);
   }
-  // The sync each issue's latest inspection decided on. The fresh check compares GitHub
-  // against that same sync, so a sync landing in between cannot hide a changed blocker.
-  const decided = new Map<number, SyncedEvidence>();
   async function inspectObserved(
     issue: InspectedIssue,
     signal: AbortSignal,

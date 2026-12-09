@@ -52,6 +52,8 @@ export interface IssueObservation {
     allowed: boolean;
     blockersReady: boolean;
     verifiedAt: number;
+    /** The first admission rule that fails. Absent when allowed. */
+    reason?: string;
     prerequisites: readonly {
       issue: number;
       pr: number;
@@ -72,9 +74,13 @@ export interface IssueObservation {
   };
   nativeParent?: number | null;
   nativeBlockers?: readonly number[];
+  /** Whether the issue is an item of the WallpaperDB Project. Unknown counts as absent. */
+  onProject?: boolean;
   number: number;
   url: string;
   title: string;
+  /** Synced for planning's requirement comparison. Never shown on the board. */
+  body?: string;
   open: boolean;
   candidate: boolean;
   labels: readonly string[];
@@ -123,11 +129,15 @@ export interface PullObservation {
   review: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | 'UNKNOWN';
   ci: 'SUCCESS' | 'FAILURE' | 'PENDING' | 'UNKNOWN';
   evidenceHead: string;
+  /** GitHub evidence that this merged pull request delivered its head to the default branch. */
+  landing?: { commit: string };
 }
 export interface Facts {
   /** An intentionally omitted collection carries no membership or association evidence. */
   unobserved?: 'issues' | 'pullRequests';
   verifiedPrBases?: readonly { base: number; tip: number }[];
+  /** The authenticated default branch and its tip when the sync started. */
+  defaultBranch?: { name: string; tip: string };
   issues: readonly IssueObservation[];
   pullRequests: readonly PullObservation[];
 }

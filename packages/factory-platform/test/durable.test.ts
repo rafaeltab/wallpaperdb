@@ -48,7 +48,7 @@ async function legacyRecord(root: string, name: string, value: unknown) {
 }
 
 it(
-  'initializes SQLite with DELETE journaling and EXTRA sync, publishes revisioned records, reads, lists, and replaces progress',
+  'initializes SQLite with DELETE journaling and EXTRA sync and resolves relative stateDirectory',
   drivenAdapterIntegrationTests,
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'factory-platform-'));
@@ -56,10 +56,25 @@ it(
     try {
       expect(initializeState(nested)).toEqual({ format: 2, records: 0 });
       expect(durabilitySettings(nested)).toEqual({ journalMode: 'delete', synchronous: 3 });
+      expect(stateDirectory('relative-sub/state').endsWith('relative-sub/state')).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);
 
+it(
+  'publishes revisioned records sequentially, rejects gapped or duplicate revisions, and reads required records',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'factory-platform-publish-'));
+    const nested = join(root, 'state');
+    try {
+      initializeState(nested);
       const ns = join(nested, 'issue-42');
       initializeNamespace(ns);
       const publish = publisher(ns);
+
       expect(await publish('control-1.json', { revision: 1, cancelled: false, claimed: [] })).toBe(
         false
       );
@@ -83,20 +98,33 @@ it(
         claimed: [],
       });
       await expect(requiredRecord(ns, 'missing.json')).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);
+
+it(
+  'replaces recovery progress and lists namespaces and record names',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'factory-platform-progress-'));
+    const nested = join(root, 'state');
+    try {
+      initializeState(nested);
+      const ns = join(nested, 'issue-42');
+      initializeNamespace(ns);
+      const publish = publisher(ns);
+      expect(await publish('control-0.json', { revision: 0, cancelled: false, claimed: [] })).toBe(
+        true
+      );
 
       await replaceProgress(ns, { step: 1 });
       await replaceProgress(ns, { step: 2 });
       expect(await readRecord(ns, 'recovery-progress.json')).toEqual({ step: 2 });
 
       expect(await recordNames(nested)).toEqual(['issue-42']);
-      expect(await recordNames(ns)).toEqual([
-        'control-0.json',
-        'control-1.json',
-        'recovery-progress.json',
-      ]);
-
-      // Relative path resolution works through stateDirectory.
-      expect(stateDirectory('relative-sub/state').endsWith('relative-sub/state')).toBe(true);
+      expect(await recordNames(ns)).toEqual(['control-0.json', 'recovery-progress.json']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -154,92 +182,158 @@ it(
   }
 );
 
+it('rejects unsupported legacy format.json', drivenAdapterIntegrationTests, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-platform-bad-format-'));
+  try {
+    await writeFile(join(root, 'format.json'), '{"format":99}');
+    expect(() => initializeState(root)).toThrow('Unsupported legacy format');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('rejects gapped legacy revision history', drivenAdapterIntegrationTests, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-platform-gapped-'));
+  try {
+    await legacyRecord(root, 'control-1.json', { revision: 1, cancelled: false, claimed: [] });
+    expect(() => initializeState(root)).toThrow('Incomplete legacy revision history');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  {
+    label: 'mismatched record revision',
+    name: 'control-0.json',
+    value: { revision: 9, cancelled: false, claimed: [] },
+    expectedError: 'Invalid record revision',
+  },
+  {
+    label: 'mismatched stage index',
+    name: 'stage-0.json',
+    value: { ...stage, index: 1 },
+    expectedError: 'Invalid stage index',
+  },
+  {
+    label: 'non-object opaque legacy record',
+    name: `joins/${'a'.repeat(64)}/launch.json`,
+    value: null,
+    expectedError: 'Invalid legacy record',
+  },
+])(
+  'rejects invalid legacy record with $label',
+  drivenAdapterIntegrationTests,
+  async ({ name, value, expectedError }) => {
+    const root = await mkdtemp(join(tmpdir(), 'factory-platform-bad-record-'));
+    try {
+      await legacyRecord(root, name, value);
+      expect(() => initializeState(root)).toThrow(expectedError);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);
+
+it('rejects unsupported future SQLite state format', drivenAdapterIntegrationTests, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-platform-future-'));
+  try {
+    initializeState(root);
+    const db = new Database(join(root, 'factory.sqlite'));
+    try {
+      db.prepare("UPDATE metadata SET value = '3' WHERE key = 'format'").run();
+    } finally {
+      db.close();
+    }
+    expect(() => initializeState(root)).toThrow('Unsupported SQLite state format');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it(
-  'rejects invalid legacy records, gapped revisions, unsupported formats, nested/ancestor databases, and symlinks',
+  'rejects SQLite state database not using DELETE journal mode',
   drivenAdapterIntegrationTests,
   async () => {
-    const root = await mkdtemp(join(tmpdir(), 'factory-platform-errors-'));
+    const root = await mkdtemp(join(tmpdir(), 'factory-platform-wal-'));
     try {
-      // Unsupported legacy format.json.
-      const badFormat = join(root, 'bad-format');
-      await mkdir(badFormat);
-      await writeFile(join(badFormat, 'format.json'), '{"format":99}');
-      expect(() => initializeState(badFormat)).toThrow('Unsupported legacy format');
-
-      // Gapped legacy revision history.
-      const gapped = join(root, 'gapped');
-      await legacyRecord(gapped, 'control-1.json', { revision: 1, cancelled: false, claimed: [] });
-      expect(() => initializeState(gapped)).toThrow('Incomplete legacy revision history');
-
-      // Invalid legacy record values (mismatched revision, mismatched stage index, non-object).
-      const badRev = join(root, 'bad-rev');
-      await legacyRecord(badRev, 'control-0.json', { revision: 9, cancelled: false, claimed: [] });
-      expect(() => initializeState(badRev)).toThrow('Invalid record revision');
-
-      const badStage = join(root, 'bad-stage');
-      await legacyRecord(badStage, 'stage-0.json', { ...stage, index: 1 });
-      expect(() => initializeState(badStage)).toThrow('Invalid stage index');
-
-      const badOpaque = join(root, 'bad-opaque');
-      await legacyRecord(badOpaque, `joins/${'a'.repeat(64)}/launch.json`, null);
-      expect(() => initializeState(badOpaque)).toThrow('Invalid legacy record');
-
-      // Future SQLite format and non-DELETE journal mode rejection.
-      const future = join(root, 'future');
-      initializeState(future);
-      const db = new Database(join(future, 'factory.sqlite'));
-      try {
-        db.prepare("UPDATE metadata SET value = '3' WHERE key = 'format'").run();
-      } finally {
-        db.close();
-      }
-      expect(() => initializeState(future)).toThrow('Unsupported SQLite state format');
-
-      const walDir = join(root, 'wal');
-      initializeState(walDir);
-      const walDb = new Database(join(walDir, 'factory.sqlite'));
+      initializeState(root);
+      const walDb = new Database(join(root, 'factory.sqlite'));
       try {
         walDb.pragma('journal_mode = WAL');
       } finally {
         walDb.close();
       }
-      expect(() => initializeState(walDir)).toThrow('DELETE journal mode');
+      expect(() => initializeState(root)).toThrow('DELETE journal mode');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);
 
-      // Nested database and ancestor database guards.
-      const parent = join(root, 'parent');
-      const child = join(parent, 'issue-42');
-      initializeState(child);
-      expect(() => initializeState(parent)).toThrow('Nested SQLite database');
+it('rejects nested SQLite database under state root', drivenAdapterIntegrationTests, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-platform-nested-'));
+  try {
+    const child = join(root, 'issue-42');
+    initializeState(child);
+    expect(() => initializeState(root)).toThrow('Nested SQLite database');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
-      const ancestor = join(root, 'ancestor');
-      initializeState(ancestor);
-      const sub = join(ancestor, 'issue-99');
+it(
+  'rejects initializing a state root under an ancestor SQLite database',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'factory-platform-ancestor-'));
+    try {
+      initializeState(root);
+      const sub = join(root, 'issue-99');
       await mkdir(sub);
       expect(() => initializeState(sub)).toThrow(/ancestor/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);
 
-      // Nested SQLite inside legacy import directory.
+it(
+  'rejects nested SQLite database inside legacy import directory',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'factory-platform-nested-legacy-'));
+    try {
       const nestedLegacy = join(root, 'nested-legacy');
       const srcChild = join(root, 'src-child');
       initializeState(srcChild);
       await mkdir(join(nestedLegacy, 'planner'), { recursive: true });
       await cp(join(srcChild, 'factory.sqlite'), join(nestedLegacy, 'planner', 'factory.sqlite'));
       expect(() => initializeState(nestedLegacy)).toThrow('Nested SQLite database');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);
 
-      // Symlink in durable namespace and symlinked database file.
-      const symDir = join(root, 'sym-dir');
-      await mkdir(symDir);
-      await symlink(srcChild, join(symDir, 'issue-42'));
-      expect(() => initializeState(symDir)).toThrow(/symlink/i);
-
-      const symDb = join(root, 'sym-db');
-      await mkdir(symDb);
-      await symlink(join(srcChild, 'factory.sqlite'), join(symDb, 'factory.sqlite'));
-      expect(() => initializeState(symDb)).toThrow(/symlink/i);
-
-      const symLegacy = join(root, 'sym-legacy');
-      await mkdir(symLegacy);
-      await symlink(join(srcChild, 'factory.sqlite'), join(symLegacy, 'launch-claimed.json'));
-      expect(() => initializeState(symLegacy)).toThrow(/symlink/i);
+it.each(['directory', 'database', 'legacy-file'] as const)(
+  'rejects symlinked %s during state initialization',
+  drivenAdapterIntegrationTests,
+  async (kind) => {
+    const root = await mkdtemp(join(tmpdir(), `factory-platform-sym-${kind}-`));
+    try {
+      const srcChild = join(root, 'src-child');
+      initializeState(srcChild);
+      const target = join(root, 'target');
+      await mkdir(target);
+      if (kind === 'directory') {
+        await symlink(srcChild, join(target, 'issue-42'));
+      } else if (kind === 'database') {
+        await symlink(join(srcChild, 'factory.sqlite'), join(target, 'factory.sqlite'));
+      } else {
+        await symlink(join(srcChild, 'factory.sqlite'), join(target, 'launch-claimed.json'));
+      }
+      expect(() => initializeState(target)).toThrow(/symlink/i);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

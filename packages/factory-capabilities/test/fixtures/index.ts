@@ -1,10 +1,13 @@
 export { controlledAttemptStore } from './attempt-store.js';
 export { attemptStoreContract } from './attempt-store-contract.js';
+export { boardContract } from './board-contract.js';
+export { controlledBoardStore, controlledBoardStoreHarness } from './board-store.js';
 export { completionFixture } from './completion.js';
 export { handbackContract } from './handback-contract.js';
 export { observationStoreContract, reportingStoreContract } from './observation-contract.js';
 export { controlledObservations } from './observations.js';
-export { controlledPlanningSafetyLayer } from './planning-safety.js';
+export { controlledPlanningSafetyLayer, controlledSafetyStore } from './planning-safety.js';
+export { planningSafetyContract } from './planning-safety-contract.js';
 export {
   assertResolvedComparison,
   rebaseHostingContract,

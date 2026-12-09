@@ -405,8 +405,9 @@ export function makeBoard(config: {
       details: (id: string) => current.details[id],
       plan: (id: string) =>
         Effect.gen(function* () {
-          const attempt =
-            current.snapshot.entities.plans[id as import('./model.js').PlanAttempt['id']];
+          const attempt = Object.entries(current.snapshot.entities.plans).find(
+            ([planId]) => planId === id
+          )?.[1];
           if (!attempt) {
             const old =
               id.startsWith('plan:') && attempts ? yield* attempts.get(id.slice(5)) : undefined;

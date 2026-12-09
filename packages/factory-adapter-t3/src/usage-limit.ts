@@ -53,17 +53,15 @@ export function settledLineage(activity: LineageActivity) {
 export function combineActivity(current: LineageActivity, next: LineageActivity): LineageActivity {
   if (current === 'busy' || next === 'busy') return 'busy';
   const waiting = isWaiting(current) || isWaiting(next);
-  if (typeof current !== 'object' && typeof next !== 'object') return waiting ? 'waiting' : 'idle';
-  const limit = laterLimit(current, next);
+  if (typeof current !== 'object') {
+    if (typeof next !== 'object') return waiting ? 'waiting' : 'idle';
+    return waiting ? { ...next, waiting: true } : next;
+  }
+  const limit = typeof next === 'object' ? laterLimit(current, next) : current;
   return waiting ? { ...limit, waiting: true } : limit;
 }
 
-function laterLimit(
-  current: Exclude<LineageActivity, 'busy'>,
-  next: Exclude<LineageActivity, 'busy'>
-): ProviderLimited {
-  if (typeof current !== 'object') return next as ProviderLimited;
-  if (typeof next !== 'object') return current;
+function laterLimit(current: ProviderLimited, next: ProviderLimited): ProviderLimited {
   return (next.resetAt ?? -1) > (current.resetAt ?? -1) ? next : current;
 }
 

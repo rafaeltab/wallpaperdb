@@ -18,8 +18,9 @@ const realState = await realpath(state);
 if (realState === realRelease || realState.startsWith(`${realRelease}/`))
   throw new Error('Keep durable state outside the installation');
 const format = JSON.parse(
-  await readFile(join(realState, 'format.json'), 'utf8').catch((error) => {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '{"format":1}';
+  await readFile(join(realState, 'format.json'), 'utf8').catch((error: unknown) => {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT')
+      return '{"format":1}';
     throw error;
   })
 );

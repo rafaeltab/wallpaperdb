@@ -1,4 +1,4 @@
-// User-facing text of the Board capability. Mutation testing does not mutate this file.
+// User-facing text of the Board capability.
 export const noUnseenPlanningFailures = 'There are no unseen planning failures.';
 export const planningAttemptOutstanding = 'A planning attempt is outstanding.';
 export const startPrevented =

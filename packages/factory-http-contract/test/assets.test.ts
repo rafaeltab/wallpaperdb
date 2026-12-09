@@ -29,11 +29,13 @@ it(
       expect(js.statusCode).toBe(200);
       expect(js.headers['content-type']).toContain('text/javascript');
       expect(js.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+      expect(js.body).toBe('console.log("ok");');
 
       const css = await app.inject('/assets/app-123.css');
       expect(css.statusCode).toBe(200);
       expect(css.headers['content-type']).toContain('text/css');
       expect(css.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+      expect(css.body).toBe('body { color: black; }');
 
       expect((await app.inject('/assets/missing.js')).statusCode).toBe(404);
       expect((await app.inject('/assets/..%2Findex.html')).statusCode).toBe(404);
@@ -56,6 +58,11 @@ it(
       const response = await app.inject('/');
       expect(response.statusCode).toBe(500);
       expect(response.headers['content-type']).toContain('application/problem+json');
+      expect(response.json()).toEqual({
+        type: 'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/generic-server.md',
+        status: 500,
+        title: 'Factory frontend unavailable',
+      });
       expect(response.body).not.toContain(directory);
     } finally {
       await app.close();

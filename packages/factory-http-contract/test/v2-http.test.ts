@@ -8,8 +8,8 @@ import {
   type FactoryV2Command,
   type FactoryV2CommandReceipt,
   type FactoryV2Snapshot,
+  type V2Data,
 } from '../src/index.js';
-import { fakeState } from '../src/fake-state.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
 
 type Server = ReturnType<typeof fakeV2Server>;
@@ -610,8 +610,25 @@ it(
   drivingAdapterUnitTests,
   async () => {
     class LocalUnavailable extends Error {}
+    const stubData: V2Data = {
+      snapshot: () => {
+        throw new Error('unexpected snapshot');
+      },
+      changes: () => ({ kind: 'unchanged', cursor: 'unused' }),
+      details: () => undefined,
+      search: () => {
+        throw new Error('unexpected search');
+      },
+      subscribe: () => () => {},
+      receipt: () => undefined,
+      plan: () => undefined,
+      submit: () => {
+        throw new Error('unexpected submit');
+      },
+      close: () => {},
+    };
     const app = Fastify();
-    registerV2Routes(app, fakeState('hooks', Date.now, 8), {
+    registerV2Routes(app, stubData, {
       isUnavailable: (error) => error instanceof LocalUnavailable,
       registerRoutes: (instance) => {
         instance.get('/api/v2/custom-ok', () => ({ ok: true }));

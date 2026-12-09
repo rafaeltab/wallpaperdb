@@ -4,9 +4,11 @@ import { z } from 'zod';
 import type {
   FactoryV2Changes,
   FactoryV2Command,
+  FactoryV2CommandReceipt,
   FactoryV2Delta,
   FactoryV2IssueSearch,
   FactoryV2ItemDetails,
+  FactoryV2PlanDetails,
   FactoryV2Problem,
   FactoryV2Snapshot,
 } from './contract.js';
@@ -61,10 +63,11 @@ export function fakeV2Server(options: FakeV2Options = {}) {
   return app;
 }
 
-export type V2Data = Omit<
-  ReturnType<typeof fakeState>,
-  'submit' | 'plan' | 'receipt' | 'snapshot' | 'changes' | 'details' | 'search' | 'subscribe'
-> & {
+export type V2SubmittedCommand =
+  | { readonly status: 200 | 202; readonly receipt: FactoryV2CommandReceipt }
+  | FactoryV2Problem;
+
+export interface V2Data {
   snapshot(headers?: RequestHeaders): FactoryV2Snapshot;
   changes(after: string, headers?: RequestHeaders): FactoryV2Changes | FactoryV2Problem;
   details(id: string, headers?: RequestHeaders): FactoryV2ItemDetails | undefined;
@@ -78,22 +81,17 @@ export type V2Data = Omit<
   receipt(
     id: string,
     headers?: RequestHeaders
-  ):
-    | ReturnType<ReturnType<typeof fakeState>['receipt']>
-    | Promise<ReturnType<ReturnType<typeof fakeState>['receipt']>>;
+  ): FactoryV2CommandReceipt | undefined | Promise<FactoryV2CommandReceipt | undefined>;
   plan(
     id: string,
     headers?: RequestHeaders
-  ):
-    | ReturnType<ReturnType<typeof fakeState>['plan']>
-    | Promise<ReturnType<ReturnType<typeof fakeState>['plan']>>;
+  ): FactoryV2PlanDetails | undefined | Promise<FactoryV2PlanDetails | undefined>;
   submit(
     command: FactoryV2Command,
     headers?: RequestHeaders
-  ):
-    | ReturnType<ReturnType<typeof fakeState>['submit']>
-    | Promise<ReturnType<ReturnType<typeof fakeState>['submit']>>;
-};
+  ): V2SubmittedCommand | Promise<V2SubmittedCommand>;
+  close(): void;
+}
 
 export function registerV2Routes(
   app: FastifyInstance,

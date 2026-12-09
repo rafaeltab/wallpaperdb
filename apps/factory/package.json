@@ -7,7 +7,7 @@
     "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json coverage/integration/coverage-final.json",
     "crap": "wallpaperdb-crap report",
     "check-crap": "wallpaperdb-crap check",
-    "build:frontend": "rm -rf dist/frontend && node -e \"import('node:fs').then((fs) => fs.cpSync(new URL('dist/frontend', import.meta.resolve('@wallpaperdb/factory-frontend/package.json')), 'dist/frontend', { recursive: true }))\"",
+    "build:frontend": "rm -rf dist/frontend && node -e \"import('node:fs').then((fs) => fs.cpSync(new URL('.', import.meta.resolve('@wallpaperdb/factory-frontend/frontend')), 'dist/frontend', { recursive: true }))\"",
     "build:test": "rm -rf dist/compiled && tsc --build tsconfig.coverage.json && cp -R drizzle dist/compiled/ && mkdir -p dist/compiled/dist && cp -R dist/frontend dist/compiled/dist/",
     "build": "pnpm run build:frontend && node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
     "start": "node --env-file=.env dist/main.js",

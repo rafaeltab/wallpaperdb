@@ -18,6 +18,7 @@ import type {
   PrerequisiteProof,
   PrerequisiteVerdict,
 } from './contract.js';
+import * as messages from './messages.js';
 
 type Satisfaction = PrerequisiteProof | string;
 
@@ -34,7 +35,7 @@ export function admissionVerdict(issue: number, evidence: AdmissionEvidence): Ad
       allowed: false,
       blockersReady: false,
       prerequisites: [],
-      reason: 'Issue is not in the latest complete sync.',
+      reason: messages.issueNotInLatestCompleteSync,
     };
   const prerequisites = prerequisiteVerdict(observed.blockers, evidence);
   const reason = admissionRuleFailure(observed) ?? prerequisites.reason;
@@ -63,22 +64,20 @@ export function prerequisiteVerdict(
 
 function satisfaction(blocker: number, evidence: AdmissionEvidence): Satisfaction {
   const issue = evidence.facts.issues.find((item) => item.number === blocker);
-  if (!issue?.onProject)
-    return `Prerequisite #${blocker} is not on the WallpaperDB Project in the latest sync.`;
+  if (!issue?.onProject) return messages.prerequisiteNotOnProject(blocker);
   return issue.open ? unmerged(blocker, evidence) : landed(blocker, evidence);
 }
 
 function landed(blocker: number, evidence: AdmissionEvidence): Satisfaction {
   const target = evidence.facts.defaultBranch;
-  if (!target) return `Prerequisite #${blocker} has no synced default branch to land on.`;
+  if (!target) return messages.prerequisiteNoDefaultBranch(blocker);
   const delivered = evidence.facts.pullRequests.filter(
     (pull) => pull.linkedIssues.includes(blocker) && pull.state === 'MERGED' && pull.landing
   );
   const pull = delivered.length === 1 ? delivered[0] : undefined;
-  if (!pull?.landing)
-    return `Prerequisite #${blocker} is closed without a unique closing pull request landed on ${target.name}.`;
+  if (!pull?.landing) return messages.prerequisiteClosedWithoutUniqueLanding(blocker, target.name);
   if (!evidence.defaultBranchContains(pull.landing.commit))
-    return `Prerequisite #${blocker} landed in #${pull.number}, which ${target.name} does not contain.`;
+    return messages.prerequisiteLandingNotOnDefaultBranch(blocker, pull.number, target.name);
   return {
     basis: 'verified-landed',
     issue: blocker,
@@ -93,11 +92,9 @@ function landed(blocker: number, evidence: AdmissionEvidence): Satisfaction {
 
 function unmerged(blocker: number, evidence: AdmissionEvidence): Satisfaction {
   const record = publishedProof(blocker, evidence);
-  if (!record)
-    return `Prerequisite #${blocker} is open without a pull request published by the factory.`;
+  if (!record) return messages.prerequisiteOpenWithoutFactoryPull(blocker);
   const pull = evidence.facts.pullRequests.find((item) => item.number === record.pr);
-  if (!pull)
-    return `Prerequisite #${blocker} pull request #${record.pr} is not in the latest sync.`;
+  if (!pull) return messages.prerequisitePullNotInLatestSync(blocker, record.pr);
   const lineage =
     pull.state === 'OPEN'
       ? rebaseLineage(evidence.ci.managedRebases, {
@@ -109,13 +106,13 @@ function unmerged(blocker: number, evidence: AdmissionEvidence): Satisfaction {
       : [];
   // The factory's own record is newer than the sync once it has rebased this head away.
   if (evidence.ci.managedRebases.some((rebase) => rebaseSupersedes(rebase, pull)))
-    return `Prerequisite #${blocker} pull request #${pull.number} was rebased by the factory after the latest sync.`;
+    return messages.prerequisitePullRebasedAfterSync(blocker, pull.number);
   if (!eligiblePull(pull, lineage))
-    return `Prerequisite #${blocker} pull request #${pull.number} is closed, conflicting or unrecognized.`;
+    return messages.prerequisitePullIneligible(blocker, pull.number);
   if (pull.head !== record.commit && !lineage.some((edge) => edge.previousHead === record.commit))
-    return `Prerequisite #${blocker} pull request #${pull.number} moved past the head the factory published.`;
+    return messages.prerequisitePullMovedPastPublishedHead(blocker, pull.number);
   if (!eligibleCi(pull, lineage, evidence))
-    return `Prerequisite #${blocker} pull request #${pull.number} has no eligible CI on its head.`;
+    return messages.prerequisitePullNoEligibleCi(blocker, pull.number);
   return {
     basis: 'verified-unmerged',
     issue: blocker,
@@ -214,34 +211,32 @@ export function freshAdmissionCheck(
   const rejected = (reason: string): FreshAdmissionDecision => ({ kind: 'rejected', reason });
   const number = fresh.issue.number;
   const snapshot = planned.facts.issues.find((item) => item.number === number);
-  if (!snapshot) return rejected('Issue is not in the latest complete sync.');
+  if (!snapshot) return rejected(messages.issueNotInLatestCompleteSync);
   const added = fresh.issue.blockers.filter((blocker) => !snapshot.blockers.includes(blocker));
   if (added.length)
     return rejected(
-      `Blocker ${added.map((blocker) => `#${blocker}`).join(', ')} was added since the sync.`
+      messages.blockerAddedSinceSync(added.map((blocker) => `#${blocker}`).join(', '))
     );
   const proofs = prerequisiteVerdict(fresh.issue.blockers, planned).proofs;
   for (const proof of proofs) {
     const current = fresh.pullRequests.find((pull) => pull.number === proof.pr);
     const synced = planned.facts.pullRequests.find((pull) => pull.number === proof.pr);
     if (!current || !synced)
-      return rejected(`Pull request #${proof.pr} of blocker #${proof.issue} could not be read.`);
+      return rejected(messages.blockerPullCouldNotBeRead(proof.pr, proof.issue));
     if (current.head !== synced.head || current.state !== synced.state)
-      return rejected(
-        `Pull request #${proof.pr} of blocker #${proof.issue} changed its head or state since the sync.`
-      );
+      return rejected(messages.blockerPullChangedSinceSync(proof.pr, proof.issue));
   }
   const unread = fresh.issue.blockers.find(
     (blocker) => !fresh.blockers.some((item) => item.number === blocker)
   );
-  if (unread !== undefined) return rejected(`Blocker #${unread} could not be read.`);
+  if (unread !== undefined) return rejected(messages.blockerCouldNotBeRead(unread));
   const verdict = admissionVerdict(number, {
     ...planned,
     facts: { ...planned.facts, issues: overlay(planned.facts.issues, fresh) },
   });
   return verdict.allowed
     ? { kind: 'admitted' }
-    : rejected(verdict.reason ?? 'An admission rule no longer holds.');
+    : rejected(verdict.reason ?? messages.admissionRuleNoLongerHolds);
 }
 
 function overlay(

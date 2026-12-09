@@ -786,14 +786,13 @@ export function admissionRuleFailure(issue: {
   labels: readonly string[];
   projectStatus?: string | null;
 }): string | undefined {
-  if (!issue.open) return 'Issue is closed.';
-  if (!issue.author || !trustedAuthor(issue.author))
-    return 'Issue author is not a trusted maintainer.';
-  if (!issue.labels.includes('ready-for-agent')) return 'Issue is not labelled ready-for-agent.';
+  if (!issue.open) return messages.issueIsClosed;
+  if (!issue.author || !trustedAuthor(issue.author)) return messages.issueAuthorNotTrusted;
+  if (!issue.labels.includes('ready-for-agent')) return messages.issueMissingReadyForAgentLabel;
   const excluded = issue.labels.find((label) => ['future-work', 'spec'].includes(label));
-  if (excluded) return `Issue is labelled ${excluded}.`;
+  if (excluded) return messages.issueHasExcludedLabel(excluded);
   if (!plannedForAdmission(issue.projectStatus))
-    return `Project status must be ${admissionProjectStatus} for admission.`;
+    return messages.projectStatusRequiredForAdmission(admissionProjectStatus);
   // The named rules above mirror `admissible`; a mismatch must still fail closed.
   if (
     !admissible({
@@ -804,7 +803,7 @@ export function admissionRuleFailure(issue: {
       blockersReady: true,
     })
   )
-    return 'Issue is not authorized for admission.';
+    return messages.issueNotAuthorizedForAdmission;
   return undefined;
 }
 

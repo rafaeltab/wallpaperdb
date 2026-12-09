@@ -9,6 +9,7 @@ import { recoveryActivities } from './recovery.js';
 import { managedCoverage } from './activity-coverage.js';
 import { appendAnswerActivities } from './activity-answers.js';
 import { appendImplementationActivities, appendPublicationActivities } from './job-activity.js';
+import * as messages from './messages.js';
 
 type Items = FactoryActivity['items'][number][];
 
@@ -45,7 +46,7 @@ export function activityFacts(input: ScheduleSnapshot, at: string): FactoryActiv
   // An owner that reports coordination or an open cycle is known to be busy.
   const coordinating = input.coordinationIdle === false || Boolean(input.state.cycle);
   if (!coordinating && input.coordinationIdle !== true)
-    uncertainty.push('Coordination activity coverage is incomplete.');
+    uncertainty.push(messages.coordinationCoverageIncomplete);
   uncertainty.push(...managed.uncertainty);
   return {
     observedAt: at,
@@ -71,7 +72,7 @@ function currentActivities(input: ScheduleSnapshot): Items {
       issue: null,
       pullRequest: null,
       startedAt: timestamp(input.planningVerification.startedAt),
-      reason: 'Verifying selected prerequisites using the collected planning snapshot',
+      reason: messages.verifyingSelectedPrerequisites,
     });
   appendImplementationActivities(input, items);
   appendPublicationActivities(input, items);
@@ -99,7 +100,7 @@ function appendPlanningAndGitHubActivities(input: ScheduleSnapshot, items: Items
       issue: null,
       pullRequest: null,
       startedAt: timestamp(planning.current.startedAt),
-      reason: 'Advisory model assessing eligible work',
+      reason: messages.advisoryModelAssessingWork,
     });
   const source = input.observations;
   if (source.refreshActive === true && source.startedAt !== undefined)
@@ -110,7 +111,7 @@ function appendPlanningAndGitHubActivities(input: ScheduleSnapshot, items: Items
       issue: null,
       pullRequest: null,
       startedAt: timestamp(source.startedAt),
-      reason: 'Reading repository and managed PR metadata',
+      reason: messages.readingRepositoryMetadata,
     });
 }
 
@@ -123,7 +124,7 @@ function appendDiscoveryAndT3Activities(input: ScheduleSnapshot, items: Items) {
       issue: null,
       pullRequest: null,
       startedAt: timestamp(item.startedAt),
-      reason: 'Collecting initial planning inputs',
+      reason: messages.collectingPlanningInputs,
     });
   if (input.threads?.refreshActive === true && input.threads.startedAt !== undefined)
     items.push({
@@ -133,26 +134,26 @@ function appendDiscoveryAndT3Activities(input: ScheduleSnapshot, items: Items) {
       issue: null,
       pullRequest: null,
       startedAt: timestamp(input.threads.startedAt),
-      reason: 'Reading routine T3 thread metadata',
+      reason: messages.readingThreadMetadata,
     });
 }
 
 function admissionReasons(input: ScheduleSnapshot, at: string): Reason[] {
   const reasons: Reason[] = [];
-  if (input.state.paused) reasons.push({ code: 'paused', message: 'Admissions paused' });
+  if (input.state.paused) reasons.push({ code: 'paused', message: messages.admissionsPaused });
   if (input.state.concurrency !== -1 && capacityOccupied(input) >= input.state.concurrency)
-    reasons.push({ code: 'concurrency-full', message: 'Concurrency full' });
+    reasons.push({ code: 'concurrency-full', message: messages.concurrencyFull });
   if (input.state.allowance !== -1 && input.state.admissions.length >= input.state.allowance)
-    reasons.push({ code: 'allowance-exhausted', message: 'Admission allowance exhausted' });
+    reasons.push({ code: 'allowance-exhausted', message: messages.admissionAllowanceExhausted });
   if (noReadyMatches(input))
-    reasons.push({ code: 'no-ready-matches', message: 'No ready-filter matches' });
+    reasons.push({ code: 'no-ready-matches', message: messages.noReadyFilterMatches });
   const assessment = currentAssessment(input, at);
   if (assessment?.outcome === 'no-eligible')
-    reasons.push({ code: 'planner-no-eligible', message: 'No eligible issues found by planner' });
+    reasons.push({ code: 'planner-no-eligible', message: messages.noEligibleIssuesFoundByPlanner });
   else if (!assessment)
     reasons.push({
       code: 'planner-not-assessed',
-      message: 'Planner has not assessed the current issues',
+      message: messages.plannerHasNotAssessedIssues,
     });
   return reasons;
 }
@@ -228,8 +229,8 @@ function activityCoverage(
       reason: complete
         ? null
         : managedCategory
-          ? 'Managed lifecycle observations are missing or incomplete.'
-          : 'Lifecycle not yet instrumented.',
+          ? messages.managedLifecycleObservationsIncomplete
+          : messages.lifecycleNotInstrumented,
     };
   });
 }

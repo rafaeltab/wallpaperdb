@@ -2,6 +2,7 @@ import { publishedRebases } from '../plan/index.js';
 import type { ObservedLabel, ObservedUser, ScheduleSnapshot } from '../observe/index.js';
 import type { Decision, Fact, ItemDetails, Source, Tables } from './model.js';
 import { entity, issueId, known, timestamp, unknown } from './values.js';
+import * as messages from './messages.js';
 export const gh = 'source:github',
   local = 'source:factory',
   t3 = 'source:t3';
@@ -39,7 +40,7 @@ export function source(
     failure: input.error
       ? {
           code: 'provider-unavailable',
-          message: 'Refresh failed. Retained facts remain dated by their source.',
+          message: messages.refreshFailedRetainedFacts,
         }
       : null,
   });
@@ -102,9 +103,9 @@ export function projectionContext(input: ScheduleSnapshot, at: string) {
       id,
       repositoryId,
       number: n,
-      metadata: unknown(gh, 'Referenced issue metadata has not been collected.'),
+      metadata: unknown(gh, messages.referencedIssueMetadataNotCollected),
       project: unknown(gh),
-      eligibility: decision('unknown', 'Issue evidence is unavailable.'),
+      eligibility: decision('unknown', messages.issueEvidenceUnavailable),
     });
     return id;
   };

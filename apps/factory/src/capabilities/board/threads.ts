@@ -2,6 +2,7 @@ import type { ThreadFacts, ThreadMetadata } from '../observe/index.js';
 import { type ProjectionContext, t3 } from './context.js';
 import type { IssueId, PullRequestId, Thread } from './model.js';
 import { entity, known, pullId, threadId, timestamp, unknown } from './values.js';
+import * as messages from './messages.js';
 export function populateThreads(context: ProjectionContext) {
   const { tables, input, ensureIssue } = context;
   // Associations use explicit provider/factory evidence. T3 status never grants execution authority.
@@ -82,8 +83,7 @@ function populateRetainedPlanningThreads(
         reasons: [
           {
             code: 'planning-context',
-            message:
-              'Retained planning failure references this thread; issue associations are unavailable.',
+            message: messages.retainedPlanningFailureThreadAssociationsUnavailable,
           },
         ],
       },

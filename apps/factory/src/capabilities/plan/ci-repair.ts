@@ -15,6 +15,7 @@ import {
   type ScheduleStatus,
   type ScheduleStore,
 } from './contract.js';
+import * as messages from './messages.js';
 
 const reopenProbeInterval = 15 * 60 * 1000;
 
@@ -405,11 +406,7 @@ function recordFailure(
       };
     }
     repaired = {
-      action: newRepairAction(
-        source,
-        attempts.length,
-        'Applicable CI failed after a managed rebase'
-      ),
+      action: newRepairAction(source, attempts.length, messages.ciFailedAfterManagedRebase),
       state: 'queued',
       failingChecks: unattempted,
       failureObservedRevision: revision,
@@ -575,8 +572,7 @@ function passingRepairPublication(
   const { pr, url, branch, target, onto } = source.comparison;
   return {
     action:
-      active?.action ??
-      newRepairAction(source, attemptCount, 'Applicable CI passed after the repair worker stopped'),
+      active?.action ?? newRepairAction(source, attemptCount, messages.ciPassedAfterRepairStopped),
     state: 'published',
     publishedRevision,
     failingChecks: active?.failingChecks,
@@ -731,7 +727,7 @@ function stopRepair(
   const active = activeRepair(plan.find((record) => record.action.id === action.id));
   if (!active) return plan;
   const failedHead = verifiedAdvancedFailureOnHead(active, observed.head)?.head;
-  const ended = failAction(plan, action.id, 'CI repair worker stopped').map((record) =>
+  const ended = failAction(plan, action.id, messages.ciRepairWorkerStopped).map((record) =>
     record.state === 'failed' && record.action.id === action.id
       ? {
           ...record,
@@ -1130,7 +1126,7 @@ export function reconcileCiRepairs(
               return current;
 
             const remaining = id
-              ? failAction(current, id, 'CI repair comparison was superseded')
+              ? failAction(current, id, messages.ciRepairComparisonSuperseded)
               : current;
             if (observed.kind === 'superseded')
               return restoreDepartedComparison(
@@ -1375,7 +1371,7 @@ export function reconcileCiRepairs(
             record.advancedFailures?.at(-1)?.observedRevision
         )
           return current;
-        return failAction(current, action.id, 'CI repair was superseded by a later publication');
+        return failAction(current, action.id, messages.ciRepairSupersededByLaterPublication);
       });
       if (failed && comparison) yield* settleWorker(action, comparison);
     });

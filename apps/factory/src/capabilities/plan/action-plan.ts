@@ -11,8 +11,7 @@ import type {
 import { comparisonChanged, matchesRebasedPull, validBranchName } from '../rebase/index.js';
 import type { Status } from '../job/index.js';
 import type { PlanningInput, Proposal } from './contract.js';
-
-export const unchangedRebaseBaseReason = 'Implementation base requires a changed rebase comparison';
+import * as messages from './messages.js';
 
 export function hasRebaseInputs(input: PlanningInput) {
   return (
@@ -26,8 +25,8 @@ export function hasRebaseInputs(input: PlanningInput) {
 
 export function validateAdditions(proposal: Proposal, input: PlanningInput): string | undefined {
   const additions = proposal.additions ?? [];
-  if (proposal.selected.length) return 'Propose explicit actions with an empty selected list';
-  if (additions.length > 1000) return 'Too many action additions';
+  if (proposal.selected.length) return messages.explicitActionsRequireEmptySelected;
+  if (additions.length > 1000) return messages.tooManyActionAdditions;
 
   const records = input.actionPlan ?? [];
   const active = records.filter((record) => record.state !== 'failed');
@@ -65,7 +64,7 @@ function validateActionInputs(
       if (error) return error;
       owned.add(action.issue);
     } else {
-      if (!validRebaseInput(action, input)) return 'Unknown or invalid rebase input';
+      if (!validRebaseInput(action, input)) return messages.invalidRebaseInput;
     }
     ids.add(action.id);
   }
@@ -74,10 +73,10 @@ function validateActionInputs(
 
 function validateActionHeader(action: PlanAction, ids: ReadonlySet<string>) {
   if (action.kind !== 'implement' && action.kind !== 'rebase')
-    return 'Factory does not authorize that action type';
+    return messages.unauthorizedActionType;
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(action.id) || ids.has(action.id))
-    return 'Invalid or duplicate action ID';
-  if (!action.reason.trim() || action.reason.length > 16000) return 'Missing or invalid rationale';
+    return messages.invalidActionId;
+  if (!action.reason.trim() || action.reason.length > 16000) return messages.invalidRationale;
   return undefined;
 }
 
@@ -87,8 +86,8 @@ function validateImplementationInput(
   input: PlanningInput
 ) {
   if (!Number.isSafeInteger(action.issue) || action.issue < 1 || owned.has(action.issue))
-    return 'Invalid or already owned implementation issue';
-  return validBase(action, input) ? undefined : 'Unknown or ineligible implementation base';
+    return messages.invalidOrOwnedImplementationIssue;
+  return validBase(action, input) ? undefined : messages.invalidImplementationBase;
 }
 
 function validRebaseInput(action: RebaseAction, input: PlanningInput) {
@@ -133,10 +132,10 @@ type ActionEvidence = ReturnType<typeof indexActionEvidence>;
 function validateActionDependencies(additions: ProposedActions, graph: ActionEvidence['graph']) {
   for (const action of additions) {
     if (new Set(action.dependsOn).size !== action.dependsOn.length)
-      return 'Duplicate action dependency';
-    if (action.dependsOn.some((id) => !graph.has(id))) return 'Unknown action dependency';
+      return messages.duplicateActionDependency;
+    if (action.dependsOn.some((id) => !graph.has(id))) return messages.unknownActionDependency;
   }
-  if (cyclic(graph)) return 'Cyclic action dependencies';
+  if (cyclic(graph)) return messages.cyclicActionDependencies;
   return undefined;
 }
 
@@ -144,7 +143,7 @@ function validateImplementationSources(additions: ProposedActions, evidence: Act
   for (const action of additions) {
     if (action.kind !== 'implement') continue;
     if (action.dependsOn.some((id) => evidence.graph.get(id)?.kind === 'implement'))
-      return 'Direct implementation dependencies are forbidden';
+      return messages.directImplementationDependenciesForbidden;
     if (action.base.kind !== 'action') continue;
     const error = validateActionBase(action, action.base, evidence);
     if (error) return error;
@@ -160,10 +159,10 @@ function validateActionBase(
   const { graph, published } = evidence;
   const producer = owningRebase(graph, id);
   if (!action.dependsOn.includes(id) || !producer)
-    return 'An implementation action base must reference a rebase, conflict resolution or CI repair dependency';
+    return messages.implementationBaseRequiresRebaseDependency;
   const result = published.get(id);
   if (result && !changedRebase(result) && graph.get(id)?.kind !== 'ci-repair')
-    return unchangedRebaseBaseReason;
+    return messages.unchangedRebaseBase;
   const topic = originalTopic(producer.topic, graph);
   return (
     topicAuthorityError(topic, issue, evidence) ?? includedSourceError(action, producer, evidence)
@@ -177,13 +176,13 @@ function topicAuthorityError(
 ) {
   if (topic.kind === 'action') {
     const owner = graph.get(topic.id);
-    if (owner?.kind !== 'implement') return 'Unknown implementation base topic';
-    if (owner.issue !== issue) return 'Implementation base names the wrong topic issue';
+    if (owner?.kind !== 'implement') return messages.unknownImplementationBaseTopic;
+    if (owner.issue !== issue) return messages.wrongImplementationBaseTopicIssue;
   }
   if (topic.kind === 'pr') {
     const pulls = pullsByIssue.get(issue);
     if (pulls?.size !== 1 || !pulls.has(topic.pr))
-      return 'Implementation base names the wrong topic issue';
+      return messages.wrongImplementationBaseTopicIssue;
   }
   return undefined;
 }
@@ -195,7 +194,7 @@ function includedSourceError(
 ) {
   const included = includedIssues(action);
   if (included.some((issue) => !unfinished.has(issue) && pullsByIssue.get(issue)?.size !== 1))
-    return 'Included issue lacks a publication or action predecessor';
+    return messages.includedIssueLacksPredecessor;
   const required = included.flatMap((issue) => {
     const implementation = unfinished.get(issue);
     return implementation ? [implementation] : [];
@@ -203,7 +202,7 @@ function includedSourceError(
   if (required.length) {
     const suppliers = supplyingImplementations(producer, graph);
     if (required.some((implementation) => !suppliers.has(implementation)))
-      return 'Unfinished included implementation is missing from rebase dependencies';
+      return messages.unfinishedIncludedImplementationMissing;
   }
   return undefined;
 }
@@ -349,7 +348,7 @@ export function failAction(
           ...(record.advancedFailures && { advancedFailures: record.advancedFailures }),
           ...(record.action.kind === 'ci-repair' && { repairSlot: true }),
           state: 'failed',
-          reason: record.action.id === id ? reason : `Dependency ${id} failed`,
+          reason: record.action.id === id ? reason : messages.dependencyFailed(id),
         }
       : record
   );

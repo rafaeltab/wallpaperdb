@@ -3,6 +3,7 @@ import { type ProjectionContext, gh, repositoryId } from './context.js';
 import { issueEligibility, relationshipEvidence, satisfaction } from './eligibility.js';
 import type { Issue } from './model.js';
 import { entity, unknown } from './values.js';
+import * as messages from './messages.js';
 
 function projectIssue(context: ProjectionContext, issue: IssueObservation, id: Issue['id']): Issue {
   const { input, addUser, addLabel } = context;
@@ -24,10 +25,10 @@ function projectIssue(context: ProjectionContext, issue: IssueObservation, id: I
             assigneeIds: assigneeDetails.map(addUser),
             commentCount: issue.commentCount,
           })
-        : unknown(gh, 'Rich GitHub metadata has not been observed.'),
+        : unknown(gh, messages.richGitHubMetadataNotObserved),
     project: issue.projectDetails
       ? fact(issue.projectDetails)
-      : unknown(gh, 'Project field evidence unavailable.'),
+      : unknown(gh, messages.projectFieldEvidenceUnavailable),
     eligibility: issueEligibility(issue, input.state),
   });
 }

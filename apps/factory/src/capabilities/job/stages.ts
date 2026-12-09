@@ -22,6 +22,7 @@ import {
 import { watchdog, endWait } from './watchdog.js';
 import { stageDeliveryIndex } from './delivery.js';
 import { adoptManualRepair, recoverManualRepair, retainManualRepair } from './manual-repair.js';
+import * as messages from './messages.js';
 
 export function retainInitialStage(
   store: JobStore,
@@ -139,7 +140,7 @@ function settleLandedDelivery(
       ready: false,
       landed: idle,
       active: !idle,
-      progress: idle ? undefined : 'Landing verified; managed work is active or unverified.',
+      progress: idle ? undefined : messages.landingVerifiedWorkActive,
     };
   });
 }
@@ -667,7 +668,7 @@ function reconcileDeliveredStage(stage: StageReconciliation) {
         ...delivery,
         active: false,
         activity: 'manual-recovery' as const,
-        progress: 'Unexpected comparison base; manual recovery required.',
+        progress: messages.unexpectedComparisonBase,
       };
     const receipt = yield* verifyStageReceipt(issues, intent, waiting, evidence);
     if (receipt.kind !== 'verified')
@@ -1004,7 +1005,7 @@ function pendingDelivery(
         ...delivery,
         activity: 'manual-recovery' as const,
         active: false,
-        progress: 'Implementation finished without a validated success receipt.',
+        progress: messages.implementationFinishedWithoutReceipt,
       };
     });
   if (waiting.stage === 'babysitting')

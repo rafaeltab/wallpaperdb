@@ -26,22 +26,22 @@ import {
   type Preview,
   type PlanningActivity,
 } from './contract.js';
+import * as messages from './messages.js';
 const trusted = (author: string) => author === 'rafaeltab' || author === 'zero-two-rafaeltab';
 function exclusion(issue: PlanningIssue, actionBackedBase = false): string | undefined {
-  if (issue.metadata?.candidate === false) return 'Context-only issue';
-  if (!issue.open) return 'Closed issue';
-  if (!trusted(issue.author)) return 'Untrusted author';
-  if (!issue.labels.includes('ready-for-agent')) return 'Not ready for agent';
-  if (issue.labels.includes('future-work')) return 'Postponed future work';
-  if (issue.labels.includes('spec')) return 'Spec requires implementation tickets';
+  if (issue.metadata?.candidate === false) return messages.contextOnlyIssue;
+  if (!issue.open) return messages.closedIssue;
+  if (!trusted(issue.author)) return messages.untrustedAuthor;
+  if (!issue.labels.includes('ready-for-agent')) return messages.notReadyForAgent;
+  if (issue.labels.includes('future-work')) return messages.postponedFutureWork;
+  if (issue.labels.includes('spec')) return messages.specRequiresImplementationTickets;
   // Admission rereads the status; metadata-less inputs rely on that authoritative gate.
   if (issue.metadata && !plannedForAdmission(issue.metadata.projectStatus))
-    return `Project status is not ${admissionProjectStatus}`;
+    return messages.projectStatusIsNot(admissionProjectStatus);
   return actionBackedBase ? undefined : dependencyExclusion(issue);
 }
 function dependencyExclusion(issue: PlanningIssue) {
-  if (!issue.blockersReady)
-    return issue.blockedReason ?? 'Explicit blockers lack verified prerequisite readiness';
+  if (!issue.blockersReady) return issue.blockedReason ?? messages.explicitBlockersNotReady;
   return undefined;
 }
 function cycleCheck(issues: readonly PlanningIssue[]) {
@@ -125,12 +125,12 @@ function selectionReason(
   action?: ImplementationAction
 ) {
   const issue = input.issues.find((i) => i.number === item.issue);
-  if (!issue) return 'Unknown issue in proposal';
+  if (!issue) return messages.unknownIssueInProposal;
   const actionBackedBase = action?.base.kind === 'action';
   const excluded = exclusion(issue, actionBackedBase);
   if (excluded) return excluded;
-  if (evidence.cyclic(item.issue)) return 'Cyclic explicit dependencies';
-  if (duplicates) return 'Duplicate issue in proposal';
+  if (evidence.cyclic(item.issue)) return messages.cyclicExplicitDependencies;
+  if (duplicates) return messages.duplicateIssueInProposal;
   if (actionBackedBase)
     return semanticReason(item, input.admissions, evidence, evidence.actionBackedJobs);
 
@@ -138,7 +138,7 @@ function selectionReason(
     ? filterRebasedCiWait(evidence.jobs, includedIssues(action), evidence.plan)
     : evidence.jobs;
   if (locallyBlocked(issue.blockers, action ? jobs : (input.jobs ?? [])))
-    return 'Prerequisite job is active or parked';
+    return messages.prerequisiteJobActiveOrParked;
   return semanticReason(item, input.admissions, evidence, jobs);
 }
 
@@ -147,11 +147,11 @@ function inclusionReason(
   known: ReadonlySet<number>,
   jobs: readonly Status[]
 ) {
-  if (new Set(included).size !== included.length) return 'Duplicate included issue';
+  if (new Set(included).size !== included.length) return messages.duplicateIncludedIssue;
   if (included.some((number) => !Number.isSafeInteger(number) || number < 1))
-    return 'Invalid included issue';
-  if (included.some((number) => !known.has(number))) return 'Unknown included issue';
-  if (locallyBlocked(included, jobs)) return 'Included implementation is unresolved';
+    return messages.invalidIncludedIssue;
+  if (included.some((number) => !known.has(number))) return messages.unknownIncludedIssue;
+  if (locallyBlocked(included, jobs)) return messages.includedImplementationUnresolved;
   return undefined;
 }
 
@@ -161,14 +161,14 @@ function semanticReason(
   evidence: SelectionEvidence,
   jobs: readonly Status[]
 ) {
-  if (!item.reason.trim()) return 'Missing semantic rationale';
+  if (!item.reason.trim()) return messages.missingSemanticRationale;
   if ('dependsOn' in item || 'conflicts' in item || !Array.isArray(item.includeCodeFromIssues))
-    return 'Legacy proposal has no execution authority';
+    return messages.legacyProposalNoAuthority;
   const inclusion = inclusionReason(item.includeCodeFromIssues, evidence.included, jobs);
   if (inclusion) return inclusion;
-  if (evidence.jobIssues.has(item.issue)) return 'Already active or parked';
-  if (admissions?.includes(item.issue)) return 'Already admitted';
-  if (evidence.accepted.has(item.issue)) return 'Issue already has an accepted action';
+  if (evidence.jobIssues.has(item.issue)) return messages.alreadyActiveOrParked;
+  if (admissions?.includes(item.issue)) return messages.alreadyAdmitted;
+  if (evidence.accepted.has(item.issue)) return messages.issueAlreadyHasAcceptedAction;
   return undefined;
 }
 function repeated(issue: number, proposal: Proposal) {
@@ -208,16 +208,16 @@ export function validate(
   const rejected = input.issues.flatMap((i) => {
     const reason =
       exclusion(i, actionBackedBases.has(i.number)) ??
-      (evidence.cyclic(i.number) ? 'Cyclic explicit dependencies' : undefined);
+      (evidence.cyclic(i.number) ? messages.cyclicExplicitDependencies : undefined);
     return reason ? [{ issue: i.number, reason }] : [];
   });
   for (const item of proposal.selected) {
     const reason = omittedMandatory
-      ? 'Mandatory prerequisite omitted from inclusion list'
+      ? messages.mandatoryPrerequisiteOmitted
       : invalidBatch
-        ? 'Inclusion names unfinished selected work'
+        ? messages.inclusionNamesUnfinishedSelectedWork
         : overCapacity
-          ? 'Proposal exceeds maximum selection count'
+          ? messages.proposalExceedsMaximumSelections
           : selectionReason(
               item,
               input,
@@ -234,7 +234,7 @@ export function validate(
       !selected.some((i) => i.issue === issue.number) &&
       !rejected.some((i) => i.issue === issue.number)
     )
-      rejected.push({ issue: issue.number, reason: 'Not selected by semantic planner' });
+      rejected.push({ issue: issue.number, reason: messages.notSelectedBySemanticPlanner });
   }
   return {
     selected,
@@ -302,10 +302,10 @@ export const PlanLive = Layer.effect(
         reason:
           exclusion(issue) ??
           (knownJobs(input).some((job) => job.kind === 'job' && job.intent.issue === issue.number)
-            ? 'Already active or parked'
+            ? messages.alreadyActiveOrParked
             : input.admissions?.includes(issue.number)
-              ? 'Already admitted'
-              : 'No available selection capacity'),
+              ? messages.alreadyAdmitted
+              : messages.noAvailableSelectionCapacity),
       })),
       input,
     });
@@ -335,8 +335,7 @@ export const PlanLive = Layer.effect(
             rejected: [
               {
                 issue: 0,
-                reason:
-                  'Inputs changed; the previous bound planner was reconciled. Gather and replan.',
+                reason: messages.inputsChangedGatherAndReplan,
               },
             ],
             input,
@@ -365,7 +364,7 @@ export const PlanLive = Layer.effect(
               ...preview.rejected,
               ...selected.map(({ issue }) => ({
                 issue,
-                reason: 'Issue requirements changed during planning',
+                reason: messages.issueRequirementsChangedDuringPlanning,
               })),
             ],
             input,

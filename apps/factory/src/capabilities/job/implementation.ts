@@ -1,4 +1,5 @@
 import { retryAction, retryStage } from './retry.js';
+import * as messages from './messages.js';
 import { retireLandedExecution } from './landing.js';
 import { attemptIndex, attemptIntent, matchesRestart, restartAction } from './restart.js';
 import { Effect, Layer, Random, Option } from 'effect';
@@ -191,7 +192,7 @@ export const JobLive = Layer.effect(
                   landed: false,
                   active: true,
                   activity: 'waiting-for-github' as const,
-                  progress: 'Publication verified. Delivery observation unavailable.',
+                  progress: messages.publicationVerifiedDeliveryUnavailable,
                 } satisfies Delivery;
               })
             )
@@ -1151,8 +1152,8 @@ function currentHandbackDelivery(delivery: Delivery | undefined, control: Contro
     activity: control.cancelled ? 'cancelled' : 'continuation-pending',
     active: !control.cancelled,
     progress: control.cancelled
-      ? 'Attempt cancelled.'
-      : 'Handback verification superseded; retaining admission.',
+      ? messages.attemptCancelled
+      : messages.handbackVerificationSuperseded,
   } satisfies Delivery;
 }
 
@@ -1257,7 +1258,7 @@ function releasedStatus(
       active: false,
       ready: false,
       landed: false,
-      progress: 'Attempt released; retained for history only.',
+      progress: messages.attemptReleased,
     },
   };
 }

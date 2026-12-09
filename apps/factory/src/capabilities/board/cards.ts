@@ -3,6 +3,7 @@ import type { IssueId, ItemDetails, Job, PullRequest, StatusCode, WorkItem } fro
 import { attention, factoryStatus, providerStatus } from './status.js';
 import { entity, issueId, pullId, unknown } from './values.js';
 import { currentQuestion } from './jobs.js';
+import * as messages from './messages.js';
 export function populateCards(context: ProjectionContext) {
   const jobs = Object.values(context.tables.jobs);
   const linkedIssues = populatePullCards(context, jobs);
@@ -248,7 +249,7 @@ function cardDetails(
             completedAt: c.completedAt,
           }))
         )
-      : unknown(gh, 'Check runs not observed.'),
+      : unknown(gh, messages.checkRunsNotObserved),
   };
 }
 

@@ -22,10 +22,10 @@ import {
   includedIssues,
   matchesImplementationBase,
   repairComparison,
-  unchangedRebaseBaseReason,
 } from './action-plan.js';
 import type { ManagedRebase, RebaseProgress } from '../rebase/index.js';
 import type { CiRepair, JobPool } from './contract.js';
+import * as messages from './messages.js';
 
 type Resolution =
   | { readonly kind: 'resolved'; readonly command: Start }
@@ -154,7 +154,7 @@ export function actionRunner(
           !repairPending(expected.pr, plan) &&
           (yield* implementationBaseSuperseded(issues, expected.pr, expected.head))
         )
-          return { kind: 'failed', reason: 'Proposed PR base was superseded' } as const;
+          return { kind: 'failed', reason: messages.proposedPullBaseSuperseded } as const;
         return resolution;
       }),
     run: (
@@ -174,7 +174,7 @@ export function actionRunner(
         if (started.kind === 'rejected')
           return {
             kind: 'failed',
-            reason: 'Job rejected the reserved comparison',
+            reason: messages.jobRejectedReservedComparison,
             release: true,
           } as const;
         if (started.kind === 'occupied')
@@ -204,14 +204,14 @@ export function actionRunner(
     rebase: (action, plan, progress) =>
       Effect.gen(function* () {
         if (!managedRebase)
-          return { kind: 'failed', reason: 'Managed rebase is unavailable' } as const;
+          return { kind: 'failed', reason: messages.managedRebaseUnavailable } as const;
         const topic = pullResult(action.topic, plan);
         const destination =
           action.destination.kind === 'branch'
             ? action.destination
             : pullResult(action.destination, plan);
         if (!topic || !destination)
-          return { kind: 'failed', reason: 'Published rebase input is unavailable' } as const;
+          return { kind: 'failed', reason: messages.publishedRebaseInputUnavailable } as const;
         const outcome = yield* managedRebase.advance(
           { topic, destination, actionId: action.id },
           progress
@@ -243,11 +243,11 @@ function expectedImplementationBase(
 
   const producer = plan.find(({ action }) => action.id === reference.id);
   if (producer?.state !== 'published')
-    return { kind: 'failed', reason: 'Published implementation base is unavailable' };
+    return { kind: 'failed', reason: messages.publishedImplementationBaseUnavailable };
 
   const { pr, head } = implementationPublication(producer, plan);
   if (!changedRebase(producer.result) && producer.action.kind !== 'ci-repair')
-    return { kind: 'failed', reason: unchangedRebaseBaseReason };
+    return { kind: 'failed', reason: messages.unchangedRebaseBase };
   return { kind: 'pr', pr, head, issue: reference.issue, includes: reference.includes };
 }
 
@@ -258,17 +258,17 @@ function resolveInspectedBase(
   includeCodeFromIssues: readonly number[]
 ): Resolution {
   if (!admissible({ ...facts, blockersReady: true }))
-    return { kind: 'failed', reason: 'Issue is no longer authorized' };
+    return { kind: 'failed', reason: messages.issueNoLongerAuthorized };
   const { prerequisite, selectionBase } = facts;
   if (facts.comparisonInvalid)
     return {
       kind: 'failed',
-      reason: facts.blockedReason ?? 'Proposed base lacks verified required code',
+      reason: facts.blockedReason ?? messages.proposedBaseLacksVerifiedCode,
     };
   if (!facts.blockersReady || !prerequisite || !selectionBase) return { kind: 'blocked' };
   const { base, prBase, evidence, pullRequest } = prerequisite;
   if (!matchesImplementationBase(expected, prerequisite, selectionBase))
-    return { kind: 'failed', reason: 'Resolved base differs from proposed base' };
+    return { kind: 'failed', reason: messages.resolvedBaseDiffersFromProposed };
   return {
     kind: 'resolved',
     command: {
@@ -340,16 +340,16 @@ function implementationOutcome(action: ImplementationAction, status: Status): Ac
   if (status.launchRejected)
     return {
       kind: 'failed',
-      reason: 'Unclaimed implementation lost authorization',
+      reason: messages.unclaimedImplementationLostAuthorization,
       release: true,
       abandonedJobId: status.intent.id,
     };
   if (status.cancelled || status.delivery?.activity === 'cancelled')
-    return { kind: 'failed', reason: 'Implementation cancelled' };
+    return { kind: 'failed', reason: messages.implementationCancelled };
   if (status.delivery?.landed)
     return {
       kind: 'failed',
-      reason: 'Issue landed before implementation publication was verified',
+      reason: messages.issueLandedBeforePublicationVerified,
     };
   return { kind: 'pending' };
 }

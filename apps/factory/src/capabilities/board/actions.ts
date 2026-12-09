@@ -3,6 +3,7 @@ import type { ScheduleSnapshot } from '../observe/index.js';
 import type { Action, ActionKind, BoardSnapshot, ItemDetails } from './model.js';
 import { entity, jobId, version } from './values.js';
 import type { RetryTarget } from './contract.js';
+import * as messages from './messages.js';
 type MakeAction = (
   kind: ActionKind,
   targetId: Action['targetId'],
@@ -79,7 +80,7 @@ function factoryActions(
     'acknowledge-planning-failures',
     factory.id,
     !!factory.planning.notice && factory.planning.notice.acknowledgedAt === null,
-    'There are no unseen planning failures.',
+    messages.noUnseenPlanningFailures,
     factory.planning.notice
   );
   const currentPlan = snapshot.meta.currentPlanId
@@ -89,7 +90,7 @@ function factoryActions(
     'preview-plan',
     factory.id,
     !currentPlan || currentPlan.phase === 'succeeded' || currentPlan.phase === 'failed',
-    'A planning attempt is outstanding.',
+    messages.planningAttemptOutstanding,
     state.revision
   );
   return [configure, preview, acknowledge];
@@ -114,13 +115,11 @@ function issueStartActions(
     workerCapacity &&
     (admission.limit.kind === 'unlimited' || admission.consumed < admission.limit.maximum);
   for (const i of Object.values(snapshot.entities.issues))
-    make(
-      'start',
-      i.id,
-      capacity && i.eligibility.state === 'allowed',
-      'Issue eligibility, capacity, pause or admission allowance prevents start.',
-      { revision, eligibility: i.eligibility, version: i.version }
-    );
+    make('start', i.id, capacity && i.eligibility.state === 'allowed', messages.startPrevented, {
+      revision,
+      eligibility: i.eligibility,
+      version: i.version,
+    });
 }
 
 function jobActions(
@@ -148,9 +147,9 @@ function continuationActions(
 ) {
   const basis = { job: work?.intent?.id, control: work?.control.revision };
   const cancellable = current?.kind === 'job' && !work?.control.cancelled;
-  make('cancel', id, cancellable, 'No observed cancellable owning job.', basis);
+  make('cancel', id, cancellable, messages.noCancellableOwningJob, basis);
   const resume = current?.kind === 'job' ? current.resume : null;
-  make('resume', id, cancellable && !!resume, 'No current continuation is available.', {
+  make('resume', id, cancellable && !!resume, messages.noContinuationAvailable, {
     ...basis,
     resume,
   });
@@ -166,9 +165,7 @@ function retryAction(
     'retry',
     id,
     !!target && available,
-    target
-      ? 'Pause, capacity or retained launch responsibility prevents retry.'
-      : 'No confirmed unsuccessful implementation attempt is available to retry.',
+    target ? messages.retryPrevented : messages.noRetryableImplementationAttempt,
     target
   );
 }

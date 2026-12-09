@@ -21,10 +21,7 @@ For defect fixes, follow [defect verification](../testing/SKILL.md#verify-defect
 
 ## Documentation
 
-Follow [AGENTS.md](../../../../AGENTS.md#documentation) and the [documentation guidelines](../../../../docs/coding-standards/project-organization.md#documentation).
-
-- **Minimal comments**: Express behavior and [port guarantees](../../../../docs/coding-standards/application-and-domain.md#ports-and-transactions) through types, clear names, and executable tests rather than inline comments or JSDoc. Add a brief comment only when a non-obvious invariant, external limitation, or operational constraint cannot be expressed that way; delete stale, redundant, or contradictory comments instead of expanding prose.
-- **Decisions and guides**: Record new system-wide decisions in `docs/adr/` and context-specific decisions beside the context. Preserve existing ADRs. Update the authoritative guide when a workflow or non-obvious constraint changes; code changes do not need a parallel implementation document. Track unfinished work in GitHub issues.
+Follow [AGENTS.md](../../../../AGENTS.md#documentation) and the [minimal-comments and documentation guidelines](../../../../docs/coding-standards/project-organization.md#documentation); express [backend port guarantees](../../../../docs/coding-standards/application-and-domain.md#ports-and-transactions) through types and executable tests rather than prose comments. Record new system-wide decisions in `docs/adr/` and context-specific decisions beside the context. Preserve existing ADRs. Update the authoritative guide when a workflow or non-obvious constraint changes; code changes do not need a parallel implementation document. Track unfinished work in GitHub issues.
 
 ## Migration Strategy
 

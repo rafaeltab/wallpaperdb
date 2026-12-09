@@ -38,3 +38,11 @@ export {
   observedExecutionSchema,
 } from '@wallpaperdb/factory-http-contract';
 export { proposedActionSchema } from './action-schemas.js';
+export {
+  fileMcpAuthorization,
+  mcpAuthenticationHealthTracker,
+  McpCredentialUnavailable,
+  MissingMcpAuthorization,
+  type McpAuthenticationHealth,
+  type McpAuthorization,
+} from './mcp-credential.js';

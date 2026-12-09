@@ -1,42 +1,13 @@
-import { constants } from 'node:fs';
-import { chmod, mkdir, mkdtemp, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileMcpAuthorization } from '@wallpaperdb/factory-platform';
 import { runProtocol } from './protocol.js';
 import { stripTypeScriptTypes } from 'node:module';
 import { observedProtocol } from './observed-protocol.js';
 import { persistentT3Reads } from './persistent-protocol.js';
-
-function fixtureFileMcpAuthorization(path: string, now: () => number = Date.now) {
-  let failingSince: number | undefined;
-  return {
-    observed(authenticated: boolean) {
-      if (authenticated) failingSince = undefined;
-      else failingSince ??= now();
-    },
-    health(): { state: 'ok' } | { state: 'failing'; since: number } {
-      return failingSince === undefined
-        ? { state: 'ok' }
-        : { state: 'failing', since: failingSince };
-    },
-    async current(signal?: AbortSignal) {
-      signal?.throwIfAborted();
-      const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
-      try {
-        if (!(await file.stat()).isFile())
-          throw new Error('T3 MCP authorization must be a regular file');
-        const authorization = (await file.readFile({ encoding: 'utf8', signal })).trim();
-        if (!authorization) throw new Error('T3 MCP authorization file is empty');
-        return authorization;
-      } finally {
-        await file.close();
-      }
-    },
-    rejected: async () => undefined,
-  };
-}
 
 interface TraceFiles {
   readFile(path: string, encoding: 'utf8'): Promise<string>;
@@ -159,7 +130,7 @@ export async function protocol(
     authorizationFile,
     mcp: {
       mcpEndpoint: 'http://controlled.invalid/mcp',
-      mcpAuthorization: fixtureFileMcpAuthorization(authorizationFile),
+      mcpAuthorization: fileMcpAuthorization(authorizationFile),
     },
     mcpEnvironment: {
       FACTORY_T3_MCP_ENDPOINT: 'http://controlled.invalid/mcp',

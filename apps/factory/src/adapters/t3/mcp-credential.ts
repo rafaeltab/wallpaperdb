@@ -1,63 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
 import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import {
+  fileMcpAuthorization,
+  mcpAuthenticationHealthTracker,
+  McpCredentialUnavailable,
+  MissingMcpAuthorization,
+  type McpAuthenticationHealth,
+  type McpAuthorization,
+} from '@wallpaperdb/factory-platform';
 import { z } from 'zod';
 import type { McpSessionIssuer } from './mcp-session.js';
 import { T3RuntimeUnavailable } from './runtime.js';
 
-/** The authorization header source for every T3 MCP call. */
-export interface McpAuthorization {
-  /** The current `Bearer …` header, issuing or renewing it when needed. */
-  current(signal?: AbortSignal): Promise<string>;
-  /** Called after the endpoint rejected `header`; returns a replacement to retry once. */
-  rejected(header: string, signal?: AbortSignal): Promise<string | undefined>;
-  /** Records whether an authenticated call succeeded, for health. */
-  observed(authenticated: boolean): void;
-  health(): McpAuthenticationHealth;
-}
-export type McpAuthenticationHealth = { state: 'ok' } | { state: 'failing'; since: number };
-
-export class MissingMcpAuthorization extends Error {}
-/** Session issuing is unavailable; this does not prove that access was denied. */
-export class McpCredentialUnavailable extends Error {}
-
-function healthTracker(now: () => number) {
-  let failingSince: number | undefined;
-  return {
-    observed(authenticated: boolean) {
-      if (authenticated) failingSince = undefined;
-      else failingSince ??= now();
-    },
-    health(): McpAuthenticationHealth {
-      return failingSince === undefined
-        ? { state: 'ok' }
-        : { state: 'failing', since: failingSince };
-    },
-  };
-}
-
-/** An operator-managed file holding the complete authorization header. It is never reissued. */
-export function fileMcpAuthorization(path: string, now: () => number = Date.now): McpAuthorization {
-  return {
-    ...healthTracker(now),
-    async current(signal) {
-      signal?.throwIfAborted();
-      // Check the opened handle. A pipe at this path must not wait for a writer.
-      const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
-      try {
-        if (!(await file.stat()).isFile())
-          throw new MissingMcpAuthorization('T3 MCP authorization must be a regular file');
-        const authorization = (await file.readFile({ encoding: 'utf8', signal })).trim();
-        if (!authorization) throw new MissingMcpAuthorization('T3 MCP authorization file is empty');
-        return authorization;
-      } finally {
-        await file.close();
-      }
-    },
-    rejected: async () => undefined,
-  };
-}
+export {
+  fileMcpAuthorization,
+  McpCredentialUnavailable,
+  MissingMcpAuthorization,
+  type McpAuthenticationHealth,
+  type McpAuthorization,
+};
 
 const stored = z.object({
   clientId: z.string().min(1),
@@ -83,7 +45,7 @@ export function managedMcpAuthorization(config: {
   now?: () => number;
 }): McpAuthorization {
   const now = config.now ?? Date.now;
-  const tracker = healthTracker(now);
+  const tracker = mcpAuthenticationHealthTracker(now);
   const file = join(config.directory, 'session');
   const identity = { endpoint: config.endpoint, authBaseDir: config.authBaseDir ?? '' };
   let session: Session | null | undefined;

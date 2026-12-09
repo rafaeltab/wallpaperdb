@@ -186,8 +186,9 @@ function jpegSegmentHasGainMap(marker: number, data: Buffer): boolean {
   return marker === 0xe1 && hasGainMapXmpDeclaration(data);
 }
 function nextJpegMarker(bytes: Buffer, offset: number): { marker: number; next: number } | null {
-  if (offset >= bytes.length || bytes.readUInt8(offset) !== 0xff) return null;
-  let cursor = offset + 1;
+  const start = bytes.indexOf(0xff, offset);
+  if (start < 0) return null;
+  let cursor = start + 1;
   while (cursor < bytes.length && bytes.readUInt8(cursor) === 0xff) cursor++;
   if (cursor >= bytes.length) return null;
   return { marker: bytes.readUInt8(cursor), next: cursor + 1 };
@@ -198,14 +199,14 @@ function nextJpegSegment(
 ): { marker: number; data: Buffer; next: number } | null {
   for (let offset = start; offset < bytes.length; ) {
     const found = nextJpegMarker(bytes, offset);
-    if (!found || found.marker === 0xda || found.marker === 0xd9) return null;
+    if (!found || found.marker === 0xd8 || found.marker === 0xd9) return null;
     if (isStandaloneJpegMarker(found.marker)) {
       offset = found.next;
       continue;
     }
     if (found.next + 2 > bytes.length) return null;
     const length = bytes.readUInt16BE(found.next);
-    if (length < 2) return null;
+    if (length < 2 || found.next + length > bytes.length) return null;
     return {
       marker: found.marker,
       data: bytes.subarray(found.next + 2, found.next + length),

@@ -7,6 +7,7 @@ import {
 	defineRule,
 	registerDiagnostic,
 } from "@biomejs/runtime/plugin";
+import { stringValue } from "./syntax.ts";
 
 // Two words in a row. A template's insertion counts as a word, and so do "a", "A" and "I".
 const word = "(?:[A-Za-z]{2,}|\\b[aAI]\\b)";
@@ -14,7 +15,7 @@ const prose = new RegExp(`${word}[,.:;!?]?\\s+${word}`);
 
 function literalText(node: AnyJsAstNode) {
 	if (node.kind === "JS_STRING_LITERAL_EXPRESSION")
-		return node.valueToken?.slice(1, -1) ?? "";
+		return node.valueToken ? stringValue(node.valueToken) : "";
 	if (node.kind !== "JS_TEMPLATE_EXPRESSION" || node.tag) return "";
 	return node.elements
 		.map((element) =>

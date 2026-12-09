@@ -32,6 +32,7 @@ test(
 					"const state = ready ? 'Ready to publish' : 'draft';",
 					`const found = \`\${count} wallpapers\`;`,
 					"const missing = reject('Not a number');",
+					"const retry = reject('Unavailable.\\nRetry');",
 				].join("\n"),
 			),
 		).toEqual([
@@ -41,6 +42,7 @@ test(
 			"'Ready to publish'",
 			`\`\${count} wallpapers\``,
 			"'Not a number'",
+			"'Unavailable.\\nRetry'",
 		]);
 	},
 );

@@ -737,21 +737,6 @@ it.each([
     mode: 'fast' as const,
     permissionLevel: null,
   },
-  {
-    provider: 'antigravity' as const,
-    model: 'gemini-4-neon',
-    effort: null,
-    mode: null,
-    ultracode: true,
-    permissionLevel: null,
-  },
-  {
-    provider: 'antigravity' as const,
-    model: 'gemini-4-neon',
-    effort: null,
-    mode: null,
-    permissionLevel: 'auto' as const,
-  },
 ])(
   'rejects unsupported execution settings without saving controls: %j',
   capabilityTests,

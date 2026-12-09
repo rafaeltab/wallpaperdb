@@ -382,10 +382,10 @@ it.each(['standard', 'fast'] as const)(
     }
   }
 );
-it(
-  'does not bind a Codex thread to Claude execution settings',
+it.each(['claudeAgent', 'antigravity'] as const)(
+  'does not bind a Codex thread to %s execution settings',
   drivenAdapterIntegrationTests,
-  async () => {
+  async (provider) => {
     const host = await protocol();
     const previous = process.env.FACTORY_FIXTURE;
     process.env.FACTORY_FIXTURE = host.configFile;
@@ -404,12 +404,12 @@ it(
         permissionLevel: null,
       } as const;
       const intent: Intent = {
-        id: 'codex-thread',
+        id: `codex-thread-${provider}`,
         issue: 744,
         issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/744',
         base: host.base,
         context: '',
-        branch: 'factory/codex-thread',
+        branch: `factory/codex-thread-${provider}`,
         createdAt: 100,
         expectedStage: 'implementation',
         execution,
@@ -420,7 +420,7 @@ it(
         await Effect.runPromise(
           adapter.observe({
             ...intent,
-            execution: { ...execution, provider: 'claudeAgent' },
+            execution: { ...execution, provider },
           })
         )
       ).toEqual({ kind: 'ambiguous' });
@@ -504,7 +504,11 @@ const antigravityCatalog = {
       models: [
         {
           id: 'gemini-4-neon',
-          options: [{ id: 'thought_level', values: ['low', 'medium', 'high', 'xhigh'] }],
+          options: [
+            { id: 'thought_level', values: ['low', 'medium', 'high', 'xhigh'] },
+            // Verify non-Claude providers never expose ultracode even if present in raw options.
+            { id: 'ultracode', values: [false, true] },
+          ],
         },
         { id: 'gemini-pro-orchestrator-neon' },
       ],
@@ -549,10 +553,10 @@ it(
     }
   }
 );
-it(
-  'launches and observes Antigravity execution through T3',
+it.each(['xhigh', null] as const)(
+  'launches and observes Antigravity execution through T3 with effort %s',
   drivenAdapterIntegrationTests,
-  async () => {
+  async (effort) => {
     const host = await protocol();
     const previous = process.env.FACTORY_FIXTURE;
     process.env.FACTORY_FIXTURE = host.configFile;
@@ -576,7 +580,7 @@ it(
         execution: {
           provider: 'antigravity',
           model: 'gemini-4-neon',
-          effort: 'xhigh',
+          effort,
           mode: null,
           permissionLevel: 'full-access',
         },
@@ -590,20 +594,19 @@ it(
         modelSelection: {
           instanceId: 'antigravity',
           model: 'gemini-4-neon',
-          options: [{ id: 'thought_level', value: 'xhigh' }],
+          options: effort === null ? [] : [{ id: 'thought_level', value: effort }],
         },
         runtimeMode: 'full-access',
       });
-      expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({
-        kind: 'found',
+      const observed = await Effect.runPromise(adapter.observe(intent));
+      expect(observed).toMatchObject({ kind: 'found', model: 'gemini-4-neon' });
+      if (observed.kind !== 'found') throw new Error('Expected found observation');
+      expect(observed.observedExecution).toEqual({
+        provider: 'antigravity',
         model: 'gemini-4-neon',
-        observedExecution: {
-          provider: 'antigravity',
-          model: 'gemini-4-neon',
-          effort: 'xhigh',
-          serviceTier: null,
-          permissionLevel: 'full-access',
-        },
+        effort,
+        serviceTier: null,
+        permissionLevel: 'full-access',
       });
       await host.save({
         lost: false,
@@ -625,57 +628,8 @@ it(
       const delivery = (await host.calls()).find((call) => call.args[1] === 't3_thread_send');
       if (!delivery) throw new Error('Missing babysitting delivery');
       expect(JSON.parse(delivery.args[2]).message).toContain(
-        "Antigravity model gemini-4-neon on T3 provider instance antigravity. These factory execution settings override skill model defaults. Preserve them for independent reviews: target.options = {thought_level: 'xhigh'}."
+        `Antigravity model gemini-4-neon on T3 provider instance antigravity. These factory execution settings override skill model defaults. Preserve them for independent reviews: target.options = {${effort === null ? '' : `thought_level: '${effort}'`}}.`
       );
-    } finally {
-      if (previous === undefined) delete process.env.FACTORY_FIXTURE;
-      else process.env.FACTORY_FIXTURE = previous;
-      await host.cleanup();
-    }
-  }
-);
-it(
-  'does not bind a Codex thread to Antigravity execution settings',
-  drivenAdapterIntegrationTests,
-  async () => {
-    const host = await protocol();
-    const previous = process.env.FACTORY_FIXTURE;
-    process.env.FACTORY_FIXTURE = host.configFile;
-    try {
-      await host.save({ lost: false });
-      const adapter = t3Execution({
-        ...host.mcp,
-        binary: host.binary,
-        project: host.repository,
-        projectId: 'project-id',
-      });
-      const execution = {
-        model: 'gpt-6.2-sol',
-        effort: null,
-        mode: null,
-        permissionLevel: null,
-      } as const;
-      const intent: Intent = {
-        id: 'codex-thread-antigravity',
-        issue: 744,
-        issueUrl: 'https://github.com/rafaeltab/wallpaperdb/issues/744',
-        base: host.base,
-        context: '',
-        branch: 'factory/codex-thread-antigravity',
-        createdAt: 100,
-        expectedStage: 'implementation',
-        execution,
-      };
-      await Effect.runPromise(adapter.launch(intent));
-      expect(await Effect.runPromise(adapter.observe(intent))).toMatchObject({ kind: 'found' });
-      expect(
-        await Effect.runPromise(
-          adapter.observe({
-            ...intent,
-            execution: { ...execution, provider: 'antigravity' },
-          })
-        )
-      ).toEqual({ kind: 'ambiguous' });
     } finally {
       if (previous === undefined) delete process.env.FACTORY_FIXTURE;
       else process.env.FACTORY_FIXTURE = previous;

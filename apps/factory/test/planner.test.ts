@@ -263,15 +263,14 @@ it(
         model: 'gemini-4-neon',
         options: [{ id: 'thought_level', value: 'high' }],
       });
-      expect(await Effect.runPromise(adapter.ownership(false))).toMatchObject({
-        execution,
-        observedExecution: {
-          provider: 'antigravity',
-          model: 'gemini-4-neon',
-          effort: 'high',
-          serviceTier: null,
-          permissionLevel: 'full-access',
-        },
+      const owned = await Effect.runPromise(adapter.ownership(false));
+      expect(owned?.execution).toEqual(execution);
+      expect(owned?.observedExecution).toEqual({
+        provider: 'antigravity',
+        model: 'gemini-4-neon',
+        effort: 'high',
+        serviceTier: null,
+        permissionLevel: 'full-access',
       });
     } finally {
       if (previous === undefined) delete process.env.FACTORY_FIXTURE;

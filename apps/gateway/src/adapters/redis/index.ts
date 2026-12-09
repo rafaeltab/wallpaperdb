@@ -1,4 +1,4 @@
-import { recordCounter } from '@wallpaperdb/core/telemetry';
+import { recordCounter } from '@wallpaperdb/telemetry';
 import { Clock, Context, Effect, Layer, Queue, Schema, Semaphore, Stream } from 'effect';
 import { Redis } from 'ioredis';
 import {

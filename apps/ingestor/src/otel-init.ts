@@ -3,7 +3,7 @@ import {
   TelemetryExportTransport,
   telemetryBatchOptions,
   telemetryExportTimeoutMillis,
-} from '@wallpaperdb/core/telemetry';
+} from '@wallpaperdb/telemetry';
 import { OtelMetrics, Resource } from '@effect/opentelemetry';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';

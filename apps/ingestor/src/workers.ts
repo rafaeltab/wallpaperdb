@@ -1,5 +1,5 @@
 import { Cause, Clock, Effect, Layer, Metric } from 'effect';
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { Ingestion } from './capabilities/ingestion/index.js';
 
 function scheduled(name: string, intervalMs: number, task: Effect.Effect<unknown, unknown>) {

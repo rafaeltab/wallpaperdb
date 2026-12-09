@@ -1,4 +1,4 @@
-import { recordCounter } from '@wallpaperdb/core/telemetry';
+import { recordCounter } from '@wallpaperdb/telemetry';
 import { Effect, Layer } from 'effect';
 import { AdmissionTelemetry } from '../../capabilities/admission/index.js';
 

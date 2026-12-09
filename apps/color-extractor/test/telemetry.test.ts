@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { context, metrics, propagation, trace } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api-logs';
-import { recordCounter } from '@wallpaperdb/core/telemetry';
+import { recordCounter } from '@wallpaperdb/telemetry';
 import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,

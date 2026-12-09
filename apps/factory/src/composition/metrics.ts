@@ -1,6 +1,6 @@
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import type { TelemetryExportTransport } from '@wallpaperdb/core/telemetry';
+import type { TelemetryExportTransport } from '@wallpaperdb/telemetry';
 import { Effect, Layer } from 'effect';
 import {
   HttpClient,

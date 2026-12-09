@@ -1,6 +1,6 @@
 import { context, propagation } from '@opentelemetry/api';
 import { resolveOriginalAsset } from '@wallpaperdb/core/assets';
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import {
   WallpaperUploadedCloudEventSchema,
   WALLPAPER_UPLOADED_SUBJECT,

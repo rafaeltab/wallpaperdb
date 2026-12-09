@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import {
   COLOR_ANCHORS_SHA256,
   COLOR_REFERENCE_COMMIT,

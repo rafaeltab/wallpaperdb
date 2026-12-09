@@ -4,7 +4,7 @@ import { Context, Effect, Layer } from 'effect';
 import pg from 'pg';
 import { ulid } from 'ulid';
 import { z } from 'zod';
-import { recordCounter } from '@wallpaperdb/core/telemetry';
+import { recordCounter } from '@wallpaperdb/telemetry';
 import * as schema from '../../db/schema.js';
 import {
   IngestionStore,

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { Socket } from 'node:net';
 import cors from '@fastify/cors';
 import { registerOpenAPI } from '@wallpaperdb/core/openapi';
-import { recordCounter, recordHistogram } from '@wallpaperdb/core/telemetry';
+import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
 import { Cause, Effect, Exit, Latch, Layer, ManagedRuntime, Option, Schema } from 'effect';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { GraphQLError, NoSchemaIntrospectionCustomRule } from 'graphql';

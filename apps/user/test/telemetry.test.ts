@@ -7,7 +7,7 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 import { context, metrics, propagation, trace } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api-logs';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { recordCounter, TelemetryExportTransport } from '@wallpaperdb/core/telemetry';
+import { recordCounter, TelemetryExportTransport } from '@wallpaperdb/telemetry';
 import { createNatsContainer } from '@wallpaperdb/testcontainers';
 import { Effect, Layer, Metric } from 'effect';
 import { connect } from 'nats';

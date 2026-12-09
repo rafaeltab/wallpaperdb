@@ -5,7 +5,6 @@ import {
   type PlanningSource,
   type PlanningIssue,
 } from '@wallpaperdb/factory-capabilities/plan';
-import { contextualPromise } from './context.js';
 import type { Facts } from '@wallpaperdb/factory-capabilities/observe';
 import { command } from '@wallpaperdb/factory-platform';
 import { prerequisiteReadiness } from './prerequisites.js';
@@ -101,29 +100,29 @@ export function githubPlanning(
           currentCode,
           (assertion) =>
             rewritten.has(assertion.pr)
-              ? contextualPromise({
-                  try: async (signal) => {
-                    const verified = await prerequisiteReadiness(
-                      {
-                        ...config,
-                        prerequisites: currentCode,
-                        managedRebases: Effect.succeed(rebases),
-                        syncedEvidence: synced,
-                      },
-                      [assertion.issue],
-                      gh,
-                      signal
-                    );
-                    return verified.prerequisite?.pullRequest === assertion.pr
+              ? prerequisiteReadiness(
+                  {
+                    ...config,
+                    prerequisites: currentCode,
+                    managedRebases: Effect.succeed(rebases),
+                    syncedEvidence: synced,
+                  },
+                  [assertion.issue],
+                  gh
+                ).pipe(
+                  Effect.map((verified) =>
+                    verified.prerequisite?.pullRequest === assertion.pr
                       ? {
                           issue: assertion.issue,
                           pr: assertion.pr,
                           commit: verified.prerequisite.base,
                         }
-                      : undefined;
-                  },
-                  catch: (cause) => new Unavailable({ operation: 'planning-rebased-code', cause }),
-                })
+                      : undefined
+                  ),
+                  Effect.mapError(
+                    (cause) => new Unavailable({ operation: 'planning-rebased-code', cause })
+                  )
+                )
               : Effect.succeed(assertion),
           { concurrency: 4 }
         );

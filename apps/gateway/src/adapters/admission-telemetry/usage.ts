@@ -1,13 +1,14 @@
 import { getMeter } from '@wallpaperdb/core/telemetry';
 import type { BatchObservableResult } from '@opentelemetry/api';
-import { Effect, Layer } from 'effect';
+import { Effect, FiberSet, Layer } from 'effect';
 import { QuotaUsage } from '../../capabilities/admission/index.js';
 
 /** Collection is the driving boundary for usage observation, including during idle traffic. */
 export const quotaUsageTelemetryLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const usage = yield* QuotaUsage;
-    const run = Effect.runPromiseWith(yield* Effect.context<never>());
+    const fibers = yield* FiberSet.make();
+    const run = yield* FiberSet.runtimePromise(fibers)();
     yield* Effect.acquireRelease(
       Effect.try(() => {
         const meter = getMeter();

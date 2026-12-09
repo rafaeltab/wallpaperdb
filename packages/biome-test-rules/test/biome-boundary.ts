@@ -48,6 +48,10 @@ export async function loadRules() {
 		"../src/no-about-blank-problem-type.ts",
 		import.meta.url,
 	);
+	const noTestSetTimeout = new URL(
+		"../src/no-test-set-timeout.ts",
+		import.meta.url,
+	);
 	const rules = new Set([
 		nativeConfig.href,
 		coverageBranches.href,
@@ -57,6 +61,7 @@ export async function loadRules() {
 		requireEffectLogErrorCause.href,
 		noPlainError.href,
 		noAboutBlankProblemType.href,
+		noTestSetTimeout.href,
 	]);
 	const hook = registerHooks({
 		resolve(specifier, context, next) {
@@ -78,6 +83,7 @@ export async function loadRules() {
 			...(await import("../src/require-effect-log-error-cause.ts")),
 			...(await import("../src/no-plain-error.ts")),
 			...(await import("../src/no-about-blank-problem-type.ts")),
+			...(await import("../src/no-test-set-timeout.ts")),
 		};
 	} finally {
 		hook.deregister();

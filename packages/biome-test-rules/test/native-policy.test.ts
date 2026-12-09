@@ -1705,3 +1705,483 @@ test.each([
 		}
 	},
 );
+
+function semanticContext(
+	filePath: string,
+	bindings: ReadonlyMap<object, object> = new Map(),
+) {
+	return {
+		filePath,
+		model: {
+			binding(reference: object) {
+				const syntax = bindings.get(reference);
+				return syntax ? { syntax: () => syntax } : undefined;
+			},
+		},
+	} as unknown as Parameters<typeof rules.noTestSetTimeout.run>[1];
+}
+
+function namedImportBinding(
+	localName: string,
+	importedName: string | undefined,
+	source: string,
+) {
+	const clause = {
+		kind: "JS_IMPORT_NAMED_CLAUSE",
+		source: { kind: "JS_MODULE_SOURCE", valueToken: JSON.stringify(source) },
+	};
+	const specifiers = { kind: "JS_NAMED_IMPORT_SPECIFIERS", parent: clause };
+	const list = { kind: "JS_NAMED_IMPORT_SPECIFIER_LIST", parent: specifiers };
+	const specifier =
+		importedName === undefined
+			? { kind: "JS_SHORTHAND_NAMED_IMPORT_SPECIFIER", parent: list }
+			: {
+					kind: "JS_NAMED_IMPORT_SPECIFIER",
+					name: { kind: "JS_LITERAL_EXPORT_NAME", value: importedName },
+					parent: list,
+				};
+	return {
+		kind: "JS_IDENTIFIER_BINDING",
+		nameToken: localName,
+		parent: specifier,
+	};
+}
+
+function defaultOrNamespaceImportBinding(
+	localName: string,
+	specifierKind:
+		| "JS_DEFAULT_IMPORT_SPECIFIER"
+		| "JS_NAMESPACE_IMPORT_SPECIFIER",
+	clauseKind: "JS_IMPORT_DEFAULT_CLAUSE" | "JS_IMPORT_NAMESPACE_CLAUSE",
+	source: string,
+) {
+	const clause = {
+		kind: clauseKind,
+		source: { kind: "JS_MODULE_SOURCE", valueToken: JSON.stringify(source) },
+	};
+	const specifier = { kind: specifierKind, parent: clause };
+	return {
+		kind: "JS_IDENTIFIER_BINDING",
+		nameToken: localName,
+		parent: specifier,
+	};
+}
+
+function variableAliasBinding(localName: string, expression: object) {
+	const declarator = {
+		kind: "JS_VARIABLE_DECLARATOR",
+		initializer: { kind: "JS_INITIALIZER_CLAUSE", expression },
+	};
+	return {
+		kind: "JS_IDENTIFIER_BINDING",
+		nameToken: localName,
+		parent: declarator,
+	};
+}
+
+function destructuredBinding(
+	localName: string,
+	propertyName: string | undefined,
+	expression: object,
+) {
+	const declarator = {
+		kind: "JS_VARIABLE_DECLARATOR",
+		initializer: { kind: "JS_INITIALIZER_CLAUSE", expression },
+	};
+	const pattern = { kind: "JS_OBJECT_BINDING_PATTERN", parent: declarator };
+	const list = {
+		kind: "JS_OBJECT_BINDING_PATTERN_PROPERTY_LIST",
+		parent: pattern,
+	};
+	const member =
+		propertyName === undefined
+			? { kind: "JS_OBJECT_BINDING_PATTERN_SHORTHAND_PROPERTY", parent: list }
+			: {
+					kind: "JS_OBJECT_BINDING_PATTERN_PROPERTY",
+					member: { kind: "JS_LITERAL_MEMBER_NAME", value: propertyName },
+					parent: list,
+				};
+	return {
+		kind: "JS_IDENTIFIER_BINDING",
+		nameToken: localName,
+		parent: member,
+	};
+}
+
+const awaitedImportExpr = (source: string) => ({
+	kind: "JS_AWAIT_EXPRESSION",
+	argument: {
+		kind: "JS_IMPORT_CALL_EXPRESSION",
+		arguments: {
+			kind: "JS_CALL_ARGUMENTS",
+			args: [stringLiteral(source)],
+		},
+	},
+});
+
+const requireExpr = (source: string) =>
+	callExpr(identifier("require"), [stringLiteral(source)]);
+
+test.each([
+	[
+		"global setTimeout call",
+		() => ({
+			call: callExpr(identifier("setTimeout"), []),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"parenthesized global setTimeout call",
+		() => ({
+			call: callExpr(parens(identifier("setTimeout")), []),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"globalThis.setTimeout call",
+		() => ({
+			call: callExpr(staticMember(identifier("globalThis"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"window.setTimeout call",
+		() => ({
+			call: callExpr(staticMember(identifier("window"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"global.setTimeout call",
+		() => ({
+			call: callExpr(staticMember(identifier("global"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"self['setTimeout'] computed call",
+		() => ({
+			call: callExpr(
+				computedMember(identifier("self"), stringLiteral("setTimeout")),
+				[],
+			),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"shorthand import setTimeout from node:timers/promises",
+		() => {
+			const callee = identifier("setTimeout");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						namedImportBinding("setTimeout", undefined, "node:timers/promises"),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"aliased import setTimeout as delay from timers/promises",
+		() => {
+			const callee = identifier("delay");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						namedImportBinding("delay", "setTimeout", "timers/promises"),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"quoted aliased import 'setTimeout' as delay from node:timers",
+		() => {
+			const callee = identifier("delay");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						namedImportBinding("delay", '"setTimeout"', "node:timers"),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"default import promiseTimers.setTimeout from node:timers/promises",
+		() => {
+			const host = identifier("promiseTimers");
+			return {
+				call: callExpr(staticMember(host, "setTimeout"), []),
+				bindings: new Map([
+					[
+						host.name,
+						defaultOrNamespaceImportBinding(
+							"promiseTimers",
+							"JS_DEFAULT_IMPORT_SPECIFIER",
+							"JS_IMPORT_DEFAULT_CLAUSE",
+							"node:timers/promises",
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"namespace import timers.setTimeout from timers",
+		() => {
+			const host = identifier("timers");
+			return {
+				call: callExpr(staticMember(host, "setTimeout"), []),
+				bindings: new Map([
+					[
+						host.name,
+						defaultOrNamespaceImportBinding(
+							"timers",
+							"JS_NAMESPACE_IMPORT_SPECIFIER",
+							"JS_IMPORT_NAMESPACE_CLAUSE",
+							"timers",
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"direct awaited dynamic import (await import('node:timers/promises')).setTimeout",
+		() => ({
+			call: callExpr(
+				staticMember(awaitedImportExpr("node:timers/promises"), "setTimeout"),
+				[],
+			),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"direct require('timers/promises').setTimeout",
+		() => ({
+			call: callExpr(
+				staticMember(requireExpr("timers/promises"), "setTimeout"),
+				[],
+			),
+			bindings: new Map(),
+		}),
+		true,
+	],
+	[
+		"destructured shorthand from awaited import('node:timers/promises')",
+		() => {
+			const callee = identifier("setTimeout");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						destructuredBinding(
+							"setTimeout",
+							undefined,
+							awaitedImportExpr("node:timers/promises"),
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"destructured alias from awaited import('node:timers/promises')",
+		() => {
+			const callee = identifier("delay");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						destructuredBinding(
+							"delay",
+							"setTimeout",
+							awaitedImportExpr("node:timers/promises"),
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"variable alias const nativeTimeout = globalThis.setTimeout",
+		() => {
+			const callee = identifier("nativeTimeout");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						variableAliasBinding(
+							"nativeTimeout",
+							staticMember(identifier("globalThis"), "setTimeout"),
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"variable alias const timers = await import('node:timers/promises'); timers.setTimeout()",
+		() => {
+			const host = identifier("timers");
+			return {
+				call: callExpr(staticMember(host, "setTimeout"), []),
+				bindings: new Map([
+					[
+						host.name,
+						variableAliasBinding(
+							"timers",
+							awaitedImportExpr("node:timers/promises"),
+						),
+					],
+				]),
+			};
+		},
+		true,
+	],
+	[
+		"self-referential variable alias terminates safely",
+		() => {
+			const callee = identifier("loop");
+			const alias = variableAliasBinding("loop", callee);
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([[callee.name, alias]]),
+			};
+		},
+		false,
+	],
+	[
+		"socket.setTimeout is permitted",
+		() => ({
+			call: callExpr(staticMember(identifier("socket"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"test.setTimeout is permitted",
+		() => ({
+			call: callExpr(staticMember(identifier("test"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"fake.setTimeout is permitted",
+		() => ({
+			call: callExpr(staticMember(identifier("fake"), "setTimeout"), []),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"import setImmediate from node:timers/promises is permitted",
+		() => {
+			const callee = identifier("setImmediate");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						namedImportBinding(
+							"setImmediate",
+							undefined,
+							"node:timers/promises",
+						),
+					],
+				]),
+			};
+		},
+		false,
+	],
+	[
+		"import setTimeout from non-timer module is permitted",
+		() => {
+			const callee = identifier("setTimeout");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						namedImportBinding("setTimeout", undefined, "./custom-helper.ts"),
+					],
+				]),
+			};
+		},
+		false,
+	],
+	[
+		"local helper named setTimeout is permitted",
+		() => {
+			const callee = identifier("setTimeout");
+			return {
+				call: callExpr(callee, []),
+				bindings: new Map([
+					[
+						callee.name,
+						{ kind: "JS_IDENTIFIER_BINDING", nameToken: "setTimeout" },
+					],
+				]),
+			};
+		},
+		false,
+	],
+	[
+		"vi.waitFor call is permitted",
+		() => ({
+			call: callExpr(staticMember(identifier("vi"), "waitFor"), []),
+			bindings: new Map(),
+		}),
+		false,
+	],
+	[
+		"missing callee is ignored",
+		() => ({ call: callExpr(undefined, []), bindings: new Map() }),
+		false,
+	],
+] as const)(
+	"checks noTestSetTimeout for %s",
+	functionalDetailTests,
+	(_, setup, rejected) => {
+		const { call, bindings } = setup();
+		rules.noTestSetTimeout.run(
+			call as unknown as Parameters<typeof rules.noTestSetTimeout.run>[0],
+			semanticContext("apps/asset/test/example.test.ts", bindings),
+		);
+		expect(diagnostics).toHaveLength(Number(rejected));
+		if (rejected) {
+			expect(diagnostics[0].node).toBe(call);
+			expect(diagnostics[0].severity).toBe("error");
+			expect(diagnostics[0].message).toContain("noTestSetTimeout:");
+			expect(diagnostics[0].message).toContain(
+				"biome-ignore lint/plugin/noTestSetTimeout:",
+			);
+		}
+	},
+);

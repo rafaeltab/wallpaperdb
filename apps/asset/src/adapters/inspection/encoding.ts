@@ -73,19 +73,25 @@ export interface EncodingSignals {
   /** The container carries gain-map metadata or a secondary gain-map image. */
   readonly gainMap: boolean;
 }
+function pngHeaderBits(data: Buffer): number | null {
+  if (data.length < 10) return null;
+  // Palette entries are 8-bit RGB regardless of the index depth.
+  return data.readUInt8(9) === 3 ? 8 : data.readUInt8(8);
+}
+function pngChunkSignalsHdr(type: string, data: Buffer): boolean {
+  if (type === 'mDCV' || type === 'cLLI') return true;
+  return type === 'cICP' && data.length >= 2 && hdrTransfers.has(data.readUInt8(1));
+}
 function pngSignals(bytes: Buffer): EncodingSignals {
   let bits: number | null = null,
     hdr = false;
   for (let offset = 8; offset + 8 <= bytes.length; ) {
     const length = bytes.readUInt32BE(offset);
     const type = bytes.toString('ascii', offset + 4, offset + 8);
-    const data = bytes.subarray(offset + 8, offset + 8 + length);
-    if (type === 'IHDR' && data.length >= 10)
-      // Palette entries are 8-bit RGB regardless of the index depth.
-      bits = data[9] === 3 ? 8 : (data[8] ?? null);
-    if (type === 'cICP' && hdrTransfers.has(data[1] ?? -1)) hdr = true;
-    if (type === 'mDCV' || type === 'cLLI') hdr = true;
     if (type === 'IDAT' || type === 'IEND') break;
+    const data = bytes.subarray(offset + 8, offset + 8 + length);
+    if (type === 'IHDR') bits = pngHeaderBits(data) ?? bits;
+    if (pngChunkSignalsHdr(type, data)) hdr = true;
     offset += 12 + length;
   }
   return { bits, hdr, gainMap: false };
@@ -93,18 +99,21 @@ function pngSignals(bytes: Buffer): EncodingSignals {
 const sofMarkers = new Set([
   0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
 ]);
+function jpegSegmentHasGainMap(marker: number, data: Buffer): boolean {
+  if (marker === 0xe2) return data.toString('ascii', 0, 4) === 'MPF\0';
+  return marker === 0xe1 && data.includes('hdrgm');
+}
 function jpegSignals(bytes: Buffer): EncodingSignals {
   let bits: number | null = null,
     gainMap = false;
   for (let offset = 2; offset + 4 <= bytes.length; ) {
-    if (bytes[offset] !== 0xff) break;
-    const marker = bytes[offset + 1] ?? 0;
+    if (bytes.readUInt8(offset) !== 0xff) break;
+    const marker = bytes.readUInt8(offset + 1);
     if (marker === 0xda || marker === 0xd9) break;
     const length = bytes.readUInt16BE(offset + 2);
     const data = bytes.subarray(offset + 4, offset + 2 + length);
-    if (sofMarkers.has(marker) && data.length >= 1) bits = data[0] ?? null;
-    if (marker === 0xe2 && data.toString('ascii', 0, 4) === 'MPF\0') gainMap = true;
-    if (marker === 0xe1 && data.includes('hdrgm')) gainMap = true;
+    if (sofMarkers.has(marker) && data.length >= 1) bits = data.readUInt8(0);
+    if (jpegSegmentHasGainMap(marker, data)) gainMap = true;
     offset += 2 + length;
   }
   return { bits, hdr: false, gainMap };
@@ -117,36 +126,33 @@ export function encodingSignals(format: 'jpg' | 'png' | 'webp', bytes: Buffer): 
   return { bits: 8, hdr: false, gainMap: false };
 }
 
+const littleEndian = endianness() === 'LE';
+const joinNative16 = (first: number, second: number) =>
+  littleEndian ? first | (second << 8) : (first << 8) | second;
+
 /** Streams raw alpha samples (native byte order for 16-bit) without retaining them. */
 export function alphaCoverage(max: 255 | 65535) {
   let binary = true,
     opaque = true,
     carry: number | undefined;
-  const little = endianness() === 'LE';
   const sample = (value: number) => {
     if (value !== max) opaque = false;
     if (value !== 0 && value !== max) binary = false;
   };
-  return {
-    add(chunk: Uint8Array) {
-      if (max === 255) {
-        for (const value of chunk) sample(value);
-        return;
-      }
-      let index = 0;
-      if (carry !== undefined && chunk.length > 0) {
-        const next = chunk[0] ?? 0;
-        sample(little ? carry | (next << 8) : (carry << 8) | next);
+  const add8 = (chunk: Uint8Array) => {
+    for (const value of chunk) sample(value);
+  };
+  const add16 = (chunk: Uint8Array) => {
+    for (const byte of chunk) {
+      if (carry === undefined) carry = byte;
+      else {
+        sample(joinNative16(carry, byte));
         carry = undefined;
-        index = 1;
       }
-      for (; index + 1 < chunk.length; index += 2) {
-        const first = chunk[index] ?? 0,
-          second = chunk[index + 1] ?? 0;
-        sample(little ? first | (second << 8) : (first << 8) | second);
-      }
-      if (index < chunk.length) carry = chunk[index];
-    },
+    }
+  };
+  return {
+    add: max === 255 ? add8 : add16,
     result(): 'opaque' | 'binary' | 'fractional' {
       return opaque ? 'opaque' : binary ? 'binary' : 'fractional';
     },

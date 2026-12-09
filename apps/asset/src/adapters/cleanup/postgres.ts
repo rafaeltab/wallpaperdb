@@ -3,10 +3,6 @@ import { and, asc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Clock, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
-
-class CleanupOperationCancelledError extends Data.TaggedError('CleanupOperationCancelledError')<{
-  readonly message: string;
-}> {}
 import { observeCleanup } from './telemetry.js';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import {
@@ -23,6 +19,10 @@ import {
   assetDeletions,
   sourceReads,
 } from '../../db/schema.js';
+
+class CleanupOperationCancelledError extends Data.TaggedError('CleanupOperationCancelledError')<{
+  readonly message: string;
+}> {}
 
 interface Options {
   readonly databaseUrl: string;

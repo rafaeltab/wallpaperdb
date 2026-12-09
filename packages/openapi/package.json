@@ -1,0 +1,54 @@
+{
+  "name": "@wallpaperdb/openapi",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Shared OpenAPI registration, Zod-to-JSON-Schema utilities, HTTP schemas, and RFC 7807 errors for WallpaperDB services",
+  "main": "./dist/src/index.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "workspace-source": "./src/index.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./errors": {
+      "types": "./src/errors/index.ts",
+      "workspace-source": "./src/errors/index.ts",
+      "import": "./dist/src/errors/index.js"
+    }
+  },
+  "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
+    "format": "biome format --write .",
+    "format:files": "biome format --write",
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings .",
+    "lint:fix": "biome lint --write .",
+    "test": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+    "test:watch": "turbo watch test --filter=@wallpaperdb/openapi",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fastify/swagger": "^9.0.0",
+    "@fastify/swagger-ui": "^5.0.0",
+    "zod": "^3.24.1",
+    "zod-to-json-schema": "^3.23.0"
+  },
+  "peerDependencies": {
+    "fastify": "^5.0.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@types/node": "^22.10.2",
+    "@wallpaperdb/coverage-tools": "workspace:*",
+    "@wallpaperdb/vitest-config": "workspace:*",
+    "fastify": "^5.0.0",
+    "typescript": "^5.7.2",
+    "vitest": "5.0.2"
+  }
+}

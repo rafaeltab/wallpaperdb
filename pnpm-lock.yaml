@@ -149,6 +149,12 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.2
         version: 2.6.2
+      '@stryker-mutator/core':
+        specifier: 10.1.1
+        version: 10.1.1(@types/node@22.19.3)
+      '@stryker-mutator/vitest-runner':
+        specifier: 10.1.1
+        version: 10.1.1(@stryker-mutator/core@10.1.1(@types/node@22.19.3))(vitest@5.0.2)
       '@testcontainers/postgresql':
         specifier: ^11.12.0
         version: 11.14.0
@@ -161,6 +167,9 @@ importers:
       '@wallpaperdb/coverage-tools':
         specifier: workspace:*
         version: link:../../packages/coverage-tools
+      '@wallpaperdb/mutation-testing':
+        specifier: workspace:*
+        version: link:../../packages/mutation-testing
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -288,12 +297,21 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.2
         version: 2.6.2
+      '@stryker-mutator/core':
+        specifier: 10.1.1
+        version: 10.1.1(@types/node@22.19.3)
+      '@stryker-mutator/vitest-runner':
+        specifier: 10.1.1
+        version: 10.1.1(@stryker-mutator/core@10.1.1(@types/node@22.19.3))(vitest@5.0.2)
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
       '@wallpaperdb/coverage-tools':
         specifier: workspace:*
         version: link:../../packages/coverage-tools
+      '@wallpaperdb/mutation-testing':
+        specifier: workspace:*
+        version: link:../../packages/mutation-testing
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -702,6 +720,12 @@ importers:
       '@effect/vitest':
         specifier: 4.0.0-rc.115
         version: 4.0.0-rc.115(effect@4.0.0-rc.115)(vitest@5.0.2)
+      '@stryker-mutator/core':
+        specifier: 10.1.1
+        version: 10.1.1(@types/node@22.19.3)
+      '@stryker-mutator/vitest-runner':
+        specifier: 10.1.1
+        version: 10.1.1(@stryker-mutator/core@10.1.1(@types/node@22.19.3))(vitest@5.0.2)
       '@testcontainers/postgresql':
         specifier: ^11.12.0
         version: 11.14.0
@@ -726,6 +750,9 @@ importers:
       '@wallpaperdb/coverage-tools':
         specifier: workspace:*
         version: link:../../packages/coverage-tools
+      '@wallpaperdb/mutation-testing':
+        specifier: workspace:*
+        version: link:../../packages/mutation-testing
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -853,6 +880,12 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.2
         version: 2.6.2
+      '@stryker-mutator/core':
+        specifier: 10.1.1
+        version: 10.1.1(@types/node@22.19.3)
+      '@stryker-mutator/vitest-runner':
+        specifier: 10.1.1
+        version: 10.1.1(@stryker-mutator/core@10.1.1(@types/node@22.19.3))(vitest@5.0.2)
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
@@ -862,6 +895,9 @@ importers:
       '@wallpaperdb/coverage-tools':
         specifier: workspace:*
         version: link:../../packages/coverage-tools
+      '@wallpaperdb/mutation-testing':
+        specifier: workspace:*
+        version: link:../../packages/mutation-testing
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -1158,12 +1194,21 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.2
         version: 2.6.2
+      '@stryker-mutator/core':
+        specifier: 10.1.1
+        version: 10.1.1(@types/node@22.19.3)
+      '@stryker-mutator/vitest-runner':
+        specifier: 10.1.1
+        version: 10.1.1(@stryker-mutator/core@10.1.1(@types/node@22.19.3))(vitest@5.0.2)
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
       '@wallpaperdb/coverage-tools':
         specifier: workspace:*
         version: link:../../packages/coverage-tools
+      '@wallpaperdb/mutation-testing':
+        specifier: workspace:*
+        version: link:../../packages/mutation-testing
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts
@@ -1288,6 +1333,12 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.2
         version: 2.6.2
+      '@stryker-mutator/core':
+        specifier: 10.1.1
+        version: 10.1.1(@types/node@22.19.3)
+      '@stryker-mutator/vitest-runner':
+        specifier: 10.1.1
+        version: 10.1.1(@stryker-mutator/core@10.1.1(@types/node@22.19.3))(vitest@5.0.2)
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.3
@@ -1297,6 +1348,9 @@ importers:
       '@wallpaperdb/coverage-tools':
         specifier: workspace:*
         version: link:../../packages/coverage-tools
+      '@wallpaperdb/mutation-testing':
+        specifier: workspace:*
+        version: link:../../packages/mutation-testing
       '@wallpaperdb/scripts':
         specifier: workspace:*
         version: link:../../scripts

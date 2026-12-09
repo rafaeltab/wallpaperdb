@@ -1,0 +1,16 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "lint": {
+      "dependsOn": ["^build", "lint:architecture", "//#lint"]
+    },
+    "lint:architecture": {
+      "dependsOn": [],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/check-architecture.ts"]
+    },
+    "test:unit": {
+      "dependsOn": ["build", "^build"],
+      "outputs": ["coverage/unit/**"]
+    }
+  }
+}

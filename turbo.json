@@ -78,6 +78,7 @@
                 "@wallpaperdb/crap-typescript-core#coverage",
                 "@wallpaperdb/events#coverage",
                 "@wallpaperdb/factory#coverage",
+                "@wallpaperdb/factory-capabilities#coverage",
                 "@wallpaperdb/factory-frontend#coverage",
                 "@wallpaperdb/factory-http-contract#coverage",
                 "@wallpaperdb/istanbul-lib-coverage#test:unit",

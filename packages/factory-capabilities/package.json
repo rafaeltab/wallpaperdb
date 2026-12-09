@@ -1,0 +1,79 @@
+{
+  "name": "@wallpaperdb/factory-capabilities",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Pure domain capabilities, contracts, and controlled capability test fixtures for Factory",
+  "exports": {
+    "./admission": {
+      "types": "./src/capabilities/admission/index.ts",
+      "workspace-source": "./src/capabilities/admission/index.ts",
+      "import": "./dist/src/capabilities/admission/index.js"
+    },
+    "./board": {
+      "types": "./src/capabilities/board/index.ts",
+      "workspace-source": "./src/capabilities/board/index.ts",
+      "import": "./dist/src/capabilities/board/index.js"
+    },
+    "./job": {
+      "types": "./src/capabilities/job/index.ts",
+      "workspace-source": "./src/capabilities/job/index.ts",
+      "import": "./dist/src/capabilities/job/index.js"
+    },
+    "./observe": {
+      "types": "./src/capabilities/observe/index.ts",
+      "workspace-source": "./src/capabilities/observe/index.ts",
+      "import": "./dist/src/capabilities/observe/index.js"
+    },
+    "./plan": {
+      "types": "./src/capabilities/plan/index.ts",
+      "workspace-source": "./src/capabilities/plan/index.ts",
+      "import": "./dist/src/capabilities/plan/index.js"
+    },
+    "./rebase": {
+      "types": "./src/capabilities/rebase/index.ts",
+      "workspace-source": "./src/capabilities/rebase/index.ts",
+      "import": "./dist/src/capabilities/rebase/index.js"
+    },
+    "./restack": {
+      "types": "./src/capabilities/restack/index.ts",
+      "workspace-source": "./src/capabilities/restack/index.ts",
+      "import": "./dist/src/capabilities/restack/index.js"
+    },
+    "./testing": {
+      "types": "./test/fixtures/index.ts",
+      "workspace-source": "./test/fixtures/index.ts",
+      "import": "./dist/test/fixtures/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "coverage": "wallpaperdb-coverage coverage/workspace coverage/unit/coverage-final.json",
+    "crap": "wallpaperdb-crap report",
+    "check-crap": "wallpaperdb-crap check",
+    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
+    "format": "biome format --write .",
+    "format:files": "biome format --write",
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings .",
+    "lint:architecture": "wallpaperdb-check-architecture packages/factory-capabilities",
+    "lint:fix": "biome lint --write .",
+    "test": "vitest run",
+    "test:unit": "vitest run --tags-filter=boundary/unit --coverage.reportsDirectory=coverage/unit",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "effect": "4.0.0-rc.115"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@types/node": "^22.10.2",
+    "@wallpaperdb/coverage-tools": "workspace:*",
+    "@wallpaperdb/scripts": "workspace:*",
+    "@wallpaperdb/vitest-config": "workspace:*",
+    "typescript": "^5.7.2",
+    "vitest": "5.0.2"
+  }
+}

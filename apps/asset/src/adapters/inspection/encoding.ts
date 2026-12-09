@@ -99,24 +99,135 @@ function pngSignals(bytes: Buffer): EncodingSignals {
 const sofMarkers = new Set([
   0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
 ]);
+const isoGainMapHeader = Buffer.from('urn:iso:std:iso:ts:21496:-1\0');
+const xmpStandardHeader = Buffer.from('http://ns.adobe.com/xap/1.0/\0');
+const xmpExtensionHeader = Buffer.from('http://ns.adobe.com/xmp/extension/\0');
+const gainMapNamespaces = [
+  'http://ns.adobe.com/hdr-gain-map/1.0/',
+  'http://ns.apple.com/HDRGainMap/1.0/',
+  'urn:com:apple:photo:2020:aux:hdrgainmap',
+];
+interface XmpFragment {
+  readonly length: number;
+  readonly offset: number;
+  readonly data: Buffer;
+}
+function isStandaloneJpegMarker(marker: number): boolean {
+  return marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7);
+}
+function normalizeNamespaceCharacters(value: string): string {
+  return value.replace(/&#(x[\da-fA-F]+|\d+);/g, (reference, digits: string) => {
+    const code = Number(digits.startsWith('x') ? `0${digits}` : digits);
+    return code < 128 ? String.fromCharCode(code) : reference;
+  });
+}
+function hasGainMapNamespace(payload: Buffer): boolean {
+  const declarations = payload
+    .toString('utf8')
+    .matchAll(/xmlns(?::[^ \t\r\n"'<>:=/]+)?\s*=\s*(['"])([^'"]*)\1/g);
+  for (const declaration of declarations) {
+    if (gainMapNamespaces.includes(normalizeNamespaceCharacters(declaration[2] ?? ''))) return true;
+  }
+  return false;
+}
+function hasGainMapXmpDeclaration(data: Buffer): boolean {
+  const isXmp =
+    data.subarray(0, xmpStandardHeader.length).equals(xmpStandardHeader) ||
+    data.subarray(0, xmpExtensionHeader.length).equals(xmpExtensionHeader);
+  return isXmp && hasGainMapNamespace(data);
+}
+function reconstructXmp(fragments: XmpFragment[]): Buffer | undefined {
+  fragments.sort((a, b) => a.offset - b.offset);
+  const length = fragments[0]?.length;
+  let offset = 0;
+  for (const fragment of fragments) {
+    if (fragment.length !== length || fragment.offset !== offset) return undefined;
+    offset += fragment.data.length;
+  }
+  if (offset !== length) return undefined;
+  return Buffer.concat(
+    fragments.map((fragment) => fragment.data),
+    offset
+  );
+}
+function hasExtendedGainMapDeclaration(payloads: Buffer[]): boolean {
+  const packets = new Map<string, XmpFragment[]>();
+  for (const payload of payloads) {
+    if (
+      payload.length <= xmpExtensionHeader.length + 40 ||
+      !payload.subarray(0, xmpExtensionHeader.length).equals(xmpExtensionHeader)
+    )
+      continue;
+    const guid = payload
+      .subarray(xmpExtensionHeader.length, xmpExtensionHeader.length + 32)
+      .toString('hex');
+    const fragments = packets.get(guid) ?? [];
+    fragments.push({
+      length: payload.readUInt32BE(xmpExtensionHeader.length + 32),
+      offset: payload.readUInt32BE(xmpExtensionHeader.length + 36),
+      data: payload.subarray(xmpExtensionHeader.length + 40),
+    });
+    packets.set(guid, fragments);
+  }
+  for (const fragments of packets.values()) {
+    const packet = reconstructXmp(fragments);
+    if (packet && hasGainMapNamespace(packet)) return true;
+  }
+  return false;
+}
+function jpegApp2HasGainMap(data: Buffer): boolean {
+  return (
+    data.subarray(0, 4).equals(Buffer.from('MPF\0')) ||
+    data.subarray(0, isoGainMapHeader.length).equals(isoGainMapHeader)
+  );
+}
 function jpegSegmentHasGainMap(marker: number, data: Buffer): boolean {
-  if (marker === 0xe2) return data.toString('ascii', 0, 4) === 'MPF\0';
-  return marker === 0xe1 && data.includes('hdrgm');
+  if (marker === 0xe2) return jpegApp2HasGainMap(data);
+  return marker === 0xe1 && hasGainMapXmpDeclaration(data);
+}
+function nextJpegMarker(bytes: Buffer, offset: number): { marker: number; next: number } | null {
+  if (offset >= bytes.length || bytes.readUInt8(offset) !== 0xff) return null;
+  let cursor = offset + 1;
+  while (cursor < bytes.length && bytes.readUInt8(cursor) === 0xff) cursor++;
+  if (cursor >= bytes.length) return null;
+  return { marker: bytes.readUInt8(cursor), next: cursor + 1 };
+}
+function nextJpegSegment(
+  bytes: Buffer,
+  start: number
+): { marker: number; data: Buffer; next: number } | null {
+  for (let offset = start; offset < bytes.length; ) {
+    const found = nextJpegMarker(bytes, offset);
+    if (!found || found.marker === 0xda || found.marker === 0xd9) return null;
+    if (isStandaloneJpegMarker(found.marker)) {
+      offset = found.next;
+      continue;
+    }
+    if (found.next + 2 > bytes.length) return null;
+    const length = bytes.readUInt16BE(found.next);
+    if (length < 2) return null;
+    return {
+      marker: found.marker,
+      data: bytes.subarray(found.next + 2, found.next + length),
+      next: found.next + length,
+    };
+  }
+  return null;
 }
 function jpegSignals(bytes: Buffer): EncodingSignals {
   let bits: number | null = null,
     gainMap = false;
-  for (let offset = 2; offset + 4 <= bytes.length; ) {
-    if (bytes.readUInt8(offset) !== 0xff) break;
-    const marker = bytes.readUInt8(offset + 1);
-    if (marker === 0xda || marker === 0xd9) break;
-    const length = bytes.readUInt16BE(offset + 2);
-    const data = bytes.subarray(offset + 4, offset + 2 + length);
-    if (sofMarkers.has(marker) && data.length >= 1) bits = data.readUInt8(0);
-    if (jpegSegmentHasGainMap(marker, data)) gainMap = true;
-    offset += 2 + length;
+  const xmpPayloads: Buffer[] = [];
+  for (let offset = 2; ; ) {
+    const segment = nextJpegSegment(bytes, offset);
+    if (!segment) break;
+    if (sofMarkers.has(segment.marker) && segment.data.length >= 1)
+      bits = segment.data.readUInt8(0);
+    if (jpegSegmentHasGainMap(segment.marker, segment.data)) gainMap = true;
+    if (segment.marker === 0xe1) xmpPayloads.push(segment.data);
+    offset = segment.next;
   }
-  return { bits, hdr: false, gainMap };
+  return { bits, hdr: false, gainMap: gainMap || hasExtendedGainMapDeclaration(xmpPayloads) };
 }
 /** Reads container headers only; decoding and pixel facts are separate. */
 export function encodingSignals(format: 'jpg' | 'png' | 'webp', bytes: Buffer): EncodingSignals {

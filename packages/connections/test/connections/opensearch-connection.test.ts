@@ -103,12 +103,17 @@ it(
 
     const search = Fastify({ https: createSelfSignedCertificate(), forceCloseConnections: true });
     onTestFinished(() => search.close());
-    search.head("/", (_request, reply) => reply.code(200).send());
+    let pings = 0;
+    search.head("/", (_request, reply) => {
+      pings++;
+      return reply.code(200).send();
+    });
     const opensearchUrl = await search.listen({ host: "127.0.0.1", port: 0 });
     const connection = new OpenSearchConnection({ opensearchUrl }, { retries: 1, retryDelay: 0 });
     onTestFinished(() => connection.close());
 
-    await expect(connection.initialize()).rejects.toThrow();
+    await expect(connection.initialize()).rejects.toThrow(/self-signed certificate/i);
+    expect(pings).toBe(0);
     expect(connection.isInitialized()).toBe(false);
   }
 );

@@ -6,7 +6,7 @@ import {
 import type { ProjectionInput } from '../../capabilities/catalog/index.js';
 import { inputAttributes } from './telemetry.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { Clock, Effect, Exit, Schema } from 'effect';
+import { Clock, Data, Effect, Exit, Schema } from 'effect';
 import {
   DiscardPolicy,
   RetentionPolicy,
@@ -16,6 +16,10 @@ import {
   type StreamConfig,
 } from 'nats';
 import { broker, BrokerFailure, type NatsBroker } from './broker.js';
+
+class QuarantineProtocolError extends Data.TaggedError('QuarantineProtocolError')<{
+  readonly message: string;
+}> {}
 
 // Keep the stream, subject and record identities for retained quarantine and replay.
 const stream = 'MEDIA_QUARANTINE';
@@ -62,9 +66,10 @@ export const ensureQuarantine = Effect.fn('asset.quarantine.initialize')(functio
     return yield* Effect.fail(
       new BrokerFailure({
         operation: 'configure-quarantine',
-        cause: new Error(
-          'Quarantine requires file storage, limits retention, discard-new, at most 1 GiB, and exactly 30 days, and no per-subject eviction; migrate existing streams explicitly'
-        ),
+        cause: new QuarantineProtocolError({
+          message:
+            'Quarantine requires file storage, limits retention, discard-new, at most 1 GiB, and exactly 30 days, and no per-subject eviction; migrate existing streams explicitly',
+        }),
       })
     ).pipe(
       Effect.tapError((error) =>
@@ -106,7 +111,9 @@ const publish = Effect.fn('asset.quarantine.store')(function* (
   return yield* Effect.fail(
     new BrokerFailure({
       operation: 'quarantine-recovery',
-      cause: new Error('Quarantine references could not be repaired within three publications'),
+      cause: new QuarantineProtocolError({
+        message: 'Quarantine references could not be repaired within three publications',
+      }),
     })
   ).pipe(
     Effect.tapError((error) =>

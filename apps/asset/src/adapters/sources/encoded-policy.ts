@@ -1,5 +1,9 @@
 import { crc32 } from 'node:zlib';
 
+class EncodedPolicyError extends Error {
+  readonly _tag = 'EncodedPolicyError';
+}
+
 /** Container declarations matter even when a decoder exposes only an SDR primary. */
 export function checkEncodedPolicy(bytes: Buffer, picture: boolean): void {
   if (bytes[0] === 0xff && bytes[1] === 0xd8) {
@@ -20,11 +24,11 @@ export function checkEncodedPolicy(bytes: Buffer, picture: boolean): void {
 }
 
 function invalid(): never {
-  throw new Error('invalid-image');
+  throw new EncodedPolicyError('invalid-image');
 }
 
 function unsupported(): never {
-  throw new Error('unsupported-source-model');
+  throw new EncodedPolicyError('unsupported-source-model');
 }
 
 function isStandaloneJpegMarker(marker: number | undefined): boolean {
@@ -114,7 +118,7 @@ function checkWebpControlChunk(bytes: Buffer, kind: string, payload: number, siz
       bytes[payload + 2] !== 0 ||
       bytes[payload + 3] !== 0)
   )
-    throw new Error('noncanonical-picture');
+    throw new EncodedPolicyError('noncanonical-picture');
   if (kind === 'ANIM' && size !== 6) invalid();
 }
 
@@ -131,7 +135,7 @@ function checkWebpPolicy(bytes: Buffer): void {
       const allowed = frame
         ? ['VP8 ', 'VP8L', 'ALPH']
         : ['VP8X', 'VP8 ', 'VP8L', 'ALPH', 'ANIM', 'ANMF'];
-      if (!allowed.includes(kind)) throw new Error('noncanonical-picture');
+      if (!allowed.includes(kind)) throw new EncodedPolicyError('noncanonical-picture');
       checkWebpControlChunk(bytes, kind, payload, size);
       if (kind === 'ANMF') {
         if (size < 16 || (bytes.readUInt8(payload + 15) & ~3) !== 0) invalid();

@@ -3,8 +3,11 @@ import { AssetCommandResultSchema } from '@wallpaperdb/events/schemas';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, lte, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
+class LifecyclePersistenceError extends Data.TaggedError('LifecyclePersistenceError')<{
+  readonly message: string;
+}> {}
 import {
   LifecycleFailure,
   LifecycleStore,
@@ -70,7 +73,7 @@ async function connection<A>(
   try {
     if (deadline.aborted) {
       abort();
-      throw new Error('Lifecycle operation cancelled');
+      throw new LifecyclePersistenceError({ message: 'Lifecycle operation cancelled' });
     }
     return await run(drizzle(client));
   } finally {
@@ -127,7 +130,7 @@ async function deleteAsset(
 
   const retentionMs = decision.evidenceRetentionMsByType[asset.assetType];
   if (!Number.isSafeInteger(retentionMs) || retentionMs === undefined || retentionMs < 0)
-    throw new Error('Missing Asset deletion retention policy');
+    throw new LifecyclePersistenceError({ message: 'Missing Asset deletion retention policy' });
   const deletedAt = new Date();
   const evidenceExpiresAt = new Date(deletedAt.getTime() + retentionMs);
   await persistAssetDeletion(tx, asset, deletedAt, evidenceExpiresAt, input.context);
@@ -214,7 +217,8 @@ async function accept(db: ReturnType<typeof drizzle>, input: Acceptance) {
       .from(assetConfiguration)
       .where(eq(assetConfiguration.id, 1))
       .for('share');
-    if (active?.revision !== input.revision) throw new Error('Inactive Asset configuration');
+    if (active?.revision !== input.revision)
+      throw new LifecyclePersistenceError({ message: 'Inactive Asset configuration' });
     await tx.execute(
       sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([input.applicationId, input.correlation.commandId])}, 0))`
     );
@@ -321,7 +325,9 @@ export function initializeLifecycle(databaseUrl: string, revision: string) {
               .where(eq(assetConfiguration.id, 1))
               .for('share');
             if (active?.revision !== revision)
-              throw new Error('Explicitly activate the new Asset configuration before startup');
+              throw new LifecyclePersistenceError({
+                message: 'Explicitly activate the new Asset configuration before startup',
+              });
           })
         )
       );
@@ -340,7 +346,9 @@ export function lifecyclePostgresLayer(options: PostgresOptions) {
           .from(assetConfiguration)
           .where(eq(assetConfiguration.id, 1));
         if (active?.revision !== options.revision)
-          throw new Error('Activate the selected Asset configuration before startup');
+          throw new LifecyclePersistenceError({
+            message: 'Activate the selected Asset configuration before startup',
+          });
       });
       const store: LifecycleStorePort = {
         accept: (input) => run('accept-command', (db) => accept(db, input)),

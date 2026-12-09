@@ -4,6 +4,7 @@ import {
   type RenditionRequest,
   type RenditionRequestNormalization,
 } from './contract.js';
+import * as messages from './messages.js';
 
 const {
   format: formats,
@@ -33,7 +34,7 @@ function invalid(reason: string): never {
   throw new Invalid(reason);
 }
 function text(name: string, value: unknown): string {
-  if (typeof value !== 'string') invalid(`${name} must be a single text value`);
+  if (typeof value !== 'string') invalid(messages.notSingleText(name));
   return value;
 }
 function oneOf<const T extends readonly string[]>(
@@ -42,7 +43,7 @@ function oneOf<const T extends readonly string[]>(
   allowed: T
 ): T[number] {
   const selected = allowed.find((candidate) => candidate === text(name, value));
-  if (selected === undefined) invalid(`${name} is not supported`);
+  if (selected === undefined) invalid(messages.notSupported(name));
   return selected;
 }
 function positiveInteger(name: string, value: unknown): number {
@@ -52,7 +53,7 @@ function positiveInteger(name: string, value: unknown): number {
       : /^[1-9][0-9]*$/.test(text(name, value))
         ? Number(value)
         : Number.NaN;
-  if (!Number.isSafeInteger(parsed) || parsed < 1) invalid(`${name} must be a positive integer`);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) invalid(messages.notPositiveInteger(name));
   return parsed;
 }
 function dimension(name: string, value: unknown): RenditionRequest['width'] {
@@ -64,12 +65,11 @@ function color(name: string, value: unknown): RenditionColor {
   if (hex) return `#${hex[1]?.toLowerCase()}`;
   const rgb = /^rgb\(([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3})\)$/.exec(input);
   const channels = rgb?.slice(1).map(Number);
-  if (!channels || channels.some((channel) => channel > 255))
-    invalid(`${name} must be #rrggbb or rgb(r,g,b)`);
+  if (!channels || channels.some((channel) => channel > 255)) invalid(messages.notColor(name));
   return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
 }
 function alias(input: Readonly<Record<string, unknown>>, short: string, long: string) {
-  if (short in input && long in input) invalid(`Use either ${short} or ${long}`);
+  if (short in input && long in input) invalid(messages.conflictingAliases(short, long));
   return short in input
     ? dimension(short, input[short])
     : long in input
@@ -86,8 +86,8 @@ function optional<T>(
 
 function rejectUnknownOrRepeated(input: Readonly<Record<string, unknown>>) {
   for (const [name, value] of Object.entries(input)) {
-    if (!selectorNames.has(name)) invalid(`${name} is not a Rendition selector`);
-    if (Array.isArray(value)) invalid(`${name} is repeated`);
+    if (!selectorNames.has(name)) invalid(messages.unknownSelector(name));
+    if (Array.isArray(value)) invalid(messages.repeatedSelector(name));
   }
 }
 function choice<const T extends readonly string[]>(
@@ -105,14 +105,14 @@ function framing(
     value === 'transparent' ? value : color('padding', value)
   );
   if (fit === 'contain') return { fit, padding: padding ?? '#000000' };
-  if (padding !== undefined) invalid('padding requires fit=contain');
+  if (padding !== undefined) invalid(messages.paddingRequiresContain);
   return fit ? { fit } : {};
 }
 function depth(value: unknown): RenditionRequest['depth'] {
   if (value === 'preserve' || value === 'inherit') return value;
   return (
     depths.find((candidate) => candidate === positiveInteger('depth', value)) ??
-    invalid('depth is not supported')
+    invalid(messages.notSupported('depth'))
   );
 }
 function transparency(value: unknown): RenditionRequest['transparency'] {

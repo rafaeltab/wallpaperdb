@@ -93,7 +93,15 @@
             "cache": false
         },
         "//#format:check": {
-            "cache": false
+            "cache": true,
+            "inputs": [
+                "test/integration/*.ts",
+                "vitest*.ts",
+                "tsconfig.tooling.json",
+                "biome.json",
+                "package.json"
+            ],
+            "outputs": []
         },
         "start": {
             "cache": false,
@@ -183,7 +191,12 @@
             "cache": false
         },
         "format:check": {
-            "cache": false
+            "cache": true,
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "$TURBO_ROOT$/biome.json"
+            ],
+            "outputs": []
         },
         "check": {
             "cache": false

@@ -1006,3 +1006,256 @@ test(
 		expect(result.stderr).toContain("Usage: make check-crap");
 	},
 );
+
+function formatCheckFixture(t: TestContext & object) {
+	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-format-cache-"));
+	t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+	copyFileSync("turbo.json", join(directory, "turbo.json"));
+	writeFileSync(join(directory, ".gitignore"), ".turbo\n");
+	writeFileSync(
+		join(directory, "pnpm-workspace.yaml"),
+		"packages:\n  - packages/*\n",
+	);
+	writeFileSync(
+		join(directory, "pnpm-lock.yaml"),
+		"lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies: {}\n",
+	);
+	writeFileSync(
+		join(directory, "biome.json"),
+		JSON.stringify({
+			formatter: { indentStyle: "tab" },
+		}),
+	);
+	writeFileSync(
+		join(directory, "package.json"),
+		JSON.stringify({
+			name: "@wallpaperdb/root",
+			private: true,
+			packageManager: "pnpm@10.18.3",
+			scripts: {
+				format:
+					"biome format --write test/integration/*.ts vitest*.ts tsconfig.tooling.json",
+				"format:check":
+					"biome format test/integration/*.ts vitest*.ts tsconfig.tooling.json",
+			},
+		}),
+	);
+	writeFileSync(
+		join(directory, "tsconfig.tooling.json"),
+		'{\n\t"files": []\n}\n',
+	);
+	writeFileSync(join(directory, "vitest.config.ts"), "export default {};\n");
+	mkdirSync(join(directory, "test/integration"), { recursive: true });
+	writeFileSync(
+		join(directory, "test/integration/sample.ts"),
+		"export const sample = 1;\n",
+	);
+	for (const pkg of ["alpha", "beta"]) {
+		const pkgDir = join(directory, "packages", pkg);
+		mkdirSync(join(pkgDir, "src"), { recursive: true });
+		writeFileSync(
+			join(pkgDir, "package.json"),
+			`${JSON.stringify(
+				{
+					name: `@wallpaperdb/${pkg}`,
+					private: true,
+					scripts: {
+						format: "biome format --write .",
+						"format:check": "biome format .",
+					},
+				},
+				null,
+				"\t",
+			)}\n`,
+		);
+		writeFileSync(
+			join(pkgDir, "src/index.ts"),
+			`export const ${pkg} = "${pkg}";\n`,
+		);
+	}
+	return directory;
+}
+
+function runFixtureTurbo(directory: string, ...args: string[]) {
+	const binDir = join(process.cwd(), "node_modules/.bin");
+	return spawnSync(join(binDir, "turbo"), args, {
+		cwd: directory,
+		encoding: "utf8",
+		env: {
+			...env,
+			PATH: `${binDir}:${env.PATH ?? ""}`,
+		},
+	});
+}
+
+test(
+	"format:check tasks are cacheable with explicit inputs while mutating format tasks stay uncached",
+	serviceCompositionTests,
+	() => {
+		const plan = (workspace: string) => {
+			const packageName =
+				workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
+			const result = spawnSync(
+				"make",
+				[
+					"--no-print-directory",
+					"format",
+					`PACKAGE=${workspace}`,
+					`TURBO_FLAGS=format:check --filter=${packageName} --dry=json`,
+				],
+				{ encoding: "utf8", env },
+			);
+			expect(result.status, result.stderr).toBe(0);
+			return JSON.parse(result.stdout).tasks as Array<{
+				taskId: string;
+				dependencies: string[];
+				inputs: Record<string, string>;
+				resolvedTaskDefinition: { cache: boolean; outputs: string[] };
+			}>;
+		};
+
+		const rootTasks = plan("root");
+		const rootFormatCheck = rootTasks.find(
+			(task) => task.taskId === "//#format:check",
+		);
+		const rootFormat = rootTasks.find((task) => task.taskId === "//#format");
+		assert.ok(rootFormatCheck, "root must plan //#format:check");
+		assert.ok(rootFormat, "root must plan //#format");
+		expect(rootFormatCheck.resolvedTaskDefinition.cache).toBe(true);
+		expect(rootFormatCheck.resolvedTaskDefinition.outputs).toStrictEqual([]);
+		expect(rootFormatCheck.dependencies).toStrictEqual([]);
+		for (const input of [
+			"biome.json",
+			"package.json",
+			"tsconfig.tooling.json",
+			"vitest.config.ts",
+			"vitest.integration.config.ts",
+		]) {
+			expect(
+				Object.hasOwn(rootFormatCheck.inputs, input),
+				`${input} must invalidate //#format:check`,
+			).toBeTruthy();
+		}
+		expect(
+			Object.keys(rootFormatCheck.inputs).some(
+				(input) =>
+					input.startsWith("test/integration/") && input.endsWith(".ts"),
+			),
+			"test/integration/*.ts must invalidate //#format:check",
+		).toBeTruthy();
+		expect(rootFormat.resolvedTaskDefinition.cache).toBe(false);
+
+		for (const [workspace, rootBiomeInput] of [
+			["web", "../../biome.json"],
+			["istanbul-lib-coverage", "../../biome.json"],
+			["scripts", "../biome.json"],
+		] as const) {
+			const tasks = plan(workspace);
+			const formatCheck = tasks.find(
+				(task) => task.taskId === `@wallpaperdb/${workspace}#format:check`,
+			);
+			const format = tasks.find(
+				(task) => task.taskId === `@wallpaperdb/${workspace}#format`,
+			);
+			assert.ok(formatCheck, `${workspace} must plan format:check`);
+			assert.ok(format, `${workspace} must plan format`);
+			expect(formatCheck.resolvedTaskDefinition.cache).toBe(true);
+			expect(formatCheck.resolvedTaskDefinition.outputs).toStrictEqual([]);
+			expect(formatCheck.dependencies).toStrictEqual([]);
+			expect(
+				Object.hasOwn(formatCheck.inputs, rootBiomeInput),
+				`root biome.json (${rootBiomeInput}) must invalidate ${workspace}#format:check`,
+			).toBeTruthy();
+			expect(format.resolvedTaskDefinition.cache).toBe(false);
+		}
+	},
+);
+
+test(
+	"format:check cache hashes isolate workspace edits and invalidate on root biome.json edits",
+	serviceCompositionTests,
+	(t) => {
+		const directory = formatCheckFixture(t);
+		const hashes = () => {
+			const result = runFixtureTurbo(
+				directory,
+				"run",
+				"format:check",
+				"--dry=json",
+			);
+			expect(result.status, result.stderr).toBe(0);
+			const tasks = JSON.parse(result.stdout).tasks as Array<{
+				taskId: string;
+				hash: string;
+			}>;
+			return new Map(tasks.map((task) => [task.taskId, task.hash]));
+		};
+
+		const initial = hashes();
+		for (const taskId of [
+			"//#format:check",
+			"@wallpaperdb/alpha#format:check",
+			"@wallpaperdb/beta#format:check",
+		]) {
+			expect(initial.has(taskId), `${taskId} must be planned`).toBeTruthy();
+		}
+
+		writeFileSync(
+			join(directory, "packages/alpha/src/index.ts"),
+			'export const alpha = "updated";\n',
+		);
+		const afterAlphaEdit = hashes();
+		expect(afterAlphaEdit.get("@wallpaperdb/alpha#format:check")).not.toBe(
+			initial.get("@wallpaperdb/alpha#format:check"),
+		);
+		expect(afterAlphaEdit.get("@wallpaperdb/beta#format:check")).toBe(
+			initial.get("@wallpaperdb/beta#format:check"),
+		);
+		expect(afterAlphaEdit.get("//#format:check")).toBe(
+			initial.get("//#format:check"),
+		);
+
+		writeFileSync(
+			join(directory, "biome.json"),
+			JSON.stringify({
+				formatter: { indentStyle: "space", indentWidth: 2 },
+			}),
+		);
+		const afterBiomeEdit = hashes();
+		expect(afterBiomeEdit.get("@wallpaperdb/alpha#format:check")).not.toBe(
+			afterAlphaEdit.get("@wallpaperdb/alpha#format:check"),
+		);
+		expect(afterBiomeEdit.get("@wallpaperdb/beta#format:check")).not.toBe(
+			afterAlphaEdit.get("@wallpaperdb/beta#format:check"),
+		);
+		expect(afterBiomeEdit.get("//#format:check")).not.toBe(
+			afterAlphaEdit.get("//#format:check"),
+		);
+	},
+);
+
+test(
+	"format:check hits cache when unchanged, fails on misformatted files, and re-caches after restore",
+	serviceCompositionTests,
+	(t) => {
+		const directory = formatCheckFixture(t);
+
+		const first = runFixtureTurbo(directory, "run", "format:check");
+		expect(first.status, first.stdout + first.stderr).toBe(0);
+		expect(first.stdout).toContain("0 cached, 3 total");
+
+		const second = runFixtureTurbo(directory, "run", "format:check");
+		expect(second.status, second.stdout + second.stderr).toBe(0);
+		expect(second.stdout).toContain("3 cached, 3 total");
+
+		const alphaFile = join(directory, "packages/alpha/src/index.ts");
+		writeFileSync(alphaFile, 'export const alpha="misformatted"\n');
+		const failed = runFixtureTurbo(directory, "run", "format:check");
+		expect(failed.status, failed.stdout + failed.stderr).not.toBe(0);
+
+		writeFileSync(alphaFile, 'export const alpha = "alpha";\n');
+		const restored = runFixtureTurbo(directory, "run", "format:check");
+		expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+		expect(restored.stdout).toContain("3 cached, 3 total");
+	},
+);

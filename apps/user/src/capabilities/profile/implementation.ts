@@ -1,5 +1,5 @@
 import { validateProfileMarkdown } from '@wallpaperdb/profile-markdown';
-import { Clock, Effect, Layer, Random } from 'effect';
+import { Clock, Data, Effect, Layer, Random } from 'effect';
 import type {
   OwnerProfile,
   ExternalIdentity,
@@ -13,6 +13,10 @@ import type {
   RejectionReason,
 } from './contract.js';
 import { Identities, ProfileStore, Profiles, ProfileUnavailable } from './contract.js';
+
+class HandleClaimExhaustedError extends Data.TaggedError('HandleClaimExhaustedError')<{
+  readonly message: string;
+}> {}
 
 const reserved = new Set([
   'admin',
@@ -430,7 +434,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
           return yield* Effect.fail(
             new ProfileUnavailable({
               operation: 'claim-initial-handle',
-              cause: new Error('Handle attempts exhausted'),
+              cause: new HandleClaimExhaustedError({ message: 'Handle attempts exhausted' }),
             })
           );
         }),

@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { GetObjectCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
-import { Clock, Context, Effect, Layer, Metric, Semaphore } from 'effect';
+import { Clock, Context, Data, Effect, Layer, Metric, Semaphore } from 'effect';
 import { resolveOriginalAsset, resolveVariantAsset } from '@wallpaperdb/core/assets';
 import { encodeImage, inspectImage } from './process.js';
 import { storeVariant } from './storage.js';
@@ -12,6 +12,10 @@ import {
   type GeneratedVariant,
   type ResolutionPreset,
 } from '../../capabilities/generation/index.js';
+
+class VariantImageError extends Data.TaggedError('VariantImageError')<{
+  readonly message: string;
+}> {}
 
 export interface ImageConfig {
   readonly endpoint: string;
@@ -63,7 +67,7 @@ class StoredVariantImages implements VariantImages {
       'owner' in storage
         ? yield* request('resolve-original', async () => {
             if (storage.id !== input.wallpaperId)
-              throw new Error('Original reference identity mismatch');
+              throw new VariantImageError({ message: 'Original reference identity mismatch' });
             return resolveOriginalAsset(storage, input.mimeType, this.config.bucket);
           })
         : storage;
@@ -73,27 +77,29 @@ class StoredVariantImages implements VariantImages {
         { abortSignal }
       );
       if (!(response.Body instanceof Readable))
-        throw new Error('Object storage returned no readable image');
+        throw new VariantImageError({ message: 'Object storage returned no readable image' });
       const body = response.Body;
       const cancel = () => {
-        body.destroy(new Error('Image read interrupted'));
+        body.destroy(new VariantImageError({ message: 'Image read interrupted' }));
       };
       abortSignal.addEventListener('abort', cancel, { once: true });
       try {
         abortSignal.throwIfAborted();
         if (response.ContentLength !== undefined && response.ContentLength > maxImageBytes) {
-          throw new Error('Stored image exceeds 50 MiB');
+          throw new VariantImageError({ message: 'Stored image exceeds 50 MiB' });
         }
         let totalBytes = 0;
         const chunks: Buffer[] = [];
         for await (const chunk of body) {
           if (typeof chunk !== 'string' && !(chunk instanceof Uint8Array)) {
-            throw new Error('Object storage returned invalid image bytes');
+            throw new VariantImageError({
+              message: 'Object storage returned invalid image bytes',
+            });
           }
           const chunkBytes =
             typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength;
           if (chunkBytes > maxImageBytes - totalBytes) {
-            throw new Error('Stored image exceeds 50 MiB');
+            throw new VariantImageError({ message: 'Stored image exceeds 50 MiB' });
           }
           totalBytes += chunkBytes;
           chunks.push(Buffer.from(chunk));
@@ -125,7 +131,7 @@ class StoredVariantImages implements VariantImages {
             Effect.fail(
               new GenerationUnavailable({
                 operation: 'inspect-image',
-                cause: new Error('Image inspection exceeded 100 seconds'),
+                cause: new VariantImageError({ message: 'Image inspection exceeded 100 seconds' }),
               })
             ),
         })
@@ -148,7 +154,7 @@ class StoredVariantImages implements VariantImages {
             return yield* Effect.fail(
               new GenerationUnavailable({
                 operation: 'encode-image',
-                cause: new Error('Unsupported image format'),
+                cause: new VariantImageError({ message: 'Unsupported image format' }),
               })
             ).pipe(
               Effect.tapError((error) =>
@@ -216,7 +222,9 @@ class StoredVariantImages implements VariantImages {
             Effect.fail(
               new GenerationUnavailable({
                 operation: 'generate-image',
-                cause: new Error('Variant generation exceeded 100 seconds'),
+                cause: new VariantImageError({
+                  message: 'Variant generation exceeded 100 seconds',
+                }),
               })
             ).pipe(
               Effect.tapError((error) =>

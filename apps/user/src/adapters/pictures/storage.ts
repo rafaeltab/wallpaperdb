@@ -8,8 +8,14 @@ import { eq } from 'drizzle-orm';
 import { profilePictureAssets } from '../../db/schema.js';
 import { Database, databaseDiagnostic } from '../database/index.js';
 import { recordDependencyHealth } from '../observations/index.js';
-import { Effect, Layer } from 'effect';
+import { Data, Effect, Layer } from 'effect';
 import { PictureObjects, PictureUnavailable } from '../../capabilities/pictures/index.js';
+
+class PictureStorageConfigurationError extends Data.TaggedError(
+  'PictureStorageConfigurationError'
+)<{
+  readonly message: string;
+}> {}
 
 export interface PictureStorageConfig {
   readonly endpoint?: string;
@@ -43,7 +49,10 @@ export function pictureStorageLayer(
       const request = (operation: string, command: PutObjectCommand | DeleteObjectCommand) =>
         Effect.tryPromise({
           try: async (signal) => {
-            if (!client) throw new Error('Picture storage is not configured');
+            if (!client)
+              throw new PictureStorageConfigurationError({
+                message: 'Picture storage is not configured',
+              });
             const abortSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
             await client.send(command, { abortSignal });
           },

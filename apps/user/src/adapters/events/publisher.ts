@@ -3,12 +3,16 @@ import { resolveProfilePictureAsset } from '@wallpaperdb/core/assets';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
 import { eq } from 'drizzle-orm';
-import { Clock, Effect, Exit, Layer, Metric } from 'effect';
+import { Clock, Data, Effect, Exit, Layer, Metric } from 'effect';
 import { headers } from 'nats';
 import { outboxEvents } from '../../db/schema.js';
 import { MaintenanceFailure, ProfileEvents } from '../../capabilities/maintenance/index.js';
 import { Database, databaseDiagnostic } from '../database/index.js';
 import { broker, EventsBroker } from './broker.js';
+
+class ProfileEventEncodingError extends Data.TaggedError('ProfileEventEncodingError')<{
+  readonly message: string;
+}> {}
 
 export interface ProfilePublisherOptions {
   readonly pictureBucket: string;
@@ -65,7 +69,9 @@ export const eventPublisherLayer = (options: ProfilePublisherOptions) =>
             return yield* Effect.fail(
               new MaintenanceFailure({
                 operation: 'decode-event',
-                cause: new Error('Invalid recorded Profile event'),
+                cause: new ProfileEventEncodingError({
+                  message: 'Invalid recorded Profile event',
+                }),
               })
             ).pipe(
               Effect.tapError((failure) =>
@@ -95,7 +101,9 @@ export const eventPublisherLayer = (options: ProfilePublisherOptions) =>
                   'storageBucket' in asset &&
                   (asset.storageBucket !== location.bucket || asset.storageKey !== location.key)
                 )
-                  throw new Error('Picture asset does not match its recorded storage location');
+                  throw new ProfileEventEncodingError({
+                    message: 'Picture asset does not match its recorded storage location',
+                  });
               },
               catch: (cause) =>
                 new MaintenanceFailure({ operation: 'validate-picture-asset', cause }),

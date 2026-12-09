@@ -408,15 +408,18 @@ describe('admission transitions', capabilityTests, () => {
       yield* admission.admit('b', { _tag: 'Valid', cost: 10 });
       sharedQuota = 'saturated';
       yield* admission.admit('a', { _tag: 'Valid', cost: 10 });
-      // A saturated shared quota answered, but it is not a recovery.
-      expect(telemetry.events).toEqual([
-        { _tag: 'Fallback', reason: 'unavailable' },
-        { _tag: 'Charged', points: 60, mode: 'local' },
-        { _tag: 'Fallback', reason: 'command_failure' },
-        { _tag: 'Denied', mode: 'local' },
-        { _tag: 'Fallback', reason: 'disabled' },
-        { _tag: 'LocalStateSaturated' },
-      ]);
+      // A saturated shared quota answered, but it is not a recovery. The port states no order.
+      expect(telemetry.events).toHaveLength(6);
+      expect(telemetry.events).toEqual(
+        expect.arrayContaining([
+          { _tag: 'Fallback', reason: 'unavailable' },
+          { _tag: 'Charged', points: 60, mode: 'local' },
+          { _tag: 'Fallback', reason: 'command_failure' },
+          { _tag: 'Denied', mode: 'local' },
+          { _tag: 'Fallback', reason: 'disabled' },
+          { _tag: 'LocalStateSaturated' },
+        ])
+      );
       sharedQuota = 'available';
       yield* admission.admit('a', { _tag: 'Valid', cost: 10 });
       // The request that recovers records its charge and the recovery in no stated order.

@@ -4,6 +4,7 @@ import {
   Cause,
   Clock,
   Context,
+  Data,
   Effect,
   Exit,
   Fiber,
@@ -18,6 +19,10 @@ import { Maintenance, MaintenanceFailure } from '../../capabilities/maintenance/
 import { broker, EventsBroker, type EventsOptions } from './broker.js';
 import { translateOwnership } from './translation.js';
 import { ensureQuarantine, quarantine } from './quarantine.js';
+
+class LegacyConsumerRecoveryError extends Data.TaggedError('LegacyConsumerRecoveryError')<{
+  readonly message: string;
+}> {}
 
 export interface ConsumerHealth {
   check(): Effect.Effect<boolean>;
@@ -173,9 +178,9 @@ function ownershipSubscription(
           return Effect.fail(
             new MaintenanceFailure({
               operation: 'legacy-consumer-recovery',
-              cause: new Error(
-                `Recreate ${options.stream}/${durable} from sequence ${existing.ack_floor.stream_seq + 1} after stopping replicas; legacy deliveries may have exhausted their limit`
-              ),
+              cause: new LegacyConsumerRecoveryError({
+                message: `Recreate ${options.stream}/${durable} from sequence ${existing.ack_floor.stream_seq + 1} after stopping replicas; legacy deliveries may have exhausted their limit`,
+              }),
             })
           );
         return broker('update-ownership-consumer', () =>

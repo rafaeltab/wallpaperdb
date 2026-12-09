@@ -5,11 +5,15 @@ import {
   type HeadObjectCommandOutput,
   type S3Client,
 } from '@aws-sdk/client-s3';
-import { Effect, Schema } from 'effect';
+import { Data, Effect, Schema } from 'effect';
 import {
   GenerationUnavailable,
   type GeneratedVariant,
 } from '../../capabilities/generation/index.js';
+
+class VariantStorageMetadataError extends Data.TaggedError('VariantStorageMetadataError')<{
+  readonly message: string;
+}> {}
 
 const preconditionFailed = Schema.is(
   Schema.Struct({
@@ -38,18 +42,24 @@ function storedContentLength(
     length > 64 * 1024 * 1024 ||
     stored.ContentType !== format
   ) {
-    throw new Error('Existing variant has invalid size or content type');
+    throw new VariantStorageMetadataError({
+      message: 'Existing variant has invalid size or content type',
+    });
   }
   return length;
 }
 
 function parseStoredDimension(value: string | undefined, maximum: number): number {
   if (value === undefined || !/^[1-9]\d*$/.test(value)) {
-    throw new Error('Existing variant has invalid dimension metadata');
+    throw new VariantStorageMetadataError({
+      message: 'Existing variant has invalid dimension metadata',
+    });
   }
   const dimension = Number(value);
   if (!Number.isSafeInteger(dimension) || dimension > maximum) {
-    throw new Error('Existing variant has invalid dimension metadata');
+    throw new VariantStorageMetadataError({
+      message: 'Existing variant has invalid dimension metadata',
+    });
   }
   return dimension;
 }
@@ -81,7 +91,9 @@ function storedMetadata(
     created === undefined ||
     !Number.isFinite(Date.parse(created))
   ) {
-    throw new Error('Existing variant has incompatible source or creation metadata');
+    throw new VariantStorageMetadataError({
+      message: 'Existing variant has incompatible source or creation metadata',
+    });
   }
   if (legacyDimensions) {
     return { ...candidate, ...nominal, fileSizeBytes: length, createdAt: new Date(created) };

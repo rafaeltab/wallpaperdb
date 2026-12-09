@@ -858,6 +858,56 @@ test(
 	},
 );
 
+test(
+	"workspace lint enforces noAboutBlankProblemType in backend HTTP code and noTestSetTimeout only in tests",
+	serviceCompositionTests,
+	() => {
+		const directory = isolatedRepository();
+		try {
+			const assetHttp = join(directory, "apps/asset/src/http/problem.ts");
+			const assetTest = join(directory, "apps/asset/test/sleep.test.ts");
+			const webComponent = join(directory, "apps/web/src/components/blank.tsx");
+			mkdirSync(dirname(assetHttp), { recursive: true });
+			mkdirSync(dirname(assetTest), { recursive: true });
+			mkdirSync(dirname(webComponent), { recursive: true });
+
+			writeFileSync(
+				assetHttp,
+				[
+					'export const problem = { type: "https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/not-found.md", status: 404 };',
+					"export function schedule(fn: () => void) { return setTimeout(fn, 50); }",
+					"",
+				].join("\n"),
+			);
+			writeFileSync(
+				assetTest,
+				"export async function wait(vi: { waitFor: (fn: () => void) => Promise<void> }) { await vi.waitFor(() => {}); }\n",
+			);
+			writeFileSync(webComponent, 'export const blankUrl = "about:blank";\n');
+
+			const cleanAsset = makeLint(directory, "asset", false);
+			expect(cleanAsset.status, cleanAsset.output).toBe(0);
+			const cleanWeb = makeLint(directory, "web", false);
+			expect(cleanWeb.status, cleanWeb.output).toBe(0);
+
+			writeFileSync(
+				assetHttp,
+				'export const badProblem = { type: "about:blank", status: 500 };\n',
+			);
+			writeFileSync(
+				assetTest,
+				"export async function sleep() { await new Promise((resolve) => setTimeout(resolve, 50)); }\n",
+			);
+			const rejected = makeLint(directory, "asset", false);
+			expect(rejected.status, rejected.output).not.toBe(0);
+			expect(rejected.output).toMatch(/noAboutBlankProblemType:/);
+			expect(rejected.output).toMatch(/noTestSetTimeout:/);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
 test.each([
 	["asset", "no-effect-runtime-execution.ts", "noEffectRuntimeExecution"],
 	[
@@ -866,6 +916,8 @@ test.each([
 		"requireEffectLogErrorCause",
 	],
 	["asset", "no-plain-error.ts", "noPlainError"],
+	["asset", "no-about-blank-problem-type.ts", "noAboutBlankProblemType"],
+	["asset", "no-test-set-timeout.ts", "noTestSetTimeout"],
 ] as const)(
 	"workspace lint cache invalidates for %s when %s changes",
 	serviceCompositionTests,
@@ -874,12 +926,16 @@ test.each([
 		try {
 			const probe = join(
 				directory,
-				`apps/${workspace}/src/capabilities/probe/cache-effect.ts`,
+				ruleName === "noTestSetTimeout"
+					? `apps/${workspace}/test/cache-timer.test.ts`
+					: `apps/${workspace}/src/capabilities/probe/cache-effect.ts`,
 			);
 			mkdirSync(dirname(probe), { recursive: true });
 			writeFileSync(
 				probe,
-				"export function ok(Effect: { logError: (...a: unknown[]) => unknown }, cause: unknown) { return Effect.logError('Failed', { cause }); }\n",
+				ruleName === "noTestSetTimeout"
+					? "export function probe(fn: () => void) { return fn(); }\n"
+					: "export function ok(Effect: { logError: (...a: unknown[]) => unknown }, cause: unknown) { return Effect.logError('Failed', { cause }); }\n",
 			);
 
 			expect(makeLint(directory, workspace, false).status).toBe(0);

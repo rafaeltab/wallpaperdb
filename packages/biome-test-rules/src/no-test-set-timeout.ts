@@ -1,5 +1,6 @@
 import {
 	type AnyJsAstNode,
+	type AnyJsCallArgument,
 	type AnyJsExpression,
 	type Binding,
 	type SemanticModel,
@@ -97,16 +98,9 @@ function destructuredPropertyName(syntax: AnyJsAstNode, parent: AnyJsAstNode) {
 	return undefined;
 }
 
-function firstCallArgStringToken(expression: AnyJsExpression | undefined) {
-	if (
-		expression?.kind !== "JS_IMPORT_CALL_EXPRESSION" &&
-		expression?.kind !== "JS_CALL_EXPRESSION"
-	) {
-		return undefined;
-	}
-	const firstArg = expression.arguments?.args[0];
-	if (firstArg?.kind === "JS_SPREAD") return undefined;
-	const unwrapped = unwrapExpression(firstArg);
+function stringLiteralArgToken(arg: AnyJsCallArgument | undefined) {
+	if (!arg || arg.kind === "JS_SPREAD") return undefined;
+	const unwrapped = unwrapExpression(arg);
 	return unwrapped?.kind === "JS_STRING_LITERAL_EXPRESSION"
 		? unwrapped.valueToken
 		: undefined;
@@ -120,13 +114,13 @@ function isTimerModuleLoad(expression: AnyJsExpression | undefined) {
 			: unwrapped;
 	if (!loader) return false;
 	if (loader.kind === "JS_IMPORT_CALL_EXPRESSION") {
-		return isTimerModuleToken(firstCallArgStringToken(loader));
+		return isTimerModuleToken(stringLiteralArgToken(loader.arguments?.args[0]));
 	}
 	if (
 		loader.kind === "JS_CALL_EXPRESSION" &&
 		identifierExpressionName(loader.callee) === "require"
 	) {
-		return isTimerModuleToken(firstCallArgStringToken(loader));
+		return isTimerModuleToken(stringLiteralArgToken(loader.arguments?.args[0]));
 	}
 	return false;
 }

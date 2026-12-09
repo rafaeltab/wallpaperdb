@@ -53,8 +53,8 @@ const listed: Record<string, string> = {
 	Survived: "survived",
 	NoCoverage: "uncovered",
 };
-// Links to this skill's "Which mutants deserve a test" heading.
 const guidance = ".agents/skills/wallpaperdb/mutation-testing/SKILL.md";
+const guidanceAnchor = "#which-mutants-deserve-a-test";
 
 function count(mutants: Mutant[], status: string) {
 	return mutants.filter((mutant) => mutant.status === status).length;
@@ -189,7 +189,7 @@ export function mutationSummary(
 		left.name.localeCompare(right.name),
 	);
 	const skill = tree
-		? `[which of them deserve a test](${tree}/${guidance}#which-mutants-deserve-a-test)`
+		? `[which of them deserve a test](${tree}/${guidance}${guidanceAnchor})`
 		: `which of them deserve a test (${guidance})`;
 	let summary = [
 		...heading,

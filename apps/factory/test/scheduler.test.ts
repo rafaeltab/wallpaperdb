@@ -307,6 +307,13 @@ function fixture(
               ],
               permissionLevels: ['full-access'],
             },
+            {
+              id: 'antigravity',
+              models: [
+                { id: 'gemini-4-neon', efforts: ['low', 'medium', 'high', 'xhigh'], modes: [] },
+              ],
+              permissionLevels: ['approval-required', 'auto-accept-edits', 'full-access'],
+            },
           ],
         }),
     }),
@@ -723,6 +730,28 @@ it.each([
     mode: null,
     permissionLevel: 'auto' as const,
   },
+  {
+    provider: 'antigravity' as const,
+    model: 'gemini-4-neon',
+    effort: 'high',
+    mode: 'fast' as const,
+    permissionLevel: null,
+  },
+  {
+    provider: 'antigravity' as const,
+    model: 'gemini-4-neon',
+    effort: null,
+    mode: null,
+    ultracode: true,
+    permissionLevel: null,
+  },
+  {
+    provider: 'antigravity' as const,
+    model: 'gemini-4-neon',
+    effort: null,
+    mode: null,
+    permissionLevel: 'auto' as const,
+  },
 ])(
   'rejects unsupported execution settings without saving controls: %j',
   capabilityTests,
@@ -764,6 +793,33 @@ it('saves Claude execution settings and captures them at admission', capabilityT
     await f.runtime.dispose();
   }
 });
+it(
+  'saves Antigravity execution settings and captures them at admission',
+  capabilityTests,
+  async () => {
+    const f = fixture();
+    const execution = {
+      provider: 'antigravity' as const,
+      model: 'gemini-4-neon',
+      effort: 'xhigh',
+      mode: null,
+      permissionLevel: 'auto-accept-edits' as const,
+    };
+    try {
+      expect(
+        await f.run((s) =>
+          s.configure({ revision: -1, concurrency: 1, allowance: 1, paused: false, execution })
+        )
+      ).toBe('saved');
+      await f.reopen();
+      expect(f.snapshot().execution).toEqual(execution);
+      await f.run((s) => s.tick(base));
+      expect(f.snapshot().admissions[0]).toMatchObject({ execution });
+    } finally {
+      await f.runtime.dispose();
+    }
+  }
+);
 it('saves Standard mode for a model that does not support Fast', capabilityTests, async () => {
   const f = fixture();
   const execution = {

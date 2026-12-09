@@ -207,6 +207,80 @@ it(
   }
 );
 it(
+  'launches and reconciles the planner on Antigravity when the factory selects it',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const host = await protocol();
+    const previous = process.env.FACTORY_FIXTURE;
+    process.env.FACTORY_FIXTURE = host.configFile;
+    const execution = {
+      provider: 'antigravity' as const,
+      model: 'gemini-4-neon',
+      effort: 'high',
+      mode: null,
+      permissionLevel: 'full-access' as const,
+    };
+    try {
+      await host.save({
+        planner: { proposal: { selected: [], deferred: [] } },
+        executionCatalog: {
+          runtimeMode: 'full-access',
+          providers: [
+            {
+              providerInstanceId: 'antigravity',
+              constraints: [],
+              runtimeModes: ['approval-required', 'auto-accept-edits', 'full-access'],
+              models: [
+                {
+                  id: 'gemini-4-neon',
+                  options: [{ id: 'thought_level', values: ['low', 'medium', 'high', 'xhigh'] }],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const adapter = t3Planner({
+        binary: host.binary,
+        project: host.repository,
+        projectId: 'project-id',
+        ...host.mcp,
+        stateDirectory: `${host.directory}/planner-state`,
+        readExecution: async () => execution,
+      });
+      expect(
+        await Effect.runPromise(
+          adapter.propose(
+            { issues: [], job: { kind: 'empty' }, capacity: { concurrency: 1, admission: 1 } },
+            { requestId: 'antigravity-preview' }
+          )
+        )
+      ).toEqual({ selected: [], deferred: [] });
+      const launch = (await host.calls()).find((call) => call.args[1] === 't3_thread_launch');
+      if (!launch) throw new Error('Missing planner launch');
+      expect(JSON.parse(launch.args[2]).modelSelection).toEqual({
+        instanceId: 'antigravity',
+        model: 'gemini-4-neon',
+        options: [{ id: 'thought_level', value: 'high' }],
+      });
+      expect(await Effect.runPromise(adapter.ownership(false))).toMatchObject({
+        execution,
+        observedExecution: {
+          provider: 'antigravity',
+          model: 'gemini-4-neon',
+          effort: 'high',
+          serviceTier: null,
+          permissionLevel: 'full-access',
+        },
+      });
+    } finally {
+      if (previous === undefined) delete process.env.FACTORY_FIXTURE;
+      else process.env.FACTORY_FIXTURE = previous;
+      await host.cleanup();
+    }
+  }
+);
+it(
   'does not accept a planner thread bound to a different provider',
   drivenAdapterIntegrationTests,
   async () => {

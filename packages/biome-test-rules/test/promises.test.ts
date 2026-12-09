@@ -10,16 +10,18 @@ test(
 			"helper.ts":
 				"export function load(): Promise<string> { return Promise.resolve('done'); }",
 		};
+		const [floating, awaited, caught] = lint([
+			{ source: "import { load } from './helper'; load();", files },
+			{ source: "import { load } from './helper'; await load();", files },
+			{
+				source: "import { load } from './helper'; load().catch(() => {});",
+				files,
+			},
+		]);
 		expect(
-			lint("import { load } from './helper'; load();", files).some((d) =>
-				d.category.endsWith("noFloatingPromises"),
-			),
+			floating.some((d) => d.category.endsWith("noFloatingPromises")),
 		).toBeTruthy();
-		expect(
-			lint("import { load } from './helper'; await load();", files),
-		).toStrictEqual([]);
-		expect(
-			lint("import { load } from './helper'; load().catch(() => {});", files),
-		).toStrictEqual([]);
+		expect(awaited).toStrictEqual([]);
+		expect(caught).toStrictEqual([]);
 	},
 );

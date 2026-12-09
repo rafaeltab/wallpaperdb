@@ -175,7 +175,7 @@ function createSwaggerOptions(options: OpenAPIOptions): SwaggerOptions {
     refResolver: {
       buildLocalReference(json, _baseUri, _fragment, _i) {
         // Use the $id as the reference name
-        return json.$id as string;
+        return typeof json.$id === "string" ? json.$id : "";
       },
     },
     // Transform hook to inject multipart body schemas into OpenAPI spec
@@ -208,7 +208,9 @@ function registerSchemas(
     ValidationProblemDetails: ValidationProblemDetailsJsonSchema,
   };
   const schemas = [...Object.entries(builtIn), ...Object.entries(additionalSchemas ?? {})];
-  for (const [name, schema] of schemas) app.addSchema({ $id: name, ...(schema as object) });
+  for (const [name, schema] of schemas) {
+    app.addSchema({ $id: name, ...(typeof schema === "object" && schema !== null ? schema : {}) });
+  }
 }
 
 function registerMultipartDocumentation(

@@ -27,7 +27,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc --build tsconfig.coverage.json",
+    "build": "rm -rf dist && tsc --build tsconfig.build.json",
     "format": "biome format --write .",
     "format:files": "biome format --write",
     "format:check": "biome format .",

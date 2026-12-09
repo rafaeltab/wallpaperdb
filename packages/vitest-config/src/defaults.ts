@@ -23,5 +23,5 @@ export const defaults = {
 
 // Native backend test builds execute these first-party packages from their published build paths.
 export const compiledDependencySources = [
-	"**/packages/{auth,core,events,profile-markdown,telemetry,url-ipv4-resolver}/dist/src/**/*.{js,mjs}",
+	"**/packages/{auth,core,events,openapi,profile-markdown,telemetry,url-ipv4-resolver}/dist/src/**/*.{js,mjs}",
 ];

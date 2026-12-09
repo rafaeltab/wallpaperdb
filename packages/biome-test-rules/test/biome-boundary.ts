@@ -34,11 +34,21 @@ export async function loadRules() {
 		"../src/no-type-assertion.ts",
 		import.meta.url,
 	);
+	const noEffectRuntimeExecution = new URL(
+		"../src/no-effect-runtime-execution.ts",
+		import.meta.url,
+	);
+	const requireEffectLogErrorCause = new URL(
+		"../src/require-effect-log-error-cause.ts",
+		import.meta.url,
+	);
 	const rules = new Set([
 		nativeConfig.href,
 		coverageBranches.href,
 		capabilityMessages.href,
 		noTypeAssertion.href,
+		noEffectRuntimeExecution.href,
+		requireEffectLogErrorCause.href,
 	]);
 	const hook = registerHooks({
 		resolve(specifier, context, next) {
@@ -56,6 +66,8 @@ export async function loadRules() {
 			...(await import("../src/coverage-branches.ts")),
 			...(await import("../src/capability-messages.ts")),
 			...(await import("../src/no-type-assertion.ts")),
+			...(await import("../src/no-effect-runtime-execution.ts")),
+			...(await import("../src/require-effect-log-error-cause.ts")),
 		};
 	} finally {
 		hook.deregister();

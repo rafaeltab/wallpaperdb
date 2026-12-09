@@ -14,7 +14,7 @@ type Node =
 			property: Node;
 	  }
 	| { type: "CallExpression"; callee: Node; arguments: Node[] }
-	| { type: "ObjectProperty"; computed: boolean; key: Node; value: Node }
+	| { type: "ObjectProperty"; computed: boolean; key: Node }
 	| { type: "TemplateLiteral"; expressions: Node[] }
 	| { type: "ObjectExpression" | "StringLiteral" };
 
@@ -76,17 +76,16 @@ function place({ node, parentPath }: Path, option = ""): string {
 	return "";
 }
 
-const insertedValues = new Set(["Identifier", "MemberExpression"]);
-
 /**
- * A string, or a template that only inserts values. Skipping a literal skips
- * the code inside it, so a template that makes a decision stays mutated.
+ * A string, or a template that only inserts variables. Skipping a literal
+ * skips the code inside it, so a template that holds any other code stays
+ * mutated.
  */
 function isLiteral(node: Node) {
 	if (node.type === "StringLiteral") return true;
 	return (
 		node.type === "TemplateLiteral" &&
-		node.expressions.every(({ type }) => insertedValues.has(type))
+		node.expressions.every(({ type }) => type === "Identifier")
 	);
 }
 

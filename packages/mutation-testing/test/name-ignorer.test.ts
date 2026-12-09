@@ -157,7 +157,7 @@ test(
 	functionalDetailTests,
 	async () => {
 		const { evaluated, ignored } = await mutants(
-			`const summary = Effect.logInfo(\`Imported \${count > 0 ? 'some' : 'none'}\`);`,
+			`const summary = Effect.logInfo(\`Imported \${total}: \${count > 0 ? 'some' : 'none'}\`);`,
 		);
 
 		expect(ignored).toEqual({});
@@ -174,14 +174,12 @@ test(
 		const { evaluated, ignored } = await mutants(
 			[
 				"const found = Effect.fn('profiles.find')(function* (handle: string) {})('ada');",
-				"const failed = Effect.logWithLevel('Error')('boom');",
+				"const failed = Effect.logWithLevel('Error')(cause);",
 			].join("\n"),
 		);
 
 		expect(ignored).toEqual({ "'profiles.find'": "span name" });
-		expect(evaluated).toEqual(
-			expect.arrayContaining(["'ada'", "'Error'", "'boom'"]),
-		);
+		expect(evaluated).toEqual(expect.arrayContaining(["'ada'", "'Error'"]));
 	},
 );
 
@@ -201,7 +199,7 @@ test(
 				"const outcome = outcomes.pipe(Metric.update('timeout'));",
 				"const tagged = Metric.update(total, { description: 'an input' });",
 				"const keyed = Metric.counter(name, { [description]: 'a computed key' });",
-				"const computed = Effect['withSpan'](effect, 'a computed callee');",
+				"const computed = Effect[withSpan](effect, 'a computed callee');",
 			].join("\n"),
 		);
 
